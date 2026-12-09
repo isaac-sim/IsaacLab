@@ -52,6 +52,16 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+@wp.kernel(enable_backward=False)
+def _set_gravity_mask(
+    gravity: wp.array(dtype=wp.vec3f), env_mask: wp.array(dtype=wp.bool), model_gravity: wp.array(dtype=wp.vec3f)
+):
+    """Copy the gravity of the masked worlds into the model."""
+    world = wp.tid()
+    if env_mask[world]:
+        model_gravity[world] = gravity[world]
+
+
 def create_newton_builder(cfg: NewtonBuilderCfg) -> ModelBuilder:
     """Construct the shared builder: solver-aware under Newton physics, plain otherwise.
 
@@ -76,6 +86,7 @@ class NewtonManager(PhysicsManager):
     """
 
     backend_name = "newton"
+    per_world_gravity = True
 
     def __init__(self, cfg: NewtonCfg):
         super().__init__(cfg)
@@ -359,6 +370,17 @@ class NewtonManager(PhysicsManager):
             backend.model_changes.add(change)
         if change & ModelFlags.SHAPE_TYPE_AND_SOURCE:
             backend.geometry_change_version += 1
+
+    def set_gravity_mask(self, gravity: wp.array, env_mask: wp.array) -> None:
+        """Set the gravity of the masked worlds in the model. Safe to capture in a CUDA graph.
+
+        Args:
+            gravity: World-frame gravity of each world [m/s^2]. Shape is (num_envs,), dtype wp.vec3f.
+            env_mask: Worlds to set. Shape is (num_envs,), dtype wp.bool.
+        """
+        model = self.backend.model
+        wp.launch(_set_gravity_mask, dim=env_mask.shape[0], inputs=[gravity, env_mask], outputs=[model.gravity])
+        self.add_model_change(ModelFlags.MODEL_PROPERTIES)
 
     def invalidate_fk(
         self,

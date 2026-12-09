@@ -639,6 +639,15 @@ def test_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
         expected = torch.nn.functional.normalize(new_gravity, dim=-1)
         torch.testing.assert_close(cube_object.data.projected_gravity_b.torch, expected, atol=1e-5, rtol=1e-5)
 
+        # The manager sets the masked worlds only.
+        assert scene.sim.backend_manager.per_world_gravity
+        mask = torch.zeros(num_cubes, dtype=torch.bool, device=device)
+        mask[0] = True
+        scene.sim.backend_manager.set_gravity_mask(wp.from_torch(-new_gravity, dtype=wp.vec3f), wp.from_torch(mask))
+        torch.testing.assert_close(
+            cube_object.data.GRAVITY_VEC_W.torch, torch.where(mask[:, None], -new_gravity, new_gravity)
+        )
+
 
 @pytest.mark.isaacsim_ci
 def test_body_root_state_properties(scene: _Scene) -> None:

@@ -27,7 +27,6 @@ from isaaclab_experimental.envs import (
     Stage,
     Step,
     mdp2_env,
-    mdp2_scene_data,
 )
 from isaaclab_experimental.mdp2 import mdp, rng
 from isaaclab_experimental.mdp2.config import group_terms
@@ -354,17 +353,6 @@ def test_reset_writes_reach_the_solver_of_ball_joint_articulations(tmp_path):
         assert env.is_captured
     finally:
         env.close()
-
-
-def test_asset_writers_match_writes_to_the_solver_state(monkeypatch):
-    """Committing through the assets' writers, as on a backend whose data is not the solver's own, steps exactly like
-    Newton's fast path, which writes the solver state in place."""
-    _, fast = rollout(cartpole_cfg(), num_steps=70)
-    monkeypatch.setattr(mdp2_scene_data, "_newton_backend", lambda sim: None)
-    _, writers = rollout(cartpole_cfg(), num_steps=70)
-    for fast_step, writers_step in zip(fast, writers):
-        for key, value in fast_step.items():
-            assert torch.equal(value, writers_step[key]), key
 
 
 def test_captured_steps_match_eager_steps_and_the_torch_backend():

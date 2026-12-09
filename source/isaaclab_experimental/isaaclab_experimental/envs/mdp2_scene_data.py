@@ -7,11 +7,12 @@
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Callable, Collection
 from typing import Any
 
+import torch
 import warp as wp
+from isaaclab_newton.physics import NewtonManager
 
 from isaaclab.actuators import ActuatorBase
 from isaaclab.scene import InteractiveScene
@@ -61,14 +62,11 @@ class InteractiveSceneData:
     pixel column, and channel, with the dimensions ``height``, ``width``, and ``<data type>_channels``. The
     environment renders them once per control step, after the physics. Their fields are read-only.
 
-    Events and actions write fields in place, and :meth:`commit` makes the simulation see the writes to the joint and
-    root state. Where the asset's data is the solver's own state, as Newton's joint positions and root state usually
-    are, a commit only tells the solver which worlds changed. Otherwise, as for the joint positions of Newton
-    articulations with ball joints or on other physics backends, it passes the written worlds through the asset's
-    ``write_*_to_sim_mask`` methods; joint velocities always go through them, since the asset keeps the previous ones
-    for joint accelerations. The default state, the joint targets, and ``env_origins`` are plain buffers that need no
-    commit. A commit of ``gravity_w`` sets the gravity of the masked worlds on Newton; on OvPhysX, whose gravity is
-    scene-wide, it sets every world's to that of the first masked world. Derived and sensor fields are read-only.
+    Events and actions write fields in place, and :meth:`commit` passes the writes to the joint and root state of the
+    masked worlds to the simulation through the asset's ``write_*_to_sim_mask`` methods, which take the asset's own
+    data as input. The default state, the joint targets, and ``env_origins`` are plain buffers that need no commit. A
+    commit of ``gravity_w`` sets the gravity of the masked worlds; on backends with one gravity for the scene, such as
+    OvPhysX, it sets every world's to that of the first masked world. Derived and sensor fields are read-only.
     """
 
     def __init__(self, scene: InteractiveScene, sim: SimulationContext, step_dt: float) -> None:
@@ -77,16 +75,14 @@ class InteractiveSceneData:
         assets = {**scene.articulations, **scene.rigid_objects}
         entities: dict[str, EntitySchema] = {}
         self._views: dict[str, dict[str, ProxyArray]] = {}
-        # How a commit passes the writes of each state field to the simulation: through the asset's writer, or, for a
-        # field that is the solver's own state, by telling the solver which worlds of which asset changed.
+        # How a commit passes the writes of each state field to the simulation.
         self._writers: dict[FieldSelector, Callable[[wp.array], None]] = {}
-        self._solver_state: dict[FieldSelector, Any] = {}  # The asset whose kinematics a write invalidates
-        self._model_changes: dict[FieldSelector, int] = {}  # Model properties that a write changes
-        newton = _newton_backend(sim)
-        # Assets whose data refreshes from the simulation when it is read, as on OvPhysX, rather than being the
-        # solver's own state: terms read their views in kernels, so :meth:`refresh` reads them.
+        # Newton's asset data is the solver's own state, and its writes are kernels. Other backends, such as OvPhysX,
+        # read asset data from the simulation when it is read and write it with synchronizing calls: terms read their
+        # views in kernels, so :meth:`refresh` reads them, and commits run between the graphs.
+        capturable = isinstance(sim.backend_manager, NewtonManager)
         self._read_assets = (
-            [] if newton is not None else [(asset, name in scene.articulations) for name, asset in assets.items()]
+            [] if capturable else [(asset, name in scene.articulations) for name, asset in assets.items()]
         )
 
         # Articulations and rigid objects.
@@ -151,24 +147,12 @@ class InteractiveSceneData:
                     "joint_pos": lambda mask, a=asset, v=views["joint_pos"]: a.write_joint_position_to_sim_mask(
                         position=v.warp, env_mask=mask
                     ),
-                    "joint_vel": lambda mask, a=asset, v=views["joint_vel"], skip=False: (
-                        a.write_joint_velocity_to_sim_mask(velocity=v.warp, env_mask=mask, skip_forward=skip)
+                    "joint_vel": lambda mask, a=asset, v=views["joint_vel"]: a.write_joint_velocity_to_sim_mask(
+                        velocity=v.warp, env_mask=mask
                     ),
                 }
 
-            for field, writer in state.items():
-                selector = FieldSelector(name, field)
-                if newton is not None and newton.is_solver_state(asset, field):
-                    self._solver_state[selector] = asset
-                    if (change := newton.model_change(asset, field)) is not None:
-                        self._model_changes[selector] = change
-                    if newton.keeps_derived(field):
-                        # The asset updates what it derives, in its writer's kernel, and the commit recomputes the
-                        # kinematics once per asset.
-                        self._writers[selector] = functools.partial(writer, skip=True)
-                else:
-                    self._writers[selector] = writer
-
+            self._writers |= {FieldSelector(name, field): writer for field, writer in state.items()}
             entities[name] = EntitySchema(names=names, fields=fields)
             self._views[name] = views
 
@@ -265,19 +249,13 @@ class InteractiveSceneData:
             scene_names["terrain_levels"] = tuple(map(str, range(levels.shape[1])))
         if assets:
             scene_fields["gravity_w"] = FieldSchema((), wp.vec3f, writable=True)
-            if newton is not None:
-                # The data of every asset holds the gravity of every world, which is the model's own on Newton.
-                self._views["scene"]["gravity_w"] = next(iter(assets.values())).data.GRAVITY_VEC_W
-                self._model_changes[FieldSelector("scene", "gravity_w")] = newton.model_properties
-            else:
-                gravity = wp.array([sim.cfg.gravity] * scene.num_envs, dtype=wp.vec3f, device=scene.device)
-                self._views["scene"]["gravity_w"] = ProxyArray(gravity)
-                self._writers[FieldSelector("scene", "gravity_w")] = self._write_scene_gravity
+            gravity = wp.array([sim.cfg.gravity] * scene.num_envs, dtype=wp.vec3f, device=scene.device)
+            self._views["scene"]["gravity_w"] = ProxyArray(gravity)
+            self._writers[FieldSelector("scene", "gravity_w")] = self._write_gravity
         entities["scene"] = EntitySchema(names=scene_names, fields=scene_fields)
 
-        # OvPhysX synchronizes on scene writes, so its commits run between the graphs.
         self.schema = SceneSchema(
-            num_worlds=scene.num_envs, step_dt=step_dt, entities=entities, capturable_commit=newton is not None
+            num_worlds=scene.num_envs, step_dt=step_dt, entities=entities, capturable_commit=capturable
         )
 
     def data(self, entity: str, field: str) -> ProxyArray:
@@ -290,70 +268,29 @@ class InteractiveSceneData:
 
     def commit(self, mask: wp.array, fields: Collection[FieldSelector]) -> None:
         """Pass the written fields of the masked worlds to the simulation, and recompute their body poses. Safe to
-        capture in a CUDA graph.
-
-        Only the assets whose state was written are recomputed, so a commit costs the fields it passes on.
-        """
-        changed = {id(asset): asset for selector, asset in self._solver_state.items() if selector in fields}
-        if changed or any(selector in fields for selector in self._model_changes):
-            manager = self.sim.backend_manager
-            for change in {self._model_changes[selector] for selector in fields if selector in self._model_changes}:
-                manager.add_model_change(change)
-            for asset in changed.values():
-                manager.invalidate_fk(env_mask=mask, articulation_ids=asset.root_view.articulation_ids)
+        capture in a CUDA graph on Newton."""
         for selector in fields:
             if selector in self._writers:
                 self._writers[selector](mask)
         self.sim.forward()
         self.refresh()
 
-    def _write_scene_gravity(self, mask: wp.array) -> None:
-        """Set the scene-wide gravity of backends without one per world, as OvPhysX, to that of the first committed
-        world, and every world's to it."""
-        worlds = wp.to_torch(mask).nonzero()
-        if len(worlds):
-            gravity = self._views["scene"]["gravity_w"].torch
-            gravity[:] = gravity[worlds[0, 0]].clone()
-            self.sim.backend_manager.set_gravity(tuple(gravity[0].tolist()))
+    def _write_gravity(self, mask: wp.array) -> None:
+        """Set the gravity of the masked worlds. Where the scene has one gravity, as on OvPhysX, it becomes that of
+        the first masked world, which every world's view then holds."""
+        gravity = self._views["scene"]["gravity_w"]
+        manager = self.sim.backend_manager
+        if not manager.per_world_gravity:
+            selected = wp.to_torch(mask)
+            first = gravity.torch[selected.int().argmax()]
+            gravity.torch.copy_(torch.where(selected.any(), first, gravity.torch))
+        manager.set_gravity_mask(gravity.warp, mask)
 
     def refresh(self) -> None:
         """Refresh the views of assets that read their data from the simulation when it is read, after the simulation
         steps or the state is written, so that terms see the current state and events write over it."""
         for asset, articulation in self._read_assets:
             _asset_views(asset, articulation)
-
-
-class _NewtonBackend:
-    """What MDP2 knows about Newton's data, for its fast path: which asset fields are the solver's own state, which
-    events then write in place, and which model properties a write changes."""
-
-    def __init__(self) -> None:
-        from newton import ModelFlags  # noqa: PLC0415
-
-        self.model_properties = ModelFlags.MODEL_PROPERTIES
-        self.joint_properties = ModelFlags.JOINT_PROPERTIES
-
-    def is_solver_state(self, asset: Any, field: str) -> bool:
-        """Whether a state field of an asset is the solver's own buffer, so that the commit only tells the solver which
-        worlds changed. Joint positions are not for articulations with ball joints, whose quaternion coordinates the
-        asset converts."""
-        if field != "joint_pos":
-            return True
-        view = asset.root_view
-        return not view.joint_coord_counts or view.joint_coord_counts == view.joint_dof_counts
-
-    @staticmethod
-    def keeps_derived(field: str) -> bool:
-        """Whether the asset keeps data derived from a field that its writer updates: the previous joint velocities,
-        from which it computes joint accelerations."""
-        return field == "joint_vel"
-
-    def model_change(self, asset: Any, field: str) -> int | None:
-        """The model property that a write changes: the root pose of a fixed base is the frame of the joint that fixes
-        it, a joint property of the model."""
-        if field == "root_link_pose_w" and not asset.root_view.is_floating_base:
-            return self.joint_properties
-        return None
 
 
 def _asset_views(asset: Any, articulation: bool) -> dict[str, ProxyArray]:
@@ -383,13 +320,6 @@ def _asset_views(asset: Any, articulation: bool) -> dict[str, ProxyArray]:
             "soft_joint_vel_limits": data.soft_joint_vel_limits,
         }
     return views
-
-
-def _newton_backend(sim: SimulationContext) -> _NewtonBackend | None:
-    """Return Newton's fast path if the simulation runs on Newton, without importing Newton otherwise."""
-    if type(sim.backend_manager).__module__.split(".")[0] != "isaaclab_newton":
-        return None
-    return _NewtonBackend()
 
 
 def _capturable(actuator: Any) -> bool:
