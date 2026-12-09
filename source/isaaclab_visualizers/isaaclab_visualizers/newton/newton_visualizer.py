@@ -788,6 +788,8 @@ class NewtonVisualizerBase(BaseVisualizer):
     """Own Newton resource bindings, frame cadence, and camera selection for both renderers."""
 
     _overlay_publisher: OverlayMeshPublisher | None = None
+    _particle_surface = None
+    """Renderer of the surface drawn in place of MPM particles, when a spawner configured one."""
     _rtx_camera_path: str | None = None
     """Prim path of the viewer camera launch declared for this window; None accepts any viewer camera."""
     _rtx_arrows_pending = False
@@ -1818,6 +1820,7 @@ class NewtonVisualizerBase(BaseVisualizer):
     def close(self) -> None:
         """Detach perspective producers before releasing the visualizer's borrowed views."""
         self._pending_mesh_submissions.clear()
+        self._particle_surface = None
         self._followers.clear()
         self._tracking_defaults.clear()
         self._hidden_warned = frozenset()
@@ -2051,6 +2054,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
                 if self.cfg.view is None and not isinstance(self.cfg.streaming_envs, list) and view.cfg.envs == (0,):
                     view.cfg.envs = tuple(range(min(DEFAULT_TILED_ENVS, camera.num_instances)))
         self._select_camera(0)
+        self._particle_surface = self._create_particle_surface(sim)
         if self.cfg.enable_markers and self.rtx_view_index is not None:
             # OVRTX draws markers as stage prims; the viewer camera's renderer shares the registry's groups.
             renderer_cfg = self._image_views[self.rtx_view_index].camera.cfg.renderer_cfg
@@ -2104,6 +2108,65 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             self._sim, self._env_ids, viewer, viewer.show_lidar_hits, self._logged_lidar_names
         )
 
+    def _create_particle_surface(self, sim: SimulationContext):
+        """Build the surface that replaces the particles when an MPM spawner asked for one.
+
+        The spawner records its :class:`~isaaclab_newton.sim.spawners.mpm.ParticleSurfaceCfg` on the asset's prim.
+
+        Returns:
+            The renderer that reconstructs and stages the surface, or None when no surface was configured.
+
+        Raises:
+            ValueError: If MPM assets of the scene ask for different surfaces.
+        """
+        if self.physics_backend != "newton" or self.backend.model.particle_count == 0:
+            return None
+        import json  # noqa: PLC0415
+
+        from isaaclab_newton.sim.spawners.mpm import ParticleSurfaceCfg  # noqa: PLC0415
+        from isaaclab_newton.sim.spawners.mpm.mpm import PARTICLE_SURFACE_ATTRIBUTE  # noqa: PLC0415
+
+        from isaaclab.sim import get_current_stage  # noqa: PLC0415
+
+        settings = set()
+        for prim in get_current_stage().Traverse():
+            attribute = prim.GetAttribute(PARTICLE_SURFACE_ATTRIBUTE)
+            if attribute and attribute.HasAuthoredValue():
+                settings.add(attribute.Get())
+        if not settings:
+            return None
+        if len(settings) > 1:
+            raise ValueError("The MPM materials of a scene must share one ParticleSurfaceCfg.")
+        cfg = ParticleSurfaceCfg(**json.loads(settings.pop()))
+
+        from .particle_surface import ParticleSurfaceRenderer  # noqa: PLC0415
+
+        model = self.backend.model
+        surface = newton.geometry.ParticleSurface(
+            voxel_size=cfg.voxel_size,
+            kernel_radius=cfg.kernel_radius,
+            threshold=cfg.threshold,
+            anisotropic=cfg.anisotropic,
+            field_smooth_iterations=cfg.field_smooth_iterations,
+            mesh_smooth_iterations=cfg.mesh_smooth_iterations,
+            max_grid_cells=cfg.max_grid_cells,
+            world_count=max(model.world_count, 1),
+            device=model.device,
+        )
+        # The surface stands in for the particles.
+        self._viewer.show_particles = False
+        return ParticleSurfaceRenderer(
+            [self],
+            surface,
+            path="/Visuals/particle_surface",
+            color=tuple(cfg.color),
+            opacity=cfg.opacity,
+            roughness=cfg.roughness,
+            # Sizing the grid on the fly reads back from the device, which a CUDA graph cannot record.
+            use_cuda_graph=cfg.max_grid_cells is not None,
+            backend_manager=sim.backend_manager,
+        )
+
     def _render_frame(self) -> None:
         """Render one GL frame for the window or an on-demand capture."""
         viewer = self._viewer
@@ -2130,6 +2193,8 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             # a paused scene is frozen, and so is its camera
             if self._is_tracking_view(pose_view) and not viewer.is_paused():
                 self._apply_view_pose(pose_view)
+            if self._particle_surface is not None and not viewer.is_paused():
+                self._particle_surface.update()
             if self.current_image_view.camera is not None:
                 self._navigate_scene_camera()
                 self._refresh_rtx_markers()

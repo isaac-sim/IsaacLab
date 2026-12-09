@@ -353,8 +353,27 @@ Tune reconstruction independently from the simulation:
 * Anisotropic kernels preserve sheets and stretched fluid features better, but
   cost more than isotropic kernels.
 
-To render a surface in your own scene, pass the configured
-``newton.geometry.ParticleSurface`` to ``ParticleSurfaceRenderer`` after
+To render a surface in your own scene, set
+:attr:`~isaaclab_newton.sim.spawners.mpm.MPMParticleSpawnerCfg.visual_surface` on the material's spawner to a
+:class:`~isaaclab_newton.sim.spawners.mpm.ParticleSurfaceCfg`. The Newton visualizer then reconstructs the
+surface on the frames it renders and shows it in place of the particles, in its OpenGL and RTX views:
+
+.. code-block:: python
+
+   sand = MPMObjectCfg(
+       prim_path="{ENV_REGEX_NS}/Sand",
+       spawn=MPMGridCfg(
+           ...,
+           visual_surface=ParticleSurfaceCfg(voxel_size=0.05, max_grid_cells=1 << 20),
+       ),
+   )
+
+.. code-block:: bash
+
+   uv run --no-sync isaaclab example mpm-surface
+
+For full control over the reconstruction, pass a configured
+``newton.geometry.ParticleSurface`` to ``ParticleSurfaceRenderer`` yourself after
 ``sim.reset()``. Call ``update()`` before ``sim.render()`` to extract and stage
 the current mesh. The renderer handles CUDA graph capture, empty surfaces,
 inactive particles, and dynamic topology:

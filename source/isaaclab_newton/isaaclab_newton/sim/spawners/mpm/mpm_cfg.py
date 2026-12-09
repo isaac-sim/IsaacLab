@@ -66,6 +66,50 @@ class MPMParticleMaterialCfg:
 
 
 @configclass
+class ParticleSurfaceCfg:
+    """Surface drawn in place of the individual particles of an MPM material.
+
+    The surface is an isosurface of the particles' density, reconstructed on the device by
+    :class:`newton.geometry.ParticleSurface` on every rendered frame. The fields with the same names are
+    passed to it.
+    """
+
+    voxel_size: float = MISSING
+    """Edge length of the reconstruction grid [m]. Smaller values resolve more detail and cost more."""
+
+    kernel_radius: float | None = None
+    """Radius within which a particle contributes to the density [m]. None lets Newton choose it."""
+
+    threshold: float = 0.25
+    """Density level at which the surface is placed."""
+
+    anisotropic: bool = False
+    """Stretch each particle's kernel along its neighborhood, which sharpens thin sheets and edges."""
+
+    field_smooth_iterations: int = 0
+    """Smoothing passes over the density before the surface is extracted."""
+
+    mesh_smooth_iterations: int = 0
+    """Smoothing passes over the extracted mesh."""
+
+    max_grid_cells: int | None = None
+    """Capacity of the reconstruction grid, in cells of all environments together.
+
+    With a capacity the reconstruction is captured as a CUDA graph. None sizes the grid on every frame, which
+    reads back from the device and is slower.
+    """
+
+    color: tuple[float, float, float] = (0.7, 0.6, 0.4)
+    """RGB color of the surface."""
+
+    opacity: float = 1.0
+    """Opacity of the surface, from 0 (transparent) to 1."""
+
+    roughness: float = 0.5
+    """Roughness of the surface, from 0 (mirror) to 1."""
+
+
+@configclass
 class MPMParticleSpawnerCfg(SpawnerCfg):
     """Base configuration for declarative Newton MPM particle generation.
 
@@ -86,6 +130,13 @@ class MPMParticleSpawnerCfg(SpawnerCfg):
 
     visual_update_frequency: int = 1
     """USD-stage particle visualization update frequency in render frames."""
+
+    visual_surface: ParticleSurfaceCfg | None = None
+    """Draw the material as a surface instead of individual particles. None draws the particles.
+
+    The Newton visualizer reconstructs the surface on the frames it renders, in its OpenGL and RTX views.
+    All MPM materials of a scene share one surface configuration.
+    """
 
 
 @configclass
