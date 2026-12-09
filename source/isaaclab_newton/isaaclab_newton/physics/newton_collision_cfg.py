@@ -58,12 +58,6 @@ class HydroelasticSDFCfg:
     Defaults to ``False`` (same as Newton's default).
     """
 
-    margin_contact_area: float = 0.01
-    """Contact area [m^2] used for non-penetrating contacts at the margin.
-
-    Defaults to ``0.01`` (same as Newton's default).
-    """
-
     output_contact_surface: bool = False
     """Whether to output hydroelastic contact surface vertices for visualization.
 
@@ -210,14 +204,14 @@ class NewtonCollisionPipelineCfg:
 
     Resolution order:
 
-    1. If provided, use this value.
-    2. Else if ``model.rigid_contact_max > 0``, use the model value.
-    3. Else estimate automatically from model shape and pair metadata.
+    1. Use this value when provided, otherwise ``model.rigid_contact_max`` when not ``None``.
+    2. MuJoCo Warp raises that capacity to its solver contact capacity, or uses the solver capacity if unset.
+    3. Other solvers use Newton's estimate from the model shape and pair metadata when unset.
 
     An explicit value is also set on the model before solver construction, so solvers that
     size contact scratch at construction use the same capacity as the collision pipeline.
 
-    Defaults to ``None`` (auto-estimate, same as Newton's default).
+    Defaults to ``None`` (solver capacity for MuJoCo Warp, otherwise Newton's default).
     """
 
     max_triangle_pairs: int | None = None

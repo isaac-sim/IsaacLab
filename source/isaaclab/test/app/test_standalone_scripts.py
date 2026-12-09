@@ -11,8 +11,8 @@ exit cleanly. Other scripts must print their readiness marker and survive a soak
 GUI cases additionally require ``DISPLAY`` or ``WAYLAND_DISPLAY``.
 ``ISAACLAB_STANDALONE_SOAK_TIME`` and ``ISAACLAB_STANDALONE_STARTUP_TIMEOUT``
 may be used to tune the default five-second soak and five-minute time limit.
-Set ``ISAACLAB_STANDALONE_VISUALIZER`` to run one visualizer slice of the matrix, or ``default`` for the
-launches without ``--viz``.
+Set ``ISAACLAB_STANDALONE_VISUALIZER`` to run one visualizer slice of the matrix, ``default`` for the
+launches without ``--viz``, or ``none`` for the launches that pass ``--viz none``.
 ``ISAACLAB_STANDALONE_SCREENSHOT_DIR`` captures a screenshot of soaked visual
 launches; ``ISAACLAB_STANDALONE_SCREENSHOT_DELAY`` controls when.
 """
@@ -50,7 +50,7 @@ CASES = build_cases(SELECTED_SPECS)
 VISUALIZER = os.environ.get("ISAACLAB_STANDALONE_VISUALIZER")
 if VISUALIZER:
     selected_visualizer = None if VISUALIZER == "default" else VISUALIZER
-    if selected_visualizer not in script_cases.VISUALIZERS or selected_visualizer == "kit":
+    if selected_visualizer not in (*script_cases.VISUALIZERS, "none") or selected_visualizer == "kit":
         raise ValueError(f"unsupported ISAACLAB_STANDALONE_VISUALIZER: {VISUALIZER!r}")
     CASES = [case for case in CASES if case.visualizer == selected_visualizer]
 MULTI_MESH_RAYCASTER_CASES = [
@@ -283,10 +283,9 @@ def test_every_packaged_script_is_registered_for_cli_launch():
     ("extra_args", "expected_visualizers", "expected_overrides"),
     [
         ((), ["newton"], ["presets=platforms"]),
-        (("physics=isaacsim_physx",), ["newton"], ["presets=platforms", "physics=isaacsim_physx"]),
         (("--viz", "none"), [], ["presets=platforms", "visualizer=none"]),
     ],
-    ids=("newton-default", "physx-default", "explicit-none"),
+    ids=("newton-default", "explicit-none"),
 )
 def test_g1_terrain_forwards_visualizer_selection(monkeypatch, extra_args, expected_visualizers, expected_overrides):
     """The G1 example must choose its backend default without overriding explicit visualizer intent."""
@@ -331,28 +330,18 @@ def test_g1_terrain_forwards_visualizer_selection(monkeypatch, extra_args, expec
         (("--viz", "newton"), ["newton"], ["presets=granular", "visualizer=newton"], None, ["opengl"]),
         (("--viz", "none"), [], ["presets=granular", "visualizer=none"], None, []),
         (("--viz", "rerun", "--video"), ["rerun"], ["presets=granular", "visualizer=rerun"], "viz", [None]),
-        (("physics=isaacsim_physx",), ["newton"], ["presets=granular", "physics=isaacsim_physx"], None, ["opengl"]),
-        (
-            ("--physics", "isaacsim_physx", "--video"),
-            ["newton"],
-            ["presets=granular", "physics=isaacsim_physx"],
-            "viz:newton",
-            ["opengl"],
-        ),
     ],
     ids=(
         "newton-default",
         "explicit-gl",
         "explicit-none",
         "streaming-viz-video",
-        "physx-default",
-        "physx-default-video",
     ),
 )
 def test_sonic_defaults_to_offscreen_recording_and_preserves_explicit_visualizers(
     monkeypatch, extra_args, expected_visualizers, expected_overrides, expected_video_source, expected_renderers
 ):
-    """Newton records RTX offscreen by default; explicit viewers and PhysX keep recording opt-in."""
+    """Newton records RTX offscreen by default; explicit viewers keep recording opt-in."""
     script = script_cases.ROOT / "examples" / "demos" / "sonic.py"
     namespace = runpy.run_path(str(script))
     main = namespace["main"]
@@ -425,11 +414,13 @@ def test_demo_browser_documents_options_for_each_demo():
     assert demo_specs.keys() == documented_entries.keys()
     for demo_name, spec in demo_specs.items():
         entry = documented_entries[demo_name]
-        assert set(entry["physics"].split(",")) == {backend for _, backend in spec.physics_backends}, (
+        # a demo without a physics option runs the Isaac Sim default, which the browser does not offer
+        documented_physics = set(filter(None, entry["physics"].split(",")))
+        assert documented_physics == {backend for _, backend in spec.physics_backends} - {"isaacsim_physx"}, (
             f"{demo_name} documents incorrect physics options"
         )
-        # the demo browser offers the visualizer types; omitting --viz is not a menu entry
-        assert set(entry["visualizers"].split(",")) == set(spec.visualizers) - {None}, (
+        # the demo browser offers the visualizer types; omitting --viz and the Kit visualizer are not menu entries
+        assert set(entry["visualizers"].split(",")) == set(spec.visualizers) - {None, "kit"}, (
             f"{demo_name} documents incorrect visualizer options"
         )
 

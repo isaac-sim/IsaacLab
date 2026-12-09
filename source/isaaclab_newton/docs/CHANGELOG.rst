@@ -3,6 +3,40 @@ Changelog
 
 .. towncrier release notes start
 
+21.0.2 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Newton joint effort-limit updates unnecessarily rebuilding MuJoCo's reference-pose constants.
+* Fixed Newton joint stiffness, damping, friction, viscous-friction, velocity-limit, and position-limit updates
+  unnecessarily rebuilding MuJoCo's model constants in every world, which slowed each step after
+  reset-time gain randomization such as :class:`~isaaclab.envs.mdp.randomize_actuator_gains`.
+* Fixed :class:`~isaaclab_newton.physics.MPMSolver` ignoring sparse-grid capacity overflows on eager steps; the rebuild
+  status is now checked after every step, so a run without CUDA graph capture raises the overflow too.
+* Fixed geometry synchronization for imported periodic cables so closed curves follow their simulated capsule segments,
+  including the closing seam. Cable bindings now carry each cable's ``(shape indices, closed)`` topology.
+* Fixed Newton volume deformables losing their authored visual topology and texture mapping during setup.
+* Fixed camera frame views to resolve regex source paths before binding Newton state.
+
+
+21.0.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the collision pipeline to be built once with the solver's contact capacity as its rigid contact capacity,
+  for solvers that copy the contacts into a buffer of their own (MuJoCo Warp with ``use_mujoco_contacts=False``),
+  unless an explicit pipeline or model contact capacity is larger, instead of
+  growing the contacts after construction. The solver copies at most its capacity, so the simulation is unchanged
+  while the contacts fit it.
+* Changed :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.njmax` to default to ``None``, which lets the solver
+  size the constraint capacity from the model, consistent with ``nconmax``. Set ``njmax=300`` to keep the
+  previous fixed capacity.
+
+
 21.0.0 (2026-12-05)
 ~~~~~~~~~~~~~~~~~~~
 

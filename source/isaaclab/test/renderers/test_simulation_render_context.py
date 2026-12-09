@@ -309,6 +309,8 @@ class _CpuCamera(Camera):
         self._data.create_buffers(2, "cpu")
         self._render_outputs = {}
         self._frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device="cpu"))
+        self._pose_pending = wp.zeros(2, dtype=wp.bool, device="cpu")
+        self._has_pending_poses = False
         self._ALL_INDICES = wp.array([0, 1], dtype=wp.int32, device="cpu")
         self._ALL_ENV_MASK = wp.ones(2, dtype=wp.bool, device="cpu")
         self._reset_mask = wp.zeros_like(self._ALL_ENV_MASK)
@@ -618,8 +620,9 @@ def test_camera_processors_receive_the_due_environments(camera_batch_context, la
     _, renderer, _ = camera_batch_context
     masks = []
     processor = Mock(
-        side_effect=lambda buffers, env_mask: masks.append(None if env_mask is None else env_mask.numpy().tolist())
-        or {}
+        side_effect=lambda buffers, env_mask: (
+            masks.append(None if env_mask is None else env_mask.numpy().tolist()) or {}
+        )
     )
     camera = _CpuCamera(renderer, "camera", update_period=1.0, processors=[processor], async_rendering=async_rendering)
     scene = _camera_scene([camera], lazy=lazy)

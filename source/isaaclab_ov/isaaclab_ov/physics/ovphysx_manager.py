@@ -596,17 +596,16 @@ class OvPhysxManager(PhysicsManager):
             self.backend.physx.update_articulations_kinematic()
             self.kinematics_dirty = False
 
-    def step(self) -> None:
+    def step(self) -> int:
         """Step the simulation by one physics timestep."""
         if self.backend is None or self.backend.physx is None:
-            return
-        dt = self.get_physics_dt()
-        self.backend.physx.step_sync(dt=dt)
+            return 0
+        self.backend.physx.step_sync(dt=self.get_physics_dt())
         self.kinematics_dirty = True
         self.update_kinematics()
         self._scene_data_backend.transforms_timestamp += 1
         self._scene_data_backend.geometry_timestamp += 1
-        self._sim_time += dt
+        return 1
 
     def close(self) -> None:
         """Release ovphysx resources and clean up."""

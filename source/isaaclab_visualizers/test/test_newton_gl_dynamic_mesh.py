@@ -15,7 +15,6 @@ from isaaclab.visualizers import WindowCfg
 
 
 @pytest.mark.rendering
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_dynamic_mesh_moves_after_growth_between_viewers(device: str) -> None:
     """A growing surface must move in rendered pixels after another viewer has rendered."""

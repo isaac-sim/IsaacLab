@@ -149,6 +149,7 @@ Guidelines for modifications:
 * Kousheek Chakraborty
 * Kris Wilson
 * Krishna Lakhi
+* Kunal Dabbe
 * Lin He
 * Lionel Gulich
 * Lior Ben Horin
@@ -229,6 +230,7 @@ Guidelines for modifications:
 * Stephan Pleines
 * Sujal
 * Sylvester Kaczmarek
+* Tianqi Tang
 * Tiffany Chen
 * Trushant Adeshara
 * Tsz Ki GAO

@@ -121,16 +121,8 @@ Isaac Lab supports using `Isaac Capture <https://github.com/NVIDIA/IsaacCapture>
 to immersively stream the scene to compatible XR devices for teleoperation.
 
 Follow the steps in :ref:`cloudxr-teleoperation` to set up CloudXR and connect a headset. The Franka
-stacking task supports only the deprecated Kit XR path; for OVXR teleoperation of the humanoid tasks, see
-:ref:`ovxr-teleoperation`. When using hand tracking, we recommend the absolute action space variant of the
-task (``IsaacContrib-Stack-Cube-Franka-IK-Abs``):
-
-.. code:: bash
-
-   uv run --extra teleop,isaacsim isaaclab teleop run \
-   --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
-   --viz kit \
-   --xr physics=isaacsim_physx
+stacking task does not support OVXR; for OVXR teleoperation of the humanoid tasks, see
+:ref:`ovxr-teleoperation`.
 
 .. tip::
 
@@ -230,7 +222,7 @@ Step 2: Synthetic Data Generation using Isaac Lab Mimic
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 We provide a pre-recorded HDF5 dataset containing 10 human demonstrations for the cube stacking task
-here: `[Cube Stacking Human Dataset] <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Mimic/franka_stack_datasets/dataset.hdf5>`__.
+here: `[Cube Stacking Human Dataset] <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Mimic/franka_stack_datasets/dataset.hdf5>`__.
 If you skipped :ref:`Step 1: Human Data Collection <teleop-imitation-step-1-human-data-collection>`, you can download this dataset and use it in the remaining tutorial steps.
 
 Place the dataset in the ``IsaacLab/datasets`` folder. You may need to create the folder if you skipped Step 1 and

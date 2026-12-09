@@ -316,7 +316,7 @@ Visualizer Overview
       .. warning::
 
          OVRTX is a kitless renderer and cannot be used in the same process as Kit
-         (``presets=isaacsim_physx``). ``presets=ovphysx`` is itself kitless and works fine with
+         (for example, Isaac Sim PhysX). ``presets=ovphysx`` is itself kitless and works fine with
          RTX rendering. Use ``presets=newton_mjwarp`` or ``presets=ovphysx`` with
          ``--viz newton``, or switch to ``--viz viser``, ``--viz rerun``,
          or ``--viz kit`` with a Kit-compatible physics backend.
@@ -402,10 +402,15 @@ Visualizer Overview
 
    .. tab-item:: Rerun
 
-      .. deprecated:: 3.2.0
+      .. deprecated:: 3.1.0
 
-         The Rerun visualizer is deprecated and will be removed in Isaac Lab 3.3. Use the Viser
+         The Rerun visualizer is deprecated and will be removed in Isaac Lab 3.2. Use the Viser
          visualizer (``--viz viser``) instead. Creating the visualizer at launch emits a :class:`FutureWarning`.
+
+      .. note::
+
+         The Rerun viewer can show distortion in the corners of the view on some platforms, such as Windows.
+         Because Rerun is deprecated, this is a known limitation that will not be fixed.
 
       Like Viser, `Rerun <https://rerun.io/>`_ streams simulation state to a local web server, for
       remote monitoring, timeline playback, and recording to ``.rrd`` files.
@@ -766,7 +771,7 @@ capture source, e.g. ``--video viz:kit``:
 
       .. code-block:: bash
 
-          uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video
+          uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video
 
 See :doc:`/source/how-to/record_video` for clip length, interval, and multi-source options.
 
@@ -1022,7 +1027,7 @@ Use ``--viz newton`` or ``--viz viser`` with those presets, or omit
 **Newton RTX rendering: incompatible with Kit**
 
 Starting Newton in RTX (``initial_renderer="rtx"``) raises a ``RuntimeError`` at startup if the active physics backend is
-``isaacsim_physx`` (i.e. ``presets=isaacsim_physx``), since OVRTX is a kitless renderer and cannot share
+Isaac Sim PhysX (``PhysxCfg``), since OVRTX is a kitless renderer and cannot share
 a process with Kit. ``presets=ovphysx`` is itself kitless and remains supported. Use
 ``presets=newton_mjwarp,ovrtx`` or ``presets=ovphysx,ovrtx`` with ``--viz newton``, or switch
 to ``--viz viser`` or ``--viz kit`` with a Kit-compatible

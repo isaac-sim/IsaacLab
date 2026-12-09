@@ -231,8 +231,13 @@ Use ``play`` with one of the following checkpoint selectors:
      - Downloads the latest checkpoint of a W&B run (RSL-RL only). A run URL also works; append
        ``?checkpoint=<iteration>`` to choose an iteration.
 
-RLinf accepts a checkpoint path, ``latest``, or ``best``. Both selectors choose the newest saved RLinf checkpoint.
-See :ref:`rlinf-post-training` for examples.
+RLinf accepts a checkpoint path, ``latest``, or ``best``. Its selectors search the
+training manifests (``run.json``) under ``logs/rlinf/`` in the launch directory,
+matching the training task and ``--config_name``. First run training and let it save
+at least one checkpoint; a manifest alone is insufficient. ``latest`` selects the
+highest saved step from the newest compatible run with weights. For RLinf, ``best``
+is currently an alias for ``latest``, not a reward-based selection.
+See :ref:`rlinf-post-training` for paths and examples.
 
 For example, play the best local checkpoint and record a short video:
 
@@ -259,6 +264,8 @@ combinations. Contributed tasks are not included.
 Use ``--checkpoint pretrained`` to load a published policy for the resolved task
 configuration. If none is available, the command exits with a message. Train the
 task locally and use ``latest`` or an explicit checkpoint path instead.
+Checkpoints are published for each library's default agent configuration. Multi-agent
+tasks publish SKRL MAPPO policies instead, so play them with ``--agent skrl_mappo_cfg_entry_point``.
 
 Maintainers can generate the preferred core-task checkpoint matrix with
 ``scripts/tools/train_and_publish_checkpoints.py``. Use ``--list --all --core``
@@ -311,12 +318,13 @@ since each task supports only the libraries it registers a config for:
    uv run isaaclab list_envs --show_presets
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --help
 
-Use ``--agent`` to select an alternate registered configuration. For example:
+Use ``--agent`` to select an alternate registered configuration, either by its full entry point key or by
+its short name without the ``<library>_`` prefix and ``_cfg_entry_point`` suffix. For example:
 
 .. code-block:: bash
 
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole \
-       --agent rsl_rl_with_symmetry_cfg_entry_point \
+       --agent with_symmetry \
        --run_name ppo_with_symmetry
 
 Agent configuration formats are library-specific:
@@ -497,11 +505,15 @@ instructions to robot actions. RLinf uses reinforcement learning to adapt a
 pretrained VLA model to a task, improving its behavior using task rewards
 rather than demonstrations alone.
 
-Provide an RLinf experiment configuration and the base model to post-train:
+First complete the dependency installation in :ref:`rlinf-post-training`, including
+``uv sync --inexact --extra rlinf --extra video --extra ov`` and the subsequent
+GR00T version-pinning steps for your model. Then provide an RLinf experiment
+configuration and the base model to post-train. The launch command uses the
+installed dependencies; ``--no-sync`` preserves the manually pinned GR00T packages:
 
 .. code-block:: bash
 
-   uv run --extra rlinf isaaclab train --rl_library rlinf \
+   uv run --no-sync isaaclab train --rl_library rlinf \
        --config_name isaaclab_ppo_gr00t_assemble_trocar \
        --model_path /path/to/base_model
 
