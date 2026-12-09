@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Collection
 from typing import Any
 
@@ -82,15 +83,17 @@ class InteractiveSceneData:
         self._assets = assets
         # Newton's asset data is the solver's own state, and its writes are kernels. Other backends, such as OvPhysX,
         # read asset data from the simulation when it is read and write it with synchronizing calls: terms read their
-        # views in kernels, so :meth:`refresh` reads them, and commits run between the graphs.
+        # views in kernels, so :meth:`refresh` reads those that :meth:`data` binds, and commits run between the graphs.
         capturable = isinstance(sim.backend_manager, NewtonManager)
-        self._read_assets = (
-            [] if capturable else [(asset, name in scene.articulations) for name, asset in assets.items()]
-        )
+        self._reads: dict[tuple[str, str], Callable[[], ProxyArray]] = {}
+        self._refreshes: dict[tuple[str, str], Callable[[], ProxyArray]] = {}
 
         # Articulations and rigid objects.
         for name, asset in assets.items():
-            views = _asset_views(asset, name in scene.articulations)
+            reads = _ARTICULATION_READS if name in scene.articulations else _ROOT_READS
+            views = {field: read(asset) for field, read in reads.items()}
+            if not capturable:
+                self._reads |= {(name, field): functools.partial(read, asset) for field, read in reads.items()}
             fields = {
                 "root_link_pose_w": FieldSchema((), wp.transformf, writable=True),
                 "root_com_vel_w": FieldSchema((), wp.spatial_vectorf, writable=True),
@@ -262,7 +265,10 @@ class InteractiveSceneData:
         )
 
     def data(self, entity: str, field: str) -> ProxyArray:
-        """Return a live view of an entity field, of shape ``(num_envs, ...)``."""
+        """Return a live view of an entity field, of shape ``(num_envs, ...)``, which :meth:`refresh` then keeps
+        current."""
+        if (entity, field) in self._reads:
+            self._refreshes[entity, field] = self._reads[entity, field]
         return self._views[entity][field]
 
     def entity(self, name: str) -> Any:
@@ -292,39 +298,35 @@ class InteractiveSceneData:
         manager.set_gravity_mask(gravity.warp, mask)
 
     def refresh(self) -> None:
-        """Refresh the views of assets that read their data from the simulation when it is read, after the simulation
-        steps or the state is written, so that terms see the current state and events write over it."""
-        for asset, articulation in self._read_assets:
-            _asset_views(asset, articulation)
+        """Refresh the bound views of assets that read their data from the simulation when it is read, after the
+        simulation steps or the state is written, so that terms see the current state and events write over it."""
+        for read in self._refreshes.values():
+            read()
 
 
-def _asset_views(asset: Any, articulation: bool) -> dict[str, ProxyArray]:
-    """Read the data fields of an articulation or rigid object, which refreshes them where the asset reads its data
-    from the simulation when it is read, as on OvPhysX."""
-    data = asset.data
-    views = {
-        "root_link_pose_w": data.root_link_pose_w,
-        "root_com_vel_w": data.root_com_vel_w,
-        "default_root_pose": data.default_root_pose,
-        "default_root_vel": data.default_root_vel,
-        "body_link_pose_w": data.body_link_pose_w,
-    }
-    if articulation:
-        views |= {
-            "body_com_vel_w": data.body_com_vel_w,
-            "joint_pos": data.joint_pos,
-            "joint_vel": data.joint_vel,
-            "default_joint_pos": data.default_joint_pos,
-            "default_joint_vel": data.default_joint_vel,
-            "joint_acc": data.joint_acc,
-            "joint_pos_target": asset.actuators.target_command.position,
-            "joint_effort_target": asset.actuators.target_command.effort,
-            "applied_effort": asset.actuators.applied_effort,
-            "soft_joint_pos_limits": data.soft_joint_pos_limits,
-            "joint_vel_limits": data.joint_vel_limits,
-            "soft_joint_vel_limits": data.soft_joint_vel_limits,
-        }
-    return views
+# Reads of the asset data that views show, which refresh it where the asset reads its data from the simulation when
+# it is read, as on OvPhysX.
+_ROOT_READS: dict[str, Callable[[Any], ProxyArray]] = {
+    "root_link_pose_w": lambda asset: asset.data.root_link_pose_w,
+    "root_com_vel_w": lambda asset: asset.data.root_com_vel_w,
+    "default_root_pose": lambda asset: asset.data.default_root_pose,
+    "default_root_vel": lambda asset: asset.data.default_root_vel,
+    "body_link_pose_w": lambda asset: asset.data.body_link_pose_w,
+}
+_ARTICULATION_READS = _ROOT_READS | {
+    "body_com_vel_w": lambda asset: asset.data.body_com_vel_w,
+    "joint_pos": lambda asset: asset.data.joint_pos,
+    "joint_vel": lambda asset: asset.data.joint_vel,
+    "default_joint_pos": lambda asset: asset.data.default_joint_pos,
+    "default_joint_vel": lambda asset: asset.data.default_joint_vel,
+    "joint_acc": lambda asset: asset.data.joint_acc,
+    "joint_pos_target": lambda asset: asset.actuators.target_command.position,
+    "joint_effort_target": lambda asset: asset.actuators.target_command.effort,
+    "applied_effort": lambda asset: asset.actuators.applied_effort,
+    "soft_joint_pos_limits": lambda asset: asset.data.soft_joint_pos_limits,
+    "joint_vel_limits": lambda asset: asset.data.joint_vel_limits,
+    "soft_joint_vel_limits": lambda asset: asset.data.soft_joint_vel_limits,
+}
 
 
 def _capturable(actuator: Any) -> bool:
