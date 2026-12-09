@@ -5,3 +5,5 @@
   :func:`~isaaclab.cloner.replicate`.
 * Added :mod:`isaaclab.physics.usd_collision_filter`, which compiles scene groups, authored USD collision
   groups, and environment isolation into standard USD collision groups for backends that read them.
+  Authored groups follow standard ``UsdPhysics`` semantics, including merge groups and
+  ``physics:invertFilteredGroups``.

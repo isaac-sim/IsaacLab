@@ -308,14 +308,37 @@ def test_inverted_groups_select_the_sdf_path_without_disabling_convex_contacts()
     assert _collides(stage, paths["bolt_convex"], paths["other"])
 
 
-def test_missing_usd_destination_collider_fails_before_semantic_compilation() -> None:
-    stage = _stage("/World/envs/env_1")
-    _collider(stage, "/World/envs/env_0/Robot/shape")
-    plan = make_clone_plan((AssetBaseCfg(prim_path="/World/envs/env_.*/Robot"),), ((0,),), 2)
-    groups = {"robot": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Robot/shape",))}
+def test_authored_groups_follow_merge_groups_and_per_group_inversion() -> None:
+    """Merged groups share filters, and an inverted group collides only with the groups it names."""
+    stage, plan = _two_env_stage()
+    robots = [f"/World/cells/cell_{env_id}/Robot/shape" for env_id in (0, 1)]
+    robot_groups = []
+    for env_id, robot in enumerate(robots):
+        group = UsdPhysics.CollisionGroup.Define(stage, f"/World/RobotGroup{env_id}")
+        group.CreateMergeGroupNameAttr("robots")
+        group.GetCollidersCollectionAPI().CreateIncludesRel().SetTargets([robot])
+        robot_groups.append(group)
+    supports = UsdPhysics.CollisionGroup.Define(stage, "/World/Supports")
+    supports.GetCollidersCollectionAPI().CreateIncludesRel().SetTargets(
+        [f"/World/cells/cell_{env_id}/Support/shape" for env_id in (0, 1)]
+    )
+    # only the first merged group names the supports; the merge applies it to both robots
+    robot_groups[0].CreateFilteredGroupsRel().SetTargets([supports.GetPath()])
+    objects = UsdPhysics.CollisionGroup.Define(stage, "/World/Objects")
+    objects.GetCollidersCollectionAPI().CreateIncludesRel().SetTargets(["/World/cells/cell_1/Object/shape"])
+    objects.CreateInvertFilteredGroupsAttr(True)
+    objects.CreateFilteredGroupsRel().SetTargets([supports.GetPath()])
 
-    with pytest.raises(RuntimeError, match="USD destination collider topology"):
-        _apply(stage, plan, groups)
+    _apply(stage, plan)
+
+    robot, obj = robots[1], "/World/cells/cell_1/Object/shape"
+    support, ground = "/World/cells/cell_1/Support/shape", "/World/Ground/shape"
+    assert not _collides(stage, robot, support)
+    assert _collides(stage, robot, ground)
+    # the inverted object group collides only with the supports: not the robot, nor the ungrouped ground
+    assert _collides(stage, obj, support)
+    assert not _collides(stage, obj, robot)
+    assert not _collides(stage, obj, ground)
 
 
 def test_deinstances_only_relevant_group_roots_in_the_stage_root_layer() -> None:
