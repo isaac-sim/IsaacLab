@@ -21,7 +21,7 @@ from isaaclab.utils.datasets import DatasetExportMode, EpisodeRecorder, EpisodeR
 
 from isaaclab_mimic.datagen import generation
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 FUSE_STEPS = 40
 
