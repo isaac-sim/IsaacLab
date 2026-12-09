@@ -143,7 +143,7 @@ def create_prim(
         ... )
         Usd.Prim(</World/Parent/Sphere>)
     """
-    from pxr import UsdGeom  # noqa: PLC0415
+    from pxr import Gf, Pcp, Usd, UsdGeom  # noqa: PLC0415
 
     if position is not None and translation is not None:
         raise ValueError("Cannot provide both position and translation. Please provide only one.")
@@ -179,10 +179,32 @@ def create_prim(
     # a world-frame pose is expressed relative to the parent before authoring
     if position is not None:
         translation, orientation = convert_world_pose_to_local(position, orientation, ref_prim=prim.GetParent())
-    standardize_xform_ops(prim, translation, orientation, scale)
     if usd_path is not None:
-        # a translation the caller gives is in the stage's units
-        _convert_reference_units(prim, stage, convert_translation=translation is None)
+        # Resolve the source metrics before authoring the final transform. Caller positions use stage units.
+        arcs = Usd.PrimCompositionQuery(prim).GetCompositionArcs()
+        layer = next((arc.GetTargetLayer() for arc in arcs if arc.GetArcType() == Pcp.ArcTypeReference), None)
+        if layer is not None:
+            up_axis = layer.pseudoRoot.GetInfo(UsdGeom.Tokens.upAxis)
+            if layer.pseudoRoot.HasInfo(UsdGeom.Tokens.upAxis) and up_axis != UsdGeom.GetStageUpAxis(stage):
+                logger.warning(
+                    f"'{layer.identifier}' is {up_axis}-up and the stage is not; its up axis is not converted."
+                )
+            meters_per_unit = layer.pseudoRoot.GetInfo(UsdGeom.Tokens.metersPerUnit)
+            units = (
+                meters_per_unit / UsdGeom.GetStageMetersPerUnit(stage)
+                if layer.pseudoRoot.HasInfo(UsdGeom.Tokens.metersPerUnit)
+                else 1.0
+            )
+            if not math.isclose(units, 1.0):
+                transform = Gf.Transform(UsdGeom.Xformable(prim).GetLocalTransformation())
+                scale = tuple(value * units for value in (transform.GetScale() if scale is None else scale))
+                if translation is None:
+                    translation = tuple(transform.GetTranslation() * units)
+                logger.warning(
+                    f"Converting '{layer.identifier}' to stage units: scale {units:g} at '{prim.GetPath()}'. "
+                    "Inertia, prismatic joint limits and linear drive gains authored in the file are not converted."
+                )
+    standardize_xform_ops(prim, translation, orientation, scale)
     return prim
 
 
@@ -1158,39 +1180,3 @@ def _to_tuple(value: Any) -> tuple[float, ...]:
     if value.ndim != 1:
         raise ValueError(f"Input value is not one dimensional: {value.shape}")
     return tuple(value.tolist())
-
-
-def _convert_reference_units(prim: Usd.Prim, stage: Usd.Stage, convert_translation: bool):
-    """Scales a prim referencing a USD file by the ratio of the file's ``metersPerUnit`` to the stage's.
-
-    The prim is scaled once, when it is created, so the conversion is never applied twice. A warning names what the
-    conversion leaves in the file's units: its physics values, and its up axis when it differs from the stage's.
-
-    Args:
-        prim: The standardized prim referencing the file.
-        stage: The stage the prim is on.
-        convert_translation: Whether the prim's translation came from the file and is converted too.
-    """
-    from pxr import Pcp, Usd, UsdGeom  # noqa: PLC0415
-
-    # a reference that composes nothing (a muted layer, a file without a default prim) has nothing to convert
-    arcs = Usd.PrimCompositionQuery(prim).GetCompositionArcs()
-    layer = next((arc.GetTargetLayer() for arc in arcs if arc.GetArcType() == Pcp.ArcTypeReference), None)
-    if layer is None:
-        return
-    up_axis = layer.pseudoRoot.GetInfo(UsdGeom.Tokens.upAxis)
-    if layer.pseudoRoot.HasInfo(UsdGeom.Tokens.upAxis) and up_axis != UsdGeom.GetStageUpAxis(stage):
-        logger.warning(f"'{layer.identifier}' is {up_axis}-up and the stage is not; its up axis is not converted.")
-    if not layer.pseudoRoot.HasInfo(UsdGeom.Tokens.metersPerUnit):
-        return
-    units = layer.pseudoRoot.GetInfo(UsdGeom.Tokens.metersPerUnit) / UsdGeom.GetStageMetersPerUnit(stage)
-    if not math.isclose(units, 1.0):
-        logger.warning(
-            f"Scaling '{prim.GetPath()}' by {units:g} to convert '{layer.identifier}' to the stage's units. Inertia,"
-            " prismatic joint limits and linear drive gains authored in the file are not converted."
-        )
-        scale_op = UsdGeom.XformOp(prim.GetAttribute("xformOp:scale"))
-        scale_op.Set(scale_op.Get() * units)
-        if convert_translation:
-            translate_op = UsdGeom.XformOp(prim.GetAttribute("xformOp:translate"))
-            translate_op.Set(translate_op.Get() * units)

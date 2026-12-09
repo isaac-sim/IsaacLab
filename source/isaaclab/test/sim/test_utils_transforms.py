@@ -125,13 +125,13 @@ def test_standardize_xform_ops_with_transform_matrix():
     xformable = UsdGeom.Xformable(prim)
 
     # Add transform matrix operation
-    transform_op = xformable.AddTransformOp(UsdGeom.XformOp.PrecisionDouble)
+    transform_op = xformable.AddTransformOp(UsdGeom.XformOp.PrecisionDouble, "authored")
     # a translation and a scale, which the prim keeps without a scale op
     matrix = Gf.Matrix4d().SetScale(Gf.Vec3d(3.0)).SetTranslateOnly(Gf.Vec3d(5.0, 10.0, 15.0))
     transform_op.Set(matrix)
 
     # Verify the transform operation exists
-    assert "xformOp:transform" in prim.GetPropertyNames()
+    assert "xformOp:transform:authored" in prim.GetPropertyNames()
 
     # Get pose before standardization
     pos_before, quat_before = sim_utils.resolve_prim_pose(prim)
@@ -147,7 +147,7 @@ def test_standardize_xform_ops_with_transform_matrix():
     assert_quat_close(quat_before, quat_after, eps=1e-5)
 
     # Verify the transform operation is removed
-    assert "xformOp:transform" not in prim.GetPropertyNames()
+    assert "xformOp:transform:authored" not in prim.GetPropertyNames()
     # Verify standard operations exist
     assert "xformOp:translate" in prim.GetPropertyNames()
     assert "xformOp:orient" in prim.GetPropertyNames()

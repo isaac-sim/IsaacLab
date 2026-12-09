@@ -23,20 +23,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-_INVALID_XFORM_OPS = [
-    "xformOp:rotateX",
-    "xformOp:rotateXZY",
-    "xformOp:rotateY",
-    "xformOp:rotateYXZ",
-    "xformOp:rotateYZX",
-    "xformOp:rotateZ",
-    "xformOp:rotateZYX",
-    "xformOp:rotateZXY",
-    "xformOp:rotateXYZ",
-    "xformOp:transform",
-]
-"""List of invalid xform ops that should be removed."""
-
 _STANDARD_XFORM_OP_ORDER = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
 """Canonical xform op order enforced by :func:`standardize_xform_ops`."""
 
@@ -155,19 +141,6 @@ def standardize_xform_ops(
 
     if scale is not None:
         xform_scale = Gf.Vec3d(scale)
-    elif not any(
-        op.GetOpType()
-        in (
-            UsdGeom.XformOp.TypeScale,
-            UsdGeom.XformOp.TypeScaleX,
-            UsdGeom.XformOp.TypeScaleY,
-            UsdGeom.XformOp.TypeScaleZ,
-            UsdGeom.XformOp.TypeTransform,
-        )
-        for op in xformable.GetOrderedXformOps()
-    ):
-        # no op scales the prim: avoid the round-off of decomposing its matrix
-        xform_scale = Gf.Vec3d(1.0, 1.0, 1.0)
 
     has_reset = xformable.GetResetXformStack()
 
@@ -186,12 +159,8 @@ def standardize_xform_ops(
     # Batch the operations
     with Sdf.ChangeBlock():
         for prop_name in prop_names:
-            if prop_name in _INVALID_XFORM_OPS:
+            if prop_name.startswith("xformOp:") and prop_name not in _STANDARD_XFORM_OP_ORDER:
                 prim.RemoveProperty(prop_name)
-
-        # Remove unitsResolve attribute if present (an ordered one is part of the captured scale)
-        if "xformOp:scale:unitsResolve" in prop_names:
-            prim.RemoveProperty("xformOp:scale:unitsResolve")
 
         # reuse existing standard ops so their precision is preserved; create missing ones as double
         xform_ops = []
