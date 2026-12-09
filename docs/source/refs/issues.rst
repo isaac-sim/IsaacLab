@@ -280,8 +280,8 @@ step. As a result:
   return zero motion vectors.
 
 As a workaround, give each sensor its own engine by setting a different ``log_file_path`` in its
-``renderer_cfg``. Keep the sensor's other renderer settings; lidars need ``motion_bvh="auto"``,
-cameras do not:
+``renderer_cfg``. Keep the sensor's other renderer settings, for example ``motion_bvh="auto"`` for
+lidars:
 
 .. code-block:: python
 
