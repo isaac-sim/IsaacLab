@@ -48,6 +48,20 @@ def _body_variant_selection(
 _BODY_VARIANT_SELECTION = IndexKernelDispatcher(_body_variant_selection, ("selections", "worlds"))
 
 
+@wp.kernel(enable_backward=False)
+def _masked_body_variant_selection(
+    selections: wp.array(dtype=wp.int32),
+    env_mask: wp.array(dtype=wp.bool),
+    bodies_by_world: wp.array(dtype=wp.int32),
+    bodies: wp.array(dtype=wp.int32),
+    variants: wp.array(dtype=wp.int32),
+):
+    world = wp.tid()
+    bodies[world] = bodies_by_world[world]
+    # Newton leaves the bodies of out-of-range variants unchanged.
+    variants[world] = wp.where(env_mask[world], selections[world], -1)
+
+
 class RigidObject(BaseRigidObject):
     """A rigid object asset class.
 
@@ -201,6 +215,47 @@ class RigidObject(BaseRigidObject):
         self._backend_manager.add_model_change(flags)
         env_mask = shared_kernels.mask_from_ids(env_ids, self._ALL_INDICES, self._ALL_ENV_MASK, self._index_env_mask)
         self._backend_manager.invalidate_body_state(env_mask, consume_mask=env_mask is self._index_env_mask)
+        self.data._reset_body_com_pose_b_dependents()
+
+    def write_mesh_variant_to_sim_mask(
+        self,
+        variant_ids: torch.Tensor | wp.array,
+        env_mask: wp.array | None = None,
+    ) -> None:
+        """Select native geometry and inertial properties for the masked environments.
+
+        Like :meth:`write_mesh_variant_to_sim`, but over a mask, so that a CUDA graph can capture it.
+
+        .. note::
+            This method expects full data: the variants of every environment, of which the masked ones are selected.
+
+        Args:
+            variant_ids: Variant ID per environment, int32, in the spawner's list order. Shape is (num_instances,).
+            env_mask: Environment mask. If None, every environment is selected. Shape is (num_instances,).
+        """
+        if not self.is_initialized:
+            raise RuntimeError("Mesh variant selection requires an initialized rigid object.")
+        if self._variant_body_indices is None:
+            raise NotImplementedError(
+                "Reset-time mesh variant selection is unavailable for this spawner and Newton backend configuration."
+            )
+        if env_mask is None:
+            env_mask = self._ALL_ENV_MASK
+        if isinstance(variant_ids, torch.Tensor):
+            variant_ids = wp.from_torch(variant_ids.to(torch.int32), dtype=wp.int32)
+        if variant_ids.shape != (self.num_instances,):
+            raise ValueError("Mesh variants require one selection per environment.")
+        bodies, variants = self._variant_selection_bodies, self._variant_selection_ids
+        wp.launch(
+            _masked_body_variant_selection,
+            dim=self.num_instances,
+            inputs=[variant_ids, env_mask, self._variant_body_indices],
+            outputs=[bodies, variants],
+            device=self.device,
+        )
+        flags = self._backend_manager.backend.model.select_body_variants(variants, bodies=bodies)
+        self._backend_manager.add_model_change(flags)
+        self._backend_manager.invalidate_body_state(env_mask)
         self.data._reset_body_com_pose_b_dependents()
 
     def write_data_to_sim(self) -> None:

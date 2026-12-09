@@ -207,6 +207,25 @@ class BaseRigidObject(AssetBase):
         """
         raise NotImplementedError(f"Backend {self.__backend_name__!r} does not support reset-time mesh selection.")
 
+    def write_mesh_variant_to_sim_mask(
+        self,
+        variant_ids: torch.Tensor | wp.array,
+        env_mask: wp.array | None = None,
+    ) -> None:
+        """Select the configured shape and inertial variant of the masked environments.
+
+        Like :meth:`write_mesh_variant_to_sim`, but over a mask, so that a CUDA graph can capture it on backends that
+        support reset-time selection.
+
+        .. note::
+            This method expects full data: the variants of every environment, of which the masked ones are selected.
+
+        Args:
+            variant_ids: Variant ID per environment, int32, in the spawner's list order. Shape is (num_instances,).
+            env_mask: Environment mask. If None, every environment is selected. Shape is (num_instances,).
+        """
+        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not support reset-time mesh selection.")
+
     @abstractmethod
     def write_root_pose_to_sim_index(
         self,

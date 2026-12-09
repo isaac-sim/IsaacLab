@@ -38,6 +38,10 @@ class InteractiveSceneData:
       [rad/s], in the world frame;
     - ``body_link_pose_w``: ``wp.transformf`` per world and body, in the world frame.
 
+    Rigid objects spawned with several mesh variants also provide ``mesh_variant_ids`` on Newton: the variant of each
+    world's object, ``wp.int32`` in the spawner's order. Writing it selects the variant's shapes and inertial
+    properties; its commit reloads them, so events that randomize them must run after it is committed.
+
     Articulations provide ``body_com_vel_w`` (a world-frame ``wp.spatial_vectorf`` per world and body, linear [m/s]
     then angular [rad/s]). They also provide ``joint_pos``, ``joint_vel``, ``joint_acc`` [rad/s^2 or m/s^2],
     ``default_joint_pos``, ``default_joint_vel``, ``joint_pos_target``, ``joint_effort_target``,
@@ -50,8 +54,8 @@ class InteractiveSceneData:
     Contact sensors provide ``net_forces_w`` [N] and their histories ``net_forces_w_history`` and
     ``net_normal_forces_w_history`` (``wp.vec3f``, most recent first), and the air and contact times
     ``current_air_time``, ``last_air_time``, ``current_contact_time``, and ``last_contact_time``, per world and body.
-    Sensors with filter objects also provide ``normal_force_matrix_w`` (``wp.vec3f``) [N] per world, body, and
-    filter.
+    Sensors with filter objects also provide ``normal_force_matrix_w`` and ``force_matrix_w``, the normal and the
+    total (normal and friction) force (``wp.vec3f``) [N] per world, body, and filter.
 
     Ray casters provide their position ``pos_w`` [m] per world and their hit points ``ray_hits_w`` [m] (``wp.vec3f``,
     infinite for misses) per world and ray, both in the world frame.
@@ -158,6 +162,13 @@ class InteractiveSceneData:
                     ),
                 }
 
+            if name in scene.rigid_objects and asset.num_mesh_variants > 1 and capturable:
+                views["mesh_variant_ids"] = asset.mesh_variant_ids
+                fields["mesh_variant_ids"] = FieldSchema((), wp.int32, writable=True)
+                state["mesh_variant_ids"] = lambda mask, a=asset, v=views["mesh_variant_ids"]: (
+                    a.write_mesh_variant_to_sim_mask(variant_ids=v.warp, env_mask=mask)
+                )
+
             self._writers |= {FieldSelector(name, field): writer for field, writer in state.items()}
             entities[name] = EntitySchema(names=names, fields=fields)
             self._views[name] = views
@@ -181,6 +192,7 @@ class InteractiveSceneData:
                 "net_forces_w_history": data.net_forces_w_history,
                 "net_normal_forces_w_history": data.net_normal_forces_w_history,
                 "normal_force_matrix_w": data.normal_force_matrix_w,
+                "force_matrix_w": data.force_matrix_w,
             }
             times = {
                 "current_air_time": data.current_air_time,
@@ -193,6 +205,7 @@ class InteractiveSceneData:
                 "net_forces_w_history": FieldSchema(("history", "bodies"), wp.vec3f),
                 "net_normal_forces_w_history": FieldSchema(("history", "bodies"), wp.vec3f),
                 "normal_force_matrix_w": FieldSchema(("bodies", "filters"), wp.vec3f),
+                "force_matrix_w": FieldSchema(("bodies", "filters"), wp.vec3f),
                 **dict.fromkeys(times, FieldSchema(("bodies",))),
             }
 

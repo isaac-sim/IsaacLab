@@ -151,6 +151,36 @@ def test_native_selection_preserves_initial_worlds_and_unused_variant(device: st
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
+def test_masked_selection_takes_the_variant_ids_in_place_inside_a_graph(device: str) -> None:
+    """MDP2 writes the variants into :attr:`mesh_variant_ids` and commits them over a mask, in a CUDA graph."""
+    sim_cfg = SimulationCfg(
+        device=device,
+        gravity=(0.0, 0.0, 0.0),
+        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False), use_cuda_graph=False),
+    )
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        sim._app_control_on_stop_handle = None
+        scene = InteractiveScene(_VariantSceneCfg(num_envs=2, env_spacing=2.0))
+        sim.register_interactive_scene(scene)
+        sim.reset()
+        asset = scene["object"]
+        ids = asset.mesh_variant_ids.torch
+        torch.testing.assert_close(asset.data.body_mass.torch[:, 0].cpu(), torch.tensor([1.0, 8.0]))
+
+        mask = wp.array([True, False], dtype=wp.bool, device=device)
+        with wp.ScopedCapture(device=device) as capture:
+            asset.write_mesh_variant_to_sim_mask(asset.mesh_variant_ids.warp, mask)
+        ids[0] = 1
+        wp.capture_launch(capture.graph)
+        torch.testing.assert_close(asset.data.body_mass.torch[:, 0].cpu(), torch.tensor([8.0, 8.0]))
+        ids[0] = 0
+        mask.fill_(True)
+        wp.capture_launch(capture.graph)
+        torch.testing.assert_close(asset.data.body_mass.torch[:, 0].cpu(), torch.tensor([1.0, 8.0]))
+        torch.testing.assert_close(ids.cpu(), torch.tensor([0, 1], dtype=torch.int32))
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_semantic_worlds_choose_initial_variants(device: str) -> None:
     """Semantic rules select the right native variants, including inherited wrapper tags."""
 

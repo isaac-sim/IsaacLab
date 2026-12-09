@@ -15,3 +15,6 @@
   :data:`~isaaclab_experimental.mdp2.mdp.below`, :data:`~isaaclab_experimental.mdp2.mdp.lin_vel_xy_command_error`, and
   :data:`~isaaclab_experimental.mdp2.mdp.ang_vel_z_command_error`.
 * Added a build error for recorded quantities that log under one tag.
+* Added a writable ``mesh_variant_ids`` field of rigid objects spawned with mesh variants on Newton, whose commit
+  selects the variants of the masked worlds inside CUDA graphs, and the ``force_matrix_w`` field of contact sensors
+  with filter objects, the total force against each filter object.

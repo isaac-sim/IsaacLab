@@ -13,3 +13,5 @@
   where its actuator group keeps them: the solver's joint gains for implicit groups, the models' for explicit groups,
   and the controllers' for Newton-executed groups. Backends write the solver's through
   :meth:`~isaaclab.actuators.ActuatorControl.write_joint_gains_mask`.
+* Added :meth:`~isaaclab.assets.BaseRigidObject.write_mesh_variant_to_sim_mask`, which selects the mesh variants of
+  the masked environments.
