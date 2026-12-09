@@ -349,7 +349,6 @@
 
     const select = (options, value) => {
         const input = document.createElement("select");
-        input.dataset.selectPicker = "";
         for (const [key, text] of options) {
             input.append(new Option(text, key));
         }

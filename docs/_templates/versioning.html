@@ -6,7 +6,7 @@
           <div  style ="text-align:center;">
             <label for="version-select" style="font-weight: bold; display: block;">Version</label>
           </div>
-          <select data-select-picker id="version-select" class="version-dropdown" style="margin: 0 auto; display: block;" onchange="location = this.value;">
+          <select id="version-select" class="version-dropdown" style="margin: 0 auto; display: block;" onchange="location = this.value;">
             {%- for item in versions.branches %}
             <option value="{{ item.url }}" {% if item == current_version %}selected{% endif %}>{{ item.name }}</option>
             {%- endfor %}

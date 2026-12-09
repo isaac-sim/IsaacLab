@@ -1,0 +1,49 @@
+/*
+ * Copyright (c) 2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+ * All rights reserved.
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
+/* What every docs picker shares (select-picker-common.js): the hidden select, its size, and one entry of its list. */
+.select-picker {
+    --select-picker-list-height: min(24rem, 60vh);
+    position: relative;
+    font-size: 0.875rem;
+}
+
+.select-picker-native {
+    display: none !important;
+}
+
+.select-picker-entry {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+    min-width: 0;
+}
+
+.select-picker-thumb {
+    flex: none;
+    width: 3rem;
+    height: 2.25rem;
+    object-fit: cover;
+    border-radius: 4px;
+    background: var(--pst-color-surface);
+}
+
+.select-picker-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+/* Task names that share a long prefix differ only at the end, so a name wraps rather than being cut short. */
+.select-picker-label {
+    overflow-wrap: anywhere;
+}
+
+.select-picker-detail {
+    color: var(--pst-color-text-muted);
+    font-size: 0.8em;
+}

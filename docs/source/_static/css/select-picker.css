@@ -5,318 +5,74 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-/* Dropdown for <select data-select-picker>; see select-picker.js. */
-
-.select-picker-native {
-    display: none !important;
-}
-
-.select-picker-trigger {
-    display: inline-flex;
-    min-width: 0;
-    max-width: 100%;
-    vertical-align: middle;
-}
-
-.select-picker-control {
-    display: flex;
-    flex: 1 1 auto;
-    align-items: center;
-    gap: 0.5rem;
+/* The docs picker drawn by select-picker.js: a text box with a chevron, and the list under it, in the page. */
+.select-picker-input {
     box-sizing: border-box;
     width: 100%;
-    min-width: 0;
     min-height: 2.4rem;
-    margin: 0;
-    padding: 0.35rem 0.6rem;
-    border: 1px solid var(--pst-color-border);
+    padding: 0.35rem 2rem 0.35rem 0.6rem;
+    border: 1px solid var(--environment-border, var(--pst-color-border));
     border-radius: 6px;
     color: var(--pst-color-text-base);
     background: var(--pst-color-background);
     font: inherit;
-    line-height: 1.3;
-    text-align: left;
-    cursor: pointer;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.select-picker-control::after {
-    flex: none;
-    width: 1rem;
-    height: 1rem;
-    background: var(--pst-color-text-muted);
-    content: "";
-    --select-picker-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-    /* Chrome before 120 and Safari before 15.4 know only the prefixed form; without it the box is filled. */
-    -webkit-mask: no-repeat center / contain var(--select-picker-icon);
-    mask: no-repeat center / contain var(--select-picker-icon);
-    transition: transform 0.15s ease;
-}
-
-.select-picker-control:hover {
-    border-color: color-mix(in srgb, var(--pst-color-primary) 55%, var(--pst-color-border));
-}
-
-.select-picker-control:is(:focus-visible, :has(:focus-visible), .is-open) {
-    outline: none;
-    border-color: var(--pst-color-primary);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--pst-color-primary) 22%, transparent);
-}
-
-.select-picker-control.is-open::after {
-    transform: rotate(180deg);
-}
-
-.select-picker-control.is-disabled {
-    cursor: not-allowed;
-    opacity: 0.55;
-}
-
-.select-picker-value {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.select-picker-backdrop {
-    display: none;
-}
-
-.select-picker-panel {
+.select-picker::after {
     position: absolute;
-    z-index: 1090;
-    /* Placed by select-picker.js; this also clears the user-agent popover box (inset 0, auto margins). */
-    inset: auto;
-    box-sizing: border-box;
-    width: max-content;
-    height: auto;
-    /* --select-picker-room: the width of the visible part of the page, set by select-picker.js. */
-    max-width: min(40rem, var(--select-picker-room, calc(100vw - 16px)));
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
-    border: 1px solid var(--pst-color-border);
-    border-radius: 10px;
+    top: 50%;
+    right: 0.75rem;
+    width: 0.45rem;
+    height: 0.45rem;
+    border: solid var(--pst-color-text-muted);
+    border-width: 0 2px 2px 0;
+    content: "";
+    pointer-events: none;
+    transform: translateY(-70%) rotate(45deg);
+}
+
+.select-picker-input::placeholder {
     color: var(--pst-color-text-base);
-    background: var(--pst-color-background);
-    box-shadow:
-        0 2px 6px color-mix(in srgb, var(--pst-color-shadow) 18%, transparent),
-        0 16px 40px color-mix(in srgb, var(--pst-color-shadow) 28%, transparent);
-    font-family: var(--pst-font-family-base);
-    font-size: 0.9rem;
-    line-height: 1.3;
-    animation: select-picker-in 0.12s ease-out;
-}
-
-@keyframes select-picker-in {
-    from {
-        opacity: 0;
-        transform: translateY(-4px);
-    }
-}
-
-.select-picker-search-row {
-    display: flex;
-    padding: 0.5rem;
-    border-bottom: 1px solid var(--pst-color-border);
-}
-
-.select-picker-search-row[hidden] {
-    display: none;
-}
-
-.select-picker-search {
-    flex: 1 1 auto;
-    box-sizing: border-box;
-    width: 100%;
-    min-width: 0;
-    min-height: 2.2rem;
-    margin: 0;
-    padding: 0.3rem 0.6rem 0.3rem 2rem;
-    border: 1px solid var(--pst-color-border);
-    border-radius: 6px;
-    color: inherit;
-    background:
-        no-repeat 0.6rem center / 0.95rem
-        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='4.5'/%3E%3Cpath d='M10.5 10.5L14 14'/%3E%3C/svg%3E"),
-        var(--pst-color-surface);
-    font-family: var(--pst-font-family-base);
-    /* 16px keeps iOS Safari from zooming the page when the field takes focus. */
-    font-size: 16px;
-}
-
-.select-picker-search:focus {
-    outline: none;
-    border-color: var(--pst-color-primary);
+    opacity: 0.6;
 }
 
 .select-picker-list {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 4px);
+    left: 0;
     box-sizing: border-box;
-    max-height: 24rem;
-    padding: 0.3rem;
-    overflow: hidden auto;
+    width: 100%;
+    max-height: var(--select-picker-list-height);
+    padding: 0.25rem;
+    overflow-y: auto;
     overscroll-behavior: contain;
-    outline: none;
-}
-
-.select-picker-group + .select-picker-group {
-    margin-top: 0.25rem;
-}
-
-.select-picker-group-label {
-    padding: 0.45rem 0.6rem 0.25rem;
-    color: var(--pst-color-text-muted);
+    border: 1px solid var(--pst-color-border);
+    border-radius: 6px;
     background: var(--pst-color-background);
-    font-size: 0.7rem;
+    box-shadow: 0 6px 24px rgb(0 0 0 / 18%);
+}
+
+.select-picker-group {
+    padding: 0.5rem 0.5rem 0.25rem;
+    color: var(--pst-color-text-muted);
+    font-size: 0.75rem;
     font-weight: 600;
-    letter-spacing: 0.05em;
     text-transform: uppercase;
 }
 
 .select-picker-option {
-    display: flex;
-    align-items: center;
-    gap: 0.65rem;
-    min-height: 2.25rem;
-    padding: 0.35rem 0.6rem;
-    border-radius: 6px;
+    padding: 0.4rem 0.5rem;
+    border-radius: 4px;
     cursor: pointer;
 }
 
-.select-picker-option.active {
-    background: color-mix(in srgb, var(--pst-color-primary) 13%, transparent);
-}
-
-.select-picker-option.selected {
-    color: var(--pst-color-primary);
-}
-
-.select-picker-option.selected .select-picker-label {
-    font-weight: 600;
-}
-
-.select-picker-option[aria-disabled="true"] {
-    cursor: not-allowed;
-    opacity: 0.5;
-}
-
-.select-picker-thumb {
-    flex: none;
-    width: 3.2rem;
-    height: 2.1rem;
-    border-radius: 4px;
-    object-fit: cover;
-    background: var(--pst-color-surface);
-}
-
-.select-picker-text {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    min-width: 0;
-}
-
-/* Task names that share a long prefix differ only at the end, so a name wraps rather than being cut short. */
-.select-picker-label {
-    overflow-wrap: anywhere;
-}
-
-.select-picker-detail {
-    overflow: hidden;
-    color: var(--pst-color-text-muted);
-    font-size: 0.75rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.select-picker-option .highlight {
-    border-radius: 2px;
-    background: color-mix(in srgb, var(--pst-color-primary) 28%, transparent);
-}
-
-.select-picker-check {
-    flex: none;
-    width: 1rem;
-    height: 1rem;
-}
-
-.select-picker-option.selected .select-picker-check {
-    background: currentColor;
-    --select-picker-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3L13 4.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-    -webkit-mask: no-repeat center / contain var(--select-picker-icon);
-    mask: no-repeat center / contain var(--select-picker-icon);
-}
-
-.select-picker-status {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+.select-picker-option:hover,
+.select-picker-option[aria-selected="true"] {
+    background: color-mix(in srgb, var(--pst-color-primary) 14%, transparent);
 }
 
 .select-picker-empty {
-    padding: 1rem 0.6rem;
+    padding: 0.5rem;
     color: var(--pst-color-text-muted);
-    text-align: center;
-}
-
-@media (pointer: coarse) {
-    .select-picker-option {
-        min-height: 2.9rem;
-    }
-}
-
-/* Narrow screens: a bottom sheet over a dimmed page instead of a dropdown. */
-@media (max-width: 640px) {
-    .select-picker-backdrop:not([hidden]) {
-        position: fixed;
-        inset: 0;
-        z-index: 1089;
-        display: block;
-        background: rgb(0 0 0 / 40%);
-    }
-
-    .select-picker-panel {
-        position: fixed;
-        inset: auto 0 0 0;
-        width: auto;
-        max-width: none;
-        border-width: 1px 0 0;
-        border-radius: 14px 14px 0 0;
-        animation-name: select-picker-sheet-in;
-        animation-duration: 0.18s;
-    }
-
-    @keyframes select-picker-sheet-in {
-        from {
-            transform: translateY(100%);
-        }
-    }
-}
-
-/* Forced colors replace backgrounds and drop shadows, so the focused control and the option the arrow keys reached
-   are outlined instead. */
-@media (forced-colors: active) {
-    .select-picker-control:is(:focus-visible, :has(:focus-visible), .is-open) {
-        outline: 2px solid Highlight;
-        outline-offset: 2px;
-    }
-
-    .select-picker-option.active {
-        outline: 2px solid Highlight;
-        outline-offset: -2px;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .select-picker-control,
-    .select-picker-control::after,
-    .select-picker-panel {
-        transition: none;
-        animation: none;
-    }
 }

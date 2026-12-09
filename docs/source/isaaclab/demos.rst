@@ -28,11 +28,11 @@ from the repository root and select any required extras as described in
        <div class="environment-command-row demo-command-options">
          <label class="environment-selector environment-selector-physics">
            <span>--physics</span>
-           <select data-select-picker data-demo-field="physics" aria-label="Physics backend"></select>
+           <select data-demo-field="physics" aria-label="Physics backend"></select>
          </label>
          <label class="environment-selector environment-selector-renderer">
            <span>--viz</span>
-           <select data-select-picker data-demo-field="visualizer" aria-label="Visualizer"></select>
+           <select data-demo-field="visualizer" aria-label="Visualizer"></select>
          </label>
        </div>
        <p class="demo-command-description" data-demo-description></p>

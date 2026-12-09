@@ -27,7 +27,7 @@ Select ``newton_steel`` under ``physics=`` for tasks that offer the Steel solver
          </div>
          <label class="environment-inline-field">
            <span>--rl_library</span>
-           <select data-select-picker data-environment-field="rl" aria-label="RL library"></select>
+           <select data-environment-field="rl" aria-label="RL library"></select>
          </label>
          <label class="environment-inline-field environment-task-field">
            <span>--task</span>
@@ -37,15 +37,15 @@ Select ``newton_steel`` under ``physics=`` for tasks that offer the Steel solver
        <div class="environment-command-row environment-command-row-options">
          <label class="environment-selector environment-selector-physics">
            <span>physics=</span>
-           <select data-select-picker data-environment-field="physics" aria-label="Physics preset"></select>
+           <select data-environment-field="physics" aria-label="Physics preset"></select>
          </label>
          <label class="environment-selector environment-selector-renderer">
            <span>renderer=</span>
-           <select data-select-picker data-environment-field="renderer" aria-label="Renderer preset"></select>
+           <select data-environment-field="renderer" aria-label="Renderer preset"></select>
          </label>
          <label class="environment-selector environment-selector-preset">
            <span>presets=</span>
-           <select data-select-picker data-environment-field="presets" aria-label="Domain preset"></select>
+           <select data-environment-field="presets" aria-label="Domain preset"></select>
          </label>
          <label class="environment-checkpoint-toggle">
            <input type="checkbox" data-environment-field="checkpoint">
@@ -170,7 +170,7 @@ Available Tasks
        </label>
        <label class="environment-task-filter">
          <span class="visually-hidden">Task category</span>
-         <select data-select-picker data-task-category aria-label="Task category">
+         <select data-task-category aria-label="Task category">
            <option value="all">All categories</option>
            <option value="classic">Classic control</option>
            <option value="manipulation">Manipulation</option>

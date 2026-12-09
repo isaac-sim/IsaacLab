@@ -351,14 +351,12 @@ html_last_updated_fmt = ""  # to reveal the build date in the pages meta
 html_static_path = ["source/_static"]
 html_css_files = [
     "css/custom.css",
-    "css/select-picker.css",
     "css/environment-browser.css",
     "css/demo-browser.css",
     "css/guide-browser.css",
     "css/foveation-viewer.css",
 ]
 html_js_files = [
-    "css/select-picker.js",
     "css/environment-browser.js",
     "css/demo-browser.js",
     "css/guide-browser.js",
@@ -711,6 +709,23 @@ def update_environment_browser(app):
     subprocess.run([sys.executable, tool], check=True)
 
 
+# The searchable picker (select-picker-*), loaded only on pages with a ``<select data-select-picker>``.
+select_picker_files = [
+    "css/select-picker-common.css",
+    "css/select-picker.css",
+    "css/select-picker-common.js",
+    "css/select-picker.js",
+]
+
+
+def add_select_picker(app, pagename, templatename, context, doctree):
+    """Add the picker's files to a page that uses it."""
+    if "data-select-picker" in context.get("body", ""):
+        for name in select_picker_files:
+            (app.add_css_file if name.endswith(".css") else app.add_js_file)(name)
+
+
 def setup(app):
     app.connect("autodoc-skip-member", skip_member)
+    app.connect("html-page-context", add_select_picker)
     app.connect("builder-inited", update_environment_browser)

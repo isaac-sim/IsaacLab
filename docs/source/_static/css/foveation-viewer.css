@@ -63,7 +63,7 @@ html[data-theme="dark"] .fovi-viewer {
 }
 
 .fovi-control input[type="range"],
-.fovi-control :is(select, .select-picker-trigger) {
+.fovi-control select {
     width: 100%;
     min-width: 0;
     accent-color: var(--fovi-accent);
