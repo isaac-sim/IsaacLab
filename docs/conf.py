@@ -709,20 +709,11 @@ def update_environment_browser(app):
     subprocess.run([sys.executable, tool], check=True)
 
 
-# The searchable picker (select-picker-*), loaded only on pages with a ``<select data-select-picker>``.
-select_picker_files = [
-    "css/select-picker-common.css",
-    "css/select-picker.css",
-    "css/select-picker-common.js",
-    "css/select-picker.js",
-]
-
-
 def add_select_picker(app, pagename, templatename, context, doctree):
-    """Add the picker's files to a page that uses it."""
+    """Add the searchable picker's files to a page with a ``<select data-select-picker>``."""
     if "data-select-picker" in context.get("body", ""):
-        for name in select_picker_files:
-            (app.add_css_file if name.endswith(".css") else app.add_js_file)(name)
+        app.add_css_file("css/select-picker.css")
+        app.add_js_file("css/select-picker.js")
 
 
 def setup(app):

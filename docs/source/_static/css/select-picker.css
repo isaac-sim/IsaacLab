@@ -5,7 +5,17 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-/* The docs picker drawn by select-picker.js: a text box with a chevron, and the list under it, in the page. */
+/* The docs picker drawn by select-picker.js: a text box with a chevron in place of the hidden select, and the list
+   under it, in the page. */
+.select-picker {
+    position: relative;
+    font-size: 0.875rem;
+}
+
+.select-picker-native {
+    display: none !important;
+}
+
 .select-picker-input {
     box-sizing: border-box;
     width: 100%;
@@ -43,7 +53,7 @@
     left: 0;
     box-sizing: border-box;
     width: 100%;
-    max-height: var(--select-picker-list-height);
+    max-height: min(24rem, 60vh);
     padding: 0.25rem;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -75,4 +85,36 @@
 .select-picker-empty {
     padding: 0.5rem;
     color: var(--pst-color-text-muted);
+}
+
+.select-picker-entry {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+    min-width: 0;
+}
+
+.select-picker-thumb {
+    flex: none;
+    width: 3rem;
+    height: 2.25rem;
+    object-fit: cover;
+    border-radius: 4px;
+    background: var(--pst-color-surface);
+}
+
+.select-picker-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+/* Task names that share a long prefix differ only at the end, so a name wraps rather than being cut short. */
+.select-picker-label {
+    overflow-wrap: anywhere;
+}
+
+.select-picker-detail {
+    color: var(--pst-color-text-muted);
+    font-size: 0.8em;
 }

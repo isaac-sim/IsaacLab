@@ -166,5 +166,5 @@ def test_escape_and_a_click_outside_close_the_list(page):
 def test_only_pages_with_a_picker_load_it():
     if not (DOCS_BUILD / ENVIRONMENTS).is_file():
         pytest.skip(f"no docs build at {DOCS_BUILD}")
-    assert "select-picker-common.js" in (DOCS_BUILD / ENVIRONMENTS).read_text()
-    assert "select-picker-common.js" not in (DOCS_BUILD / "source/isaaclab/demos.html").read_text()
+    assert "css/select-picker.js" in (DOCS_BUILD / ENVIRONMENTS).read_text()
+    assert "css/select-picker.js" not in (DOCS_BUILD / "source/isaaclab/demos.html").read_text()
