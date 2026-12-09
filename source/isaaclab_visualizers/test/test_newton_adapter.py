@@ -1159,7 +1159,7 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
     sim._has_gui = sim._xr_enabled = False
     sim.get_setting = lambda name: False
     sim._physics_step_count, sim._backend_registry = 0, []
-    sim.backend_manager = Mock()
+    sim.backend_manager = Mock(step=Mock(return_value=1))
     sim._scene_data_provider = SimpleNamespace(num_envs=2)
     sim._visualizers = [visualizer]
     BaseVisualizer.initialize(visualizer, sim, cameras=[camera])

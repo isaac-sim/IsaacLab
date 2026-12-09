@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from pxr import Sdf, Usd
 
-from isaaclab.renderers._rtx_renderer_cfg import _RTX_MINIMAL_MODE_ATTR, _RTX_RENDER_MODE_ATTR, _resolve_rtx_render_mode
+from isaaclab.renderers.rtx_renderer_cfg import RTX_MINIMAL_MODE_ATTR, RTX_RENDER_MODE_ATTR, resolve_rtx_render_mode
 
 from .ovrtx_renderer_cfg import RtxRenderMode
 
@@ -146,7 +146,7 @@ def build_render_product_as_string(
     """
     data_types = list(spec.cfg.data_types)
     render_var_configs = get_render_var_configs(data_types, render_data.render_scope_name)
-    render_mode, minimal_mode = _resolve_rtx_render_mode(spec.cfg.render_settings, data_types)
+    render_mode, minimal_mode = resolve_rtx_render_mode(spec.cfg.render_settings, data_types)
 
     background_color = spec.cfg.background_color
     if background_color is None:
@@ -224,7 +224,7 @@ def Scope "{render_data.render_scope_name}"
     for product in render_data.products:
         prim = stage.GetPrimAtPath(product.path)
         for name, (type_name, value) in spec.cfg.render_settings.items():
-            if name in (_RTX_RENDER_MODE_ATTR, _RTX_MINIMAL_MODE_ATTR):
+            if name in (RTX_RENDER_MODE_ATTR, RTX_MINIMAL_MODE_ATTR):
                 continue
             prim.CreateAttribute(name, getattr(Sdf.ValueTypeNames, type_name)).Set(value)
     return stage.GetRootLayer().ExportToString()

@@ -3,6 +3,22 @@ Changelog
 
 .. towncrier release notes start
 
+21.0.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the collision pipeline to be built once with the solver's contact capacity as its rigid contact capacity,
+  for solvers that copy the contacts into a buffer of their own (MuJoCo Warp with ``use_mujoco_contacts=False``),
+  unless an explicit pipeline or model contact capacity is larger, instead of
+  growing the contacts after construction. The solver copies at most its capacity, so the simulation is unchanged
+  while the contacts fit it.
+* Changed :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.njmax` to default to ``None``, which lets the solver
+  size the constraint capacity from the model, consistent with ``nconmax``. Set ``njmax=300`` to keep the
+  previous fixed capacity.
+
+
 21.0.0 (2026-12-05)
 ~~~~~~~~~~~~~~~~~~~
 
