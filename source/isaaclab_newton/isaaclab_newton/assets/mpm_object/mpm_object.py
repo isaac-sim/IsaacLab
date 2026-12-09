@@ -9,6 +9,7 @@ import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+import newton
 import numpy as np
 import torch
 import warp as wp
@@ -260,7 +261,6 @@ class MPMObject(BaseDeformableObject):
         if self._surface_renderer is None:
             if not self._sim.visualizers:
                 return
-            import newton  # noqa: PLC0415
             from isaaclab_visualizers.newton import ParticleSurfaceRenderer  # noqa: PLC0415
 
             cfg = self.cfg.spawn.visual_surface
