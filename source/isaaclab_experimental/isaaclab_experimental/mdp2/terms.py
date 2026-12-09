@@ -23,6 +23,7 @@ class State:
     shape: tuple[str | int, ...] = ("worlds",)
     initial: float = 0.0  # Value at creation, and on reset when the term has no reset hook
     persistent: bool = False  # Whether it outlives episodes, such as data that the term's ``init`` fills once
+    checkpoint: bool = False  # Whether checkpoints keep it, as training progress that a resumed run continues
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,7 @@ class Term:
     shape: tuple[str | int, ...] = ("worlds",)  # Output shape; other names are dimensions of inputs or int params
     state: dict[str, State] = field(default_factory=dict)
     random: bool = False  # Pass the use's per-world random stream as ``rng``, see :mod:`.rng`
+    params: dict[str, Any] = field(default_factory=dict)  # Defaults of params that a use may leave out
     init: Callable | None = None  # ``fn(ctx, **params)`` run on the host once by ``startup``, to fill the state
     # False for Python hooks that cannot run inside a CUDA graph, such as hooks that read values on the host. They run
     # between the graphs, which splits them.
@@ -102,12 +104,13 @@ class Term:
 
 def hook_arguments(hook: Callable, arguments: Mapping[str, Any]) -> dict[str, Any]:
     """Return the arguments that a Python hook names, or all of them if it takes ``**kwargs``."""
-    names = _keyword_names(hook)
+    names = keyword_names(hook)
     return dict(arguments) if names is None else {name: arguments[name] for name in names if name in arguments}
 
 
 @functools.cache
-def _keyword_names(hook: Callable) -> frozenset[str] | None:
+def keyword_names(hook: Callable) -> frozenset[str] | None:
+    """Return the names of a Python hook's parameters, or None if it takes ``**kwargs``."""
     parameters = inspect.signature(hook).parameters.values()
     if any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters):
         return None
