@@ -21,8 +21,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
 @pytest.fixture(autouse=True)
 def test_setup_teardown():
     """Create a blank new stage for each test."""
-    # Setup: Create a new stage, in meters as SimulationContext authors it
-    UsdGeom.SetStageMetersPerUnit(sim_utils.create_new_stage(), 1.0)
+    # Setup: Create a new stage
+    sim_utils.create_new_stage()
 
     # Yield for the test
     yield
