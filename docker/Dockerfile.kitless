@@ -36,7 +36,6 @@ ENV UV_NO_CACHE=1
 ENV PIP_RETRIES=12
 ENV UV_HTTP_RETRIES=12
 
-# Native build tools remain confined to this stage.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential \
@@ -133,10 +132,13 @@ ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
 # but libOpenGL.so.0 and libEGL.so.1 need libopengl0 and libegl1. libxrender1 is
 # for the Newton GL viewer: pyglet's xlib backend resolves libXrender.so.1 via
 # ctypes at import time and nothing else in this list pulls it in transitively.
+# torch.compile builds its Triton and C++ kernels at run time, so it needs a compiler and the
+# Python headers, which the base image also provides.
 # Own the cache parent before creating volume directories below: OVRTX 0.6 creates
 # its runtime caches in HOME/.cache/ovrtx, alongside the uv and Warp volumes.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
+      build-essential \
       ca-certificates \
       git \
       curl \
@@ -152,6 +154,7 @@ RUN apt-get update \
       libxext6 \
       libxrender1 \
       python3 \
+      python3-dev \
  && rm -rf /var/lib/apt/lists/* \
  && if getent passwd ubuntu >/dev/null; then userdel -r ubuntu; fi \
  && if getent group ubuntu >/dev/null; then groupdel ubuntu; fi \
