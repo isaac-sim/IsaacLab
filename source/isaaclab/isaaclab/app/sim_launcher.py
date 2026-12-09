@@ -33,6 +33,7 @@ from ..physics.physics_manager_cfg import PhysicsCfg
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
 from ..sensors.camera.camera_cfg import CameraCfg
+from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from ..utils.device import set_cuda_device
@@ -57,8 +58,9 @@ class SimulationLauncher:
     """Starts the process runtime a resolved simulation config requires, and stops it.
 
     A backend package subclasses this and names the subclass in its config's ``launcher_type``.
-    :func:`launch_simulation` constructs it, which starts the runtime, and calls :meth:`close` when the
-    simulation ends.
+    :func:`launch_simulation` calls :meth:`resolve_configs` on every required launcher, then constructs each
+    one, which starts its runtime, and calls :meth:`close` when the simulation ends. Validation alone, such as
+    :func:`validate_launch`, does not import launchers.
     """
 
     device: str | None = None
@@ -76,6 +78,19 @@ class SimulationLauncher:
 
         Args:
             exit_code: Exit status of the simulation, for runtimes that end the process.
+        """
+
+    @staticmethod
+    def resolve_configs(configs: tuple[Any, ...]) -> None:
+        """Derive this runtime's settings from every consumer the launch declares.
+
+        :func:`launch_simulation` calls this once per required runtime, after :func:`validate_launch` declares
+        every consumer, including implicit viewer cameras, and before any runtime starts. The default leaves the
+        configurations unchanged.
+
+        Args:
+            configs: Configurations collected from the launch, such as physics, renderer, visualizer, and
+                sensor configurations, including nested ones.
         """
 
 
@@ -133,7 +148,7 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)):
             configs.append(node)
             return node
-        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, CameraCfg, VideoRecorderCfg)):
+        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)):
             configs.append(node)
         if isinstance(node, tuple):
             children = tuple(visit(child) for child in node)
@@ -501,7 +516,11 @@ def launch_simulation(
         for node in configs
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type
     ]
-    launchers = [string_to_callable(launcher_type)(launcher_args) for launcher_type in dict.fromkeys(launcher_types)]
+    launcher_classes = [string_to_callable(launcher_type) for launcher_type in dict.fromkeys(launcher_types)]
+    # Every runtime resolves its settings before the first one starts.
+    for launcher_class in launcher_classes:
+        launcher_class.resolve_configs(configs)
+    launchers = [launcher_class(launcher_args) for launcher_class in launcher_classes]
     # after the launchers, so a started Kit already backs the settings
     device = launcher_args.get("device")
     for launcher in launchers:
