@@ -393,7 +393,6 @@ class DirectRLEnv(gym.Env):
         elif len(reset_env_ids) > 0:
             self.sim.forward()
 
-
         # post-step: step interval event
         if self.cfg.events:
             if "interval" in self.event_manager.available_modes:

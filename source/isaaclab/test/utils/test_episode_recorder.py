@@ -16,7 +16,7 @@ import warp as wp
 from isaaclab.envs.mdp.recorders import record_pre_step
 from isaaclab.utils.datasets import DatasetExportMode, EpisodeData, EpisodeRecorder, EpisodeRecorderCfg
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 
 def test_batched_episode_indices_and_ownership(monkeypatch):
