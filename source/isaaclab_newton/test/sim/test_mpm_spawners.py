@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 import textwrap
@@ -112,7 +111,7 @@ def test_mpm_grid_authors_explicit_particles(stage, visible):
 
 
 def test_mpm_surface_setting_replaces_the_particle_cloud(stage):
-    """A spawner that asks for a surface records its settings for visualizers and authors no point cloud."""
+    """A spawner that asks for a surface authors no point cloud; the asset draws the surface instead."""
     surface = ParticleSurfaceCfg(voxel_size=0.05, threshold=0.4, color=(0.1, 0.2, 0.3))
     cfg = MPMGridCfg(
         lower=(0.0, 0.0, 0.0),
@@ -123,9 +122,6 @@ def test_mpm_surface_setting_replaces_the_particle_cloud(stage):
     )
     cfg.func("/World/Media", cfg)
 
-    recorded = stage.GetPrimAtPath("/World/Media").GetAttribute("isaaclab:particleSurface").Get()
-    assert json.loads(recorded) == json.loads(json.dumps(surface.to_dict()))
-    assert json.loads(recorded)["threshold"] == 0.4
     assert not stage.GetPrimAtPath("/World/Media/Particles")
     assert stage.GetPrimAtPath("/World/Media/geometry/points")
 

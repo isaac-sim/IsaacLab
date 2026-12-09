@@ -30,6 +30,9 @@ from .kernels import (
 )
 from .mpm_object_data import MPMObjectData
 
+_SURFACE_CALLBACK = "mpm_particle_surface"
+"""Name of the render callback that updates the surface; one surface covers all MPM particles of a scene."""
+
 if TYPE_CHECKING:
     from .mpm_object_cfg import MPMObjectCfg
 
@@ -247,6 +250,48 @@ class MPMObject(BaseDeformableObject):
         )
         self._create_buffers()
         self.update(0.0)
+        self._surface_renderer = None
+        if getattr(self.cfg.spawn, "visual_surface", None) is not None:
+            # Visualizers start after the assets, so the surface is created on the first rendered frame.
+            self._sim.add_render_callback(_SURFACE_CALLBACK, self._update_surface)
+
+    def _update_surface(self, _event=None) -> None:
+        """Reconstruct the material's surface and hand it to the visualizers, in place of its particles."""
+        if self._surface_renderer is None:
+            if not self._sim.visualizers:
+                return
+            import newton  # noqa: PLC0415
+            from isaaclab_visualizers.newton import ParticleSurfaceRenderer  # noqa: PLC0415
+
+            cfg = self.cfg.spawn.visual_surface
+            model = self._backend_manager.backend.model
+            surface = newton.geometry.ParticleSurface(
+                voxel_size=cfg.voxel_size,
+                kernel_radius=cfg.kernel_radius,
+                threshold=cfg.threshold,
+                anisotropic=cfg.anisotropic,
+                field_smooth_iterations=cfg.field_smooth_iterations,
+                mesh_smooth_iterations=cfg.mesh_smooth_iterations,
+                max_grid_cells=cfg.max_grid_cells,
+                world_count=max(model.world_count, 1),
+                device=model.device,
+            )
+            self._surface_renderer = ParticleSurfaceRenderer(
+                self._sim.visualizers,
+                surface,
+                path=f"/Visuals/particle_surface_{len(self.cfg.prim_path)}",
+                color=tuple(cfg.color),
+                opacity=cfg.opacity,
+                roughness=cfg.roughness,
+                # Sizing the grid on the fly reads back from the device, which a CUDA graph cannot record.
+                use_cuda_graph=cfg.max_grid_cells is not None,
+                backend_manager=self._backend_manager,
+            )
+            # The surface stands in for the particles.
+            for visualizer in self._sim.visualizers:
+                if hasattr(visualizer, "set_particles_visible"):
+                    visualizer.set_particles_visible(False)
+        self._surface_renderer.update()
 
     def _create_buffers(self):
         self._ALL_INDICES = wp.array(np.arange(self._num_instances, dtype=np.int32), device=self.device)

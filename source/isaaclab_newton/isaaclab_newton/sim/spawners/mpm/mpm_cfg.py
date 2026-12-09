@@ -134,8 +134,9 @@ class MPMParticleSpawnerCfg(SpawnerCfg):
     visual_surface: ParticleSurfaceCfg | None = None
     """Draw the material as a surface instead of individual particles. None draws the particles.
 
-    The Newton visualizer reconstructs the surface on the frames it renders, in its OpenGL and RTX views.
-    All MPM materials of a scene share one surface configuration.
+    The material's :class:`~isaaclab_newton.assets.MPMObject` reconstructs the surface on every rendered frame
+    and shows it in the Newton and Kit visualizers. The surface covers all MPM particles of the scene, so one
+    material's setting applies to all of them.
     """
 
 

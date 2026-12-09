@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -19,8 +18,6 @@ if TYPE_CHECKING:
 from .mpm_cfg import MPMGridCfg, MPMParticleMaterialCfg, MPMParticleSpawnerCfg, MPMPointsCfg
 
 _SIMULATION_POINTS_SUFFIX = "/geometry/points"
-PARTICLE_SURFACE_ATTRIBUTE = "isaaclab:particleSurface"
-"""Attribute of an MPM asset prim that holds its :class:`ParticleSurfaceCfg` as JSON, for visualizers."""
 _PHYSICS_MATERIAL_SUFFIX = "/geometry/physics_material"
 _GRID_JITTER_SEED = 42
 
@@ -93,12 +90,8 @@ def spawn_mpm_particles(
     material = UsdShade.Material.Define(stage, f"{prim_path}{_PHYSICS_MATERIAL_SUFFIX}")
     _author_mpm_material(material.GetPrim(), cfg.material)
     UsdShade.MaterialBindingAPI.Apply(points_prim).Bind(material, materialPurpose="physics")
-    if cfg.visual_surface is not None:
-        # The visualizer reads these settings from the stage and draws the surface instead of the particles.
-        root_prim.CreateAttribute(PARTICLE_SURFACE_ATTRIBUTE, Sdf.ValueTypeNames.String).Set(
-            json.dumps(cfg.visual_surface.to_dict())
-        )
-    elif cfg.visible:
+    # A material drawn as a surface has no particle cloud; its asset reconstructs the surface.
+    if cfg.visible and cfg.visual_surface is None:
         visual_path = f"{prim_path}/Particles"
         visual_points = UsdGeom.Points.Define(stage, visual_path)
         visual_points.CreatePointsAttr(points.GetPointsAttr().Get())
