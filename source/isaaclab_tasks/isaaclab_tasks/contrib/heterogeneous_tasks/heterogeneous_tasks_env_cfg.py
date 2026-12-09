@@ -901,7 +901,7 @@ class TabletopSceneCfg(InteractiveSceneCfg):
     """Robot, robot table, ground, lights, cameras and contact sensor of the VLA benchmark tasks.
 
     An inclusion set samples bounded combinations from the tagged object catalog. The contact sensor
-    senses every rigid object and the gripper link against each other.
+    senses the catalog objects and the gripper link against each other.
     """
 
     clone_cfg = CloneCfg(
@@ -980,8 +980,8 @@ class TabletopSceneCfg(InteractiveSceneCfg):
         offset=CameraCfg.OffsetCfg(pos=(0.011, -0.031, -0.074), rot=(0.57, 0.576, -0.409, -0.42), convention="opengl"),
     )
     contact = ContactSensorCfg(
-        prim_path=f"{{ENV_REGEX_NS}}/([^/]+|{GRIPPER_BODY})",
-        filter_prim_paths_expr=[f"{{ENV_REGEX_NS}}/([^/]+|{GRIPPER_BODY})"],
+        prim_path=f"{{ENV_REGEX_NS}}/(object_[0-9]+|{GRIPPER_BODY})",
+        filter_prim_paths_expr=[f"{{ENV_REGEX_NS}}/(object_[0-9]+|{GRIPPER_BODY})"],
         update_period=0.0,
     )
 
