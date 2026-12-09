@@ -31,7 +31,7 @@ pytestmark = pytest.mark.kitless
             """
 from isaaclab_world_model import TensorSpec, WorldModel, WorldModelSpec
 assert WorldModelSpec(2, 24, output_specs={"object/position": TensorSpec((2, 3), "float32")}).image_size is None
-assert {"spec", "reset", "write", "step", "close"} == WorldModel.__abstractmethods__
+assert {"spec", "reset", "write", "update", "read", "close"} == WorldModel.__abstractmethods__
 """,
         ),
         (
