@@ -8,3 +8,8 @@
 * Added :meth:`~isaaclab.assets.BaseArticulation.set_materials_mask` and
   :meth:`~isaaclab.assets.BaseRigidObject.set_materials_mask`, which set the friction and restitution of every
   shape of the masked bodies, per world and body.
+* Added :attr:`~isaaclab.actuators.ActuatorCollection.stiffness`, :attr:`~isaaclab.actuators.ActuatorCollection.damping`
+  and :meth:`~isaaclab.actuators.ActuatorCollection.set_gains_mask`, which read and write the PD gains of each joint
+  where its actuator group keeps them: the solver's joint gains for implicit groups, the models' for explicit groups,
+  and the controllers' for Newton-executed groups. Backends write the solver's through
+  :meth:`~isaaclab.actuators.ActuatorControl.write_joint_gains_mask`.

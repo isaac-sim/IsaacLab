@@ -341,10 +341,10 @@ With ``diagonal_only``, only Ixx, Iyy, and Izz change.
 def _init_actuator_gains(ctx: TermContext, *, operation: str = "abs", distribution: str = "uniform", **params) -> None:
     """Check the randomization and store the startup gains of the ``joint_ids`` joints."""
     _check_randomization(operation, distribution)
-    asset = ctx.entity("joint_ids")
+    actuators = ctx.entity("joint_ids").actuators
     joint_ids = ctx.inputs["joint_ids"].long()
-    ctx.state["stiffness"].copy_(asset.data.joint_stiffness.torch[:, joint_ids])
-    ctx.state["damping"].copy_(asset.data.joint_damping.torch[:, joint_ids])
+    ctx.state["stiffness"].copy_(actuators.stiffness[:, joint_ids])
+    ctx.state["damping"].copy_(actuators.damping[:, joint_ids])
 
 
 def _randomize_actuator_gains(
@@ -361,20 +361,20 @@ def _randomize_actuator_gains(
     distribution: str = "uniform",
 ) -> None:
     joint_ids = joint_ids.long()
-    env_ids = mask.nonzero().squeeze(-1)
-    if not all(actuator.is_implicit_model for actuator in asset.actuators.values()):
-        raise ValueError("randomize_actuator_gains supports implicit actuators only.")
-
+    actuators = asset.actuators
     # Stiffness and damping draw from separate parts of the stream.
     num_joints = len(joint_ids)
+    gains = {}
     if stiffness_distribution_params is not None:
-        samples = _samples(rng, stiffness_distribution_params, distribution, (num_joints,))[env_ids]
-        values = _apply(stiffness[env_ids], samples, operation)
-        asset.write_joint_stiffness_to_sim_index(stiffness=values, joint_ids=joint_ids, env_ids=env_ids)
+        samples = _samples(rng, stiffness_distribution_params, distribution, (num_joints,))
+        gains["stiffness"] = actuators.stiffness
+        gains["stiffness"][:, joint_ids] = _apply(stiffness, samples, operation)
     if damping_distribution_params is not None:
         samples = _samples(rng, damping_distribution_params, distribution, (num_joints,), offset=num_joints)
-        values = _apply(damping[env_ids], samples[env_ids], operation)
-        asset.write_joint_damping_to_sim_index(damping=values, joint_ids=joint_ids, env_ids=env_ids)
+        gains["damping"] = actuators.damping
+        gains["damping"][:, joint_ids] = _apply(damping, samples, operation)
+    joint_mask = torch.zeros(actuators.num_joints, dtype=torch.bool, device=mask.device).index_fill_(0, joint_ids, True)
+    actuators.set_gains_mask(**gains, joint_mask=wp.from_torch(joint_mask), env_mask=wp.from_torch(mask))
 
 
 randomize_actuator_gains = Term(
@@ -389,7 +389,8 @@ randomize_actuator_gains = Term(
 )
 """Add to, scale, or set the startup stiffness and damping of the ``joint_ids`` joints, one sample per world and joint.
 
-Implicit actuators only, whose gains are the solver's joint gains.
+The gains are those of the actuator groups, through :meth:`~isaaclab.actuators.ActuatorCollection.set_gains_mask`:
+the solver's joint gains for implicit actuators, and the models' or Newton controllers' gains for explicit ones.
 """
 
 

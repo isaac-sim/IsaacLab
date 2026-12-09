@@ -12,3 +12,5 @@
   ``skip_forward`` and invalidate each written asset once, through ``invalidate_state_mask``.
 * Changed :meth:`~isaaclab_experimental.envs.InteractiveSceneData.refresh` to read only the asset fields that terms
   bind, on backends that read asset data from the simulation when it is read, such as OvPhysX.
+* Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_actuator_gains` to randomize the gains of explicit and
+  Newton-executed actuator groups too, through :meth:`~isaaclab.actuators.ActuatorCollection.set_gains_mask`.
