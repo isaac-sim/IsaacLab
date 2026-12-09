@@ -584,9 +584,9 @@ Porting from Arena
 Limitations
 -----------
 
-- OvPhysX reads and writes the scene with synchronizing calls, so its scene writes and the renders run between the
-  graphs of a step. Its gravity is scene-wide: a commit of ``gravity_w`` sets every world's to that of the first
-  committed world. ``randomize_rigid_body_material`` randomizes all the bodies of an asset only.
+- OvPhysX reads and writes the scene with synchronizing calls, so its scene writes, the hooks that take scene
+  entities, and the renders run between the graphs of a step. Its gravity is scene-wide: a commit of ``gravity_w``
+  sets every world's to that of the first committed world.
 - Different robots in different worlds are not supported, since Newton's articulation views need homogeneous worlds;
   different task configs on the same robot are.
 - The environments support Isaac Lab actuators with :attr:`~isaaclab.actuators.ActuatorBase.capturable`, and

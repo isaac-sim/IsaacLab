@@ -1650,6 +1650,34 @@ class BaseArticulation(AssetBase):
         """
         raise NotImplementedError()
 
+    @abstractmethod
+    def set_materials_mask(
+        self,
+        *,
+        static_friction: torch.Tensor | wp.array,
+        dynamic_friction: torch.Tensor | wp.array,
+        restitution: torch.Tensor | wp.array,
+        body_mask: wp.array | None = None,
+        env_mask: wp.array | None = None,
+    ) -> None:
+        """Set the friction and restitution of the collision shapes of all bodies, the same for every shape of a body.
+
+        Newton has one friction coefficient, the static friction. PhysX creates a material per distinct value triple
+        and holds at most 64000, and shapes with compliant contacts keep their contact stiffness, which PhysX stores
+        as a negative restitution.
+
+        .. note::
+            This method expects full data.
+
+        Args:
+            static_friction: Static friction coefficients of all bodies. Shape is (num_instances, num_bodies).
+            dynamic_friction: Dynamic friction coefficients of all bodies. Shape is (num_instances, num_bodies).
+            restitution: Restitution coefficients of all bodies. Shape is (num_instances, num_bodies).
+            body_mask: Body mask. If None, then all the bodies are updated. Shape is (num_bodies,).
+            env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
+        """
+        raise NotImplementedError()
+
     @leapp_tensor_semantics(kind=Kind.JOINT_POSITION, axes_resolver=joint_axes_resolver)
     def set_joint_position_target_index(
         self,

@@ -1065,6 +1065,50 @@ class RigidObject(BaseRigidObject):
         # tell the physics engine that some of the body properties have been updated
         self._backend_manager.add_model_change(ModelFlags.BODY_INERTIAL_PROPERTIES)
 
+    def set_materials_mask(
+        self,
+        *,
+        static_friction: torch.Tensor | wp.array,
+        dynamic_friction: torch.Tensor | wp.array,
+        restitution: torch.Tensor | wp.array,
+        body_mask: wp.array | None = None,
+        env_mask: wp.array | None = None,
+    ) -> None:
+        """Set the friction and restitution of the collision shapes of all bodies using masks.
+
+        Newton has one friction coefficient, the static friction, so ``dynamic_friction`` is unused. The write runs
+        on the device, so graphed pipelines can capture it.
+
+        .. note::
+            This method expects full data.
+
+        Args:
+            static_friction: Static friction coefficients of all bodies. Shape is (num_instances, num_bodies).
+            dynamic_friction: Unused. Shape is (num_instances, num_bodies).
+            restitution: Restitution coefficients of all bodies. Shape is (num_instances, num_bodies).
+            body_mask: Body mask. If None, then all bodies are used. Shape is (num_bodies,).
+            env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
+
+        Raises:
+            ValueError: If the solver shares materials across worlds, like Kamino with its own collision detection.
+        """
+        if self._backend_manager.shares_materials:
+            raise ValueError("The solver shares materials across worlds, so they cannot be set per world.")
+        if env_mask is None:
+            env_mask = self._ALL_ENV_MASK
+        if body_mask is None:
+            body_mask = self._ALL_BODY_MASK
+        self.assert_shape_and_dtype_mask(static_friction, (env_mask, body_mask), wp.float32, "static_friction")
+        self.assert_shape_and_dtype_mask(restitution, (env_mask, body_mask), wp.float32, "restitution")
+        wp.launch(
+            shared_kernels.write_body_materials_to_shapes_mask,
+            dim=self._shape_friction.shape,
+            inputs=[static_friction, restitution, env_mask, body_mask, self._shape_body],
+            outputs=[self._shape_friction, self._shape_restitution],
+            device=self.device,
+        )
+        self._backend_manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
+
     """
     Internal helper.
     """
@@ -1093,6 +1137,15 @@ class RigidObject(BaseRigidObject):
         # Let the rigid object data know that it is fully instantiated and ready to use.
         self.data.is_primed = True
 
+    def _shape_material_bindings(self) -> tuple[wp.array, wp.array]:
+        """Return the friction and restitution of the asset's shapes in the Newton model, per world and shape."""
+        if not self._root_view.shape_count:
+            empty = wp.zeros((self.num_instances, 0), dtype=wp.float32, device=self.device)
+            return empty, empty
+        model = self._backend_manager.backend.model
+        attributes = ("shape_material_mu", "shape_material_restitution")
+        return tuple(self._root_view.get_attribute(attribute, model)[:, 0] for attribute in attributes)
+
     def _create_buffers(self):
         """Create buffers for storing data."""
         # constants
@@ -1110,6 +1163,10 @@ class RigidObject(BaseRigidObject):
         invalidate_graph = self._backend_manager.backend.invalidate_graph
         self._instantaneous_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
         self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
+
+        # shape materials; every shape belongs to the one body
+        self._shape_friction, self._shape_restitution = self._shape_material_bindings()
+        self._shape_body = wp.zeros(self._shape_friction.shape[1], dtype=wp.int32, device=self.device)
 
         # set information about rigid body into data
         self._data.body_names = self.body_names

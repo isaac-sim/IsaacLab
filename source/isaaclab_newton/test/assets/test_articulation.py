@@ -1821,6 +1821,47 @@ def test_set_material_properties(scene: _Scene) -> None:
     scene.sim.backend_manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
 
 
+def test_set_materials_mask_writes_each_body_to_its_shapes(scene: _Scene) -> None:
+    """Each masked body's friction and restitution reach all its shapes in the masked worlds only."""
+    articulation = scene.articulations["floating"]
+    num_envs, num_bodies = articulation.num_instances, articulation.num_bodies
+    model = scene.sim.backend_manager.backend.model
+    configured_mu = model.shape_material_mu.numpy().copy()
+    configured_restitution = model.shape_material_restitution.numpy().copy()
+
+    values = torch.arange(1, num_bodies + 1, device=scene.device, dtype=torch.float32).repeat(num_envs, 1)
+    body_mask = torch.ones(num_bodies, dtype=torch.bool, device=scene.device)
+    body_mask[0] = False
+    env_mask = torch.zeros(num_envs, dtype=torch.bool, device=scene.device)
+    env_mask[-1] = True
+    articulation.set_materials_mask(
+        static_friction=0.1 * values,
+        dynamic_friction=values,
+        restitution=0.01 * values,
+        body_mask=wp.from_torch(body_mask),
+        env_mask=wp.from_torch(env_mask),
+    )
+
+    mu, restitution = model.shape_material_mu.numpy(), model.shape_material_restitution.numpy()
+    body_world, body_labels = model.body_world.numpy(), list(model.body_label)
+    written = 0
+    for shape, body in enumerate(model.shape_body.numpy()):
+        if body < 0 or "/Floating/" not in body_labels[body]:
+            continue
+        public_body = articulation.body_names.index(body_labels[body].rsplit("/", 1)[-1])
+        if body_world[body] == num_envs - 1 and public_body != 0:
+            np.testing.assert_allclose(mu[shape], 0.1 * (public_body + 1), rtol=1e-6)
+            np.testing.assert_allclose(restitution[shape], 0.01 * (public_body + 1), rtol=1e-6)
+            written += 1
+        else:
+            assert mu[shape] == configured_mu[shape] and restitution[shape] == configured_restitution[shape]
+    assert written > 0
+
+    model.shape_material_mu.assign(configured_mu)
+    model.shape_material_restitution.assign(configured_restitution)
+    scene.sim.backend_manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
+
+
 def test_hand_with_tendons_targets_only_given_envs_and_properties_reach_solver(scene: _Scene) -> None:
     """Command fixed tendons for one environment and write fixed-tendon properties through to the MuJoCo solver.
 

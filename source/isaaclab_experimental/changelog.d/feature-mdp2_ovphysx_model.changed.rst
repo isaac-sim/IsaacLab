@@ -1,6 +1,10 @@
-* Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_material` to draw from ``num_buckets`` evenly
-  spaced values of each range, a required parameter as in MDP1, so that PhysX, which holds at most 64000 materials,
-  can create them all. The friction sets both the static and the dynamic friction.
+* Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_material` to draw one value per world and
+  body, which every shape of the body takes, from ``num_buckets`` evenly spaced values of each range, a required
+  parameter as in MDP1, so that PhysX, which holds at most 64000 materials, can create them all. It sets the materials
+  through the assets' ``set_materials_mask``, so it randomizes any bodies on OvPhysX and runs inside CUDA graphs on
+  Newton. The friction sets both the static and the dynamic friction.
+* Changed the MDP builder to run hooks that take scene entities between the CUDA graphs on scenes whose commit cannot
+  be captured, such as OvPhysX's, whose asset writes synchronize with the host.
 * Changed :class:`~isaaclab_experimental.envs.InteractiveSceneData` to commit the joint and root state on every
   backend through the assets' ``write_*_to_sim_mask`` methods, and ``gravity_w`` through
   :meth:`~isaaclab.physics.PhysicsManager.set_gravity_mask`, instead of writing Newton's solver state itself.

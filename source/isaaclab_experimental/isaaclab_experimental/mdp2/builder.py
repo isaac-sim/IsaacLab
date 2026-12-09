@@ -980,7 +980,8 @@ class MDPBuilder:
                 observation=observation,
                 timer=timer,
                 random=term.random,
-                capturable=term.capturable,
+                # Hooks that call scene entities write to the solver like the scene's commit.
+                capturable=term.capturable and (self.schema.capturable_commit or not entities),
                 torch_hooks=context.backend is Backend.WARP and implementation is term.torch,
                 init=term.init,
                 commit=cfg.commit if isinstance(cfg, Event) else False,

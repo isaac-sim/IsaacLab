@@ -2549,6 +2549,48 @@ class Articulation(BaseArticulation):
         # tell the physics engine that some of the body properties have been updated
         self._backend_manager.add_model_change(ModelFlags.BODY_INERTIAL_PROPERTIES)
 
+    def set_materials_mask(
+        self,
+        *,
+        static_friction: torch.Tensor | wp.array,
+        dynamic_friction: torch.Tensor | wp.array,
+        restitution: torch.Tensor | wp.array,
+        body_mask: wp.array | None = None,
+        env_mask: wp.array | None = None,
+    ) -> None:
+        """Set the friction and restitution of the collision shapes of all bodies using masks.
+
+        Newton has one friction coefficient, the static friction, so ``dynamic_friction`` is unused. The write runs
+        on the device, so graphed pipelines can capture it.
+
+        .. note::
+            This method expects full data.
+
+        Args:
+            static_friction: Static friction coefficients of all bodies. Shape is (num_instances, num_bodies).
+            dynamic_friction: Unused. Shape is (num_instances, num_bodies).
+            restitution: Restitution coefficients of all bodies. Shape is (num_instances, num_bodies).
+            body_mask: Body mask. If None, then all bodies are used. Shape is (num_bodies,).
+            env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
+
+        Raises:
+            ValueError: If the solver shares materials across worlds, like Kamino with its own collision detection.
+        """
+        if self._backend_manager.shares_materials:
+            raise ValueError("The solver shares materials across worlds, so they cannot be set per world.")
+        env_mask = self._resolve_mask(env_mask, self._ALL_ENV_MASK)
+        body_mask = self._resolve_mask(body_mask, self._ALL_BODY_MASK)
+        self.assert_shape_and_dtype_mask(static_friction, (env_mask, body_mask), wp.float32, "static_friction")
+        self.assert_shape_and_dtype_mask(restitution, (env_mask, body_mask), wp.float32, "restitution")
+        wp.launch(
+            shared_kernels.write_body_materials_to_shapes_mask,
+            dim=self._shape_friction.shape,
+            inputs=[static_friction, restitution, env_mask, body_mask, self._shape_body],
+            outputs=[self._shape_friction, self._shape_restitution],
+            device=self.device,
+        )
+        self._backend_manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
+
     """
     Operations - Tendons.
     """
@@ -3316,6 +3358,15 @@ class Articulation(BaseArticulation):
         # Let the articulation data know that it is fully instantiated and ready to use.
         self.data.is_primed = True
 
+    def _shape_material_bindings(self) -> tuple[wp.array, wp.array]:
+        """Return the friction and restitution of the asset's shapes in the Newton model, per world and shape."""
+        if not self._root_view.shape_count:
+            empty = wp.zeros((self.num_instances, 0), dtype=wp.float32, device=self.device)
+            return empty, empty
+        model = self._backend_manager.backend.model
+        attributes = ("shape_material_mu", "shape_material_restitution")
+        return tuple(self._root_view.get_attribute(attribute, model)[:, 0] for attribute in attributes)
+
     def _create_buffers(self):
         self._ALL_INDICES = wp.array(np.arange(self.num_instances, dtype=np.int32), device=self.device)
         self._ALL_ENV_MASK = wp.ones((self.num_instances,), dtype=wp.bool, device=self.device)
@@ -3364,6 +3415,12 @@ class Articulation(BaseArticulation):
         if self.data.has_joint_ordering or self.data.has_body_ordering or self.data._joint_coord_map.required:
             self._post_step_callback = self._data._refresh_user_order_state
             self._backend_manager.register_post_step_callback(self._post_step_callback, owner=self)
+        # shape materials, with the public body of each shape
+        self._shape_friction, self._shape_restitution = self._shape_material_bindings()
+        shape_body = np.full(self._shape_friction.shape[1], -1, dtype=np.int32)
+        for body_id, backend_body_id in enumerate(self.map_body_ids_to_backend(list(range(self.num_bodies)))):
+            shape_body[self._root_view.body_shapes[backend_body_id]] = body_id
+        self._shape_body = wp.array(shape_body, dtype=wp.int32, device=self.device)
         # tendon names are set in _process_tendons function
 
         # soft joint position limits (recommended not to be too close to limits).

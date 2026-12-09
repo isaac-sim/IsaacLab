@@ -62,7 +62,8 @@ class Implementation:
     inputs, such as ``inputs={"robot": robot}``, to call any of their methods, and ``cache``, a dict that the use keeps
     across calls for host objects. A capturable Python hook runs once, at capture, and its launches replay: it must not
     read values on the host or draw from Torch's random generators, and its Python branches take the path they took at
-    capture. Mark the term ``capturable=False`` otherwise: it then runs on the host between the graphs.
+    capture. Mark the term ``capturable=False`` otherwise: it then runs on the host between the graphs. A hook that
+    takes scene entities also runs between the graphs on scenes whose commit cannot be captured.
 
     A Warp hook can instead be a function that launches kernels itself, with the Torch arguments plus ``out`` for
     ``compute``, an array of the output shape to fill for every world, and ``rng`` as the stream of every world.

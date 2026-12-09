@@ -47,7 +47,7 @@ class SceneSchema:
     num_worlds: int
     step_dt: float  # Duration of one control step [s]
     entities: Mapping[str, EntitySchema]
-    capturable_commit: bool = True  # Whether a CUDA graph can capture the scene's commit
+    capturable_commit: bool = True  # Whether a CUDA graph can capture the scene's commit, and hooks that call entities
 
 
 class SceneData(Protocol):

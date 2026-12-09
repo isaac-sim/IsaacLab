@@ -50,6 +50,7 @@ from isaaclab_ov.assets.articulation.actuator_control import OvPhysxActuatorCont
 from isaaclab_ov.assets.articulation.articulation_data import ArticulationData  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg, OvPhysxManager  # noqa: E402
 from isaaclab_ov.sim.schemas import PhysxJointCfg  # noqa: E402
+from isaaclab_ov.sim.views import OvPhysxView  # noqa: E402
 from isaaclab_ov.test.fixtures.views import MockOvPhysxBindingSet  # noqa: E402
 
 import isaaclab.sim as sim_utils  # noqa: E402
@@ -995,6 +996,48 @@ def test_set_material_properties(scene: _ArticulationScene) -> None:
     torch.testing.assert_close(actual[..., 2], restitution)
     torch.testing.assert_close(actual[-1, :, :2], torch.full_like(actual[-1, :, :2], 0.25))
     torch.testing.assert_close(actual[:-1], materials_before[:-1])
+
+
+@pytest.mark.parametrize("scene", _ALL_DEVICES, indirect=True)
+def test_set_materials_mask_writes_each_body_to_its_shapes(scene: _ArticulationScene) -> None:
+    """Each masked body's material reaches all its shapes in the masked worlds, read back through each link."""
+    articulation = scene.islands["ordered"]
+    num_envs, num_bodies = articulation.num_instances, articulation.num_bodies
+    last_env = sim_utils.find_matching_prim_paths(articulation.cfg.prim_path)[-1]
+    link_paths = {
+        prim.GetName(): prim.GetPath().pathString
+        for prim in Usd.PrimRange(scene.sim.stage.GetPrimAtPath(last_env))
+        if prim.HasAPI(UsdPhysics.RigidBodyAPI)
+    }
+    links = [OvPhysxView(articulation._ovphysx, prim_paths=[link_paths[name]]) for name in articulation.body_names]
+
+    def link_materials() -> list[torch.Tensor]:
+        return [wp.to_torch(link.get_attribute(TT.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION))[0] for link in links]
+
+    before = link_materials()
+    values = torch.arange(1, num_bodies + 1, device=scene.device, dtype=torch.float32).repeat(num_envs, 1)
+    body_mask = torch.ones(num_bodies, dtype=torch.bool, device=scene.device)
+    body_mask[0] = False
+    env_mask = torch.zeros(num_envs, dtype=torch.bool, device=scene.device)
+    env_mask[-1] = True
+    others_before = wp.to_torch(articulation.root_view.get_material_properties())[:-1].clone()
+    articulation.set_materials_mask(
+        static_friction=0.1 * values,
+        dynamic_friction=0.05 * values,
+        restitution=0.01 * values,
+        body_mask=wp.from_torch(body_mask),
+        env_mask=wp.from_torch(env_mask),
+    )
+
+    after = link_materials()
+    assert sum(len(shapes) for shapes in after[1:]) > 0
+    torch.testing.assert_close(after[0], before[0])
+    for body in range(1, num_bodies):
+        expected = torch.tensor([0.1, 0.05, 0.01]) * (body + 1)
+        torch.testing.assert_close(after[body], expected.expand_as(after[body]))
+    torch.testing.assert_close(wp.to_torch(articulation.root_view.get_material_properties())[:-1], others_before)
+    for link in links:
+        link.close()
 
 
 @pytest.mark.parametrize("scene", _ALL_DEVICES, indirect=True)

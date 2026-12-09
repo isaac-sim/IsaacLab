@@ -520,6 +520,21 @@ def test_rigid_body_set_material_properties(scene: _Scene) -> None:
         np.testing.assert_array_equal(mu[shapes], original_mu[shapes])
         np.testing.assert_array_equal(restitution[shapes], original_restitution[shapes])
 
+    # The asset's setter writes the first cube's shapes only.
+    env_mask = torch.zeros(num_cubes, dtype=torch.bool, device=device)
+    env_mask[0] = True
+    values = torch.full((num_cubes, 1), 0.35, device=device)
+    cube_object.set_materials_mask(
+        static_friction=values, dynamic_friction=values, restitution=values / 7, env_mask=wp.from_torch(env_mask)
+    )
+    mu = model.shape_material_mu.numpy()
+    restitution = model.shape_material_restitution.numpy()
+    np.testing.assert_allclose(mu[cube_shapes[0]], 0.35)
+    np.testing.assert_allclose(restitution[cube_shapes[0]], 0.05, rtol=1e-6)
+    np.testing.assert_allclose(mu[cube_shapes[-1]], 0.55)
+    for shapes in cube_shapes[1:-1]:
+        np.testing.assert_array_equal(mu[shapes], original_mu[shapes])
+
 
 @pytest.mark.isaacsim_ci
 def test_rigid_body_set_mass(scene: _Scene) -> None:

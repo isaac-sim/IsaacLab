@@ -938,6 +938,36 @@ class RigidObject(BaseRigidObject):
         reset_timestamps([self.data._body_com_pose_b])
         self.data._reset_body_com_pose_b_dependents()
 
+    def set_materials_mask(
+        self,
+        *,
+        static_friction: torch.Tensor | wp.array,
+        dynamic_friction: torch.Tensor | wp.array,
+        restitution: torch.Tensor | wp.array,
+        body_mask: wp.array | None = None,
+        env_mask: wp.array | None = None,
+    ) -> None:
+        """Set the friction and restitution of the collision shapes of all bodies using masks.
+
+        This is a CPU-only write, as the shape material binding is CPU-only. Shapes with compliant contacts keep
+        their stiffness, which PhysX stores as a negative restitution.
+
+        .. note::
+            This method expects full data.
+
+        Args:
+            static_friction: Static friction coefficients of all bodies. Shape is (num_instances, num_bodies).
+            dynamic_friction: Dynamic friction coefficients of all bodies. Shape is (num_instances, num_bodies).
+            restitution: Restitution coefficients of all bodies. Shape is (num_instances, num_bodies).
+            body_mask: Body mask. If None, then all bodies are used.
+            env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
+        """
+        materials = (static_friction, dynamic_friction, restitution)
+        for name, values in zip(("static_friction", "dynamic_friction", "restitution"), materials):
+            self.assert_shape_and_dtype(values, (self._num_instances, self._num_bodies), wp.float32, name)
+        shape_bodies = torch.zeros(self._root_view.get_material_properties().shape[1], dtype=torch.long)
+        shared_kernels.write_body_materials(self._root_view, shape_bodies, materials, body_mask, env_mask)
+
     """
     Internal helper.
     """

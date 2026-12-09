@@ -111,6 +111,34 @@ def test_ended_episodes_start_from_the_reset_state(physics):
         env.close()
 
 
+def test_reset_material_event_replays_in_the_graph_on_newton():
+    """On Newton, a reset material event runs inside the step's CUDA graph and draws new materials for the solver in
+    the worlds that reset, every step."""
+    task_name = "Isaac-Lift-Franka-MDP2"
+    env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=newton"])
+    env_cfg.sim.device = "cuda:0"
+    env_cfg.scene.num_envs = 4
+    event = replace(env_cfg.task.events["robot_physics_material"], mode=mdp2.EventMode.RESET)
+    env_cfg.task = replace(env_cfg.task, events={**env_cfg.task.events, "robot_physics_material": event})
+    env = gym.make(task_name, cfg=env_cfg)
+    try:
+        env.reset(seed=0)
+        unwrapped = env.unwrapped
+        target = unwrapped.scene["object"]
+        friction = wp.to_torch(unwrapped.sim.backend_manager.backend.solver.mjw_model.geom_friction)
+        for _ in range(3):
+            before = friction.clone()
+            pose = target.data.root_link_pose_w.torch.clone()
+            pose[0, 0] = unwrapped.scene.env_origins[0, 0] + 1.0
+            target.write_root_link_pose_to_sim_index(root_pose=pose[:1], env_ids=[0])
+            _, _, terminated, _, _ = env.step(torch.zeros(env.action_space.shape, device=unwrapped.device))
+            assert terminated.tolist() == [True, False, False, False]
+            assert (friction != before).flatten(1).any(-1).tolist() == [True, False, False, False]
+        assert unwrapped.num_graphs == 1
+    finally:
+        env.close()
+
+
 @pytest.mark.ov
 def test_lift_randomizes_materials_and_gravity_on_ovphysx():
     """On OvPhysX, Lift draws its materials from the event's buckets, and its gravity curriculum sets the scene's

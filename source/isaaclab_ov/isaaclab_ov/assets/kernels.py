@@ -1260,3 +1260,33 @@ def write_joint_friction_to_buffer_mask(
         out_data[i, j, 0] = val
         out_data[i, j, 1] = val
         out_data[i, j, 2] = val
+
+
+def write_body_materials(
+    view: Any,
+    shape_bodies: torch.Tensor,
+    materials: tuple[torch.Tensor | wp.array, ...],
+    body_mask: wp.array | None,
+    env_mask: wp.array | None,
+) -> None:
+    """Write each masked body's static friction, dynamic friction and restitution to all its shapes.
+
+    The material binding is CPU-only. Shapes with compliant contacts keep their stiffness, which PhysX stores as a
+    negative restitution.
+
+    Args:
+        view: The asset's view, with a per-shape material binding.
+        shape_bodies: Public body of each shape, on the CPU. Shape is (num_shapes,).
+        materials: Static friction, dynamic friction and restitution of all bodies. Each has shape
+            (num_instances, num_bodies).
+        body_mask: Body mask. If None, then all bodies are updated. Shape is (num_bodies,).
+        env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
+    """
+    current = wp.to_torch(view.get_material_properties())
+    values = torch.stack([wp.to_torch(value) if isinstance(value, wp.array) else value for value in materials], -1)
+    values = values.cpu()[:, shape_bodies]
+    values[..., 2] = torch.where(current[..., 2] < 0.0, current[..., 2], values[..., 2])
+    shapes = slice(None) if body_mask is None else wp.to_torch(body_mask).cpu()[shape_bodies]
+    current[:, shapes] = values[:, shapes]
+    rows = torch.arange(len(current)) if env_mask is None else wp.to_torch(env_mask).cpu().nonzero().squeeze(-1)
+    view.set_material_properties(wp.from_torch(current), indices=wp.from_torch(rows.int()))

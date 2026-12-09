@@ -5,3 +5,6 @@
 * Added :meth:`~isaaclab.assets.BaseArticulation.invalidate_state_mask` and
   :meth:`~isaaclab.assets.BaseRigidObject.invalidate_state_mask`, which do the work that state writes skip with
   ``skip_forward``, so that several writes can share it.
+* Added :meth:`~isaaclab.assets.BaseArticulation.set_materials_mask` and
+  :meth:`~isaaclab.assets.BaseRigidObject.set_materials_mask`, which set the friction and restitution of every
+  shape of the masked bodies, per world and body.
