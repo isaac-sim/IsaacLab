@@ -219,7 +219,7 @@ ovxr = [
 ]
 rlinf = [
     "ray[default]>=2.47.0",
-    "virtualenv>=21.7.13",
+    "virtualenv>=21.17.0",
     "av>=12.3.0",
     "numpydantic>=1.7.0",
     "albumentations>=1.4.18",
@@ -459,8 +459,8 @@ override-dependencies = [
     # isaacsim-core 6.2 pins fsspec 2026.2.0, while torch 2.11 requires 2026.6.0.
     "fsspec>=2026.6.0",
     # ovphysx caps packaging at <24 and isaacsim-core pins ==26.0; both caps are
-    # stricter than the code needs, so widening lets them resolve together at 26.0.
-    "packaging>=20,<27",
+    # stricter than the code needs. virtualenv 21.17 (rlinf) requires >=26.3.
+    "packaging>=26.3,<27",
     # isaacsim-kernel 6.2 pins the urllib3 release affected by GHSA-vxq7-64xx-v4gw.
     "urllib3>=2.8.0",
     # isaacsim-core 6.2 pins scipy 1.17.0, whose bundled OpenBLAS crashes when threads fork concurrently.
