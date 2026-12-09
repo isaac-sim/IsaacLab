@@ -664,8 +664,9 @@ def test_physx_schemas_are_exposed_only_without_isaac_sim(tmp_path) -> None:
         metadata.distribution("physx-usd-schemas")
     except metadata.PackageNotFoundError:
         pytest.skip("Needs physx-usd-schemas, which the standalone importers prefer.")
-    env = {name: value for name, value in os.environ.items() if name != "PXR_PLUGINPATH_NAME"}
+    env = {k: v for k, v in os.environ.items() if k not in ("PXR_PLUGINPATH_NAME", "ISAAC_PATH")}
     assert "physx_usd_schemas" in _plugin_search_path(env)
+    assert "physx_usd_schemas" not in _plugin_search_path({**env, "ISAAC_PATH": str(tmp_path)})
 
     (tmp_path / "isaacsim").mkdir()
     (tmp_path / "isaacsim" / "__init__.py").touch()

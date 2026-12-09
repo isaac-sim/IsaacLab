@@ -153,8 +153,9 @@ def _expose_physx_usd_schemas() -> None:
     except importlib.metadata.PackageNotFoundError:
         return
     # The Isaac Sim runtime ships ``isaacsim`` as a regular package, which hides the importers' namespace.
+    # Source Isaac Sim puts that package on ``sys.path`` only after Kit starts, but sets ``ISAAC_PATH`` first.
     found = importlib.machinery.PathFinder().find_spec("isaacsim")
-    if found is None or found.origin is not None:
+    if found is None or found.origin is not None or os.environ.get("ISAAC_PATH"):
         return
     search_path = os.environ.get("PXR_PLUGINPATH_NAME", "")
     entries = search_path.split(os.pathsep)
