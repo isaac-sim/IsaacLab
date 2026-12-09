@@ -11,8 +11,8 @@ surface of the particles on every frame it renders and shows it in place of the 
 
 .. code-block:: bash
 
-    uvx isaaclab example mpm-surface
-    uvx isaaclab example mpm-surface --particles
+    uv run isaaclab -p examples/mpm/newton_mpm_surface.py
+    uv run isaaclab -p examples/mpm/newton_mpm_surface.py --particles
 """
 
 from __future__ import annotations

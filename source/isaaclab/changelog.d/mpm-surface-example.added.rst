@@ -1,1 +1,1 @@
-* Added the ``mpm-surface`` example, which draws MPM sand as a reconstructed surface.
+* Added the ``examples/mpm/newton_mpm_surface.py`` example, which draws MPM sand as a reconstructed surface.
