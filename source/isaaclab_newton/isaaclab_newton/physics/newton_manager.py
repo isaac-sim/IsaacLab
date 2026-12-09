@@ -202,12 +202,18 @@ class NewtonManager(PhysicsManager):
         if sim is None or not sim.is_playing():
             return 0
         self.backend.step()
-        return self.after_replay(1)
+        steps = self.after_replay(1)
+        return 0 if self.backend.device.is_capturing else steps
 
     def after_replay(self, num_steps: int) -> int:
         """Publish that the bodies moved, and return the physics steps of the decimation loops the calls ran."""
         self._mark_transforms_changed()
         return num_steps * (self.backend.decimation if self.backend.handles_decimation() else 1)
+
+    def check_step(self) -> None:
+        """Check completed device work, including outer graph replays, after publishing state and time."""
+        if self.backend is not None and not self.backend.device.is_capturing:
+            self.backend.solver_ops.check_step(self._cfg.debug_mode)
 
     def close(self) -> None:
         """Clean up Newton physics resources."""
@@ -562,14 +568,21 @@ class NewtonManager(PhysicsManager):
         if kinds == backend.solver_observables.kinds:
             return
         backend.solver_observables = backend.solver_observables.select(kinds) if kinds else None
+        diagnostic = (
+            backend.solver_ops.diagnostic_kinds & backend.solver.supported_observables
+            if self._cfg.debug_mode
+            else frozenset()
+        )
+        step_kinds = kinds | diagnostic
+        backend.step_observables = backend.step_observables.select(step_kinds) if step_kinds else None
         if backend.contact_observables is not None:
             backend.contact_observables = backend.contact_observables.select(
-                kinds | SensorContact.solver_observable_kinds
+                step_kinds | SensorContact.solver_observable_kinds
             )
         backend.invalidate_graph()
 
     def get_solver_observables(self) -> SolverBase.Observables | None:
-        """Return the outputs populated by each solver substep, or ``None`` when unrequested."""
+        """Return caller-requested outputs populated by each solver substep, or ``None`` when unrequested."""
         return self.backend.solver_observables if self.backend is not None else None
 
     def get_scene_data_provider(self) -> SceneDataProvider:
