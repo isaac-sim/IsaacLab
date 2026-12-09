@@ -906,6 +906,9 @@ class NewtonVisualizerBase(BaseVisualizer):
         if not self._runtime_headless:
             # pyglet sets WM_CLASS from the window caption, which ViewerGL defaults to "Newton".
             write_desktop_entry("isaaclab-newton-gl-viewer", "Newton", "Newton", _NEWTON_ICON_DIR / "icon_64.png")
+        if not self._runtime_headless:
+            # Newton's viewer imports imgui_bundle itself and disables its GUI on failure, so import it first.
+            _import_implot()
         with wp.ScopedDevice(sim.device):
             self._viewer = NewtonViewerGL(
                 width=self.cfg.window.size[0], height=self.cfg.window.size[1], headless=self._runtime_headless,
