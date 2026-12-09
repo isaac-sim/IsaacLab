@@ -265,9 +265,12 @@ def add_common_train_args(
     )
     parser.add_argument(
         "--capture_env_sensors_format",
-        choices=["tensorboard", "file"],
+        choices=["tensorboard", "file", "logger"],
         default="tensorboard",
-        help="Format used to save the captured sensor frames.",
+        help=(
+            "Format used to save the captured sensor frames. 'logger' sends the latest frame to the RL library's own"
+            " logger (RSL-RL only)."
+        ),
     )
 
 
@@ -824,13 +827,14 @@ class CaptureEnvSensors(gym.Wrapper):
             frame_count: Number of frames to capture per interval.
             capture_num_envs: Number of environment views to capture from each sensor.
             interval: Number of environment steps between capture windows.
-            output_format: Output format. Can be ``"tensorboard"`` or ``"file"``.
+            output_format: Output format. Can be ``"tensorboard"``, ``"file"``, or ``"logger"``. ``"logger"`` adds
+                the frame grids to the ``"images"`` entry of the step info for the RL library's logger to record.
 
         Raises:
             ValueError: If the output format is not supported.
         """
         super().__init__(env)
-        if output_format not in {"tensorboard", "file"}:
+        if output_format not in {"tensorboard", "file", "logger"}:
             raise ValueError(f"Unsupported sensor capture output format: {output_format}")
         self.output_dir = output_dir
         os.makedirs(self.output_dir, exist_ok=True)
@@ -840,6 +844,8 @@ class CaptureEnvSensors(gym.Wrapper):
         self._step_count = 0
         self._global_step_count = 0
         self._episode_index = 0
+        self.output_format = output_format
+        self._images: dict[str, torch.Tensor] = {}
         self.writer = None
         if output_format == "tensorboard":
             # tensorboard is an optional dependency of the file output format
@@ -861,6 +867,10 @@ class CaptureEnvSensors(gym.Wrapper):
         self._step_count += 1
         self._global_step_count += 1
         self._save_frame()
+        if self._images:
+            *rest, info = result
+            result = (*rest, {**info, "images": {**info.get("images", {}), **self._images}})
+            self._images = {}
         return result
 
     def close(self) -> None:
@@ -885,7 +895,11 @@ class CaptureEnvSensors(gym.Wrapper):
                 tensor = tensor[: self.capture_num_envs].detach().clone()
                 tensor = torch.where(torch.isfinite(tensor), tensor, torch.zeros_like(tensor))
                 grid = make_camera_output_grid(normalize_camera_output_for_display(tensor, data_type))
-                image = grid.mul(255).add_(0.5).clamp_(0, 255).permute(1, 2, 0).to("cpu", torch.uint8).numpy()
+                image = grid.mul(255).add_(0.5).clamp_(0, 255).permute(1, 2, 0).to(torch.uint8)
+                if self.output_format == "logger":
+                    self._images[f"{sensor_name}/{data_type}"] = image
+                    continue
+                image = image.cpu().numpy()
                 if self.writer is not None:
                     tag = f"{sensor_name}/{data_type}/episode_{self._episode_index:05d}"
                     self.writer.add_image(tag, image, global_step=self._global_step_count, dataformats="HWC")
@@ -905,19 +919,27 @@ class CaptureEnvSensors(gym.Wrapper):
         return "".join(character if character.isalnum() or character in "._-" else "_" for character in name)
 
 
-def wrap_sensor_capture(env: gym.Env, log_dir: str, args_cli: argparse.Namespace) -> gym.Env:
+def wrap_sensor_capture(
+    env: gym.Env, log_dir: str, args_cli: argparse.Namespace, *, logger_images: bool = False
+) -> gym.Env:
     """Wrap a training environment with sensor capture when requested.
 
     Args:
         env: Gymnasium environment to wrap.
         log_dir: Training log directory.
         args_cli: Parsed command-line arguments.
+        logger_images: Whether the RL library logs the ``"images"`` step info, as required by the ``"logger"`` format.
 
     Returns:
         The original or sensor-capture-wrapped environment.
+
+    Raises:
+        ValueError: If the ``"logger"`` format is requested and the RL library does not log images.
     """
     if args_cli.capture_env_sensors <= 0:
         return env
+    if args_cli.capture_env_sensors_format == "logger" and not logger_images:
+        raise ValueError("--capture_env_sensors_format logger is only supported with RSL-RL.")
     sensor_capture_kwargs = {
         "output_dir": os.path.join(log_dir, "sensor_frames", "train"),
         "frame_count": args_cli.capture_env_sensors_length,

@@ -205,8 +205,9 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         Returns:
             A tuple containing the observations, rewards, resets (terminated and truncated) and extras.
         """
-        # terminal observations belong to the step that captured them
+        # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         self.action_manager.process_action(action.to(self.device))
         if self._physics_handles_actions is None:
             self._handle_physics_actions()
