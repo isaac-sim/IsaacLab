@@ -200,6 +200,14 @@ def test_enable_cameras_for_video_enables_cameras_for_sensor_capture() -> None:
     assert args_cli.enable_cameras
 
 
+def test_agent_accepts_short_names() -> None:
+    """``--agent`` expands a short name to the library's entry point key and keeps full keys."""
+    parser = argparse.ArgumentParser()
+    add_common_train_args(parser, agent_default="rsl_rl_cfg_entry_point", agent_help="")
+    assert parser.parse_args(["--agent", "sac"]).agent == "rsl_rl_sac_cfg_entry_point"
+    assert parser.parse_args(["--agent", "x_cfg_entry_point"]).agent == "x_cfg_entry_point"
+
+
 def test_common_train_args_register_frontend_with_torch_default() -> None:
     """Every RL library CLI exposes ``--frontend`` and defaults to the torch runtime."""
     parser = argparse.ArgumentParser()
