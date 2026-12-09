@@ -114,8 +114,9 @@ class misaligned_imu(ManagerTermBase):
         asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
     ) -> torch.Tensor:
         """Return each environment's reading from its current lag, shape (num_envs, 6)."""
-        # Repeated reads within one step return the same sample, except for freshly reset environments.
-        repeated_read = env.common_step_counter == self._last_step
+        # Repeated reads at one physics step return the same sample, except for freshly reset environments.
+        step = env.sim.get_physics_step_count()
+        repeated_read = step == self._last_step
         if repeated_read and not self._has_pending_reset:
             return self._output
         asset: Articulation = env.scene[asset_cfg.name]
@@ -127,7 +128,7 @@ class misaligned_imu(ManagerTermBase):
             self._buffer.reset(self._pending_reset)
             self._pending_reset.fill_(False)
             self._has_pending_reset = False
-        self._last_step = env.common_step_counter
+        self._last_step = step
         self._buffer.append(reading)
         should_update = (self._step_count.unsqueeze(-1) + self._phase_offsets) % self._update_period == 0
         candidates = torch.randint(self._min_lag, self._max_lag + 1, (self.num_envs, 2), device=self.device)

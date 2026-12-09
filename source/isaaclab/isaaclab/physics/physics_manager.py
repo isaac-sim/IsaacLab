@@ -684,15 +684,16 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         pass
 
     def set_decimation(self, decimation: int) -> None:
-        """Inform the physics backend how many substeps the environment runs per policy step.
+        """Inform the physics backend how many physics steps one :meth:`step` call should advance.
 
-        Backends that can fold the full decimation loop into a single
+        Backends that can fold the decimation loop into a single
         :meth:`step` call (e.g. Newton with all-graphable actuators) use this
         to size their internal loop / CUDA graph.  The default implementation
         is a no-op.
 
         Args:
-            decimation: Number of physics steps per environment step.
+            decimation: Number of physics steps per environment step, or fewer when the environment applies its
+                actions several times during the step.
         """
         pass
 

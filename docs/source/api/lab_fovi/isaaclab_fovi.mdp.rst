@@ -14,6 +14,7 @@ isaaclab_fovi.mdp
     BinocularGazeActionCfg
     gaze_teacher_labels
     binocular_gaze_teacher_labels
+    fovi_dinov3_tokens
 
   .. rubric:: Functions
 
@@ -22,6 +23,7 @@ isaaclab_fovi.mdp
     gaze_state
     binocular_gaze_state
     binocular_gaze_angles
+    load_fovi_dinov3
 
 Actions
 -------
@@ -65,3 +67,11 @@ Observations
 
 .. autoclass:: binocular_gaze_teacher_labels
     :show-inheritance:
+
+Encoders
+--------
+
+.. autoclass:: fovi_dinov3_tokens
+    :show-inheritance:
+
+.. autofunction:: load_fovi_dinov3

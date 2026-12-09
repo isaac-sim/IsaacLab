@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 import re
 from abc import abstractmethod
 from collections.abc import Sequence
@@ -99,6 +100,17 @@ class ActionTerm(ManagerTermBase):
         Terms that support graph capture update this tensor in place, so a held reference sees later commands.
         """
         raise NotImplementedError
+
+    @property
+    def apply_period(self) -> int | None:
+        """Most physics steps that may pass between two calls of :meth:`apply_actions`, or None for no limit.
+
+        A physics backend that runs the physics steps of an environment step in one call applies a term that it
+        cannot record once, before them. A term whose :meth:`apply_actions` does more than write a fixed command,
+        such as one that runs a low-level policy every few physics steps, gives that period here. The environment
+        then lets the backend run at most as many physics steps per call, with :meth:`apply_actions` before each.
+        """
+        return None
 
     @property
     def has_debug_vis_implementation(self) -> bool:
@@ -299,6 +311,15 @@ class ActionManager(ManagerBase):
     @is_graphable.setter
     def is_graphable(self, value: bool):
         self._graphable = value
+
+    @property
+    def apply_period(self) -> int | None:
+        """Most physics steps that may pass between two calls of :meth:`apply_action`, or None for no limit.
+
+        The greatest number of steps that divides every term's :attr:`ActionTerm.apply_period`.
+        """
+        periods = [term.apply_period for term in self._terms.values() if term.apply_period is not None]
+        return math.gcd(*periods) if periods else None
 
     @property
     def has_debug_vis_implementation(self) -> bool:

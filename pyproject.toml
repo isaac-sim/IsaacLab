@@ -235,10 +235,10 @@ rlinf = [
 leapp = [
     "leapp @ git+https://github.com/nvidia-isaac/leapp.git@e43b3645edf66f34217ecafd26a11e56f7ac7870",
 ]
-# Foveated camera sensors.
+# Foveated camera sensors, and the foveated encoders that read their images.
 fovi = [
     "isaaclab-fovi",
-    "fovi>=2.7",
+    "fovi[models]>=2.7",
 ]
 all = [
     "isaaclab-dev[sb3,skrl,rl-games,rsl-rl,viser,rerun,ov]",
