@@ -111,3 +111,8 @@ def test_only_the_newton_rtx_selection_adds_the_viewer_camera(selection, declare
     sim_launcher.validate_launch(cfg, {"visualizer": [selection]})
 
     assert bool([name for name in vars(cfg.scene) if name.startswith("viewer_camera_")]) is declared
+
+
+def test_viewer_camera_matches_the_docked_viewport_not_the_whole_window() -> None:
+    """The workspace's panels take a fixed share of the window, so the camera is declared at the viewport's shape."""
+    assert sim_launcher._docked_viewport_size(1766, 993) == (1136, 875)
