@@ -1872,6 +1872,7 @@ dependencies = [
     { name = "isaaclab-tasks" },
     { name = "isaaclab-tasks-experimental" },
     { name = "isaaclab-visualizers" },
+    { name = "isaaclab-world-model" },
     { name = "jinja2" },
     { name = "lazy-loader" },
     { name = "matplotlib" },
@@ -1936,6 +1937,7 @@ dev = [
     { name = "autodocsumm" },
     { name = "coverage" },
     { name = "flaky" },
+    { name = "isaaclab-world-model-server" },
     { name = "junitparser" },
     { name = "myst-parser" },
     { name = "pytest" },
@@ -2052,6 +2054,7 @@ teleop = [
 test = [
     { name = "coverage" },
     { name = "flaky" },
+    { name = "isaaclab-world-model-server" },
     { name = "junitparser" },
     { name = "pytest" },
     { name = "pytest-mock" },
@@ -2071,6 +2074,12 @@ viser = [
 ]
 wandb = [
     { name = "wandb" },
+]
+world-model-remote = [
+    { name = "isaaclab-neural", extra = ["remote"] },
+]
+world-model-server = [
+    { name = "isaaclab-world-model-server" },
 ]
 
 [package.metadata]
@@ -2115,6 +2124,7 @@ requires-dist = [
     { name = "isaaclab-mimic", marker = "extra == 'mimic'", editable = "source/isaaclab_mimic" },
     { name = "isaaclab-mimic", marker = "extra == 'teleop'", editable = "source/isaaclab_mimic" },
     { name = "isaaclab-neural", editable = "source/isaaclab_neural" },
+    { name = "isaaclab-neural", extras = ["remote"], marker = "extra == 'world-model-remote'", editable = "source/isaaclab_neural" },
     { name = "isaaclab-newton", editable = "source/isaaclab_newton" },
     { name = "isaaclab-ov", editable = "source/isaaclab_ov" },
     { name = "isaaclab-ppisp", editable = "source/isaaclab_ppisp" },
@@ -2124,6 +2134,9 @@ requires-dist = [
     { name = "isaaclab-teleop", marker = "extra == 'mimic'", editable = "source/isaaclab_teleop" },
     { name = "isaaclab-teleop", marker = "extra == 'teleop'", editable = "source/isaaclab_teleop" },
     { name = "isaaclab-visualizers", editable = "source/isaaclab_visualizers" },
+    { name = "isaaclab-world-model", editable = "source/isaaclab_world_model" },
+    { name = "isaaclab-world-model-server", marker = "extra == 'test'", editable = "source/isaaclab_world_model_server" },
+    { name = "isaaclab-world-model-server", marker = "extra == 'world-model-server'", editable = "source/isaaclab_world_model_server" },
     { name = "isaacsim", extras = ["all", "extscache"], marker = "extra == 'isaacsim'", specifier = "==6.2.0.0" },
     { name = "isaacsim-asset-isolated", marker = "extra == 'importers'", specifier = "==6.2.0.1" },
     { name = "jax", extras = ["cuda13"], marker = "sys_platform == 'linux' and extra == 'skrl-jax'" },
@@ -2219,7 +2232,7 @@ requires-dist = [
     { name = "warp-lang", specifier = "==1.20.0" },
     { name = "warp-nn", specifier = ">=0.5.0" },
 ]
-provides-extras = ["tetrahedralization", "video", "optix", "newton-neural", "importers", "test", "dev", "sb3", "skrl", "skrl-jax", "rl-games", "wandb", "rsl-rl", "torchrl", "viser", "rerun", "isaacsim", "ov", "ovphysx", "ovrtx", "mimic", "teleop", "ovxr", "rlinf", "leapp", "fovi", "all"]
+provides-extras = ["world-model-remote", "world-model-server", "tetrahedralization", "video", "optix", "newton-neural", "importers", "test", "dev", "sb3", "skrl", "skrl-jax", "rl-games", "wandb", "rsl-rl", "torchrl", "viser", "rerun", "isaacsim", "ov", "ovphysx", "ovrtx", "mimic", "teleop", "ovxr", "rlinf", "leapp", "fovi", "all"]
 
 [[package]]
 name = "isaaclab-experimental"
@@ -2282,13 +2295,22 @@ source = { editable = "source/isaaclab_neural" }
 dependencies = [
     { name = "isaaclab" },
     { name = "isaaclab-newton" },
+    { name = "isaaclab-world-model" },
+]
+
+[package.optional-dependencies]
+remote = [
+    { name = "isaaclab-world-model-transport" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "isaaclab", editable = "source/isaaclab" },
     { name = "isaaclab-newton", editable = "source/isaaclab_newton" },
+    { name = "isaaclab-world-model", editable = "source/isaaclab_world_model" },
+    { name = "isaaclab-world-model-transport", marker = "extra == 'remote'", editable = "source/isaaclab_world_model_transport" },
 ]
+provides-extras = ["remote"]
 
 [[package]]
 name = "isaaclab-newton"
@@ -2397,6 +2419,39 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
+
+[[package]]
+name = "isaaclab-world-model"
+version = "0.0.0"
+source = { editable = "source/isaaclab_world_model" }
+
+[[package]]
+name = "isaaclab-world-model-server"
+version = "0.0.0"
+source = { editable = "source/isaaclab_world_model_server" }
+dependencies = [
+    { name = "isaaclab-world-model-transport" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "isaaclab-world-model-transport", editable = "source/isaaclab_world_model_transport" }]
+
+[[package]]
+name = "isaaclab-world-model-transport"
+version = "0.0.0"
+source = { editable = "source/isaaclab_world_model_transport" }
+dependencies = [
+    { name = "isaaclab-world-model" },
+    { name = "numpy" },
+    { name = "warp-lang" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "isaaclab-world-model", editable = "source/isaaclab_world_model" },
+    { name = "numpy", specifier = ">=2" },
+    { name = "warp-lang", specifier = ">=1.17.0" },
+]
 
 [[package]]
 name = "isaacsim"

@@ -34,6 +34,7 @@ dependencies = [
     "isaaclab-tasks",
     "isaaclab-tasks-experimental",
     "isaaclab-visualizers",
+    "isaaclab-world-model",
     # ----- generic -----
     "numpy>=2",
     "torch==2.11.0",
@@ -110,6 +111,10 @@ dependencies = [
 
 [project.optional-dependencies]
 
+# Optional reference client and service. Local and provider-specific models need neither.
+world-model-remote = ["isaaclab-neural[remote]"]
+world-model-server = ["isaaclab-world-model-server"]
+
 tetrahedralization = ["pytetwild[all]>=0.3.0,<0.4"]
 
 video = ["moviepy>=1.0.3,<2.0.0.dev0"]
@@ -132,6 +137,7 @@ importers = [
 # The test suite only. Kept free of the docs stack: Sphinx pulls docutils, which is
 # GPL-3.0-or-later and not allowed in the distributed images.
 test = [
+    "isaaclab-world-model-server",  # Real socket integration tests use the reference service.
     "pytest",
     "pytest-mock",
     # Splits a test file across worker processes; see TEST_PYTEST_WORKERS in tools/conftest.py.
@@ -496,6 +502,9 @@ isaaclab = { path = "source/isaaclab", editable = true }
 "isaaclab-tasks-experimental" = { path = "source/isaaclab_tasks_experimental", editable = true }
 "isaaclab-teleop" = { path = "source/isaaclab_teleop", editable = true }
 "isaaclab-visualizers" = { path = "source/isaaclab_visualizers", editable = true }
+"isaaclab-world-model" = { path = "source/isaaclab_world_model", editable = true }
+"isaaclab-world-model-transport" = { path = "source/isaaclab_world_model_transport", editable = true }
+"isaaclab-world-model-server" = { path = "source/isaaclab_world_model_server", editable = true }
 torch = { index = "pytorch-cu130" }
 torchvision = { index = "pytorch-cu130" }
 
