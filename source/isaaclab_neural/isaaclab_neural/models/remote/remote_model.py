@@ -50,6 +50,7 @@ class RemoteWorldModel(WorldModel):
         self._capabilities: dict = {}
         self._spec: WorldModelSpec | None = None
         self._inputs: dict[str, torch.Tensor] = {}
+        self._predicted: dict[str, torch.Tensor] = {}
         self._socket: socket.socket | None = None
         self._outputs = {}
         self._output_ready = None
@@ -128,22 +129,21 @@ class RemoteWorldModel(WorldModel):
         self._exchange(message, list(starts.values()), frames=False)
 
     def write(self, name: str, value: torch.Tensor) -> None:
-        """Keep one of the inputs written by the backend for :meth:`step`."""
+        """Keep one of the inputs written by the backend for :meth:`update`."""
         self._inputs[name] = value
 
-    def step(self) -> dict[str, dict[str, torch.Tensor]]:
+    def update(self) -> None:
         """Encode the written inputs and predict the chunk."""
-        outputs = self.step_tensors(self.encode(self._inputs))
-        nested = {}
-        for key, value in outputs.items():
-            entity, name = key.split("/", 1)
-            nested.setdefault(entity, {})[name] = value
-        return nested
+        self._predicted = self.step_tensors(self.encode(self._inputs))
+
+    def read(self, view: str, output: str) -> torch.Tensor:
+        """Return one output of the last :meth:`update`."""
+        return self._predicted[f"{view}/{output}"]
 
     def step_inputs(self, arrays: dict[str, np.ndarray]) -> torch.Tensor:
         """Predict the next chunk from the service's inputs, each ``(N, *shape)``; return frames on :attr:`device`.
 
-        Replay of recorded inputs uses this directly; the backend goes through :meth:`step`.
+        Replay of recorded inputs uses this directly; the backend goes through :meth:`update`.
         """
         if set(self.spec().output_specs) != {"camera/rgb"}:
             raise ValueError("step_inputs returns one RGB tensor; use step_tensors for named outputs.")

@@ -209,7 +209,7 @@ the chunk dimension. It declares dtype, units, coordinate frame and semantics (`
 these fields; they do not silently convert coordinates or units.
 
 Local models declare ``WorldModelSpec.input_specs``, ``output_specs`` and ``reset_specs``. Output and reset
-names have the form ``entity/attribute``; ``step()`` returns the corresponding nested dictionaries. A model
+names have the form ``entity/attribute``; ``read()`` returns each of them. A model
 can return different shapes and modalities for different entities, or state alone with ``image_size=None``.
 The legacy ``views``, ``outputs`` and ``image_size`` fields describe the articulation camera adapter.
 
