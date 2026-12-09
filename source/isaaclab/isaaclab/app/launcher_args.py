@@ -24,7 +24,7 @@ class _StoreAndMarkExplicit(argparse.Action):
 
 
 def add_launcher_args(parser: argparse.ArgumentParser) -> None:
-    """Add the device, logging and visualizer options to *parser*.
+    """Add the device, logging, reproducibility and visualizer options to *parser*.
 
     * ``device`` (str): The device to run the simulation on: ``cpu``, ``cuda`` (device ID ``0``) or ``cuda:N``.
     * ``visualizer`` (list[str]): Visualizer backends to run; omit it to run none. A visualizer configured in
@@ -39,7 +39,7 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     """
     arg_group = parser.add_argument_group(
         "launcher arguments",
-        description="Simulation device, logging and visualizer options.",
+        description="Simulation device, logging, reproducibility and visualizer options.",
     )
     arg_group.add_argument(
         "--device",
@@ -61,12 +61,12 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
         help="Alias for visualizer=NAME (comma-separated names enable multiple viewers).",
     )
     arg_group.add_argument(
-        "--verbose",
+        "--verbose",  # Also read from sys.argv by the Kit launcher
         action="store_true",
         help="Enable verbose-level log output from the simulation.",
     )
     arg_group.add_argument(
-        "--info",
+        "--info",  # Also read from sys.argv by the Kit launcher
         action="store_true",
         help="Enable info-level log output from the simulation.",
     )
@@ -80,5 +80,5 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
         "--max_visible_envs",
         type=int,
         default=argparse.SUPPRESS,
-        help="When set, caps the nums of envs shown in the launched visualizers.",
+        help="Caps how many environments the visualizers show.",
     )

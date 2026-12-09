@@ -277,7 +277,8 @@ class KitLauncher(SimulationLauncher):
           Isaac Lab experiences use one renderer GPU by default. Applications that need single-process
           multi-GPU rendering can override the ``renderer.multiGpu`` settings through this argument.
 
-        The device, logging and visualizer options are added by :func:`isaaclab.app.add_launcher_args`.
+        The device, logging, reproducibility and visualizer options are added by
+        :func:`isaaclab.app.add_launcher_args`.
 
         .. _`WebRTC`: https://docs.isaacsim.omniverse.nvidia.com/latest/installation/manual_livestream_clients.html#isaac-sim-short-webrtc-streaming-client
 
