@@ -415,14 +415,8 @@ class LeappDeploymentEnv:
         self._write_outputs(outputs)
 
         # 6. Decimation loop
-        is_rendering = self.sim.is_rendering
-        for _ in range(self.cfg.decimation):
-            self._sim_step_counter += 1
-            self.scene.write_data_to_sim()
-            self.sim.step(render=False)
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render()
-            self.scene.update(dt=self.physics_dt)
+        self._sim_step_counter += self.cfg.decimation
+        self.sim.advance(self.cfg.decimation, self.scene.write_data_to_sim, self.scene.update)
 
         return outputs
 

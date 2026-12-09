@@ -84,8 +84,6 @@ class DirectMARLEnv(gym.Env):
         # store the render mode
         self.render_mode = render_mode
         # initialize internal variables
-        self._physics_handles_decimation = False
-
         # set the seed for the environment
         if self.cfg.seed is not None:
             self.cfg.seed = self.seed(self.cfg.seed)
@@ -177,7 +175,6 @@ class DirectMARLEnv(gym.Env):
         # let the physics backend know about the env decimation so it can
         # fold the full loop into a single step() when possible
         self.sim.backend_manager.set_decimation(self.cfg.decimation)
-        self._physics_handles_decimation = self.sim.backend_manager.handles_decimation()
         # export after asset initialization, before startup events
         if self.cfg.scene.export_usd_path is not None:
             self.scene.export_to_usd(self.cfg.scene.export_usd_path)
@@ -370,6 +367,11 @@ class DirectMARLEnv(gym.Env):
         # return observations
         return self.obs_dict, self.extras
 
+    def _write_actions(self) -> None:
+        """Apply the processed actions and write them to the simulation."""
+        self._apply_action()
+        self.scene.write_data_to_sim()
+
     def step(self, actions: dict[AgentID, ActionType]) -> EnvStepReturn:
         """Execute one time-step of the environment's dynamics.
 
@@ -420,21 +422,12 @@ class DirectMARLEnv(gym.Env):
         # process actions
         self._pre_physics_step(actions)
 
-        # check if we need to do rendering within the physics loop
-        # note: uses cached property to avoid settings lookup every step
+        # evaluated once per step, for the post-reset renders
         is_rendering = self.sim.is_rendering
 
-        # physics-owned decimation covers all substeps in one call
-        steps_per_call = self.cfg.decimation if self._physics_handles_decimation else 1
-        for _ in range(self.cfg.decimation // steps_per_call):
-            self._sim_step_counter += steps_per_call
-            self._apply_action()
-            self.scene.write_data_to_sim()
-            self.sim.step(render=False)
-            # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render(skip_app_pumping=not self.render_enabled)
-            self.scene.update(dt=self.physics_dt * steps_per_call)
+        self._sim_step_counter += self.cfg.decimation
+        # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
+        self.sim.advance(self.cfg.decimation, self._write_actions, self.scene.update, self.render_enabled)
 
         # post-step:
         # -- update env counters (used for curriculum generation)

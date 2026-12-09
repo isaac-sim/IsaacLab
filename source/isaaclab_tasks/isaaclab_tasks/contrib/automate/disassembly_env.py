@@ -555,23 +555,9 @@ class DisassemblyEnv(DirectRLEnv):
             self.actions *= 0.0
             self.actions[env_ids, :6] = delta_hand_pose
 
-            is_rendering = self.sim.is_rendering
             # perform physics stepping
-            for _ in range(self.cfg.decimation):
-                self._sim_step_counter += 1
-                # set actions into buffers
-                self._apply_action()
-                # set actions into simulator
-                self.scene.write_data_to_sim()
-                # simulate
-                self.sim.step(render=False)
-                # render between steps only if the GUI or an RTX sensor needs it
-                # note: we assume the render interval to be the shortest accepted rendering interval.
-                #    If a camera needs rendering at a faster frequency, this will lead to unexpected behavior.
-                if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                    self.sim.render()
-                # update buffers at sim dt
-                self.scene.update(dt=self.physics_dt)
+            self._sim_step_counter += self.cfg.decimation
+            self.sim.advance(self.cfg.decimation, self._write_actions, self.scene.update)
 
             # Simulate and update tensors.
             self.step_sim_no_action()

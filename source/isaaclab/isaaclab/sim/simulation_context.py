@@ -258,6 +258,8 @@ class SimulationContext:
 
         # Physics steps integrated; the simulation time and the freshness checks of camera sensors derive from it.
         self._physics_step_count: int = 0
+        # Physics steps run by advance(), whose multiples of the render interval schedule its renders.
+        self._advanced_steps: int = 0
         # Monotonic render-generation counter. This increments whenever render()
         # is executed and lets downstream camera freshness logic distinguish
         # render/reset transitions that occur without advancing physics steps.
@@ -624,6 +626,36 @@ class SimulationContext:
         self._physics_step_count += self.backend_manager.step()
         if render and self.is_rendering:
             self.render()
+
+    def advance(
+        self,
+        decimation: int,
+        apply: Callable[[], None] | None = None,
+        update: Callable[[float], None] | None = None,
+        pump_app: bool = True,
+    ) -> None:
+        """Run the physics steps of one environment step and render at the configured interval.
+
+        The physics backend runs the steps in as few :meth:`step` calls as it can. A render follows each call whose
+        steps cross a multiple of :attr:`SimulationCfg.render_interval`.
+
+        Args:
+            decimation: Physics steps in the environment step.
+            apply: Called before each :meth:`step` call to write actions to the simulation.
+            update: Called after each :meth:`step` call with the simulated time it advanced.
+            pump_app: Whether a render pumps the app loop. ``False`` still updates standalone visualizers.
+        """
+        steps = decimation if self.backend_manager.handles_decimation() else 1
+        rendering = self.is_rendering
+        for _ in range(decimation // steps):
+            if apply is not None:
+                apply()
+            self.step(render=False)
+            self._advanced_steps += steps
+            if rendering and self._advanced_steps % self.cfg.render_interval < steps:
+                self.render(skip_app_pumping=not pump_app)
+            if update is not None:
+                update(self.cfg.dt * steps)
 
     def _wait_while_paused(self) -> None:
         """Block while the timeline or a visualizer is paused, keeping the visualizers responsive."""

@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import gymnasium as gym
 import numpy as np
@@ -16,6 +16,7 @@ import torch
 
 from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedRLEnv
 from isaaclab.managers import ObservationGroupCfg, ObservationManager, ObservationTermCfg
+from isaaclab.sim import SimulationContext
 
 pytestmark = pytest.mark.unit
 
@@ -152,6 +153,9 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         calls.append("render")
 
     env.sim = SimpleNamespace(
+        cfg=env.cfg.sim,
+        backend_manager=SimpleNamespace(handles_decimation=lambda: False),
+        _advanced_steps=0,
         device="cpu",
         is_rendering=rendering,
         is_playing=lambda: True,
@@ -160,15 +164,15 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         forward=forward,
         render=render,
     )
+    env.sim.advance = MethodType(SimulationContext.advance, env.sim)
     env.scene = SimpleNamespace(
         num_envs=2,
         write_data_to_sim=lambda: calls.append("write"),
-        update=lambda **kwargs: None,
+        update=lambda dt: None,
         reset_to=lambda *args, **kwargs: None,
     )
     env.render_enabled = env.has_rtx_sensors = rendering
     env.video_recorders = []
-    env._physics_handles_decimation = False
     env._physics_handles_actions = False
     env._sim_step_counter = env.common_step_counter = 0
     env.episode_length_buf = torch.zeros(2, dtype=torch.long)
