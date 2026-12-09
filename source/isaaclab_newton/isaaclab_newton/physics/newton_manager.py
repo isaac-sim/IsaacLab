@@ -207,7 +207,8 @@ class NewtonManager(PhysicsManager):
 
     def check_step(self) -> None:
         """Check completed device work, including outer graph replays, after publishing state and time."""
-        self.backend.solver_ops.check_step(self._cfg.debug_mode)
+        if self.backend is not None and not self.backend.device.is_capturing:
+            self.backend.solver_ops.check_step(self._cfg.debug_mode)
 
     def close(self) -> None:
         """Clean up Newton physics resources."""
@@ -559,22 +560,25 @@ class NewtonManager(PhysicsManager):
         if backend is None or backend.solver_observables is None:
             return
         kinds = set().union(*self._requested_solver_observables.values())
-        if backend.solver_ops.diagnostic_observables is not None:
-            kinds.update(backend.solver_ops.diagnostic_observables.kinds)
         if kinds == backend.solver_observables.kinds:
             return
         backend.solver_observables = backend.solver_observables.select(kinds) if kinds else None
+        diagnostic = (
+            backend.solver_ops.diagnostic_kinds & backend.solver.supported_observables
+            if self._cfg.debug_mode
+            else frozenset()
+        )
+        step_kinds = kinds | diagnostic
+        backend.step_observables = backend.step_observables.select(step_kinds) if step_kinds else None
         if backend.contact_observables is not None:
             backend.contact_observables = backend.contact_observables.select(
-                kinds | SensorContact.solver_observable_kinds
+                step_kinds | SensorContact.solver_observable_kinds
             )
         backend.invalidate_graph()
 
     def get_solver_observables(self) -> SolverBase.Observables | None:
         """Return caller-requested outputs populated by each solver substep, or ``None`` when unrequested."""
-        kinds = set().union(*self._requested_solver_observables.values())
-        outputs = self.backend.solver_observables if self.backend is not None else None
-        return outputs.select(kinds) if outputs is not None and kinds else None
+        return self.backend.solver_observables if self.backend is not None else None
 
     def get_scene_data_provider(self) -> SceneDataProvider:
         """Return the active scene data provider."""

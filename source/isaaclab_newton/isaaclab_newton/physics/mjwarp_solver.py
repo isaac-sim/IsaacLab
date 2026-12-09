@@ -23,6 +23,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_OVERFLOW_LABELS = {
+    "SOLVER_NCONMAX": "solver contact buffer (nconmax)",
+    "CONTACT_PIPELINE": "collision pipeline contact buffer (rigid_contact_max)",
+    "NEFC": "constraint rows (njmax)",
+}
+
 
 @wp.func
 def _nonfinite(values: wp.array2d(dtype=Any), world: int, column: int) -> bool:
@@ -71,7 +77,6 @@ class MJWarpSolver(NewtonSolver):
     solver_class = SolverMuJoCo
     single_state = True
     diagnostic_kinds = frozenset({SolverMuJoCo.ObservableKind.OVERFLOW})
-    _warned_overflow_bits = 0
     max_deterministic_mode = wp.DeterministicMode.RUN_TO_RUN
 
     @classmethod
@@ -95,11 +100,17 @@ class MJWarpSolver(NewtonSolver):
 
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverMuJoCo:
         """Construct MuJoCo Warp; a determinism guarantee disables its sensor stage, which cannot honor it."""
+        self._overflow: wp.array | None = None
+        self._warned_overflow_bits = 0
         deterministic = mode != wp.DeterministicMode.NOT_GUARANTEED
         kwargs = solver_kwargs(self.solver_class, self.cfg, mode)
         if deterministic:
             kwargs["disable_sensors"] = True
         return self.solver_class(model, **kwargs)
+
+    def init_diagnostics(self, observables: SolverBase.Observables | None) -> None:
+        """Allocate a private accumulator for the overflow output supplied on every substep."""
+        self._overflow = wp.zeros_like(observables.overflow) if observables is not None else None
 
     def supports_capture(self) -> bool:
         return not self.cfg.use_mujoco_cpu
@@ -175,31 +186,28 @@ class MJWarpSolver(NewtonSolver):
     ) -> None:
         """Retain every substep's overflow until the host checks the completed work."""
         super().step(state_in, state_out, control, contacts, dt, observables=observables)
-        if self.diagnostic_observables is not None:
-            overflow = self.diagnostic_observables.overflow
+        if self._overflow is not None:
             wp.launch(
-                _accumulate_overflow, dim=overflow.size, inputs=[observables.overflow, overflow], device=overflow.device
+                _accumulate_overflow,
+                dim=self._overflow.size,
+                inputs=[observables.overflow, self._overflow],
+                device=self._overflow.device,
             )
 
     def check_step(self, debug: bool) -> None:
         """Report newly exhausted buffers and MuJoCo convergence statistics in debug mode."""
         if not debug:
             return
-        if self.diagnostic_observables is not None:
+        if self._overflow is not None:
             _, mujoco_warp = SolverMuJoCo.import_mujoco()
-            masks = self.diagnostic_observables.overflow.numpy().copy()
-            self.diagnostic_observables.overflow.zero_()
+            masks = self._overflow.numpy().copy()
+            self._overflow.zero_()
             ignored = int(mujoco_warp.OverflowType.ITERATIONS | mujoco_warp.OverflowType.LS_ITERATIONS)
             new_bits = int(np.bitwise_or.reduce(masks)) & ~ignored & ~self._warned_overflow_bits
             if new_bits:
                 self._warned_overflow_bits |= new_bits
-                names = {
-                    "SOLVER_NCONMAX": "solver contact buffer (nconmax)",
-                    "CONTACT_PIPELINE": "collision pipeline contact buffer (rigid_contact_max)",
-                    "NEFC": "constraint rows (njmax)",
-                }
                 buffers = [
-                    names.get(flag.name, flag.name.lower())
+                    _OVERFLOW_LABELS.get(flag.name, flag.name.lower())
                     for flag in (*SolverMuJoCo.OverflowBits, *mujoco_warp.OverflowType)
                     if int(flag) & new_bits
                 ]

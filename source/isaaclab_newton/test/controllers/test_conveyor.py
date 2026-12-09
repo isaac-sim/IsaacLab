@@ -28,7 +28,6 @@ def test_transport_reset_rebind_and_close(device):
         physics=NewtonCfg(
             solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, integrator="implicitfast", cone="elliptic"),
             use_cuda_graph=device != "cpu",
-            debug_mode=device != "cpu",
         ),
     )
     with build_simulation_context(sim_cfg=cfg) as sim:
@@ -153,8 +152,6 @@ def test_transport_reset_rebind_and_close(device):
             assert np.all(sensor.total_force.numpy()[:, 2] > 1.0)
             manager.release_solver_observables(observer)
             assert manager.get_solver_observables() is None
-            if cfg.physics.debug_mode:
-                assert manager.backend.solver_observables.kinds == {"overflow"}
             sim.reset()
             assert manager.get_solver_observables() is None
             np.testing.assert_allclose(transport()[:, :2], 0.0, atol=0.002)

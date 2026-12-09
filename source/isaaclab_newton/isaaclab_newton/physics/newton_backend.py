@@ -470,6 +470,8 @@ class NewtonBackend:
         ] = []
         """Run after each solve, before output-state swapping and force clearing."""
         self.solver_observables: SolverBase.Observables | None = None
+        """Consumer-requested outputs populated by every substep, or ``None``."""
+        self.step_observables: SolverBase.Observables | None = None
         """Consumer and diagnostic outputs populated by every substep, or ``None``."""
         self.post_step_callbacks: list[Callable[[], None]] = []
         """Run once after the last solver substep of a :meth:`step`."""
@@ -495,7 +497,7 @@ class NewtonBackend:
         if self.cfg is not None:
             self.solver = self.solver_ops = self.collision_pipeline = self.contacts = self.contact_observables = None
             self.actuators = None
-            self.staged_body_f = self.capture = self.solver_observables = None
+            self.staged_body_f = self.capture = self.solver_observables = self.step_observables = None
             self.post_solver_substep_callbacks = []
             self.graphs = {}
             self.contact_sensors, self.imu_sensors = {}, []
@@ -552,8 +554,9 @@ class NewtonBackend:
         if self.contact_sensors:
             requested.update(SensorContact.solver_observable_kinds)
         outputs = solver.observables(requested, contacts=self.contacts) if requested else None
-        self.solver_observables = outputs.select(step_kinds) if step_kinds else None
-        ops.diagnostic_observables = solver.observables(diagnostic) if diagnostic else None
+        self.solver_observables = outputs.select(observable_kinds) if observable_kinds else None
+        self.step_observables = outputs.select(step_kinds) if step_kinds else None
+        ops.init_diagnostics(self.step_observables if diagnostic else None)
         self.contact_observables = outputs if self.contact_sensors else None
         state_0 = self.state_0
         self.staged_body_f = wp.zeros_like(state_0.body_f) if state_0.body_count else None
@@ -725,11 +728,11 @@ class NewtonBackend:
             if self.contacts is None:
                 self._allocate_contacts()
             if self.contact_observables is None:
-                self.contact_observables = self.solver_observables
+                self.contact_observables = self.step_observables
                 if self.contact_observables is None or not SensorContact.solver_observable_kinds.issubset(
                     self.contact_observables.kinds
                 ):
-                    existing = self.solver_observables
+                    existing = self.step_observables
                     self.contact_observables = self.solver.observables(
                         SensorContact.solver_observable_kinds | (existing.kinds if existing is not None else set()),
                         contacts=self.contacts,
@@ -776,7 +779,6 @@ class NewtonBackend:
         :meth:`_after_actuators` graphs. Each part runs eagerly the first time and is then captured. Inside an
         enclosing capture the step records into it instead. The simulation context checks asynchronous failures
         after publishing the completed work, outside capture.
-
         """
         steps = self.decimation if self.handles_decimation() else 1
         actuators = self.actuators
@@ -935,7 +937,7 @@ class NewtonBackend:
             callback()
         contacts = (
             self.contacts
-            if self.collision_pipeline is not None or observables is not None or self.solver_observables is not None
+            if self.collision_pipeline is not None or observables is not None or self.step_observables is not None
             else None
         )
         self._run_solver_substeps(contacts, observables=observables)
@@ -968,8 +970,8 @@ class NewtonBackend:
             for callback in self.state_force_callbacks:
                 callback(state)
             state_out = state if ops.single_state else self.state_1
-            # Substep consumers need every solve; sensors alone need only the final one.
-            step_observables = self.solver_observables
+            # Consumers and diagnostics need every solve; contact sensors alone need only the final one.
+            step_observables = self.step_observables
             if observables is not None and i == num_substeps - 1:
                 step_observables = observables
             ops.step(state, state_out, control, contacts, dt, observables=step_observables)

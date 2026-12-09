@@ -117,9 +117,6 @@ class NewtonSolver:
     diagnostic_kinds: ClassVar[frozenset[str]] = frozenset()
     """Solver outputs needed by :meth:`check_step` in debug mode, filtered by native support."""
 
-    diagnostic_observables: SolverBase.Observables | None = None
-    """Accumulated diagnostic outputs, independent of per-substep consumer outputs; ``None`` outside debug mode."""
-
     # ----- Before the model exists -----
 
     @classmethod
@@ -170,6 +167,14 @@ class NewtonSolver:
 
     def init_state(self, state: State) -> None:
         """Initialize solver-owned buffers of a double-buffered solver's output state."""
+
+    def init_diagnostics(self, observables: SolverBase.Observables | None) -> None:
+        """Initialize private diagnostics before capture.
+
+        Args:
+            observables: Step outputs containing the supported :attr:`diagnostic_kinds`, or ``None`` when
+                diagnostics are disabled or unsupported. Every substep supplies these outputs to :meth:`step`.
+        """
 
     # ----- Capabilities -----
 

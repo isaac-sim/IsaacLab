@@ -247,22 +247,20 @@ def test_mujoco_cpu_reports_an_explicit_mode_instead_of_applying_it(caplog):
     assert any("already reproducible" in record.getMessage() for record in caplog.records)
 
 
-def test_mjwarp_reports_only_new_capacity_overflows(caplog) -> None:
+def test_mjwarp_reports_only_new_capacity_overflows(recorded_mujoco_kwargs, caplog) -> None:
     """Name exhausted buffers once, count only newly affected worlds, and exclude iteration limits."""
     _, mujoco_warp = SolverMuJoCo.import_mujoco()
     limits = int(mujoco_warp.OverflowType.ITERATIONS | mujoco_warp.OverflowType.LS_ITERATIONS)
     nconmax = int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
     pipeline = int(SolverMuJoCo.OverflowBits.CONTACT_PIPELINE)
     constraints = int(mujoco_warp.OverflowType.NEFC | mujoco_warp.OverflowType.NJMAX_NNZ)
-    native = SimpleNamespace(
-        mjw_data=SimpleNamespace(solver_niter=wp.zeros(1, dtype=wp.int32, device="cpu")),
-        mjw_model=SimpleNamespace(opt=SimpleNamespace(iterations=100)),
-    )
-    driver = solver_driver(MJWarpSolver, MJWarpSolverCfg(), native)
-    driver.diagnostic_observables = SimpleNamespace(overflow=None)
+    driver = MJWarpSolver(MJWarpSolverCfg(), None, wp.DeterministicMode.NOT_GUARANTEED)
+    driver.native.mjw_data = SimpleNamespace(solver_niter=wp.zeros(1, dtype=wp.int32, device="cpu"))
+    driver.native.mjw_model = SimpleNamespace(opt=SimpleNamespace(iterations=100))
     driver.check_step(False)  # Must not read diagnostics outside debug mode.
-    masks = wp.array([limits, 0, 0], dtype=wp.int32, device="cpu")
-    driver.diagnostic_observables = SimpleNamespace(overflow=masks)
+    driver.init_diagnostics(SimpleNamespace(overflow=wp.zeros(3, dtype=wp.int32, device="cpu")))
+    masks = driver._overflow
+    masks.assign(np.array([limits, 0, 0], dtype=np.int32))
     with caplog.at_level(logging.WARNING, logger=mjwarp_solver_module.__name__):
         driver.check_step(True)
         assert not caplog.records
