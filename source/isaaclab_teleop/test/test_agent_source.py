@@ -20,7 +20,7 @@ from isaaclab_teleop.agent_source import AgentSource
 from isaaclab_teleop.agent_source_cfg import AgentSourceCfg
 from isaaclab_teleop.source import PlaybackStopped
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 _ROW = 1
 
