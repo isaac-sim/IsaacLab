@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import gymnasium as gym
 import pytest
 
+from isaaclab_rl.utils.pretrained_checkpoint import get_pretrained_checkpoint_agent_variant
+
 from isaaclab_tasks.utils.hydra import PresetTarget, collect_presets, enumerate_task_presets
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
@@ -230,3 +232,20 @@ def test_publish_uses_collected_checkpoint_without_training_logs(
         f"Publishing {collected_path} -> omniverse://checkpoints/rsl_rl/Isaac-Test_depth_newtonmjwarp_none_rsl_rl.pt"
         in capsys.readouterr().out
     )
+
+
+@pytest.mark.parametrize("task_name", ["Isaac-Shadow-Handover-Direct", "Isaac-Reach-Franka"])
+def test_core_jobs_publish_the_agent_playback_resolves_unqualified(
+    monkeypatch: pytest.MonkeyPatch, task_name: str
+) -> None:
+    """Published checkpoints must keep the unqualified name that playback of the same agent fetches."""
+    task_spec = gym.spec(task_name)
+    monkeypatch.setattr("scripts.tools.train_and_publish_checkpoints.gym.registry", {task_spec.id: task_spec})
+    args = Namespace(physics_backends="newtonmjwarp", render_backends="newton")
+    env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
+
+    job = _build_core_jobs(args)[0]
+    agent = job.agent or f"{job.workflow}_cfg_entry_point"
+
+    assert get_pretrained_checkpoint_agent_variant(job.workflow, agent, env_cfg) is None
+    assert job.experiment_name == f"{task_name}_newtonmjwarp_none_{job.workflow}"
