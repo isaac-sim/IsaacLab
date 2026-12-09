@@ -155,9 +155,16 @@ class NewtonCollisionFilter:
         self._global_shape_indices = frozenset(_colliding_shape_indices(builder))
         _add_pairs(builder, _collision_filter_pairs(self._policy, self._global_shapes, self._global_shape_indices))
 
+        sources = clone_path.get_asset_prototype_paths(plan)
+        templates, starts, worlds, world_starts = clone_path.get_world_prototype_asset_templates(
+            plan, include_world_indices=True
+        )
         destinations = defaultdict(set)
-        for occurrence in clone_path.get_world_prototype_asset_occurrences(plan):
-            destinations[occurrence.source].update(occurrence.template.format(int(w)) for w in occurrence.worlds)
+        for group in range(len(starts) - 1):
+            group_worlds = worlds[world_starts[group] : world_starts[group + 1]]
+            for index in range(starts[group], starts[group + 1]):
+                source = sources[plan.topology.world_prototypes[index]]
+                destinations[source].update(templates[index].format(int(world)) for world in group_worlds)
         for source, source_builder in source_builders.items():
             universe = _colliding_shape_indices(source_builder)
             cache = {}

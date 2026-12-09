@@ -60,13 +60,20 @@ def requires_collider_groups(stage: Usd.Stage, plan: ClonePlan, policy: Collisio
 
 def assets_missing_usd_destinations(stage: Usd.Stage, plan: ClonePlan) -> tuple[int, ...]:
     """Return the replicated asset prototypes with a destination prim missing from the stage."""
+    templates, starts, world_ids, world_starts = clone_path.get_world_prototype_asset_templates(
+        plan, include_world_indices=True
+    )
+    assets = plan.topology.world_prototypes
     return tuple(
         sorted(
             {
-                occurrence.asset
-                for occurrence in clone_path.get_world_prototype_asset_occurrences(plan)
-                if occurrence.group
-                and any(not stage.GetPrimAtPath(occurrence.template.format(int(w))) for w in occurrence.worlds)
+                int(assets[index])
+                for group in range(1, len(starts) - 1)
+                for index in range(starts[group], starts[group + 1])
+                if any(
+                    not stage.GetPrimAtPath(templates[index].format(int(world)))
+                    for world in world_ids[world_starts[group] : world_starts[group + 1]]
+                )
             }
         )
     )
@@ -88,7 +95,7 @@ def author_environment_isolation(stage: Usd.Stage, physics_scene_path: str, plan
     num_worlds = len(plan.topology.world_prototype_layout)
     if num_worlds < 2:
         return
-    shared = [o.template for o in clone_path.get_world_prototype_asset_occurrences(plan) if not o.group]
+    shared = _shared_templates(plan)
     scope = _define_scope(stage, physics_scene_path, invert_attr, ENVIRONMENT_COLLISION_ROOT)
     with Sdf.ChangeBlock():
         shared_group = _define_group(scope, "global_group", shared, "expandPrims") if shared else None
@@ -193,10 +200,15 @@ def _discover(stage: Usd.Stage) -> tuple[tuple[str, ...], dict[str, UsdPhysics.C
 _OWNED_ROOTS = (GENERATED_COLLISION_ROOT, ENVIRONMENT_COLLISION_ROOT)
 
 
+def _shared_templates(plan: ClonePlan) -> tuple[str, ...]:
+    templates, starts = clone_path.get_world_prototype_asset_templates(plan)
+    return templates[: starts[1]]
+
+
 def _collider_worlds(plan: ClonePlan, collider_paths: tuple[str, ...]) -> dict[str, int | None]:
     """Assign each collider its world; colliders of shared assets belong to every world (``None``)."""
     num_worlds = len(plan.topology.world_prototype_layout)
-    shared = [o.template for o in clone_path.get_world_prototype_asset_occurrences(plan) if not o.group]
+    shared = _shared_templates(plan)
     worlds = {}
     for collider in sorted(collider_paths):
         matched = clone_path.match(collider, plan.env_template)
