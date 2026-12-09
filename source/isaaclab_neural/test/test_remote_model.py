@@ -326,8 +326,9 @@ serve(model, sys.argv[1])
 
 
 @pytest.mark.skipif(not (torch.cuda.is_available() and ipc.available()), reason="needs CUDA IPC (Linux)")
-@pytest.mark.parametrize("typed", [False, True])
-def test_chunks_reach_the_simulation_device_through_cuda_ipc(typed):
+# The typed case also names the device without an index, which means the current one, as in PyTorch.
+@pytest.mark.parametrize(("typed", "device"), [(False, "cuda:0"), (True, "cuda")])
+def test_chunks_reach_the_simulation_device_through_cuda_ipc(typed, device):
     # CUDA opens an IPC handle only in another process than the one that exported it, so the service runs in its own.
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -341,7 +342,7 @@ def test_chunks_reach_the_simulation_device_through_cuda_ipc(typed):
             except ConnectionError:
                 assert service.poll() is None, "the world-model service exited"
                 time.sleep(0.1)
-        model = Cosmos3Model(Cosmos3Cfg(endpoint=endpoint, timeout=10, transport="cuda_ipc"), 2, "cuda:0")
+        model = Cosmos3Model(Cosmos3Cfg(endpoint=endpoint, timeout=10, transport="cuda_ipc"), 2, device)
         model.reset([0, 1], start_images(2), ["unfold", "fold"], [3, 4])
         assert model.transport == "cuda_ipc"
         controls = np.zeros((2, T, NUM_CONTROLS), np.float32)
