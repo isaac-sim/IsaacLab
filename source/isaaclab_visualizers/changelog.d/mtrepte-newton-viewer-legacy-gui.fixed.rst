@@ -1,1 +1,0 @@
-* Fixed the Newton visualizer missing its Isaac Lab sidebar (Model Overlays, renderer and camera controls, markers, and ghosts) after the Newton bump moved ``ViewerGL`` to a docked workspace. The window is created with ``legacy_gui=True`` until those controls are ported to the new workspace.

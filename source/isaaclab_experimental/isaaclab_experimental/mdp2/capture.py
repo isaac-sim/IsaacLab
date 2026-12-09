@@ -76,7 +76,7 @@ class CapturedMDP:
             run()
 
     def evaluate(self) -> None:
-        """Compute terminations, rewards, and successor observations into the bound transition."""
+        """Compute terminations and rewards into the bound transition."""
         for run in self._evaluate:
             run()
 
@@ -86,7 +86,8 @@ class CapturedMDP:
             run()
 
     def observe(self) -> None:
-        """Compute the observations of the worlds selected by the bound mask into the bound transition."""
+        """Compute the observations of every world into the bound transition; the bound mask selects the new
+        episodes."""
         for run in self._observe:
             run()
 

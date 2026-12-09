@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--max_steps", type=int, default=480, help="Frames; negative runs until the viewer closes.")
-parser.add_argument("--settle-time", type=float, default=10.0, help="Initial settling duration [s].")
+parser.add_argument("--settle_time", "--settle-time", type=float, default=10.0, help="Initial settling duration [s].")
 parser.add_argument(
     "--sleeping", action=argparse.BooleanOptionalAction, default=None, help="Defaults to on for the full bed."
 )
@@ -45,7 +45,7 @@ args_cli = parser.parse_args()
 if args_cli.sleeping is None:
     args_cli.sleeping = not args_cli.streaming
 if args_cli.settle_time < 0.0 or not math.isfinite(args_cli.settle_time):
-    parser.error("--settle-time must be finite and nonnegative")
+    parser.error("--settle_time must be finite and nonnegative")
 if args_cli.paging and not args_cli.sleeping:
     parser.error("--paging requires sleeping")
 

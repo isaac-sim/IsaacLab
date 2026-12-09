@@ -438,10 +438,8 @@ class MPMSolver(NewtonSolver):
         """
 
     def check_step(self, captured: bool, debug: bool) -> None:
-        """Raise asynchronous sparse-grid rebuild failures after a graph replay."""
-        if (debug or self.native not in _deferred_status_checks.get()) and (
-            captured or getattr(self.native, "step_status", None) is not None
-        ):
+        """Raise sparse-grid rebuild failures after eager and replayed steps unless checks are deferred."""
+        if debug or self.native not in _deferred_status_checks.get():
             self.native.check_sparse_grid_rebuild_status()
 
 

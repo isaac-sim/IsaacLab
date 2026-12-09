@@ -86,12 +86,12 @@ def launches(monkeypatch: pytest.MonkeyPatch) -> dict:
     """Record the launcher args of each runtime a launch starts, without starting one."""
     started = {}
 
-    def fake_launcher(launcher_type: str):
-        def start(launcher_args: dict) -> SimulationLauncher:
-            started[launcher_type] = launcher_args
-            return SimulationLauncher()
+    def fake_launcher(launcher_type: str) -> type[SimulationLauncher]:
+        class FakeLauncher(SimulationLauncher):
+            def __init__(self, launcher_args: dict):
+                started[launcher_type] = launcher_args
 
-        return start
+        return FakeLauncher
 
     for launcher_type in (_KIT_LAUNCHER, OVRTXRendererCfg.launcher_type):
         monkeypatch.setattr(launcher_type.replace(":", "."), fake_launcher(launcher_type))
