@@ -277,7 +277,6 @@ The following public modules provide additional specialized APIs:
    lab/isaaclab.sensors.camera
    lab/isaaclab.sensors.ray_caster
    lab/isaaclab.ui.widgets
-   lab/isaaclab.ui.xr_widgets
    lab/isaaclab.utils.leapp
    lab_experimental/isaaclab_experimental.deprecated.envs.mdp.actions
    lab_experimental/isaaclab_experimental.mdp2.mdp

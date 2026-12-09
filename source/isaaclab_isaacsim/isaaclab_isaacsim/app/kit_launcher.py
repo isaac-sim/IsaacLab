@@ -84,7 +84,7 @@ class _StoreAndMarkExplicit(argparse.Action):
     """Store the value and set ``<dest>_explicit``, for options whose default must stay a real value.
 
     ``--device`` defaults to ``"cuda:0"`` (``"cpu"`` on macOS) because scripts read ``args_cli.device`` before
-    launch, yet XR needs to know whether it was passed (see :meth:`KitLauncher._resolve_device_settings`).
+    launch, yet the macOS CPU fallback in :func:`~isaaclab.app.launch_simulation` needs to know whether it was passed.
     """
 
     def __call__(self, parser, namespace, values, option_string=None):
@@ -285,7 +285,7 @@ class KitLauncher(SimulationLauncher):
         * ``experience`` (str): The experience file to load when launching the SimulationApp. If a relative path
           is provided, it is resolved relative to the ``apps`` folder in Isaac Sim and Isaac Lab (in that order).
 
-          If provided as an empty string, the experience file is selected from the resolved visualizer and XR
+          If provided as an empty string, the experience file is selected from the resolved visualizer
           settings. Rendering support is available by default, including in headless execution.
 
         * ``deterministic`` (bool): Publishes ``/isaaclab/render/deterministic`` for reproducible rendering.
@@ -337,12 +337,6 @@ class KitLauncher(SimulationLauncher):
             help="Force enable livestreaming. Mapping corresponds to that for the `LIVESTREAM` environment variable.",
         )
         arg_group.add_argument(
-            "--xr",
-            action="store_true",
-            default=False,
-            help="Enable XR mode for VR/AR applications.",
-        )
-        arg_group.add_argument(
             "--device",
             type=str,
             action=_StoreAndMarkExplicit,
@@ -377,7 +371,7 @@ class KitLauncher(SimulationLauncher):
             default="",
             help=(
                 "The experience file to load when launching the SimulationApp. If an empty string is provided,"
-                " the experience file is determined from the resolved visualizer and XR settings. If a relative"
+                " the experience file is determined from the resolved visualizer settings. If a relative"
                 " path is provided,"
                 " it is resolved relative to the `apps` folder in Isaac Sim and Isaac Lab (in that order)."
             ),
@@ -440,8 +434,9 @@ class KitLauncher(SimulationLauncher):
             launcher_args: A dictionary of all input arguments passed to the class object.
         """
         self._kit_visualizer = launcher_args.get("kit_visualizer", "kit" in (launcher_args.get("visualizer") or ()))
+        if os.environ.get("XR", "0") != "0":
+            logger.warning("The XR environment variable is ignored: Kit XR was removed. Use --ovxr for teleoperation.")
         self._resolve_livestream_settings(launcher_args)
-        self._resolve_xr_settings(launcher_args)
         self._resolve_headless_settings()
         self._resolve_camera_settings(launcher_args)
         self._resolve_viewport_settings(launcher_args)
@@ -502,19 +497,6 @@ class KitLauncher(SimulationLauncher):
         if self._enable_cameras and self._headless:
             self._offscreen_render = True
 
-    def _resolve_xr_settings(self, launcher_args: dict):
-        """Resolve XR related settings."""
-        xr_env = int(os.environ.get("XR", 0))
-        xr_arg = launcher_args.get("xr", False)
-        xr_valid_vals = {0, 1}
-        if xr_env not in xr_valid_vals:
-            raise ValueError(f"Invalid value for environment variable `XR`: {xr_env} .Expected: {xr_valid_vals} .")
-        # We allow xr kwarg to supersede XR envvar
-        if xr_arg is True:
-            self._xr = xr_arg
-        else:
-            self._xr = bool(xr_env)
-
     def _resolve_viewport_settings(self, launcher_args: dict):
         """Resolve viewport related settings."""
         if launcher_args.get("video") and any(
@@ -547,9 +529,6 @@ class KitLauncher(SimulationLauncher):
         """Resolve simulation GPU device related settings."""
         device = launcher_args.get("device", "cuda:0")
         distributed = launcher_args.get("distributed", False)
-        if self._xr and not launcher_args.get("device_explicit", False) and not distributed:
-            # If no device is specified, default to the CPU device if we are running in XR
-            device = launcher_args["device"] = "cpu"
 
         if "cuda" not in device and "cpu" not in device:
             raise ValueError(
@@ -624,21 +603,13 @@ class KitLauncher(SimulationLauncher):
 
         if self._sim_experience_file == "":
             # check if the headless flag is set
-            # xr rendering overrides camera rendering settings
-            if self._enable_cameras and not self._xr:
+            if self._enable_cameras:
                 if self._headless and not self._livestream:
                     self._sim_experience_file = os.path.join(
                         isaaclab_app_exp_path, "isaaclab.python.headless.rendering.kit"
                     )
                 else:
                     self._sim_experience_file = os.path.join(isaaclab_app_exp_path, "isaaclab.python.rendering.kit")
-            elif self._xr:
-                if self._headless and not self._livestream:
-                    self._sim_experience_file = os.path.join(
-                        isaaclab_app_exp_path, "isaaclab.python.xr.openxr.headless.kit"
-                    )
-                else:
-                    self._sim_experience_file = os.path.join(isaaclab_app_exp_path, "isaaclab.python.xr.openxr.kit")
             elif self._headless and not self._livestream:
                 self._sim_experience_file = os.path.join(isaaclab_app_exp_path, "isaaclab.python.headless.kit")
             else:
@@ -717,19 +688,14 @@ class KitLauncher(SimulationLauncher):
 
         # RTX allocates spectator support during startup, so visual output intent (which needs an
         # unpartitioned all-environment view) must become a Kit argument before SimulationApp is created.
-        if self._kit_visualizer or self._render_viewport or self._video_enabled or self._livestream > 0 or self._xr:
+        if self._kit_visualizer or self._render_viewport or self._video_enabled or self._livestream > 0:
             argument = f"--{ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING}=true"
             setting = argument.partition("=")[0]
             if not any(arg.partition("=")[0] == setting for arg in sys.argv + self._kit_args):
                 self._kit_args.append(argument)
 
         # Select the renderer by CUDA index; the trailing comma keeps the setting string-typed.
-        # XR streams a single stereo swapchain that the CloudXR compositor imports, so the
-        # renderer has to stay on one known device there too -- otherwise the compositor and
-        # the renderer can end up on different GPUs and the headset receives noise. This only
-        # applies once a CUDA device has actually been selected: ``--xr`` on its own resolves
-        # to ``cpu``, where there is no simulation GPU to align to, so Kit's own choice stands.
-        if launcher_args.get("multi_gpu") is False or (self._xr and "cuda" in self.device):
+        if launcher_args.get("multi_gpu") is False:
             argument = f"--/renderer/multiGpu/activeCudaGpus={launcher_args['physics_gpu']},"
             setting = argument.partition("=")[0]
             if not any(arg.partition("=")[0] == setting for arg in sys.argv + self._kit_args):
@@ -781,16 +747,11 @@ class KitLauncher(SimulationLauncher):
         ensure_console_handlers(self._python_logging_level, fallback=False)
         settings = get_settings_manager()
 
-        # Publish whether Kit has an interactive GUI (local window, livestream, or XR).
+        # Publish whether Kit has an interactive GUI (local window or livestream).
         # SimulationContext and renderers consume this setting during their initialization.
-        settings.set("/isaaclab/has_gui", not self._headless or self._livestream >= 1 or self._xr)
+        settings.set("/isaaclab/has_gui", not self._headless or self._livestream >= 1)
         settings.set("/isaaclab/render/offscreen", self._offscreen_render)
-        settings.set("/isaaclab/xr/enabled", self._xr)
         settings.set("/isaaclab/livestream", self._livestream)
-        # set setting to indicate XR auto-start mode -- when running headless
-        # (no Kit GUI) the AR profile must be enabled programmatically so that
-        # the OpenXR session starts without user interaction
-        settings.set("/isaaclab/xr/auto_start", self._headless and self._xr)
         settings.set("/isaaclab/video/enabled", self._video_enabled)
 
         # publish the reproducible-rendering intent; rendering backends read this on initialization

@@ -5,30 +5,21 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from types import SimpleNamespace
-from unittest.mock import Mock, call
 
 import isaaclab_teleop.camera_feed as camera_feed
 import pytest
-import torch
 from isaaclab_ov.renderers import OVRTXRendererCfg
-from isaaclab_teleop import IsaacTeleopCfg, XrCameraFeedCfg, XrCameraFeedLayoutCfg, XrCameraFeedSession
+from isaaclab_teleop import IsaacTeleopCfg, XrCameraFeedCfg, XrCameraFeedLayoutCfg
 
 from isaaclab.sensors import CameraCfg
 
 
 def test_layout_preserves_positional_constructor():
-    layout = XrCameraFeedLayoutCfg("horizontal", "head_locked", (0.1, 0.2), 0.9, 0.03, 3)
+    layout = XrCameraFeedLayoutCfg("horizontal", (0.1, 0.2), 0.9, 0.03, 3)
     camera_feed._validate_layout_cfg(layout)
     assert layout.mode == "horizontal"
-    assert layout.placement == "head_locked"
-    assert layout.use_scene_partition is False
-
-    # Existing SceneUI callers construct descriptors without the new opt-in flag.
-    descriptor = asdict(camera_feed._panel_descriptor(XrCameraFeedCfg(camera_name="camera"), layout))
-    descriptor.pop("use_scene_partition")
-    assert camera_feed._PanelDescriptor(**descriptor).use_scene_partition is False
+    assert layout.max_columns == 3
 
 
 def test_ovxr_feed_selection_preserves_order_shared_renderer_and_rate_limits():
@@ -47,23 +38,13 @@ def test_ovxr_feed_selection_preserves_order_shared_renderer_and_rate_limits():
     assert cfg.scene.robot_pov_cam.renderer_cfg is original
 
     selected = camera_feed.select_ovxr_camera_feeds(cfg, ["wrist_cam", "robot_pov_cam"], renderer)
-    cameras = camera_feed.resolve_ovxr_camera_configs(
-        selected, XrCameraFeedLayoutCfg(placement="head_locked"), max_fps=20.0
-    )
+    cameras = camera_feed.resolve_ovxr_camera_configs(selected, XrCameraFeedLayoutCfg(), max_fps=20.0)
     assert [camera.name for camera in cameras] == ["wrist_cam", "robot_pov_cam"]
     assert [camera.max_fps for camera in cameras] == [20.0, 12.0]
     # Panel configurations copy the sensor configuration; equal renderer configurations share one renderer.
     assert all(camera.camera_cfg.renderer_cfg == renderer for camera in cameras)
     assert all(camera.space == "head_locked" for camera in cameras)
     assert cameras[0].position == (0.1, -0.2, -0.9)
-
-
-@pytest.mark.parametrize("placement", ["viewer_start", "world"])
-def test_ovxr_rejects_unsupported_panel_placement(placement):
-    selected = [("robot_pov_cam", _camera_cfg(), XrCameraFeedCfg(camera_name="robot_pov_cam"))]
-    layout = XrCameraFeedLayoutCfg(placement=placement, world_position_m=(0.0, 0.8, 1.6))
-    with pytest.raises(ValueError, match="require head_locked"):
-        camera_feed.resolve_ovxr_camera_configs(selected, layout, max_fps=20.0)
 
 
 @pytest.mark.parametrize(
@@ -82,127 +63,7 @@ def test_ovxr_rejects_invalid_feed_before_layout_conversion(field, value, mode):
     feed = XrCameraFeedCfg(camera_name="robot_pov_cam", **{field: value})
     selected = [(feed.camera_name, _camera_cfg(), feed)]
     with pytest.raises(ValueError, match=field):
-        camera_feed.resolve_ovxr_camera_configs(
-            selected, XrCameraFeedLayoutCfg(mode=mode, placement="head_locked"), max_fps=20.0
-        )
-
-
-class _FakeImage:
-    def __init__(self, height=8, width=12, *, device="cuda:0", data_ptr=100):
-        self.dtype = torch.uint8
-        self.ndim = 3
-        self.shape = (height, width, 4)
-        self.device = torch.device(device)
-        self._data_ptr = data_ptr
-
-    def data_ptr(self):
-        return self._data_ptr
-
-
-class _FakeBatch:
-    def __init__(self, image):
-        self.image = image
-        self.ndim = 4
-        self.shape = (1, *image.shape)
-
-    def __getitem__(self, index):
-        assert index == 0
-        return self.image
-
-
-class _FakeCamera:
-    def __init__(self, image):
-        self.output = {"rgba": SimpleNamespace(torch=_FakeBatch(image))}
-        self.update_calls = []
-        self.image_on_update = None
-        self.data_reads = 0
-
-    @property
-    def data(self):
-        self.data_reads += 1
-        return SimpleNamespace(output=self.output)
-
-    def update(self, dt, force_recompute=False):
-        self.update_calls.append((dt, force_recompute))
-        if self.image_on_update is not None:
-            self.output["rgba"].torch = _FakeBatch(self.image_on_update)
-
-
-class _FakeImageSource:
-    def __init__(self, image=None):
-        self.image = image
-        self.expected_shapes = []
-        self.closed = False
-
-    def get_image(self, expected_shape):
-        self.expected_shapes.append(expected_shape)
-        return self.image
-
-    def close(self):
-        self.closed = True
-
-
-class _FakePanel:
-    def __init__(self, descriptor, width, height):
-        self.descriptor = descriptor
-        self.width = width
-        self.height = height
-        self.uploads = []
-        self.closed = False
-
-    def upload(self, image):
-        self.uploads.append(image)
-
-    def close(self):
-        self.closed = True
-
-
-class _FakeSubscription:
-    def __init__(self, callback):
-        self.callback = callback
-        self.closed = False
-
-    def publish(self):
-        if not self.closed:
-            self.callback(None)
-
-    def close(self):
-        self.closed = True
-
-
-class _FakePresenter:
-    def __init__(self, source_images=None):
-        self.panels = []
-        self.subscription = None
-        self.staged = []
-        self.prepare_calls = []
-        self.source_images = source_images or {}
-        self.sources = []
-        self.source_cfgs = []
-        self.validate_camera_partition = Mock()
-
-    def create_image_source(self, name, _camera, cfg=None):
-        source = _FakeImageSource(self.source_images.get(name))
-        self.sources.append(source)
-        self.source_cfgs.append(cfg)
-        return source
-
-    def prepare_upload_image(self, name, image, previous_source=None, previous_upload=None):
-        self.prepare_calls.append((name, image, previous_source, previous_upload))
-        return image
-
-    def create_panel(self, descriptor, width, height, *, env_prim_path):
-        assert env_prim_path == "/Lab/Cells/Cell0"
-        panel = _FakePanel(descriptor, width, height)
-        self.panels.append(panel)
-        return panel
-
-    def stage_upload_image(self, image, upload_image):
-        self.staged.append((image, upload_image))
-
-    def subscribe_to_frame_updates(self, callback):
-        self.subscription = _FakeSubscription(callback)
-        return self.subscription
+        camera_feed.resolve_ovxr_camera_configs(selected, XrCameraFeedLayoutCfg(mode=mode), max_fps=20.0)
 
 
 def _camera_cfg(renderer_cfg=None):
@@ -233,144 +94,6 @@ def _teleop_env_cfg(
             xr_camera_feed_layout=layout or XrCameraFeedLayoutCfg(),
         ),
     )
-
-
-def _manager(monkeypatch, cfgs, images, layout=None, source_images=None):
-    cameras = {name: _FakeCamera(image) for name, image in images.items()}
-    monkeypatch.setattr(camera_feed, "_camera_type", lambda: _FakeCamera)
-    presenter = _FakePresenter(source_images)
-    env = SimpleNamespace(scene=SimpleNamespace(sensors=cameras, env_prim_paths=["/Lab/Cells/Cell0"]))
-    manager = camera_feed._XrCameraFeedManager(env, cfgs, layout or XrCameraFeedLayoutCfg(), presenter)
-    return manager, presenter, cameras
-
-
-def test_pip_rejects_multiple_environments_before_camera_creation(monkeypatch):
-    env_cfg = _teleop_env_cfg([XrCameraFeedCfg(camera_name="robot_pov_cam")], num_envs=2, camera=_camera_cfg())
-    load_presenter = Mock(return_value=_FakePresenter())
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", load_presenter)
-
-    with pytest.raises(ValueError, match="exactly one environment"):
-        XrCameraFeedSession.prepare(env_cfg, enabled=True, camera_rendering_enabled=True)
-
-    load_presenter.assert_called_once_with()
-
-
-def test_kitless_xr_with_configured_pip_preserves_multiple_environments(monkeypatch):
-    env_cfg = _teleop_env_cfg(
-        [XrCameraFeedCfg(camera_name="robot_pov_cam")],
-        num_envs=2,
-        camera=_camera_cfg(),
-    )
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", lambda: None)
-
-    session = XrCameraFeedSession.prepare(
-        env_cfg,
-        enabled=True,
-        camera_rendering_enabled=True,
-    )
-
-    assert not session.enabled
-    assert env_cfg.scene.num_envs == 2
-
-
-def test_empty_camera_feed_selection_skips_pip(monkeypatch):
-    # Without PiP feeds, XR keeps a multi-environment scene untouched.
-    env_cfg = _teleop_env_cfg([], num_envs=2)
-    load_presenter = Mock()
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", load_presenter)
-
-    session = XrCameraFeedSession.prepare(env_cfg, enabled=True, camera_rendering_enabled=True)
-
-    assert not session.enabled
-    load_presenter.assert_not_called()
-    assert vars(env_cfg.scene) == {"num_envs": 2}
-
-
-@pytest.mark.parametrize("ray_reconstruction", [None, False, True])
-def test_existing_camera_preserves_requested_render_policy(monkeypatch, ray_reconstruction):
-    selected = _camera_cfg()
-    requested = XrCameraFeedCfg(
-        camera_name="robot_pov_cam",
-        enable_dlss_ray_reconstruction=ray_reconstruction,
-        dlss_exec_mode="quality",
-    )
-    env_cfg = _teleop_env_cfg([requested], camera=selected)
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", _FakePresenter)
-
-    session = XrCameraFeedSession.prepare(env_cfg, enabled=True, camera_rendering_enabled=True)
-
-    assert session.enabled
-    assert env_cfg.scene.robot_pov_cam is selected
-    assert session.requires_responsive_denoising is (ray_reconstruction is True)
-    assert session._cfgs[0] is not requested
-    assert session._cfgs[0].enable_dlss_ray_reconstruction is ray_reconstruction
-    assert session._cfgs[0].dlss_exec_mode == "quality"
-    assert requested.enable_dlss_ray_reconstruction is ray_reconstruction
-
-
-@pytest.mark.parametrize(
-    ("field_name", "value", "expected_error"),
-    [
-        pytest.param("enable_dlss_ray_reconstruction", 1, TypeError, id="non-bool-ray-reconstruction"),
-        pytest.param("dlss_exec_mode", "ultra", ValueError, id="unknown-dlss-mode"),
-    ],
-)
-def test_existing_camera_rejects_invalid_feed_render_policy(
-    monkeypatch,
-    field_name,
-    value,
-    expected_error,
-):
-    requested = XrCameraFeedCfg(camera_name="robot_pov_cam")
-    setattr(requested, field_name, value)
-    env_cfg = _teleop_env_cfg([requested], camera=_camera_cfg())
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", _FakePresenter)
-
-    with pytest.raises(expected_error, match=field_name):
-        XrCameraFeedSession.prepare(env_cfg, enabled=True, camera_rendering_enabled=True)
-
-
-def test_session_refresh_publishes_buffer_refreshed_by_env_reset(monkeypatch):
-    cfg = XrCameraFeedCfg(camera_name="robot_pov_cam", max_update_hz=0.0)
-    before = _FakeImage(data_ptr=100)
-    after = _FakeImage(data_ptr=200)
-    manager, presenter, cameras = _manager(monkeypatch, [cfg], {"robot_pov_cam": before})
-    cameras["robot_pov_cam"].image_on_update = after
-    session = XrCameraFeedSession([cfg], None, None, requires_responsive_denoising=False)
-    session._manager = manager
-    session._bound = True
-
-    session.refresh()
-
-    assert presenter.panels[0].uploads == [after]
-
-
-def test_camera_rendering_switch_disables_pip_before_presenter_load(monkeypatch):
-    env_cfg = _teleop_env_cfg(
-        [XrCameraFeedCfg(camera_name="robot_pov_cam")],
-        num_envs=2,
-        camera=_camera_cfg(),
-    )
-    load_presenter = Mock()
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", load_presenter)
-
-    session = XrCameraFeedSession.prepare(env_cfg, enabled=True, camera_rendering_enabled=False)
-
-    assert not session.enabled
-    load_presenter.assert_not_called()
-
-
-def test_feed_selection_requires_existing_rgb_camera(monkeypatch):
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", _FakePresenter)
-    missing = _teleop_env_cfg([XrCameraFeedCfg(camera_name="missing")])
-    with pytest.raises(ValueError, match="not present"):
-        XrCameraFeedSession.prepare(missing, enabled=True, camera_rendering_enabled=True)
-
-    depth = _camera_cfg()
-    depth.data_types = ["distance_to_image_plane"]
-    env_cfg = _teleop_env_cfg([XrCameraFeedCfg(camera_name="robot_pov_cam")], camera=depth)
-    with pytest.raises(ValueError, match="RGB or RGBA"):
-        XrCameraFeedSession.prepare(env_cfg, enabled=True, camera_rendering_enabled=True)
 
 
 def test_manual_layout_preserves_per_feed_transforms():
@@ -420,152 +143,11 @@ def test_automatic_layouts_preserve_order(layout, expected):
     [
         (XrCameraFeedLayoutCfg(mode="diagonal"), "layout mode"),
         (XrCameraFeedLayoutCfg(distance_m=0.0), "distance_m"),
-        (XrCameraFeedLayoutCfg(placement="world"), "world_position_m"),
-        (
-            XrCameraFeedLayoutCfg(
-                placement="world", world_position_m=(0.0, 0.0, 0.0), world_orientation_xyzw=(0, 0, 0, 0)
-            ),
-            "non-zero",
-        ),
     ],
 )
 def test_invalid_layouts_fail_before_panel_creation(layout, match):
     with pytest.raises(ValueError, match=match):
         camera_feed._validate_layout_cfg(layout)
-
-
-def test_manager_publishes_on_kit_frame_and_closes(monkeypatch):
-    cfg = XrCameraFeedCfg(camera_name="robot_pov_cam", max_update_hz=0.0)
-    image = _FakeImage()
-    manager, presenter, _ = _manager(monkeypatch, [cfg], {"robot_pov_cam": image})
-
-    assert presenter.prepare_calls == []
-    presenter.subscription.publish()
-    manager.close()
-
-    assert presenter.panels[0].uploads == [image]
-    assert presenter.prepare_calls == [("robot_pov_cam", image, image, image)]
-    assert presenter.sources[0].expected_shapes == [image.shape, image.shape]
-    assert presenter.sources[0].closed
-    assert presenter.subscription.closed
-    assert presenter.panels[0].closed
-
-
-def test_manager_uses_camera_buffer_when_image_source_is_unavailable(monkeypatch):
-    cfg = XrCameraFeedCfg(camera_name="robot_pov_cam", max_update_hz=0.0)
-    image = _FakeImage(device="cpu")
-    camera = _FakeCamera(image)
-    monkeypatch.setattr(camera_feed, "_camera_type", lambda: _FakeCamera)
-    presenter = _FakePresenter()
-    presenter.create_image_source = Mock(return_value=None)
-    env = SimpleNamespace(scene=SimpleNamespace(sensors={"robot_pov_cam": camera}, env_prim_paths=["/Lab/Cells/Cell0"]))
-    manager = camera_feed._XrCameraFeedManager(env, [cfg], XrCameraFeedLayoutCfg(), presenter)
-
-    presenter.subscription.publish()
-    manager.close()
-
-    assert presenter.panels[0].uploads == [image]
-    assert presenter.staged == [(image, image)]
-
-
-def test_manager_prefers_feed_owned_gpu_frame(monkeypatch):
-    cfg = XrCameraFeedCfg(camera_name="robot_pov_cam", max_update_hz=0.0)
-    fallback = _FakeImage(device="cpu", data_ptr=100)
-    direct = _FakeImage(device="cuda:0", data_ptr=200)
-    manager, presenter, cameras = _manager(
-        monkeypatch,
-        [cfg],
-        {"robot_pov_cam": fallback},
-        source_images={"robot_pov_cam": direct},
-    )
-
-    presenter.subscription.publish()
-    manager.close()
-
-    assert presenter.panels[0].uploads == [direct]
-    assert presenter.staged == [(direct, direct)]
-    assert cameras["robot_pov_cam"].data_reads == 1
-
-
-def test_manager_refresh_rebinds_reset_camera_output(monkeypatch):
-    cfg = XrCameraFeedCfg(camera_name="robot_pov_cam", max_update_hz=0.0)
-    before = _FakeImage(data_ptr=100)
-    after = _FakeImage(data_ptr=200)
-    manager, presenter, cameras = _manager(monkeypatch, [cfg], {"robot_pov_cam": before})
-    cameras["robot_pov_cam"].image_on_update = after
-
-    manager.refresh()
-
-    assert cameras["robot_pov_cam"].update_calls == [(0.0, True)]
-    assert presenter.panels[0].uploads == [after]
-
-
-@pytest.mark.parametrize("use_scene_partition", [False, True])
-def test_manager_rebinds_source_when_camera_instance_changes(monkeypatch, use_scene_partition):
-    cfg = XrCameraFeedCfg(
-        camera_name="robot_pov_cam",
-        enable_dlss_ray_reconstruction=True,
-        dlss_exec_mode="quality",
-        max_update_hz=0.0,
-    )
-    before = _FakeImage(data_ptr=100)
-    after = _FakeImage(data_ptr=200)
-    manager, presenter, cameras = _manager(
-        monkeypatch, [cfg], {"robot_pov_cam": before}, XrCameraFeedLayoutCfg(use_scene_partition=use_scene_partition)
-    )
-    old_camera = cameras["robot_pov_cam"]
-    old_source = presenter.sources[0]
-    cameras["robot_pov_cam"] = _FakeCamera(after)
-
-    manager.refresh()
-
-    assert old_source.closed
-    assert len(presenter.sources) == 2
-    assert presenter.source_cfgs == [cfg, cfg]
-    assert presenter.sources[1].expected_shapes == [after.shape]
-    assert presenter.panels[0].uploads == [after]
-    if use_scene_partition:
-        assert presenter.validate_camera_partition.call_args_list == [
-            call("robot_pov_cam", old_camera),
-            call("robot_pov_cam", cameras["robot_pov_cam"]),
-        ]
-    else:
-        presenter.validate_camera_partition.assert_not_called()
-    manager.close()
-
-
-def test_manager_can_refresh_reset_camera_without_publishing(monkeypatch):
-    cfg = XrCameraFeedCfg(camera_name="robot_pov_cam", max_update_hz=0.0)
-    before = _FakeImage(data_ptr=100)
-    after = _FakeImage(data_ptr=200)
-    manager, presenter, cameras = _manager(monkeypatch, [cfg], {"robot_pov_cam": before})
-    cameras["robot_pov_cam"].image_on_update = after
-
-    manager.refresh(publish=False)
-
-    assert cameras["robot_pov_cam"].update_calls == [(0.0, True)]
-    assert presenter.panels[0].uploads == []
-
-
-def test_manager_recreates_panel_when_resolution_changes(monkeypatch):
-    cfg = XrCameraFeedCfg(camera_name="robot_pov_cam", max_update_hz=0.0)
-    before = _FakeImage(height=8, width=12)
-    after = _FakeImage(height=10, width=16, data_ptr=200)
-    manager, presenter, cameras = _manager(monkeypatch, [cfg], {"robot_pov_cam": before})
-    cameras["robot_pov_cam"].output["rgba"].torch = _FakeBatch(after)
-
-    manager.update()
-
-    assert len(presenter.panels) == 2
-    assert presenter.panels[0].closed
-    assert presenter.panels[1].uploads == [after]
-
-
-@pytest.mark.parametrize("value", [-1.0, float("nan"), float("inf")])
-def test_manager_rejects_invalid_update_rate(monkeypatch, value):
-    cfg = XrCameraFeedCfg(camera_name="robot_pov_cam", max_update_hz=value)
-    with pytest.raises(ValueError, match="max_update_hz"):
-        _manager(monkeypatch, [cfg], {"robot_pov_cam": _FakeImage()})
 
 
 def test_isaac_teleop_default_has_no_camera_feeds():
@@ -579,7 +161,6 @@ def test_ovxr_automatic_panels_use_shared_layout_without_mutating_feeds():
     selected = [(feed.camera_name, _camera_cfg(), feed) for feed in feeds]
     layout = XrCameraFeedLayoutCfg(
         mode="horizontal",
-        placement="head_locked",
         center_offset_m=(0.1, -0.2),
         panel_gap_m=0.1,
         distance_m=1.2,

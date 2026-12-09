@@ -58,7 +58,7 @@ def test_add_launcher_args_registers_every_launcher_option():
     parser = argparse.ArgumentParser()
     add_launcher_args(parser)
 
-    names = ("livestream", "xr", "device", "visualizer", "experience", "deterministic", "kit_args", "max_visible_envs")
+    names = ("livestream", "device", "visualizer", "experience", "deterministic", "kit_args", "max_visible_envs")
     for name in names:
         assert parser._option_string_actions[f"--{name}"]
 

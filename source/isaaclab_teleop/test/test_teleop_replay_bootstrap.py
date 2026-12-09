@@ -20,7 +20,7 @@ import pytest
 
 @pytest.mark.parametrize("layout_mode", ["horizontal", "manual", None])
 def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
-    """The forced head-locked placement keeps task packing, and the viewer receives the CLI rates."""
+    """Head-locked panels keep the task packing, and the viewer receives the CLI rates."""
     # These adapter tests require the optional Capture OVXR session module.
     pytest.importorskip("isaaccapture.ovxr_session_manager")
     import isaaclab_teleop
@@ -37,7 +37,6 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
             xr_camera_feed_layout=(
                 XrCameraFeedLayoutCfg(
                     mode=layout_mode,
-                    placement="viewer_start",
                     center_offset_m=(0.1, -0.2),
                     panel_gap_m=0.1,
                     distance_m=1.2,
