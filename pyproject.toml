@@ -124,6 +124,9 @@ newton-neural = [
 importers = [
     "isaacsim-asset-isolated==6.2.0.1",
     "tinyobjloader==2.0.0rc13",
+    # The PhysX schemas the importers apply. Isaac Lab exposes these before OpenUSD builds its schema
+    # registry; the importers' bundled fallback can only register afterwards, which is too late.
+    "physx-usd-schemas==25.11.2.72696984",
 ]
 
 # The test suite only. Kept free of the docs stack: Sphinx pulls docutils, which is
