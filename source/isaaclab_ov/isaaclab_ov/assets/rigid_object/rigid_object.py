@@ -1029,8 +1029,8 @@ class RigidObject(BaseRigidObject):
             device=device,
             copy=False,
         )
-        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
-        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
+        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
+        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
 
         # set information about rigid body into data
         self._data.body_names = self._body_names

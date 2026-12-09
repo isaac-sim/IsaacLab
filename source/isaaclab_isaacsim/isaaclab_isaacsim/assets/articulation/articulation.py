@@ -3640,8 +3640,8 @@ class Articulation(BaseArticulation):
         self._cpu_env_ids_views: dict[int, wp.array] = {}
 
         # external wrench composer
-        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
-        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
+        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
+        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
 
         # asset named data
         self._joint_pos_target_backend: wp.array | None = None

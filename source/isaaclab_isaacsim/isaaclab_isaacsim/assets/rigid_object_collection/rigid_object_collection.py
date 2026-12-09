@@ -1324,8 +1324,8 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         self._cpu_view_ids_views: dict[int, wp.array] = {}
 
         # external wrench composer
-        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
-        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
+        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
+        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
 
         # set information about rigid body into data
         self._data.body_names = self.body_names

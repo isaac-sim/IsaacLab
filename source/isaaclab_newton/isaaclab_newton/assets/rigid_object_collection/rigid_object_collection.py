@@ -1271,8 +1271,8 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         # external wrench composer
         # a captured step records wrench work only once forces are written, so it is captured again then
         invalidate_graph = self._backend_manager.backend.invalidate_graph
-        self._instantaneous_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
-        self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
+        self._instantaneous_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph, borrow=True)
+        self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph, borrow=True)
 
         # Temporary 2D wrench buffer for write_data_to_sim
         self._wrench_buffer = wp.zeros(

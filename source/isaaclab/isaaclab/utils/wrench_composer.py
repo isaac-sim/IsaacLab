@@ -35,6 +35,7 @@ class WrenchComposer:
         *,
         supports_world_at_com: bool = False,
         on_first_use: Callable[[], None] | None = None,
+        borrow: bool = False,
     ) -> None:
         """Wrench composer with dual-buffer architecture.
 
@@ -59,20 +60,26 @@ class WrenchComposer:
         - ``out_torque_b``: Composed torque [N·m] in body frame.
 
         Args:
-            asset: Asset to use. The composer holds the asset weakly; the asset owns the composer
-                and must outlive it.
+            asset: Asset to use. When ``borrow`` is True, the composer holds the asset weakly and the
+                asset must outlive it; otherwise the composer keeps the asset alive.
             supports_world_at_com: Whether the consumer can apply a world-frame wrench at the body's
                 center of mass. When False, :meth:`get_forces_and_torques` always returns a body-frame
                 wrench. Defaults to False.
             on_first_use: Called at the first write of forces or torques, e.g. to capture the step again with the
                 wrench work. Defaults to None.
+            borrow: Whether to hold the asset weakly instead of keeping it alive. Set this when the asset
+                owns the composer, so that the pair does not form a reference cycle that defers releasing
+                the asset, and its GPU buffers, to the cyclic garbage collector. Defaults to False.
         """
         self.num_envs = asset.num_instances
         self.num_bodies = asset.num_bodies
         self.device = asset.device
-        # The asset owns this composer: hold it weakly so the pair does not form a reference cycle
-        # that defers releasing the asset, and its GPU buffers, to the cyclic garbage collector.
-        self._asset = weakref.proxy(asset)
+        if borrow:
+            # The asset owns this composer: holding it weakly avoids a reference cycle that would defer
+            # releasing the asset, and its GPU buffers, to the cyclic garbage collector.
+            self._asset = weakref.proxy(asset)
+        else:
+            self._asset = asset
         self._active = False
         self._dirty = False
         self._used = False

@@ -969,8 +969,8 @@ class RigidObject(BaseRigidObject):
         self._ALL_BODY_INDICES = wp.array(np.arange(self.num_bodies, dtype=np.int32), device=self.device)
 
         # external wrench composer
-        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
-        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
+        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
+        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
 
         # set information about rigid body into data
         self._data.body_names = self.body_names

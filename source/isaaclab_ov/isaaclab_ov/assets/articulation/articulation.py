@@ -4061,8 +4061,8 @@ class Articulation(BaseArticulation):
         self._wrench_buf = wp.zeros((N, B, 9), dtype=wp.float32, device=device)
 
         # Wrench composers.
-        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
-        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
+        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
+        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
 
         # Pinned-host CPU staging for env ids/masks (PR #5329 pattern).
         self._cpu_env_ids_all = wp.zeros(N, dtype=wp.int32, device="cpu", pinned=True)

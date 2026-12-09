@@ -45,8 +45,8 @@ _Cells = dict[tuple[int, int], tuple[float, ...]]
 class _Asset(SimpleNamespace):
     """Weak-referenceable stand-in for a physics asset.
 
-    ``types.SimpleNamespace`` itself does not support weak references, while :class:`WrenchComposer`
-    holds its asset through :class:`weakref.proxy`.
+    ``types.SimpleNamespace`` itself does not support weak references, while a borrowing
+    :class:`WrenchComposer` holds its asset through :class:`weakref.proxy`.
     """
 
 
@@ -84,9 +84,9 @@ def _make_composer(
 ) -> WrenchComposer:
     """Create a two-environment, two-body CPU composer with literal body poses."""
     asset = _Asset(num_instances=2, num_bodies=2, device="cpu", data=_AssetData(*_poses(com, quat)))
-    # The composer holds its asset weakly; in production the asset owns the composer.
+    # Mirror production, where the asset owns the composer: the composer borrows the asset weakly.
     # Keep the stand-in asset alive for the duration of the test.
-    composer = WrenchComposer(asset, supports_world_at_com=supports_world_at_com)
+    composer = WrenchComposer(asset, supports_world_at_com=supports_world_at_com, borrow=True)
     composer._asset_keepalive = asset
     return composer
 
@@ -736,21 +736,39 @@ def test_wrench_ownership_and_exclusive_writes(source_checkout_root):
 # ---------------------------------------------------------------------------
 
 
-def test_composer_does_not_keep_its_asset_alive() -> None:
-    """Creating a composer must not close a reference cycle back to its asset.
+def test_borrowing_composer_does_not_keep_its_asset_alive() -> None:
+    """A borrowing composer must not keep its asset alive after the caller drops it.
 
-    Every asset owns two composers. A strong reference from a composer back to the asset would form
-    a cycle, so removing the last external reference to the asset would leave it, and its GPU
-    buffers, allocated until the cyclic garbage collector runs.
+    Every asset owns two borrowing composers. Cyclic GC is disabled to show that reference counting
+    alone releases the asset.
     """
     was_enabled = gc.isenabled()
     gc.disable()
     try:
-        asset = _Asset(num_instances=2, num_bodies=2, device="cpu", data=_AssetData(*_poses()))
-        asset.wrench_composer = WrenchComposer(asset)
+        asset = _Asset(num_instances=2, num_bodies=2, device="cpu")
+        asset.wrench_composer = WrenchComposer(asset, borrow=True)
         asset_ref = weakref.ref(asset)
 
         del asset
+        assert asset_ref() is None
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
+def test_owning_composer_keeps_its_asset_alive() -> None:
+    """A composer that does not borrow must keep its asset alive until the composer is dropped."""
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        asset = _Asset(num_instances=2, num_bodies=2, device="cpu")
+        composer = WrenchComposer(asset)
+        asset_ref = weakref.ref(asset)
+
+        del asset
+        assert asset_ref() is not None
+
+        del composer
         assert asset_ref() is None
     finally:
         if was_enabled:
