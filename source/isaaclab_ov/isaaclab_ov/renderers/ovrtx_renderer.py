@@ -169,6 +169,7 @@ _DEPTH_VAR_BUFFER_KEYS: dict[str, tuple[str, ...]] = {
     "DistanceToCameraSD": ("distance_to_camera",),
 }
 
+
 # Opts Linux out of the host wait, onto the same GPU-side ordering every other platform uses.
 # See :meth:`OVRTXRenderer._map_render_var_to_dlpack`.
 _DISABLE_LINUX_CUDA_CPU_SYNC_ENV = "ISAAC_LAB_OVRTX_DISABLE_LINUX_CUDA_CPU_SYNC"
@@ -1055,12 +1056,23 @@ class OVRTXRenderer(BaseRenderer):
         update_period = float(cfg.update_period)
         limit = self._max_envs_per_render_product
         published_slots = cfg.num_rays()
+
+        # A spawned lidar uses the config. A bound prim uses its attribute value.
+        if cfg.spawn is not None:
+            return_processing_mode = cfg.return_processing_mode
+        else:
+            prefix = "omni:sensor:lidar:generic:wpm" if uses_ovrtx_08() else "omni:sensor:LidarWpm"
+            prim = self._sim.stage.GetPrimAtPath(lidar_paths[0])
+            attr_value = prim.GetAttribute(f"{prefix}:returnProcessingMode").Get()
+            return_processing_mode = str(attr_value) if attr_value else "waveform"
+
         # The 4 GiB split and the prepended source lidar are the waveform buffer workaround.
-        if cfg.return_processing_mode == "waveform":
+        if return_processing_mode == "waveform":
             cap = _lidar_point_cloud_env_cap(published_slots)
             group = _lidar_envs_per_render_product(num_envs, limit, cap)
         else:
             group = num_envs
+
         # A group smaller than the request is the point-cloud budget, including the prepended source lidar.
         requested = num_envs if not isinstance(limit, int) else min(limit, num_envs)
         if group < requested:
@@ -1072,6 +1084,7 @@ class OVRTXRenderer(BaseRenderer):
                 published_slots,
                 group,
             )
+
         limit = group
         render_data = OVRTXLidarRenderData(
             scope,
