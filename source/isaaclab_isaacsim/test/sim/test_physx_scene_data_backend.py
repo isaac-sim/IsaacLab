@@ -238,3 +238,23 @@ def test_deformable_geometry_uses_declared_counts_and_native_order(monkeypatch, 
         backend.get_geometry_batches()
     with pytest.raises(RuntimeError, match="ClonePlan"):
         _ = backend.native_geometry_formats
+
+
+def test_pending_geometry_publication_clears_after_step_and_clear(monkeypatch):
+    """A step republishes visual geometry natively, covering direct writes made before it."""
+    from isaaclab_isaacsim.physics import PhysxCfg, physx_manager
+
+    manager = physx_manager.PhysxManager(PhysxCfg())
+    backend = physx_manager.PhysxSceneDataBackend(manager)
+    assert backend.geometry_publication_pending is False
+    monkeypatch.setattr(manager, "_scene_data_backend", backend)
+    monkeypatch.setattr(manager, "_anim_recorder", None)
+    monkeypatch.setattr(manager, "_sim", SimpleNamespace(cfg=SimpleNamespace(dt=0.01)))
+    monkeypatch.setattr(manager, "_device", "cpu")
+    monkeypatch.setattr(physx_manager.omni.physx, "get_physx_simulation_interface", Mock(return_value=Mock()))
+    backend.geometry_publication_pending = True
+    manager.step()
+    assert backend.geometry_publication_pending is False
+    backend.geometry_publication_pending = True
+    backend.clear()
+    assert backend.geometry_publication_pending is False

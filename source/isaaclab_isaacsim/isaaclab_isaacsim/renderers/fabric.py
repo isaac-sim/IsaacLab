@@ -36,6 +36,19 @@ def _capture_scales(
     )
 
 
+@wp.kernel(enable_backward=False)
+def _localize_points_kernel(
+    points: wp.fabricarrayarray(dtype=wp.vec3f),
+    group: int,
+    count: int,
+    linear: wp.mat33d,
+    translation: wp.vec3d,
+):
+    index = wp.tid()
+    if index < count:
+        points[group][index] = wp.vec3f(linear * wp.vec3d(points[group][index]) + translation)
+
+
 class FabricBackend:
     """Own one stage's native Fabric handles and shared transform/geometry bindings.
 
@@ -122,12 +135,21 @@ class FabricBackend:
 
     def update_geometries(self, provider: SceneDataProvider, frame: int) -> None:
         """Request world-space visual vertices [m] directly into due Fabric destinations."""
-        # The native transform request refreshes the whole Fabric stage, including geometry.
-        if SceneDataFormat.FabricMatrix44 in provider.backend.native_transform_formats:
+        # The native transform request refreshes the whole Fabric stage, including geometry, unless
+        # a producer wrote geometry directly and its publication has not been covered by a step yet.
+        native = SceneDataFormat.FabricMatrix44 in provider.backend.native_transform_formats
+        if native and not provider.backend.geometry_publication_pending:
             return
         batches = provider.backend.get_geometry_batches()
+        counts = {path: count for _, ranges in batches for path, (_, count) in ranges.items()}
         if self._geometry_bindings is None:
-            self._bind_geometries(provider, tuple(path for _, ranges in batches for path in ranges))
+            # Foreign physics publishes world points and agrees with an authored world transform.
+            # A native backend publishes local points, so its destinations keep their transforms.
+            self._bind_geometries(
+                provider,
+                tuple(path for _, ranges in batches for path in ranges),
+                reset_transforms=not native,
+            )
         timestamp = provider.backend.geometry_timestamp
         for index, binding in enumerate(self._geometry_bindings):
             selections, frequency, cached, offsets, frame_last_update = binding
@@ -149,17 +171,44 @@ class FabricBackend:
                 output = SceneDataFormat.FabricPoints()
                 output.points = wp.fabricarrayarray(data=write_selection, attrib="points", dtype=wp.vec3f)
             provider.get_geometry_points(output=output, offsets=offsets)
+            if native:
+                self._localize_geometry(output.points, offsets, counts)
             cached.data, cached.timestamp = output, provider.backend.geometry_timestamp
             self._geometry_bindings[index] = (selections, frequency, cached, offsets, frame)
+        provider.backend.geometry_publication_pending = False
 
-    def _bind_geometries(self, provider: SceneDataProvider, paths: tuple[str, ...]) -> None:
+    def _localize_geometry(
+        self, points: wp.fabricarrayarray, offsets: dict[str, int], counts: dict[str, int]
+    ) -> None:
+        """Rewrite published world points [m] in each destination prim's local frame."""
+        cache = UsdGeom.XformCache()
+        for path, group in offsets.items():
+            inverse = cache.GetLocalToWorldTransform(self.usd_stage.GetPrimAtPath(path)).GetInverse()
+            linear = [inverse[row][column] for column in range(3) for row in range(3)]
+            wp.launch(
+                _localize_points_kernel,
+                dim=counts[path],
+                inputs=[
+                    points,
+                    group,
+                    counts[path],
+                    wp.mat33d(*linear),
+                    wp.vec3d(inverse[3][0], inverse[3][1], inverse[3][2]),
+                ],
+                device=self.device,
+            )
+
+    def _bind_geometries(
+        self, provider: SceneDataProvider, paths: tuple[str, ...], *, reset_transforms: bool
+    ) -> None:
         """Bind declared destinations by cadence; SDP owns all data movement."""
-        # Foreign physics publishes world points. Author the sink once so Kit's USD refresh agrees.
         groups = {}
         for path in paths:
             geometry = UsdGeom.Xformable(self.usd_stage.GetPrimAtPath(path))
-            geometry.ClearXformOpOrder()
-            geometry.SetResetXformStack(True)
+            if reset_transforms:
+                # Foreign physics publishes world points, so author the sink once for Kit's USD refresh.
+                geometry.ClearXformOpOrder()
+                geometry.SetResetXformStack(True)
             prim_type = geometry.GetPrim().GetTypeName()
             if prim_type == "Mesh":
                 frequency = 1
@@ -168,13 +217,15 @@ class FabricBackend:
             else:
                 raise TypeError(f"Unsupported Fabric point destination {path}: {prim_type}.")
             groups.setdefault(frequency, []).append(path)
-        self.stage.SynchronizeToFabric()
+        if reset_transforms:
+            self.stage.SynchronizeToFabric()
         self._geometry_bindings = []
         for index, (frequency, group_paths) in enumerate(groups.items()):
             tag = f"isaaclab:geometryIndex:group{index}"
             for row, path in enumerate(group_paths):
                 prim = self.stage.GetPrimAtPath(path)
-                usdrt.Rt.Xformable(prim).SetWorldXformFromUsd()
+                if reset_transforms:
+                    usdrt.Rt.Xformable(prim).SetWorldXformFromUsd()
                 prim.CreateAttribute(tag, usdrt.Sdf.ValueTypeNames.Int, custom=True).Set(row)
             attrs = [
                 (usdrt.Sdf.ValueTypeNames.Point3fArray, "points", usdrt.Usd.Access.Read),

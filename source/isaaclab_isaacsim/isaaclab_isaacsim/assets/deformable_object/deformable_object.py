@@ -269,7 +269,11 @@ class DeformableObject(AssetBase):
         self._data._root_pos_w.timestamp = -1.0
         # set into simulation
         self.root_view.set_simulation_nodal_positions(self._get_nodal_pos_w_f32(), indices=env_ids)
-        self._backend_manager.get_scene_data_backend().geometry_timestamp += 1
+        scene_data_backend = self._backend_manager.get_scene_data_backend()
+        scene_data_backend.geometry_timestamp += 1
+        # PhysX republishes visual vertices only while stepping, so renderers must publish these
+        # positions explicitly before the next frame.
+        scene_data_backend.geometry_publication_pending = True
 
     def write_nodal_pos_to_sim_mask(
         self,

@@ -133,6 +133,14 @@ class SceneDataBackend:
     reading one output never clears another output's pending update.
     """
 
+    geometry_publication_pending: bool = False
+    """Whether the native publication path has not yet covered a direct geometry write.
+
+    Producers set this after writing point positions straight into simulation buffers that their
+    native publication path only refreshes on the next step. Consumers that read native point
+    storage republish from :meth:`get_geometry_batches` before rendering, then clear the flag.
+    """
+
     @property
     def native_geometry_formats(self) -> tuple[Any, ...]:
         """Geometry formats the producer can publish without conversion."""

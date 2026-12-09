@@ -209,6 +209,7 @@ class PhysxSceneDataBackend(SceneDataBackend):
         self._transforms.data.transforms = None
         self.transforms_timestamp += 1
         self.geometry_timestamp += 1
+        self.geometry_publication_pending = False
         self._fabric_timestamp = -1
         self._geometry = TimestampedBuffer()
         self._fabric_transforms = SceneDataFormat.FabricMatrix44()
@@ -547,6 +548,9 @@ class PhysxManager(PhysicsManager):
         self.kinematics_dirty = False
         self.invalidate_transforms()
         self._scene_data_backend.geometry_timestamp += 1
+        # PhysX republished visual geometry inside simulate()/fetch_results(), covering any
+        # direct write that was pending before this step.
+        self._scene_data_backend.geometry_publication_pending = False
         device = self._device
         if "cuda" in device:
             torch.cuda.set_device(device)

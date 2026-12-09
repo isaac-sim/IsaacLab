@@ -69,15 +69,42 @@ def test_isaac_rtx_supported_output_types_include_rgb_hdr(monkeypatch):
 
 
 def test_native_fabric_geometry_needs_no_separate_publication(monkeypatch):
+    """Native Fabric destinations stay untouched when no direct geometry write is pending."""
     _install_omni_stubs(monkeypatch)
     from isaaclab_isaacsim.renderers.fabric import FabricBackend
 
     provider = SimpleNamespace(
-        backend=SimpleNamespace(native_transform_formats=(SceneDataFormat.FabricMatrix44,)),
+        backend=SimpleNamespace(
+            native_transform_formats=(SceneDataFormat.FabricMatrix44,), geometry_publication_pending=False
+        ),
+        get_geometry_batches=MagicMock(),
         get_geometry_points=MagicMock(),
     )
     FabricBackend.__new__(FabricBackend).update_geometries(provider, 0)
+    provider.get_geometry_batches.assert_not_called()
     provider.get_geometry_points.assert_not_called()
+
+
+@pytest.mark.kitless
+def test_pending_native_geometry_is_published_through_sdp(monkeypatch):
+    """A direct producer write overrides the native Fabric fast path until it is published."""
+    _install_omni_stubs(monkeypatch)
+    from isaaclab_isaacsim.renderers.fabric import FabricBackend
+
+    provider = SimpleNamespace(
+        backend=SimpleNamespace(
+            native_transform_formats=(SceneDataFormat.FabricMatrix44,),
+            geometry_publication_pending=True,
+            geometry_timestamp=1,
+            get_geometry_batches=MagicMock(return_value=[]),
+        ),
+        get_geometry_points=MagicMock(),
+    )
+    fabric = FabricBackend.__new__(FabricBackend)
+    fabric._geometry_bindings = None
+    fabric.update_geometries(provider, 0)
+    provider.backend.get_geometry_batches.assert_called_once_with()
+    assert provider.backend.geometry_publication_pending is False
 
 
 @pytest.mark.kitless
