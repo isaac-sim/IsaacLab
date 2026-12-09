@@ -58,6 +58,8 @@ class JointAction(ActionTerm):
     """The offset applied to the input action."""
     _clip: torch.Tensor
     """The clip applied to the input action."""
+    _chunk: torch.Tensor | None = None
+    """The commands of a chunk, viewed one row per command; None when one command holds for the environment step."""
 
     def __init__(self, cfg: actions_cfg.JointActionCfg, env: ManagerBasedEnv) -> None:
         if cfg.chunk_length != 1 and (
@@ -120,8 +122,6 @@ class JointAction(ActionTerm):
                 self._clip[:, index_list] = torch.tensor(value_list, device=self.device)
             else:
                 raise ValueError(f"Unsupported clip type: {type(cfg.clip)}. Supported types are dict.")
-        # the commands of a chunk, viewed one row per command; None when one command holds for the environment step
-        self._chunk: torch.Tensor | None = None
         if cfg.chunk_length != 1:
             self._create_chunk_buffers(env.cfg.decimation)
 
@@ -318,15 +318,15 @@ class JointPositionAction(JointAction):
         torch.mul(self._fractions, commands, out=self._chunk)
         self._chunk.add_(self._start)
 
-
-def _per_command(value: torch.Tensor | float) -> torch.Tensor | float:
-    """Broadcast a per-joint scale or offset ``(N, J)`` over the commands of a chunk ``(N, K, J)``."""
-    return value.unsqueeze(1) if isinstance(value, torch.Tensor) else value
-
     def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
         if not self.cfg.use_default_offset:
             return None
         return self._asset.data.default_joint_pos.torch[env_ids][:, self._joint_ids]
+
+
+def _per_command(value: torch.Tensor | float) -> torch.Tensor | float:
+    """Broadcast a per-joint scale or offset ``(N, J)`` over the commands of a chunk ``(N, K, J)``."""
+    return value.unsqueeze(1) if isinstance(value, torch.Tensor) else value
 
 
 class RelativeJointPositionAction(JointAction):
