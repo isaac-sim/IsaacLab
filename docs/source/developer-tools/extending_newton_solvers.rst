@@ -227,6 +227,9 @@ differs:
      - Construct Newton's solver for a model, given the determinism mode and the clone plan's environment template.
    * - ``init_state``
      - Initialize the output state of double-buffered solvers before capture.
+   * - ``diagnostic_kinds``, ``init_diagnostics``
+     - Declare debug-mode outputs and initialize private diagnostic buffers before capture. The backend supplies
+       supported diagnostic outputs on every substep, separately from consumer-requested outputs.
    * - ``applies_body_forces``, ``supports_capture``
      - Configuration-dependent capabilities: consuming applied body forces, and CUDA graph capture.
    * - ``uses_collision_pipeline``, ``create_collision_pipeline``, ``create_contacts``, ``prepare_contacts``
@@ -241,7 +244,8 @@ differs:
      - Clear solver-owned history for masked worlds without touching authored joint state; solver-specific forward
        kinematics.
    * - ``check_step``
-     - Raise asynchronous failures and log diagnostics after a step launch.
+     - Raise asynchronous failures and log diagnostics after completed work, once state and simulation time are
+       published. Called after eager steps and outer graph replays, never during graph recording.
    * - ``fixed_tendon_control``
      - Build a fixed-tendon command adapter (MJWarp only).
 
@@ -250,6 +254,12 @@ its configuration's ``class_type``: a custom VBD solver only sets ``solver_class
 overrides ``build`` around ``isaaclab_newton.physics.mpm_solver.mpm_solver_config``, which keeps the shared MPM
 configuration resolution. Subclass a Newton solver only to change the physics; integration behavior belongs in the
 Isaac Lab solver. Raise from a method on an unsupported configuration rather than silently degrading.
+
+Custom solvers should implement ``check_step(self, debug)`` rather than ``check_step(self, captured, debug)``;
+the manager now handles capture guards. ``NewtonBackend.step()`` returns ``None`` instead of a capture flag.
+Graph recording returns zero completed steps from ``NewtonManager.step()`` and does not advance simulation time.
+Outer graph callers must invoke ``SimulationContext.after_replay(num_steps)`` after every replay, including the
+first, to publish completed steps and check diagnostics immediately.
 
 
 Coupling Paths

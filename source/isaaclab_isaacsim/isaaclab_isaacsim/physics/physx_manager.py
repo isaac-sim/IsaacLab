@@ -459,7 +459,7 @@ class PhysxManager(PhysicsManager):
         """Fix and normalize an articulation root for the PhysX parser."""
         root = super().fix_articulation_root(articulation_prim, stage)
         if root.HasAPI(UsdPhysics.RigidBodyAPI):
-            return cls._relocate_articulation_root(
+            return cls.relocate_articulation_root(
                 root,
                 companion_schema="PhysxArticulationAPI",
                 companion_namespace="physxArticulation",
@@ -530,16 +530,16 @@ class PhysxManager(PhysicsManager):
         """Kit/Replicator perspective video capture."""
         return "kit"
 
-    def step(self) -> None:
+    def step(self) -> int:
         """Step the physics simulation."""
         sim = self._sim
         if sim is None:
-            return
+            return 0
 
         if self._anim_recorder and self._anim_recorder.enabled and self._anim_recorder.update():
             logger.warning("Animation recording finished. Shutting down.")
             omni.kit.app.get_app().shutdown()
-            return
+            return 0
 
         physx_sim = omni.physx.get_physx_simulation_interface()
         physx_sim.simulate(sim.cfg.dt, 0.0)
@@ -552,6 +552,7 @@ class PhysxManager(PhysicsManager):
             torch.cuda.set_device(device)
 
         self.raise_callback_exception_if_any()
+        return 1
 
     def play(self) -> None:
         """Start or resume the timeline."""
