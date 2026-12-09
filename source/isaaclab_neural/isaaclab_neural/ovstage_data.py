@@ -146,8 +146,8 @@ class OvstageModelData:
         generation = self.episode.clone()
         for name, value in self.read_inputs(input_ordinal).items():
             self.model.write(name, value)
-        nested = self.model.step()
-        values = {f"{entity}/{name}": value for entity, outputs in nested.items() for name, value in outputs.items()}
+        self.model.update()
+        values = {name: self.model.read(*name.split("/", 1)) for name in self.spec.output_specs}
         return self.publish(values, generation, sample_times_ns)
 
     def publish(self, values: dict[str, torch.Tensor], generation: torch.Tensor, sample_times_ns: torch.Tensor) -> int:

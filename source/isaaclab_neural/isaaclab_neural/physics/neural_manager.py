@@ -258,11 +258,8 @@ class NeuralManager(PhysicsManager):
                 self._restart_model()
             for name, value in self._inputs.items():
                 self.model.write(name, value)
-            frames = _flatten(self.model.step())
-            if frames.keys() != self._frames.keys():
-                raise RuntimeError(
-                    f"The world model returned the views and outputs {list(frames)}, not {list(self._frames)}."
-                )
+            self.model.update()
+            frames = {key: self.model.read(*key) for key in self._frames}
             for key, buffer in self._frames.items():
                 TensorSpec(tuple(buffer.frames.shape[1:]), str(buffer.frames.dtype).split(".")[-1]).check(
                     frames[key], self.num_envs, str(key)
@@ -330,11 +327,6 @@ class NeuralManager(PhysicsManager):
             draws = (self._cursor + torch.cumsum(groups, 0) - 1) % count
             self._cursor += groups.sum()
         return draws.repeat_interleave(group_size)
-
-
-def _flatten(frames: dict[str, dict[str, torch.Tensor]]) -> dict[tuple[str, str], torch.Tensor]:
-    """``{view: {output: tensor}}`` as ``{(view, output): tensor}``."""
-    return {(view, output): tensor for view, outputs in frames.items() for output, tensor in outputs.items()}
 
 
 def _nest(frames: dict[tuple[str, str], torch.Tensor]) -> dict[str, dict[str, torch.Tensor]]:

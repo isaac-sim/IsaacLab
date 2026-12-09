@@ -211,7 +211,8 @@ def test_any_served_model_runs_behind_the_generic_client(service):
     targets = torch.arange(2 * T * J, dtype=torch.float32).reshape(2, T, J)
     model.write("joint_targets", targets)
     model.write("start_joint_state", torch.ones(2, J))
-    frames = model.step()["camera"]["rgb"]
+    model.update()
+    frames = model.read("camera", "rgb")
     assert frames.shape == (2, T, H, W, 3) and frames.dtype == torch.uint8 and (frames == 1).all()
     np.testing.assert_array_equal(fake.inputs[0]["joint_targets"], targets.numpy())
     # The service checks a step's inputs against the ones the model declares.
@@ -225,7 +226,8 @@ def test_the_generic_client_accepts_native_inputs_without_a_model_specific_subcl
     model = RemoteWorldModel(RemoteModelCfg(endpoint=endpoint, timeout=5), 1, "cpu")
     model.reset([0], start_images(1), ["unfold"], [0])
     model.write("controls", torch.zeros(1, T, NUM_CONTROLS))
-    assert (model.step()["camera"]["rgb"] == 1).all()
+    model.update()
+    assert (model.read("camera", "rgb") == 1).all()
     model.close()
 
 
@@ -237,7 +239,8 @@ def test_the_cosmos3_client_steps_with_mapped_controls(service):
     targets = torch.arange(2 * T * J, dtype=torch.float32).reshape(2, T, J)
     model.write("joint_targets", targets)
     model.write("start_joint_state", torch.tensor([[1.0, 0, 0], [5.0, 0, 0]]))
-    frames = model.step()["camera"]["rgb"]
+    model.update()
+    frames = model.read("camera", "rgb")
     assert frames.shape == (2, T, H, W, 3) and (frames == 1).all()
     controls = fake.inputs[0]["controls"]
     assert controls.shape == (2, T, NUM_CONTROLS) and controls[1, 0, 0] == targets[1, 0, 0] + 5
