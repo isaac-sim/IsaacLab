@@ -11,6 +11,7 @@ import argparse
 import logging
 import os
 import re
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -60,7 +61,7 @@ def run(argv: list[str]) -> None:
         return
 
     config_name = args_cli.config_name
-    config_dir = cli_args.configure_rlinf_environment(config_name, args_cli.config_path)
+    config_dir = cli_args.configure_rlinf_environment(config_name, args_cli.config_path, args_cli.task)
 
     # rlinf reads RLINF_EXT_MODULE and RLINF_CONFIG_FILE at import time, so it is imported after the setup above
     import rlinf  # noqa: F401
@@ -75,6 +76,10 @@ def run(argv: list[str]) -> None:
     from rlinf.workers.env.env_worker import EnvWorker
     from rlinf.workers.rollout.hf.huggingface_worker import MultiStepRolloutWorker
 
+    from isaaclab.utils.string import string_to_callable
+
+    from isaaclab_contrib.rl.rlinf.config import validate_image_config
+
     mp.set_start_method("spawn", force=True)
 
     logger.info(f"Using config: {config_name}")
@@ -83,7 +88,7 @@ def run(argv: list[str]) -> None:
     initialize_config_dir(config_dir=config_dir)
     cfg = compose(config_name=config_name)
 
-    task_id = cfg.env.train.init_params.id
+    task_id = args_cli.task or cfg.env.train.init_params.id
     logger.info(f"Task: {task_id}")
     # hyphens instead of colons in the time stamp; colons are invalid in Windows paths
     timestamp = datetime.now().strftime("%Y%m%d-%H-%M-%S")
@@ -109,12 +114,13 @@ def run(argv: list[str]) -> None:
         if args_cli.only_eval:
             cfg.runner.only_eval = True
         for split in ("train", "eval"):
-            cfg.env[split].init_params.env_overrides = args_cli.env_overrides
+            configured = list(cfg.env[split].init_params.get("env_overrides") or ())
+            cfg.env[split].init_params.env_overrides = cli_args.merge_env_overrides(configured, args_cli.env_overrides)
         if args_cli.checkpoint:
             checkpoint_path = cli_args.resolve_rlinf_checkpoint(
                 args_cli.checkpoint,
                 log_root_path=str(Path("logs") / "rlinf"),
-                task=args_cli.task or task_id,
+                task=task_id,
                 config_name=config_name,
             )
             for directory in Path(checkpoint_path).parents:
@@ -128,9 +134,32 @@ def run(argv: list[str]) -> None:
         for model in (cfg.actor.model, cfg.rollout.model):
             model.model_path = str(Path(model.model_path).expanduser().resolve())
 
-    write_run_manifest(
-        str(log_dir), library="rlinf", task=args_cli.task or task_id, metadata={"config_name": config_name}
-    )
+    # Match the saved optimizer layout before DCP loading: post-warmup checkpoints
+    # contain actor and critic groups, while warmup initializes only the critic group.
+    if (
+        cfg.runner.get("resume_dir")
+        and cfg.actor.get("training_backend") == "fsdp"
+        and cfg.algorithm.get("loss_type") == "actor_critic"
+        and cfg.actor.model.get("add_value_head", False)
+        and (cfg.actor.get("optim", {}).get("critic_warmup_steps") or 0) > 0
+    ):
+        from torch.distributed.checkpoint import FileSystemReader
+
+        checkpoint_dir = Path(cfg.runner.resume_dir).expanduser().resolve() / "actor" / "dcp_checkpoint"
+        if not checkpoint_dir.is_dir():
+            checkpoint_dir = checkpoint_dir.parent
+        metadata = FileSystemReader(checkpoint_dir).read_metadata()
+        prefix = "fsdp_checkpoint.optimizers.param_groups."
+        groups = {key[len(prefix) :].split(".", 1)[0] for key in metadata.state_dict_metadata if key.startswith(prefix)}
+        if groups != {"0", "1"}:
+            raise ValueError(
+                f"Cannot safely resume critic warmup from '{checkpoint_dir}': expected actor and critic groups. "
+                "RLinf does not save critic warmup progress; use a checkpoint saved after warmup has finished."
+            )
+        cfg.actor.optim.critic_warmup_steps = 0
+
+    write_run_manifest(str(log_dir), library="rlinf", task=task_id, metadata={"config_name": config_name})
+    validate_image_config(cfg)
     cfg = validate_cfg(cfg)
     cli_args.print_rlinf_banner(
         "RLinf Training Configuration",
@@ -167,5 +196,9 @@ def run(argv: list[str]) -> None:
     )
 
     runner = EmbodiedRunner(cfg=cfg, actor=actor_group, rollout=rollout_group, env=env_group)
-    runner.init_workers()
-    runner.run()
+    context = nullcontext()
+    if entry_point := cfg.runner.get("isaaclab_context"):
+        context = string_to_callable(entry_point)(runner, list(cfg.env.train.init_params.env_overrides))
+    with context:
+        runner.init_workers()
+        runner.run()

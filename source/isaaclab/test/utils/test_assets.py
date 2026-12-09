@@ -11,12 +11,16 @@ import importlib
 import json
 import logging
 import os
+import subprocess
+import sys
 import threading
 import time
+import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+import requests
 
 import isaaclab.utils.assets as assets_utils
 
@@ -129,7 +133,7 @@ def test_exported_asset_root_constants_follow_china_storage_profile(monkeypatch)
             patched_env.setenv("ISAACSIM_ASSET_REGION_PROFILE", "china")
             module = importlib.reload(assets_utils)
 
-            root = "https://simready-cn.s3.oss-cn-shanghai.aliyuncs.com/Assets/Isaac/6.2"
+            root = "https://simready-cn.s3.oss-cn-shanghai.aliyuncs.com/Assets/Isaac/6.3"
             assert root == module.NUCLEUS_ASSET_ROOT_DIR
             assert f"{root}/Isaac" == module.ISAAC_NUCLEUS_DIR
             assert f"{root}/Isaac/IsaacLab" == module.ISAACLAB_NUCLEUS_DIR
@@ -418,6 +422,63 @@ def test_http_assets_are_retrieved(asset_cache, http_assets):
         assets_utils.retrieve_file_path(f"{root}/missing.usda")
 
 
+def test_rewritten_usd_layers_outlive_the_process_only_in_a_given_download_dir(asset_cache, http_assets):
+    """Test rewritten USD layers and their re-retrievals outlive exit only when a download directory was given."""
+    from pxr import Usd
+
+    served, root = http_assets
+    (served / "base.usda").write_text('#usda 1.0\ndef Xform "Scene" {\n def Xform "Base" {}\n}\n')
+    scene = asset_cache / "scene.usda"
+    scene.write_text(
+        f'#usda 1.0\n(defaultPrim = "Scene"\n subLayers = [@{root}/base.usda@])\ndef Xform "Scene" {{}}\n',
+        encoding="utf-8",
+    )
+    (asset_cache / "tmp").mkdir()
+    export_path = asset_cache / "export.usda"
+    script = (
+        "import json, sys\n"
+        "from types import SimpleNamespace\n"
+        "from pxr import Usd\n"
+        "import isaaclab.utils.assets as assets_utils\n"
+        "from isaaclab.sim.usd_export.base_usd_exporter import BaseUsdExporter\n"
+        "from isaaclab.sim.utils.prims import add_usd_reference\n"
+        "class Exporter(BaseUsdExporter):\n"
+        "    compute_diff = staticmethod(lambda _: [])\n"
+        "    _reduce_stage_to_environment = staticmethod(lambda _: None)\n"
+        "temporary = assets_utils.retrieve_file_path(sys.argv[1])\n"
+        "reused_temporary = assets_utils.retrieve_file_path(temporary)\n"
+        "kept = assets_utils.retrieve_file_path(sys.argv[1], sys.argv[2])\n"
+        "stage = Usd.Stage.CreateInMemory()\n"
+        "stage.SetDefaultPrim(stage.DefinePrim('/World', 'Xform'))\n"
+        "add_usd_reference('/World/Scene', kept, stage=stage)\n"
+        "reused_kept = stage.GetRootLayer().GetPrimAtPath('/World/Scene').referenceList.prependedItems[0].assetPath\n"
+        "mock_scene = SimpleNamespace(\n"
+        "    stage=stage, num_envs=1, env_ns='/World/envs', env_prim_paths=['/World/envs/env_0'],\n"
+        "    articulations={}, rigid_objects={}, rigid_object_collections={},\n"
+        "    deformable_objects={}, cable_objects={},\n"
+        "    sim=SimpleNamespace(get_physics_step_count=lambda: 0, get_gravity=lambda: (0.0, 0.0, -9.81)),\n"
+        "    cfg=SimpleNamespace(replicate_physics=False),\n"
+        ")\n"
+        "Exporter(mock_scene).export(sys.argv[3])\n"
+        "print(json.dumps([temporary, reused_temporary, kept, reused_kept]))\n"
+    )
+    temporary, reused_temporary, kept, reused_kept = json.loads(
+        subprocess.run(
+            [sys.executable, "-c", script, str(scene), str(asset_cache / "kept"), str(export_path)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={**os.environ, "TMPDIR": str(asset_cache / "tmp")},
+        ).stdout.splitlines()[-1]
+    )
+    for path in (temporary, reused_temporary):
+        assert path.startswith(str(asset_cache / "tmp")) and not Path(path).exists()
+    for path in (kept, reused_kept):
+        assert path.startswith(str(asset_cache / "kept")) and Path(path).is_file()
+    assert Usd.Stage.Open(str(export_path)).GetPrimAtPath("/World/Scene/Base").IsValid()
+
+
 def test_region_profile_reads_through_its_cdn(asset_cache, http_assets, monkeypatch):
     """Test an asset region profile's object-storage endpoint is read through its CDN, selected or not."""
     served, root = http_assets
@@ -646,3 +707,29 @@ def test_newton_asset_dir_uses_environment_override(tmp_path, monkeypatch):
     finally:
         monkeypatch.delenv("NEWTON_ASSET_DIR", raising=False)
         importlib.reload(assets_utils)
+
+
+# -- SimReady USD-Search asset resolution.
+
+
+def test_simready_search_maps_arguments_and_paths(monkeypatch):
+    """Size, mass and features become service fields; hits keep service order under the asset root."""
+    requests_sent = []
+    hits = [{"source": {"path": f"/Assets/Isaac/6.3/Isaac/SimReady/{name}.usd"}} for name in ("B/b", "A/a")]
+
+    def fake_post(url, json, timeout):
+        requests_sent.append((url, json))
+        return types.SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"hits": hits})
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    paths = assets_utils.search_simready_usd_paths(
+        query="mug", size_range=(0.02, 0.15), mass_range=(0.005, 3.0), features=["F3"], exclude_features=["F4"], limit=2
+    )
+    assert paths == [f"{assets_utils.ISAAC_NUCLEUS_DIR}/SimReady/{name}.usd" for name in ("B/b", "A/a")]
+    url, request = requests_sent[0]
+    assert url.endswith("/search_hybrid") and request["limit"] == 2 and request["search_path"] == "/Isaac/SimReady/"
+    assert request["hybrid_text_query"] == "mug" and "vector_queries" not in request
+    assert [request[f"{bound}_bbox_{axis}"] for axis in "xyz" for bound in ("min", "max")] == [0.02, 0.15] * 3
+    assert request["filter_by_properties_numeric"] == "simready_metadata_mass>=0.005,simready_metadata_mass<=3.0"
+    assert request["filter_by_properties"] == "*validation__validated_features__*__F3__passed=~True"
+    assert request["exclude_filter_by_properties"] == "*validation__validated_features__*__F4__passed=~True"

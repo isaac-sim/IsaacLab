@@ -49,7 +49,7 @@ from isaaclab_newton.assets.articulation.articulation_data import ArticulationDa
 from isaaclab_newton.controllers.ik import NewtonIKPoseObjectiveCfg
 from isaaclab_newton.envs.mdp.actions.newton_ik_actions import NewtonInverseKinematicsAction
 from isaaclab_newton.envs.mdp.actions.newton_ik_actions_cfg import NewtonInverseKinematicsActionCfg
-from isaaclab_physx.sim.schemas import PhysxJointCfg
+from isaaclab_ov.sim.schemas import PhysxJointCfg
 from newton import JointTargetMode, JointType, ModelBuilder, ModelFlags, ShapeFlags
 from newton.selection import ArticulationView
 from newton.solvers import SolverMuJoCo
@@ -84,7 +84,7 @@ from isaaclab.test.utils.articulation_ordering import (
 )
 from isaaclab.utils import replace
 
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 _GRAVITY = (0.0, 0.0, -9.81)
 
@@ -435,7 +435,7 @@ def test_task_space_allocation_and_capture(device, first_property):
         control=control,
         solver=None,
         kinematics_dirty=False,
-        state_version=0,
+        timestamp=0,
         device=model.device,
         transforms_may_change_on_graph_replay=False,
     )
@@ -489,7 +489,7 @@ def test_world_hinged_root_has_no_base_dofs(device):
         control=control,
         solver=None,
         kinematics_dirty=False,
-        state_version=0,
+        timestamp=0,
         device=model.device,
         transforms_may_change_on_graph_replay=False,
     )
@@ -1129,7 +1129,7 @@ def test_articulation_joint_and_body_properties_round_trip(scene: _Scene, monkey
     torch.testing.assert_close(articulation.data.joint_friction_coeff.torch[:1], initial_friction[:1])
     torch.testing.assert_close(_model_attribute(articulation, "joint_friction")[env_ids][:, joint_ids], friction)
     torch.testing.assert_close(_model_attribute(articulation, "joint_friction")[:1], initial_friction[:1])
-    assert notifications == [ModelFlags.JOINT_DOF_PROPERTIES]
+    assert notifications == [ModelFlags.JOINT_DOF_FORCE_PROPERTIES]
 
     notifications.clear()
     initial_mass = articulation.data.body_mass.torch.clone()
@@ -1492,7 +1492,7 @@ def test_floating_articulation_root_and_wrench_response(scene: _Scene, monkeypat
 def test_branching_fixture_physx_ordering_reorders_newton_to_bfs(scene: _Scene) -> None:
     """Resolve the documented Newton ``joint_ordering="physx"`` sim-to-sim workflow on a branching asset.
 
-    Mirrors :func:`isaaclab_physx.test.assets.test_articulation.test_branching_fixture_resolves_distinct_conventions`
+    Mirrors :func:`isaaclab_isaacsim.test.assets.test_articulation.test_branching_fixture_resolves_distinct_conventions`
     with the backend roles swapped: here the live backend is Newton (depth-first, so its native view is
     the MJWarp order), and the request is ``physx``/``body_ordering="physx"``. Cross-backend discovery must
     resolve the breadth-first PhysX order and reorder the public joint/body axes to it. This is the headline

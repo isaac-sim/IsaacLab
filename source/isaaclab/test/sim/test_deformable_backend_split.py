@@ -7,7 +7,7 @@
 
 import dataclasses
 
-import isaaclab_physx.sim.schemas as physx_schemas
+import isaaclab_ov.sim.schemas as physx_schemas
 import pytest
 from isaaclab_newton.sim.schemas import NewtonDeformableBodyPropertiesCfg
 from isaaclab_newton.sim.spawners.materials import (
@@ -15,12 +15,12 @@ from isaaclab_newton.sim.spawners.materials import (
     NewtonDeformableMaterialCfg,
     NewtonSurfaceDeformableBodyMaterialCfg,
 )
-from isaaclab_physx.sim.schemas import (
+from isaaclab_ov.sim.schemas import (
     OmniPhysicsDeformableBodyPropertiesCfg,
     PhysxDeformableBodyPropertiesCfg,
 )
-from isaaclab_physx.sim.schemas.schemas_cfg import PhysXDeformableBodyPropertiesCfg
-from isaaclab_physx.sim.spawners.materials import (
+from isaaclab_ov.sim.schemas.schemas_cfg import PhysXDeformableBodyPropertiesCfg
+from isaaclab_ov.sim.spawners.materials import (
     PhysxDeformableBodyMaterialCfg,
     PhysXDeformableMaterialCfg,
     PhysxSurfaceDeformableBodyMaterialCfg,

@@ -5,11 +5,8 @@
 
 """Tests for Newton and MuJoCo schema cfg classes in isaaclab_newton."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import math
+from types import SimpleNamespace
 
 import pytest
 from isaaclab_newton.sim.schemas import (
@@ -26,19 +23,13 @@ from pxr import UsdPhysics
 
 import isaaclab.sim as sim_utils
 import isaaclab.sim.schemas as schemas
-from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.sim.spawners.materials import spawn_rigid_body_material
 
 
 @pytest.fixture
 def setup_sim():
-    """Fixture to set up and tear down the simulation context."""
-    sim_utils.create_new_stage()
-    sim = SimulationContext(SimulationCfg(dt=0.1))
-    yield sim
-    sim._disable_app_control_on_stop_handle = True
-    sim.stop()
-    sim.clear_instance()
+    """Fixture to set up a standalone USD stage."""
+    yield SimpleNamespace(stage=sim_utils.create_new_stage())
 
 
 def _has_authored_api_schema(prim, schema_name: str) -> bool:
@@ -340,6 +331,10 @@ def test_newton_deformable_schemas(kind):
     stage = Usd.Stage.CreateInMemory()
     body = UsdGeom.Xform.Define(stage, "/Body").GetPrim()
     visual = UsdGeom.Mesh.Define(stage, "/Body/visual")
+    if kind == "volume":
+        visual.CreatePointsAttr([(0.25, 0.25, 0.25), (0.5, 0.25, 0.125), (0.125, 0.5, 0.125)])
+        visual.CreateFaceVertexCountsAttr([3])
+        visual.CreateFaceVertexIndicesAttr([2, 0, 1])
     mesh = UsdGeom.TetMesh.Define(stage, "/Body/sim") if kind == "volume" else UsdGeom.Mesh.Define(stage, "/Body/sim")
     mesh.CreatePointsAttr([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)])
     if kind == "volume":
@@ -356,7 +351,7 @@ def test_newton_deformable_schemas(kind):
     NewtonManager.setup_deformable_body(body, kind, mesh.GetPrim(), visual.GetPrim())
     assert "PhysicsDeformableBodyAPI" in body.GetPrimTypeInfo().GetAppliedAPISchemas()
     assert f"Physics{kind.title()}DeformableSimAPI" in mesh.GetPrim().GetPrimTypeInfo().GetAppliedAPISchemas()
-    assert len(visual.GetFaceVertexIndicesAttr().Get()) == (12 if kind == "volume" else 3)
+    assert list(visual.GetFaceVertexIndicesAttr().Get()) == ([2, 0, 1] if kind == "volume" else [0, 1, 2])
     prim = spawn_physics_material_from_fragments("/Material", material, stage)
     assert prim.GetAttribute(attribute).Get() == pytest.approx(123.0)
     assert prim.GetAttribute("newton:density").Get() == pytest.approx(6.0)

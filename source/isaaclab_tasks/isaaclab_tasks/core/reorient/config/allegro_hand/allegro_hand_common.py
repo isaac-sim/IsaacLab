@@ -9,15 +9,14 @@ Asset and marker configurations, joint/body name lists, backend physics
 presets, and the sim mixin. No task tunables.
 """
 
+from isaaclab_neural.physics import MJWarpNeRDSolverCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, SteelSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_physx.physics import PhysxCfg
-from isaaclab_physx.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
 from isaaclab.markers import VisualizationMarkersCfg
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
@@ -72,9 +71,6 @@ GOAL_OBJECT_CFG = VisualizationMarkersCfg(
 class PhysicsCfg(PresetCfg):
     """Physics backend presets for the Allegro Hand reorientation environments."""
 
-    isaacsim_physx = PhysxCfg(
-        bounce_threshold_velocity=0.2,
-    )
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             integrator="implicitfast",
@@ -82,9 +78,16 @@ class PhysicsCfg(PresetCfg):
             nconmax=70,
             impratio=10.0,
             cone="elliptic",
-            update_data_interval=2,
         ),
         num_substeps=2,
+    )
+    newton_mjwarp_nerd = replace(
+        newton_mjwarp,
+        solver_cfg=MJWarpNeRDSolverCfg.from_mjwarp(
+            newton_mjwarp.solver_cfg,
+            checkpoint="logs/neural/allegro_hand/flashnerd.pt",
+            articulation=ALLEGRO_HAND_ROBOT_CFG.prim_path,
+        ),
     )
     newton_steel = NewtonCfg(
         solver_cfg=SteelSolverCfg(
@@ -103,5 +106,5 @@ class PhysicsCfg(PresetCfg):
         # Match the measured 0.6 runtime actuator efforts, not the USD coefficient (0.035).
         legacy_joint_friction_replacements=ALLEGRO_HAND_FRICTION_REPLACEMENTS,
     )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx = ovphysx
     default = newton_mjwarp

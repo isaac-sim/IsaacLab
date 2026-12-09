@@ -43,7 +43,7 @@ parser.add_argument(
     help="Frame limit; zero completes all pulls and a final hold, negative runs forever.",
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_gl"])
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if not args_cli.device.startswith("cuda"):
     parser.error("This graph-captured example requires a CUDA device.")
@@ -106,12 +106,18 @@ TABLE_USD = (
     "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/"
     "ArchVis/Residential/Furniture/DiningSets/EastRural/EastRural_Table.usd"
 )
-BOWL_USD = f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Bowl_G01/sm_kitchenware_bowl_g01_01.usd"
+BOWL_USD = (
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Kitchenware_Bowl_G01/2026.10.09/"
+    "sm_kitchenware_bowl_g01_01.usd"
+)
 WINE_GLASS_USD = (
-    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Furnishing/Kitchen/Kitchenware/Dishware/Glass_Wine_A01/"
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Dishware_Glass_Wine_A01/2026.10.09/"
     "sm_dishware_glass_wine_a01_01.usd"
 )
-FORK_USD = f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Utensils/Fork_K01/sm_kitchenware_fork_k01_01.usd"
+FORK_USD = (
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Utensils/Kitchenware_Fork_K01/2026.10.09/"
+    "sm_kitchenware_fork_k01_01.usd"
+)
 CANTINA_USD = f"{ISAACLAB_NUCLEUS_DIR}/Environments/TableClothPull/tablecloth_cantina.usdc"
 
 # Table coordinates are authored in centimeters; USD references do not convert stage units.
@@ -1284,7 +1290,6 @@ def main() -> None:
     solver_cfg = VBDSolverCfg(
         iterations=10,
         friction_epsilon=1.0e-3,
-        rigid_compliant_alm=True,
         rigid_joint_linear_ke=1.0e7,
         rigid_joint_angular_ke=1.0e6,
         rigid_body_contact_buffer_size=256,

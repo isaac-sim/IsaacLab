@@ -42,6 +42,8 @@ class randomize_rigid_body_material(ManagerTermBase):
             cfg: Event configuration.
             env: Environment owning this term.
         """
+        if cfg.params.get("contact_stiffness_range") is not None or cfg.params.get("contact_damping_range") is not None:
+            raise NotImplementedError("OVPhysX does not expose runtime contact stiffness/damping material bindings.")
         super().__init__(cfg, env)
         asset_cfg: SceneEntityCfg = cfg.params["asset_cfg"]
         asset: RigidObject | Articulation = env.scene[asset_cfg.name]
@@ -335,6 +337,7 @@ class randomize_physics_scene_gravity(_GravityRandomization):
             operation: Apply absolute values, add to the baseline, or scale the baseline.
             distribution: Sampling distribution; gravity terms cache this at construction.
         """
-        gravity = torch.tensor(env.sim.cfg.gravity, device="cpu").unsqueeze(0)
-        gravity = self._sample_gravity(gravity, gravity_distribution_params, operation)[0].tolist()
+        gravity = torch.empty(1, 3, device="cpu")
+        self._sample_gravity(gravity, slice(None), gravity_distribution_params, operation)
+        gravity = gravity[0].tolist()
         self._manager.set_gravity(tuple(gravity))

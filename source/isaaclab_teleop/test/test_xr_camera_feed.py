@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
 from dataclasses import asdict
 from types import SimpleNamespace
 from unittest.mock import Mock, call
@@ -13,11 +12,10 @@ from unittest.mock import Mock, call
 import isaaclab_teleop.camera_feed as camera_feed
 import pytest
 import torch
-from isaaclab_physx.renderers import IsaacRtxRendererCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 from isaaclab_teleop import IsaacTeleopCfg, XrCameraFeedCfg, XrCameraFeedLayoutCfg, XrCameraFeedSession
 
 from isaaclab.sensors import CameraCfg
-from isaaclab.utils.renderers import ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING
 
 
 def test_layout_preserves_positional_constructor():
@@ -33,187 +31,60 @@ def test_layout_preserves_positional_constructor():
     assert camera_feed._PanelDescriptor(**descriptor).use_scene_partition is False
 
 
-@pytest.fixture
-def isolated_settings(monkeypatch):
-    values = {ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING: True}
-    settings = SimpleNamespace(get=lambda key: values.get(key), set=lambda key, value: values.__setitem__(key, value))
-    monkeypatch.setattr("isaaclab.app.settings_manager.get_settings_manager", lambda: settings)
-    return values
+def test_ovxr_feed_selection_preserves_order_shared_renderer_and_rate_limits():
+    from isaaclab_teleop.ovxr_renderer import OvxrRendererCfg
 
+    feeds = [
+        XrCameraFeedCfg(camera_name="robot_pov_cam", max_update_hz=12.0),
+        XrCameraFeedCfg(camera_name="wrist_cam", max_update_hz=0.0, offset_m=(0.1, -0.2), distance_m=0.9),
+    ]
+    cfg = _teleop_env_cfg(feeds, camera=_camera_cfg())
+    cfg.scene.wrist_cam = _camera_cfg()
+    original = cfg.scene.robot_pov_cam.renderer_cfg
+    renderer = OvxrRendererCfg()
+    with pytest.raises(ValueError, match="missing.*CameraCfg"):
+        camera_feed.select_ovxr_camera_feeds(cfg, ["robot_pov_cam", "missing"], renderer)
+    assert cfg.scene.robot_pov_cam.renderer_cfg is original
 
-@pytest.mark.parametrize("initial", [True, False])
-def test_isolated_session_restores_global_and_camera_state(monkeypatch, isolated_settings, initial):
-    isolated_settings[ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING] = initial
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", lambda: _FakePresenter())
-    monkeypatch.setattr(camera_feed, "_XrCameraFeedManager", lambda *args: SimpleNamespace(close=lambda: None))
-    renderer = IsaacRtxRendererCfg(enable_scene_partitioning=True)
-    cfg = _teleop_env_cfg(
-        [XrCameraFeedCfg(camera_name="robot_pov_cam")],
-        camera=_camera_cfg(renderer),
-        layout=XrCameraFeedLayoutCfg(use_scene_partition=True),
+    selected = camera_feed.select_ovxr_camera_feeds(cfg, ["wrist_cam", "robot_pov_cam"], renderer)
+    cameras = camera_feed.resolve_ovxr_camera_configs(
+        selected, XrCameraFeedLayoutCfg(placement="head_locked"), max_fps=20.0
     )
-    renderer = cfg.scene.robot_pov_cam.renderer_cfg
-    first = XrCameraFeedSession.prepare(cfg, enabled=True, camera_rendering_enabled=True)
-    second = XrCameraFeedSession.prepare(cfg, enabled=True, camera_rendering_enabled=True)
-    prepared = XrCameraFeedSession.prepare(cfg, enabled=True, camera_rendering_enabled=True)
-    try:
-        assert isolated_settings[ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING] is initial
-        first.bind(object())
-        second.bind(object())
-        assert isolated_settings[ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING] is False
-        assert renderer.enable_scene_partitioning is False
-        first.close()
-        assert isolated_settings[ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING] is False
-        assert renderer.enable_scene_partitioning is False
-        second.close()
-        # A prepared session still owns camera configuration, but not the global setting.
-        assert isolated_settings[ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING] is initial
-        assert renderer.enable_scene_partitioning is False
-        # A later bind acquires the value left by renderer initialization after earlier owners close.
-        isolated_settings[ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING] = not initial
-        prepared.bind(object())
-        assert isolated_settings[ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING] is False
-    finally:
-        first.close()
-        second.close()
-        prepared.close()
-    assert isolated_settings[ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING] is not initial
-    assert renderer.enable_scene_partitioning is True
-    assert renderer.global_settings.show_all_partitions_by_default is None
+    assert [camera.name for camera in cameras] == ["wrist_cam", "robot_pov_cam"]
+    assert [camera.max_fps for camera in cameras] == [20.0, 12.0]
+    # Panel configurations copy the sensor configuration; equal renderer configurations share one renderer.
+    assert all(camera.camera_cfg.renderer_cfg == renderer for camera in cameras)
+    assert all(camera.space == "head_locked" for camera in cameras)
+    assert cameras[0].position == (0.1, -0.2, -0.9)
+
+
+@pytest.mark.parametrize("placement", ["viewer_start", "world"])
+def test_ovxr_rejects_unsupported_panel_placement(placement):
+    selected = [("robot_pov_cam", _camera_cfg(), XrCameraFeedCfg(camera_name="robot_pov_cam"))]
+    layout = XrCameraFeedLayoutCfg(placement=placement, world_position_m=(0.0, 0.8, 1.6))
+    with pytest.raises(ValueError, match="require head_locked"):
+        camera_feed.resolve_ovxr_camera_configs(selected, layout, max_fps=20.0)
 
 
 @pytest.mark.parametrize(
-    "raw_key",
+    "field,value,mode",
     [
-        ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING,
-        "rtx.scenePartitioning.showAllPartitionsByDefault",
-        "rtx_scenePartitioning_showAllPartitionsByDefault",
+        ("max_update_hz", -1.0, "manual"),
+        ("max_update_hz", float("nan"), "manual"),
+        ("max_update_hz", float("inf"), "manual"),
+        ("distance_m", 0.0, "manual"),
+        ("distance_m", -0.5, "manual"),
+        ("offset_m", (0.0, 0.0, 1.0), "manual"),
+        ("offset_m", (float("nan"), 0.0), "horizontal"),
     ],
 )
-def test_isolation_rejects_raw_global_conflicts(monkeypatch, isolated_settings, raw_key):
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", lambda: _FakePresenter())
-    renderer = IsaacRtxRendererCfg()
-    renderer.global_settings.carb_settings = {raw_key: True}
-    cfg = _teleop_env_cfg(
-        [XrCameraFeedCfg(camera_name="robot_pov_cam")],
-        camera=_camera_cfg(renderer),
-        layout=XrCameraFeedLayoutCfg(use_scene_partition=True),
-    )
-    with pytest.raises(ValueError, match="showAllPartitionsByDefault"):
-        XrCameraFeedSession.prepare(cfg, enabled=True, camera_rendering_enabled=True)
-    assert isolated_settings[ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING] is True
-    assert renderer.enable_scene_partitioning is True
-
-
-def test_isolation_rejects_another_partitioning_camera(monkeypatch, isolated_settings):
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", lambda: _FakePresenter())
-    cfg = _teleop_env_cfg(
-        [XrCameraFeedCfg(camera_name="robot_pov_cam")],
-        camera=_camera_cfg(),
-        layout=XrCameraFeedLayoutCfg(use_scene_partition=True),
-    )
-    cfg.scene.other_camera = _camera_cfg(IsaacRtxRendererCfg(enable_scene_partitioning=True))
-    with pytest.raises(ValueError, match="other_camera.*enable_scene_partitioning"):
-        XrCameraFeedSession.prepare(cfg, enabled=True, camera_rendering_enabled=True)
-    assert isolated_settings[ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING] is True
-
-
-def test_isolation_accepts_effective_raw_false_and_unpartitioned_extra_camera(monkeypatch, isolated_settings):
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", lambda: _FakePresenter())
-    renderer = IsaacRtxRendererCfg()
-    renderer.global_settings.show_all_partitions_by_default = True
-    renderer.global_settings.carb_settings = {ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING: False}
-    cfg = _teleop_env_cfg(
-        [XrCameraFeedCfg(camera_name="robot_pov_cam")],
-        camera=_camera_cfg(renderer),
-        layout=XrCameraFeedLayoutCfg(use_scene_partition=True),
-    )
-    cfg.scene.other_camera = _camera_cfg(IsaacRtxRendererCfg(enable_scene_partitioning=False))
-    session = XrCameraFeedSession.prepare(cfg, enabled=True, camera_rendering_enabled=True)
-    try:
-        assert session.enabled
-        assert isolated_settings[ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING] is True
-    finally:
-        session.close()
-
-
-@pytest.mark.parametrize("at_bind", [True, False])
-def test_isolation_acquired_only_when_binding(monkeypatch, isolated_settings, at_bind):
-    """Kit can restore its startup settings during the first simulation reset."""
-    key = ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING
-    isolated_settings[key] = True
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", lambda: _FakePresenter())
-    cfg = _teleop_env_cfg(
-        [XrCameraFeedCfg(camera_name="robot_pov_cam")],
-        camera=_camera_cfg(IsaacRtxRendererCfg(enable_scene_partitioning=True)),
-        layout=XrCameraFeedLayoutCfg(use_scene_partition=True),
-    )
-
-    def create_manager(*args):
-        # Isolation must be acquired before any panels or image sources are created.
-        assert isolated_settings[key] is False
-        assert cfg.scene.robot_pov_cam.renderer_cfg.enable_scene_partitioning is False
-        return SimpleNamespace(close=lambda: None)
-
-    manager_factory = Mock(side_effect=create_manager)
-    monkeypatch.setattr(camera_feed, "_XrCameraFeedManager", manager_factory)
-    session = XrCameraFeedSession.prepare(cfg, enabled=True, camera_rendering_enabled=True)
-    try:
-        assert isolated_settings[key] is True
-        isolated_settings[key] = at_bind
-        with session.bind(object()):
-            assert session.enabled
-            manager_factory.assert_called_once()
-    finally:
-        session.close()
-    assert isolated_settings[key] is at_bind
-    assert cfg.scene.robot_pov_cam.renderer_cfg.enable_scene_partitioning is True
-
-
-@pytest.mark.parametrize("failure", ["environment", "bind", "bind_already_false", "close"])
-def test_isolation_restores_after_initialization_failure(monkeypatch, isolated_settings, failure):
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", lambda: _FakePresenter())
-    renderer = IsaacRtxRendererCfg(enable_scene_partitioning=True)
-    cfg = _teleop_env_cfg(
-        [XrCameraFeedCfg(camera_name="robot_pov_cam")],
-        camera=_camera_cfg(renderer),
-        layout=XrCameraFeedLayoutCfg(use_scene_partition=True),
-    )
-    renderer = cfg.scene.robot_pov_cam.renderer_cfg
-    monkeypatch.setattr(camera_feed, "_XrCameraFeedManager", Mock(side_effect=RuntimeError("bind failure")))
-    if failure == "close":
-        manager = SimpleNamespace(close=Mock(side_effect=RuntimeError("close failure")))
-        monkeypatch.setattr(camera_feed, "_XrCameraFeedManager", lambda *args: manager)
-    with pytest.raises(RuntimeError), ExitStack() as cleanup:
-        session = XrCameraFeedSession.prepare(cfg, enabled=True, camera_rendering_enabled=True)
-        cleanup.callback(session.close)
-        if failure == "environment":
-            raise RuntimeError("environment failure")
-        if failure == "bind_already_false":
-            isolated_settings[ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING] = False
-        session.bind(object())
-    assert isolated_settings[ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING] is (failure != "bind_already_false")
-    assert renderer.enable_scene_partitioning is True
-
-
-def test_isolation_preserves_external_change_and_can_rebind(monkeypatch, isolated_settings):
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", lambda: _FakePresenter())
-    monkeypatch.setattr(camera_feed, "_XrCameraFeedManager", lambda *args: SimpleNamespace(close=lambda: None))
-    cfg = _teleop_env_cfg(
-        [XrCameraFeedCfg(camera_name="robot_pov_cam")],
-        camera=_camera_cfg(),
-        layout=XrCameraFeedLayoutCfg(use_scene_partition=True),
-    )
-    key = ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING
-    isolated_settings[key] = False
-    session = XrCameraFeedSession.prepare(cfg, enabled=True, camera_rendering_enabled=True)
-    session.bind(object())
-    isolated_settings[key] = True
-    session.close()
-    assert isolated_settings[key] is True
-    with session.bind(object()):
-        assert isolated_settings[key] is False
-    assert isolated_settings[key] is True
+def test_ovxr_rejects_invalid_feed_before_layout_conversion(field, value, mode):
+    feed = XrCameraFeedCfg(camera_name="robot_pov_cam", **{field: value})
+    selected = [(feed.camera_name, _camera_cfg(), feed)]
+    with pytest.raises(ValueError, match=field):
+        camera_feed.resolve_ovxr_camera_configs(
+            selected, XrCameraFeedLayoutCfg(mode=mode, placement="head_locked"), max_fps=20.0
+        )
 
 
 class _FakeImage:
@@ -335,7 +206,7 @@ class _FakePresenter:
 
 
 def _camera_cfg(renderer_cfg=None):
-    renderer_cfg = renderer_cfg or IsaacRtxRendererCfg()
+    renderer_cfg = renderer_cfg or OVRTXRendererCfg()
     return CameraCfg(
         prim_path="{ENV_REGEX_NS}/Camera",
         height=8,
@@ -382,34 +253,6 @@ def test_pip_rejects_multiple_environments_before_camera_creation(monkeypatch):
         XrCameraFeedSession.prepare(env_cfg, enabled=True, camera_rendering_enabled=True)
 
     load_presenter.assert_called_once_with()
-
-
-def test_nonisolated_pip_preserves_camera_and_global_renderer_settings(monkeypatch):
-    use_scene_partition = False
-    renderer = IsaacRtxRendererCfg(enable_scene_partitioning=True)
-    expected = renderer.copy()
-    env_cfg = _teleop_env_cfg(
-        [XrCameraFeedCfg(camera_name="robot_pov_cam")],
-        camera=_camera_cfg(renderer),
-        layout=XrCameraFeedLayoutCfg(use_scene_partition=use_scene_partition),
-    )
-    env_cfg.scene.other_camera = _camera_cfg(renderer.copy())
-    presenter = _FakePresenter()
-    monkeypatch.setattr(camera_feed, "_load_kit_scene_ui_presenter", lambda: presenter)
-    monkeypatch.setattr(camera_feed, "_camera_type", lambda: _FakeCamera)
-    settings = SimpleNamespace(get=lambda key: True, set=Mock(side_effect=AssertionError("Global settings changed")))
-    monkeypatch.setattr("isaaclab.app.settings_manager.get_settings_manager", lambda: settings)
-    camera = _FakeCamera(_FakeImage())
-    env = SimpleNamespace(scene=SimpleNamespace(sensors={"robot_pov_cam": camera}, env_prim_paths=["/Lab/Cells/Cell0"]))
-    session = XrCameraFeedSession.prepare(env_cfg, enabled=True, camera_rendering_enabled=True)
-    assert session.enabled
-    assert env_cfg.scene.robot_pov_cam.renderer_cfg == expected
-    with session.bind(env):
-        assert presenter.panels[0].descriptor.use_scene_partition is use_scene_partition
-        assert env_cfg.scene.robot_pov_cam.renderer_cfg == expected
-    assert env_cfg.scene.robot_pov_cam.renderer_cfg == expected
-    assert env_cfg.scene.other_camera.renderer_cfg == expected
-    settings.set.assert_not_called()
 
 
 def test_kitless_xr_with_configured_pip_preserves_multiple_environments(monkeypatch):
@@ -729,3 +572,38 @@ def test_isaac_teleop_default_has_no_camera_feeds():
     cfg = IsaacTeleopCfg(pipeline_builder=lambda: None)
 
     assert cfg.xr_camera_feeds == []
+
+
+def test_ovxr_automatic_panels_use_shared_layout_without_mutating_feeds():
+    feeds = [XrCameraFeedCfg(camera_name=name, panel_width_m=0.4) for name in ("left", "right")]
+    selected = [(feed.camera_name, _camera_cfg(), feed) for feed in feeds]
+    layout = XrCameraFeedLayoutCfg(
+        mode="horizontal",
+        placement="head_locked",
+        center_offset_m=(0.1, -0.2),
+        panel_gap_m=0.1,
+        distance_m=1.2,
+    )
+    panels = camera_feed.resolve_ovxr_camera_configs(selected, layout, max_fps=20.0)
+    assert panels[0].position == pytest.approx((-0.15, -0.2, -1.2))
+    assert panels[1].position == pytest.approx((0.35, -0.2, -1.2))
+    assert feeds[0].offset_m == XrCameraFeedCfg().offset_m
+
+
+def test_remove_camera_configs_keeps_selected_sensors_but_drops_their_observations():
+    """OVXR keeps selected PiP sensors for its renderer while no observation requests a second render."""
+    from isaaclab_teleop import remove_camera_configs
+
+    import isaaclab_tasks  # noqa: F401
+    from isaaclab_tasks.utils import parse_env_cfg
+
+    cfg = parse_env_cfg(
+        "IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", device="cpu", num_envs=1, overrides=["presets=rgb"]
+    )
+    assert hasattr(cfg.observations.policy, "left_wrist_cam")
+    remove_camera_configs(cfg, keep=("robot_pov_cam", "left_wrist_cam"))
+    assert hasattr(cfg.scene, "robot_pov_cam") and hasattr(cfg.scene, "left_wrist_cam")
+    assert not hasattr(cfg.scene, "right_wrist_cam")
+    for name in ("robot_pov_cam", "left_wrist_cam", "right_wrist_cam"):
+        assert not hasattr(cfg.observations.policy, name)
+    assert hasattr(cfg.observations.policy, "robot_joint_pos")

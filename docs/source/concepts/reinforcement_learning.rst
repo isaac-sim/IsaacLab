@@ -27,9 +27,20 @@ To evaluate the latest compatible checkpoint in the interactive visualizer:
 .. code-block:: bash
 
    uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole \
-       --checkpoint latest --num_envs 32 --viz newton_gl
+       --checkpoint latest --num_envs 32 --viz newton
 
 The ``train`` and ``play`` commands work across the supported RL libraries.
+
+For a bounded evaluation of an RSL-RL policy on a manager-based task, add ``--evaluate``:
+
+.. code-block:: bash
+
+   uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole --checkpoint latest --evaluate
+
+This reports each environment's first completed episode: mean reward, mean duration and termination
+fractions. It exits after at most one task episode limit and skips policy export. Physics presets,
+agent overrides, checkpoint selection and environment cleanup follow normal playback.
+
 
 Try pretrained controllers directly below: perturb Cartpole or command G1,
 ANYmal-D, and MicroDuck with travel and yaw controls. These compact browser
@@ -220,6 +231,14 @@ Use ``play`` with one of the following checkpoint selectors:
      - Downloads the latest checkpoint of a W&B run (RSL-RL only). A run URL also works; append
        ``?checkpoint=<iteration>`` to choose an iteration.
 
+RLinf accepts a checkpoint path, ``latest``, or ``best``. Its selectors search the
+training manifests (``run.json``) under ``logs/rlinf/`` in the launch directory,
+matching the training task and ``--config_name``. First run training and let it save
+at least one checkpoint; a manifest alone is insufficient. ``latest`` selects the
+highest saved step from the newest compatible run with weights. For RLinf, ``best``
+is currently an alias for ``latest``, not a reward-based selection.
+See :ref:`rlinf-post-training` for paths and examples.
+
 For example, play the best local checkpoint and record a short video:
 
 .. code-block:: bash
@@ -245,6 +264,8 @@ combinations. Contributed tasks are not included.
 Use ``--checkpoint pretrained`` to load a published policy for the resolved task
 configuration. If none is available, the command exits with a message. Train the
 task locally and use ``latest`` or an explicit checkpoint path instead.
+Checkpoints are published for each library's default agent configuration. Multi-agent
+tasks publish SKRL MAPPO policies instead, so play them with ``--agent skrl_mappo_cfg_entry_point``.
 
 Maintainers can generate the preferred core-task checkpoint matrix with
 ``scripts/tools/train_and_publish_checkpoints.py``. Use ``--list --all --core``
@@ -297,12 +318,13 @@ since each task supports only the libraries it registers a config for:
    uv run isaaclab list_envs --show_presets
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --help
 
-Use ``--agent`` to select an alternate registered configuration. For example:
+Use ``--agent`` to select an alternate registered configuration, either by its full entry point key or by
+its short name without the ``<library>_`` prefix and ``_cfg_entry_point`` suffix. For example:
 
 .. code-block:: bash
 
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole \
-       --agent rsl_rl_with_symmetry_cfg_entry_point \
+       --agent with_symmetry \
        --run_name ppo_with_symmetry
 
 Agent configuration formats are library-specific:
@@ -350,7 +372,7 @@ and other domains. Append selectors without leading dashes:
 
    uv run isaaclab train --rl_library rsl_rl \
        --task Isaac-Cartpole-Camera-Direct \
-       physics=newton_mjwarp renderer=newton_renderer presets=rgb
+       physics=newton_mjwarp renderer=newton_warp presets=rgb
 
 Not every task supports every backend. See
 :doc:`/source/concepts/backends_and_presets` for the presets declared by a
@@ -405,6 +427,11 @@ Then select the registered distillation agent and load the teacher checkpoint:
 The task and distillation configuration determine which observations are
 available to the teacher and student. Make sure the checkpoint was produced by
 a compatible teacher configuration.
+
+Tasks whose default agent is already a distillation runner, such as
+``Isaac-Velocity-Rough-G1-Depth-Student``, need only ``--checkpoint``; the
+:doc:`G1 visual locomotion guide </source/policy_deployment/07_g1_sim2real/training_and_deploying_a_g1_visual_locomotion_policy>`
+names its teacher task.
 
 skrl multi-agent training
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -478,11 +505,15 @@ instructions to robot actions. RLinf uses reinforcement learning to adapt a
 pretrained VLA model to a task, improving its behavior using task rewards
 rather than demonstrations alone.
 
-Provide an RLinf experiment configuration and the base model to post-train:
+First complete the dependency installation in :ref:`rlinf-post-training`, including
+``uv sync --inexact --extra rlinf --extra video --extra ov`` and the subsequent
+GR00T version-pinning steps for your model. Then provide an RLinf experiment
+configuration and the base model to post-train. The launch command uses the
+installed dependencies; ``--no-sync`` preserves the manually pinned GR00T packages:
 
 .. code-block:: bash
 
-   uv run --extra rlinf isaaclab train --rl_library rlinf \
+   uv run --no-sync isaaclab train --rl_library rlinf \
        --config_name isaaclab_ppo_gr00t_assemble_trocar \
        --model_path /path/to/base_model
 

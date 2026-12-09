@@ -14,6 +14,7 @@ For more information, please check information on `Omniverse Nucleus`_.
 """
 
 import asyncio
+import atexit
 import contextlib
 import functools
 import io
@@ -28,7 +29,7 @@ import tempfile
 import threading
 import uuid
 import warnings
-from collections.abc import Coroutine, Iterator
+from collections.abc import Coroutine, Iterator, Sequence
 from typing import Any, Literal, NotRequired, TypedDict
 from urllib.parse import urlparse
 
@@ -72,7 +73,7 @@ def _parse_kit_asset_root() -> str:
 
 _ASSET_REGION_PROFILE_ENV_VAR = "ISAACSIM_ASSET_REGION_PROFILE"
 # Update this value when the China mirror moves to a new Isaac Sim asset release.
-_ISAAC_SIM_ASSET_RELEASE = "6.2"
+_ISAAC_SIM_ASSET_RELEASE = "6.3"
 _CHINA_ASSET_ENDPOINT = "simready-cn.s3.oss-cn-shanghai.aliyuncs.com"
 _US_ASSET_ENDPOINT = "omniverse-content-production.s3-us-west-2.amazonaws.com"
 _US_ASSET_ROOT = _parse_kit_asset_root()
@@ -277,6 +278,9 @@ NEWTON_ASSET_DIR: str = os.environ.get(
 )
 """URL or local checkout directory of the Newton asset repository; resolve files with :func:`retrieve_file_path`."""
 
+SIMREADY_SEARCH_SERVICE_ENDPOINT: str = "https://search.simready.omniverse.nvidia.com/"
+"""Default SimReady USD-Search service endpoint."""
+
 _MIRROR_FINGERPRINT_SUFFIX = ".isaaclab-cache.json"
 """Suffix of the sidecar file recording the remote revision a locally cached asset came from."""
 
@@ -289,11 +293,24 @@ _ANNOUNCED_MIRROR_DIRS: set[str] = set()
 _ANNOUNCED_MIRRORS: set[str] = set()
 """URLs already announced, so an asset consulted repeatedly is logged once."""
 
-_ASSET_SOURCES: dict[str, tuple[str, str]] = {}
-"""Original source and download directory of each managed copy."""
+_ASSET_SOURCES: dict[str, tuple[str, str | None]] = {}
+"""Original source and explicit download directory of each managed copy."""
 
 
-def _mirror_path(url: str, download_dir: str) -> str:
+def _temporary_usd_dir() -> str:
+    """Directory of this process's temporary rewritten USD layers, created on first write."""
+    return os.path.join(tempfile.gettempdir(), f"isaaclab_usd_{os.getpid()}")
+
+
+def _remove_temporary_usd_dir() -> None:
+    """Remove this process's temporary rewritten USD layers; forked children own their own directory."""
+    shutil.rmtree(_temporary_usd_dir(), ignore_errors=True)
+
+
+atexit.register(_remove_temporary_usd_dir)
+
+
+def _mirror_path(url: str, download_dir: str | None = None) -> str:
     """Local path a remote ``url`` mirrors to under ``download_dir``, or ``""`` if not a URL.
 
     The scheme and host are part of the mirror layout so that two servers exposing the same
@@ -302,13 +319,16 @@ def _mirror_path(url: str, download_dir: str) -> str:
     parsed = urlparse(url.replace(os.sep, "/"))
     if not parsed.scheme or not parsed.path:
         return ""
+    kept_dir = os.path.abspath(download_dir) if download_dir else None
+    base_dir = download_dir or tempfile.gettempdir()
     # ':' (port separator) is not a valid path character on Windows
     netloc = parsed.netloc.replace(":", "_")
-    mirrored = os.path.join(download_dir, parsed.scheme, netloc, *parsed.path.lstrip("/").split("/"))
+    mirrored = os.path.join(base_dir, parsed.scheme, netloc, *parsed.path.lstrip("/").split("/"))
     # a host is what distinguishes a remote URL from a Windows drive letter, which ``urlparse``
     # also reports as a scheme
     if parsed.netloc:
-        _ASSET_SOURCES[os.path.abspath(mirrored)] = (url, download_dir)
+        key = os.path.abspath(mirrored)
+        _ASSET_SOURCES[key] = (url, kept_dir or _ASSET_SOURCES.get(key, ("", None))[1])
     return mirrored
 
 
@@ -329,7 +349,7 @@ def unmirror_file_path(path: str) -> str:
     Returns:
         The URL the copy was cached from, or ``""`` when this process did not cache it.
     """
-    source, _ = _ASSET_SOURCES.get(os.path.abspath(path), ("", ""))
+    source, _ = _ASSET_SOURCES.get(os.path.abspath(path), ("", None))
     return source if _is_remote_path(source) else ""
 
 
@@ -418,17 +438,16 @@ def _announce_local_asset(url: str, mirrored: str, download_dir: str) -> None:
 
 def _usable_mirror(url: str, download_dir: str | None = None) -> str:
     """Local copy to serve ``url`` from, or ``""`` when it has to come from the server."""
-    download_dir = download_dir or tempfile.gettempdir()
     mirrored = _mirror_path(url, download_dir)
     if not mirrored or not os.path.isfile(mirrored) or not _mirror_is_current(url, mirrored):
         return ""
-    _announce_local_asset(url, mirrored, download_dir)
+    _announce_local_asset(url, mirrored, download_dir or tempfile.gettempdir())
     return mirrored
 
 
 def _store_mirror(url: str, data: bytes) -> None:
     """Cache a payload that was just read from the server, so later runs can reuse it."""
-    mirrored = _mirror_path(url, tempfile.gettempdir())
+    mirrored = _mirror_path(url)
     if not mirrored:
         return
     try:
@@ -475,14 +494,16 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
 
     USD layers are localized in the bound resolver context without modifying authored files or
     raw downloads. Each retrieval resolves dependencies afresh while reusing downloaded files.
+    Rewritten layers are temporary and removed at process exit unless ``download_dir`` is given.
     Unresolved references retain their anchors; USD decides which the selected composition requires.
     MDL modules, UDIM textures, and USDZ contents keep their native loader's dependency handling.
     Localization does not validate composition or rendering readiness.
 
     Args:
         path: The path to the file.
-        download_dir: Download directory. Defaults to the system's temporary directory, or the original
-            cache directory when reusing a managed copy.
+        download_dir: Directory for downloads and for rewritten USD layers kept after exit. Defaults to the
+            system's temporary directory for downloads and to a per-process temporary directory for rewritten
+            USD layers, or to the explicit directory originally used when reusing a managed copy.
         force_download: Whether to force download the file from the Nucleus Server. This will overwrite
             the local file if it exists. Defaults to False.
 
@@ -493,8 +514,9 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
         FileNotFoundError: When the requested file cannot be resolved or found.
         RuntimeError: When a download fails or a resolved USD copy cannot be saved.
     """
-    root, cached_dir = _ASSET_SOURCES.get(os.path.abspath(path), (path, ""))
-    download_dir = os.path.abspath(download_dir or cached_dir or tempfile.gettempdir())
+    root, cached_dir = _ASSET_SOURCES.get(os.path.abspath(path), (path, None))
+    download_dir = os.path.abspath(download_dir) if download_dir else cached_dir
+    copy_dir = os.path.abspath(os.path.join(download_dir or _temporary_usd_dir(), f"isaaclab_usd_{uuid.uuid4().hex}"))
     if os.path.splitext(root)[1].lower() in _USD_EXTENSIONS:
         from pxr import Ar, Sdf, UsdShade, UsdUtils  # noqa: PLC0415
 
@@ -508,7 +530,6 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
     if force_download:
         _REMOTE_FINGERPRINTS.pop(root, None)
     localized = {}
-    copy_dir = os.path.join(download_dir, f"isaaclab_usd_{uuid.uuid4().hex}")
 
     def localize(source: str) -> str:
         if source in localized:
@@ -577,7 +598,7 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
 
 
 @contextlib.contextmanager
-def _download_file(source: str, download_dir: str, force_download: bool) -> Iterator[str]:
+def _download_file(source: str, download_dir: str | None, force_download: bool) -> Iterator[str]:
     """Yield a local file while holding its remote mirror's download lock."""
     if not _is_remote_path(source):
         if not os.path.isfile(source):
@@ -631,6 +652,65 @@ def read_file(path: str) -> io.BytesIO:
         return io.BytesIO(data)
     else:
         raise FileNotFoundError(f"Unable to find the file: {path}")
+
+
+def search_simready_usd_paths(
+    query: str | None = None,
+    size_range: tuple[float, float] | None = None,
+    mass_range: tuple[float, float] | None = None,
+    features: Sequence[str] = (),
+    exclude_features: Sequence[str] = (),
+    limit: int = 100,
+    service_endpoint: str = SIMREADY_SEARCH_SERVICE_ENDPOINT,
+    **params: Any,
+) -> list[str]:
+    """Search the SimReady USD-Search service and return the matching USD asset paths in service order.
+
+    The arguments are mapped onto the service's ``/search_hybrid`` request; any other request field of the
+    service can be passed through :paramref:`params`. SimReady feature tags certify PhysX readiness only;
+    validate assets under other physics backends before training on them.
+
+    Args:
+        query: Short description of the assets, matched on their names, paths, properties and generated
+            descriptions. Defaults to None.
+        size_range: Minimum and maximum extent [m] of the asset's bounding box along every axis.
+        mass_range: Minimum and maximum mass [kg] authored in the asset's SimReady metadata.
+        features: SimReady feature names that every match must have passed (e.g. ``FET003_BASE_PHYSX``).
+        exclude_features: SimReady feature names that no match may have passed.
+        limit: Maximum number of paths to return. Defaults to 100.
+        service_endpoint: Base URL of the service.
+        params: Further ``/search_hybrid`` request fields, sent as given.
+
+    Returns:
+        Asset paths under :data:`ISAAC_NUCLEUS_DIR`, at most :paramref:`limit` entries.
+
+    Raises:
+        requests.HTTPError: If the service rejects the request.
+    """
+    import requests  # noqa: PLC0415
+
+    feature = "*validation__validated_features__*__{}__passed=~True"
+    # the service indexes the whole Isaac asset bucket: search its SimReady folder, so limit counts SimReady assets
+    request = {"file_extension_include": "usd*", "search_path": "/Isaac/SimReady/", "limit": limit, **params}
+    if query:
+        # text search only: in the SimReady folder the image-embedding search ranks unrelated assets first
+        request["hybrid_text_query"] = query
+    if size_range:
+        for axis in "xyz":
+            request[f"min_bbox_{axis}"], request[f"max_bbox_{axis}"] = size_range
+    if mass_range:
+        request["filter_by_properties_numeric"] = "simready_metadata_mass>={},simready_metadata_mass<={}".format(
+            *mass_range
+        )
+    if features:
+        request["filter_by_properties"] = ",".join(feature.format(name) for name in features)
+    if exclude_features:
+        request["exclude_filter_by_properties"] = ",".join(feature.format(name) for name in exclude_features)
+    response = requests.post(f"{service_endpoint.rstrip('/')}/search_hybrid", json=request, timeout=60)
+    response.raise_for_status()
+    # keep the part under SimReady/ and use the configured root
+    relative = [hit["source"]["path"].partition("/Isaac/SimReady/")[2] for hit in response.json()["hits"]]
+    return [f"{ISAAC_NUCLEUS_DIR}/SimReady/{path}" for path in relative if path]
 
 
 def _resolve_reference_url(base_url: str, ref: str) -> str:

@@ -192,7 +192,6 @@ class GB300SharpaInsertionEnvCfg(ManagerBasedEnvCfg):
                             ls_iterations=50,
                             integrator="implicitfast",
                             use_mujoco_contacts=False,
-                            update_data_interval=4,
                             nconmax=2048,
                             njmax=2048,
                         ),
@@ -204,7 +203,6 @@ class GB300SharpaInsertionEnvCfg(ManagerBasedEnvCfg):
                         include_static_shapes=True,
                         solver_cfg=VBDSolverCfg(
                             iterations=4,
-                            rigid_compliant_alm=True,
                             rigid_joint_angular_ke=10.0,
                             rigid_body_contact_buffer_size=1024,
                         ),

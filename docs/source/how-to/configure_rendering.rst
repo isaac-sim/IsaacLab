@@ -26,16 +26,16 @@ is task-specific.
      - You need the lowest VRAM use and high camera throughput for Newton training.
      - Lightweight ray tracing; it has a smaller output set and does not provide motion vectors
        or full RTX material transport.
-     - ``physics=newton_mjwarp renderer=newton_renderer presets=rgb``
+     - ``physics=newton_mjwarp renderer=newton_warp presets=rgb``
+   * - Newton OptiX
+     - You want Newton Warp's outputs traced with hardware ray tracing on an RTX GPU.
+     - Requires the ``optix`` extra; it does not render particles or deformable surfaces.
+     - ``physics=newton_mjwarp renderer=newton_optix presets=rgb``
    * - OVRTX
      - You need scalable kit-less RTX rendering and higher visual fidelity.
      - Uses more VRAM than Newton Warp. Choose RTX Minimal outputs when throughput matters more
        than photo-real appearance.
      - ``physics=newton_mjwarp renderer=ovrtx presets=rgb``
-   * - Isaac RTX (legacy)
-     - A workflow must run through Isaac Sim/Kit or needs its broad RTX and Replicator output set.
-     - Requires Isaac Sim; do not use it as the default performance path for new work.
-     - ``physics=isaacsim_physx renderer=isaacsim_rtx presets=rgb``
 
 For example, start a camera task with the low-VRAM Newton renderer:
 
@@ -43,7 +43,7 @@ For example, start a camera task with the low-VRAM Newton renderer:
 
    uv run isaaclab train --rl_library rsl_rl \
       --task Isaac-Cartpole-Camera \
-      physics=newton_mjwarp renderer=newton_renderer presets=rgb
+      physics=newton_mjwarp renderer=newton_warp presets=rgb
 
 Switch the same supported task to the higher-fidelity kit-less RTX renderer:
 
@@ -71,7 +71,7 @@ For a task with a camera renderer configuration, enable directional-light shadow
 
    uv run isaaclab train --rl_library rsl_rl \
       --task Isaac-Cartpole-Camera \
-      physics=newton_mjwarp renderer=newton_renderer presets=rgb \
+      physics=newton_mjwarp renderer=newton_warp presets=rgb \
       env.scene.tiled_camera.renderer_cfg.enable_shadows=true
 
 When defining a camera in Python, configure the renderer directly:
@@ -103,6 +103,16 @@ training that only needs simplified color, select a ``simple_shading_*`` preset 
       physics=newton_mjwarp renderer=ovrtx \
       presets=simple_shading_diffuse_mdl
 
+When every OVRTX consumer of a simulation is a camera declared in its scene that renders in
+Minimal mode, OVRTX starts with only Minimal available. This avoids the memory that real-time path
+tracing and path tracing reserve even when no camera uses them. A scene with a camera that uses
+real-time path tracing keeps every mode, without this saving. A camera created after a
+Minimal-only start that requests real-time path tracing is demoted to Minimal mode with its
+configured Minimal settings, and a warning is logged; declare it in the scene to keep its mode.
+A later simulation in the same process can use other modes after the earlier one closes.
+See OVRTX's :ovrtx-docs:`startup render mode availability <core/renderer_configuration.rst#startup-render-mode-availability>`
+for the native rules.
+
 In RTX Minimal mode, :class:`~isaaclab_ov.renderers.OVRTXRendererCfg.enable_shadows` controls
 directional-light shadow rays. They improve visual faithfulness but cost render time. Path-traced
 OVRTX outputs always cast shadows, so this option does not affect regular ``rgb`` or other AOVs.
@@ -113,32 +123,75 @@ OVRTX outputs always cast shadows, so this option does not affect regular ``rgb`
 
    renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
 
-Customize Isaac RTX
--------------------
+RTX render modes
+~~~~~~~~~~~~~~~~
 
-Isaac RTX remains available for Isaac Sim workflows. The settings below are specific to
-that legacy renderer; use Newton Warp or OVRTX for new Newton and kit-less workloads.
+Each camera selects the render mode and shading level for its render product through
+``CameraCfg.render_settings``. Cameras that share a renderer can use different settings.
+``isaaclab_ov.renderers`` exports the enums. Use the static methods on ``OVRTXRendererCfg``.
 
-.. note::
+.. code-block:: python
 
-   Requesting one of the ``simple_shading_*`` camera data types without a regular color output
-   switches that camera's render product to RTX Minimal mode; the data type selects the shading
-   level. The switch applies per render product, so other cameras and the Kit viewport keep their
-   configured render mode. RTX Minimal uses only the first ``DistantLight`` prim, ignores
-   ``DomeLight`` prims, and may also use configured ambient lighting. When ``rgb``, ``rgba``, or
-   ``rgb_hdr`` is requested from the same render product, it retains its configured render mode to
-   preserve the color output; the ``simple_shading_*`` output remains available but does not receive
-   the RTX Minimal performance improvement.
+   from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
+
+   camera_cfg.renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
+   camera_cfg.data_types = ["rgb", "depth"]
+   OVRTXRendererCfg.apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)
+   OVRTXRendererCfg.apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.DIFFUSE_MDL)
+
+The helpers update the camera's render settings in place and preserve unrelated attributes.
+They require enum members. Selecting a shading level leaves the render mode unchanged.
+
+The default render mode is ``RtxRenderMode.REAL_TIME_PATH_TRACING``. In Minimal mode,
+``rgb`` returns the image produced by the selected shading level: ``CONSTANT_DIFFUSE`` uses
+constant diffuse shading, ``DIFFUSE_MDL`` evaluates textured diffuse materials, and ``FULL_MDL``
+evaluates full MDL materials (the default).
+
+The helpers store native values under ``omni:rtx:rendermode`` (USD ``Token``) and
+``omni:rtx:minimal:mode`` (USD ``Int``). Serialized configurations can supply these entries in
+``render_settings`` directly. OVRTX validates these attributes before creating a product.
+
+Simple-shading output shortcuts
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The ``simple_shading_*`` camera outputs are a deliberate exception to configuration-driven mode
+selection. They override **both** mode attributes in that camera's ``render_settings``:
+
+* ``simple_shading_constant_diffuse`` selects Minimal and ``RtxMinimalShadingMode.CONSTANT_DIFFUSE``.
+* ``simple_shading_diffuse_mdl`` selects Minimal and ``RtxMinimalShadingMode.DIFFUSE_MDL``.
+* ``simple_shading_full_mdl`` selects Minimal and ``RtxMinimalShadingMode.FULL_MDL``.
+
+For example, requesting ``simple_shading_diffuse_mdl`` from a camera configured for real-time
+path tracing with full MDL still renders in Minimal mode with diffuse MDL. The shortcut changes
+the effective render-product settings; it does not mutate the camera configuration object.
+Requesting different simple-shading modes from the same camera is rejected; use separate cameras.
+
+OVRTX reads these outputs from Minimal's ``LdrColor`` buffer. RGB and a simple-shading output can
+share a camera, but that camera uses Minimal mode for both. Use a separate path-tracing camera when full path-traced RGB is needed.
+
+HDR outputs and ISP require path tracing. They cannot be combined with a simple-shading shortcut,
+because the shortcut always selects Minimal. Remove the shortcut and configure path tracing for
+HDR or ISP, or request a non-HDR output instead.
+
+RTX Minimal uses the first ``DistantLight`` prim, ignores ``DomeLight`` prims, and may use
+configured ambient lighting. OVRTX's ``enable_shadows`` (default False) controls hard shadows
+for all outputs in Minimal mode, including RGB. OVRTX path tracing always casts shadows.
+
+Render a foveated camera
+------------------------
+
+The experimental :doc:`foveated camera </source/experimental-features/foveated_camera>` (``fovi`` extra) uses the
+same renderer configurations as a regular camera.
 
 Overriding Specific Rendering Settings
 --------------------------------------
 
 RTX rendering settings can be overridden via
-:class:`~isaaclab_physx.renderers.IsaacRtxRendererGlobalSettingsCfg`.
+:class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererGlobalSettingsCfg`.
 
 There are 2 ways to provide settings that override the defaults.
 
-1. :class:`~isaaclab_physx.renderers.IsaacRtxRendererGlobalSettingsCfg`
+1. :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererGlobalSettingsCfg`
    supports overriding specific settings via user-friendly setting names that
    map to underlying RTX settings.
    For example:
@@ -201,7 +254,7 @@ There are 2 ways to provide settings that override the defaults.
 
 
 2. For more control,
-   :class:`~isaaclab_physx.renderers.IsaacRtxRendererGlobalSettingsCfg`
+   :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererGlobalSettingsCfg`
    allows you to override any RTX setting by using the ``carb_settings``
    argument.
 
@@ -229,10 +282,10 @@ For performance reasons, we default to using DLSS for denoising, which generally
 This may result in renders of lower quality, which may be especially evident at lower resolutions.
 Due to this, we recommend using per-tile or per-camera resolution of at least 100 x 100.
 For renders at lower resolutions, we advise setting the ``antialiasing_mode`` attribute in
-:class:`~isaaclab_physx.renderers.IsaacRtxRendererGlobalSettingsCfg` to
+:class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererGlobalSettingsCfg` to
 ``DLAA``, and also potentially enabling ``enable_dl_denoiser``. Both of these settings should help improve render
 quality, but also comes at a cost of performance. Additional rendering parameters can also be specified in
-:class:`~isaaclab_physx.renderers.IsaacRtxRendererGlobalSettingsCfg`.
+:class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererGlobalSettingsCfg`.
 
 
 If you observe visual artifacts such as ghosting or disocclusion issues when using tiled rendering, you can try

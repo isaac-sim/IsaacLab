@@ -5,6 +5,7 @@
 
 """Base configuration for the lift and reorient (arm plus hand) environments."""
 
+import os
 from dataclasses import MISSING
 
 from isaaclab_newton.physics import (
@@ -15,25 +16,25 @@ from isaaclab_newton.physics import (
     SteelSolverCfg,
 )
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_physx.physics import PhysxCfg
-from isaaclab_physx.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
+from isaaclab_ov.sim.spawners.materials import PhysxRigidBodyMaterialCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg, VisualMaterialCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
+from isaaclab.envs.reset import BetaSamplingScoreCfg, ResetStateSamplerCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sim import MeshCapsuleCfg, MeshConeCfg, MeshCuboidCfg, MeshSphereCfg, RigidBodyMaterialBaseCfg
+from isaaclab.sim import MeshCapsuleCfg, MeshConeCfg, MeshCuboidCfg, MeshSphereCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
-from isaaclab.visualizers import VisualizerCfg
+from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
 from isaaclab_tasks.utils import PresetCfg
 
@@ -53,7 +54,9 @@ TABLE_SPAWN_CFG = sim_utils.CuboidCfg(
 """Table the object rests on."""
 
 OBJECT_PHYSICS = {
-    "physics_material": RigidBodyMaterialBaseCfg(static_friction=0.5),
+    "physics_material": PhysxRigidBodyMaterialCfg(
+        static_friction=0.5, compliant_contact_stiffness=2500.0, compliant_contact_damping=100.0
+    ),
     "collision_props": [PhysxCollisionCfg(contact_offset=0.002)],
 }
 """Physics properties shared by the graspable object shapes."""
@@ -61,7 +64,7 @@ OBJECT_PHYSICS = {
 
 @configclass
 class ObjectCfg(PresetCfg):
-    """Graspable objects: heterogeneous shapes by default, or an explicit single-cube preset."""
+    """Graspable objects: heterogeneous shapes by default, an explicit single-cube preset, or SimReady props."""
 
     shapes = sim_utils.MultiAssetSpawnerCfg(
         assets_cfg=[
@@ -93,12 +96,29 @@ class ObjectCfg(PresetCfg):
     )
     cube = sim_utils.CuboidCfg(
         size=(0.05, 0.05, 0.05),
-        physics_material=RigidBodyMaterialBaseCfg(static_friction=0.5),
+        physics_material=PhysxRigidBodyMaterialCfg(
+            static_friction=0.5, compliant_contact_stiffness=2500.0, compliant_contact_damping=100.0
+        ),
         rigid_props=PhysxRigidBodyCfg(
             solver_position_iteration_count=16, solver_velocity_iteration_count=0, disable_gravity=False
         ),
         collision_props=sim_utils.UsdPhysicsCollisionCfg(),
         mass_props=sim_utils.MassCfg(mass=0.2),
+    )
+    # the props keep their authored mass and inertia; their instanced colliders take the shapes' collision overrides
+    simready = sim_utils.SimReadyUsdFileCfg(
+        # the first 100 single-body PhysX props of 2 to 15 cm and 5 g to 3 kg
+        search={
+            "size_range": (0.02, 0.15),
+            "mass_range": (0.005, 3.0),
+            "features": ["FET003_BASE_PHYSX"],
+            "exclude_features": ["FET004_BASE_PHYSX"],
+            "limit": 100,
+        },
+        cache_file=os.path.join(os.path.dirname(os.path.abspath(__file__)), "simready_objects.json"),
+        make_uninstanceable=True,
+        rigid_props=shapes.rigid_props,
+        collision_props=shapes.collision_props,
     )
     default = shapes
 
@@ -415,10 +435,12 @@ class EventCfg:
                     min_clearance=0.02,
                 ),
             },
-            # restart from the banked states the policy solves about half the time rather than
-            # drawing uniformly, which keeps the already-mastered and still-hopeless states from
-            # taking up most of the episodes
-            "success_monitor": mdp.SuccessMonitorCfg(target_success_rate=0.5),
+            # Keep Lift's short outcome history and strong preference for starts solved half the time.
+            "reset_sampler": ResetStateSamplerCfg(
+                history_length=10,
+                scores=[BetaSamplingScoreCfg(target=0.5, kappa=1.0, weight=0.5)],
+                uniform_weight=1e-2,
+            ),
         },
     )
 
@@ -501,11 +523,6 @@ class TerminationsCfg:
 class PhysicsCfg(PresetCfg):
     """Physics backend presets for the lift environments."""
 
-    isaacsim_physx = PhysxCfg(
-        bounce_threshold_velocity=0.01,
-        gpu_max_rigid_patch_count=4 * 5 * 2**15,
-        gpu_found_lost_pairs_capacity=2**26,
-    )
     ovphysx = OvPhysxCfg(
         gpu_max_rigid_patch_count=4 * 5 * 2**15,
         gpu_found_lost_pairs_capacity=2**26,
@@ -518,7 +535,6 @@ class PhysicsCfg(PresetCfg):
             nconmax=200,
             impratio=1.0,
             cone="pyramidal",
-            update_data_interval=2,
             iterations=100,
             ls_iterations=50,
             use_mujoco_contacts=False,
@@ -541,7 +557,7 @@ class PhysicsCfg(PresetCfg):
         default_shape_cfg=NewtonShapeCfg(),
         num_substeps=2,
     )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx = ovphysx
     default = newton_mjwarp
 
 
@@ -581,7 +597,17 @@ class ReorientEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.render_interval = self.decimation
         self.sim.physics = PhysicsCfg()
         # visualizer settings
-        self.sim.visualizer_cfgs = VisualizerCfg(eye=(-2.25, 0.0, 0.75), lookat=(0.0, 0.0, 0.45))
+        self.sim.visualizer_cfgs = VisualizerCfg(
+            eye=(-2.25, 0.0, 0.75),
+            lookat=(0.0, 0.0, 0.45),
+            cameras=[
+                TrackingCameraCfg(
+                    eye=(-1.8, -1.8, 1.45),
+                    lookat=(-0.3, 0.0, 0.45),
+                    focal_length=28.0,
+                ),
+            ],
+        )
 
     def play_mode(self):
         super().play_mode()

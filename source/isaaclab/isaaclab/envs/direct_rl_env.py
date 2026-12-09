@@ -18,6 +18,7 @@ from typing import Any, ClassVar
 import gymnasium as gym
 import numpy as np
 import torch
+from torch.utils._pytree import tree_map
 
 from ..managers import EventManager
 from ..sim import SimulationContext
@@ -183,6 +184,9 @@ class DirectRLEnv(gym.Env):
         # fold the full loop into a single step() when possible
         self.sim.backend_manager.set_decimation(self.cfg.decimation)
         self._physics_handles_decimation = self.sim.backend_manager.handles_decimation()
+        # export after asset initialization, before startup events
+        if self.cfg.scene.export_usd_path is not None:
+            self.scene.export_to_usd(self.cfg.scene.export_usd_path)
 
         # check if debug visualization is has been implemented by the environment
         source_code = inspect.getsource(self._set_debug_vis_impl)
@@ -329,6 +333,9 @@ class DirectRLEnv(gym.Env):
         Returns:
             A tuple containing the observations and extras.
         """
+        # terminal observations and published images belong to the step that captured them
+        self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         # set the seed
         if seed is not None:
             self.seed(seed)
@@ -338,7 +345,6 @@ class DirectRLEnv(gym.Env):
         self._reset_idx(indices)
 
         # update articulation kinematics
-        self.scene.write_data_to_sim()
         self.sim.forward()
 
         # if sensors are added to the scene, make sure we render to reflect changes in reset
@@ -393,6 +399,9 @@ class DirectRLEnv(gym.Env):
         Returns:
             A tuple containing the observations, rewards, resets (terminated and truncated) and extras.
         """
+        # terminal observations and published images belong to the step that captured them
+        self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         action = action.to(self.device)
         # add action noise
         if self.cfg.action_noise_model:
@@ -426,8 +435,15 @@ class DirectRLEnv(gym.Env):
         self.reset_buf = self.reset_terminated | self.reset_time_outs
         self.reward_buf = self._get_rewards()
 
-        # -- reset envs that terminated/timed-out and log the episode information
-        reset_env_ids = self._reset_envs_from_buffer()
+        # Resolve automatic and visualizer-requested resets before capturing or changing state.
+        if self.sim.consume_reset_request():
+            self.reset_terminated |= ~self.reset_buf
+            reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
+            if self.cfg.compute_final_obs:
+                self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())
+            self._reset_idx(reset_env_ids)
+        else:
+            reset_env_ids = self._reset_envs_from_buffer()
         if reset_env_ids is None:
             if self.cfg.compute_final_obs:
                 raise RuntimeError(
@@ -438,23 +454,10 @@ class DirectRLEnv(gym.Env):
                     "Mask-native reset overrides must return reset indices when RTX reset rerenders are enabled."
                 )
         elif len(reset_env_ids) > 0:
-            # if sensors are added to the scene, make sure we render to reflect changes in reset
-            if self.render_enabled and is_rendering and self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
+            self.sim.forward()
+            if self.render_enabled and is_rendering and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):
                     self.sim.render()
-
-        # -- handle episode reset requested from visualizer UI controls
-        if self.sim.consume_reset_request():
-            if reset_env_ids is None:
-                manual_reset_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
-            else:
-                not_yet_reset = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
-                if len(reset_env_ids) > 0:
-                    index_fill_(not_yet_reset, reset_env_ids, False)
-                manual_reset_ids = not_yet_reset.nonzero(as_tuple=False).squeeze(-1).int()
-            if len(manual_reset_ids) > 0:
-                index_fill_(self.reset_terminated, manual_reset_ids, True)
-                self._reset_idx(manual_reset_ids)
 
         # post-step: step interval event
         if self.cfg.events:
@@ -551,8 +554,9 @@ class DirectRLEnv(gym.Env):
     def close(self):
         """Cleanup for the environment."""
         if not self._is_closed:
-            # Stop simulation first to allow physics to clean up properly
+            # Deliver stop callbacks before detaching scene-owned grippers.
             self.sim.stop()
+            self.scene.close()
 
             # Drop cached observation tensors so they don't survive close via
             # gymnasium's wrapper chain.
@@ -676,7 +680,8 @@ class DirectRLEnv(gym.Env):
             # apply the same observation noise as the returned obs (policy space only) so the
             # bootstrapped terminal value matches the distribution the policy is trained on.
             if self.cfg.compute_final_obs:
-                self.extras["final_obs"] = self._compute_observations()
+                # copy, since resetting may update the task buffers that observations borrow
+                self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())
             self._reset_idx(reset_env_ids)
         return reset_env_ids
 

@@ -25,7 +25,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 from isaaclab_tasks.utils import get_checkpoint_path, resolve_task_config, setup_preset_cli
 
-from ..common import normalize_task_name
+from ..common import add_agent_arg, normalize_task_name
 
 if TYPE_CHECKING:
     from leapp import GraphConfigs
@@ -60,9 +60,7 @@ def add_common_export_args(parser: argparse.ArgumentParser, *, agent_default: st
         agent_default: Default Hydra agent configuration entry point for the backend.
     """
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
-    parser.add_argument(
-        "--agent", type=str, default=agent_default, help="Name of the RL agent configuration entry point."
-    )
+    add_agent_arg(parser, agent_default=agent_default, help="Name of the RL agent configuration entry point.")
     parser.add_argument(
         "--checkpoint",
         type=str,
@@ -190,9 +188,11 @@ def leapp_capture(args_cli: argparse.Namespace, *, save_path: str, env_cfg: Any)
     # the LEAPP runtime loads simulation modules, so import it only after the launch
     import leapp
 
+    from isaaclab.utils.leapp.export_annotator import export_function_patches
+
     graph_name = args_cli.export_task_name or args_cli.task.split(":")[-1]
     num_steps = max(args_cli.validation_steps, 2)
-    leapp.start(graph_name, save_path=save_path, max_cached_io=num_steps)
+    leapp.start(graph_name, save_path=save_path, max_cached_io=num_steps, patching=export_function_patches())
     try:
         yield num_steps
     except BaseException:
@@ -203,6 +203,7 @@ def leapp_capture(args_cli: argparse.Namespace, *, save_path: str, env_cfg: Any)
     leapp.compile_graph(
         visualize=not args_cli.disable_graph_visualization,
         validate=args_cli.validation_steps > 0,
+        strict=True,
         graph_configs=create_graph_configs(env_cfg),
     )
 
