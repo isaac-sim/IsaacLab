@@ -340,6 +340,10 @@ def test_newton_deformable_schemas(kind):
     stage = Usd.Stage.CreateInMemory()
     body = UsdGeom.Xform.Define(stage, "/Body").GetPrim()
     visual = UsdGeom.Mesh.Define(stage, "/Body/visual")
+    if kind == "volume":
+        visual.CreatePointsAttr([(0.25, 0.25, 0.25), (0.5, 0.25, 0.125), (0.125, 0.5, 0.125)])
+        visual.CreateFaceVertexCountsAttr([3])
+        visual.CreateFaceVertexIndicesAttr([2, 0, 1])
     mesh = UsdGeom.TetMesh.Define(stage, "/Body/sim") if kind == "volume" else UsdGeom.Mesh.Define(stage, "/Body/sim")
     mesh.CreatePointsAttr([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)])
     if kind == "volume":
@@ -356,7 +360,7 @@ def test_newton_deformable_schemas(kind):
     NewtonManager.setup_deformable_body(body, kind, mesh.GetPrim(), visual.GetPrim())
     assert "PhysicsDeformableBodyAPI" in body.GetPrimTypeInfo().GetAppliedAPISchemas()
     assert f"Physics{kind.title()}DeformableSimAPI" in mesh.GetPrim().GetPrimTypeInfo().GetAppliedAPISchemas()
-    assert len(visual.GetFaceVertexIndicesAttr().Get()) == (12 if kind == "volume" else 3)
+    assert list(visual.GetFaceVertexIndicesAttr().Get()) == ([2, 0, 1] if kind == "volume" else [0, 1, 2])
     prim = spawn_physics_material_from_fragments("/Material", material, stage)
     assert prim.GetAttribute(attribute).Get() == pytest.approx(123.0)
     assert prim.GetAttribute("newton:density").Get() == pytest.approx(6.0)
