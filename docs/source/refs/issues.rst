@@ -262,6 +262,40 @@ If RTX image quality is not required, the Newton Warp and Newton OptiX renderers
 (``renderer=newton_warp`` or ``renderer=newton_optix``) do not render through Vulkan and are not
 subject to this limit.
 
+.. _known-issues-ovrtx-shared-engine:
+
+OVRTX sensors that share one engine return wrong lidar scans and motion vectors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Affects:** ``renderer=ovrtx`` with two or more sensors (cameras or lidars) that have equal
+``renderer_cfg``. This issue will be fixed in Isaac Lab 3.2.
+
+Sensors with equal ``renderer_cfg`` share one OVRTX engine, and the engine has one clock. Each
+sensor advances that clock when it renders, so the clock advances more than once per simulation
+step. As a result:
+
+* Lidars return no points or stop updating. All OVRTX lidars with the default ``renderer_cfg``
+  share one engine.
+* Only the first camera rendered in a step returns correct ``motion_vectors``. The other cameras
+  return zero motion vectors.
+
+As a workaround, give each sensor its own engine by setting a different ``log_file_path`` in its
+``renderer_cfg``:
+
+.. code-block:: python
+
+    from isaaclab.utils import replace
+
+    scene_cfg.front_lidar.renderer_cfg = replace(
+        scene_cfg.front_lidar.renderer_cfg, log_file_path="ovrtx_front_lidar.log"
+    )
+    scene_cfg.rear_lidar.renderer_cfg = replace(
+        scene_cfg.rear_lidar.renderer_cfg, log_file_path="ovrtx_rear_lidar.log"
+    )
+
+Each engine keeps its own copy of the scene, so every extra engine uses more GPU memory and
+startup time.
+
 Using instanceable assets for markers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
