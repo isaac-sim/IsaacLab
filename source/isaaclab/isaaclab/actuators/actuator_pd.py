@@ -13,8 +13,9 @@ from typing import TYPE_CHECKING, ClassVar
 import torch
 import warp as wp
 
-from ..utils import DelayBuffer, LinearInterpolation
+from ..utils import DelayBufferWarp, LinearInterpolation
 from ..utils.types import ArticulationActions
+from ..utils.warp.memory import resolve_1d_mask
 from . import actuator_kernels
 from .actuator_base import ActuatorBase, resolve_joint_parameter
 
@@ -35,51 +36,85 @@ logger = logging.getLogger(__name__)
 class _DelayedActuator:
     """Shared command history and reset lifecycle for delayed actuator models."""
 
-    capturable: ClassVar[bool] = False  # Masked resets draw delays from Torch's generator, which graphs cannot record
+    capturable: ClassVar[bool] = True
 
     def __init__(self, cfg: DelayedImplicitActuatorCfg | DelayedPDActuatorCfg, *args, **kwargs) -> None:
         self._max_delay = 0 if cfg.max_delay is None else cfg.max_delay
         if not 0 <= cfg.min_delay <= self._max_delay:
             raise ValueError("Expected 0 <= min_delay <= max_delay.")
         super().__init__(cfg, *args, **kwargs)
-        self.positions_delay_buffer = DelayBuffer(self._max_delay, self._num_envs, device=self._device)
-        self.velocities_delay_buffer = DelayBuffer(self._max_delay, self._num_envs, device=self._device)
-        self.efforts_delay_buffer = DelayBuffer(self._max_delay, self._num_envs, device=self._device)
-        self._delay_buffers = (self.positions_delay_buffer, self.velocities_delay_buffer, self.efforts_delay_buffer)
+        # one delay per environment, drawn by the buffer on reset and shared by every joint and command
+        self._delay_buffer = DelayBufferWarp(
+            self._max_delay,
+            self._num_envs,
+            self._device,
+            (3, self.num_joints),
+            wp.float32,
+            min_lag=cfg.min_delay,
+            hold_prob=1.0,
+        )
+        # the position, velocity and effort commands stacked as one sample and delayed in place; the collection hands
+        # over new command tensors each step, so a CUDA graph that captures the actuator needs this fixed array
+        self._stacked_commands = wp.zeros((self._num_envs, 3, self.num_joints), dtype=wp.float32, device=self._device)
+        self._stacked_commands_torch = wp.to_torch(self._stacked_commands)
+        # the selection of a caller that resets by environment indices, converted once on the device
+        self._all_env_mask = wp.ones(self._num_envs, dtype=wp.bool, device=self._device)
+        self._reset_env_mask = wp.zeros(self._num_envs, dtype=wp.bool, device=self._device)
+
+    @property
+    def positions_delay_buffer(self) -> DelayBufferWarp:
+        """The buffer delaying the targets.
+
+        .. deprecated::
+            The position, velocity and effort targets share one internal
+            :class:`~isaaclab.utils.buffers.DelayBufferWarp` of ``(num_envs, 3, num_joints)`` samples, which this
+            attribute returns.
+        """
+        return self._deprecated_delay_buffer("positions_delay_buffer")
+
+    @property
+    def velocities_delay_buffer(self) -> DelayBufferWarp:
+        """The buffer delaying the targets.
+
+        .. deprecated::
+            The targets share one internal buffer, which this attribute returns.
+        """
+        return self._deprecated_delay_buffer("velocities_delay_buffer")
+
+    @property
+    def efforts_delay_buffer(self) -> DelayBufferWarp:
+        """The buffer delaying the targets.
+
+        .. deprecated::
+            The targets share one internal buffer, which this attribute returns.
+        """
+        return self._deprecated_delay_buffer("efforts_delay_buffer")
+
+    def _deprecated_delay_buffer(self, name: str) -> DelayBufferWarp:
+        warnings.warn(
+            f"'{name}' is deprecated: the position, velocity and effort targets share one internal DelayBufferWarp of"
+            " (num_envs, 3, num_joints) samples.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+        return self._delay_buffer
 
     def reset(self, env_ids: Sequence[int] | slice | None = None, env_mask: wp.array | None = None) -> None:
         super().reset(env_ids, env_mask)
-        if env_mask is not None:
-            # draw a delay for every environment and keep the selected ones, so the mask stays on the device
-            time_lags = torch.randint(
-                self.cfg.min_delay, self._max_delay + 1, (self._num_envs,), dtype=torch.int, device=self._device
-            )
-            selected = wp.to_torch(env_mask)
-            for delay_buffer in self._delay_buffers:
-                torch.where(selected, time_lags, delay_buffer.time_lags, out=delay_buffer.time_lags)
-                delay_buffer.reset(selected)
-            return
-        # number of environments (since env_ids can be a slice)
-        if env_ids is None:
-            env_ids = slice(None)
-        num_envs = len(range(self._num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
-        time_lags = torch.randint(
-            low=self.cfg.min_delay,
-            high=self._max_delay + 1,
-            size=(num_envs,),
-            dtype=torch.int,
-            device=self._device,
-        )
-        for delay_buffer in self._delay_buffers:
-            delay_buffer.set_time_lag(time_lags, env_ids)
-            delay_buffer.reset(env_ids)
+        # resets through the articulation arrive as a mask; the indices of a direct caller are converted here, once
+        if env_mask is None and env_ids is not None:
+            env_mask = resolve_1d_mask(ids=env_ids, all_mask=self._all_env_mask, scratch_mask=self._reset_env_mask)
+        self._delay_buffer.reset(env_mask)
 
     def compute(
         self, control_action: ArticulationActions, joint_pos: torch.Tensor, joint_vel: torch.Tensor
     ) -> ArticulationActions:
-        control_action.joint_positions = self.positions_delay_buffer.compute(control_action.joint_positions)
-        control_action.joint_velocities = self.velocities_delay_buffer.compute(control_action.joint_velocities)
-        control_action.joint_efforts = self.efforts_delay_buffer.compute(control_action.joint_efforts)
+        commands = (control_action.joint_positions, control_action.joint_velocities, control_action.joint_efforts)
+        torch.stack(commands, dim=1, out=self._stacked_commands_torch)
+        self._delay_buffer.compute(self._stacked_commands, self._stacked_commands)
+        control_action.joint_positions, control_action.joint_velocities, control_action.joint_efforts = (
+            self._stacked_commands_torch.unbind(1)
+        )
         return super().compute(control_action, joint_pos, joint_vel)
 
 
