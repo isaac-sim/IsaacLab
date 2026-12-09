@@ -3621,16 +3621,14 @@ field with ``IsaacTeleopCfg`` and a pipeline builder callable.
            )
 
 
-**Backward Compatibility**
+**Removed Classes**
 
-The old classes still exist and will issue ``DeprecationWarning`` when used:
+The deprecated Kit XR classes have been removed. Use the Isaac Teleop API shown above instead of:
 
 * ``isaaclab.devices.openxr.OpenXRDevice`` and ``OpenXRDeviceCfg``
 * ``isaaclab.devices.openxr.ManusVive`` and ``ManusViveCfg``
-* All retargeters under ``isaaclab.devices.openxr.retargeters``
-
-Deprecated retargeters have been moved to ``isaaclab_teleop.deprecated.openxr.retargeters`` for
-compatibility. These will be removed in a future release.
+* All retargeters under ``isaaclab.devices.openxr.retargeters`` and
+  ``isaaclab_teleop.deprecated.openxr.retargeters``
 
 
 Getting Help

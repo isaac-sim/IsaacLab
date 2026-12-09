@@ -277,12 +277,7 @@ def test_uv_run_isaacsim_is_an_opt_in_extra(source_checkout_root: Path):
 
 
 def test_uv_run_teleop_extra_excludes_isaacsim(source_checkout_root: Path):
-    """``teleop`` carries the teleop stack only; Isaac Sim stays its own extra.
-
-    XR teleop needs the Kit XR runtime, but environments that already provide Kit (the
-    container images) must not install a second copy of it. Users who need the wheel run
-    ``--extra teleop,isaacsim``.
-    """
+    """``teleop`` carries the teleop stack only; Isaac Sim stays its own extra."""
     optional_dependencies = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
     teleop = optional_dependencies["teleop"]
 
