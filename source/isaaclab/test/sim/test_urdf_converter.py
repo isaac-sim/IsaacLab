@@ -84,6 +84,28 @@ def sim_config():
 
 
 @pytest.mark.isaacsim_ci
+@pytest.mark.skipif(_USE_RUNTIME, reason="Needs the standalone URDF importer.")
+def test_spawn_urdf_after_existing_prim(tmp_path):
+    """Spawn a URDF after a cuboid has initialized the OpenUSD schema registry."""
+    stage = sim_utils.create_new_stage()
+    ground = sim_utils.CuboidCfg(size=(1.0, 1.0, 0.1))
+    ground.func("/World/Ground", ground)
+
+    cfg = sim_utils.UrdfFileCfg(
+        asset_path=_REPO_FRANKA_URDF,
+        usd_dir=str(tmp_path),
+        fix_base=True,
+        joint_drive=UrdfConverterCfg.JointDriveCfg(
+            gains=UrdfConverterCfg.JointDriveCfg.PDGainsCfg(stiffness=None, damping=None)
+        ),
+    )
+    prim = cfg.func("/World/Franka", cfg)
+    assert prim.IsValid()
+    assert stage.GetPrimAtPath("/World/Franka").IsValid()
+    assert prim.GetPrimTypeInfo().GetTypeName() == "Xform"
+
+
+@pytest.mark.isaacsim_ci
 def test_no_change(sim_config):
     """Call conversion twice. This should not generate a new USD file."""
     sim, config = sim_config
@@ -671,6 +693,7 @@ def _plugin_search_path(env: dict[str, str]) -> str:
     return subprocess.run([sys.executable, "-c", code], env=env, check=True, capture_output=True, text=True).stdout
 
 
+@pytest.mark.skipif(_USE_RUNTIME, reason="Needs the standalone URDF importer.")
 def test_physx_schemas_are_exposed_only_without_isaac_sim(tmp_path) -> None:
     """Verify that Isaac Lab exposes the importer's PhysX schemas only where Kit does not register its own.
 
