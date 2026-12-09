@@ -19,6 +19,8 @@ from isaaclab.physics.collision_filter import CollisionFilter, collision_members
 
 # Newton's USD importer returns only the first shape per collider path and labels the other convex-decomposition
 # pieces ``<label>_convex_N``. This mirrors that naming; replace it once the importer maps every shape to its path.
+# TODO(newton#5261): named shape groups carry membership through approximation and replication, which removes this
+# reconstruction for environment-independent selectors; pairs stay explicit until group pair eligibility (newton#3713).
 _CONVEX_PART_SUFFIX = re.compile(r"^(?P<label>.+)_convex_[1-9][0-9]*$")
 
 
@@ -124,9 +126,26 @@ class NewtonCollisionFilter:
     Replication-invariant source-local pairs are added to prototype builders so
     Newton retains its compact replicated filter blocks. Cross-source, global,
     and environment-specific pairs are added after builder assembly.
+
+    Args:
+        policy: Compiled scene collision policy.
+        plan: Completed clone layout.
+        builder: Builder holding the global shapes, before sources are replicated into it.
+        source_builders: Prototype builders keyed by source path.
+        source_shapes: Collider shapes of each source builder, keyed by source path and collider path.
+        uniform_worlds: Whether the solver applies the first world's filter pairs to every world, as MuJoCo
+            contacts do. A source whose selected groups differ between worlds is then rejected.
     """
 
-    def __init__(self, policy: CollisionFilter, plan: ClonePlan, builder: ModelBuilder, source_builders, source_shapes):
+    def __init__(
+        self,
+        policy: CollisionFilter,
+        plan: ClonePlan,
+        builder: ModelBuilder,
+        source_builders,
+        source_shapes,
+        uniform_worlds: bool = False,
+    ):
         self._policy = policy
         self._source_shapes = source_shapes
         self._source_builders = source_builders
@@ -158,6 +177,12 @@ class NewtonCollisionFilter:
                 signature = tuple((shape, tuple(sorted(memberships[shape]))) for shape in universe)
                 if signature not in cache:
                     cache[signature] = _collision_filter_pairs(self._policy, shapes, universe)
+            if uniform_worlds and len(cache) > 1:
+                raise ValueError(
+                    f"Collision groups select {source!r} differently across worlds, but MuJoCo contacts apply the"
+                    " first world's filters to all worlds. Use environment-independent selectors or"
+                    " MJWarpSolverCfg(use_mujoco_contacts=False)."
+                )
             pairs = set(cache.values())
             if len(pairs) == 1:
                 _add_pairs(source_builder, next(iter(pairs)))
@@ -169,22 +194,6 @@ class NewtonCollisionFilter:
 
     def apply_to_replicated_builder(self, builder: ModelBuilder) -> None:
         """Add cross-source, global, and path-dependent pairs after native assembly."""
-        # One complete source per world already carries every local pair in compact filter blocks.
-        shape_count = sum(self._source_builders[source].shape_count for source, _, _ in self._copies)
-        copy_worlds = [
-            builder.shape_world[offset]
-            for source, _, offset in self._copies
-            if self._source_builders[source].shape_count
-        ]
-        if (
-            not self._global_shape_indices
-            and shape_count == builder.shape_count
-            and all(world >= 0 for world in copy_worlds)
-            and len(copy_worlds) == len(set(copy_worlds))
-            and all(source in self._preapplied_sources for source, _, _ in self._copies)
-        ):
-            return
-
         final_shapes = dict(self._global_shapes)
         owners, preapplied = {}, set()
         for owner, (source, destination, offset) in enumerate(self._copies):

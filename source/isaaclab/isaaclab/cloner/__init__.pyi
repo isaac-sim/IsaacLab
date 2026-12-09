@@ -11,6 +11,7 @@ __all__ = [
     "clone_plan_from_env_0",
     "disabled_fabric_change_notifies",
     "expand_env_regex_ns",
+    "filter_collisions",
     "grid_transforms",
     "make_clone_plan",
     "make_valid_clone_combinations",
@@ -31,6 +32,7 @@ __all__ = [
 from .clone_plan import ClonePlan, PrototypeWorldTopology, grid_transforms, make_clone_plan, path, query, to_warp
 from .cloner_cfg import CloneCfg, InclusionSet, add, expand_env_regex_ns, make_valid_clone_combinations
 from .cloner_strategies import random, sequential
+from .collision_filter import filter_collisions
 from .fabric_notices import disabled_fabric_change_notifies
 from .replicate_context import ReplicateContext
 from .replicate_session import (

@@ -37,7 +37,7 @@ from isaaclab_newton.cloner.newton_clone_utils import (
     build_source_builders,
     replicate_builder_mapping,
 )
-from isaaclab_newton.physics import NewtonBuilderCfg, NewtonCfg, NewtonCloneRecord
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg, NewtonCfg, NewtonCloneRecord
 from isaaclab_newton.physics.collision_filter import NewtonCollisionFilter, collider_shape_map
 from isaaclab_newton.physics.newton_builder import (
     create_builder,
@@ -323,8 +323,14 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
             source: collider_shape_map(imported, import_results[source]["path_shape_map"])
             for source, imported in source_builders.items()
         }
+        solver_cfg = cfg.solver_cfg
         collision_filter = NewtonCollisionFilter(
-            sim.backend_manager.collision_filter, plan, builder, source_builders, source_shapes
+            sim.backend_manager.collision_filter,
+            plan,
+            builder,
+            source_builders,
+            source_shapes,
+            uniform_worlds=isinstance(solver_cfg, MJWarpSolverCfg) and solver_cfg.use_mujoco_contacts,
         )
 
     particle_ranges, visual_ranges, cable_bindings = {}, {}, {}

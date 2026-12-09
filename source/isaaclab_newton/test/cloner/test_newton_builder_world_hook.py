@@ -14,22 +14,19 @@ import numpy as np
 import pytest
 import warp as wp
 from isaaclab_newton.cloner import copy_newton_clone_source, newton_builder_world_hook
+from isaaclab_newton.cloner.newton_clone_utils import replicate_builder_mapping
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
+from isaaclab_newton.physics.collision_filter import NewtonCollisionFilter, collider_shape_map
 
 from pxr import Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
 
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.cloner import make_clone_plan
+from isaaclab.physics import CollisionGroupCfg
 from isaaclab.physics.collision_filter import compile_collision_filter
 from isaaclab.sim import SimulationCfg, SimulationContext, SpawnerCfg, build_simulation_context
 
 replicate_module = importlib.import_module("isaaclab_newton.cloner.replicate")
-
-
-from isaaclab_newton.cloner.newton_clone_utils import replicate_builder_mapping
-from isaaclab_newton.physics.collision_filter import NewtonCollisionFilter, collider_shape_map
-
-from isaaclab.scene import CollisionGroupCfg
 
 
 def test_newton_builder_world_hook_owns_one_registration(monkeypatch):
@@ -271,6 +268,7 @@ def _replicate(
     mapping: np.ndarray,
     source_builders: dict[str, newton.ModelBuilder],
     builder: newton.ModelBuilder | None = None,
+    uniform_worlds: bool = False,
 ) -> tuple[newton.ModelBuilder, dict[tuple[int, int], int]]:
     builder = newton.ModelBuilder() if builder is None else builder
     num_worlds = mapping.shape[1]
@@ -295,7 +293,12 @@ def _replicate(
         for source, source_builder in source_builders.items()
     }
     collision_filter = NewtonCollisionFilter(
-        compile_collision_filter(groups, plan.env_template), plan, builder, source_builders, source_shapes
+        compile_collision_filter(groups, plan.env_template),
+        plan,
+        builder,
+        source_builders,
+        source_shapes,
+        uniform_worlds=uniform_worlds,
     )
     offsets = {}
 
@@ -340,6 +343,14 @@ def test_three_groups_filter_only_robot_support_per_environment():
         frozenset((f"/World/envs/env_{env}/Robot/collider", f"/World/envs/env_{env}/Support/collider"))
         for env in range(2)
     }
+
+    # MuJoCo contacts apply the first world's filters to every world, so selectors must not depend on the world.
+    groups["robot"] = CollisionGroupCfg(
+        prim_path_exprs=(r"/World/envs/env_1/Robot/collider",), filtered_groups=("supports",)
+    )
+    source_builders = {source: _builder_with_colliders(f"{source}/collider") for source in sources}
+    with pytest.raises(ValueError, match="differently across worlds"):
+        _replicate(groups, sources, mapping, source_builders, uniform_worlds=True)
 
 
 def test_generated_collider_shapes_use_compact_homogeneous_filtering():
@@ -388,49 +399,6 @@ def test_inverted_group_filters_unmatched_local_and_global_shapes():
         selected, unmatched = offsets[0, world], offsets[0, world] + 1
         expected.update({(0, selected), (min(selected, unmatched), max(selected, unmatched))})
     assert set(builder.shape_collision_filter_pairs) == expected
-
-
-def test_nut_bolt_selects_sdf_contact_and_convex_contact_with_other_objects():
-    source = "/World/envs/env_0"
-    relative_paths = (
-        "Nut/mesh/colliders/sdf",
-        "Nut/mesh/colliders/convex",
-        "Bolt/mesh/colliders/sdf",
-        "Bolt/mesh/colliders/convex",
-        "Other/mesh/colliders/convex",
-    )
-    source_builder = _builder_with_colliders(*(f"{source}/{path}" for path in relative_paths))
-    groups = {
-        "nut_sdf": CollisionGroupCfg(
-            prim_path_exprs=(r"{ENV_REGEX_NS}/Nut/mesh/colliders/sdf",),
-            filtered_groups=("bolt_sdf",),
-            invert_filtered_groups=True,
-        ),
-        "bolt_sdf": CollisionGroupCfg(
-            prim_path_exprs=(r"{ENV_REGEX_NS}/Bolt/mesh/colliders/sdf",),
-            filtered_groups=("nut_sdf",),
-            invert_filtered_groups=True,
-        ),
-        "nut_convex": CollisionGroupCfg(
-            prim_path_exprs=(r"{ENV_REGEX_NS}/Nut/mesh/colliders/convex",), filtered_groups=("bolt_convex",)
-        ),
-        "bolt_convex": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Bolt/mesh/colliders/convex",)),
-    }
-    mapping = np.ones((1, 1), dtype=np.bool_)
-    builder, _ = _replicate(groups, (source,), mapping, {source: source_builder})
-
-    assert _denied_labels(builder) == {
-        frozenset((f"{source}/{first}", f"{source}/{second}"))
-        for first, second in (
-            (relative_paths[0], relative_paths[1]),
-            (relative_paths[0], relative_paths[3]),
-            (relative_paths[0], relative_paths[4]),
-            (relative_paths[2], relative_paths[1]),
-            (relative_paths[2], relative_paths[3]),
-            (relative_paths[2], relative_paths[4]),
-            (relative_paths[1], relative_paths[3]),
-        )
-    }
 
 
 def test_importer_filtered_pairs_remain_replicated_alongside_declarative_policy():

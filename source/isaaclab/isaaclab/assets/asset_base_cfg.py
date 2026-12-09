@@ -81,6 +81,13 @@ class AssetBaseCfg:
     init_state: InitialStateCfg = InitialStateCfg()
     """Initial state of the rigid object. Defaults to identity pose."""
 
+    collision_group: int | None = None
+    """Deprecated and ignored. Defaults to ``None``.
+
+    Cloned worlds are always isolated, and assets outside the environment namespace collide with every world.
+    Declare other collider relationships with :attr:`~isaaclab.scene.InteractiveSceneCfg.collision_filter`.
+    """
+
     debug_vis: bool = False
     """Whether to enable debug visualization for the asset. Defaults to ``False``."""
 

@@ -22,9 +22,10 @@ from ..sim.utils.stage import get_current_stage
 if TYPE_CHECKING:
     from ..cloner import ClonePlan, ReplicateContext
     from ..managers import ActionManager
-    from ..scene import CollisionGroupCfg, InteractiveScene
+    from ..scene import InteractiveScene
     from ..scene_data import SceneDataBackend
     from ..sim.simulation_context import SimulationContext
+    from .collision_filter import CollisionFilter, CollisionGroupCfg
     from .physics_manager_cfg import PhysicsCfg
 
 logger = logging.getLogger(__name__)
@@ -518,12 +519,15 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """Realize collision policy after USD assembly and before native physics construction."""
         if self._collision_filter_applied:
             raise RuntimeError("Collision filtering has already been applied for this simulation.")
-        self._apply_collision_filter_impl(plan, groups)
+        from .collision_filter import compile_collision_filter  # noqa: PLC0415
+
+        policy = compile_collision_filter(groups, plan.env_template) if groups else None
+        self._apply_collision_filter_impl(plan, policy)
         self._collision_filter_applied = True
 
-    def _apply_collision_filter_impl(self, plan: ClonePlan, groups: dict[str, CollisionGroupCfg] | None) -> None:
-        """Require backends with a collision policy to provide its realization."""
-        if groups:
+    def _apply_collision_filter_impl(self, plan: ClonePlan, policy: CollisionFilter | None) -> None:
+        """Realize a compiled policy; ``None`` isolates worlds only."""
+        if policy:
             raise NotImplementedError(f"{type(self).__name__} does not implement declarative collision filtering.")
 
     def initialize(self, sim_context: SimulationContext) -> None:

@@ -1,3 +1,3 @@
-* Added scene collision-group compilation to full-stage OVPhysX imports. Isolation-only scenes retained
-  native environment IDs and USD groups, including heterogeneous cloning. Authored groups inside USD
-  instances also select full-stage compilation.
+* Added scene collision-group compilation to full-stage OVPhysX imports. Isolation-only scenes retain
+  native environment IDs and USD groups, including heterogeneous cloning. A scene collision filter, or
+  authored groups combined with environment isolation, selects full-stage import and logs a warning.

@@ -22,7 +22,7 @@ from pxr import UsdGeom
 
 import isaaclab.cloner as cloner
 from isaaclab.physics import CallbackHandle, PhysicsEvent, PhysicsManager
-from isaaclab.physics.collision_filter import CollisionFilter, compile_collision_filter
+from isaaclab.physics.collision_filter import CollisionFilter
 from isaaclab.scene_data import SceneDataBackend, SceneDataProvider
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.string import resolve_matching_names
@@ -117,8 +117,8 @@ class NewtonManager(PhysicsManager):
         if not prim.AddAppliedSchema("PhysicsDeformableBodyAPI"):
             raise RuntimeError(f"Failed to set deformable body API on prim '{prim.GetPath().pathString}'.")
 
-    def _apply_collision_filter_impl(self, plan, groups) -> None:
-        self.collision_filter = compile_collision_filter(groups, plan.env_template) if groups else None
+    def _apply_collision_filter_impl(self, plan, policy: CollisionFilter | None) -> None:
+        self.collision_filter = policy
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the manager with simulation context.

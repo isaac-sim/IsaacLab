@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import warnings
 import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -260,6 +261,22 @@ class InteractiveScene:
             worlds = tuple(tuple(remap(slot) for slot in world) for world in worlds)
             return cfgs, worlds, weights
         return cfgs, None, None
+
+    def filter_collisions(self, global_prim_paths: list[str] | None = None):
+        """Deprecated and ignored.
+
+        Cloned worlds are isolated while the scene is assembled, and assets outside the environment
+        namespace collide with every world. Declare other collider relationships with
+        :attr:`~isaaclab.scene.InteractiveSceneCfg.collision_filter`.
+
+        Args:
+            global_prim_paths: Ignored.
+        """
+        warnings.warn(
+            "InteractiveScene.filter_collisions() is deprecated and ignored; cloned worlds are always isolated.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
     def __str__(self) -> str:
         """Returns a string representation of the scene."""
@@ -793,6 +810,21 @@ class InteractiveScene:
                 len(sim_utils.split_path_expr(getattr(item[1], "prim_path", ""))),
             ),
         )
+
+        # Asset configurations override __post_init__ without chaining, so the scene reports this ignored field.
+        member_cfgs = [
+            (name, cfg)
+            for name, item in ordered_items
+            for cfg in (item.rigid_objects.values() if isinstance(item, RigidObjectCollectionCfg) else (item,))
+        ]
+        deprecated = sorted({name for name, cfg in member_cfgs if getattr(cfg, "collision_group", None) is not None})
+        if deprecated:
+            warnings.warn(
+                f"collision_group is deprecated and ignored (set on {', '.join(deprecated)}); cloned worlds are always"
+                " isolated and assets outside the environment namespace collide with every world.",
+                FutureWarning,
+                stacklevel=2,
+            )
 
         for asset_name, asset_cfg in ordered_items:
             # create asset

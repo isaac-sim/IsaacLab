@@ -29,7 +29,7 @@ from .replicate_context import ReplicateContext
 from .usd import UsdReplicateContext
 
 if TYPE_CHECKING:
-    from ..scene import CollisionGroupCfg
+    from ..physics import CollisionGroupCfg
 
 
 def num_spawn_variants(spawn_cfg: Any) -> int:
@@ -54,7 +54,7 @@ def replicate(
 
     Args:
         plan: The active simulation's topology.
-        collision_filter: Validated scene collision relationships to apply during assembly.
+        collision_filter: Collision groups to apply during assembly, keyed by name.
         replicate_physics: Deprecated and ignored; clone contexts are selected per asset.
     """
     if replicate_physics is not None:
@@ -106,10 +106,11 @@ def replicate(
             sim.clone_contexts[context] = context(sim)
     contexts = sorted(routing, key=lambda context: context.replicate_priority)
     # collision filtering reads the stage that USD contexts assembled, before native contexts build from it
-    for context in (context for context in contexts if context.authors_stage):
+    split = sum(context.replicate_priority < 0 for context in contexts)
+    for context in contexts[:split]:
         sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
     sim.backend_manager.apply_collision_filter(plan, collision_filter)
-    for context in (context for context in contexts if not context.authors_stage):
+    for context in contexts[split:]:
         sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
     root = sim.cfg.physics.mesh_variant_source_root
     if root and sim.stage.GetPrimAtPath(root):

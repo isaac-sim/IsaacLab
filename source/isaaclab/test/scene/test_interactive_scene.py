@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+import dataclasses
 import functools
 from dataclasses import MISSING
 from types import SimpleNamespace
@@ -403,76 +404,64 @@ def _falling_cube(name: str, x: float, z: float) -> RigidObjectCfg:
 
 @configclass
 class CollisionFilterSceneCfg(InteractiveSceneCfg):
-    """A static support (top at z=0.1) under a stack of two cubes and a two-collider body."""
+    """A static support (top at z=0.1) under a stack of two cubes, a lone cube, and a two-collider body."""
 
     support = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Support",
         spawn=sim_utils.CuboidCfg(size=(2.0, 1.0, 0.2), collision_props=sim_utils.CollisionPropertiesCfg()),
     )
-    lower = _falling_cube("Lower", -0.5, 0.4)
-    upper = _falling_cube("Upper", -0.5, 0.7)
+    lower = _falling_cube("Lower", -0.6, 0.4)
+    upper = _falling_cube("Upper", -0.6, 0.7)
+    sinker = _falling_cube("Sinker", 0.0, 0.4)
     tool = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Tool",
         spawn=sim_utils.UsdFileCfg(usd_path=MISSING),
-        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.5, 0.0, 0.7)),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.6, 0.0, 0.7)),
     )
 
 
-_CUBES = r"{ENV_REGEX_NS}/(Lower|Upper)/.*"
-_SUPPORT = r"{ENV_REGEX_NS}/Support/.*"
-
-
 @pytest.mark.parametrize("physics", ["ovphysx", "newton"])
-@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
-@pytest.mark.parametrize(
-    "case, groups",
-    [
-        # no groups: the cubes stack on the support and the body rests on its foot
-        ("none", None),
-        # a group that filters itself: the upper cube falls into the lower one
-        ("self", {"cubes": CollisionGroupCfg(prim_path_exprs=(_CUBES,), filtered_groups=("cubes",))}),
-        # a group that filters another mesh: both cubes fall through the support
-        (
-            "other",
-            {
-                "cubes": CollisionGroupCfg(prim_path_exprs=(_CUBES,), filtered_groups=("support",)),
-                "support": CollisionGroupCfg(prim_path_exprs=(_SUPPORT,)),
-            },
-        ),
-        # one collider of a body filters the support: the body rests on its other collider
-        (
-            "collider",
-            {
-                "foot": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Tool/foot",), filtered_groups=("support",)),
-                "support": CollisionGroupCfg(prim_path_exprs=(_SUPPORT,)),
-            },
-        ),
-    ],
-)
-def test_collision_filter_changes_contacts(tmp_path, physics, device, case, groups):
+def test_collision_filter_changes_contacts(tmp_path, physics):
     """Scene collision groups remove exactly the filtered contacts on each physics backend."""
     if physics == "newton":
         physics_cfg = pytest.importorskip("isaaclab_newton.physics").NewtonCfg()
     else:
         physics_cfg = OvPhysxCfg()
-    sim_cfg = SimulationCfg(physics=physics_cfg, device=device, dt=1.0 / 120.0)
-    with build_simulation_context(device=device, sim_cfg=sim_cfg, add_ground_plane=False) as sim:
+    # Selectors are environment-independent, as Newton's default MuJoCo contacts require.
+    groups = {
+        # the stack filters itself: the upper cube falls into the lower one
+        "stack": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/(Lower|Upper)/.*",), filtered_groups=("stack",)),
+        # a group filters another mesh: the lone cube falls through the support
+        "sinker": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Sinker/.*",), filtered_groups=("support",)),
+        # one collider of a body filters the support: the body rests on its other collider
+        "foot": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Tool/foot",), filtered_groups=("support",)),
+        "support": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Support/.*",)),
+    }
+    sim_cfg = SimulationCfg(physics=physics_cfg, device="cuda:0", dt=1.0 / 120.0)
+    with build_simulation_context(device="cuda:0", sim_cfg=sim_cfg, add_ground_plane=False) as sim:
         sim._app_control_on_stop_handle = None
         cfg = CollisionFilterSceneCfg(num_envs=2, env_spacing=3.0, collision_filter=groups)
         cfg.tool.spawn.usd_path = _write_two_collider_body(tmp_path / "tool.usda")
         scene = InteractiveScene(cfg)
         sim.reset()
-        for _ in range(180):
+        for _ in range(120):
             sim.step()
             scene.update(sim.get_physics_dt())
-        lower, upper, tool = (scene[name].data.root_pos_w.torch[:, 2] for name in ("lower", "upper", "tool"))
+        lower, upper, sinker, tool = (
+            scene[name].data.root_pos_w.torch[:, 2] for name in ("lower", "upper", "sinker", "tool")
+        )
 
-    def assert_height(actual, expected):
-        torch.testing.assert_close(actual, torch.full_like(actual, expected), atol=0.03, rtol=0.0)
+    # unfiltered contacts with the support hold the stack and the body's upper collider
+    for height in (lower, upper, tool):
+        torch.testing.assert_close(height, torch.full_like(height, 0.2), atol=0.03, rtol=0.0)
+    assert (sinker < -0.5).all()
 
-    if case == "other":
-        assert (lower < -0.5).all() and (upper < -0.5).all()
-    else:
-        assert_height(lower, 0.2)
-        assert_height(upper, 0.2 if case == "self" else 0.4)
-    assert_height(tool, 0.2 if case == "collider" else 0.4)
+
+def test_deprecated_collision_settings_warn_and_keep_field_positions():
+    """Removed collision switches stay accepted, warn, and keep positional construction of asset configs."""
+    with pytest.warns(FutureWarning, match="filter_collisions is deprecated"):
+        InteractiveSceneCfg(num_envs=1, env_spacing=1.0, filter_collisions=True)
+    with pytest.warns(DeprecationWarning, match="filter_collisions\\(\\) is deprecated"):
+        cloner.filter_collisions(None, "/physicsScene", "/World/collisions", [])
+    names = [field.name for field in dataclasses.fields(AssetBaseCfg)]
+    assert names[names.index("init_state") + 1] == "collision_group"

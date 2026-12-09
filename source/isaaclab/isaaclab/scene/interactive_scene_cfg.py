@@ -12,37 +12,12 @@ from typing import TYPE_CHECKING
 
 from ..cloner import CloneCfg, InclusionSet
 from ..cloner import add as clone_add
+from ..physics.collision_filter import CollisionGroupCfg
 from ..utils import configclass, find_unique_string_name, replace
 
 if TYPE_CHECKING:
     from ..assets import AssetBaseCfg
     from .interactive_scene import InteractiveScene
-
-
-@configclass
-class CollisionGroupCfg:
-    """Declarative membership and filtering rules for one collision group.
-
-    Prim selectors are regular expressions matched against the entire prim path. A group filters
-    collisions with the groups named by :attr:`filtered_groups`. When
-    :attr:`invert_filtered_groups` is set, it instead filters collisions with every group not
-    named by :attr:`filtered_groups`.
-    """
-
-    prim_path_exprs: tuple[str, ...] = MISSING
-    """Whole-path regular expressions selecting collider prims in this group."""
-
-    filtered_groups: tuple[str, ...] = ()
-    """Names of collision groups used by this group's filtering rule."""
-
-    invert_filtered_groups: bool = False
-    """Whether :attr:`filtered_groups` is the allow-list rather than the deny-list."""
-
-    def validate_config(self) -> None:
-        """Reject a bare string, which would otherwise be read as a sequence of one-character names."""
-        for field_name in ("prim_path_exprs", "filtered_groups"):
-            if isinstance(getattr(self, field_name), str):
-                raise TypeError(f"CollisionGroupCfg.{field_name} must be a list or tuple of strings.")
 
 
 @configclass
@@ -136,6 +111,15 @@ class InteractiveSceneCfg:
             warnings.warn(
                 "InteractiveSceneCfg.replicate_physics is deprecated and ignored.", DeprecationWarning, stacklevel=2
             )
+        if self.filter_collisions is not None:
+            warnings.warn(
+                "InteractiveSceneCfg.filter_collisions is deprecated and ignored; cloned worlds are always isolated.",
+                FutureWarning,
+                stacklevel=2,
+            )
+
+    filter_collisions: bool | None = None
+    """Deprecated and ignored. Cloned worlds are always isolated; see :attr:`collision_filter`."""
 
     clone_cfg: CloneCfg = CloneCfg()
     """Clone execution and legal scene-combination configuration."""
@@ -155,17 +139,6 @@ class InteractiveSceneCfg:
     relationships directly to the active physics backend during assembly. Different cloned worlds
     are isolated; shared assets can interact with every world.
     """
-
-    def validate_config(self) -> None:
-        """Validate scene collision relationships."""
-        if self.collision_filter is None:
-            return
-        known_groups = set(self.collision_filter)
-        unknown_groups = sorted(
-            {name for group in self.collision_filter.values() for name in group.filtered_groups} - known_groups
-        )
-        if unknown_groups:
-            raise ValueError(f"Collision filter references unknown groups: {', '.join(unknown_groups)}.")
 
 
 def add(

@@ -50,7 +50,7 @@ from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 
 from .ovphysx_manager_cfg import DEFAULT_COOKED_COLLIDER_CACHE_DIR, OvPhysxBackendCfg
-from .schemas import physx_schema_paths
+from .schemas import PHYSX_INVERT_COLLISION_GROUPS, physx_schema_paths
 
 if TYPE_CHECKING:
     from isaaclab.scene_data.deformable_discovery import DeformableStageEntry
@@ -519,21 +519,26 @@ class OvPhysxManager(PhysicsManager):
             registry.RegisterPlugins(schema_paths)
         cls._physx_schemas_registered = True
 
-    def _apply_collision_filter_impl(self, plan, groups) -> None:
-        from pxr import Usd, UsdPhysics  # noqa: PLC0415
+    def _apply_collision_filter_impl(self, plan, policy) -> None:
+        from isaaclab.physics import usd_collision_filter  # noqa: PLC0415
 
-        from isaaclab_ov.physics.collision_filter import apply_collision_filter  # noqa: PLC0415
-
-        self._collision_filter = groups
-        self._compiles_collision_filter = bool(groups) or any(
-            prim.IsA(UsdPhysics.CollisionGroup) for prim in self._sim.stage.Traverse(Usd.TraverseInstanceProxies())
-        )
+        stage = self._sim.stage
+        self._collision_filter = policy
+        self._compiles_collision_filter = usd_collision_filter.requires_collider_groups(stage, plan, policy)
         if self._compiles_collision_filter:
+            logger.warning(
+                "%s requires full-stage OVPhysX import, which slows startup and disables shared OVStage rendering.",
+                "The scene collision filter"
+                if policy
+                else "Combining authored USD collision groups with environment isolation",
+            )
             self.require_full_stage()
         else:
             # USD groups separate original worlds (all native ID zero). Native IDs isolate
             # their copies without quadratic broadphase work for overlapping environments.
-            apply_collision_filter(self._sim.stage, self._sim.cfg.physics_prim_path, plan, None)
+            usd_collision_filter.author_environment_isolation(
+                stage, self._sim.cfg.physics_prim_path, plan, PHYSX_INVERT_COLLISION_GROUPS
+            )
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the physics manager with simulation context.

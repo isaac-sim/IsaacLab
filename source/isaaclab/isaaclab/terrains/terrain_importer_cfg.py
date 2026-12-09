@@ -27,6 +27,9 @@ class TerrainImporterCfg:
     Defaults to :class:`isaaclab.terrains.terrain_importer.TerrainImporter`.
     """
 
+    collision_group: int | None = None
+    """Deprecated and ignored. The terrain collides with every cloned world."""
+
     prim_path: str = MISSING
     """The absolute path of the USD terrain prim.
 

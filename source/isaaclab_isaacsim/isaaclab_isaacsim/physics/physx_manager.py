@@ -67,6 +67,9 @@ __all__ = ["IsaacEvents", "PhysxManager"]
 
 logger = logging.getLogger(__name__)
 
+_PHYSX_INVERT_COLLISION_GROUPS = "physxScene:invertCollisionGroupFilter"
+"""PhysX scene attribute that reads every collision group's filtered groups as an allow-list."""
+
 
 class IsaacEvents(Enum):
     """Events dispatched during simulation lifecycle.
@@ -419,21 +422,25 @@ class PhysxManager(PhysicsManager):
         def __getattr__(self, name: str) -> Callable[..., Any]:
             return lambda *a, **kw: None
 
-    def _apply_collision_filter_impl(self, plan, groups) -> None:
-        from isaaclab_ov.physics.collision_filter import (  # noqa: PLC0415
-            apply_collision_filter,
-            assets_missing_usd_destinations,
-            requires_collider_topology,
-        )
+    def _apply_collision_filter_impl(self, plan, policy) -> None:
+        from isaaclab.physics import usd_collision_filter  # noqa: PLC0415
 
-        stage = self._sim.stage
-        if requires_collider_topology(stage, plan, groups):
-            # The compiled groups name each destination collider, and PhysX then parses them from USD instead of
-            # replicating natively, so copy the assets that only the native replicator would have created.
-            missing = assets_missing_usd_destinations(stage, plan)
-            if missing:
-                cloner.UsdReplicateContext(self._sim).replicate(plan, missing)
-        apply_collision_filter(stage, self._sim.cfg.physics_prim_path, plan, groups)
+        stage, scene_path = self._sim.stage, self._sim.cfg.physics_prim_path
+        if not usd_collision_filter.requires_collider_groups(stage, plan, policy):
+            usd_collision_filter.author_environment_isolation(stage, scene_path, plan, _PHYSX_INVERT_COLLISION_GROUPS)
+            return
+        logger.warning(
+            "%s disables native PhysX replication: PhysX parses every environment from USD, which slows startup.",
+            "The scene collision filter"
+            if policy
+            else "Combining authored USD collision groups with environment isolation",
+        )
+        # The compiled groups name each destination collider, and PhysX then parses them from USD instead of
+        # replicating natively, so copy the assets that only the native replicator would have created.
+        missing = usd_collision_filter.assets_missing_usd_destinations(stage, plan)
+        if missing:
+            cloner.UsdReplicateContext(self._sim).replicate(plan, missing)
+        usd_collision_filter.author_collider_groups(stage, scene_path, plan, policy, _PHYSX_INVERT_COLLISION_GROUPS)
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the physics manager."""

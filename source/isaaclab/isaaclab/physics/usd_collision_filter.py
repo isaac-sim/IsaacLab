@@ -3,14 +3,18 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Compile collision policy into USD groups shared by OVPhysX and Isaac Sim PhysX.
+"""Compile collision policy into standard USD collision groups.
 
-PhysX currently assigns a collider to the first USD collision group that contains it and implements
-only the scene-wide ``physxScene:invertCollisionGroupFilter`` switch. It does not implement the
-standard per-group ``physics:invertFilteredGroups`` attribute. Consequently, independently authored
-groups cannot be layered with environment isolation or scene groups without changing their
-meaning. This module snapshots those inputs, partitions colliders into exclusive effective profiles,
-and lowers the resulting allow graph to one generated PhysX group per profile.
+The compiler reads the declared scene policy, collision groups already authored in USD, and the
+clone layout, then authors only standard ``UsdPhysics`` collision groups. Some backends assign a
+collider to only the first group that contains it and invert ``physics:filteredGroups`` for the
+whole scene instead of per group, so independently authored groups cannot be layered with
+environment isolation without changing their meaning. The compiler therefore partitions colliders
+into exclusive effective profiles and lowers the resulting allow graph to one group per profile,
+with ``physics:filteredGroups`` read as an allow-list.
+
+Backends name the physics-scene attribute that enables that allow-list reading for every group,
+for example ``physxScene:invertCollisionGroupFilter`` for PhysX.
 """
 
 from __future__ import annotations
@@ -18,18 +22,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from isaaclab.cloner import path as clone_path
-from isaaclab.physics.collision_filter import collision_memberships, compile_collision_filter, filters_collision
+from ..cloner import path as clone_path
+from .collision_filter import CollisionFilter, collision_memberships, filters_collision
 
 if TYPE_CHECKING:
     from pxr import Usd, UsdPhysics
 
-    from isaaclab.cloner import ClonePlan
-    from isaaclab.scene import CollisionGroupCfg
+    from ..cloner import ClonePlan
 
 
 GENERATED_COLLISION_ROOT = "/World/IsaacLabCollisionFilter"
-"""Root-layer namespace owned by the PhysX collision-policy compiler."""
+"""Root-layer namespace of the groups compiled for individual colliders."""
+
+ENVIRONMENT_COLLISION_ROOT = "/World/collisions"
+"""Root-layer namespace of the compact groups that only isolate environments."""
 
 
 @dataclass(frozen=True)
@@ -57,17 +63,33 @@ class _AuthoredPolicy:
         return all(relations) if self.scene_inverted else not any(relations)
 
 
-def apply_collision_filter(
-    stage: Usd.Stage,
-    physics_scene_path: str,
-    plan: ClonePlan,
-    groups: dict[str, CollisionGroupCfg] | None,
+def author_environment_isolation(stage: Usd.Stage, physics_scene_path: str, plan: ClonePlan, invert_attr: str) -> None:
+    """Isolate cloned worlds with one group per environment root, sharing the plan's shared assets.
+
+    Use this when :func:`requires_collider_groups` is false. A plan with fewer than two worlds needs no groups.
+
+    Args:
+        stage: Stage containing the assembled environments.
+        physics_scene_path: Path of the active physics scene.
+        plan: Completed clone layout.
+        invert_attr: Physics-scene attribute that reads every group's filtered groups as an allow-list.
+    """
+    num_worlds = len(plan.topology.world_prototype_layout)
+    if num_worlds < 2:
+        return
+    env_paths = [plan.env_template.format(env_id) for env_id in range(num_worlds)]
+    templates, starts = clone_path.get_world_prototype_asset_templates(plan)
+    _author_environment_isolation(stage, physics_scene_path, invert_attr, env_paths, list(templates[: starts[1]]))
+
+
+def author_collider_groups(
+    stage: Usd.Stage, physics_scene_path: str, plan: ClonePlan, policy: CollisionFilter | None, invert_attr: str
 ) -> None:
-    """Realize scene collision policy and environment isolation on a PhysX USD stage.
+    """Compile scene policy, authored groups, and environment isolation into one group per collider profile.
 
     Destination colliders must already be present in USD. Production clone plans satisfy this by
-    running :class:`isaaclab.cloner.UsdReplicateContext` before the manager barrier. Native PhysX
-    replication alone cannot assign a different generated group to an unauthored destination.
+    running :class:`isaaclab.cloner.UsdReplicateContext` before the manager barrier; see
+    :func:`assets_missing_usd_destinations` for destinations that only a native replicator would create.
 
     Existing collision groups are read before any override is authored. Groups that contain a
     managed collider are then emptied in the stage root layer, preserving referenced asset layers
@@ -76,9 +98,10 @@ def apply_collision_filter(
 
     Args:
         stage: Stage containing assembled collider prims.
-        physics_scene_path: Path of the active PhysX physics scene.
+        physics_scene_path: Path of the active physics scene.
         plan: Completed clone layout.
-        groups: Optional backend-neutral scene policy.
+        policy: Compiled scene policy, or ``None`` to compose only authored groups and isolation.
+        invert_attr: Physics-scene attribute that reads every group's filtered groups as an allow-list.
 
     Raises:
         RuntimeError: If required scene/destination topology is missing or the generated namespace
@@ -89,25 +112,15 @@ def apply_collision_filter(
 
     scene_prim = stage.GetPrimAtPath(physics_scene_path)
     if not scene_prim.IsValid():
-        raise RuntimeError(f"Cannot apply PhysX collision filtering: no physics scene at {physics_scene_path!r}.")
+        raise RuntimeError(f"Cannot apply collision filtering: no physics scene at {physics_scene_path!r}.")
     if stage.GetPrimAtPath(GENERATED_COLLISION_ROOT).IsValid():
-        raise RuntimeError(f"PhysX collision-filter namespace already exists at {GENERATED_COLLISION_ROOT!r}.")
-
-    if not requires_collider_topology(stage, plan, groups):
-        num_worlds = len(plan.topology.world_prototype_layout)
-        if num_worlds > 1:
-            env_paths = [plan.env_template.format(env_id) for env_id in range(num_worlds)]
-            templates, starts = clone_path.get_world_prototype_asset_templates(plan)
-            _author_environment_isolation(
-                stage, physics_scene_path, "/World/collisions", env_paths, list(templates[: starts[1]])
-            )
-        return
+        raise RuntimeError(f"Collision-filter namespace already exists at {GENERATED_COLLISION_ROOT!r}.")
 
     colliders = _discover_topology(stage, plan)
     if not colliders:
         return
-    scene_policy = compile_collision_filter(groups or {}, plan.env_template)
-    scene_inverted = bool(scene_prim.GetAttribute("physxScene:invertCollisionGroupFilter").Get())
+    scene_policy = policy or {}
+    scene_inverted = bool(scene_prim.GetAttribute(invert_attr).Get())
     authored_policy = _snapshot_authored_policy(stage, tuple(colliders), scene_inverted=scene_inverted)
 
     profiles: dict[_Profile, list[str]] = {}
@@ -167,22 +180,21 @@ def apply_collision_filter(
                 for path in allowed:
                     filtered_groups.targetPathList.Append(path)
 
-        scene_prim.CreateAttribute("physxScene:invertCollisionGroupFilter", Sdf.ValueTypeNames.Bool, custom=True).Set(
-            True
-        )
+        scene_prim.CreateAttribute(invert_attr, Sdf.ValueTypeNames.Bool, custom=True).Set(True)
 
 
-def requires_collider_topology(stage: Usd.Stage, plan: ClonePlan, groups: dict[str, CollisionGroupCfg] | None) -> bool:
-    """Return whether filtering names every destination collider instead of isolating environment roots.
+def requires_collider_groups(stage: Usd.Stage, plan: ClonePlan, policy: CollisionFilter | None) -> bool:
+    """Return whether filtering needs :func:`author_collider_groups` instead of :func:`author_environment_isolation`.
 
     Scene groups always do. Without them, isolating several worlds does too when the stage already has collision
-    groups, whose meaning the environment-root groups would change.
+    groups, whose meaning the environment-root groups would change. A backend that leaves its native replication
+    path for per-collider groups decides that from this predicate alone.
     """
-    if groups:
+    if policy:
         return True
     if len(plan.topology.world_prototype_layout) < 2:
         return False
-    return bool(_authored_groups(stage)) or stage.GetPrimAtPath("/World/collisions").IsValid()
+    return bool(_authored_groups(stage)) or stage.GetPrimAtPath(ENVIRONMENT_COLLISION_ROOT).IsValid()
 
 
 def assets_missing_usd_destinations(stage: Usd.Stage, plan: ClonePlan) -> tuple[int, ...]:
@@ -206,22 +218,22 @@ def assets_missing_usd_destinations(stage: Usd.Stage, plan: ClonePlan) -> tuple[
 def _author_environment_isolation(
     stage: Usd.Stage,
     physics_scene_path: str,
-    collision_root_path: str,
+    invert_attr: str,
     env_paths: list[str],
     global_paths: list[str],
 ) -> None:
-    """Author the compact PhysX representation used when no other groups exist."""
+    """Author the compact environment-root representation used when no other groups exist."""
     from pxr import Sdf, Usd, UsdGeom  # noqa: PLC0415
 
     scene_prim = stage.GetPrimAtPath(physics_scene_path)
-    scene_prim.CreateAttribute("physxScene:invertCollisionGroupFilter", Sdf.ValueTypeNames.Bool).Set(True)
+    scene_prim.CreateAttribute(invert_attr, Sdf.ValueTypeNames.Bool).Set(True)
     root_layer = stage.GetRootLayer()
     with Usd.EditContext(stage, Usd.EditTarget(root_layer)):
-        UsdGeom.Scope.Define(stage, collision_root_path)
-    root_spec = root_layer.GetPrimAtPath(collision_root_path)
+        UsdGeom.Scope.Define(stage, ENVIRONMENT_COLLISION_ROOT)
+    root_spec = root_layer.GetPrimAtPath(ENVIRONMENT_COLLISION_ROOT)
 
     def author_group(name: str, includes: list[str]) -> tuple[str, Sdf.RelationshipSpec]:
-        path = f"{collision_root_path}/{name}"
+        path = f"{ENVIRONMENT_COLLISION_ROOT}/{name}"
         group = Sdf.PrimSpec(root_spec, name, Sdf.SpecifierDef, "PhysicsCollisionGroup")
         group.SetInfo(Usd.Tokens.apiSchemas, Sdf.TokenListOp.Create(["CollectionAPI:colliders"]))
         expansion = Sdf.AttributeSpec(
@@ -285,7 +297,7 @@ def _discover_topology(stage: Usd.Stage, plan: ClonePlan) -> dict[str, int | Non
                     target = clone_path.rebase(collider, source, destination)
                     if target not in paths:
                         raise RuntimeError(
-                            f"PhysX collision filtering requires USD destination collider topology; missing {target!r}."
+                            f"Collider collision groups require USD destination collider topology; missing {target!r}."
                         )
     return {collider: worlds[collider] for collider in sorted(paths)}
 
@@ -388,11 +400,3 @@ def _deinstance_groups(stage: Usd.Stage, group_paths: tuple[str, ...]) -> None:
 def _is_at_or_below(path: str, root: str) -> bool:
     root = root.rstrip("/")
     return path == root or path.startswith(root + "/")
-
-
-__all__ = [
-    "GENERATED_COLLISION_ROOT",
-    "apply_collision_filter",
-    "assets_missing_usd_destinations",
-    "requires_collider_topology",
-]
