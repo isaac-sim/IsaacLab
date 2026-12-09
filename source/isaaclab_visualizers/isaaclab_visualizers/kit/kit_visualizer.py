@@ -27,7 +27,6 @@ from isaaclab.visualizers.base_visualizer import BaseVisualizer
 from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg
 
 from isaaclab_visualizers.desktop_entry import write_desktop_entry
-from isaaclab_visualizers.lidar_points import frame_visualizer_closeup
 
 from .kit_key_event_source import KitKeyEventSource
 
@@ -124,8 +123,6 @@ class KitVisualizer(BaseVisualizer):
             return
 
         super().initialize(sim, cameras=cameras)
-        if self.cfg.backend.origin_type == "world":
-            frame_visualizer_closeup(self, cameras)
         scene_data_provider = self._sim.get_scene_data_provider()
         num_envs = scene_data_provider.num_envs
 

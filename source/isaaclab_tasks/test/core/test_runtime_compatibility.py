@@ -135,8 +135,8 @@ def test_explicit_physx_plus_ovrtx_resolves_to_ovphysx():
     assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
 
 
-def test_default_newton_runtime_plus_ovrtx_is_valid(monkeypatch: pytest.MonkeyPatch):
-    """A config without physics defaults to Newton, which needs no Kit and can share OVRTX."""
+def test_unset_physics_needs_no_kit_and_can_share_ovrtx(monkeypatch: pytest.MonkeyPatch):
+    """Launch validation counts no Kit requirement for a config without physics, so OVRTX can run with it."""
     monkeypatch.delenv("LIVESTREAM", raising=False)
 
     _, kit_sources = validate_launch(argparse.Namespace(renderer=OVRTXRendererCfg()))

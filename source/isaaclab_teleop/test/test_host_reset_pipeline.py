@@ -32,7 +32,7 @@ from isaacteleop.retargeting_engine.tensor_types import NDArrayType, TransformMa
 from isaacteleop.teleop_session_manager import RetargetingExecutionConfig, TeleopSession, TeleopSessionConfig
 from isaacteleop.teleop_session_manager.async_retarget_runner import AsyncRetargetRunner, StepRequest
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 
 class _ResetProbe(BaseRetargeter):

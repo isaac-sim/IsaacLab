@@ -22,8 +22,10 @@ class DelayBuffer:
     with ``hold_prob``. The caller determines when to record a sample.
 
     When recording, a lag of zero returns the current input. Until enough samples exist after initialization or reset,
-    the oldest available sample is returned. Reset only invalidates the selected batches' history;
-    no previous-episode data can be read, and the remaining batches continue uninterrupted.
+    the oldest available sample is returned. Reads stay in order: a lower lag applies at once, while a higher lag
+    rises by at most one per sample and repeats the previous frame meanwhile, so no read is older than the previous
+    one. Reset only invalidates the selected batches' history; no previous-episode data can be read, and the
+    remaining batches continue uninterrupted.
     """
 
     def __init__(
@@ -58,6 +60,7 @@ class DelayBuffer:
         self._num_pushes = torch.zeros(batch_size, dtype=torch.long, device=device)
         self._ALL_INDICES = torch.arange(batch_size, device=device)
         self._time_lags = torch.zeros(batch_size, dtype=torch.int, device=device)
+        self._read_lags = torch.zeros_like(self._time_lags)
         if hold_prob is not None:
             self.reset()
 
@@ -112,7 +115,7 @@ class DelayBuffer:
         """The time lag across each batch index.
 
         The shape of the tensor is (batch_size, ). The value at each index represents the delay for that index.
-        This value is used to retrieve the data from the buffer. Call :meth:`set_time_lag` to validate
+        Reads approach this lag in order, as described in the class documentation. Call :meth:`set_time_lag` to validate
         external inputs. Callers generating bounded lags on the device may update this tensor in place,
         keeping every value in ``[0, history_length]`` without a device-to-host validation round trip.
         """
@@ -222,8 +225,7 @@ class DelayBuffer:
 
         data = data.to(device=self.device, dtype=self._buffer.dtype)
         if not update_history:
-            lag = torch.minimum(self._time_lags, (self._num_pushes - 1).clamp_min(0))
-            read_index = (self._write_index - 1 - lag) % (self.history_length + 1)
+            read_index = (self._write_index - 1 - self._read_lags) % (self.history_length + 1)
             has_history = (self._num_pushes > 0).view(self.batch_size, *([1] * (data.ndim - 1)))
             return torch.where(has_history, self._buffer[read_index, self._ALL_INDICES], data)
 
@@ -241,7 +243,8 @@ class DelayBuffer:
             self._time_lags.copy_(lags)
 
         self._buffer.index_copy_(0, self._write_index, data.unsqueeze(0))
-        lag = torch.minimum(self._time_lags, self._num_pushes)
+        # a read lag rises by at most one per sample, so no read is older than the previous one
+        lag = torch.minimum(torch.minimum(self._time_lags, self._num_pushes), self._read_lags + 1, out=self._read_lags)
         read_index = (self._write_index - lag) % (self.history_length + 1)
         result = self._buffer[read_index, self._ALL_INDICES]
         self._num_pushes.add_(1)

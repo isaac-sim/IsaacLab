@@ -16,11 +16,10 @@ from isaaclab.sensors import CameraCfg
 
 
 def test_layout_preserves_positional_constructor():
-    layout = XrCameraFeedLayoutCfg("horizontal", "head_locked", (0.1, 0.2), 0.9, 0.03, 3)
+    layout = XrCameraFeedLayoutCfg("horizontal", (0.1, 0.2), 0.9, 0.03, 3)
     camera_feed._validate_layout_cfg(layout)
     assert layout.mode == "horizontal"
-    assert layout.placement == "head_locked"
-    assert layout.use_scene_partition is False
+    assert layout.max_columns == 3
 
 
 def test_ovxr_feed_selection_preserves_order_shared_renderer_and_rate_limits():
@@ -39,23 +38,13 @@ def test_ovxr_feed_selection_preserves_order_shared_renderer_and_rate_limits():
     assert cfg.scene.robot_pov_cam.renderer_cfg is original
 
     selected = camera_feed.select_ovxr_camera_feeds(cfg, ["wrist_cam", "robot_pov_cam"], renderer)
-    cameras = camera_feed.resolve_ovxr_camera_configs(
-        selected, XrCameraFeedLayoutCfg(placement="head_locked"), max_fps=20.0
-    )
+    cameras = camera_feed.resolve_ovxr_camera_configs(selected, XrCameraFeedLayoutCfg(), max_fps=20.0)
     assert [camera.name for camera in cameras] == ["wrist_cam", "robot_pov_cam"]
     assert [camera.max_fps for camera in cameras] == [20.0, 12.0]
     # Panel configurations copy the sensor configuration; equal renderer configurations share one renderer.
     assert all(camera.camera_cfg.renderer_cfg == renderer for camera in cameras)
     assert all(camera.space == "head_locked" for camera in cameras)
     assert cameras[0].position == (0.1, -0.2, -0.9)
-
-
-@pytest.mark.parametrize("placement", ["viewer_start", "world"])
-def test_ovxr_rejects_unsupported_panel_placement(placement):
-    selected = [("robot_pov_cam", _camera_cfg(), XrCameraFeedCfg(camera_name="robot_pov_cam"))]
-    layout = XrCameraFeedLayoutCfg(placement=placement, world_position_m=(0.0, 0.8, 1.6))
-    with pytest.raises(ValueError, match="require head_locked"):
-        camera_feed.resolve_ovxr_camera_configs(selected, layout, max_fps=20.0)
 
 
 @pytest.mark.parametrize(
@@ -74,9 +63,7 @@ def test_ovxr_rejects_invalid_feed_before_layout_conversion(field, value, mode):
     feed = XrCameraFeedCfg(camera_name="robot_pov_cam", **{field: value})
     selected = [(feed.camera_name, _camera_cfg(), feed)]
     with pytest.raises(ValueError, match=field):
-        camera_feed.resolve_ovxr_camera_configs(
-            selected, XrCameraFeedLayoutCfg(mode=mode, placement="head_locked"), max_fps=20.0
-        )
+        camera_feed.resolve_ovxr_camera_configs(selected, XrCameraFeedLayoutCfg(mode=mode), max_fps=20.0)
 
 
 def _camera_cfg(renderer_cfg=None):
@@ -156,13 +143,6 @@ def test_automatic_layouts_preserve_order(layout, expected):
     [
         (XrCameraFeedLayoutCfg(mode="diagonal"), "layout mode"),
         (XrCameraFeedLayoutCfg(distance_m=0.0), "distance_m"),
-        (XrCameraFeedLayoutCfg(placement="world"), "world_position_m"),
-        (
-            XrCameraFeedLayoutCfg(
-                placement="world", world_position_m=(0.0, 0.0, 0.0), world_orientation_xyzw=(0, 0, 0, 0)
-            ),
-            "non-zero",
-        ),
     ],
 )
 def test_invalid_layouts_fail_before_panel_creation(layout, match):
@@ -181,7 +161,6 @@ def test_ovxr_automatic_panels_use_shared_layout_without_mutating_feeds():
     selected = [(feed.camera_name, _camera_cfg(), feed) for feed in feeds]
     layout = XrCameraFeedLayoutCfg(
         mode="horizontal",
-        placement="head_locked",
         center_offset_m=(0.1, -0.2),
         panel_gap_m=0.1,
         distance_m=1.2,

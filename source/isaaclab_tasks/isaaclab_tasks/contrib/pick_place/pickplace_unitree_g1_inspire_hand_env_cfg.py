@@ -103,7 +103,6 @@ def _build_g1_inspire_pickplace_pipeline():
     # -------------------------------------------------------------------------
     # DexHand Retargeters (left and right hands)
     # -------------------------------------------------------------------------
-    # The dex-retargeting YAML configs live next to this task
     _config_dir = os.path.join(os.path.dirname(__file__), "data")
     left_yaml_path = os.path.join(_config_dir, "unitree_hand_left_dexpilot.yml")
     right_yaml_path = os.path.join(_config_dir, "unitree_hand_right_dexpilot.yml")

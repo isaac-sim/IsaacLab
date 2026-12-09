@@ -11,8 +11,8 @@ exit cleanly. Other scripts must print their readiness marker and survive a soak
 GUI cases additionally require ``DISPLAY`` or ``WAYLAND_DISPLAY``.
 ``ISAACLAB_STANDALONE_SOAK_TIME`` and ``ISAACLAB_STANDALONE_STARTUP_TIMEOUT``
 may be used to tune the default five-second soak and five-minute time limit.
-Set ``ISAACLAB_STANDALONE_VISUALIZER`` to run one visualizer slice of the matrix, or ``default`` for the
-launches without ``--viz``.
+Set ``ISAACLAB_STANDALONE_VISUALIZER`` to run one visualizer slice of the matrix, ``default`` for the
+launches without ``--viz``, or ``none`` for the launches that pass ``--viz none``.
 ``ISAACLAB_STANDALONE_SCREENSHOT_DIR`` captures a screenshot of soaked visual
 launches; ``ISAACLAB_STANDALONE_SCREENSHOT_DELAY`` controls when.
 """
@@ -50,7 +50,7 @@ CASES = build_cases(SELECTED_SPECS)
 VISUALIZER = os.environ.get("ISAACLAB_STANDALONE_VISUALIZER")
 if VISUALIZER:
     selected_visualizer = None if VISUALIZER == "default" else VISUALIZER
-    if selected_visualizer not in script_cases.VISUALIZERS or selected_visualizer == "kit":
+    if selected_visualizer not in (*script_cases.VISUALIZERS, "none") or selected_visualizer == "kit":
         raise ValueError(f"unsupported ISAACLAB_STANDALONE_VISUALIZER: {VISUALIZER!r}")
     CASES = [case for case in CASES if case.visualizer == selected_visualizer]
 MULTI_MESH_RAYCASTER_CASES = [
@@ -419,8 +419,8 @@ def test_demo_browser_documents_options_for_each_demo():
         assert documented_physics == {backend for _, backend in spec.physics_backends} - {"isaacsim_physx"}, (
             f"{demo_name} documents incorrect physics options"
         )
-        # the demo browser offers the visualizer types; omitting --viz is not a menu entry
-        assert set(entry["visualizers"].split(",")) == set(spec.visualizers) - {None}, (
+        # the demo browser offers the visualizer types; omitting --viz and the Kit visualizer are not menu entries
+        assert set(entry["visualizers"].split(",")) == set(spec.visualizers) - {None, "kit"}, (
             f"{demo_name} documents incorrect visualizer options"
         )
 

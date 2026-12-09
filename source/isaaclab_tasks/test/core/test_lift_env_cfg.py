@@ -52,12 +52,12 @@ class _FakeScene(dict):
         self.env_origins = torch.zeros((len(environment_ids), 3))
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
     ("env_cfg_cls", "selected_presets", "expected_physics"),
     [
         (FrankaSoftEnvCfg, (), "mujoco"),
         (FrankaSoftEnvCfg, ("newton_mjwarp_vbd_proxy",), "mujoco"),
+        (FrankaSoftEnvCfg, ("physx",), "physx"),
         (FrankaSoftCameraEnvCfg, (), "mujoco"),
     ],
 )

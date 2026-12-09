@@ -8,7 +8,7 @@ import torch
 
 from isaaclab.utils.interpolation import LinearInterpolation
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 
 def test_compute_interpolates_and_holds_boundaries() -> None:

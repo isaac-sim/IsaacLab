@@ -31,7 +31,7 @@ from ...utils.math import (
 from ...utils.warp import ProxyArray
 from ...utils.warp.memory import resolve_1d_indices, resolve_ids
 from ..sensor_base import SensorBase
-from .camera_cfg import ExposureCfg, _render_data_types
+from .camera_cfg import ExposureCfg, render_data_types
 from .camera_data import CameraData, RenderBufferKind
 from .camera_exposure import apply_neutral_exposure
 
@@ -139,6 +139,7 @@ def _camera_update_state_kernel(
     pos_dst: wp.array(dtype=wp.vec3f),
     quat_world_dst: wp.array(dtype=wp.quatf),
     frame: wp.array(dtype=wp.int64),
+    pose_pending: wp.array(dtype=wp.bool),
     env_mask: wp.array(dtype=wp.bool),
     env_ids: wp.array(dtype=wp.int32),
     use_env_ids: bool,
@@ -158,12 +159,14 @@ def _camera_update_state_kernel(
         return
 
     if update_pose:
+        pose_pending[dst_id] = False
         pos_dst[dst_id] = pos_src[src_id]
         quat_world_dst[dst_id] = quat_src[src_id] * wp.quatf(-0.5, 0.5, 0.5, 0.5)
     if frame_op == 1:
         frame[dst_id] = frame[dst_id] + wp.int64(1)
     elif frame_op == 2:
         frame[dst_id] = wp.int64(0)
+        pose_pending[dst_id] = True
 
 
 class Camera(SensorBase):
@@ -299,7 +302,7 @@ class Camera(SensorBase):
                 for cfg in self.cfg.tensor_processors
             ]
             self.cfg.tensor_processors = [cfg for cfg in prepared if cfg is not None]
-        self._render_data_types = _render_data_types(self.cfg)
+        self._render_data_types = render_data_types(self.cfg)
 
         # Every renderer backend draws the visual-only geometry, so it must survive cloning even
         # when the run is otherwise headless. This must happen before plan dispatch, which is why
@@ -682,15 +685,9 @@ class Camera(SensorBase):
         reset_mask = self._resolve_indices_and_mask(env_ids, env_mask)
         super().reset(env_mask=reset_mask)
         self._invalidate_buffers(reset_mask)
-        # reset the data
-        # note: this recomputation is useful if one performs events such as randomizations on the camera poses.
-        if env_mask is not None:
-            self._update_poses(env_mask=reset_mask, frame_op=2)
-        elif env_ids is None:
-            self._update_poses(frame_op=2)
-        else:
-            env_ids_wp = self._resolve_env_ids_wp(env_ids)
-            self._update_poses(env_ids_wp, frame_op=2)
+        # Reset events can move cameras after sensors reset. Read poses at the next capture.
+        self._update_camera_state(env_mask=reset_mask, frame_op=2)
+        self._has_pending_poses = True
 
     """
     Implementation.
@@ -744,6 +741,8 @@ class Camera(SensorBase):
         self._ALL_INDICES = wp.array(np.arange(self._view.count, dtype=np.int32), device=self._device)
         # Create frame count buffer
         self._frame = ProxyArray(wp.zeros(self._view.count, device=self._device, dtype=wp.int64))
+        self._pose_pending = wp.zeros(self._view.count, device=self._device, dtype=wp.bool)
+        self._has_pending_poses = False
 
         # Convert all encapsulated prims to Camera. Newton keeps only source USD camera prims.
         self._sensor_prims.clear()
@@ -772,7 +771,10 @@ class Camera(SensorBase):
         if self.cfg.update_latest_camera_pose:
             self._update_poses(env_mask=env_mask, frame_op=1)
         else:
+            if self._has_pending_poses:
+                self._update_poses(env_mask=self._pose_pending)
             self._update_camera_state(env_mask=env_mask, frame_op=1)
+        self._has_pending_poses = False
         self._renderer.prepare_capture(self._render_data, self._data, self._frame)
 
     def _update_buffers_impl(self, env_mask: wp.array):
@@ -867,7 +869,7 @@ class Camera(SensorBase):
             )
         # check if there is any intersection in unsupported types requested from the renderer
         # reason: these use np structured data types which are not compatible with the camera buffer contract
-        common_elements = set(_render_data_types(cfg)) & Camera.UNSUPPORTED_TYPES
+        common_elements = set(render_data_types(cfg)) & Camera.UNSUPPORTED_TYPES
         if common_elements:
             # provide alternative fast counterparts
             fast_common_elements = []
@@ -1063,6 +1065,7 @@ class Camera(SensorBase):
                 self._data.pos_w.warp,
                 self._data.quat_w_world.warp,
                 self._frame.warp,
+                self._pose_pending,
                 env_mask if env_mask is not None else self._ALL_ENV_MASK,
                 env_ids if env_ids is not None else self._ALL_INDICES,
                 env_ids is not None,

@@ -9,9 +9,6 @@
 from __future__ import annotations
 
 import enum
-from collections.abc import Callable
-
-import numpy as np
 
 from isaaclab.utils import configclass
 
@@ -27,9 +24,6 @@ class XrAnchorRotationMode(enum.Enum):
 
     FOLLOW_PRIM_SMOOTHED = "follow_prim_smoothed"
     """Smoothly follow the prim's relative yaw change, composed with :attr:`XrCfg.anchor_rot`, using slerp."""
-
-    CUSTOM = "custom_rotation"
-    """Custom rotation mode: user provided function to calculate the rotation."""
 
 
 @configclass
@@ -77,40 +71,17 @@ class XrCfg:
       to its initial orientation, composed with :attr:`anchor_rot`; roll and pitch are ignored
     - :attr:`XrAnchorRotationMode.FOLLOW_PRIM_SMOOTHED`: Smoothly follows the same
       relative yaw target using slerp
-    - :attr:`XrAnchorRotationMode.CUSTOM`: user provided function to calculate the rotation
     """
 
     anchor_rotation_smoothing_time: float = 1.0
     """Time constant [s] for rotation smoothing in FOLLOW_PRIM_SMOOTHED mode.
 
-    Kit smoothing uses :meth:`isaaclab.sim.SimulationContext.get_rendering_dt`, which returns
-    the configured rendering timestep or a visualizer override. OVXR uses elapsed XR-frame time.
+    OVXR uses elapsed XR-frame time.
     The interpolation factor is
     clamped to [0.05, 1.0] per update.
     Smaller values (e.g., 0.1) result in faster/snappier response but less smoothing.
     Larger values (e.g., 0.75–2.0) result in slower/smoother response but more lag.
     Typical useful range: 0.3 – 1.5 seconds depending on rendering timestep and comfort.
-    """
-
-    anchor_rotation_custom_func: Callable[[np.ndarray, np.ndarray], np.ndarray] = lambda headpose, primpose: np.array(
-        [0, 0, 0, 1], dtype=np.float64
-    )
-    """Specifies the function to calculate the rotation of the XR anchor when anchor_rotation_mode is CUSTOM.
-
-    Args:
-        headpose: Previous head pose as a NumPy array [x, y, z, qx, qy, qz, qw]
-            (position [m] and xyzw quaternion).
-        primpose: Anchor prim pose as a NumPy array [x, y, z, qx, qy, qz, qw]
-            (position [m] and xyzw quaternion).
-
-    Returns:
-        Quaternion as a NumPy array [qx, qy, qz, qw] (xyzw).
-    """
-
-    near_plane: float = 0.15
-    """Specifies the near plane distance for the XR device.
-
-    This value determines the closest distance at which objects will be rendered in the XR device.
     """
 
     fixed_anchor_height: bool = True

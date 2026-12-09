@@ -690,6 +690,8 @@ when no CLI override is given. Other fields are named presets selectable with
 .. code-block:: python
 
    from isaaclab.utils import configclass
+   from isaaclab_isaacsim.physics import PhysxCfg
+   from isaaclab_newton.physics import NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
    from isaaclab_tasks.utils import PresetCfg
 
@@ -703,7 +705,7 @@ when no CLI override is given. Other fields are named presets selectable with
 **Selecting a preset at launch**
 
 Pass ``physics=newton_mjwarp`` on the CLI to swap the entire config section.
-Use ``physics=physx`` to select OvPhysX. The legacy
+Use ``physics=ovphysx`` to select OvPhysX. The legacy
 ``presets=NAME`` form still works for the same values.
 
 .. code-block:: bash
@@ -2605,7 +2607,7 @@ policy:
 
 .. code-block:: bash
 
-   uv run --extra rlinf isaaclab play --rl_library rlinf \
+   uv run --no-sync isaaclab play --rl_library rlinf \
       --config_name isaaclab_ppo_gr00t_assemble_trocar \
       --model_path /path/to/base_model \
       --checkpoint /path/to/rlinf_checkpoint
@@ -2704,16 +2706,17 @@ Its ``backend`` contains only implementation-specific options. For example:
    )
 
 The old ``KitVisualizerCfg``, ``NewtonVisualizerCfg``, ``NewtonGLVisualizerCfg``,
-``RerunVisualizerCfg``, and ``ViserVisualizerCfg`` declarations are deprecated in Isaac Lab 3.2
+and ``ViserVisualizerCfg`` declarations are deprecated in Isaac Lab 3.2
 and remain available as configuration-only adapters. Launch translates their fields into ``VisualizerCfg``
 plus the corresponding ``KitBackendCfg``, ``NewtonGLBackendCfg``,
 ``RerunBackendCfg``, or ``ViserBackendCfg``. ``default_visualizer_cfg`` is also deprecated in Isaac Lab 3.2
 and translated once, preserving explicit per-view overrides. Both forms use the same runtime implementation.
 Deprecated declarations emit ``DeprecationWarning``; update the configuration at its declaration site.
 
-The Rerun visualizer (``--viz rerun``, ``RerunBackendCfg``) is deprecated in Isaac Lab 3.2 and will be removed in
-Isaac Lab 3.3. Creating it emits a ``FutureWarning``. Switch to the Viser visualizer, which is also web-based and
-supports recording and replay: use ``--viz viser`` or ``VisualizerCfg(backend=ViserBackendCfg())``.
+Rerun is handled separately: the Rerun visualizer (``--viz rerun``, ``RerunBackendCfg``, ``RerunVisualizerCfg``)
+is deprecated in Isaac Lab 3.1, and it and its configuration are removed in Isaac Lab 3.2.
+Creating it emits a ``FutureWarning``. Switch to the Viser visualizer, which is also web-based and supports recording and replay: use ``--viz viser`` or
+``VisualizerCfg(backend=ViserBackendCfg())``.
 
 Old Kit declarations retain their 1280-by-720 default. New shared declarations use
 ``WindowCfg(size=(1920, 1080))`` by default, independent of backend; specify ``window.size`` to
@@ -2772,7 +2775,7 @@ if it lists one:
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct --video viz:kit
+   uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct --video viz:kit
 
 See :ref:`the --video sources <record_video_cli>`.
 
@@ -3618,16 +3621,23 @@ field with ``IsaacTeleopCfg`` and a pipeline builder callable.
            )
 
 
-**Backward Compatibility**
+**Removed APIs**
 
-The old classes still exist and will issue ``DeprecationWarning`` when used:
+The deprecated Kit XR API has been removed. Use the Isaac Teleop API shown above instead of:
 
 * ``isaaclab.devices.openxr.OpenXRDevice`` and ``OpenXRDeviceCfg``
 * ``isaaclab.devices.openxr.ManusVive`` and ``ManusViveCfg``
-* All retargeters under ``isaaclab.devices.openxr.retargeters``
-
-Deprecated retargeters have been moved to ``isaaclab_teleop.deprecated.openxr.retargeters`` for
-compatibility. These will be removed in a future release.
+* All retargeters under ``isaaclab.devices.openxr.retargeters`` and
+  ``isaaclab_teleop.deprecated.openxr.retargeters``
+* ``isaaclab_teleop.XrCameraFeedSession`` and ``isaaclab_teleop.XrAnchorSynchronizer``
+* ``isaaclab.ui.xr_widgets`` and ``PinkIKControllerCfg.xr_enabled``
+* The ``use_kit_xr_bridge`` argument of ``IsaacTeleopDevice`` and ``create_isaac_teleop_device``
+* The ``xr`` option of ``BenchmarkLauncherConfig``
+* The ``enable_dlss_ray_reconstruction`` and ``dlss_exec_mode`` fields of ``XrCameraFeedCfg``
+* The ``placement``, ``world_position_m``, ``world_orientation_xyzw`` and ``use_scene_partition`` fields of
+  ``XrCameraFeedLayoutCfg``; OVXR panels are head-locked
+* ``XrCfg.near_plane``, ``XrCfg.anchor_rotation_custom_func`` and ``XrAnchorRotationMode.CUSTOM``
+* The ``--xr`` launcher option and the ``XR`` environment variable, which now logs a warning; use ``--ovxr``
 
 
 Getting Help
@@ -5084,11 +5094,12 @@ body fields are owned by :class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyPro
 **After**:
 
 .. code-block:: python
-   :emphasize-lines: 3,9,11
+   :emphasize-lines: 3,4,10,12
 
    import isaaclab.sim as sim_utils
    from isaaclab.assets import DeformableObject, DeformableObjectCfg
-   from isaaclab_physx.sim import PhysxDeformableBodyMaterialCfg, PhysxDeformableBodyPropertiesCfg
+   from isaaclab_ov.sim.schemas import PhysxDeformableBodyPropertiesCfg
+   from isaaclab_ov.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
 
    cfg = DeformableObjectCfg(
        prim_path="/World/Origin.*/Cube",

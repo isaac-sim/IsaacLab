@@ -23,7 +23,7 @@ from .command_handler import CommandHandler
 from .control_events import ControlEvents
 from .isaac_teleop_cfg import IsaacTeleopCfg
 from .session_lifecycle import TeleopSessionLifecycle
-from .xr_anchor_manager import ExternalXrAnchor
+from .xr_anchor_manager import ExternalXrAnchor, XrAnchorManager
 
 if TYPE_CHECKING:
     from isaacteleop.oxr import OpenXRSessionHandles
@@ -42,8 +42,8 @@ class IsaacTeleopDevice:
     This device provides an interface between Isaac Capture's retargeting pipeline
     and Isaac Lab environments.  It composes three focused collaborators:
 
-    * :class:`~isaaclab_teleop.xr_anchor_manager.ExternalXrAnchor` -- XR anchor prim setup, synchronization,
-      and coordinate-frame transform computation.
+    * :class:`XrAnchorManager` -- XR anchor prim setup and coordinate-frame
+      transform computation.
     * :class:`TeleopSessionLifecycle` -- pipeline building, OpenXR handle
       acquisition, session creation/destruction, and action-tensor extraction.
     * :class:`CommandHandler` -- callback registration for START / STOP / RESET
@@ -181,10 +181,7 @@ class IsaacTeleopDevice:
         self._ovxr_session = ovxr_session or external_oxr_handles_provider is not None
 
         # Borrowed OVXR handles imply external anchor ownership.
-        anchor_cfg = replace(cfg.xr_cfg)
-        if not self._ovxr_session:
-            anchor_cfg.anchor_prim_path = None
-        self._anchor_manager = ExternalXrAnchor(anchor_cfg)
+        self._anchor_manager = ExternalXrAnchor(cfg.xr_cfg) if self._ovxr_session else XrAnchorManager(cfg.xr_cfg)
         self._command_handler = CommandHandler()
         self._session_lifecycle = TeleopSessionLifecycle(
             cfg,
@@ -452,7 +449,7 @@ class IsaacTeleopDevice:
         Returns:
             A flattened action :class:`torch.Tensor` ready for the Isaac Lab
             environment, or ``None`` if the session has not started yet
-            (e.g. still waiting for the user to start AR).
+            (e.g. still waiting for OpenXR handles).
 
         Raises:
             RuntimeError: If called outside of a context manager or an external

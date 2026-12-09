@@ -265,6 +265,36 @@ def make_uninstanceable(prim_path: str | Sdf.Path, stage: Usd.Stage | None = Non
         all_prims += child_prim.GetFilteredChildren(Usd.TraverseInstanceProxies())
 
 
+def make_ancestors_uninstanceable(prim_path: str | Sdf.Path, stage: Usd.Stage | None = None) -> None:
+    """Disable instancing on every instance that encloses a prim, so the prim is no longer an instance proxy.
+
+    This is the upward counterpart of :func:`make_uninstanceable`, which disables instancing on a prim and its
+    descendants. Here only the enclosing instances change, outermost first, and the opinions are authored in the
+    stage's current edit target.
+
+    Args:
+        prim_path: The prim path to make editable.
+        stage: The stage where the prim exists. Defaults to None, in which case the current stage is used.
+
+    Raises:
+        ValueError: If the prim path is not valid.
+        RuntimeError: If a stronger opinion keeps an enclosing instance instanceable.
+    """
+    from pxr import Sdf  # noqa: PLC0415
+
+    if stage is None:
+        stage = get_current_stage()
+    prim_path = Sdf.Path(str(prim_path))
+    if not stage.GetPrimAtPath(prim_path).IsValid():
+        raise ValueError(f"Prim at path '{prim_path}' is not valid.")
+    for prefix in prim_path.GetPrefixes()[:-1]:
+        ancestor = stage.GetPrimAtPath(prefix)
+        if ancestor.IsInstance():
+            ancestor.SetInstanceable(False)
+            if ancestor.IsInstance():
+                raise RuntimeError(f"Stronger source opinion keeps '{prefix}' instanceable.")
+
+
 def move_rigid_body_to_root(prim_path: str | Sdf.Path, stage: Usd.Stage | None = None) -> None:
     """Move the single rigid body below a prim onto the prim itself.
 

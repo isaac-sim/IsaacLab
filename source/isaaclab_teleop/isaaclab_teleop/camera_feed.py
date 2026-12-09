@@ -23,8 +23,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_DLSS_EXEC_MODES = frozenset({"performance", "balanced", "quality", "auto", "rtxaa", "manual"})
-
 
 def select_ovxr_camera_feeds(
     env_cfg: Any, names: Sequence[str], renderer_cfg: OvxrRendererCfg
@@ -92,10 +90,8 @@ def resolve_ovxr_camera_configs(
     from .ovxr_cfg import OvLibrariesXrCameraFeedCfg
 
     _validate_layout_cfg(layout)
-    if selected and layout.placement != "head_locked":
-        raise ValueError("Kitless XR camera quads require head_locked placement")
     for _name, _camera, feed in selected:
-        _validate_feed_cfg(feed, layout.placement)
+        _validate_feed_cfg(feed)
     feeds = _layout_feed_cfgs(
         [feed for _name, _camera, feed in selected],
         [(camera.width, camera.height) for _name, camera, _feed in selected],
@@ -132,13 +128,9 @@ def _centered_positions(sizes: list[float], gap: float) -> list[float]:
 
 
 def _validate_layout_cfg(layout_cfg: XrCameraFeedLayoutCfg) -> None:
-    if type(layout_cfg.use_scene_partition) is not bool:
-        raise TypeError("XR camera feed layout use_scene_partition must be a bool.")
     if layout_cfg.mode not in {"manual", "horizontal", "vertical", "grid"}:
         raise ValueError(f"Unknown XR camera feed layout mode {layout_cfg.mode!r}.")
-    if layout_cfg.placement not in {"viewer_start", "head_locked", "world"}:
-        raise ValueError(f"Unknown XR camera feed placement {layout_cfg.placement!r}.")
-    if layout_cfg.placement != "world" and (not math.isfinite(layout_cfg.distance_m) or layout_cfg.distance_m <= 0.0):
+    if not math.isfinite(layout_cfg.distance_m) or layout_cfg.distance_m <= 0.0:
         raise ValueError("XR camera feed layout distance_m must be finite and positive.")
     if not math.isfinite(layout_cfg.panel_gap_m) or layout_cfg.panel_gap_m < 0.0:
         raise ValueError("XR camera feed layout panel_gap_m must be finite and non-negative.")
@@ -146,15 +138,6 @@ def _validate_layout_cfg(layout_cfg: XrCameraFeedLayoutCfg) -> None:
         raise ValueError("XR camera feed layout center_offset_m must contain two finite values.")
     if type(layout_cfg.max_columns) is not int or layout_cfg.max_columns <= 0:
         raise ValueError("XR camera feed layout max_columns must be positive.")
-    if layout_cfg.placement == "world":
-        position = layout_cfg.world_position_m
-        if position is None or len(position) != 3 or not all(math.isfinite(value) for value in position):
-            raise ValueError("XR camera feed layout world_position_m must contain three finite values.")
-        orientation = layout_cfg.world_orientation_xyzw
-        if len(orientation) != 4 or not all(math.isfinite(value) for value in orientation):
-            raise ValueError("XR camera feed layout world_orientation_xyzw must contain four finite values.")
-        if math.sqrt(sum(value * value for value in orientation)) <= 1.0e-8:
-            raise ValueError("XR camera feed layout world_orientation_xyzw must be non-zero.")
 
 
 def _layout_feed_cfgs(
@@ -194,12 +177,12 @@ def _layout_feed_cfgs(
     return resolved
 
 
-def _validate_feed_cfg(cfg: XrCameraFeedCfg, placement: str) -> None:
+def _validate_feed_cfg(cfg: XrCameraFeedCfg) -> None:
     if not math.isfinite(cfg.panel_width_m) or cfg.panel_width_m <= 0.0:
         raise ValueError(f"panel_width_m for XR camera feed {cfg.camera_name!r} must be positive.")
     if len(cfg.offset_m) != 2 or not all(math.isfinite(value) for value in cfg.offset_m):
         raise ValueError(f"offset_m for XR camera feed {cfg.camera_name!r} must contain two finite values.")
-    if placement != "world" and (not math.isfinite(cfg.distance_m) or cfg.distance_m <= 0.0):
+    if not math.isfinite(cfg.distance_m) or cfg.distance_m <= 0.0:
         raise ValueError(f"distance_m for XR camera feed {cfg.camera_name!r} must be positive.")
     if not math.isfinite(cfg.max_update_hz) or cfg.max_update_hz < 0.0:
         raise ValueError(f"max_update_hz for XR camera feed {cfg.camera_name!r} must be finite and non-negative.")

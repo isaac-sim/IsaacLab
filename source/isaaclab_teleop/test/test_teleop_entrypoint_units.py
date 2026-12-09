@@ -1004,10 +1004,8 @@ def test_teleop_launcher_preserves_the_resolved_physics_configuration(monkeypatc
     assert physics_cfg.solver_cfg.njmax == 1536
 
 
-@pytest.mark.parametrize("conflict", ["custom-anchor", "kit-visualizer", "kit-visualizer-list"])
+@pytest.mark.parametrize("conflict", ["kit-visualizer", "kit-visualizer-list"])
 def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatch, conflict):
-    from isaaclab_teleop.xr_cfg import XrAnchorRotationMode
-
     agent = _load_teleop_agent(
         monkeypatch,
         "--task",
@@ -1021,10 +1019,7 @@ def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatc
 
     def resolve_conflict(*args):
         cfg, runner = resolve(*args)
-        if conflict == "custom-anchor":
-            cfg.isaac_teleop.xr_cfg.anchor_prim_path = "/World/Robot"
-            cfg.isaac_teleop.xr_cfg.anchor_rotation_mode = XrAnchorRotationMode.CUSTOM
-        elif conflict == "kit-visualizer-list":
+        if conflict == "kit-visualizer-list":
             from isaaclab_visualizers.kit import KitBackendCfg
 
             from isaaclab.visualizers import VisualizerCfg
@@ -1034,8 +1029,7 @@ def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatc
 
     monkeypatch.setattr(agent, "resolve_task_config", resolve_conflict)
     monkeypatch.setattr(agent, "validate_launch", lambda *_args: pytest.fail("generic launch validation reached"))
-    message = "previous head pose" if conflict == "custom-anchor" else "deprecated Kit visualizer"
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError, match="deprecated Kit visualizer"):
         agent._resolve_env_cfg()
 
 
@@ -1432,15 +1426,14 @@ def _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, flags, calls
 
 
 @pytest.mark.parametrize("entrypoint", ["live", "replay"])
-@pytest.mark.parametrize("placement", ["head_locked", "viewer_start", "world"])
-def test_ovxr_camera_feed_cli_reaches_session_construction(monkeypatch, entrypoint, placement):
+def test_ovxr_camera_feed_cli_reaches_session_construction(monkeypatch, entrypoint):
     """The camera feed and mirror options of both workflows reach the OVXR session configuration."""
     # These adapter tests require the optional Capture OVXR session module.
     pytest.importorskip("isaaccapture.ovxr_session_manager")
     from isaaclab_teleop import XrCameraFeedLayoutCfg
     from isaaclab_teleop.ovxr_renderer import OvxrRendererCfg
 
-    layout = XrCameraFeedLayoutCfg(placement=placement, world_position_m=(1.0, 0.0, 1.5))
+    layout = XrCameraFeedLayoutCfg()
     rates = ["--ovxr_camera_feed_fps", "15", "--ovxr_desktop_mirror_fps", "20"]
     calls = []
     config, prepared = _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, rates, calls)
@@ -1454,23 +1447,9 @@ def test_ovxr_camera_feed_cli_reaches_session_construction(monkeypatch, entrypoi
     assert camera.name == "head_cam" and camera.camera_cfg.prim_path == config.scene.head_cam.prim_path
     assert camera.camera_cfg.renderer_cfg == config.scene.head_cam.renderer_cfg
     assert camera.max_fps == 15.0
-    # OVXR shows the feed head-locked at the task's offset and distance, whatever the layout's placement.
+    # OVXR shows the feed head-locked at the task's offset and distance.
     assert camera.position == pytest.approx((0.1, -0.15, -0.8))
     assert isinstance(renderer_cfg, OvxrRendererCfg) and renderer_cfg == config.scene.head_cam.renderer_cfg
-    # Forcing head-locked placement leaves the task layout unchanged.
-    assert config.isaac_teleop.xr_camera_feed_layout.placement == placement
-
-
-@pytest.mark.parametrize("entrypoint", ["live", "replay"])
-def test_ovxr_camera_feed_rejects_world_layout_without_a_distance_before_launch(monkeypatch, entrypoint):
-    """A world layout leaves ``distance_m`` unused; one that OVXR cannot show head-locked fails before launch."""
-    from isaaclab_teleop import XrCameraFeedLayoutCfg
-
-    layout = XrCameraFeedLayoutCfg(placement="world", world_position_m=(1.0, 0.0, 1.5), distance_m=0.0)
-    calls = []
-    with pytest.raises(ValueError, match=r"xr_camera_feed_layout uses 'world' placement.*distance_m"):
-        _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, [], calls)
-    assert calls == []
 
 
 def test_ovxr_presentation_takes_one_renderer_configuration_source(monkeypatch):
@@ -1500,7 +1479,7 @@ def test_gpu_selection_cli_reaches_the_shared_xr_renderer(monkeypatch, pip_camer
     from isaaclab_teleop import XrCameraFeedLayoutCfg
 
     flags = ["--ovrtx_active_cuda_gpus", "1"]
-    layout = XrCameraFeedLayoutCfg(placement="head_locked")
+    layout = XrCameraFeedLayoutCfg()
     config, prepared = _run_ovxr_camera_feed_workflow(monkeypatch, "live", layout, flags, [], pip_camera=pip_camera)
 
     [(xr_cfg, renderer_cfg)] = prepared

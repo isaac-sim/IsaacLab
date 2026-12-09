@@ -252,8 +252,8 @@ def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: 
     optional = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
     aiohttp = next(Requirement(dependency) for dependency in optional["rl-games"] if dependency.startswith("aiohttp"))
 
-    assert Version("3.14.2") not in aiohttp.specifier
-    assert Version("3.14.3") in aiohttp.specifier
+    assert Version("3.14.4") not in aiohttp.specifier
+    assert Version("3.14.5") in aiohttp.specifier
 
 
 def test_uv_run_isaacsim_is_an_opt_in_extra(source_checkout_root: Path):
@@ -277,12 +277,7 @@ def test_uv_run_isaacsim_is_an_opt_in_extra(source_checkout_root: Path):
 
 
 def test_uv_run_teleop_extra_excludes_isaacsim(source_checkout_root: Path):
-    """``teleop`` carries the teleop stack only; Isaac Sim stays its own extra.
-
-    XR teleop needs the Kit XR runtime, but environments that already provide Kit (the
-    container images) must not install a second copy of it. Users who need the wheel run
-    ``--extra teleop,isaacsim``.
-    """
+    """``teleop`` carries the teleop stack only; Isaac Sim stays its own extra."""
     optional_dependencies = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
     teleop = optional_dependencies["teleop"]
 

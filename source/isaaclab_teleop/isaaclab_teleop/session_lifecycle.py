@@ -359,7 +359,6 @@ class TeleopSessionLifecycle:
         self._last_control_events = _NO_OP_EVENTS
         self._last_control_event_frame_id: int | None = None
         self._session_start_deferred_logged = False
-        # Monotonic deadline gating session re-creation after a step failure
         # Fallback for host-initiated resets when no control pipeline is configured
         self._pending_reset = False
         # Host notifications belong to the retargeting graph, not the control channel.
@@ -549,9 +548,9 @@ class TeleopSessionLifecycle:
         to acquire OpenXR handles, and opens the retargeting tuning UI if
         retargeters are configured.
 
-        If the OpenXR handles are not yet available (e.g. user hasn't clicked
-        "Start AR"), session creation is deferred and will be retried on each
-        :meth:`step` call.
+        If the OpenXR handles are not yet available (e.g. the OVXR owner has not
+        supplied them yet), session creation is deferred and will be retried on
+        each :meth:`step` call.
         """
         if self._session_cleanup_error is not None:
             raise self._session_cleanup_error
@@ -634,7 +633,7 @@ class TeleopSessionLifecycle:
 
         Closes the retargeting tuning UI and exits the ``TeleopSession``
         context manager.  If the underlying OpenXR session was already torn
-        down externally (e.g. "Stop AR"), cleanup errors are suppressed.
+        down externally, cleanup errors are suppressed.
 
         A retargeting UI failure does not skip session cleanup; it propagates
         afterwards, or is attached to the caller's original exception. For an OVXR
@@ -691,10 +690,9 @@ class TeleopSessionLifecycle:
                     return
                 if not isinstance(e, Exception):
                     raise
-                # The OpenXR session may have already been torn down externally
-                # (e.g. user clicked "Stop AR"), so destroying spaces/action
-                # sets will fail with XR_ERROR_HANDLE_INVALID.  This is
-                # expected and safe to suppress.
+                # The OpenXR session may have already been torn down externally,
+                # so destroying spaces/action sets will fail with
+                # XR_ERROR_HANDLE_INVALID.  This is expected and safe to suppress.
                 logger.debug(f"Suppressed error during Isaac Capture session cleanup: {e}")
             self._session = None
 
@@ -1130,7 +1128,7 @@ class TeleopSessionLifecycle:
     # ------------------------------------------------------------------
 
     def _on_request_required_extensions(self) -> list[str]:
-        """Callback for required extensions subscription.
+        """Collect the OpenXR extensions the teleop graphs require.
 
         Inspects the main pipeline, the ``teleop_control_pipeline`` (if
         configured), and the haptic sink (if configured) so that extensions
@@ -1154,9 +1152,8 @@ class TeleopSessionLifecycle:
         # directly (e.g. a glove's TensorPushTracker requires XR_NVX1_push_tensor);
         # without this the push-tensor function pointer is never available.
         #
-        # Guard this: the XR bridge silently drops ALL of a callback's extensions
-        # if the callback raises, so a failure here must not take down the
-        # pipeline's own required extensions (hand tracking, action context, ...).
+        # Guard this: a failure here must not take down the pipeline's own
+        # required extensions (hand tracking, action context, ...).
         if self._haptic_tracker is not None:
             try:
                 import isaacteleop.deviceio as deviceio
@@ -1353,14 +1350,12 @@ class TeleopSessionLifecycle:
         """Execute one step of the teleop session and return the action tensor.
 
         If the session has not been started yet (because OpenXR handles were
-        not available), this method will attempt to start it.  Once the user
-        clicks "Start AR" and the handles become available, the session is
-        created transparently.
+        not available), this method will attempt to start it.  Once the handles
+        become available, the session is created transparently.
 
-        If the underlying OpenXR session is torn down externally (e.g. the
-        user clicks "Stop AR"), the error is caught, the session is cleaned
-        up, and ``None`` is returned so the caller can continue rendering
-        while waiting for a potential restart.
+        If the underlying OpenXR session is torn down externally, the error is
+        caught, the session is cleaned up, and ``None`` is returned so the
+        caller can continue rendering while waiting for a potential restart.
 
         Args:
             anchor_world_matrix_fn: Optional callable returning the (4, 4)
@@ -1418,10 +1413,10 @@ class TeleopSessionLifecycle:
             execution_events = ExecutionEvents(reset=True, execution_state=ExecutionState.RUNNING)
 
         # Execute one step of the teleop session.
-        # If the underlying OpenXR session was destroyed externally (e.g.
-        # user clicked "Stop AR"), the step call will fail.  We catch the
-        # error, tear down the dead session, and return None so the caller
-        # can continue rendering (or wait for the session to restart).
+        # If the underlying OpenXR session was destroyed externally, the step
+        # call will fail.  We catch the error, tear down the dead session, and
+        # return None so the caller can continue rendering (or wait for the
+        # session to restart).
         assert self._session is not None  # guaranteed by _try_start_session above
         try:
             result = self._session.step(
@@ -1505,11 +1500,11 @@ class TeleopSessionLifecycle:
         """Clean up a session whose underlying OpenXR handles are no longer valid.
 
         This is called when :meth:`step` detects that the XR session was
-        destroyed externally (e.g. user clicked "Stop AR").  The
+        destroyed externally.  The
         ``TeleopSession`` is exited with error suppression (since its XR
         resources are already gone), and the internal state is reset so that
         the deferred-start logic in :meth:`step` can re-acquire handles if
-        the user restarts AR.
+        the XR session restarts.
 
         For an OVXR session, including OVXR replay, a failed exit propagates
         instead and latches a terminal error. Replay cannot recover by restarting
@@ -1677,7 +1672,3 @@ class TeleopSessionLifecycle:
 
         os.environ["NV_CXR_GPU_INDEX_CUDA"] = str(index)
         logger.info("Pinned the CloudXR runtime to CUDA device %d", index)
-
-    # ------------------------------------------------------------------
-    # OpenXR handle acquisition
-    # ------------------------------------------------------------------

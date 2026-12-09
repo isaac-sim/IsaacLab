@@ -14,7 +14,7 @@ demonstrations feed :ref:`imitation learning <teleoperation-imitation-learning>`
 .. note::
 
    **Name transition.** Isaac Teleop was rebranded as **Isaac Capture**. Isaac Lab installs
-   ``isaaccapture==1.7.118rc1`` through the ``teleop`` extra. This release retains the ``isaacteleop``
+   ``isaaccapture==1.7.135`` through the ``teleop`` extra. This release retains the ``isaacteleop``
    compatibility import used in this documentation; new integrations should use ``isaaccapture``.
    See the `Isaac Capture migration guide
    <https://nvidia.github.io/IsaacCapture/main/references/migration.html>`_ for details.
@@ -587,7 +587,7 @@ Prerequisites
      sudo apt-get install -y build-essential cmake libx11-dev clang-format-14 ccache patchelf
 
   Then clone, check out the release branch matching the ``isaaccapture`` version Isaac Lab is
-  pinned to (``isaaccapture==1.7.118rc1`` in the ``teleop`` extra of the root ``pyproject.toml``, so the
+  pinned to (``isaaccapture==1.7.135`` in the ``teleop`` extra of the root ``pyproject.toml``, so the
   plugin's wire format matches the ``isaaccapture`` package Isaac Lab installs), configure, build,
   and install. To target a specific Python version, pass
   ``-DISAAC_TELEOP_PYTHON_VERSION=3.12`` (or ``3.11``, ``3.13``) on the configure line; each
@@ -969,16 +969,10 @@ XR device's view.
         - Same as ``FOLLOW_PRIM`` with slerp interpolation. Controlled by
           ``anchor_rotation_smoothing_time`` (seconds, default 1.0). Reduces motion sickness from
           abrupt rotation changes. Typical range: 0.3--1.5 s.
-      * - ``CUSTOM``
-        - User-provided callable
-          ``anchor_rotation_custom_func(headpose, primpose) -> quaternion`` for fully custom logic.
 
 ``fixed_anchor_height``
    When ``True`` (default), keeps the anchor height at its initial value. Prevents vertical
    bobbing during locomotion.
-
-``near_plane``
-   Closest render distance for the XR device (default 0.15 m).
 
 .. note::
 
@@ -1003,12 +997,10 @@ cameras to show as picture-in-picture (PiP) panels in the headset, and
 enable PiP by default:
 
 * ``IsaacContrib-PickPlace-GR1T2-Abs``
-* ``IsaacContrib-NutPour-GR1T2-Pink-IK-Abs``
-* ``IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs``
 * ``IsaacContrib-PickPlace-Locomanipulation-G1-Abs``
 * ``IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs``
 
-Both G1 tasks present the calibrated head camera in a ``head_locked`` panel that follows headset
+Both G1 tasks present the calibrated head camera in a head-locked panel that follows headset
 position and orientation. Locomanipulation retains the head camera as a recorded policy
 observation. Fixed-base G1 keeps a state-only policy observation schema by default; add
 ``presets=rgb`` to add its left and right wrist cameras, shown in panels 0.43 m to either side of
@@ -1024,9 +1016,8 @@ their policy image observations; see :ref:`ovxr-teleoperation-camera-panels`:
        --task IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs \
        --device cpu physics=ovphysx --ovxr_camera_feed robot_pov_cam
 
-XR camera PiP supports exactly one environment. When a task has enabled PiP feeds, startup
-rejects ``--num_envs`` values other than ``1``. For either G1 task, set ``env.isaac_teleop.xr_camera_feeds=[]`` to disable PiP and retain
-the camera sensor and any configured camera observations.
+OVXR runs exactly one environment, so ``--ovxr`` rejects ``--num_envs`` values other than ``1``.
+Without ``--ovxr``, camera feeds are not shown.
 
 Camera selection
 ~~~~~~~~~~~~~~~~
@@ -1040,11 +1031,7 @@ Tasks declare their default selection through ``IsaacTeleopCfg.xr_camera_feeds``
    self.isaac_teleop = IsaacTeleopCfg(
        pipeline_builder=_build_my_pipeline,
        xr_camera_feeds=[
-           XrCameraFeedCfg(
-               camera_name="left_wrist_camera",
-               enable_dlss_ray_reconstruction=True,
-               dlss_exec_mode="quality",
-           ),
+           XrCameraFeedCfg(camera_name="left_wrist_camera"),
            XrCameraFeedCfg(camera_name="overview_camera", enabled=False),
        ],
    )
@@ -1069,7 +1056,7 @@ Placement
 ~~~~~~~~~
 
 OVXR shows camera feeds head-locked: the panels follow the headset with the configured offsets and
-distance. It uses the layout's ``mode``, panel size, gap, and distance, and ignores ``placement``.
+distance, packed by the layout's ``mode``, panel size, and gap.
 
 .. code-block:: python
 
@@ -1077,14 +1064,13 @@ distance. It uses the layout's ``mode``, panel size, gap, and distance, and igno
 
    # Follow the headset and pack feeds left to right.
    self.isaac_teleop.xr_camera_feed_layout = XrCameraFeedLayoutCfg(
-       placement="head_locked",
        mode="horizontal",
        distance_m=0.8,
    )
 
 ``manual`` mode preserves each feed's ``offset_m`` and ``distance_m``. ``horizontal``, ``vertical``,
 and ``grid`` modes pack enabled feeds around ``center_offset_m`` using ``panel_gap_m``; grid mode
-also honors ``max_columns``. Offsets are measured in the selected layout plane, and ``distance_m``
+also honors ``max_columns``. Offsets are measured in the panel plane, and ``distance_m``
 places that plane in front of the viewer. In manual mode, feeds with identical offsets overlap;
 select an automatic mode or assign distinct feed offsets when showing multiple panels.
 
@@ -1322,9 +1308,10 @@ How It Works
 :class:`~isaaclab_teleop.IsaacTeleopDevice` connects Isaac Capture to Isaac Lab
 through three components:
 
-* **ExternalXrAnchor** -- creates an XR anchor prim in the simulation and computes the
-  ``world_T_anchor`` transform matrix that maps XR tracking data into the simulation
-  coordinate frame.
+* **XrAnchorManager** and **ExternalXrAnchor** -- create an XR anchor prim in the simulation and
+  compute the ``world_T_anchor`` transform matrix that maps XR tracking data into the simulation
+  coordinate frame. OVXR sessions use ``ExternalXrAnchor``, which can follow a reference prim; other
+  sessions use the static ``XrAnchorManager``.
 
 * **TeleopSessionLifecycle** -- builds the retargeting pipeline, acquires OpenXR handles from the
   XR session that renders the scene (OVXR) or, in
@@ -1535,8 +1522,8 @@ Key ``IsaacTeleopCfg`` fields:
 * ``xr_cfg`` -- :class:`~isaaclab_teleop.XrCfg` for anchor configuration (see :ref:`isaac-teleop-xr-anchor`).
 * ``xr_camera_feeds`` -- ordered selection and per-feed panel settings for existing task cameras.
   The list is empty by default, so tasks opt in to PiP explicitly.
-* ``xr_camera_feed_layout`` -- viewer reference, fixed world pose, and manual, horizontal, vertical,
-  or grid panel packing.
+* ``xr_camera_feed_layout`` -- manual, horizontal, vertical, or grid packing of the head-locked
+  panels.
 * ``plugins`` -- list of Isaac Capture plugin configurations (e.g. Manus).
 * ``sim_device`` -- torch device string (default ``"cuda:0"``).
 * ``retargeting_execution`` -- Isaac Capture retargeting execution settings.

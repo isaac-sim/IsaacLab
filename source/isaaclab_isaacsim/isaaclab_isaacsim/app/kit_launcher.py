@@ -209,11 +209,19 @@ class KitLauncher(SimulationLauncher):
         # Kit exits 0 from inside close() and from its own SIGINT handler: close with the real
         # status at exit, and let Ctrl-C unwind user code. Other signals keep their default action.
         atexit.register(lambda: self._app.close(exit_code=1 if getattr(sys, "last_exc", None) is not None else 0))
+        # Kit's close exits without the remaining atexit handlers, so this one is registered to run first.
+        from isaaclab.utils.assets import _remove_temporary_usd_dir  # noqa: PLC0415
+
+        atexit.register(_remove_temporary_usd_dir)
         signal.signal(signal.SIGINT, signal.default_int_handler)
 
     def close(self, exit_code: int = 0) -> None:
         """Close the Kit app this launcher started; another SIGINT forces exit."""
         if self._app is not None:
+            from isaaclab.utils.assets import _remove_temporary_usd_dir  # noqa: PLC0415
+
+            # Kit's close exits without running atexit handlers
+            _remove_temporary_usd_dir()
             previous_handler = signal.signal(signal.SIGINT, signal.SIG_DFL)
             try:
                 # let callbacks queued by the closing simulation run before shutdown
@@ -349,6 +357,8 @@ class KitLauncher(SimulationLauncher):
             launcher_args: A dictionary of all input arguments passed to the class object.
         """
         self._kit_visualizer = launcher_args.get("kit_visualizer", "kit" in (launcher_args.get("visualizer") or ()))
+        if os.environ.get("XR", "0") != "0":
+            logger.warning("The XR environment variable is ignored: Kit XR was removed. Use --ovxr for teleoperation.")
         self._resolve_livestream_settings(launcher_args)
         self._resolve_headless_settings()
         self._resolve_camera_settings(launcher_args)
@@ -457,8 +467,6 @@ class KitLauncher(SimulationLauncher):
             # this ensures processes do not take up all available threads and fight for resources
             num_cpu_cores = os.cpu_count()
             num_threads_per_process = num_cpu_cores // int(os.getenv("WORLD_SIZE", 1))
-            # set environment variables to limit CPU threads
-            os.environ["PXR_WORK_THREAD_LIMIT"] = str(num_threads_per_process)
             os.environ["OPENBLAS_NUM_THREADS"] = str(num_threads_per_process)
             sys.argv.append(f"--/plugins/carb.tasking.plugin/threadCount={num_threads_per_process}")
 

@@ -251,7 +251,6 @@ from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
 from isaaclab.cli import load_external_tasks
-from isaaclab.devices.openxr import remove_camera_configs
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.utils import replace
@@ -267,6 +266,7 @@ from .. import (
     OvLibrariesXrCameraFeedCfg,
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
+from ..xr_cfg import remove_camera_configs
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     prepare_ovxr_launch,
