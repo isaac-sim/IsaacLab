@@ -581,14 +581,13 @@ def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, algorith
         library: RL library name.
         task: Gym task id; namespaces are ignored.
         env_cfg: Resolved environment config used to identify the active backends.
-        algorithm: RL algorithm of the policy. A non-default algorithm resolves to its own checkpoint.
+        algorithm: RL algorithm of the policy. See :func:`_published_checkpoint_algorithm`.
 
     Returns:
         Local checkpoint path, or None when no checkpoint is published for this combination.
     """
     # importing the checkpoint utilities registers every task, so defer it to first use
     from ..utils.pretrained_checkpoint import (
-        get_pretrained_checkpoint_algorithm,
         get_pretrained_checkpoint_backend_names,
         get_published_pretrained_checkpoint,
     )
@@ -598,7 +597,7 @@ def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, algorith
         library,
         normalize_task_name(task),
         *backend_names,
-        algorithm=get_pretrained_checkpoint_algorithm(library, algorithm, env_cfg),
+        algorithm=_published_checkpoint_algorithm(library, algorithm, env_cfg),
     )
 
 
@@ -607,6 +606,7 @@ def resolve_play_checkpoint(
     framework: str,
     task: str,
     env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg | None = None,
+    algorithm: str | None = None,
 ) -> str:
     """Resolve an explicit or published checkpoint for a play workflow.
 
@@ -615,6 +615,7 @@ def resolve_play_checkpoint(
         framework: RL library name.
         task: Gym task id; namespaces are ignored for published lookups.
         env_cfg: Resolved environment config used to identify the active backends.
+        algorithm: RL algorithm of the policy. See :func:`_published_checkpoint_algorithm`.
 
     Returns:
         Local checkpoint path.
@@ -632,14 +633,31 @@ def resolve_play_checkpoint(
 
     logger.warning("No --checkpoint given; using the published checkpoint for %s / %s.", framework, task)
     backend_names = ()
+    published_algorithm = None
     if env_cfg is not None:
         backend_names = get_pretrained_checkpoint_backend_names(env_cfg)
-    path = get_published_pretrained_checkpoint(framework, normalize_task_name(task), *backend_names)
+        published_algorithm = _published_checkpoint_algorithm(framework, algorithm, env_cfg)
+    path = get_published_pretrained_checkpoint(
+        framework, normalize_task_name(task), *backend_names, algorithm=published_algorithm
+    )
     if path is None:
         raise FileNotFoundError(
             f"No checkpoint available for framework {framework!r} and task {task!r}; pass --checkpoint"
         )
     return path
+
+
+def _published_checkpoint_algorithm(library: str, algorithm: str | None, env_cfg: Any) -> str | None:
+    """Return the algorithm that names a published checkpoint, or None for the published default.
+
+    skrl checkpoints are published for MAPPO on multi-agent environments and PPO otherwise, and keep
+    unqualified names. Any other skrl algorithm names its own checkpoint, so it never loads a policy
+    of a different architecture. The other libraries have a single algorithm.
+    """
+    if library != "skrl" or algorithm is None:
+        return None
+    published_algorithm = "mappo" if isinstance(env_cfg, DirectMARLEnvCfg) else "ppo"
+    return None if algorithm.lower() == published_algorithm else algorithm.lower()
 
 
 def write_run_manifest(

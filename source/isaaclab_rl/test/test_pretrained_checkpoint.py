@@ -66,49 +66,22 @@ def test_get_pretrained_checkpoint_filename_includes_backends():
         ("rsl_rl", "ppo", DirectMARLEnvCfg(), None),
     ],
 )
-def test_get_pretrained_checkpoint_algorithm_qualifies_only_non_default_algorithms(
-    workflow, algorithm, env_cfg, expected
-):
+def test_published_checkpoint_algorithm_qualifies_only_non_default_algorithms(workflow, algorithm, env_cfg, expected):
     """Test that the algorithm the published checkpoints were trained with keeps the unqualified name."""
-    assert pretrained_checkpoint.get_pretrained_checkpoint_algorithm(workflow, algorithm, env_cfg) == expected
+    from isaaclab_rl.entrypoints.common import _published_checkpoint_algorithm
+
+    assert _published_checkpoint_algorithm(workflow, algorithm, env_cfg) == expected
 
 
-@pytest.mark.parametrize(
-    ("algorithm", "filename"),
-    [
-        (None, "Isaac-Shadow-Handover-Direct_physx_none_skrl.pt"),
-        ("ippo", "Isaac-Shadow-Handover-Direct_physx_none_ippo_skrl.pt"),
-    ],
-)
-def test_pretrained_checkpoint_publish_and_play_paths_agree_on_algorithm(
-    monkeypatch: pytest.MonkeyPatch, algorithm: str | None, filename: str
-):
-    """Test that a checkpoint is published under the name playback fetches for the same algorithm."""
-    monkeypatch.setattr(pretrained_checkpoint, "ISAACLAB_NUCLEUS_DIR", "omniverse://IsaacLab")
-    monkeypatch.setattr(
-        pretrained_checkpoint, "PRETRAINED_CHECKPOINT_PATH", "omniverse://IsaacLab/PretrainedCheckpoints"
-    )
-    args = ("skrl", "Isaac-Shadow-Handover-Direct", "physx", "none")
-
-    publish_path = pretrained_checkpoint.get_pretrained_checkpoint_publish_path(*args, algorithm=algorithm)
-    published_path = pretrained_checkpoint.get_published_pretrained_checkpoint_path(*args, algorithm=algorithm)
-
-    assert publish_path == published_path == f"omniverse://IsaacLab/PretrainedCheckpoints/skrl/{filename}"
-
-
-def test_get_pretrained_checkpoint_filename_rejects_algorithm_for_legacy_layout():
-    """Test that legacy checkpoints cannot be qualified by algorithm."""
-    with pytest.raises(ValueError, match="backend-aware"):
-        pretrained_checkpoint.get_pretrained_checkpoint_filename("skrl", "Isaac-Cartpole", algorithm="ippo")
-
-
-def test_resolve_published_checkpoint_reports_unpublished_algorithm(
+@pytest.mark.parametrize("resolver", ["resolve_published_checkpoint", "resolve_play_checkpoint"])
+def test_resolvers_report_unpublished_algorithm(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    resolver: str,
 ):
     """Test that playing a non-default algorithm never falls back to the default algorithm's checkpoint."""
-    from isaaclab_rl.entrypoints.common import resolve_published_checkpoint
+    from isaaclab_rl.entrypoints import common
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(pretrained_checkpoint, "ISAACLAB_NUCLEUS_DIR", "omniverse://IsaacLab")
@@ -120,12 +93,14 @@ def test_resolve_published_checkpoint_reports_unpublished_algorithm(
 
     monkeypatch.setattr(pretrained_checkpoint, "retrieve_file_path", _retrieve_file_path)
 
-    path = resolve_published_checkpoint("skrl", "Isaac-Shadow-Handover-Direct", DirectMARLEnvCfg(), "ippo")
+    task = "Isaac-Shadow-Handover-Direct"
+    if resolver == "resolve_published_checkpoint":
+        assert common.resolve_published_checkpoint("skrl", task, DirectMARLEnvCfg(), "ippo") is None
+    else:
+        with pytest.raises(FileNotFoundError, match="No checkpoint available"):
+            common.resolve_play_checkpoint(None, "skrl", task, DirectMARLEnvCfg(), "ippo")
 
-    assert path is None
-    assert requested == [
-        "omniverse://IsaacLab/PretrainedCheckpoints/skrl/Isaac-Shadow-Handover-Direct_physx_none_ippo_skrl.pt"
-    ]
+    assert requested == [f"omniverse://IsaacLab/PretrainedCheckpoints/skrl/{task}_physx_none_ippo_skrl.pt"]
     assert "A pre-trained checkpoint is currently unavailable for this task." in capsys.readouterr().out
 
 
@@ -156,6 +131,8 @@ def test_get_pretrained_checkpoint_filename_preserves_legacy_layout(monkeypatch:
 
     assert pretrained_checkpoint.get_pretrained_checkpoint_filename("rl_games", "Isaac-Cartpole") == "checkpoint.pth"
     assert pretrained_checkpoint.get_published_pretrained_checkpoint("rl_games", "Isaac-Cartpole") == str(cached_path)
+    with pytest.raises(ValueError, match="backend-aware"):
+        pretrained_checkpoint.get_pretrained_checkpoint_filename("skrl", "Isaac-Cartpole", algorithm="ippo")
 
 
 def test_get_log_root_path_preserves_legacy_task_name(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

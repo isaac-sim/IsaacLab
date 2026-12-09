@@ -230,36 +230,3 @@ def test_publish_uses_collected_checkpoint_without_training_logs(
         f"Publishing {collected_path} -> omniverse://checkpoints/rsl_rl/Isaac-Test_depth_newtonmjwarp_none_rsl_rl.pt"
         in capsys.readouterr().out
     )
-
-
-def test_multi_agent_core_job_keeps_default_algorithm_checkpoint_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The MAPPO checkpoint of a multi-agent task keeps the name existing published checkpoints use."""
-    task_spec = gym.spec("Isaac-Shadow-Handover-Direct")
-    monkeypatch.setattr("scripts.tools.train_and_publish_checkpoints.gym.registry", {task_spec.id: task_spec})
-    args = Namespace(physics_backends="newtonmjwarp", render_backends="rtx")
-
-    (job,) = _build_core_jobs(args)
-
-    assert (job.workflow, job.algorithm, job.checkpoint_algorithm) == ("skrl", "MAPPO", None)
-    assert job.experiment_name == "Isaac-Shadow-Handover-Direct_newtonmjwarp_none_skrl"
-
-
-def test_publish_qualifies_non_default_algorithm(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A non-default algorithm is published under the algorithm-qualified name playback fetches."""
-    job = CheckpointJob(
-        workflow="skrl",
-        task_name="Isaac-Shadow-Handover-Direct",
-        physics_backend="physx",
-        render_backend="none",
-        algorithm="IPPO",
-        checkpoint_algorithm="ippo",
-    )
-    filename = "Isaac-Shadow-Handover-Direct_physx_none_ippo_skrl.pt"
-    collected_path = tmp_path / "skrl" / filename
-    collected_path.parent.mkdir()
-    collected_path.touch()
-    args = Namespace(dry_run=True, force_publish=True, output_dir=str(tmp_path), publish_root="omniverse://checkpoints")
-
-    assert job.experiment_name == filename.removesuffix(".pt")
-    assert publish_pretrained_checkpoint(job, args)
-    assert f"Publishing {collected_path} -> omniverse://checkpoints/skrl/{filename}" in capsys.readouterr().out

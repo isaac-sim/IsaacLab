@@ -17,8 +17,7 @@ checkpoints are collected into one subdirectory per RL library:
     └── skrl/
 
 Each checkpoint is named
-``<task_name>[_<preset_names>]_<physics_backend>_<render_backend>[_<algorithm>]_<rl_library><extension>``,
-where ``<algorithm>`` names an algorithm other than the workflow's default.
+``<task_name>[_<preset_names>]_<physics_backend>_<render_backend>_<rl_library><extension>``.
 State-only tasks use ``none`` as the render backend because their policies do
 not depend on rendering. This workflow targets core tasks only; other
 registered tasks do not receive published checkpoints from this matrix. The
@@ -88,7 +87,6 @@ from isaaclab_rl.utils.pretrained_checkpoint import (
     WORKFLOW_EXPERIMENT_NAME_VARIABLE,
     WORKFLOWS,
     get_latest_job_run_path,
-    get_pretrained_checkpoint_algorithm,
     get_pretrained_checkpoint_backend_names,
     get_pretrained_checkpoint_filename,
     get_pretrained_checkpoint_path,
@@ -121,7 +119,6 @@ class CheckpointJob:
     render_selector: str | None = None
     agent: str | None = None
     algorithm: str | None = None
-    checkpoint_algorithm: str | None = None
 
     @property
     def job_id(self) -> str:
@@ -129,8 +126,6 @@ class CheckpointJob:
         if self.physics_backend is None:
             return f"{self.workflow}:{self.task_name}"
         parts = [self.workflow, self.task_name, *self.preset_names, self.physics_backend, self.render_backend]
-        if self.checkpoint_algorithm is not None:
-            parts.append(self.checkpoint_algorithm)
         return ":".join(parts)
 
     @property
@@ -144,7 +139,6 @@ class CheckpointJob:
             self.physics_backend,
             self.render_backend,
             preset_names=self.preset_names,
-            algorithm=self.checkpoint_algorithm,
         )
         extension = os.path.splitext(filename)[1]
         return filename.removesuffix(extension)
@@ -381,7 +375,6 @@ def _build_core_jobs(args: argparse.Namespace) -> list[CheckpointJob]:
                                 render_selector=render_selector,
                                 agent=agent,
                                 algorithm=algorithm,
-                                checkpoint_algorithm=get_pretrained_checkpoint_algorithm(workflow, algorithm, env_cfg),
                             )
                         )
     return jobs
@@ -493,7 +486,6 @@ def _has_training_job_completed(job: CheckpointJob) -> bool:
         job.physics_backend,
         job.render_backend,
         preset_names=job.preset_names,
-        algorithm=job.checkpoint_algorithm,
     )
     if run_path is None or not os.path.isfile(os.path.join(run_path, _TRAINING_COMPLETE_FILENAME)):
         return False
@@ -503,7 +495,6 @@ def _has_training_job_completed(job: CheckpointJob) -> bool:
         job.physics_backend,
         job.render_backend,
         preset_names=job.preset_names,
-        algorithm=job.checkpoint_algorithm,
     )
 
 
@@ -515,7 +506,6 @@ def _mark_training_job_completed(job: CheckpointJob) -> None:
         job.physics_backend,
         job.render_backend,
         preset_names=job.preset_names,
-        algorithm=job.checkpoint_algorithm,
     )
     if run_path is None:
         raise RuntimeError(f"Unable to determine the latest run for {job.job_id}")
@@ -542,7 +532,6 @@ def train_job(job: CheckpointJob, args: argparse.Namespace, smoke: bool = False)
         job.physics_backend,
         job.render_backend,
         preset_names=job.preset_names,
-        algorithm=job.checkpoint_algorithm,
     ):
         print(f"Training did not produce a checkpoint for {job.job_id}", file=sys.stderr)
         return False
@@ -563,7 +552,6 @@ def collect_pretrained_checkpoint(job: CheckpointJob, output_dir: str, dry_run: 
         job.physics_backend,
         job.render_backend,
         preset_names=job.preset_names,
-        algorithm=job.checkpoint_algorithm,
     )
     if source_path is None or not os.path.isfile(source_path):
         print(f"No completed checkpoint to collect for {job.job_id}")
@@ -583,7 +571,6 @@ def review_pretrained_checkpoint(job: CheckpointJob, args: argparse.Namespace) -
         job.physics_backend,
         job.render_backend,
         preset_names=job.preset_names,
-        algorithm=job.checkpoint_algorithm,
     ):
         print(f"Skipping review of {job.job_id}; it has not been trained")
         return False
@@ -593,7 +580,6 @@ def review_pretrained_checkpoint(job: CheckpointJob, args: argparse.Namespace) -
         job.physics_backend,
         job.render_backend,
         preset_names=job.preset_names,
-        algorithm=job.checkpoint_algorithm,
     ):
         print(f"Skipping review of {job.job_id}; training is incomplete")
         return False
@@ -604,7 +590,6 @@ def review_pretrained_checkpoint(job: CheckpointJob, args: argparse.Namespace) -
         job.physics_backend,
         job.render_backend,
         preset_names=job.preset_names,
-        algorithm=job.checkpoint_algorithm,
     )
     if not args.force_review and review and review.get("reviewed"):
         print(f"Review already complete for {job.job_id}")
@@ -616,7 +601,6 @@ def review_pretrained_checkpoint(job: CheckpointJob, args: argparse.Namespace) -
         job.physics_backend,
         job.render_backend,
         preset_names=job.preset_names,
-        algorithm=job.checkpoint_algorithm,
     )
     if checkpoint_path is None:
         print(f"Skipping review of {job.job_id}; no checkpoint was found")
@@ -641,7 +625,6 @@ def review_pretrained_checkpoint(job: CheckpointJob, args: argparse.Namespace) -
         job.physics_backend,
         job.render_backend,
         preset_names=job.preset_names,
-        algorithm=job.checkpoint_algorithm,
     )
     if review_path is None:
         raise RuntimeError(f"Unable to determine review path for {job.job_id}")
@@ -666,7 +649,6 @@ def publish_pretrained_checkpoint(job: CheckpointJob, args: argparse.Namespace) 
             job.physics_backend,
             job.render_backend,
             preset_names=job.preset_names,
-            algorithm=job.checkpoint_algorithm,
         )
         if not review or review.get("result") != "accepted":
             print(f"Skipping publish of {job.job_id}; it does not have an accepted review")
@@ -679,7 +661,6 @@ def publish_pretrained_checkpoint(job: CheckpointJob, args: argparse.Namespace) 
             job.physics_backend,
             job.render_backend,
             preset_names=job.preset_names,
-            algorithm=job.checkpoint_algorithm,
         )
     else:
         filename = get_pretrained_checkpoint_filename(
@@ -688,7 +669,6 @@ def publish_pretrained_checkpoint(job: CheckpointJob, args: argparse.Namespace) 
             job.physics_backend,
             job.render_backend,
             preset_names=job.preset_names,
-            algorithm=job.checkpoint_algorithm,
         )
         publish_path = posixpath.join(args.publish_root.rstrip("/"), job.workflow, filename)
     print(f"Publishing {local_path} -> {publish_path}")
@@ -714,7 +694,6 @@ def _summary_row(job: CheckpointJob, output_dir: str) -> list[str | bool]:
         job.physics_backend,
         job.render_backend,
         preset_names=job.preset_names,
-        algorithm=job.checkpoint_algorithm,
     )
     has_finished = (
         _has_training_job_completed(job)
@@ -728,7 +707,6 @@ def _summary_row(job: CheckpointJob, output_dir: str) -> list[str | bool]:
         job.physics_backend,
         job.render_backend,
         preset_names=job.preset_names,
-        algorithm=job.checkpoint_algorithm,
     )
     return [
         job.workflow,
@@ -753,7 +731,6 @@ def _get_collected_checkpoint_path(job: CheckpointJob, output_dir: str) -> str:
         job.physics_backend,
         job.render_backend,
         preset_names=job.preset_names,
-        algorithm=job.checkpoint_algorithm,
     )
     path_parts = [output_dir, job.workflow]
     if job.physics_backend is None:

@@ -93,7 +93,7 @@ def get_pretrained_checkpoint_filename(
             ``"newtonmjwarp"``, or ``"newtonmjwarpvbdproxy"`` for a coupled solver.
         render_backend: Render backend name, such as ``"rtx"``, ``"newton"``, or ``"none"``.
         preset_names: Non-default domain presets that affect policy compatibility.
-        algorithm: Non-default RL algorithm, as returned by :func:`get_pretrained_checkpoint_algorithm`.
+        algorithm: RL algorithm other than the one the workflow publishes checkpoints for.
 
     Returns:
         The checkpoint filename.
@@ -114,40 +114,12 @@ def get_pretrained_checkpoint_filename(
         raise ValueError(f"Unsupported physics backend: {physics_backend!r}")
     if render_backend not in {"newton", "none", "rtx"}:
         raise ValueError(f"Unsupported render backend: {render_backend!r}")
-    if algorithm is not None and not algorithm.isalnum():
-        raise ValueError(f"Invalid checkpoint algorithm name: {algorithm!r}")
     preset_suffix = "" if not preset_names else f"_{'_'.join(preset_names)}"
     algorithm_suffix = "" if algorithm is None else f"_{algorithm}"
     return (
         f"{task_name}{preset_suffix}_{physics_backend}_{render_backend}{algorithm_suffix}_{workflow}"
         f"{WORKFLOW_PRETRAINED_CHECKPOINT_EXTENSIONS[workflow]}"
     )
-
-
-def get_pretrained_checkpoint_algorithm(
-    workflow: str,
-    algorithm: str | None,
-    env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg,
-) -> str | None:
-    """Return the algorithm that qualifies a checkpoint name, or None for the workflow's default.
-
-    Published checkpoints are trained with the default algorithm of their workflow and keep unqualified
-    names. For skrl that is MAPPO on multi-agent environments and PPO otherwise, the algorithms the
-    checkpoint publishing tool trains. Any other algorithm gets its own name so that it never resolves
-    to a checkpoint of a different architecture.
-
-    Args:
-        workflow: RL workflow name.
-        algorithm: Algorithm the policy is trained or played with, or None for the workflow's default.
-        env_cfg: Resolved environment configuration.
-
-    Returns:
-        The lowercase algorithm name, or None when it is the workflow's default.
-    """
-    if workflow != "skrl" or algorithm is None:
-        return None
-    default_algorithm = "mappo" if isinstance(env_cfg, DirectMARLEnvCfg) else "ppo"
-    return None if algorithm.lower() == default_algorithm else algorithm.lower()
 
 
 def get_pretrained_checkpoint_preset_names(task_name: str, overrides: Sequence[str] | None = None) -> tuple[str, ...]:
@@ -234,11 +206,10 @@ def get_log_root_path(
     render_backend: str | None = None,
     *,
     preset_names: Sequence[str] = (),
-    algorithm: str | None = None,
 ) -> str:
     """Return the absolute log root for a workflow, task, and backend combination."""
     experiment_name = _get_pretrained_checkpoint_stem(
-        workflow, task_name, physics_backend, render_backend, preset_names=preset_names, algorithm=algorithm
+        workflow, task_name, physics_backend, render_backend, preset_names=preset_names
     )
     return os.path.abspath(os.path.join("logs", workflow, experiment_name))
 
@@ -250,12 +221,9 @@ def get_latest_job_run_path(
     render_backend: str | None = None,
     *,
     preset_names: Sequence[str] = (),
-    algorithm: str | None = None,
 ) -> str | None:
     """Return the local log path of the most recent matching run."""
-    log_root_path = get_log_root_path(
-        workflow, task_name, physics_backend, render_backend, preset_names=preset_names, algorithm=algorithm
-    )
+    log_root_path = get_log_root_path(workflow, task_name, physics_backend, render_backend, preset_names=preset_names)
     return _get_latest_file_or_directory(log_root_path)
 
 
@@ -266,17 +234,14 @@ def get_pretrained_checkpoint_path(
     render_backend: str | None = None,
     *,
     preset_names: Sequence[str] = (),
-    algorithm: str | None = None,
 ) -> str | None:
     """Return the trained checkpoint path from the latest local run."""
-    path = get_latest_job_run_path(
-        workflow, task_name, physics_backend, render_backend, preset_names=preset_names, algorithm=algorithm
-    )
+    path = get_latest_job_run_path(workflow, task_name, physics_backend, render_backend, preset_names=preset_names)
     if not path:
         return None
 
     checkpoint_stem = _get_pretrained_checkpoint_stem(
-        workflow, task_name, physics_backend, render_backend, preset_names=preset_names, algorithm=algorithm
+        workflow, task_name, physics_backend, render_backend, preset_names=preset_names
     )
     if workflow == "rl_games":
         preferred_path = os.path.join(path, "nn", f"{checkpoint_stem}.pth")
@@ -303,11 +268,10 @@ def get_pretrained_checkpoint_publish_path(
     render_backend: str | None = None,
     *,
     preset_names: Sequence[str] = (),
-    algorithm: str | None = None,
 ) -> str:
     """Return the path where a checkpoint is published."""
     filename = get_pretrained_checkpoint_filename(
-        workflow, task_name, physics_backend, render_backend, preset_names=preset_names, algorithm=algorithm
+        workflow, task_name, physics_backend, render_backend, preset_names=preset_names
     )
     if physics_backend is None:
         return posixpath.join(PRETRAINED_CHECKPOINT_PATH, workflow, task_name, filename)
@@ -357,7 +321,7 @@ def get_published_pretrained_checkpoint(
         preset_names: Non-default domain presets that affect policy compatibility.
             For backend-aware checkpoints, defaults to resolving ``presets=`` selectors
             from :data:`sys.argv`. Legacy checkpoints do not use preset-qualified names.
-        algorithm: Non-default RL algorithm, as returned by :func:`get_pretrained_checkpoint_algorithm`.
+        algorithm: RL algorithm other than the one the workflow publishes checkpoints for.
 
     Returns:
         The path, or None when the asset server does not report a checkpoint for this task
@@ -431,13 +395,10 @@ def has_pretrained_checkpoint_job_run(
     render_backend: str | None = None,
     *,
     preset_names: Sequence[str] = (),
-    algorithm: str | None = None,
 ) -> bool:
     """Return whether an experiment exists for the workflow, task, and backends."""
     return os.path.exists(
-        get_log_root_path(
-            workflow, task_name, physics_backend, render_backend, preset_names=preset_names, algorithm=algorithm
-        )
+        get_log_root_path(workflow, task_name, physics_backend, render_backend, preset_names=preset_names)
     )
 
 
@@ -448,11 +409,10 @@ def has_pretrained_checkpoint_job_finished(
     render_backend: str | None = None,
     *,
     preset_names: Sequence[str] = (),
-    algorithm: str | None = None,
 ) -> bool:
     """Return whether an experiment has a checkpoint result."""
     local_path = get_pretrained_checkpoint_path(
-        workflow, task_name, physics_backend, render_backend, preset_names=preset_names, algorithm=algorithm
+        workflow, task_name, physics_backend, render_backend, preset_names=preset_names
     )
     return local_path is not None and os.path.exists(local_path)
 
@@ -464,12 +424,9 @@ def get_pretrained_checkpoint_review_path(
     render_backend: str | None = None,
     *,
     preset_names: Sequence[str] = (),
-    algorithm: str | None = None,
 ) -> str | None:
     """Return the review JSON path for a workflow, task, and backends."""
-    run_path = get_latest_job_run_path(
-        workflow, task_name, physics_backend, render_backend, preset_names=preset_names, algorithm=algorithm
-    )
+    run_path = get_latest_job_run_path(workflow, task_name, physics_backend, render_backend, preset_names=preset_names)
     if not run_path:
         return None
     return os.path.join(run_path, "pretrained_checkpoint_review.json")
@@ -482,11 +439,10 @@ def get_pretrained_checkpoint_review(
     render_backend: str | None = None,
     *,
     preset_names: Sequence[str] = (),
-    algorithm: str | None = None,
 ) -> dict | None:
     """Return the review JSON data for a workflow, task, and backends."""
     review_path = get_pretrained_checkpoint_review_path(
-        workflow, task_name, physics_backend, render_backend, preset_names=preset_names, algorithm=algorithm
+        workflow, task_name, physics_backend, render_backend, preset_names=preset_names
     )
     if not review_path:
         return None
@@ -583,13 +539,12 @@ def _get_pretrained_checkpoint_stem(
     render_backend: str | None,
     *,
     preset_names: Sequence[str] = (),
-    algorithm: str | None = None,
 ) -> str:
     """Return the checkpoint filename without its workflow extension."""
     if physics_backend is None and render_backend is None:
         return task_name
     filename = get_pretrained_checkpoint_filename(
-        workflow, task_name, physics_backend, render_backend, preset_names=preset_names, algorithm=algorithm
+        workflow, task_name, physics_backend, render_backend, preset_names=preset_names
     )
     return filename.removesuffix(WORKFLOW_PRETRAINED_CHECKPOINT_EXTENSIONS[workflow])
 
