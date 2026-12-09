@@ -408,7 +408,7 @@ class Sb3VecEnvWrapper(VecEnv):
                 }
 
                 # fill-in bootstrap information
-                infos[idx]["TimeLimit.truncated"] = time_outs[idx]
+                infos[idx]["TimeLimit.truncated"] = bool(time_outs[idx])
 
                 # add information about terminal observation separately
                 terminal_obs_source = final_obs if final_obs is not None else obs
@@ -434,7 +434,7 @@ class Sb3VecEnvWrapper(VecEnv):
             else:
                 infos[idx]["episode"] = None
             # fill-in bootstrap information
-            infos[idx]["TimeLimit.truncated"] = time_outs[idx]
+            infos[idx]["TimeLimit.truncated"] = bool(time_outs[idx])
             # fill-in information from extras
             for key, value in extras.items():
                 if key == "final_obs":
