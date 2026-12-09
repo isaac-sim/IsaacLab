@@ -6,4 +6,4 @@
 * Changed the MDP2 Unitree Go2 flat velocity task to build on the shared ``velocity_env_cfg`` task, as the core
   velocity tasks do, instead of the shared task building on Go2's.
 * Renamed the MDP2 environment configurations to drop their ``MDP2`` suffix, such as ``AntMDP2EnvCfg`` to
-  ``AntEnvCfg``, and ``ReachMDP2RLEnv`` to ``ReachRLEnv``.
+  ``AntEnvCfg``.
