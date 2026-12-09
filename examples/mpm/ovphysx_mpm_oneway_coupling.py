@@ -182,14 +182,18 @@ def create_scene_cfg() -> InteractiveSceneCfg:
 
 def run_simulator(sim: SimulationContext, scene: InteractiveScene, rigid: OvPhysxBackend) -> None:
     """Step OvPhysX, copy the ball pose into Newton, then step the sand."""
+    from isaaclab_newton.physics import reset_mpm_solver_state
+
     ball, sand = scene["ball"], scene["sand"]
     step = 0
     while sim.is_running() and (args_cli.max_steps < 0 or step < args_cli.max_steps):
         if step % STEPS_PER_THROW == 0:
             throw = step // STEPS_PER_THROW
             if throw > 0 and throw % len(LANES) == 0:
-                # Smooth the bed again once every lane has been plowed.
+                # Smooth the bed again once every lane has been plowed. The asset reset restores the
+                # particles only, so also clear the solver's history for the next cycle to repeat the first.
                 sand.reset()
+                reset_mpm_solver_state(sim.backend_manager.backend)
             rigid.load(ball_stage(LANES[throw % len(LANES)], sim.device))
             rigid.warmup()
         rigid.step(DT)
