@@ -31,7 +31,8 @@ Run the packaged ``markers`` example:
 
           uv run --extra ov isaaclab example markers
 
-The example opens the Newton visualizer with RTX. Pass ``--viz newton_gl`` to use OpenGL.
+The example opens the Newton visualizer with the RTX rendering toggle. To open it without the RTX toggle,
+pass ``--viz newton``.
 
 .. figure:: ../_static/demos/markers.jpg
    :width: 100%
