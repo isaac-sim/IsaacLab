@@ -330,7 +330,12 @@ _KINDS = {
 
 
 def _joint_action(
-    kind: str, chunk_length: int, interpolate: bool = False, device: str = "cpu", **env_attrs
+    kind: str,
+    chunk_length: int,
+    interpolate: bool = False,
+    device: str = "cpu",
+    cfg_options: dict | None = None,
+    **env_attrs,
 ) -> tuple[ActionTerm, list]:
     """A joint action over four physics steps on joints at 1.0, and the list of applied commands."""
     action_cls, cfg_cls, setter = _KINDS[kind]
@@ -344,7 +349,7 @@ def _joint_action(
     options = {"interpolate": interpolate} if kind == "position" else {}
     if kind != "effort":
         options["use_default_offset"] = False
-    cfg = cfg_cls(asset_name="robot", joint_names=[".*"], chunk_length=chunk_length, **options)
+    cfg = cfg_cls(asset_name="robot", joint_names=[".*"], chunk_length=chunk_length, **options, **(cfg_options or {}))
     return action_cls(cfg, env), applied
 
 
@@ -387,12 +392,27 @@ def test_joint_actions_apply_their_commands_in_order_over_the_physics_steps(mode
     assert action.processed_actions.shape == (NUM_ENVS, chunk_length * 2)
 
 
+def test_joint_chunk_scales_and_clips_each_command() -> None:
+    """Per-joint scale and clip apply to every command of a chunk."""
+    cfg_options = {"scale": {"a": 2.0, "b": 3.0}, "clip": {".*": (-1.0, 1.5)}}
+    action, applied = _joint_action("position", 2, cfg_options=cfg_options)
+    action.process_actions(torch.tensor([[0.25, 0.25, 1.0, 1.0]] * NUM_ENVS))
+    for _ in range(4):
+        action.apply_actions()
+    torch.testing.assert_close(
+        torch.stack(applied)[:, 0, :], torch.tensor([[0.5, 0.75], [0.5, 0.75], [1.5, 1.5], [1.5, 1.5]])
+    )
+
+
 def test_joint_actions_reject_chunks_they_cannot_apply() -> None:
     """A chunk must divide the physics steps, and its commands need a backend that runs the actions between them."""
     action, _ = _joint_action("position", chunk_length=2)
-    for chunk_length in (0, -2, 3):
+    for chunk_length in (0, -2, 3, 2.0):
         with pytest.raises(ValueError, match="positive divisor"):
             JointPositionAction(action.cfg.replace(chunk_length=chunk_length), action._env)
+    # Interpolation reaches its target in chunk_length increments, so one increment is no interpolation.
+    with pytest.raises(ValueError, match="needs a chunk_length"):
+        JointPositionAction(action.cfg.replace(interpolate=True, chunk_length=1), action._env)
     action, _ = _joint_action("effort", 2, _physics_handles_decimation=True, _physics_handles_actions=False)
     with pytest.raises(RuntimeError, match="first command"):
         action.apply_actions()

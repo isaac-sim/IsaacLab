@@ -32,11 +32,12 @@ applies for ``decimation / chunk_length`` physics steps, and ``chunk_length`` mu
        decimation = 16 * 4
 
 With ``num_joints`` joints, the position term takes ``16 * num_joints`` values per environment. The
-environment steps once per chunk:
+environment steps once per chunk. In a rollout loop, ``policy`` is any callable that maps the ``"policy"``
+observation group to that action tensor:
 
 .. code-block:: python
 
-   obs, reward, terminated, truncated, info = env.step(policy(obs))
+   obs, reward, terminated, truncated, info = env.step(policy(obs["policy"]))
 
 To get smooth motion from a low-rate policy, set ``interpolate=True`` on
 :class:`~isaaclab.envs.mdp.actions.JointPositionActionCfg`. The action is then one target per joint,

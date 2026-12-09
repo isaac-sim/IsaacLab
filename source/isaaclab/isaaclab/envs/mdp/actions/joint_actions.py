@@ -60,7 +60,9 @@ class JointAction(ActionTerm):
     """The clip applied to the input action."""
 
     def __init__(self, cfg: actions_cfg.JointActionCfg, env: ManagerBasedEnv) -> None:
-        if cfg.chunk_length != 1 and (cfg.chunk_length < 1 or env.cfg.decimation % cfg.chunk_length):
+        if cfg.chunk_length != 1 and (
+            not isinstance(cfg.chunk_length, int) or cfg.chunk_length < 1 or env.cfg.decimation % cfg.chunk_length
+        ):
             raise ValueError(
                 f"chunk_length must be a positive divisor of the environment step's {env.cfg.decimation} physics"
                 f" steps (decimation), so that each command holds for the same number of steps; got {cfg.chunk_length}."
@@ -202,18 +204,22 @@ class JointAction(ActionTerm):
         """Number of commands per joint in one action: the chunk length, or one if a subclass expands it."""
         return self.cfg.chunk_length
 
-    def _chunk_commands(self, commands: torch.Tensor) -> torch.Tensor:
-        """Turn the processed action, shape ``(N, A, J)``, into the chunk's commands; a subclass may expand it."""
-        return commands
+    def _write_chunk(self, commands: torch.Tensor) -> None:
+        """Write the processed action, shape ``(N, A, J)``, into the chunk's commands; a subclass may expand it."""
+        self._chunk.copy_(commands)
 
     def _process_chunk(self) -> None:
         """Process the raw action into the chunk's commands and restart the chunk."""
-        commands = self._raw_actions.view(self.num_envs, -1, self._num_joints)
-        commands = commands * _per_command(self._scale) + _per_command(self._offset)
+        # in place, into preallocated buffers: a recorded apply_actions reads the chunk, and no step allocates
+        torch.mul(
+            self._raw_actions.view(self.num_envs, -1, self._num_joints), _per_command(self._scale), out=self._commands
+        )
+        self._commands.add_(_per_command(self._offset))
         if self.cfg.clip is not None:
-            commands = commands.clamp(min=self._clip[:, None, :, 0], max=self._clip[:, None, :, 1])
-        # in place: a recorded apply_actions reads this buffer
-        self._chunk[:] = self._chunk_commands(commands)
+            torch.clamp(
+                self._commands, min=self._clip[:, None, :, 0], max=self._clip[:, None, :, 1], out=self._commands
+            )
+        self._write_chunk(self._commands)
         self._physics_step.zero_()
 
     def _next_command(self) -> torch.Tensor:
@@ -242,6 +248,8 @@ class JointAction(ActionTerm):
         self._physics_step = torch.zeros(1, dtype=torch.long, device=self.device)
         self._index = torch.zeros_like(self._physics_step)
         self._command = torch.zeros(self.num_envs, 1, self._num_joints, device=self.device)
+        # the processed action before it is written into the chunk
+        self._commands = torch.zeros(self.num_envs, self._commands_per_action(), self._num_joints, device=self.device)
 
 
 class JointPositionAction(JointAction):
@@ -259,6 +267,10 @@ class JointPositionAction(JointAction):
     """The configuration of the action term."""
 
     def __init__(self, cfg: actions_cfg.JointPositionActionCfg, env: ManagerBasedEnv):
+        if cfg.interpolate and cfg.chunk_length == 1:
+            raise ValueError(
+                "interpolate reaches one target in chunk_length equal increments, so it needs a chunk_length above one."
+            )
         # initialize the action term
         super().__init__(cfg, env)
         # use default joint positions as offset
@@ -269,6 +281,7 @@ class JointPositionAction(JointAction):
             steps = cfg.chunk_length
             self._fractions = (torch.arange(1, steps + 1, device=self.device) / steps).view(1, -1, 1)
             self._restart = torch.ones(self.num_envs, 1, 1, dtype=torch.bool, device=self.device)
+            self._start = torch.zeros(self.num_envs, 1, self._num_joints, device=self.device)
 
     def reset(self, env_ids: Sequence[int] | None = None) -> None:
         super().reset(env_ids)
@@ -283,14 +296,17 @@ class JointPositionAction(JointAction):
     def _commands_per_action(self) -> int:
         return 1 if self.cfg.interpolate else self.cfg.chunk_length
 
-    def _chunk_commands(self, commands: torch.Tensor) -> torch.Tensor:
+    def _write_chunk(self, commands: torch.Tensor) -> None:
         if not self.cfg.interpolate:
-            return commands
+            super()._write_chunk(commands)
+            return
         # From the previous chunk's last target, which the joints may still lag, so the command never steps back.
         joint_pos = self._asset.data.joint_pos.torch[:, self._joint_ids].unsqueeze(1)
-        start = torch.where(self._restart, joint_pos, self._chunk[:, -1:])
+        torch.where(self._restart, joint_pos, self._chunk[:, -1:], out=self._start)
         self._restart.zero_()
-        return start + self._fractions * (commands - start)
+        commands.sub_(self._start)
+        torch.mul(self._fractions, commands, out=self._chunk)
+        self._chunk.add_(self._start)
 
 
 def _per_command(value: torch.Tensor | float) -> torch.Tensor | float:
