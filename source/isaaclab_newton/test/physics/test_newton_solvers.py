@@ -27,6 +27,7 @@ from isaaclab_newton.physics import (
     KaminoPADMMSolverCfg,
     KaminoSCCCfg,
     KaminoSCCSolverCfg,
+    MJWarpConvergenceMonitorCfg,
     MJWarpOverflowMonitorCfg,
     MJWarpSolver,
     MJWarpSolverCfg,
@@ -40,7 +41,7 @@ from isaaclab_newton.physics import (
     VBDSolverCfg,
     XPBDSolverCfg,
 )
-from isaaclab_newton.physics.monitors import MJWarpOverflowMonitor, SolverResidualMonitor
+from isaaclab_newton.physics.monitors import MJWarpConvergenceMonitor, MJWarpOverflowMonitor, SolverResidualMonitor
 from isaaclab_newton.physics.mpm_solver import _make_solver_config, implicit_mpm_solvers, mpm_supports_graph_capture
 from isaaclab_newton.physics.newton_builder import register_builder_attributes
 from isaaclab_newton.physics.newton_solver import solver_kwargs
@@ -265,13 +266,13 @@ def test_mjwarp_reports_only_new_capacity_overflows(caplog) -> None:
     masks.assign(np.array([limits, 0, 0], dtype=np.int32))
     with caplog.at_level(logging.WARNING, logger=monitors_module.__name__):
         monitor.sample(None, None, None, 0.01)
-        monitor.report()
+        monitor.report(1)
         assert not caplog.records
         masks.assign(np.array([nconmax | limits, constraints, 0], dtype=np.int32))
         monitor.sample(None, None, None, 0.01)
-        monitor.report()
+        monitor.report(2)
         monitor.sample(None, None, None, 0.01)
-        monitor.report()
+        monitor.report(3)
         assert len(caplog.records) == 1
         first = caplog.records[0].getMessage()
         assert "nconmax" in first and "constraint rows (njmax)" in first and "njmax_nnz" in first
@@ -279,38 +280,54 @@ def test_mjwarp_reports_only_new_capacity_overflows(caplog) -> None:
         assert "iterations" not in first
         masks.assign(np.array([nconmax, pipeline, pipeline], dtype=np.int32))
         monitor.sample(None, None, None, 0.01)
-        monitor.report()
+        monitor.report(4)
     assert len(caplog.records) == 2
     second = caplog.records[1].getMessage()
     assert "rigid_contact_max" in second and "nconmax" not in second
     assert "1 local worlds; global world: True" in second
 
 
-def test_solver_residual_monitor_keeps_early_and_nonfinite_failures(caplog):
+@pytest.mark.parametrize("measurement", ["residual", "iterations"])
+def test_solver_monitor_keeps_early_failures(measurement, caplog):
     """Retain early peaks, including NaNs, and consume each reported batch exactly once."""
-    cfg = SolverResidualMonitorCfg(tolerance=0.1)
-    current = wp.array([0.3, float("nan"), 0.0], dtype=wp.float32, device="cpu")
-    monitor = SolverResidualMonitor(cfg, None, SimpleNamespace(solver_residual=current))
+    if measurement == "residual":
+        cfg = SolverResidualMonitorCfg(tolerance=0.1)
+        current = wp.array([0.3, float("nan"), 0.0], dtype=wp.float32, device="cpu")
+        monitor = SolverResidualMonitor(cfg, None, SimpleNamespace(solver_residual=current))
+        expected = [0.3, float("inf"), 0.0]
+    else:
+        cfg = MJWarpConvergenceMonitorCfg()
+        current = wp.array([3, 4, 0], dtype=wp.int32, device="cpu")
+        solver = SimpleNamespace(
+            use_mujoco_cpu=False,
+            mjw_data=SimpleNamespace(solver_niter=current),
+            mjw_model=SimpleNamespace(opt=SimpleNamespace(iterations=2)),
+        )
+        monitor = MJWarpConvergenceMonitor(cfg, solver, None)
+        expected = [3, 4, 0]
     monitor.sample(None, None, None, 0.01)
     current.zero_()
     monitor.sample(None, None, None, 0.01)
-    np.testing.assert_allclose(monitor.accumulated.numpy(), [0.3, float("inf"), 0.0])
+    np.testing.assert_allclose(monitor.accumulated.numpy(), expected)
     with caplog.at_level(logging.WARNING, logger=monitors_module.__name__):
-        monitor.report()
-        monitor.report()
+        monitor.report(1)
+        monitor.report(1)
     assert len(caplog.records) == 1
-    assert "2 local worlds; global world: False" in caplog.records[0].getMessage()
+    message = "2 local worlds; global world: False" if measurement == "residual" else "max_iter=4"
+    assert message in caplog.records[0].getMessage()
     cfg.action = "raise"
-    current.assign(np.array([0.0, 0.0, 1.0], dtype=np.float32))
+    current.fill_(5)
     monitor.sample(None, None, None, 0.01)
-    with pytest.raises(RuntimeError, match="global world: True"):
-        monitor.report()
-    monitor.report()
+    with pytest.raises(RuntimeError):
+        monitor.report(2)
+    monitor.report(3)
     for invalid in (
-        cfg.replace(tolerance=-1),
-        cfg.replace(tolerance=float("nan")),
+        SolverResidualMonitorCfg(tolerance=-1),
+        SolverResidualMonitorCfg(tolerance=float("nan")),
         cfg.replace(interval=0),
         cfg.replace(action="ignore"),
+        NewtonCfg(monitors={"iterations": MJWarpConvergenceMonitorCfg(entry="missing")}),
+        NewtonCfg(solver_cfg=XPBDSolverCfg(), monitors={"iterations": MJWarpConvergenceMonitorCfg()}),
     ):
         with pytest.raises(ValueError):
             invalid.validate()
@@ -586,7 +603,7 @@ def test_mpm_checks_sparse_grid_status():
     solver.check_sparse_grid_rebuild_status = lambda: calls.append("check")
 
     driver = solver_driver(MPMSolver, MPMSolverCfg(), solver)
-    driver.check_step(False)
+    driver.check_step()
 
     assert calls == ["check"]
 

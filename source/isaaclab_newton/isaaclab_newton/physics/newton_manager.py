@@ -218,11 +218,9 @@ class NewtonManager(PhysicsManager):
         """Check completed device work, including outer graph replays, after publishing state and time."""
         if self.backend is not None and not self.backend.device.is_capturing:
             backend = self.backend
-            backend.solver_ops.check_step(self._cfg.debug_mode)
-            for name, monitor in backend.monitors.items():
-                if self._sim.get_physics_step_count() >= self._monitor_report_steps[name]:
-                    self._monitor_report_steps[name] = self._sim.get_physics_step_count() + monitor.cfg.interval
-                    monitor.report()
+            backend.solver_ops.check_step()
+            for monitor in backend.monitors.values():
+                monitor.report(self._sim.get_physics_step_count())
 
     def close(self) -> None:
         """Clean up Newton physics resources."""
@@ -246,7 +244,6 @@ class NewtonManager(PhysicsManager):
         """Clear all Newton-specific state (callbacks cleared by super().close())."""
         self._close_backend(dispatch_stop=False)
         self._decimation = 1
-        self._monitor_report_steps: dict[str, int] = {}
         # solver-output requests by owner; the owner is referenced weakly, so a removed asset or sensor is freed
         self._requested_solver_observables: list[tuple[weakref.ref, set[str]]] = []
         # IMU sensors by owner, which end together with the owner's request for the outputs they read
@@ -514,9 +511,8 @@ class NewtonManager(PhysicsManager):
                 observable_kinds=set().union(*(kinds for _, kinds in self._requested_solver_observables)),
                 initial_body_variants=() if self._clone is None else self._clone.initial_body_variants,
             )
-        self._monitor_report_steps = {
-            name: sim.get_physics_step_count() + monitor.cfg.interval for name, monitor in backend.monitors.items()
-        }
+        for monitor in backend.monitors.values():
+            monitor.next_report_step = sim.get_physics_step_count() + monitor.cfg.interval
         if self._handled_actions is not None:
             self._handle_actions()
         self._mark_transforms_changed()

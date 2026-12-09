@@ -22,7 +22,7 @@ class NewtonMonitorCfg:
     """Construct a monitor with ``(cfg, solver, observables)`` before graph capture.
 
     ``sample(contacts, observables, state, dt)`` runs through the existing post-solve callback and must
-    issue graph-safe device work. ``report()`` runs on the host after completed work. A monitor owns
+    issue graph-safe device work. ``report(step)`` runs on the host after completed work. A monitor owns
     its accumulation, interpretation, and reporting; the solver only produces its requested outputs.
     """
 
@@ -71,3 +71,12 @@ class SolverResidualMonitorCfg(NewtonMonitorCfg):
         super().validate_config()
         if not isfinite(self.tolerance) or self.tolerance < 0:
             raise ValueError("Residual tolerance must be finite and nonnegative.")
+
+
+@configclass
+class MJWarpConvergenceMonitorCfg(NewtonMonitorCfg):
+    """Report peak iteration statistics and warn or raise when the solver reaches its iteration limit."""
+
+    class_type: type[NewtonMonitor] | str = "{DIR}.monitors:MJWarpConvergenceMonitor"
+    entry: str | None = None
+    """Named coupled-solver entry to monitor, or ``None`` for a standalone MJWarp solver."""

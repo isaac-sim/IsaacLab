@@ -155,17 +155,6 @@ class MJWarpSolver(NewtonSolver):
         """
         self.native.reset(state, world_mask=world_mask, flags=0)
 
-    def check_step(self, debug: bool) -> None:
-        """Report MuJoCo convergence statistics in debug mode."""
-        if not debug:
-            return
-        solver = self.native
-        niter = solver.mjw_data.solver_niter.numpy()
-        data = {"max": np.max(niter), "mean": np.mean(niter), "min": np.min(niter), "std": np.std(niter)}
-        logger.info(f"Solver convergence data: {data}")
-        if np.max(niter) == solver.mjw_model.opt.iterations:
-            logger.warning(f"Solver didn't converge! max_iter={np.max(niter)}")
-
     @classmethod
     def fixed_tendon_control(cls, cfg: MJWarpSolverCfg, articulation, model: Model) -> MjWarpTendonControl | None:
         """Build the MuJoCo tendon adapter, or ``None`` when no MuJoCo actuator drives the articulation's tendons."""

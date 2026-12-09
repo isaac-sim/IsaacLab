@@ -563,7 +563,7 @@ class NewtonBackend:
         outputs = solver.observables(requested, contacts=self.contacts) if requested else None
         self.solver_observables = outputs.select(observable_kinds) if observable_kinds else None
         for name, cfg in monitor_cfgs.items():
-            monitor = self.monitors[name] = instantiate(cfg, solver, outputs.select(cfg.class_type.observable_kinds))
+            monitor = self.monitors[name] = instantiate(cfg, solver, outputs)
             self.post_solver_substep_callbacks.append(monitor.sample)
         self.contact_observables = outputs if self.contact_sensors else None
         state_0 = self.state_0

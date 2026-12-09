@@ -30,6 +30,7 @@ __all__ = [
     "NewtonBuilderCfg",
     "NewtonCfg",
     "NewtonMonitorCfg",
+    "MJWarpConvergenceMonitorCfg",
     "MJWarpOverflowMonitorCfg",
     "SolverResidualMonitorCfg",
     "NewtonCloneRecord",
@@ -68,7 +69,12 @@ from .kamino_solver_cfg import (
 from .mjwarp_actuator_bridge import MjWarpActuatorBridge
 from .mjwarp_solver import MJWarpSolver
 from .mjwarp_solver_cfg import MJWarpSolverCfg
-from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg, SolverResidualMonitorCfg
+from .monitor_cfg import (
+    MJWarpConvergenceMonitorCfg,
+    MJWarpOverflowMonitorCfg,
+    NewtonMonitorCfg,
+    SolverResidualMonitorCfg,
+)
 from .mpm_solver import MPMSolver, reset_mpm_solver_state
 from .mpm_solver_cfg import MPMSolverCfg
 from .newton_backend import NewtonBackend, NewtonCloneRecord

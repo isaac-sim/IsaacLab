@@ -8,14 +8,19 @@
 from __future__ import annotations
 
 import logging
-from typing import ClassVar, Protocol
+from abc import ABC, abstractmethod
+from typing import Any, ClassVar
 
 import numpy as np
 import warp as wp
-from newton import Contacts, State
 from newton.solvers import SolverBase, SolverMuJoCo
 
-from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg, SolverResidualMonitorCfg
+from .monitor_cfg import (
+    MJWarpConvergenceMonitorCfg,
+    MJWarpOverflowMonitorCfg,
+    NewtonMonitorCfg,
+    SolverResidualMonitorCfg,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,107 +38,116 @@ def _accumulate_overflow(current: wp.array(dtype=wp.int32), accumulated: wp.arra
 
 
 @wp.kernel(enable_backward=False)
-def _accumulate_residual(current: wp.array(dtype=wp.float32), accumulated: wp.array(dtype=wp.float32)):
+def _accumulate_max(current: wp.array(dtype=Any), accumulated: wp.array(dtype=wp.float32)):
     world = wp.tid()
-    value = current[world]
+    value = wp.float32(current[world])
     if not wp.isfinite(value):
         value = wp.inf
     accumulated[world] = wp.max(accumulated[world], value)
 
 
-class NewtonMonitor(Protocol):
-    """One observable consumer, owned by the backend that produces its data.
+class NewtonMonitor(ABC):
+    """One device measurement and its reporting policy, owned by the backend producing its data.
 
-    The backend constructs it with ``(cfg, solver, observables)`` before capture. Monitors declare
-    their required kinds once; the native solver validates support when allocating the shared outputs.
+    Subclasses bind their source array on construction and interpret completed batches in :meth:`message`.
+    The backend constructs them with ``(cfg, solver, observables)`` before capture. Required observable
+    kinds share allocation with other consumers; native diagnostic arrays can be bound directly.
     """
 
-    observable_kinds: ClassVar[frozenset[str]]
-    cfg: NewtonMonitorCfg
+    observable_kinds: ClassVar[frozenset[str]] = frozenset()
 
-    def sample(self, contacts: Contacts | None, observables: SolverBase.Observables, state: State, dt: float) -> None:
-        """Accumulate device data after every native solve, without host reads."""
-        ...
+    def __init__(self, cfg: NewtonMonitorCfg, source: wp.array, kernel: wp.Kernel, dtype: type):
+        self.cfg = cfg
+        self._current = source
+        self._kernel = kernel
+        self.accumulated = wp.zeros(source.size, dtype=dtype, device=source.device)
+        self.next_report_step = cfg.interval
 
-    def report(self) -> None:
-        """Consume accumulated work on the host at the configured reporting boundary."""
-        ...
+    def sample(self, contacts, observables, state, dt) -> None:
+        """Retain every native solve using graph-safe device work."""
+        wp.launch(self._kernel, self._current.size, [self._current, self.accumulated], device=self._current.device)
+
+    def report(self, step: int) -> None:
+        """Consume a due batch once, advancing the deadline before a possible exception."""
+        if step < self.next_report_step:
+            return
+        self.next_report_step = step + self.cfg.interval
+        values = self.accumulated.numpy().copy()
+        self.accumulated.zero_()
+        message = self.message(values)
+        if message is not None:
+            if self.cfg.action == "raise":
+                raise RuntimeError(message)
+            logger.warning("%s", message)
+
+    @abstractmethod
+    def message(self, values: np.ndarray) -> str | None:
+        """Describe a failed condition, or return ``None`` for a successful batch."""
 
 
-class MJWarpOverflowMonitor:
+class MJWarpOverflowMonitor(NewtonMonitor):
     """Keep capacity failures until host completion, including failures before a clean final substep."""
 
     observable_kinds = frozenset({SolverMuJoCo.ObservableKind.OVERFLOW})
 
     def __init__(self, cfg: MJWarpOverflowMonitorCfg, solver: SolverMuJoCo, observables: SolverBase.Observables):
-        self.cfg = cfg
-        self._current = observables.overflow
-        self.accumulated = wp.zeros_like(self._current)
+        super().__init__(cfg, observables.overflow, _accumulate_overflow, wp.int32)
         self._warned_bits = 0
         _, mujoco_warp = solver.import_mujoco()
         self._ignored_bits = int(mujoco_warp.OverflowType.ITERATIONS | mujoco_warp.OverflowType.LS_ITERATIONS)
         self._flags = (*solver.OverflowBits, *mujoco_warp.OverflowType)
 
-    def sample(self, contacts, observables, state, dt) -> None:
-        """Accumulate on the device after each native solve; no host reads or Python data decisions."""
-        wp.launch(
-            _accumulate_overflow,
-            self.accumulated.size,
-            [self._current, self.accumulated],
-            device=self.accumulated.device,
-        )
-
-    def report(self) -> None:
-        """Consume the completed batch and warn once per buffer, or raise for each failing batch."""
-        masks = self.accumulated.numpy().copy()
-        self.accumulated.zero_()
+    def message(self, masks: np.ndarray) -> str | None:
+        """Name each exhausted buffer once for warnings, or on every failing batch for exceptions."""
         active = int(np.bitwise_or.reduce(masks)) & ~self._ignored_bits
         reported = active if self.cfg.action == "raise" else active & ~self._warned_bits
         if not reported:
-            return
+            return None
         buffers = [_OVERFLOW_LABELS.get(flag.name, flag.name.lower()) for flag in self._flags if int(flag) & reported]
-        message = (
+        self._warned_bits |= reported
+        return (
             f"MJWarp capacity overflow: {', '.join(buffers)} "
             f"({np.count_nonzero(masks[:-1] & reported)} local worlds; "
             f"global world: {bool(int(masks[-1]) & reported)}). "
             "Increase the named capacity; dropped contacts or constraints invalidate the simulation."
         )
-        if self.cfg.action == "raise":
-            raise RuntimeError(message)
-        self._warned_bits |= reported
-        logger.warning("%s", message)
 
 
-class SolverResidualMonitor:
+class SolverResidualMonitor(NewtonMonitor):
     """Retain each world's worst residual, independently of the solver producing the observable."""
 
     observable_kinds = frozenset({SolverBase.ObservableKind.SOLVER_RESIDUAL})
 
     def __init__(self, cfg: SolverResidualMonitorCfg, solver: SolverBase, observables: SolverBase.Observables):
-        self.cfg = cfg
-        self._current = observables.solver_residual
-        self.accumulated = wp.zeros_like(self._current)
+        super().__init__(cfg, observables.solver_residual, _accumulate_max, wp.float32)
 
-    def sample(self, contacts, observables, state, dt) -> None:
-        """Accumulate each world's maximum, retaining nonfinite results as failures."""
-        wp.launch(
-            _accumulate_residual,
-            self.accumulated.size,
-            [self._current, self.accumulated],
-            device=self.accumulated.device,
-        )
-
-    def report(self) -> None:
-        """Consume the batch and report worlds exceeding the configured tolerance."""
-        peaks = self.accumulated.numpy().copy()
-        self.accumulated.zero_()
+    def message(self, peaks: np.ndarray) -> str | None:
+        """Report worlds exceeding the configured tolerance."""
         failed = peaks > self.cfg.tolerance
         if not failed.any():
-            return
-        message = (
+            return None
+        return (
             f"Solver residual exceeded {self.cfg.tolerance}: maximum {peaks.max()} "
             f"({np.count_nonzero(failed[:-1])} local worlds; global world: {bool(failed[-1])})."
         )
-        if self.cfg.action == "raise":
-            raise RuntimeError(message)
-        logger.warning("%s", message)
+
+
+class MJWarpConvergenceMonitor(NewtonMonitor):
+    """Retain peak iteration counts from MuJoCo's native diagnostics, including coupled entries."""
+
+    def __init__(self, cfg: MJWarpConvergenceMonitorCfg, solver: SolverBase, observables):
+        solver = solver if cfg.entry is None else solver.solver(cfg.entry)
+        if solver.use_mujoco_cpu:
+            source = wp.array(solver.mj_data.solver_niter, copy=False, device="cpu")
+            self._limit = solver.mj_model.opt.iterations
+        else:
+            source = solver.mjw_data.solver_niter.flatten()
+            self._limit = solver.mjw_model.opt.iterations
+        super().__init__(cfg, source, _accumulate_max, wp.float32)
+
+    def message(self, peaks: np.ndarray) -> str | None:
+        """Log convergence statistics and report iteration exhaustion."""
+        data = {"max": peaks.max(), "mean": peaks.mean(), "min": peaks.min(), "std": peaks.std()}
+        logger.info("Solver convergence data%s: %s", "" if self.cfg.entry is None else f" ({self.cfg.entry})", data)
+        label = "MuJoCo" if self.cfg.entry is None else f"MuJoCo entry {self.cfg.entry!r}"
+        return f"{label} iteration limit reached: max_iter={peaks.max()}" if peaks.max() >= self._limit else None

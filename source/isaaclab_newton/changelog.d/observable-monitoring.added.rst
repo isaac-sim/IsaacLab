@@ -1,1 +1,1 @@
-* Added explicit Newton observable monitors with graph-safe substep accumulation and configurable host reporting intervals for MJWarp overflow and solver residuals. Monitors share output allocation with existing consumers.
+* Added explicit Newton monitors with graph-safe substep accumulation and configurable host reporting intervals for MJWarp overflow, solver residuals, and MuJoCo iteration statistics. Monitors share output allocation with existing consumers and replace solver-specific debug reporting.

@@ -15,7 +15,7 @@ from isaaclab.utils import configclass
 
 from isaaclab_newton.physics.newton_collision_cfg import NewtonCollisionPipelineCfg
 
-from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg
+from .monitor_cfg import MJWarpConvergenceMonitorCfg, MJWarpOverflowMonitorCfg, NewtonMonitorCfg
 
 if TYPE_CHECKING:
     from isaaclab_newton.physics import NewtonManager, NewtonSolver
@@ -135,7 +135,7 @@ class NewtonCfg(PhysicsCfg):
     """Re-collide every N solver substeps within a physics tick (``0`` = once per tick)."""
 
     monitors: dict[str, NewtonMonitorCfg] = {}
-    """Named observable consumers, constructed before capture and recreated on a hard reset."""
+    """Named solver measurements, constructed before capture and recreated on a hard reset."""
 
     debug_mode: bool = False
     """Whether to enable debug mode for the solver."""
@@ -299,9 +299,20 @@ class NewtonCfg(PhysicsCfg):
 
     def resolve_monitors(self) -> dict[str, NewtonMonitorCfg]:
         """Resolve legacy debug reporting after solver selection, without mutating authored configuration."""
+        from .coupling.coupler_cfg import CouplerCfg
         from .mjwarp_solver_cfg import MJWarpSolverCfg
 
         monitors = self.monitors.copy()
+        sources = (
+            {entry.name: entry.solver_cfg for entry in self.solver_cfg.entries}
+            if isinstance(self.solver_cfg, CouplerCfg)
+            else {None: self.solver_cfg}
+        )
+        if self.debug_mode:
+            explicit = {cfg.entry for cfg in monitors.values() if isinstance(cfg, MJWarpConvergenceMonitorCfg)}
+            for entry, solver_cfg in sources.items():
+                if isinstance(solver_cfg, MJWarpSolverCfg) and entry not in explicit:
+                    monitors.setdefault(f"mjwarp_convergence:{entry}", MJWarpConvergenceMonitorCfg(entry=entry))
         if (
             self.debug_mode
             and isinstance(self.solver_cfg, MJWarpSolverCfg)
@@ -310,3 +321,17 @@ class NewtonCfg(PhysicsCfg):
         ):
             monitors.setdefault("mjwarp_overflow", MJWarpOverflowMonitorCfg())
         return monitors
+
+    def validate_config(self) -> None:
+        """Validate convergence monitor targets against the declared solver configuration."""
+        from .coupling.coupler_cfg import CouplerCfg
+        from .mjwarp_solver_cfg import MJWarpSolverCfg
+
+        sources = (
+            {entry.name: entry.solver_cfg for entry in self.solver_cfg.entries}
+            if isinstance(self.solver_cfg, CouplerCfg)
+            else {None: self.solver_cfg}
+        )
+        for cfg in self.monitors.values():
+            if isinstance(cfg, MJWarpConvergenceMonitorCfg) and not isinstance(sources.get(cfg.entry), MJWarpSolverCfg):
+                raise ValueError(f"MJWarp convergence monitor target {cfg.entry!r} must select a MuJoCo solver.")

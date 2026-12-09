@@ -395,8 +395,9 @@ def test_reset_lets_consumers_bind_each_new_backend_before_the_solver_exists(mon
         pytest.param(P(MPMSolverCfg, max_iterations=2, voxel_size=0.05), SolverImplicitMPM, False, id="mpm"),
     ],
 )
-def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver_cls, collision_pipeline):
+def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver_cls, collision_pipeline, caplog):
     """Every solver configuration builds its Newton solver through the manager and advances a step."""
+    caplog.set_level(logging.INFO, logger="isaaclab_newton.physics.monitors")
     solver_cfg = solver_cfg_factory()
     sim_cfg = SimulationCfg(
         dt=1.0 / 120.0,
@@ -404,7 +405,7 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
         physics=NewtonCfg(
             solver_cfg=solver_cfg,
             use_cuda_graph=False,
-            debug_mode=isinstance(solver_cfg, MJWarpSolverCfg) and solver_cfg.use_mujoco_cpu,
+            debug_mode=isinstance(solver_cfg, MJWarpSolverCfg),
             monitors={"residual": SolverResidualMonitorCfg(tolerance=1.0e6, interval=2)}
             if solver_cls is SolverKamino
             else {},
@@ -454,6 +455,8 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
         assert isinstance(sim.backend_manager, NewtonManager)
         assert isinstance(backend.solver, solver_cls)
         assert (backend.collision_pipeline is not None) is collision_pipeline
+        if solver_cls is SolverMuJoCo:
+            assert any("Solver convergence data" in record.getMessage() for record in caplog.records)
         if solver_cls is SolverKamino:
             residual = backend.solver_observables.solver_residual.numpy()
             assert np.isfinite(residual).all() and (residual >= 0).all()

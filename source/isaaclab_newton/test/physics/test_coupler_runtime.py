@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 import warp as wp
 from isaaclab_newton.physics import (
+    MJWarpSolverCfg,
     NewtonBackend,
     NewtonBackendCfg,
     NewtonCfg,
@@ -28,7 +29,7 @@ from isaaclab_newton.physics.coupling import (
     CouplerProxyMappingCfg,
 )
 from newton import CollisionPipeline, Mesh, ModelBuilder
-from newton.solvers import SolverXPBD
+from newton.solvers import SolverMuJoCo, SolverXPBD
 from newton.solvers.experimental.coupled import SolverCoupledADMM, SolverCoupledProxy
 
 from isaaclab.sim import SimulationContext
@@ -36,13 +37,14 @@ from isaaclab.sim import SimulationContext
 
 def _bind_coupler(builder: ModelBuilder, solver_cfg: CouplerProxyCfg | CouplerAdmmCfg) -> NewtonManager:
     """Build a manager over a backend finalized from ``builder`` whose coupler solver and contacts are constructed."""
-    cfg = NewtonCfg(solver_cfg=solver_cfg)
+    cfg = NewtonCfg(solver_cfg=solver_cfg, debug_mode=True)
     manager = NewtonManager(cfg)
     manager._device = "cpu"
     manager._sim = SimpleNamespace(
         get_or_create_backend=lambda _: builder,
         get_clone_plan=lambda: SimpleNamespace(env_template="/Lab/Cells/Cell{}"),
         _prepare_newton_visualizer_for_capture=lambda: None,
+        get_physics_step_count=lambda: 0,
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(SimulationContext, "instance", lambda: manager._sim)
@@ -124,18 +126,18 @@ def test_proxy_destination_can_receive_only_proxy_bodies():
     ("algorithm", "expected_solver_type"),
     [
         pytest.param("proxy", SolverCoupledProxy, id="proxy"),
+        pytest.param("proxy_mjwarp", SolverCoupledProxy, id="proxy_mjwarp"),
         pytest.param("admm", SolverCoupledADMM, id="admm"),
         pytest.param("admm_capacity", SolverCoupledADMM, id="admm_capacity"),
     ],
 )
-def test_real_coupler_constructs_resets_and_steps(
-    algorithm: str,
-    expected_solver_type: type,
-):
+def test_real_coupler_constructs_resets_and_steps(algorithm: str, expected_solver_type: type, caplog):
     """Resolve cloned/global selectors and step without overwriting nested-solver joint state."""
     builder = _build_overlapping_bodies(mesh_contact=algorithm == "admm_capacity")
     entries = _entry_configs()
-    if algorithm == "proxy":
+    if algorithm == "proxy_mjwarp":
+        entries[0].solver_cfg = MJWarpSolverCfg(use_mujoco_contacts=False, iterations=2, ls_iterations=1)
+    if algorithm.startswith("proxy"):
         solver_cfg = CouplerProxyCfg(
             entries=entries,
             proxies=[
@@ -180,7 +182,8 @@ def test_real_coupler_constructs_resets_and_steps(
     assert solver.entry_names() == ("source", "destination")
     for name in solver.entry_names():
         nested_solver = solver.solver(name)
-        assert isinstance(nested_solver, SolverXPBD)
+        expected = SolverMuJoCo if algorithm == "proxy_mjwarp" and name == "source" else SolverXPBD
+        assert isinstance(nested_solver, expected)
         assert nested_solver.model is solver.view(name)
 
     collision_pipeline = backend.collision_pipeline
@@ -209,6 +212,11 @@ def test_real_coupler_constructs_resets_and_steps(
     backend.control = control
     backend._run_solver_substeps(contacts, observables=None)
     state_1 = backend.state_0
+    if algorithm == "proxy_mjwarp":
+        with caplog.at_level("INFO", logger="isaaclab_newton.physics.monitors"):
+            for monitor in backend.monitors.values():
+                monitor.report(1)
+        assert any("Solver convergence data (source)" in record.getMessage() for record in caplog.records)
 
     body_q_after = state_1.body_q.numpy()
     assert solver.entry_output_state_valid() is True
