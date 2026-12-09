@@ -519,26 +519,24 @@ class OvPhysxManager(PhysicsManager):
             registry.RegisterPlugins(schema_paths)
         cls._physx_schemas_registered = True
 
-    def _apply_collision_filter_impl(self, plan, policy) -> None:
+    def apply_collision_filter(self, plan, policy) -> None:
         from isaaclab.physics import usd_collision_filter  # noqa: PLC0415
 
         stage = self._sim.stage
         self._collision_filter = policy
-        self._compiles_collision_filter = usd_collision_filter.requires_collider_groups(stage, plan, policy)
-        if self._compiles_collision_filter:
-            logger.warning(
-                "%s requires full-stage OVPhysX import, which slows startup and disables shared OVStage rendering.",
-                "The scene collision filter"
-                if policy
-                else "Combining authored USD collision groups with environment isolation",
-            )
-            self.require_full_stage()
-        else:
+        cause = usd_collision_filter.requires_collider_groups(stage, plan, policy)
+        self._compiles_collision_filter = cause is not None
+        if cause is None:
             # USD groups separate original worlds (all native ID zero). Native IDs isolate
             # their copies without quadratic broadphase work for overlapping environments.
             usd_collision_filter.author_environment_isolation(
                 stage, self._sim.cfg.physics_prim_path, plan, PHYSX_INVERT_COLLISION_GROUPS
             )
+            return
+        logger.warning(
+            "%s requires full-stage OVPhysX import, which slows startup and disables shared rendering.", cause
+        )
+        self.require_full_stage()
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the physics manager with simulation context.

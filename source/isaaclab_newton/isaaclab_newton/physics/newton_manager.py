@@ -117,7 +117,7 @@ class NewtonManager(PhysicsManager):
         if not prim.AddAppliedSchema("PhysicsDeformableBodyAPI"):
             raise RuntimeError(f"Failed to set deformable body API on prim '{prim.GetPath().pathString}'.")
 
-    def _apply_collision_filter_impl(self, plan, policy: CollisionFilter | None) -> None:
+    def apply_collision_filter(self, plan, policy: CollisionFilter | None) -> None:
         self.collision_filter = policy
 
     def initialize(self, sim_context: SimulationContext) -> None:

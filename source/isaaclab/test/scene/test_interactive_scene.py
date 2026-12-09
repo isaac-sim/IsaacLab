@@ -22,7 +22,7 @@ from isaaclab.markers import SPHERE_MARKER_CFG, VisualizationMarkers
 from isaaclab.scene import CollisionGroupCfg, InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
-from isaaclab.utils import configclass, instantiate, replace
+from isaaclab.utils import configclass, instantiate, replace, validate
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 pytest.importorskip("ovphysx")
@@ -460,7 +460,9 @@ def test_collision_filter_changes_contacts(tmp_path, physics):
 def test_deprecated_collision_settings_warn_and_keep_field_positions():
     """Removed collision switches stay accepted, warn, and keep positional construction of asset configs."""
     with pytest.warns(FutureWarning, match="filter_collisions is deprecated"):
-        InteractiveSceneCfg(num_envs=1, env_spacing=1.0, filter_collisions=True)
+        validate(InteractiveSceneCfg(num_envs=1, env_spacing=1.0, filter_collisions=True))
+    with pytest.warns(FutureWarning, match="collision_group is deprecated"):
+        validate(AssetBaseCfg(prim_path="/World/Asset", collision_group=-1))
     with pytest.warns(DeprecationWarning, match="filter_collisions\\(\\) is deprecated"):
         cloner.filter_collisions(None, "/physicsScene", "/World/collisions", [])
     names = [field.name for field in dataclasses.fields(AssetBaseCfg)]

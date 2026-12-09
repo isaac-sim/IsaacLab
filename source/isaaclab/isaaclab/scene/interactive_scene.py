@@ -811,21 +811,6 @@ class InteractiveScene:
             ),
         )
 
-        # Asset configurations override __post_init__ without chaining, so the scene reports this ignored field.
-        member_cfgs = [
-            (name, cfg)
-            for name, item in ordered_items
-            for cfg in (item.rigid_objects.values() if isinstance(item, RigidObjectCollectionCfg) else (item,))
-        ]
-        deprecated = sorted({name for name, cfg in member_cfgs if getattr(cfg, "collision_group", None) is not None})
-        if deprecated:
-            warnings.warn(
-                f"collision_group is deprecated and ignored (set on {', '.join(deprecated)}); cloned worlds are always"
-                " isolated and assets outside the environment namespace collide with every world.",
-                FutureWarning,
-                stacklevel=2,
-            )
-
         for asset_name, asset_cfg in ordered_items:
             # create asset
             if isinstance(asset_cfg, TerrainImporterCfg):

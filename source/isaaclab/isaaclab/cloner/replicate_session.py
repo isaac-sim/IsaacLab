@@ -11,11 +11,12 @@ import copy
 import itertools
 import warnings
 from collections.abc import Callable, Iterable, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 
 from .. import sim as sim_utils
+from ..physics.collision_filter import CollisionGroupCfg, compile_collision_filter
 from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.lidar.lidar_cfg import LidarCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
@@ -27,9 +28,6 @@ from .cloner_cfg import DEFAULT_ENV_TEMPLATE, CloneCfg, expand_env_regex_ns
 from .cloner_strategies import sequential
 from .replicate_context import ReplicateContext
 from .usd import UsdReplicateContext
-
-if TYPE_CHECKING:
-    from ..physics import CollisionGroupCfg
 
 
 def num_spawn_variants(spawn_cfg: Any) -> int:
@@ -109,7 +107,8 @@ def replicate(
     split = sum(context.replicate_priority < 0 for context in contexts)
     for context in contexts[:split]:
         sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
-    sim.backend_manager.apply_collision_filter(plan, collision_filter)
+    policy = compile_collision_filter(collision_filter, plan.env_template) if collision_filter else None
+    sim.backend_manager.apply_collision_filter(plan, policy)
     for context in contexts[split:]:
         sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
     root = sim.cfg.physics.mesh_variant_source_root

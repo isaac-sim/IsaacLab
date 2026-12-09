@@ -111,12 +111,19 @@ class InteractiveSceneCfg:
             warnings.warn(
                 "InteractiveSceneCfg.replicate_physics is deprecated and ignored.", DeprecationWarning, stacklevel=2
             )
+
+    def validate_config(self) -> None:
+        """Report the deprecated :attr:`filter_collisions` and reject filters naming undeclared groups."""
         if self.filter_collisions is not None:
             warnings.warn(
                 "InteractiveSceneCfg.filter_collisions is deprecated and ignored; cloned worlds are always isolated.",
                 FutureWarning,
                 stacklevel=2,
             )
+        groups = self.collision_filter or {}
+        unknown = sorted({name for group in groups.values() for name in group.filtered_groups} - groups.keys())
+        if unknown:
+            raise ValueError(f"collision_filter references undeclared groups: {', '.join(unknown)}.")
 
     filter_collisions: bool | None = None
     """Deprecated and ignored. Cloned worlds are always isolated; see :attr:`collision_filter`."""

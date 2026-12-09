@@ -78,12 +78,13 @@ def _collision_filter_pairs(
     universe: Iterable[int],
     shape_worlds: Sequence[int] | None = None,
     shape_owners: Mapping[int, int] | None = None,
-    preapplied_owners: set[int] | None = None,
 ) -> frozenset[tuple[int, int]]:
-    """Expand path memberships into exact deny pairs within each collision world."""
+    """Expand path memberships into exact deny pairs within each collision world.
+
+    Shapes of one owner, a source copy whose local pairs were already added, need no pairs among themselves.
+    """
     universe = set(universe)
     memberships_by_shape = _memberships_by_shape(policy, collider_shapes, universe)
-    preapplied_owners = preapplied_owners or set()
     profiles: dict[tuple[int | None, tuple[str, ...], int | None], set[int]] = defaultdict(set)
     for shape_index in sorted(universe):
         memberships = memberships_by_shape[shape_index]
@@ -92,7 +93,6 @@ def _collision_filter_pairs(
         if shape_worlds is not None and int(shape_worlds[shape_index]) >= 0:
             collision_world = int(shape_worlds[shape_index])
         owner = None if shape_owners is None else shape_owners.get(shape_index)
-        owner = owner if owner in preapplied_owners else None
         profiles[collision_world, group_profile, owner].add(shape_index)
 
     pairs: set[tuple[int, int]] = set()
@@ -195,10 +195,9 @@ class NewtonCollisionFilter:
     def apply_to_replicated_builder(self, builder: ModelBuilder) -> None:
         """Add cross-source, global, and path-dependent pairs after native assembly."""
         final_shapes = dict(self._global_shapes)
-        owners, preapplied = {}, set()
+        owners = {}
         for owner, (source, destination, offset) in enumerate(self._copies):
             if source in self._preapplied_sources:
-                preapplied.add(owner)
                 owners.update(
                     (offset + index, owner) for index in _colliding_shape_indices(self._source_builders[source])
                 )
@@ -211,7 +210,7 @@ class NewtonCollisionFilter:
             if extra:
                 final_shapes[path] = (*final_shapes.get(path, ()), *extra)
         pairs = _collision_filter_pairs(
-            self._policy, final_shapes, _colliding_shape_indices(builder), builder.shape_world, owners, preapplied
+            self._policy, final_shapes, _colliding_shape_indices(builder), builder.shape_world, owners
         )
         _add_pairs(
             builder,

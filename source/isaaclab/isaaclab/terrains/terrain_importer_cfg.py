@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import MISSING
 from typing import TYPE_CHECKING, Literal
 
@@ -128,3 +129,12 @@ class TerrainImporterCfg:
                 self.visual_material = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 0.0, 0.0))
             else:
                 self.visual_material = None
+
+    def validate_config(self) -> None:
+        """Report the deprecated :attr:`collision_group`."""
+        if self.collision_group is not None:
+            warnings.warn(
+                "TerrainImporterCfg.collision_group is deprecated and ignored; the terrain collides with every world.",
+                FutureWarning,
+                stacklevel=2,
+            )

@@ -64,13 +64,7 @@ def compile_collision_filter(groups: dict[str, CollisionGroupCfg], env_template:
 
     Returns:
         The compiled groups, in declaration order.
-
-    Raises:
-        ValueError: If a group filters a group that is not declared.
     """
-    unknown = sorted({name for group in groups.values() for name in group.filtered_groups} - groups.keys())
-    if unknown:
-        raise ValueError(f"Collision filter references unknown groups: {', '.join(unknown)}.")
     env_regex_ns = env_template.format("[^/]+")
     policy = {}
     for name, group in groups.items():

@@ -313,7 +313,7 @@ def test_ovphysx_keeps_native_cloning_unless_isolation_meets_authored_groups(aut
     manager = OvPhysxManager(OvPhysxCfg())
     manager._sim = SimpleNamespace(stage=stage, cfg=SimpleNamespace(physics_prim_path="/physicsScene"))
 
-    manager.apply_collision_filter(plan)
+    manager.apply_collision_filter(plan, None)
 
     assert manager._requires_full_stage == authored_group
     assert stage.GetPrimAtPath("/World/collisions").IsValid() != authored_group

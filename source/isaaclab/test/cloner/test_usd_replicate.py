@@ -23,6 +23,7 @@ from isaaclab.physics.usd_collision_filter import (
     author_environment_isolation,
     requires_collider_groups,
 )
+from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SpawnerCfg
 from isaaclab.utils import validate
 
@@ -149,10 +150,10 @@ def test_collision_group_rejects_a_bare_string():
         validate(CollisionGroupCfg(prim_path_exprs=r"/World/Robot/.*"))
 
 
-def test_compile_rejects_unknown_filtered_groups():
+def test_scene_rejects_filters_of_undeclared_groups():
     groups = {"robot": CollisionGroupCfg(prim_path_exprs=(r"/World/Robot/.*",), filtered_groups=("missing_support",))}
-    with pytest.raises(ValueError, match="unknown groups: missing_support"):
-        compile_collision_filter(groups, "/World/envs/env_{}")
+    with pytest.raises(ValueError, match="undeclared groups: missing_support"):
+        validate(InteractiveSceneCfg(num_envs=1, env_spacing=1.0, collision_filter=groups))
 
 
 def _collider(stage: Usd.Stage, path: str) -> None:

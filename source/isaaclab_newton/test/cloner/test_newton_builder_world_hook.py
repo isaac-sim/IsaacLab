@@ -422,7 +422,7 @@ def test_importer_filtered_pairs_remain_replicated_alongside_declarative_policy(
     with build_simulation_context(
         device="cpu", sim_cfg=SimulationCfg(physics=NewtonCfg(load_visual_shapes=False))
     ) as sim:
-        sim.backend_manager.apply_collision_filter(plan, groups)
+        sim.backend_manager.apply_collision_filter(plan, compile_collision_filter(groups, plan.env_template))
         builder, *_ = replicate_module._replicate_newton(stage, np.arange(2), sim, plan=plan, asset_prototype_ids=(0,))
 
     assert _denied_labels(builder) == {

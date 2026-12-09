@@ -43,18 +43,21 @@ class _Profile(NamedTuple):
     authored_groups: tuple[str, ...]
 
 
-def requires_collider_groups(stage: Usd.Stage, plan: ClonePlan, policy: CollisionFilter | None) -> bool:
-    """Return whether filtering needs :func:`author_collider_groups` instead of :func:`author_environment_isolation`.
+def requires_collider_groups(stage: Usd.Stage, plan: ClonePlan, policy: CollisionFilter | None) -> str | None:
+    """Return why filtering needs :func:`author_collider_groups` instead of :func:`author_environment_isolation`.
 
     Scene groups always do. Without them, isolating several worlds does too when the stage already has collision
-    groups, whose meaning the environment-root groups would change. A backend that leaves its native replication
-    path for per-collider groups decides that from this predicate alone.
+    groups, whose meaning the environment-root groups would change. Backends that leave their native replication
+    path for per-collider groups decide and report that from this cause alone.
+
+    Returns:
+        The cause, or ``None`` when environment isolation suffices.
     """
     if policy:
-        return True
-    if len(plan.topology.world_prototype_layout) < 2:
-        return False
-    return stage.GetPrimAtPath(ENVIRONMENT_COLLISION_ROOT).IsValid() or any(_discover(stage)[1])
+        return "The scene collision filter"
+    if len(plan.topology.world_prototype_layout) > 1 and any(_discover(stage)[1]):
+        return "Combining authored USD collision groups with environment isolation"
+    return None
 
 
 def assets_missing_usd_destinations(stage: Usd.Stage, plan: ClonePlan) -> tuple[int, ...]:
@@ -120,8 +123,7 @@ def author_collider_groups(
     Authored groups follow standard ``UsdPhysics`` semantics, including merge groups and
     ``physics:invertFilteredGroups``. Groups that contain a managed collider are emptied in the stage
     root layer, preserving referenced asset layers and :class:`UsdPhysics.PhysicsFilteredPairsAPI`
-    relationships; enclosing instances are expanded only for those groups. A previous
-    :func:`author_environment_isolation` namespace is deactivated and recompiled.
+    relationships; enclosing instances are expanded only for those groups.
 
     Args:
         stage: Stage containing assembled collider prims.
@@ -131,18 +133,12 @@ def author_collider_groups(
         invert_attr: Physics-scene attribute that reads every group's filtered groups as an allow-list.
 
     Raises:
-        RuntimeError: If the physics scene is missing, the generated namespace is occupied, a collider
-            lies outside the planned worlds, or authored groups are already read through ``invert_attr``.
+        RuntimeError: If a collider lies outside the planned worlds, or authored groups are already read
+            through ``invert_attr``.
     """
     from pxr import Sdf, Usd, UsdPhysics  # noqa: PLC0415
 
     from ..sim.utils.prims import make_ancestors_uninstanceable  # noqa: PLC0415
-
-    scene_prim = stage.GetPrimAtPath(physics_scene_path)
-    if not scene_prim.IsValid():
-        raise RuntimeError(f"Cannot apply collision filtering: no physics scene at {physics_scene_path!r}.")
-    if stage.GetPrimAtPath(GENERATED_COLLISION_ROOT).IsValid():
-        raise RuntimeError(f"Collision-filter namespace already exists at {GENERATED_COLLISION_ROOT!r}.")
 
     collider_paths, groups = _discover(stage)
     if not collider_paths:
@@ -150,11 +146,7 @@ def author_collider_groups(
     memberships = _authored_memberships(groups, collider_paths)
     held = sorted({group for members in memberships.values() for group in members})
     with Usd.EditContext(stage, Usd.EditTarget(stage.GetRootLayer())):
-        # An earlier isolation-only pass is recompiled here, so retire its groups and its scene inversion.
-        if (previous := stage.GetPrimAtPath(ENVIRONMENT_COLLISION_ROOT)).IsValid():
-            previous.SetActive(False)
-            scene_prim.GetAttribute(invert_attr).Clear()
-        if held and scene_prim.GetAttribute(invert_attr).Get():
+        if held and stage.GetPrimAtPath(physics_scene_path).GetAttribute(invert_attr).Get():
             raise RuntimeError(f"Cannot compose authored collision groups that {invert_attr!r} already inverts.")
         # Groups inside instances are read-only proxies that the rule table does not see; expand them.
         for path in held:
@@ -201,13 +193,8 @@ def _discover(stage: Usd.Stage) -> tuple[tuple[str, ...], dict[str, UsdPhysics.C
         if prim.HasAPI(UsdPhysics.CollisionAPI):
             colliders.append(str(prim.GetPath()))
         elif prim.IsA(UsdPhysics.CollisionGroup):
-            path = str(prim.GetPath())
-            if not any(clone_path.relative_to(path, root) is not None for root in _OWNED_ROOTS):
-                groups[path] = UsdPhysics.CollisionGroup(prim)
+            groups[str(prim.GetPath())] = UsdPhysics.CollisionGroup(prim)
     return tuple(colliders), groups
-
-
-_OWNED_ROOTS = (GENERATED_COLLISION_ROOT, ENVIRONMENT_COLLISION_ROOT)
 
 
 def _shared_templates(plan: ClonePlan) -> tuple[str, ...]:

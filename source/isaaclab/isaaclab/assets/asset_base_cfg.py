@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import MISSING
 from typing import TYPE_CHECKING, Any
 
@@ -103,6 +104,16 @@ class AssetBaseCfg:
     When ``None`` (the default), shape checks follow Python's ``__debug__``
     flag — enabled in normal mode, disabled with ``python -O``.
     """
+
+    def validate_config(self) -> None:
+        """Report the deprecated :attr:`collision_group`."""
+        if self.collision_group is not None:
+            warnings.warn(
+                f"{type(self).__name__}.collision_group is deprecated and ignored; see"
+                " InteractiveSceneCfg.collision_filter.",
+                FutureWarning,
+                stacklevel=2,
+            )
 
     def _post_spawn(self, stage: Any) -> None:
         """Hook invoked by :class:`~isaaclab.assets.Asset` after its spawner returns a valid prim.
