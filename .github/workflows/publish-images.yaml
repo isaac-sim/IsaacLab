@@ -20,7 +20,6 @@ on:
 permissions:
   contents: read
 
-# Branches the nightly image publisher builds. Whitespace per entry is stripped.
 env:
   NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
   CRON_BRANCHES: ${{ github.event.repository.default_branch }},release/3.0.0,release/3.1.0
