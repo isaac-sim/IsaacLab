@@ -1,3 +1,17 @@
 * Added OvPhysX support to :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_material`, for all the bodies
   of an asset, and a writable ``gravity_w`` scene field on OvPhysX, whose commits set the scene-wide gravity to that
   of the first committed world.
+* Added :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs`, the mean of the logs over the steps since the last
+  read. The environment reduces and sums its logs inside the step's CUDA graph, so logging neither syncs the host nor
+  copies per step, and ``extras["log"]`` holds views of the last step's values.
+* Added :attr:`~isaaclab_experimental.envs.MDP2RLEnvCfg.images` and
+  :attr:`~isaaclab_experimental.envs.MDP2RLEnvCfg.image_interval`, camera images tiled by an
+  :class:`~isaaclab.visualizers.ImageViewCfg`, which :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_images` renders
+  on demand, at most once per interval.
+* Added :attr:`~isaaclab_experimental.envs.MDP2EnvCfg.video_recorders`, which record videos of MDP2 environments as
+  MDP1's do.
+* Added the :mod:`~isaaclab_experimental.mdp2.mdp.metrics` terms, MDP1's command metrics and success rates:
+  :data:`~isaaclab_experimental.mdp2.mdp.episode_mean`, :data:`~isaaclab_experimental.mdp2.mdp.reached`,
+  :data:`~isaaclab_experimental.mdp2.mdp.below`, :data:`~isaaclab_experimental.mdp2.mdp.lin_vel_xy_command_error`, and
+  :data:`~isaaclab_experimental.mdp2.mdp.ang_vel_z_command_error`.
+* Added a build error for recorded quantities that log under one tag.
