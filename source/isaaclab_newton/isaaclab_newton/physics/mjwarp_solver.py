@@ -108,9 +108,9 @@ class MJWarpSolver(NewtonSolver):
             kwargs["disable_sensors"] = True
         return self.solver_class(model, **kwargs)
 
-    def init_diagnostics(self, observables: SolverBase.Observables | None) -> None:
+    def init_diagnostics(self, observables: SolverBase.Observables) -> None:
         """Allocate a private accumulator for the overflow output supplied on every substep."""
-        self._overflow = wp.zeros_like(observables.overflow) if observables is not None else None
+        self._overflow = wp.zeros_like(observables.overflow)
 
     def supports_capture(self) -> bool:
         return not self.cfg.use_mujoco_cpu

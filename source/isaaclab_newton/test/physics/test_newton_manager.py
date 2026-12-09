@@ -676,54 +676,48 @@ def test_hydroelastic_contacts_keep_per_contact_stiffness_when_nconmax_grows(dev
 @pytest.mark.parametrize("replay", [False, True], ids=["eager", "replay"])
 def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, replay: bool, caplog) -> None:
     """Diagnostics survive consumer release and a clean final substep, eagerly and on the first replay."""
-    builder = newton.ModelBuilder()
-    builder.add_ground_plane()
-    for i in range(4):
-        body = builder.add_body(
-            xform=wp.transform((i * 0.1, 0.3, 0.0), wp.quat_identity()), mass=0.1, label=f"ball_{i}"
-        )
-        builder.add_shape_sphere(body, radius=0.05)
-
     cfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=1, iterations=1, ls_iterations=1),
         collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=64),
         num_substeps=2,
         debug_mode=True,
     )
-    cfg.solver_cfg.class_type.prepare_builder(cfg.solver_cfg, builder)
-    backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device=device), builder, dt=1.0 / 60.0)
-    manager = NewtonManager(cfg)
-    owner = object()
-    manager.request_solver_observables(SolverBase.ObservableKind.BODY_QDD, owner=owner)
-    backend.init_solver(observable_kinds={SolverBase.ObservableKind.BODY_QDD})
-    backend.actuators_active = True
-    backend.post_solver_substep_callbacks.append(lambda contacts, *_: contacts.rigid_contact_count.zero_())
-    manager.backend = backend
-    outputs = manager.get_solver_observables()
-    assert outputs.kinds == {SolverBase.ObservableKind.BODY_QDD}
-    assert manager.get_solver_observables() is outputs
-    backend.add_contact_sensor(body_names_expr="ball_.*")
-    manager.release_solver_observables(owner)
-    assert manager.get_solver_observables() is None
-    assert backend.solver_observables is None
-    sim = object.__new__(SimulationContext)
-    sim.backend_manager, manager._sim = manager, sim
-    sim._visualizers, sim._physics_step_count, sim._is_playing = [], 0, True
+    with build_simulation_context(sim_cfg=SimulationCfg(dt=1.0 / 60.0, device=device, physics=cfg)) as sim:
+        manager = sim.backend_manager
+        owner = object()
+        manager.request_solver_observables(SolverBase.ObservableKind.BODY_QDD, owner=owner)
+        builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=cfg))
+        builder.add_ground_plane()
+        for i in range(4):
+            body = builder.add_body(
+                xform=wp.transform((i * 0.1, 0.3, 0.0), wp.quat_identity()), mass=0.1, label=f"ball_{i}"
+            )
+            builder.add_shape_sphere(body, radius=0.05)
+        sim.reset()
+        backend = manager.backend
+        manager.register_post_solver_substep_callback(lambda contacts, *_: contacts.rigid_contact_count.zero_())
+        outputs = manager.get_solver_observables()
+        assert outputs.kinds == {SolverBase.ObservableKind.BODY_QDD}
+        assert manager.get_solver_observables() is outputs
+        backend.add_contact_sensor(body_names_expr="ball_.*")
+        manager.release_solver_observables(owner)
+        assert manager.get_solver_observables() is None
+        assert backend.solver_observables is None
 
-    with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.mjwarp_solver"):
-        if replay:
-            graph = manager.capture(lambda: sim.step(render=False))
-            assert sim.get_physics_step_count() == 0  # Recording does not advance time or inspect device data.
-            assert not caplog.records
-            wp.capture_launch(graph)
-            sim.after_replay(1)
-        else:
-            sim.step(render=False)
-        assert any("nconmax" in record.getMessage() for record in caplog.records)
+        with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.mjwarp_solver"):
+            if replay:
+                graph = manager.capture(lambda: sim.step(render=False))
+                assert sim.get_physics_step_count() == 0  # Recording does not advance time or inspect device data.
+                assert not caplog.records
+                wp.capture_launch(graph)
+                sim.after_replay(1)
+            else:
+                sim.step(render=False)
+            assert any("nconmax" in record.getMessage() for record in caplog.records)
 
-    # Newton correctly publishes the final native substep; Isaac Lab must retain the earlier failure.
-    assert not int(backend.step_observables.overflow.numpy()[-1]) & int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
-    assert sim.get_physics_step_count() == 1
+        # Newton correctly publishes the final native substep; Isaac Lab must retain the earlier failure.
+        assert not int(backend.step_observables.overflow.numpy()[-1]) & int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
+        assert sim.get_physics_step_count() == 1
 
 
 def test_collision_cfg_is_rejected_when_the_solver_does_not_use_the_collision_pipeline():

@@ -556,7 +556,8 @@ class NewtonBackend:
         outputs = solver.observables(requested, contacts=self.contacts) if requested else None
         self.solver_observables = outputs.select(observable_kinds) if observable_kinds else None
         self.step_observables = outputs.select(step_kinds) if step_kinds else None
-        ops.init_diagnostics(self.step_observables if diagnostic else None)
+        if diagnostic:
+            ops.init_diagnostics(self.step_observables)
         self.contact_observables = outputs if self.contact_sensors else None
         state_0 = self.state_0
         self.staged_body_f = wp.zeros_like(state_0.body_f) if state_0.body_count else None
