@@ -14,7 +14,9 @@ tactile sensing applications on a live 240x240 hydroelastic deformation map via
 Each ring targets a distinct real-world tactile application (adding new rings only requires appending
 to :data:`RING_SPECS`):
 
-- **Ring 0 — Pattern decoding**: raised upright ``ISAAC LAB 3`` embossed text for tactile reading.
+- **Ring 0 — Pattern decoding**: raised upright ``ISAAC LAB 3`` embossed text for tactile reading
+  (inspired by Schneider et al., *Tactile MNIST: Benchmarking Active Tactile Perception*, NeurIPS
+  2026).
 - **Ring 1 — Holes & gaps**: negative-relief inspection features (staggered blind pits, axial keyway
   slots, and circumferential grooves).
 - **Ring 2 — Precision assembly**: miniature fastener drive heads (hex, Phillips, Torx, slotted),
