@@ -11,6 +11,7 @@ import math
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -224,6 +225,30 @@ class path:
     Concrete roots are matched on segment boundaries; templates carry one ``"{}"`` instance slot.
     Call these functions through ``cloner.path`` without constructing an instance.
     """
+
+    @staticmethod
+    def expand_env_pattern(
+        pattern: str, plan: ClonePlan | None, *, world_order: dict[str, int] | None = None
+    ) -> list[str]:
+        """Expand planned instances in numeric or supplied world order; leave other globs unchanged."""
+        if plan is None:
+            return [pattern]
+        templates, starts, worlds, world_starts = path.get_world_prototype_asset_templates(
+            plan, include_world_indices=True
+        )
+        paths = []
+        for group in range(1, len(starts) - 1):
+            env_ids = worlds[world_starts[group] : world_starts[group + 1]]
+            for template in templates[starts[group] : starts[group + 1]]:
+                matched = path.match(pattern, template)
+                if matched is not None:
+                    paths.extend(
+                        (int(env_id), template.format(env_id) + matched.suffix)
+                        for env_id in env_ids
+                        if fnmatchcase(str(env_id), matched.instance)
+                    )
+        paths.sort(key=None if world_order is None else lambda item: (world_order[str(item[0])], item[1]))
+        return list(dict.fromkeys(path for _, path in paths)) if paths else [pattern]
 
     @staticmethod
     def get_asset_prototypes(plan: ClonePlan, path_expr: str | None = None) -> np.ndarray:

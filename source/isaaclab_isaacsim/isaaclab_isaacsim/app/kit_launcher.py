@@ -221,11 +221,19 @@ class KitLauncher(SimulationLauncher):
         # Kit exits 0 from inside close() and from its own SIGINT handler: close with the real
         # status at exit, and let Ctrl-C unwind user code. Other signals keep their default action.
         atexit.register(lambda: self._app.close(exit_code=1 if getattr(sys, "last_exc", None) is not None else 0))
+        # Kit's close exits without the remaining atexit handlers, so this one is registered to run first.
+        from isaaclab.utils.assets import _remove_temporary_usd_dir  # noqa: PLC0415
+
+        atexit.register(_remove_temporary_usd_dir)
         signal.signal(signal.SIGINT, signal.default_int_handler)
 
     def close(self, exit_code: int = 0) -> None:
         """Close the Kit app this launcher started; another SIGINT forces exit."""
         if self._app is not None:
+            from isaaclab.utils.assets import _remove_temporary_usd_dir  # noqa: PLC0415
+
+            # Kit's close exits without running atexit handlers
+            _remove_temporary_usd_dir()
             previous_handler = signal.signal(signal.SIGINT, signal.SIG_DFL)
             try:
                 # let callbacks queued by the closing simulation run before shutdown

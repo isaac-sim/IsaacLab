@@ -3,6 +3,29 @@ Changelog
 
 .. towncrier release notes start
 
+5.5.3 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed PBT checkpoint exchange by storing tensor and NumPy scalar objectives as Python numbers and retrying
+  complete metadata reads through the shared YAML I/O. Existing Python integer scores retain their exact values.
+
+
+5.5.2 (2026-12-06)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed ``--video`` in the ``train`` and ``play`` entrypoints failing deep into startup when ``moviepy`` is missing. The check now runs before the simulation launches and tells the user to install the ``video`` extra.
+* Improved RLinf checkpoint directory errors to report the directory, required ``full_weights.pt`` filename,
+  and number of matching files when no unique weights file was found.
+* Fixed RLinf PPO resume from post-warmup checkpoints by restoring the actor and critic optimizer layout
+  before DCP loading, and rejected warmup checkpoints whose progress could not be restored safely.
+
+
 5.5.1 (2026-12-05)
 ~~~~~~~~~~~~~~~~~~
 

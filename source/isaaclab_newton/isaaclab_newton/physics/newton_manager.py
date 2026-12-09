@@ -201,20 +201,18 @@ class NewtonManager(PhysicsManager):
             return super().capture(fn)
         return self.backend.capture(fn)
 
-    def step(self) -> None:
+    def step(self) -> int:
         """Advance physics by one environment step, or one physics step when the environment runs decimation."""
         sim = self._sim
         if sim is None or not sim.is_playing():
-            return
+            return 0
         self.backend.step()
-        self.after_replay(1)
+        return self.after_replay(1)
 
-    def after_replay(self, num_steps: int) -> None:
-        """Advance the simulation time by the steps, and publish that the bodies moved."""
-        backend = self.backend
-        physics_steps = backend.decimation if backend.handles_decimation() else 1
-        self._sim_time += backend.dt * physics_steps * num_steps
+    def after_replay(self, num_steps: int) -> int:
+        """Publish that the bodies moved, and return the physics steps of the decimation loops the calls ran."""
         self._mark_transforms_changed()
+        return num_steps * (self.backend.decimation if self.backend.handles_decimation() else 1)
 
     def close(self) -> None:
         """Clean up Newton physics resources."""

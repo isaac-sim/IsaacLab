@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 """Tests that the forwarding shims resolve the PhysX cfgs that were relocated to
-:mod:`isaaclab_isaacsim`. Covers both the schema cfgs (in :mod:`isaaclab.sim.schemas`) and the
+:mod:`isaaclab_ov`. Covers both the schema cfgs (in :mod:`isaaclab.sim.schemas`) and the
 material cfgs (in :mod:`isaaclab.sim.spawners.materials`).
 
 These tests do not require Isaac Sim — only Python import semantics.

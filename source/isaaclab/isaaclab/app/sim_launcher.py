@@ -31,8 +31,10 @@ from isaaclab_visualizers.viser import ViserBackendCfg
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg
 from ..renderers.renderer_cfg import RendererCfg
+from ..renderers.rtx_renderer_cfg import RtxRenderMode, resolve_rtx_render_mode
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
-from ..sensors.camera.camera_cfg import CameraCfg
+from ..sensors.camera.camera_cfg import CameraCfg, render_data_types
+from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from ..utils.device import set_cuda_device
@@ -116,7 +118,7 @@ def fuse_kit_args(argv: list[str]) -> list[str]:
 
 
 def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) -> tuple[Any, ...]:
-    """Collect runtime configs once per object, preserving aliases when replacing automatic backends."""
+    """Collect runtime configs once per object, preserving aliases when applying launcher selections."""
     replacements = {} if replacements is None else replacements
     visited = {}
     configs = []
@@ -133,7 +135,7 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)):
             configs.append(node)
             return node
-        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, CameraCfg, VideoRecorderCfg)):
+        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)):
             configs.append(node)
         if isinstance(node, tuple):
             children = tuple(visit(child) for child in node)
@@ -211,7 +213,7 @@ def validate_launch(  # noqa: C901
 ) -> tuple[tuple[Any, ...], tuple[str, ...]]:
     """Prepare configured consumers and reject incompatible runtimes without starting them.
 
-    Applies launcher selections and resolves automatic physics/renderer configurations in place.
+    Applies launcher selections to the configurations in place.
     Task-run enumeration and :func:`launch_simulation` use this same preparation step.
 
     Args:
@@ -361,9 +363,17 @@ def validate_launch(  # noqa: C901
         if scene_cfg is not None and _wants_rtx_viewer_camera(visualizer):
             implicit_viewer_cameras.append(_declare_viewer_camera(scene_cfg, viewer_index, visualizer))
     configs = _walk_runtime_configs(cfg)
-    replacements = {id(node): physics for node in configs if isinstance(node, PhysicsCfg) and physics is not None}
+    # A config already of the selected backend and solver keeps the caller's settings.
+    selected = physics and (type(physics), type(getattr(physics, "solver_cfg", None)))
+    replacements = {
+        id(node): physics
+        for node in configs
+        if isinstance(node, PhysicsCfg)
+        and selected
+        and (type(node), type(getattr(node, "solver_cfg", None))) != selected
+    }
     configs = tuple(replacements.get(id(node), node) for node in configs)
-    # Decide the process runtime before resolving automatic physics and renderer backends.
+    # Decide whether the process needs Isaac Sim / Kit.
     kit_sources = []
     launcher_args["kit_visualizer"] = False
     launcher_args.setdefault("enable_cameras", False)
@@ -407,6 +417,28 @@ def validate_launch(  # noqa: C901
                 f"Invalid backend combination: {conflict} cannot be used together with Isaac Sim / Kit "
                 f"({', '.join(kit_sources)}). Remove the Kit requirements and use a kitless renderer/visualizer."
             )
+    # Resolve process-wide render modes from all declarations, including nested and viewer cameras.
+    ovrtx_sensors = [
+        node
+        for node in configs
+        if isinstance(node, SensorBaseCfg) and isinstance(getattr(node, "renderer_cfg", None), OVRTXRendererCfg)
+    ]
+    ovrtx_renderers = [
+        cfg for cfg in configs if isinstance(cfg, RendererCfg) and cfg.launcher_type == OVRTXRendererCfg.launcher_type
+    ]
+    camera_modes = {
+        resolve_rtx_render_mode(sensor.render_settings, render_data_types(sensor))[0]
+        for sensor in ovrtx_sensors
+        if isinstance(sensor, CameraCfg)
+    }
+    minimal_only = (
+        camera_modes == {RtxRenderMode.MINIMAL}
+        and all(isinstance(sensor, CameraCfg) for sensor in ovrtx_sensors)
+        and all(any(sensor.renderer_cfg == renderer for sensor in ovrtx_sensors) for renderer in ovrtx_renderers)
+    )
+    for renderer in ovrtx_renderers:
+        if isinstance(renderer, OVRTXRendererCfg):
+            renderer._minimal_only = minimal_only
     launcher_args["livestream"] = livestream
 
     return configs, kit_sources
@@ -436,7 +468,9 @@ def launch_simulation(
             arguments added by :func:`add_launcher_args`, the following keys are read when a script
             contributes them:
 
-            * ``physics``: Backend selector applied to every physics config in *cfg*.
+            * ``physics``: Backend selector applied to every physics config in *cfg*. A config
+              already of that backend (and, for Newton, that solver) keeps the values the caller
+              set. A different backend is replaced.
             * ``require_kit``: Whether the caller needs Kit for a reason *cfg* cannot express, e.g.
               a tool that reaches a Kit-only extension API. This is additive -- it can only turn a
               kitless launch into a Kit one, never the reverse, so a config that already needs Kit

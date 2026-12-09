@@ -3,6 +3,23 @@ Changelog
 
 .. towncrier release notes start
 
+2.2.1 (2026-12-06)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed occupancy-map transforms and merges dropping, shifting, or stretching obstacles by using
+  the declared grid resolution and covering cell areas instead of sampling images. Merges use a
+  world-aligned grid so repeated unions at a fixed resolution preserve obstacle coverage. Rotations
+  conservatively cover transformed cell bounds; unknown cells remain blocked for navigation.
+  Intersections cover only shared bounds and return an empty map when disjoint, avoiding
+  full-background work during randomized placement.
+* Fixed ``HasPose.get_pose_2d`` reporting the z component of the rotation vector instead of the euler yaw when the
+  entity also has roll or pitch, which skewed the heading used by navigation and the 2D transform used to place
+  fixture occupancy maps.
+
+
 2.2.0 (2026-12-05)
 ~~~~~~~~~~~~~~~~~~
 

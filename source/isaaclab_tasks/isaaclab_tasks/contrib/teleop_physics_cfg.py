@@ -38,6 +38,8 @@ def prepare_humanoid_teleop_environment(cfg: ManagerBasedRLEnvCfg) -> None:
             was already prepared for a different physics backend.
     """
     resolve_presets(cfg)
+    if cfg.sim.physics is None:
+        cfg.sim.physics = NewtonCfg()
     physics = cfg.sim.physics
     if isinstance(physics, OvPhysxCfg):
         backend = "ovphysx"

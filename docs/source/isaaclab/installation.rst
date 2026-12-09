@@ -100,6 +100,10 @@ so a separate CUDA Toolkit installation is not needed for standard wheel-based u
 `compatibility <https://nvidia.github.io/warp/v1.17/user_guide/compatibility.html>`__ for its
 platform and GPU requirements.
 
+Building optional CUDA extensions from source, such as ``flash-attn`` for RLinf,
+does require a development toolkit with ``nvcc`` and a matching ``CUDA_HOME``.
+See :ref:`rlinf-flash-attn-toolkit` for CUDA 13.0 setup and the GR00T SDPA alternatives.
+
 .. hint::
 
    The default environment also installs **PyTorch with CUDA 13.0**, which sets the driver
@@ -135,6 +139,9 @@ Optional Isaac Sim and rendering
    not currently supported or validated on DGX Spark. SkillGen depends on native CUDA/C++
    extensions whose toolchain has not been validated on DGX Spark, while XR remains limited by
    unvalidated encoding performance.
+
+   The RLinf page's aarch64 OpenMP note is an experimental troubleshooting workaround,
+   not a supported DGX Spark installation path; see :ref:`rlinf-post-training`.
 
 .. _installation-method-uv:
 
@@ -249,6 +256,12 @@ and then runs the command.
 
 The source checkout selects PyTorch's CUDA 13.0 build on Linux x86_64, Linux aarch64, and Windows.
 No additional command flags are needed.
+
+Use ``uv run`` from the repository root to run this checkout. ``uvx`` creates an isolated
+package environment and does not use the checkout's dependencies or CUDA index configuration,
+even when invoked from the repository root. For ``uvx``, follow the
+:ref:`published-wheel commands <installation-method-wheel>` and pass ``--torch-backend cu130``.
+
 The aggregate wheel pins the PyTorch versions using registry-compatible metadata. Its published-wheel
 commands select the CUDA 13.0 build at install time. The wheel supports Python 3.12, matching the source
 checkout.
@@ -491,12 +504,20 @@ the tested overrides:
 Add other extras inside the brackets when needed; for example, use
 ``isaaclab[isaacsim,all]`` to include the curated ``all`` list.
 
+.. _installation-cuda-pytorch:
+
 Installing CUDA-enabled PyTorch
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The published-wheel commands above select the CUDA 13.0 PyTorch build during dependency
-resolution. To update an existing standalone environment that was installed without the CUDA
-index, use the command for your platform:
+resolution. Pinning the PyTorch version alone does not select the CUDA build. On Windows,
+installing without the CUDA index can select CPU-only PyTorch and cause
+``AssertionError: Torch not compiled with CUDA enabled``.
+
+If the error occurs with ``uvx``, rerun the command with ``--torch-backend cu130`` before
+``isaaclab``; updating an activated environment does not update uvx's isolated environment.
+To update an existing standalone environment that was installed without the CUDA index,
+activate that environment and use the command for your platform:
 
 .. tab-set::
    :sync-group: pip-platform

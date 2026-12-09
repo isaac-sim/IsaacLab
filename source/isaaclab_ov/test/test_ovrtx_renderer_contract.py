@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
+from packaging.version import Version
 
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
@@ -42,7 +43,12 @@ pytestmark = [
 ]
 
 if not _MISSING_MODULES:
-    from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg  # noqa: E402
+    from isaaclab_ov.renderers import (  # noqa: E402
+        OVRTXBackendCfg,
+        OVRTXRendererCfg,
+        RtxRenderMode,
+        ovrtx_compat,
+    )
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
     from isaaclab_ov.renderers.ovrtx_renderer import (  # noqa: E402
         _DISABLE_LINUX_CUDA_CPU_SYNC_ENV,
@@ -156,7 +162,7 @@ def _make_mocked_scene_renderer(monkeypatch, use_ovstage: bool, clone_env_paths:
     renderer._initialized_scene = True
     renderer._device = "cpu"
     renderer.scene.clone_env_paths = clone_env_paths
-    renderer._use_ovstage = use_ovstage
+    renderer.backend.cfg.use_ovstage = use_ovstage
     renderer.scene.ordinal = 1
     renderer.backend.renderer = MagicMock()
     renderer.scene.stage = MagicMock()
@@ -204,19 +210,19 @@ def _simulation_registry(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "settings, with_physics, use_ovstage, shared_physics",
+    "settings, with_physics, use_ovstage, shared_physics, minimal_only",
     [
-        pytest.param((None, None), False, False, False, id="other-default"),
-        pytest.param((None, None), True, False, False, id="ovphysx-default"),
-        pytest.param(("1", None), False, True, False, id="other-ovstage"),
-        pytest.param(("1", None), True, True, False, id="ovphysx-render-only"),
-        pytest.param(("0", None), True, False, False, id="ovphysx-native"),
-        pytest.param((None, "1"), True, True, True, id="shared"),
-        pytest.param(("0", "1"), True, True, True, id="shared-override"),
+        pytest.param((None, None), False, False, False, False, id="other-default"),
+        pytest.param((None, None), True, False, False, True, id="ovphysx-default"),
+        pytest.param(("1", None), False, True, False, True, id="other-ovstage"),
+        pytest.param(("1", None), True, True, False, False, id="ovphysx-render-only"),
+        pytest.param(("0", None), True, False, False, False, id="ovphysx-native"),
+        pytest.param((None, "1"), True, True, True, True, id="shared"),
+        pytest.param(("0", "1"), True, True, True, False, id="shared-override"),
     ],
 )
 def test_ovrtx_renderer_config_enables_supported_runtime_options(
-    monkeypatch, tmp_path, settings, with_physics, use_ovstage, shared_physics
+    monkeypatch, tmp_path, settings, with_physics, use_ovstage, shared_physics, minimal_only
 ):
     """Preparation resolves routes before native allocation; registry ownership outlives borrowers."""
     from isaaclab_ov.cloner import OvPhysxReplicateContext, OvrtxReplicateContext, OvstageReplicateContext
@@ -226,6 +232,8 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     from isaaclab.cloner import make_clone_plan, replicate
 
     monkeypatch.setenv("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1")
+    # Recorded configurations must not become the process's retained native configuration for later tests.
+    monkeypatch.setattr(ovrtx_renderer_module, "_started_native_cfg", None)
     config_kwargs: dict[str, object] = {}
     destroyed, redirected, stage_releases = [], [], []
     dependency = tmp_path / "bin/plugins/libosdCPU.so.3.6.0"
@@ -238,10 +246,11 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     monkeypatch.setenv("OVRTX_SHADER_CACHE_PATH", str(tmp_path / "shader-cache"))
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", redirected.append)
 
-    class RecordingRendererConfig:
+    class RecordingRendererConfig(ovrtx_renderer_module.RendererConfig):
         def __init__(self, **kwargs):
             assert loaded, "The renderer must load its native dependencies without viewer setup."
             config_kwargs.update(kwargs)
+            super().__init__(**kwargs)
 
     monkeypatch.setattr(ovrtx_renderer_module, "RendererConfig", RecordingRendererConfig)
     monkeypatch.setattr(
@@ -280,7 +289,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
         routes = {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
         OvrtxReplicateContext.prepare(sim, routes)
         assert routes == {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
-    cfg = OVRTXRendererCfg()
+    cfg = OVRTXRendererCfg(_minimal_only=minimal_only)
     renderer = sim.get_or_create_backend(cfg)
     shared = sim.get_or_create_backend(replace(cfg))
     assert shared is renderer
@@ -297,12 +306,17 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     sim.plan = make_clone_plan(assets, (tuple(range(len(assets))),), 2, positions=np.zeros((2, 3), dtype=np.float32))
     replicate(sim.plan)
     sim.render_context.ensure_initialize()
-    # Adding a consumer must retain the route selected before native construction.
+    # Adding a consumer must retain the route and startup modes selected before native construction.
     monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", str(int(not shared_physics)))
     other = sim.get_or_create_backend(replace(cfg, enable_shadows=True))
     assert other.backend is not None
+    assert other.backend.cfg._minimal_only is minimal_only
     assert (other.backend is renderer.backend) is shared_physics
     assert (other.scene is renderer.scene) is shared_physics
+    late = OVRTXRenderer(replace(cfg, _minimal_only=not minimal_only), sim=sim)
+    with pytest.raises(ValueError, match="startup modes are fixed"):
+        late.prepare_native_resources(use_ovstage=use_ovstage, share_ovstage=shared_physics)
+    late.close()
     assert loaded == [str(dependency)] * (1 if shared_physics else 2)
     assert len(redirected) == (1 if shared_physics else 2)
     assert renderer.backend.renderer is not None
@@ -312,6 +326,10 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     assert config_kwargs["read_gpu_transforms"] is True
     assert config_kwargs["suppress_deprecation_warnings"] is True
     assert config_kwargs["texture_streaming_mode"] is ovrtx_renderer_module.TextureStreamingMode.SYNCHRONOUS
+    # The scene camera's mode reaches native startup on every route.
+    assert config_kwargs["enable_minimal"] is True
+    assert config_kwargs["enable_realtimepathtracing"] is (not minimal_only)
+    assert config_kwargs["enable_pathtracing"] is (not minimal_only)
     expected_contexts = {OvstageReplicateContext if use_ovstage else OvrtxReplicateContext}
     if with_physics:
         expected_contexts.add(OvPhysxReplicateContext)
@@ -360,6 +378,56 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     assert not sim._backend_registry
 
 
+def test_ovrtx_startup_mode_changes_release_the_retained_modes(monkeypatch):
+    """An engine that needs other startup modes first releases the modes that keep-alive retained."""
+    sim = SimulationContext.instance()
+    events = []
+
+    def create(native_cfg):
+        events.append(("create", native_cfg))
+        return types.SimpleNamespace(destroy=lambda: events.append(("destroy", native_cfg)))
+
+    monkeypatch.setattr(ovrtx_renderer_module, "_started_native_cfg", None)
+    monkeypatch.setattr(ovrtx_renderer_module, "Renderer", create)
+    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda cfg: events.append(("redirect", cfg)))
+    all_modes = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cpu")
+    minimal = replace(all_modes, _minimal_only=True)
+
+    first = sim.get_or_create_backend(all_modes)
+    # An engine with matching modes reuses the retained resources.
+    second = sim.get_or_create_backend(replace(all_modes, log_level="warn"))
+    assert [event for event, _ in events] == ["redirect", "create"] * 2
+    sim.close_backend(second)
+    sim.close_backend(first)
+    for requested, modes in ((minimal, (True, False, False)), (all_modes, (True, True, True))):
+        events.clear()
+        backend = sim.get_or_create_backend(requested)
+        assert [event for event, _ in events] == ["create", "destroy", "redirect", "create"]
+        (_, release), (_, released), (_, redirected), (_, created) = events
+        assert released is release
+        assert release.keep_system_alive is False
+        assert (release.enable_minimal, release.enable_realtimepathtracing, release.enable_pathtracing) == (None,) * 3
+        assert redirected is created
+        assert created.keep_system_alive is True
+        assert (created.enable_minimal, created.enable_realtimepathtracing, created.enable_pathtracing) == modes
+        sim.close_backend(backend)
+
+
+def test_minimal_only_engine_rejects_incompatible_late_cameras(monkeypatch):
+    """Reject unavailable modes before creating render products; accept compatible late cameras."""
+    renderer, _ = _make_search_cameras(monkeypatch, use_ovstage=False, num_envs=1, cameras=[])
+    renderer.backend.cfg._minimal_only = True
+    cfg = replace(_make_camera_cfg(["rgb"]), prim_path="/World/envs/env_.*/Late")
+    settings = dict(cfg.render_settings)
+    paths = ("/World/envs/env_0/Late",)
+    with pytest.raises(ValueError, match="Declare every camera in the launch configuration"):
+        _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1))
+    assert cfg.render_settings == settings
+    assert not renderer._camera_render_data
+    OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
+    assert _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
+
+
 # Each missing output runs with and without batching; ``use_ovstage`` only changes the ordinal bookkeeping.
 @pytest.mark.parametrize(
     ("missing_output", "batch", "use_ovstage"),
@@ -377,7 +445,7 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
 ):
     """A submission covers every registered product, fills each requested camera, and rejects gaps."""
     renderer = _make_ovrtx_renderer_without_backend()
-    renderer._use_ovstage = use_ovstage
+    renderer.backend.cfg.use_ovstage = use_ovstage
     renderer._initialized_scene = True
     renderer._visual_material_writer_ref = None
     renderer.scene.ordinal = 7
@@ -474,9 +542,10 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
     assert native.step.call_args.kwargs["render_products"] == set(camera.render_product_paths)
 
     data = LidarData(1, 1, "cpu")
-    renderer.render_lidar(lidar, data)
+    env_mask = wp.ones(1, dtype=wp.bool, device="cpu")
+    renderer.render_lidar(lidar, data, env_mask=env_mask)
     native.step.assert_called_with(render_products={lidar.render_product_path}, delta_time=0.1)
-    publish.assert_called_once_with(lidar, native.step.return_value, data)
+    publish.assert_called_once_with(lidar, native.step.return_value, data, env_mask=env_mask)
 
 
 def test_lidar_output_readback(monkeypatch):
@@ -490,7 +559,7 @@ def test_lidar_output_readback(monkeypatch):
         lidar_data.valid.torch.fill_(True)
         return lidar_data
 
-    def copy(point_cloud, _lidar_data, _device):
+    def copy(point_cloud, _lidar_data, _device, *, env_mask):
         if point_cloud == "incomplete":
             raise RuntimeError(
                 "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV 'PointCloud'"
@@ -503,7 +572,11 @@ def test_lidar_output_readback(monkeypatch):
     monkeypatch.setattr(renderer, "_copy_mapped_lidar_point_cloud", copy)
 
     lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", 0.1, ["/Lidar"])
+    env_mask = wp.ones(1, dtype=wp.bool, device="cpu")
     copied = []
+
+    # OVRTX 0.7 skips up to one incomplete newest frame and falls back to the previous complete scan.
+    monkeypatch.setattr(ovrtx_compat, "OVRTX_VERSION", Version("0.7.0.1794596436"))
 
     # The newest complete lidar scan is returned.
     frames = [
@@ -512,13 +585,13 @@ def test_lidar_output_readback(monkeypatch):
         types.SimpleNamespace(end_time=0.1, render_vars={lidar.point_cloud_path: "oldest"}),
     ]
     products = {lidar.render_product_path: types.SimpleNamespace(frames=frames)}
-    renderer._publish_lidar_output(lidar, products, new_lidar_data())
+    renderer._publish_lidar_output(lidar, products, new_lidar_data(), env_mask=env_mask)
     assert copied == ["newest"]
 
     # If the newest frame is incomplete, the middle frame is returned.
     copied.clear()
     frames[0].render_vars = {lidar.point_cloud_path: "incomplete"}
-    renderer._publish_lidar_output(lidar, products, new_lidar_data())
+    renderer._publish_lidar_output(lidar, products, new_lidar_data(), env_mask=env_mask)
     assert copied == ["middle"]
 
     # A second incomplete frame is a real publish failure. The first is skipped, so nothing is copied
@@ -527,7 +600,7 @@ def test_lidar_output_readback(monkeypatch):
     frames[1].render_vars = {lidar.point_cloud_path: "incomplete"}
     lidar_data = new_lidar_data()
     with pytest.raises(RuntimeError, match="Failed to get render data for AOV"):
-        renderer._publish_lidar_output(lidar, products, lidar_data)
+        renderer._publish_lidar_output(lidar, products, lidar_data, env_mask=env_mask)
     assert copied == []
     assert lidar_data.points.torch.eq(1).all()
     assert lidar_data.intensity.torch.eq(1).all()
@@ -538,12 +611,14 @@ def test_lidar_output_readback(monkeypatch):
     frames[0].render_vars = {lidar.point_cloud_path: "other-map-failure"}
     frames[1].render_vars = {lidar.point_cloud_path: "middle"}
     with pytest.raises(RuntimeError, match="something else"):
-        renderer._publish_lidar_output(lidar, products, new_lidar_data())
+        renderer._publish_lidar_output(lidar, products, new_lidar_data(), env_mask=env_mask)
     assert copied == []
 
     # If the lidar product is empty, the previous returns stay in place.
     lidar_data = new_lidar_data()
-    renderer._publish_lidar_output(lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, lidar_data)
+    renderer._publish_lidar_output(
+        lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, lidar_data, env_mask=env_mask
+    )
     assert copied == []
     assert lidar_data.points.torch.eq(1).all()
     assert lidar_data.intensity.torch.eq(1).all()
@@ -554,7 +629,37 @@ def test_lidar_output_readback(monkeypatch):
         lidar.render_product_path: types.SimpleNamespace(frames=[types.SimpleNamespace(end_time=0.1, render_vars={})])
     }
     with pytest.raises(KeyError):
-        renderer._publish_lidar_output(lidar, missing, new_lidar_data())
+        renderer._publish_lidar_output(lidar, missing, new_lidar_data(), env_mask=env_mask)
+
+    # OVRTX 0.8+ does not return incomplete scans: it selects the newest frame directly and raises any map failure.
+    monkeypatch.setattr(ovrtx_compat, "OVRTX_VERSION", Version("0.8.0.dev1796300399+main.a8c1467e"))
+    unordered = [
+        types.SimpleNamespace(end_time=0.2, render_vars={lidar.point_cloud_path: "middle"}),
+        types.SimpleNamespace(end_time=0.3, render_vars={lidar.point_cloud_path: "newest"}),
+        types.SimpleNamespace(end_time=0.1, render_vars={lidar.point_cloud_path: "oldest"}),
+    ]
+    copied.clear()
+    renderer._publish_lidar_output(
+        lidar, {lidar.render_product_path: types.SimpleNamespace(frames=unordered)}, new_lidar_data(), env_mask=env_mask
+    )
+    assert copied == ["newest"]
+
+    copied.clear()
+    unordered[1].render_vars = {lidar.point_cloud_path: "incomplete"}
+    lidar_data = new_lidar_data()
+    with pytest.raises(RuntimeError, match="Failed to get render data for AOV"):
+        renderer._publish_lidar_output(
+            lidar, {lidar.render_product_path: types.SimpleNamespace(frames=unordered)}, lidar_data, env_mask=env_mask
+        )
+    assert copied == []
+    assert lidar_data.points.torch.eq(1).all()
+
+    lidar_data = new_lidar_data()
+    renderer._publish_lidar_output(
+        lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, lidar_data, env_mask=env_mask
+    )
+    assert copied == []
+    assert lidar_data.points.torch.eq(1).all()
 
 
 @pytest.mark.parametrize("missing", ["product", "renderer", "backend"])
@@ -576,7 +681,7 @@ def test_lidar_capture_fails_when_unavailable(monkeypatch, missing):
         renderer.backend = None
 
     with pytest.raises(RuntimeError, match=lidar.render_product_path):
-        renderer.render_lidar(lidar, LidarData(1, 1, "cpu"))
+        renderer.render_lidar(lidar, LidarData(1, 1, "cpu"), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
 
 
 def test_ovrtx_render_batch_empty_sequence_does_not_require_initialized_backend():
@@ -592,7 +697,7 @@ def test_ovrtx_failed_frame_error_names_the_render_product_split(mode, failed_fr
     renderer = _make_ovrtx_renderer_without_backend()
     renderer._initialized_scene = True
     renderer._visual_material_writer_ref = None
-    renderer._use_ovstage = mode == "ovstage"
+    renderer.backend.cfg.use_ovstage = mode == "ovstage"
     renderer.cfg.async_rendering = mode == "async"
     renderer.scene.ordinal = 1
     renderer.scene.stage = types.SimpleNamespace(advance_write_floor=lambda *, ordinal: MagicMock())
@@ -1146,7 +1251,7 @@ def _add_renderer_on_shared_engine(renderer: OVRTXRenderer, cfg: "OVRTXRendererC
     other = OVRTXRenderer(cfg or OVRTXRendererCfg(), sim=SimulationContext.instance())
     other.backend = other.scene = renderer.backend
     other._device = "cpu"
-    other._use_ovstage = other._initialized_scene = True
+    other._initialized_scene = True
     return other
 
 
@@ -2800,7 +2905,7 @@ def _make_renderer_with_backend(events: list[str], use_ovstage: bool) -> OVRTXRe
 
     renderer = _make_ovrtx_renderer_without_backend()
     renderer._device = "cpu"
-    renderer._use_ovstage = use_ovstage
+    renderer.backend.cfg.use_ovstage = use_ovstage
     renderer._sdp = types.SimpleNamespace(
         backend=types.SimpleNamespace(transform_paths=["object"]),
         get_geometry_points=lambda: {"geometry": wp.zeros(1, dtype=wp.vec3f, device="cpu")},
@@ -2906,7 +3011,7 @@ def test_scene_preparation_respects_physics_population_and_camera_transform_mode
     populate_physics = shared or stage_mode == "independent-physics"
     events = []
     renderer = _make_ovrtx_renderer_without_backend()
-    renderer._use_ovstage = stage_mode != "legacy"
+    renderer.backend.cfg.use_ovstage = stage_mode != "legacy"
     if stage_mode == "shared-debug":
         renderer.cfg.temp_usd_dir = str(tmp_path / "debug")
     monkeypatch.setattr(ovrtx_renderer_module.ovstage, "PopulationDomain", types.SimpleNamespace(NONE=0, RENDERING=1))
@@ -2960,7 +3065,7 @@ def test_scene_preparation_respects_physics_population_and_camera_transform_mode
         commit=lambda: events.append("commit"),
         resources=contextlib.ExitStack(),
     )
-    if renderer._use_ovstage:
+    if renderer.backend.cfg.use_ovstage:
         renderer.scene.render_copies_pending = False
     renderer.prepare_stage(stage, 0)
     assert renderer.backend.cfg.read_gpu_transforms is True
@@ -3014,7 +3119,9 @@ def test_ovrtx_lidar_map_orders_the_copy_against_map_release(
         valid=types.SimpleNamespace(torch=object()),
     )
     with pytest.raises(ValueError, match="consumer failed") if consumer_fails else contextlib.nullcontext():
-        renderer._copy_mapped_lidar_point_cloud(point_cloud, lidar_data, ovrtx_renderer_module.Device.CUDA)
+        renderer._copy_mapped_lidar_point_cloud(
+            point_cloud, lidar_data, ovrtx_renderer_module.Device.CUDA, env_mask=object()
+        )
 
     assert point_cloud.map.call_args.kwargs["sync_stream"] == (expected_stream if gpu_side else 0)
     assert events == ([] if gpu_side else ["wait"]) + ["consume", ("release", expected_stream)]

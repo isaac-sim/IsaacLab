@@ -99,9 +99,11 @@ Set ``delay_hold_prob`` below 1.0 to vary latency within an episode:
 
     joint_pos = ObservationTermCfg(func=mdp.joint_pos_rel, delay_min_lag=1, delay_max_lag=3, delay_hold_prob=0.8)
 
-On each recorded sample, each environment retains its lag with probability 0.8 and otherwise draws a new
-one. Zero redraws on every sample. Holding the lag keeps the latency constant while frames continue to
-advance; it does not freeze the returned frame. Reset always redraws the selected environments' lags.
+On each recorded sample, each environment keeps its lag with probability 0.8 and otherwise draws a new
+one. Zero redraws on every sample. Reads follow the lag but rise by at most one per sample, so an observation
+is never older than the previous one: while the read lag rises the previous frame repeats, and a lower lag
+applies at once. Holding a reached lag keeps the latency constant while frames continue to advance.
+Reset always redraws the selected environments' lags.
 
 The processing order is observation function, tensor processors, noise, clipping, scaling, delay, then history.
 The ``delay_min_lag`` and ``delay_max_lag`` field names and delay placement follow
