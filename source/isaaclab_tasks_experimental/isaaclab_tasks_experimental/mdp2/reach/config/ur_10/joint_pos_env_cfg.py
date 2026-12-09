@@ -58,7 +58,7 @@ TASK = replace(
                 "body_link_pose_w": robot.body_link_pose_w,
                 "body_ids": robot.bodies("ee_link"),
             },
-            record=True,
+            record="Metrics/ee_pose/position_error",
         ),
         "orientation_error": mdp2.Quantity(
             mdp.orientation_command_error,
@@ -68,7 +68,7 @@ TASK = replace(
                 "body_link_pose_w": robot.body_link_pose_w,
                 "body_ids": robot.bodies("ee_link"),
             },
-            record=True,
+            record="Metrics/ee_pose/orientation_error",
         ),
     },
     rewards={

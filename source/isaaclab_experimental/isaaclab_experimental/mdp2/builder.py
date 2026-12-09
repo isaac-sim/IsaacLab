@@ -581,6 +581,10 @@ class MDPBuilder:
         mixed = {buffer.split("/")[0] for buffer in observation_layouts if "/" in buffer} & set(observation_dims)
         if mixed:
             errors.append(f"The world configs disagree on whether the groups {sorted(mixed)} are concatenated.")
+        tags = [op.record for op in ops[Phase.QUANTITIES] if op.record]
+        if len(set(tags)) < len(tags):
+            repeated = sorted({tag for tag in tags if tags.count(tag) > 1})
+            errors.append(f"Several recorded quantities log under {repeated}: give them distinct tags.")
         if errors:
             raise ValueError("Invalid MDP:\n  " + "\n  ".join(errors))
         subsets = {selector: ids for context in contexts for selector, ids in context.subsets.items()}
@@ -986,7 +990,7 @@ class MDPBuilder:
                 init=term.init,
                 commit=cfg.commit if isinstance(cfg, Event) else False,
                 start=isinstance(cfg, Event) and cfg.mode is EventMode.START,
-                record=isinstance(cfg, Quantity) and cfg.record,
+                record=_record_tag(cfg, str(entry)),
                 columns=columns,
                 slot=(entry.name or entry.path[-1]) if isinstance(cfg, Action) else "",
                 external=term if isinstance(term, ExternalTerm) else None,
@@ -1165,6 +1169,14 @@ def _checked_observation(entry: ScheduleEntry) -> ScheduleEntry:
     if entry.group.history_by_step and not entry.concatenate:
         raise ValueError(f"{entry}: only a concatenated group can hold its history by step.")
     return entry
+
+
+def _record_tag(cfg: TermCfg, name: str) -> str | None:
+    """Return the tag that a use logs under, ``Metrics/<name>`` for a recorded quantity without one, None if it does
+    not record."""
+    if not isinstance(cfg, Quantity) or not cfg.record:
+        return None
+    return cfg.record if isinstance(cfg.record, str) else f"Metrics/{name.split('.', 1)[1]}"
 
 
 def _check_event(entry: ScheduleEntry, errors: list[str]) -> None:

@@ -36,9 +36,11 @@ from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRenderer
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import DelayedPDActuatorCfg, ImplicitActuatorCfg, RemotizedPDActuatorCfg
 from isaaclab.assets import ArticulationCfg, RigidObjectCfg
+from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")
 
@@ -465,11 +467,19 @@ def test_split_env_steps_groups_on_their_own():
         env.close()
 
 
-@pytest.mark.parametrize("task_worlds", [None, [12, 4]])
-def test_env_splits_the_worlds_between_tasks_and_logs_terms_where_they_run(task_worlds):
-    cfg = cartpole_cfg()
-    # A logged quantity that a reset restarts and the observations of the new episode read again.
-    cfg.task.quantities = {"steps": mdp2.Quantity(step_count, record=True)}
+@pytest.mark.parametrize(("task_worlds", "backend"), [(None, "warp"), ([12, 4], "torch")])
+def test_env_splits_the_worlds_between_tasks_and_logs_terms_where_they_run(task_worlds, backend):
+    cfg = cartpole_cfg(backend)
+    # A logged quantity that a reset restarts and the observations of the new episode read again, and metrics of it
+    # under tags of their own: its mean over the episode, and whether it was ever, or is at the end, below one.
+    steps = mdp2.quantities.steps
+    thresholds = {"first_max": 1.0, "second_max": 1.0}
+    cfg.task.quantities = {
+        "steps": mdp2.Quantity(step_count, record=True),
+        "mean_steps": mdp2.Quantity(mdp.episode_mean, inputs={"value": steps}, record="Curriculum/mean_steps"),
+        "reached": mdp2.Quantity(mdp.reached, inputs={"first": steps, "second": steps}, params=thresholds, record=True),
+        "below": mdp2.Quantity(mdp.below, inputs={"first": steps, "second": steps}, params=thresholds, record=True),
+    }
     observation = mdp2.Observation(mdp.value, inputs={"value": mdp2.quantities.steps})
     cfg.task.observations["policy"] = {
         **cfg.task.observations["policy"],
@@ -487,16 +497,28 @@ def test_env_splits_the_worlds_between_tasks_and_logs_terms_where_they_run(task_
         assert [config.worlds for config in env.mdp.world_configs] == [range(0, first), range(first, 16)]
 
         env.reset()
+        logs = []
         for _ in range(env.max_episode_length):
             _, _, _, _, extras = env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+            logs.append({name: value.item() for name, value in extras["log"].items()})
 
         # Unpushed carts stay in bounds, so every world was alive for its whole episode.
         assert extras["log"]["Episode_Termination/cart_out_of_bounds"] == 0.0
         assert extras["log"]["Episode_Termination/time_out"] == 1.0
         assert extras["log"]["Episode_Reward/alive"].item() == pytest.approx(1.0)
         # The episodes ended at their last step, not at the restart of the next one.
-        assert extras["log"]["Metrics/steps"].item() == env.max_episode_length - 1
-        assert extras["log"]["Metrics/alive_steps"].item() == pytest.approx(env.max_episode_length - 1)
+        last_step = env.max_episode_length - 1
+        assert extras["log"]["Metrics/steps"].item() == last_step
+        assert extras["log"]["Metrics/alive_steps"].item() == pytest.approx(last_step)
+        assert extras["log"]["Curriculum/mean_steps"].item() == pytest.approx(last_step / 2)
+        assert extras["log"]["Metrics/reached"].item() == 1.0 and extras["log"]["Metrics/below"].item() == 0.0
+        # A logger reads the means of the logs over the steps since it last read them.
+        means = env.read_logs()
+        assert means.keys() == logs[0].keys()
+        for name, value in means.items():
+            assert value.item() == pytest.approx(sum(log[name] for log in logs) / len(logs), rel=1e-5), name
+        env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.read_logs()["Metrics/steps"].item() == pytest.approx(last_step)
         assert env.is_captured
     finally:
         env.close()
@@ -848,10 +870,11 @@ def test_stages_that_write_the_scene_are_seen_by_later_work():
         env.close()
 
 
-def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
+def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes(tmp_path):
     """Camera images are observed and rendered by every replayed step, also with two cameras, and an episode budget
     records each episode, then stops the worlds. A concatenated group with a shape observes a channel-first image with
-    its history as one stack of the camera's last two frames, scaled and shifted; play mode keeps the shape."""
+    its history as one stack of the camera's last two frames, scaled and shifted; play mode keeps the shape. Loggers
+    read images of cameras, which render when read, and videos record cameras, which render every step."""
     cfg = cartpole_cfg()
     # The Cartpole has no geometry to render, so the camera watches a cube fall in front of it.
     cfg.scene.cube = RigidObjectCfg(
@@ -921,6 +944,34 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
     with pytest.raises(ValueError, match="only observations and external actions may read cameras"):
         MDP2RLEnv(replace(cfg, task=replace(cfg.task, rewards={**cfg.task.rewards, "image": reward})))
     cfg.step = [Step.PHYSICS, Step.EVALUATE, Step.RESET, Step.RENDER, Step.OBSERVE]
+    # Images and videos of cameras that no observation reads.
+    logged = replace(
+        cfg,
+        task=unread.task,
+        images={"back": ImageViewCfg(source="camera_back", envs=(0, 1))},
+        image_interval=4,
+        video_recorders=[VideoRecorderCfg(source="sensor:camera", video_length=3, output_dir=str(tmp_path))],
+    )
+    env = MDP2RLEnv(logged)
+    try:
+        env.reset()
+        frames = []
+        for _ in range(4):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+            frames.append(env.scene.sensors["camera"].data.output["rgb"].torch.clone())
+        assert all(not torch.equal(before, after) for before, after in zip(frames, frames[1:]))
+        assert len(list(tmp_path.glob("*.mp4"))) == 1
+        image = env.read_images()["back"]
+        back = env.scene.sensors["camera_back"].data.output["rgb"].torch
+        assert image.dtype == torch.uint8 and image.amax() > 0
+        torch.testing.assert_close(image, torch.cat([back[0], back[1]])[..., :3])
+        # Images render once every image_interval control steps.
+        assert env.read_images() == {}
+        for _ in range(4):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.read_images().keys() == {"back"}
+    finally:
+        env.close()
     # An external action may read a camera, such as an agent that acts on images: it sees the frames of the last
     # step. This one never has a result, so the caller's actions stay.
     seen = []

@@ -217,8 +217,9 @@ class Quantity(TermCfg):
     phase: ClassVar[Phase] = Phase.QUANTITIES
 
     # Reduce it per episode, taking its value at the end of each: the environment logs its average over the worlds'
-    # last finished episodes as a metric, and records it in the episode records of an episode budget
-    record: bool = False
+    # last finished episodes, under ``Metrics/<name>`` for True or under the given tag, such as
+    # ``"Curriculum/adr"``, and records it in the episode records of an episode budget
+    record: bool | str = False
 
 
 @dataclass
