@@ -64,7 +64,7 @@ def test_get_pretrained_checkpoint_filename_includes_backends():
         ("skrl", "skrl_cfg_entry_point", _EnvCfg(), None),
         ("skrl", "skrl_mappo_cfg_entry_point", DirectMARLEnvCfg(), None),
         ("skrl", "skrl_ippo_cfg_entry_point", DirectMARLEnvCfg(), "ippo"),
-        ("skrl", "skrl_cfg_entry_point", DirectMARLEnvCfg(), "canonical"),
+        ("skrl", "skrl_cfg_entry_point", DirectMARLEnvCfg(), "ppo"),
     ],
 )
 def test_get_pretrained_checkpoint_agent_variant_qualifies_only_unpublished_agents(workflow, agent, env_cfg, expected):

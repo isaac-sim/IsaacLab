@@ -149,8 +149,8 @@ def get_pretrained_checkpoint_agent_variant(
     """Return the name that distinguishes an agent configuration's checkpoint, or None for the published one.
 
     The name is the entry point without its ``<workflow>_`` prefix and ``_cfg_entry_point`` suffix, such as
-    ``sac`` for ``rsl_rl_sac_cfg_entry_point``, or ``canonical`` for ``<workflow>_cfg_entry_point`` when the
-    published checkpoint uses another configuration.
+    ``sac`` for ``rsl_rl_sac_cfg_entry_point``. An empty name means the canonical algorithm, ``ppo``, which
+    names ``<workflow>_cfg_entry_point`` when the published checkpoint uses another configuration.
 
     Args:
         workflow: RL workflow name.
@@ -163,7 +163,7 @@ def get_pretrained_checkpoint_agent_variant(
     if agent_entry_point == get_pretrained_checkpoint_agent_entry_point(workflow, env_cfg):
         return None
     variant = agent_entry_point.removesuffix("_cfg_entry_point").removeprefix(workflow).removeprefix("_")
-    return variant or "canonical"
+    return variant or "ppo"
 
 
 def get_pretrained_checkpoint_preset_names(task_name: str, overrides: Sequence[str] | None = None) -> tuple[str, ...]:
