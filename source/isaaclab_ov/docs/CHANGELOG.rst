@@ -3,6 +3,46 @@ Changelog
 
 .. towncrier release notes start
 
+12.1.0 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added Minimal-only OVRTX startup: when every OVRTX consumer is a Minimal camera of the scene, clone preparation
+  starts the native engine without real-time path tracing and path tracing, so it does not reserve their memory.
+  A later simulation that needs other modes first releases the resources OVRTX retained.
+* Added explicit per-camera RTX render modes and Minimal shading levels, with validated output compatibility.
+  Simple-shading output shortcuts overrode the configured render mode and shading level.
+* Exposed ``RtxRenderMode`` and ``RtxMinimalShadingMode`` aliases through the renderer configuration module
+  and package, keeping their shared definitions private.
+* Added ``apply_render_mode`` and ``apply_minimal_shading_mode`` methods on ``OVRTXRendererCfg`` for per-camera render-product
+  attributes, allowing different modes to share one renderer without RTX fields on its configuration.
+
+Changed
+^^^^^^^
+
+* Moved OVRTX startup-mode resolution from :func:`~isaaclab.app.validate_launch` into
+  :class:`~isaaclab_ov.app.OvrtxLauncher`, which resolves it when :func:`~isaaclab.app.launch_simulation` starts
+  the runtimes, so validation no longer imports runtime launchers. A Minimal OVRTX camera with an HDR input now
+  fails in :func:`~isaaclab.app.launch_simulation` instead of :func:`~isaaclab.app.validate_launch`.
+* Demoted OVRTX cameras that request real-time path tracing to Minimal mode, with a logged warning, when they are
+  created after OVRTX started with only Minimal available. Declare them in the scene to keep their mode.
+* Move OVRTX startup-mode selection to launch configuration resolution and native resource acquisition to
+  :class:`~isaaclab_ov.renderers.OVRTXRenderer`. Clone preparation only determines scene ownership.
+* **Breaking change:** Reject late cameras that require modes disabled at startup instead of silently changing
+  their rendering mode. Declare all cameras in the configuration passed to
+  :func:`~isaaclab.app.launch_simulation`. Compatible late cameras remain supported.
+
+Fixed
+^^^^^
+
+* Fixed the OVRTX split-search warning, which said that failed render products stay in the scene, and
+  noted that the renderer errors before it come from the failed first frame.
+* Fixed native rendering copies to resolve regex clone sources to concrete source and destination paths.
+* Fixed OvPhysX frame views to preserve regex source mappings and repeated destination names.
+
+
 12.0.1 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~~
 

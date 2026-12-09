@@ -124,7 +124,7 @@ def test_launch_simulation_device(monkeypatch, kit_device, cfg_device, args, env
     _set_rank_env(monkeypatch, env)
     kit_args = {}
 
-    class _FakeKitLauncher:
+    class _FakeKitLauncher(sim_launcher.SimulationLauncher):
         device = kit_device
 
         def __init__(self, launcher_args):

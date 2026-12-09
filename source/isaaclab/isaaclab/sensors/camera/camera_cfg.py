@@ -123,10 +123,11 @@ class CameraCfg(SensorBaseCfg):
     """Height of the image in pixels."""
 
     render_settings: dict[str, tuple[str, Any]] = dict()
-    """Per-camera OVRTX render-product attributes, as ``{name: (USD type name, value)}``.
+    """Per-camera settings consumed by the renderer engine, as ``{name: (type_name, value)}``.
 
-    For example, ``{"omni:rtx:quality": ("Int", 0)}`` disables the path tracer convergence loop
-    for an interactive camera. These settings do not change the shared renderer configuration.
+    The selected renderer defines the supported setting names, type names, and values.
+    These settings apply to this camera without changing the shared renderer configuration.
+    See the renderer's documentation for supported settings and configuration helpers.
     """
 
     update_latest_camera_pose: bool = False
@@ -289,7 +290,19 @@ class CameraCfg(SensorBaseCfg):
             setattr(self, field_name, default)
 
     def validate_config(self) -> None:
-        """Validate the processors and the requested data types against the selected renderer contract."""
+        """Validate the form of the render settings, and the processors and data types against the renderer contract."""
+        for name, setting in self.render_settings.items():
+            if not (isinstance(setting, (tuple, list)) and len(setting) == 2 and isinstance(setting[0], str)):
+                # a shell that strips the inner quotes of a command-line override leaves the pair as a string
+                hint = (
+                    " In a command-line override, quote the type name: \"...=['Int',100]\"."
+                    if isinstance(setting, str)
+                    else ""
+                )
+                raise ValueError(
+                    f"Camera render setting {name!r} must be a pair of a USD type name and a value, such as"
+                    f" ('Int', 100), not {setting!r}.{hint}"
+                )
         for processor_cfg in self.tensor_processors:
             # Import strings become callable lazily; any other string fails only at the first capture.
             if not callable(processor_cfg.func):
@@ -314,7 +327,7 @@ class CameraCfg(SensorBaseCfg):
                     " producer comes first, or select a renderer that supports the input."
                 )
             produced.update(processor_cfg.outputs)
-        unsupported = sorted(set(_render_data_types(self)) - supported)
+        unsupported = sorted(set(render_data_types(self)) - supported)
         if unsupported:
             raise ValueError(
                 f"Renderer {type(self.renderer_cfg).__name__} only supports data types {sorted(supported)}, "
@@ -323,7 +336,7 @@ class CameraCfg(SensorBaseCfg):
             )
 
 
-def _render_data_types(cfg: CameraCfg) -> list[str]:
+def render_data_types(cfg: CameraCfg) -> list[str]:
     """Return the data types that no processor produces and the inputs that no earlier processor produces."""
     produced, inputs = set(), []
     for processor_cfg in cfg.tensor_processors:

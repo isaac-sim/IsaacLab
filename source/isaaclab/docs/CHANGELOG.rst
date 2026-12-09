@@ -3,6 +3,63 @@ Changelog
 
 .. towncrier release notes start
 
+51.0.0 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`~isaaclab.app.SimulationLauncher.resolve_configs`, which :func:`~isaaclab.app.launch_simulation`
+  calls for each required runtime before any runtime starts, so a backend's launcher can derive its settings from
+  every declared consumer. The core launcher no longer contains OVRTX startup-mode policy.
+* Added explicit per-camera RTX render modes and named Minimal shading modes, with validated output compatibility.
+  Simple-shading output shortcuts overrode the configured render mode and shading level.
+* Added ``apply_render_mode`` and ``apply_minimal_shading_mode`` methods on the RTX renderer configuration classes for per-camera render-product
+  attributes, allowing different modes to share one renderer without RTX fields on its configuration.
+
+Changed
+^^^^^^^
+
+* Resolve OVRTX startup modes from the complete launch configuration, including nested sensors, viewer cameras,
+  and tensor-processor inputs, before constructing runtime consumers.
+* Changed the default Isaac Sim asset release from 6.2 to 6.3 in the asset root resolution, the Kit app files, the
+  China mirror profile and the documentation links.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the automatic Torch inference fallback from neural actuators, and the export of TorchScript
+  files to ONNX. The network file's extension selects the runtime: an ``.onnx`` file runs with Warp-NN and fails at
+  initialization on unsupported operators or shapes; any other file is a TorchScript module that Torch runs, which a
+  CUDA graph cannot record. Replace the legacy ANYdrive ``anydrive_3_lstm_jit.pt`` asset with
+  ``anydrive_3_lstm.onnx`` in the same directory to keep Warp-NN.
+
+Fixed
+^^^^^
+
+* Fixed the console logging handlers installed by :func:`~isaaclab.app.launch_simulation` to write to the current
+  ``sys.stdout`` / ``sys.stderr``. A handler installed while the notebooks hid simulation output in a temporary file
+  kept that file after it closed, so a later log record, such as the cached checkpoint notice on a notebook rerun,
+  printed a ``ValueError: I/O operation on closed file`` logging traceback.
+* Fixed :func:`~isaaclab.utils.assets.retrieve_file_path` leaving rewritten USD layers in the temporary
+  directory after exit. They are now removed at process exit unless ``download_dir`` is given.
+* Clarified the Kit launch error with the explicit ``physics=isaacsim_physx`` CLI selector.
+* Fixed :class:`~isaaclab.benchmark.recorders.VersionInfoRecorder` recording no MuJoCo version when MuJoCo 4.1 or
+  later is installed, which ships as ``mujoco-core``.
+* Fixed :func:`~isaaclab.sim.schemas.define_deformable_body_properties` overwriting the authored visual topology
+  of Newton volume deformables and invalidating their texture coordinates.
+* Fixed volume deformable visual embedding rejecting every tetrahedron of sub-millimeter bodies, failing for
+  large meshes with vertices far outside the simulation hull, and warning for vertices only marginally outside it.
+* Fixed pre-tetrahedralized volume deformables with an authored but empty visual mesh failing setup; the mesh now
+  takes the tetrahedral surface.
+* Fixed late camera render-setting errors by validating type-name/value pairs before camera startup.
+  A setting left as a string by a shell-stripped command-line override gets quoting guidance.
+* Fixed regex clone-source resolution with ``resolve_prim_path_mapping``, preserving every matching
+  hierarchy and destination occurrence.
+* Fixed the Windows CLI passing quoted arguments to ``.bat`` launchers, such as ``python.bat -c "import sys"``,
+  with escaped quotes that ``cmd.exe`` split into several arguments.
+
+
 50.1.0 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -3,6 +3,31 @@ Changelog
 
 .. towncrier release notes start
 
+15.1.0 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added explicit per-camera RTX render modes and Minimal shading levels, with validated output compatibility.
+  Simple-shading output shortcuts overrode the configured render mode and shading level.
+* Exposed ``RtxRenderMode`` and ``RtxMinimalShadingMode`` aliases through the renderer configuration module
+  and package, keeping their shared definitions private.
+* Added ``apply_render_mode`` and ``apply_minimal_shading_mode`` methods on ``IsaacRtxRendererCfg`` for per-camera render-product
+  attributes, allowing different modes to share one renderer without RTX fields on its configuration.
+* Applied camera ``render_settings`` attributes to Isaac RTX render products.
+
+Fixed
+^^^^^
+
+* Fixed headless Isaac RTX color cameras rendering black beside depth-only cameras, including
+  mixed RGB and simple-shading requests, by tracking active color render products across renderer instances.
+  Restored the depth-only optimization after the last color product is cleaned up without retaining
+  color demand from failed camera initialization.
+* Fixed :class:`~isaaclab_isaacsim.app.KitLauncher` leaving temporary rewritten USD layers behind when Kit
+  terminates the process on close.
+
+
 15.0.1 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~~
 

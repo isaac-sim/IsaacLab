@@ -362,11 +362,21 @@ def test_franka_browser_presets_follow_frontend_and_publication_support():
     assert "hold" not in browser_row[7].get("rsl_rl", ())
 
 
-@pytest.mark.parametrize("task_name", ["Isaac-Lift-Soft-Franka", "Isaac-Lift-Soft-Franka-Camera"])
-def test_collect_environment_doc_rows_includes_required_extras(task_name: str):
+@pytest.mark.parametrize(
+    ("task_name", "extra"),
+    [
+        ("Isaac-Lift-Soft-Franka", "tetrahedralization"),
+        ("Isaac-Lift-Soft-Franka-Camera", "tetrahedralization"),
+        ("IsaacContrib-AutoMate-Assembly-Direct", "ovphysx"),
+        ("IsaacContrib-AutoMate-Disassembly-Direct", "ovphysx"),
+    ],
+)
+def test_collect_environment_doc_rows_includes_required_extras(task_name: str, extra: str):
     row = collect_environment_doc_rows([gym.spec(task_name)])[0]
+    rendered = render_environment_browser_task_rows([row])
+    browser_row = json.loads(rendered.splitlines()[1].strip().removesuffix(","))
 
-    assert row.required_extras == ("tetrahedralization",)
+    assert extra in browser_row[9].split(",")
 
 
 def test_collect_environment_doc_rows_excludes_deprecated_task_aliases():
@@ -551,22 +561,6 @@ def test_environment_browser_rows_include_mappo_as_the_skrl_default():
     rendered = render_environment_browser_task_rows(rows)
 
     assert '["Isaac-Multi-Agent-Direct", "skrl", "", "", "", "", false, {}, {"skrl": "MAPPO"}]' in rendered
-
-
-def test_environment_browser_rows_include_required_extras():
-    rows = [
-        EnvironmentDocRow(
-            task_name="Isaac-Lift-Soft-Franka",
-            workflow="Manager Based",
-            rl_libraries={"rsl_rl": ["PPO"]},
-            presets=None,
-            required_extras=("tetrahedralization",),
-        )
-    ]
-
-    rendered = render_environment_browser_task_rows(rows)
-
-    assert rendered.count('"tetrahedralization"') == 1
 
 
 def test_collect_environment_browser_preview_images_preserves_generated_assignments():

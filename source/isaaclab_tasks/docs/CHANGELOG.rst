@@ -3,6 +3,22 @@ Changelog
 
 .. towncrier release notes start
 
+32.0.5 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Read OVRTX scene ownership from the native backend configuration when rendering coffee geometry.
+* Updated the heterogeneous tabletop task to use the relocated Isaac Sim 6.3 SimReady assets.
+  Kept the two serving trays on their available 6.2 URLs.
+
+Fixed
+^^^^^
+
+* Fixed wrist-camera initialization in the Franka visuomotor stacking tasks on Newton while retaining hierarchy-independent camera path expressions.
+
+
 32.0.4 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~~
 

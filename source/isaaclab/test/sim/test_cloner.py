@@ -292,3 +292,52 @@ def test_resolve_matching_prims_from_source(sim, with_clone_plan):
     # Literal environment selectors must not broaden to every planned environment.
     matches = queries.resolve_matching_prims_from_source(env_template.format(0) + "/Robot/foo")
     assert [expr for _, expr in matches] == [env_template.format(0) + "/Robot/foo"]
+
+
+@pytest.mark.parametrize(
+    "source, suffix, expected",
+    [
+        ("Robot/(Geometry/.*/)?Mount", "", ["Robot/Mount", "Robot/Geometry/link/Mount"]),
+        ("Robot/(foo|other)", "/bar", ["Robot/foo/bar", "Robot/other/bar"]),
+        ("Robot/foo.bar", "", ["Robot/foo/bar", "Robot/foo_bar"]),
+        (r"Robot/(foo|other)", r"/\1", ["Robot/foo/foo", "Robot/other/other"]),
+        ("Robot/[^A]+", "/bar", ["Robot/foo/bar", "Robot/other/bar"]),
+    ],
+)
+def test_regex_clone_sources_preserve_all_matches_and_occurrences(sim, source, suffix, expected):
+    """Regex source declarations preserve Python matching and concrete names in each clone occurrence."""
+    stage = sim.stage
+    for path in (
+        "Robot/Mount",
+        "Robot/Geometry/link/Mount",
+        "Robot/foo/bar",
+        "Robot/other/bar",
+        "Robot/foo/foo",
+        "Robot/other/other",
+        "Robot/foo_bar",
+        "Robot/ignored",
+    ):
+        stage.DefinePrim("/World/envs/env_0/" + path, "Xform")
+    stage.DefinePrim("/World/envs/env_1/Robot/Geometry/clone_only/Mount", "Xform")
+    expression = "/World/envs/env_[^/]+/" + source
+    plan = make_clone_plan((AssetBaseCfg(prim_path=expression),), ((0, 0),), 2)
+    sim.set_clone_plan(plan)
+    matches = queries.resolve_matching_prims_from_source(expression + "_1" + suffix)
+    assert [prim.GetPath().pathString for prim, _ in matches] == ["/World/envs/env_0/" + path for path in expected]
+    assert [destination for _, destination in matches] == [
+        "/World/envs/env_[^/]+/" + (path.rsplit("/", 1)[0] + "_1/" + path.rsplit("/", 1)[1] if suffix else path + "_1")
+        for path in expected
+    ]
+
+
+def test_usd_replicate_regex_sources_without_a_declared_parent(sim):
+    """Explicit USD routing resolves every camera source, even when no owning robot is cloned."""
+    for path in ("Mount", "Geometry/link/Mount"):
+        sim.stage.DefinePrim("/World/envs/env_0/Robot/" + path, "Camera")
+    asset = AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Robot/(Geometry/.*/)?Mount")
+    plan = make_clone_plan((asset,), ((0, 0),), 2)
+    UsdReplicateContext(sim).replicate(plan, (0,))
+    for world in range(2):
+        for path in ("Mount", "Geometry/link/Mount"):
+            for occurrence in ("", "_1"):
+                assert sim.stage.GetPrimAtPath(f"/World/envs/env_{world}/Robot/{path}{occurrence}").IsA(UsdGeom.Camera)

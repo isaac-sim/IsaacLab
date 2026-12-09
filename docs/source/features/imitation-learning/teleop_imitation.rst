@@ -63,9 +63,13 @@ hold Alt and drag to pan:
 
    uv run python scripts/environments/zero_agent.py \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-   --viz kit \
+   --viz kit physics=isaacsim_physx \
    --num_envs 1
 
+
+The Kit examples select ``physics=isaacsim_physx`` explicitly. Task defaults can use
+OvPhysX, which runs without Kit and cannot share its process with the Kit visualizer.
+Installing the ``isaacsim`` extra makes that backend available; it does not select it.
 
 Run ``random_agent.py`` to step the environment with random actions:
 
@@ -73,7 +77,7 @@ Run ``random_agent.py`` to step the environment with random actions:
 
    uv run python scripts/environments/random_agent.py \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-   --viz kit \
+   --viz kit physics=isaacsim_physx \
    --num_envs 1
 
 .. figure:: ../../_static/mimic/franka_cube_stacking_env.jpg
@@ -100,7 +104,7 @@ the environment by quitting the script with Ctrl+C.
 
    uv run --extra teleop,isaacsim isaaclab teleop run \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-   --viz kit \
+   --viz kit physics=isaacsim_physx \
    --num_envs 1 \
    --teleop_device keyboard
 
@@ -129,8 +133,8 @@ task (``IsaacContrib-Stack-Cube-Franka-IK-Abs``):
 
    uv run --extra teleop,isaacsim isaaclab teleop run \
    --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
-   --viz kit \
-   --xr physics=isaacsim_physx
+   --viz kit physics=isaacsim_physx \
+   --xr
 
 .. tip::
 
@@ -159,7 +163,7 @@ Select the tab that matches your input device:
 
          uv run --extra teleop,isaacsim isaaclab teleop record \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-         --viz kit \
+         --viz kit physics=isaacsim_physx \
          --dataset_file ./datasets/dataset.hdf5 \
          --num_demos 10 \
          --teleop_device keyboard
@@ -170,7 +174,7 @@ Select the tab that matches your input device:
 
          uv run --extra teleop,isaacsim isaaclab teleop record \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-         --viz kit \
+         --viz kit physics=isaacsim_physx \
          --dataset_file ./datasets/dataset.hdf5 \
          --num_demos 10 \
          --teleop_device spacemouse
@@ -185,7 +189,7 @@ Select the tab that matches your input device:
 
          uv run --extra teleop,isaacsim isaaclab teleop record \
          --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
-         --viz kit \
+         --viz kit physics=isaacsim_physx \
          --dataset_file ./datasets/dataset.hdf5 \
          --num_demos 10 \
          --xr
@@ -213,7 +217,7 @@ You can replay the collected demonstrations by running:
 
    uv run --extra teleop,isaacsim isaaclab teleop replay \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-   --viz kit \
+   --viz kit physics=isaacsim_physx \
    --num_envs 1 \
    --reset_sim_buffer_each_episode \
    --dataset_file ./datasets/dataset.hdf5
@@ -230,7 +234,7 @@ Step 2: Synthetic Data Generation using Isaac Lab Mimic
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 We provide a pre-recorded HDF5 dataset containing 10 human demonstrations for the cube stacking task
-here: `[Cube Stacking Human Dataset] <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Mimic/franka_stack_datasets/dataset.hdf5>`__.
+here: `[Cube Stacking Human Dataset] <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Mimic/franka_stack_datasets/dataset.hdf5>`__.
 If you skipped :ref:`Step 1: Human Data Collection <teleop-imitation-step-1-human-data-collection>`, you can download this dataset and use it in the remaining tutorial steps.
 
 Place the dataset in the ``IsaacLab/datasets`` folder. You may need to create the folder if you skipped Step 1 and
@@ -269,7 +273,7 @@ Annotate the subtasks in the recording:
 
          uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
          --task Isaac-Stack-Cube-Franka-IK-Rel-Mimic-v0 \
-         --viz kit \
+         --viz kit physics=isaacsim_physx \
          --auto \
          --input_file ./datasets/dataset.hdf5 \
          --output_file ./datasets/annotated_dataset.hdf5
@@ -281,7 +285,7 @@ Annotate the subtasks in the recording:
 
          uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
          --task Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-Mimic-v0 \
-         --viz kit \
+         --viz kit physics=isaacsim_physx \
          --auto \
          --input_file ./datasets/dataset.hdf5 \
          --output_file ./datasets/annotated_dataset.hdf5
@@ -298,7 +302,7 @@ Next, use Isaac Lab Mimic to generate some additional demonstrations:
       .. code:: bash
 
          uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
-         --viz kit \
+         --viz kit physics=isaacsim_physx \
          --num_envs 20 \
          --generation_num_trials 10 \
          --input_file ./datasets/annotated_dataset.hdf5 \
@@ -310,7 +314,7 @@ Next, use Isaac Lab Mimic to generate some additional demonstrations:
       .. code:: bash
 
          uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
-         --viz kit \
+         --viz kit physics=isaacsim_physx \
          --num_envs 20 \
          --generation_num_trials 10 \
          --input_file ./datasets/annotated_dataset.hdf5 \
@@ -449,7 +453,7 @@ Run the trained policy to visualize the results:
 
          uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-         --viz kit \
+         --viz kit physics=isaacsim_physx \
          --num_rollouts 50 \
          --checkpoint /PATH/TO/desired_model_checkpoint.pth
 
@@ -460,7 +464,7 @@ Run the trained policy to visualize the results:
 
          uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
-         --viz kit \
+         --viz kit physics=isaacsim_physx \
          --num_rollouts 50 \
          --checkpoint /PATH/TO/desired_model_checkpoint.pth
 
