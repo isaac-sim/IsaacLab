@@ -60,6 +60,7 @@ def stub_camera(
         camera._render_data = "/Render/Camera"
         camera._renderer = SimpleNamespace(
             cfg=TILES,
+            supports_camera_pixel_mask=False,
             set_camera_rays=lambda path, rays: setattr(camera, "bound_rays", rays),
             cleanup=lambda render_data: None,
         )

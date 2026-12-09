@@ -18,6 +18,7 @@ launch_test_simulation(cfg=NewtonCfg())
 
 import foveated_render_cases as cases  # noqa: E402
 import pytest  # noqa: E402
+import torch  # noqa: E402
 from isaaclab_fovi.sensors import FoveatedNewtonCamera  # noqa: E402
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg  # noqa: E402
 
@@ -77,3 +78,29 @@ def test_foveated_camera_samples_densest_at_the_fixation(ground):
 @pytest.mark.parametrize("ground", ["newton_warp", "newton_optix"], indirect=True)
 def test_cmf_a_switches_the_retina_at_runtime(ground):
     cases.cmf_a_switches_the_retina_at_runtime(ground)
+
+
+@pytest.mark.parametrize("ground", ["newton_warp"], indirect=True)
+def test_traversal_mask_skips_hidden_ground_without_changing_published_depth(ground):
+    """The renderer clears hidden pixels before publication while the foveated depth stays the same."""
+    camera = ground.calibrated
+    if not camera._renderer.supports_camera_pixel_mask:
+        pytest.skip("Newton Warp does not support per-pixel masks")
+
+    ground.reset_mounts(camera)
+    angles = torch.zeros(cases.NUM_ENVS, 2, device=ground.sim.device)
+    angles[1, 1] = 36.0
+    camera.set_gaze_angles(angles)
+    masked, _, _, _ = ground.render(camera, frames=1)
+    raw = camera._flat_render_output["distance_to_camera"].torch
+    masked_raw = raw.clone()
+    # Capture the same scene and gaze with full traversal. Inspect raw ray depth because the camera
+    # masks both frames when it publishes them, regardless of the renderer's culling support.
+    pixel_mask = camera._render_mask.reshape((cases.NUM_ENVS, camera.cfg.height, camera.cfg.width))
+    camera._renderer.set_camera_pixel_mask(camera._render_data, None)
+    try:
+        full, _, _, _ = ground.render(camera, frames=1)
+        assert (raw[1] > 0).sum() > (masked_raw[1] > 0).sum()
+        torch.testing.assert_close(masked, full, rtol=0, atol=0)
+    finally:
+        camera._renderer.set_camera_pixel_mask(camera._render_data, pixel_mask)

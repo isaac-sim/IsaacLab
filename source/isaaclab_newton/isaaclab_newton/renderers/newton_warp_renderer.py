@@ -12,6 +12,7 @@ import logging
 import warnings
 from dataclasses import dataclass
 from functools import partial
+from inspect import signature
 from typing import TYPE_CHECKING, Any
 
 import newton
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SensorCamera = newton.sensors.SensorCamera
+_HAS_CAMERA_PIXEL_MASK = "pixel_mask" in signature(SensorCamera.update).parameters
 
 
 @wp.kernel(enable_backward=False)
@@ -123,6 +125,7 @@ class RenderData:
         self.device = model.device
 
         self.camera_rays: wp.array(dtype=wp.vec3f, ndim=4) = None
+        self.camera_pixel_mask: wp.array3d[wp.bool] | None = None
         self.camera_transforms: wp.array(dtype=wp.transformf) = None
         self._intrinsic_status = wp.zeros(1, dtype=wp.int32, device=self.device)
         self.graph = None
@@ -386,6 +389,29 @@ class NewtonWarpRenderer(BaseRenderer):
         else:
             wp.copy(data.camera_rays, rays)
 
+    @property
+    def supports_camera_pixel_mask(self) -> bool:
+        """Whether Newton can skip pixels before Warp ray traversal."""
+        return _HAS_CAMERA_PIXEL_MASK and not isinstance(self.cfg, NewtonOptixRendererCfg)
+
+    def set_camera_pixel_mask(self, render_data: str, mask: wp.array3d[wp.bool] | None) -> None:
+        """Bind a live per-view traversal mask.
+
+        Args:
+            render_data: Capture path passed to :meth:`create_render_data`.
+            mask: Boolean Warp array of shape (views, height, width) on the camera device. False pixels are cleared.
+                None disables culling. Update the mask contents in place to reuse the captured render graph.
+
+        Raises:
+            RuntimeError: A mask was provided but the installed renderer cannot use it.
+        """
+        if mask is not None and not self.supports_camera_pixel_mask:
+            raise RuntimeError("The installed Newton Warp renderer does not support pixel masks.")
+        data = get_camera_capture_data(self._camera_render_data, render_data)
+        if data.camera_pixel_mask is not mask:
+            data.camera_pixel_mask = mask
+            data.graph = None
+
     def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]):
         """Store output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`."""
         get_camera_capture_data(self._camera_render_data, render_data).set_outputs(output_data)
@@ -472,6 +498,7 @@ class NewtonWarpRenderer(BaseRenderer):
         clip_depth = self.cfg.depth_clipping_behavior == "max" and render_data.far_clip is not None
         # Without planar depth, clearing ray depth to the far clip replaces the clipping pass.
         clear_depth = {"clear_depth": render_data.far_clip} if clip_depth and not plane_depth else {}
+        mask = {} if render_data.camera_pixel_mask is None else {"pixel_mask": render_data.camera_pixel_mask}
         self.newton_sensor.update(
             self.backend.state_0,
             render_data.camera_transforms,
@@ -485,6 +512,7 @@ class NewtonWarpRenderer(BaseRenderer):
             shape_index_image=outputs.shape_index_image,
             clear_data=SensorCamera.ClearData(clear_color=render_data.clear_color, **clear_depth),
             render_config=render_data.render_config,
+            **mask,
         )
 
         if outputs.hdr_color_image is not None and render_data._hdr_background_color is not None:

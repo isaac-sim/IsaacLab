@@ -251,16 +251,23 @@ def sensor_visibility_kernel(
     updated: wp.array(dtype=wp.bool),
     valid: wp.array2d(dtype=wp.bool),
     hidden: wp.array2d(dtype=wp.bool),
+    footprint: wp.array(dtype=wp.bool),
+    render_mask: wp.array2d(dtype=wp.bool),
 ):
-    """Whether the physical camera sees each rendered ray turned by each updated environment's gaze, and which
-    updated samples it does not see; other environments keep their last visibility and hide nothing."""
+    """Record visibility and, when bound, update the renderer's mask including footprint and tile padding."""
     env, sample = wp.tid()
+    if sample >= rays.shape[0]:
+        # Only a renderer mask can extend into padded samples. These samples always stay hidden.
+        render_mask[env, sample] = False
+        return
     if not updated[env]:
         hidden[env, sample] = False
         return
     seen = sees(rays[sample], rotation[env], frame, camera)
     valid[env, sample] = seen
     hidden[env, sample] = not seen
+    if render_mask:
+        render_mask[env, sample] = seen and footprint[sample]
 
 
 @wp.kernel(enable_backward=False)

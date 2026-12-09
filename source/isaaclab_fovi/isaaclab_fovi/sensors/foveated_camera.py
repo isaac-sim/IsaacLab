@@ -626,35 +626,50 @@ class FoveatedCamera(Camera):
             }
         return self._visibility
 
-    def _gaze_validity(self, env_mask: wp.array | None = None) -> torch.Tensor:
+    def _gaze_validity(
+        self,
+        env_mask: wp.array | None = None,
+        *,
+        footprint: wp.array | None = None,
+        render_mask: wp.array | None = None,
+    ) -> torch.Tensor:
         """Which samples the physical camera sees at each updated environment's gaze, shape (num_envs, num_samples).
 
         Each rendered ray is tested by its center direction. Environments outside ``env_mask`` keep their last
-        visibility; None updates every one.
+        visibility; None updates every one. An optional renderer mask also excludes samples outside the retinal
+        footprint and padded cells.
         """
         buffers = self._visibility_buffers()
         rotation = buffers["identity"] if self._gaze_rotation is None else self._gaze_rotation.warp
         updated = buffers["every_env"] if env_mask is None else env_mask
         cached = buffers["launch"]
-        if cached is None or cached[0] is not rotation or cached[1] is not updated:
+        inputs = (rotation, updated, footprint, render_mask)
+        if cached is None or any(old is not new for old, new in zip(cached[0], inputs)):
             launch = record_launch(
                 sensor_visibility_kernel,
-                buffers["valid"].warp.shape,
+                buffers["valid"].warp.shape if render_mask is None else render_mask.shape,
                 [buffers["rays"], rotation, self._mask_frame, self._gaze_camera, updated],
-                [buffers["valid"], buffers["hidden"]],
+                [buffers["valid"], buffers["hidden"], footprint, render_mask],
                 self._gaze_rays.device,
             )
-            buffers["launch"] = cached = (rotation, updated, launch)
-        cached[2].launch(warp_stream(self._gaze_rays.device))
+            buffers["launch"] = cached = (inputs, launch)
+        cached[1].launch(warp_stream(self._gaze_rays.device))
         return buffers["valid"].torch
 
-    def _apply_sensor_fov_mask(self, outputs: Mapping[str, torch.Tensor], env_mask: wp.array | None = None) -> None:
+    def _apply_sensor_fov_mask(
+        self,
+        outputs: Mapping[str, torch.Tensor],
+        env_mask: wp.array | None = None,
+        *,
+        visibility_ready: bool = False,
+    ) -> None:
         """Zero the samples outside the physical camera at the current gaze in the updated environments' (B, N, 1, C)
         outputs; None updates every environment."""
         if not self.cfg.mask_to_sensor_fov:
             return
         tensors = {name: buffer_tensor(value) for name, value in outputs.items()}
-        self._sensor_fov_valid = self._gaze_validity(env_mask)
+        if not visibility_ready:
+            self._sensor_fov_valid = self._gaze_validity(env_mask)
         hidden = self._visibility["hidden"].torch[:, :, None, None]
         for name, tensor in tensors.items():
             if name == "rgb" and "rgba" in tensors:
@@ -719,7 +734,7 @@ class FoveatedCamera(Camera):
         self._grid_publish = views
         self._grid_launches = None
 
-    def _publish_grid(self, env_mask: wp.array | None = None) -> None:
+    def _publish_grid(self, env_mask: wp.array | None = None, *, visibility_ready: bool = False) -> None:
         """Mask and lay out every output of the updated environments in one launch each; the result equals masking,
         then copying to the grid. The other environments keep their last published frame; None updates every one."""
         mask = self.cfg.mask_to_sensor_fov
@@ -727,7 +742,12 @@ class FoveatedCamera(Camera):
         rays, identity, frame, camera, visible = self._grid_sensor
         rotation = identity if not mask or self._gaze_rotation is None else self._gaze_rotation.warp
         cached = self._grid_launches
-        if cached is None or cached[0][0] is not rotation or cached[0][1] is not env_mask:
+        if (
+            cached is None
+            or cached[0][0] is not rotation
+            or cached[0][1] is not env_mask
+            or cached[0][2] != visibility_ready
+        ):
             launches = [
                 record_launch(
                     publish_grid_kernel,
@@ -742,7 +762,7 @@ class FoveatedCamera(Camera):
                         frame,
                         camera,
                         int(mask),
-                        int(mask and index == 0),
+                        int(mask and not visibility_ready and index == 0),
                         visible,
                     ],
                     [target],
@@ -750,7 +770,7 @@ class FoveatedCamera(Camera):
                 )
                 for index, (source, target) in enumerate(self._grid_publish)
             ]
-            self._grid_launches = ((rotation, env_mask), launches)
+            self._grid_launches = ((rotation, env_mask, visibility_ready), launches)
         stream = warp_stream(self._device)
         for launch in self._grid_launches[1]:
             launch.launch(stream)

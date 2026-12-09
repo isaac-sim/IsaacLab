@@ -123,6 +123,21 @@ class FoveatedNewtonCamera(FoveatedCamera):
         # OpenGL frame Newton traces.
         self._write_render_rays(self._render_rays(self._gaze_rays))
         render_samples = self.cfg.height * self.cfg.width
+        self._render_mask = None
+        if self._renderer.supports_camera_pixel_mask:
+            footprint = self._ray_coords.valid_mask
+            if self.cfg.mask_to_sensor_fov or len(footprint) < render_samples or not bool(footprint.all()):
+                shape = (self._view.count, self.cfg.height, self.cfg.width)
+                if self.cfg.mask_to_sensor_fov:
+                    self._render_footprint = wp.from_torch(footprint.contiguous())
+                    mask = wp.zeros(shape, dtype=wp.bool, device=self._device)
+                else:
+                    # Without physical-lens masking, only the fixed footprint and any tile padding are culled.
+                    padded = torch.zeros(render_samples, dtype=torch.bool, device=footprint.device)
+                    padded[: len(footprint)] = footprint
+                    mask = wp.from_torch(padded.reshape(1, self.cfg.height, self.cfg.width).repeat(shape[0], 1, 1))
+                self._renderer.set_camera_pixel_mask(self._render_data, mask)
+                self._render_mask = mask.reshape((shape[0], render_samples))
         # Renderer buffers remain whole tiles; zero-copy canonical views hide
         # trailing padding and preserve every output's dtype and sample order.
         # Keep the backing buffers alive for the renderer's non-owning views.
@@ -172,6 +187,13 @@ class FoveatedNewtonCamera(FoveatedCamera):
                 {name: value.torch.squeeze(2) for name, value in self._flat_render_output.items()}
             )
 
+    def _prepare_camera(self, env_mask: wp.array) -> None:
+        super()._prepare_camera(env_mask)
+        if self._render_mask is not None and self.cfg.mask_to_sensor_fov:
+            self._sensor_fov_valid = self._gaze_validity(
+                env_mask, footprint=self._render_footprint, render_mask=self._render_mask
+            )
+
     def _update_buffers_impl(self, env_mask: wp.array):
         """Render, then mask and publish the updated environments, pooling high-resolution samples if enabled.
 
@@ -182,18 +204,19 @@ class FoveatedNewtonCamera(FoveatedCamera):
         super()._update_buffers_impl(env_mask)
         if not self._env_mask_has_any(env_mask):
             return
+        visibility_ready = self._render_mask is not None and self.cfg.mask_to_sensor_fov
         if self._pooler is None:
             if self._grid_publish:
-                self._publish_grid(env_mask)
+                self._publish_grid(env_mask, visibility_ready=visibility_ready)
             else:
-                self._apply_sensor_fov_mask(self._flat_render_output, env_mask)
+                self._apply_sensor_fov_mask(self._flat_render_output, env_mask, visibility_ready=visibility_ready)
                 for name, samples in self._sample_output.items():
                     if name == "rgb" and "rgba" in self._sample_output:
                         continue  # rgba alias
                     copy_updated_rows(self._flat_render_output[name].torch, samples, env_mask)
             return
         mask_grid_samples(self._flat_render_output, self._ray_coords)
-        self._apply_sensor_fov_mask(self._flat_render_output, env_mask)
+        self._apply_sensor_fov_mask(self._flat_render_output, env_mask, visibility_ready=visibility_ready)
         for name, hi in self._flat_render_output.items():
             if name == "rgb" and "rgba" in self._flat_render_output:
                 continue  # rgba alias
