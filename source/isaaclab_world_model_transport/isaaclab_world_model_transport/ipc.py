@@ -84,6 +84,14 @@ def _encode(handle: bytes) -> str:
     return base64.b64encode(handle).decode("ascii")
 
 
+def cuda_device(device: torch.device | str) -> torch.device:
+    """Return the CUDA device with its index; an unindexed ``cuda`` is the current device, as in PyTorch."""
+    import torch
+
+    device = torch.device(device)
+    return torch.device("cuda", torch.cuda.current_device()) if device.index is None else device
+
+
 def _decode(text: str) -> bytes:
     raw = base64.b64decode(text)
     if len(raw) != _HANDLE_BYTES:
@@ -100,9 +108,9 @@ class SharedBuffer:
         import torch
 
         wp = _warp()
-        self.device = torch.device(device)
+        self.device = cuda_device(device)
         self.shape = tuple(shape)
-        warp_device = wp.get_device(f"cuda:{self.device.index or 0}")
+        warp_device = wp.get_device(f"cuda:{self.device.index}")
         # Warp arrays have at most four dimensions, so the buffer is flat and the tensor gives it its shape.
         torch_dtype = getattr(torch, dtype)
         size = math.prod(self.shape) * torch.empty((), dtype=torch_dtype).element_size()
@@ -130,11 +138,9 @@ class SharedEvent:
     """An interprocess CUDA event created here and opened by another process, or opened from a handle."""
 
     def __init__(self, device: torch.device, handle: str | None = None):
-        import torch
-
         wp = _warp()
-        self.device = torch.device(device)
-        warp_device = wp.get_device(f"cuda:{self.device.index or 0}")
+        self.device = cuda_device(device)
+        warp_device = wp.get_device(f"cuda:{self.device.index}")
         if handle is None:
             self._event = wp.Event(warp_device, interprocess=True)
             self.handle = _encode(self._event.ipc_handle())
