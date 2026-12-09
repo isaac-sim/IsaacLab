@@ -66,5 +66,13 @@ and extract it. Start ``OvdNext.cmd`` on Windows or ``./OvdNext.sh`` on Linux.
 2. Select **Post-sim** and press **Play** to watch the cube fall. Press the same button again to pause.
 3. While paused, drag the timeline marker forward or backward to inspect the cube at a different step.
 
+The video shows how to play, pause, and scrub a Franka Panda recording in the standalone OVD Viewer.
+
+.. raw:: html
+
+   <video controls playsinline preload="metadata" style="width:100%;" aria-label="Franka Panda recording in the OVD Viewer">
+     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/how_to/ovphysx/franka_ovd_playback.mp4" type="video/mp4">
+   </video>
+
 For visual playback in a compatible Kit application,
 enable the OmniPVD extension and follow its `OVD import instructions <https://docs.omniverse.nvidia.com/kit/docs/omni_physics/latest/extensions/ux/source/omni.physx.pvd/docs/dev_guide/physx_visual_debugger.html#loading-an-ovd-file-from-the-file-import-menu>`_.
