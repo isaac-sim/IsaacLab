@@ -112,7 +112,8 @@ def _import_implot() -> Any:
     such as a Wayland-only system GLFW on Ubuntu 26.04, the dynamic linker reuses it and the import fails with
     ``undefined symbol: glfwGetX11Window``. The symbol is only used by the unused ImGui GLFW backend, because the
     viewer window comes from pyglet. Loading the GLFW shipped in the ``imgui_bundle`` wheel with global symbol
-    visibility lets the linker resolve it, and the import is retried.
+    visibility lets the linker resolve it, and the import is retried. This leaves two GLFW copies in the process,
+    which is acceptable because the resolved symbol belongs to a backend that is never used.
     """
     try:
         from imgui_bundle import implot
@@ -128,12 +129,17 @@ def _import_implot() -> Any:
         ]
         if not candidates:
             raise
-        try:
-            ctypes.CDLL(str(candidates[0]), mode=ctypes.RTLD_GLOBAL)
-            from imgui_bundle import implot
-        except (OSError, ImportError):
-            raise exc from None
-        logger.warning("Loaded the GLFW bundled with imgui_bundle to resolve: %s", exc)
+        for lib in candidates:
+            try:
+                ctypes.CDLL(str(lib), mode=ctypes.RTLD_GLOBAL)
+                from imgui_bundle import implot
+            except (OSError, ImportError) as retry_exc:
+                logger.debug("Retrying the imgui_bundle import with %s failed: %s", lib, retry_exc)
+                continue
+            logger.warning("Loaded the GLFW bundled with imgui_bundle to resolve: %s", exc)
+            break
+        else:
+            raise exc
     return implot
 
 
@@ -908,7 +914,8 @@ class NewtonVisualizerBase(BaseVisualizer):
             write_desktop_entry("isaaclab-newton-gl-viewer", "Newton", "Newton", _NEWTON_ICON_DIR / "icon_64.png")
         if not self._runtime_headless:
             # Newton's viewer imports imgui_bundle itself and disables its GUI on failure, so import it first.
-            _import_implot()
+            with contextlib.suppress(ImportError):
+                _import_implot()
         with wp.ScopedDevice(sim.device):
             self._viewer = NewtonViewerGL(
                 width=self.cfg.window.size[0], height=self.cfg.window.size[1], headless=self._runtime_headless,

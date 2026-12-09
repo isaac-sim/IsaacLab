@@ -1652,3 +1652,41 @@ def test_import_implot_reraises_unrelated_import_errors(monkeypatch):
     with pytest.raises(ImportError, match="libGL"):
         newton_visualizer_module._import_implot()
     loaded.assert_not_called()
+
+
+def test_import_implot_reraises_original_error_when_bundled_glfw_cannot_be_loaded(monkeypatch, tmp_path):
+    (tmp_path / "libglfw.so.3").touch()
+
+    class _FakeImguiBundle(ModuleType):
+        def __getattr__(self, name):
+            raise ImportError("_imgui_bundle.so: undefined symbol: glfwGetX11Window")
+
+    monkeypatch.setitem(sys.modules, "imgui_bundle", _FakeImguiBundle("imgui_bundle"))
+    monkeypatch.setattr(
+        newton_visualizer_module.importlib.util,
+        "find_spec",
+        lambda name: SimpleNamespace(submodule_search_locations=[str(tmp_path)]),
+    )
+    monkeypatch.setattr(newton_visualizer_module.ctypes, "CDLL", Mock(side_effect=OSError("bad ELF header")))
+
+    with pytest.raises(ImportError, match="undefined symbol: glfwGetX11Window"):
+        newton_visualizer_module._import_implot()
+
+
+def test_import_implot_reraises_when_no_bundled_glfw_exists(monkeypatch, tmp_path):
+    class _FakeImguiBundle(ModuleType):
+        def __getattr__(self, name):
+            raise ImportError("_imgui_bundle.so: undefined symbol: glfwGetX11Window")
+
+    monkeypatch.setitem(sys.modules, "imgui_bundle", _FakeImguiBundle("imgui_bundle"))
+    monkeypatch.setattr(
+        newton_visualizer_module.importlib.util,
+        "find_spec",
+        lambda name: SimpleNamespace(submodule_search_locations=[str(tmp_path)]),
+    )
+    loaded = Mock()
+    monkeypatch.setattr(newton_visualizer_module.ctypes, "CDLL", loaded)
+
+    with pytest.raises(ImportError, match="glfwGetX11Window"):
+        newton_visualizer_module._import_implot()
+    loaded.assert_not_called()
