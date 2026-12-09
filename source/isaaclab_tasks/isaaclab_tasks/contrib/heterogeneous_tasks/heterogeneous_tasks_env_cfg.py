@@ -181,7 +181,10 @@ BEDSIDE_TABLE_CFG = STAINLESS_TABLE_CFG.replace(
 
 KITCHEN_ISLAND_CFG = STAINLESS_TABLE_CFG.replace(
     spawn=STAINLESS_TABLE_CFG.spawn.replace(
-        usd_path=(f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Counters/Island_A01/sm_fixture_island_a01_01.usd")
+        usd_path=(
+            f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/"
+            "Counters/Fixture_Island_A01/2026.10.09/sm_fixture_island_a01_01.usd"
+        )
     ),
     init_state=RigidObjectCfg.InitialStateCfg(pos=(0.565646, 0.0, -0.850005), rot=(0.0, 0.0, 0.0, 1.0)),
     surface_outline=((-0.305646, -0.610446), (0.305646, -0.610446), (0.305646, 0.610446), (-0.305646, 0.610446)),
@@ -251,8 +254,14 @@ OBJECT_COLLISION_CFG = [
 """Native SDF collision with 0.75 mm voxels, preserving receiver cavities."""
 
 
+_GRANNY_SMITH_APPLE_USD = (
+    "Residential/Kitchen/Food/Fruit/Food_Produce_Apple_GrannySmith_A01/2026.10.09/"
+    "sm_food_produce_apple_grannySmith_a01_01.usd"
+)
+
+
 ASSET_CATALOG = {
-    path.split("/")[-2]: sim_utils.UsdFileCfg(
+    asset_name: sim_utils.UsdFileCfg(
         usd_path=f"{ISAAC_NUCLEUS_DIR}/SimReady/{path}",
         make_uninstanceable=True,
         move_rigid_body_to_root=True,
@@ -260,11 +269,11 @@ ASSET_CATALOG = {
         mesh_collision_props=OBJECT_COLLISION_CFG,
         semantic_tags=[
             ("category", category),
-            *[("name", name) for name in (ASSET_NAMES.get(path.split("/")[-2]),) if name],
+            *[("name", name) for name in (ASSET_NAMES.get(asset_name),) if name],
         ],
     )
     for path, category in {
-        "Residential/Kitchen/Food/Fruit/Granny_Smith_Apple_A01/sm_food_produce_apple_grannySmith_a01_01.usd": "food",
+        _GRANNY_SMITH_APPLE_USD: "food",
         "Residential/Kitchen/Food/Fruit/Red_Delicious_Apple_A01/sm_food_produce_apple_redDelicous_a01_01.usd": "food",
         "Residential/Kitchen/Food/Fruit/Banana_A01/sm_food_produce_banana_a01_01.usd": "food",
         "Residential/Kitchen/Dishware/Plastic_Small_Plate_A01/sm_dishware_plastic_smallPlate_a01_01.usd": "plate",
@@ -365,6 +374,8 @@ ASSET_CATALOG = {
         "Residential/Kitchen/Dishware/Bowl_R01/sm_kitchenware_bowl_r01_01.usd": "container",
         "Residential/Personal_Items/Notebook_A02/sm_misc_notebook_a02_01.usd": "object",
     }.items()
+    # Keep the catalog identifier stable when the USD moves to a versioned directory.
+    for asset_name in ("Granny_Smith_Apple_A01" if path == _GRANNY_SMITH_APPLE_USD else path.split("/")[-2],)
 }
 """100 NVIDIA-hosted SimReady props: relative USD paths, sampling categories and maximum world counts.
 
