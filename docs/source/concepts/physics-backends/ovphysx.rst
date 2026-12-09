@@ -126,8 +126,8 @@ OVStage runtime. Keep the runtime versions resolved by the repository's dependen
 Schema registration
 ~~~~~~~~~~~~~~~~~~~
 
-The ``ov`` and ``ovphysx`` extras install the external ``physx-usd-schemas`` provider
-before startup. The OvPhysX backend locates
+The ``ov``, ``ovphysx``, and ``importers`` extras install the external ``physx-usd-schemas``
+provider before startup. The OvPhysX backend locates
 both PhysX and deformable schema directories without importing the provider,
 then registers them before USD population. The already-installed Newton schemas
 are also registered. Do not suppress schema-registration errors: late registration
