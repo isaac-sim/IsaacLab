@@ -86,7 +86,6 @@ class DifferentialIKController:
 
         # optional joint position limits for null-space joint-limit avoidance (set externally)
         self._joint_pos_center = None
-        self._joint_pos_half_range = None
         # identity quaternion (x, y, z, w), the last-resort fallback for a degenerate command
         self._identity_quat = torch.tensor([0.0, 0.0, 0.0, 1.0], device=self._device).repeat(self.num_envs, 1)
 
