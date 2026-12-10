@@ -13,7 +13,7 @@ import sys
 import textwrap
 from contextlib import nullcontext
 from functools import partial
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import numpy as np
@@ -1610,99 +1610,3 @@ def test_newton_visualizer_shows_only_the_tracking_camera_env():
 
     visualizer._followers = {}  # Tracking Camera deselected: the HUD count applies again
     assert not visualizer.tracking_env_only and visualizer.visible_env_count == 8
-
-
-def test_import_implot_retries_with_bundled_glfw(monkeypatch, tmp_path):
-    """A GLFW without X11 support loaded first is worked around by loading the wheel's own GLFW."""
-    (tmp_path / "libglfw.so.3").touch()
-    state = {"glfw_loaded": False}
-
-    class _FakeImguiBundle(ModuleType):
-        def __getattr__(self, name):
-            if name != "implot":
-                raise AttributeError(name)
-            if not state["glfw_loaded"]:
-                raise ImportError("_imgui_bundle.so: undefined symbol: glfwGetX11Window")
-            return "implot-module"
-
-    def _load(path, mode):
-        assert path == str(tmp_path / "libglfw.so.3")
-        assert mode == newton_visualizer_module.ctypes.RTLD_GLOBAL
-        state["glfw_loaded"] = True
-
-    monkeypatch.setitem(sys.modules, "imgui_bundle", _FakeImguiBundle("imgui_bundle"))
-    monkeypatch.setattr(
-        newton_visualizer_module.importlib.util,
-        "find_spec",
-        lambda name: SimpleNamespace(submodule_search_locations=[str(tmp_path)]),
-    )
-    monkeypatch.setattr(newton_visualizer_module.ctypes, "CDLL", _load)
-
-    assert newton_visualizer_module._import_implot() == "implot-module"
-    assert state["glfw_loaded"]
-
-
-def test_import_implot_ignores_other_undefined_glfw_symbols(monkeypatch):
-    class _FakeImguiBundle(ModuleType):
-        def __getattr__(self, name):
-            raise ImportError("_imgui_bundle.so: undefined symbol: glfwGetWin32Adapter")
-
-    monkeypatch.setitem(sys.modules, "imgui_bundle", _FakeImguiBundle("imgui_bundle"))
-    loaded = Mock()
-    monkeypatch.setattr(newton_visualizer_module.ctypes, "CDLL", loaded)
-
-    with pytest.raises(ImportError, match="glfwGetWin32Adapter"):
-        newton_visualizer_module._import_implot()
-    loaded.assert_not_called()
-
-
-def test_import_implot_reraises_unrelated_import_errors(monkeypatch):
-    class _FakeImguiBundle(ModuleType):
-        def __getattr__(self, name):
-            raise ImportError("libGL.so.1: cannot open shared object file")
-
-    monkeypatch.setitem(sys.modules, "imgui_bundle", _FakeImguiBundle("imgui_bundle"))
-    loaded = Mock()
-    monkeypatch.setattr(newton_visualizer_module.ctypes, "CDLL", loaded)
-
-    with pytest.raises(ImportError, match="libGL"):
-        newton_visualizer_module._import_implot()
-    loaded.assert_not_called()
-
-
-def test_import_implot_reraises_original_error_when_bundled_glfw_cannot_be_loaded(monkeypatch, tmp_path):
-    (tmp_path / "libglfw.so.3").touch()
-
-    class _FakeImguiBundle(ModuleType):
-        def __getattr__(self, name):
-            raise ImportError("_imgui_bundle.so: undefined symbol: glfwGetX11Window")
-
-    monkeypatch.setitem(sys.modules, "imgui_bundle", _FakeImguiBundle("imgui_bundle"))
-    monkeypatch.setattr(
-        newton_visualizer_module.importlib.util,
-        "find_spec",
-        lambda name: SimpleNamespace(submodule_search_locations=[str(tmp_path)]),
-    )
-    monkeypatch.setattr(newton_visualizer_module.ctypes, "CDLL", Mock(side_effect=OSError("bad ELF header")))
-
-    with pytest.raises(ImportError, match="undefined symbol: glfwGetX11Window"):
-        newton_visualizer_module._import_implot()
-
-
-def test_import_implot_reraises_when_no_bundled_glfw_exists(monkeypatch, tmp_path):
-    class _FakeImguiBundle(ModuleType):
-        def __getattr__(self, name):
-            raise ImportError("_imgui_bundle.so: undefined symbol: glfwGetX11Window")
-
-    monkeypatch.setitem(sys.modules, "imgui_bundle", _FakeImguiBundle("imgui_bundle"))
-    monkeypatch.setattr(
-        newton_visualizer_module.importlib.util,
-        "find_spec",
-        lambda name: SimpleNamespace(submodule_search_locations=[str(tmp_path)]),
-    )
-    loaded = Mock()
-    monkeypatch.setattr(newton_visualizer_module.ctypes, "CDLL", loaded)
-
-    with pytest.raises(ImportError, match="glfwGetX11Window"):
-        newton_visualizer_module._import_implot()
-    loaded.assert_not_called()

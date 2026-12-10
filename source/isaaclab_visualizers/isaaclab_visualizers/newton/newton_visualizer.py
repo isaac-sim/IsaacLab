@@ -8,8 +8,6 @@
 from __future__ import annotations
 
 import contextlib
-import ctypes
-import importlib.util
 import inspect
 import logging
 import math
@@ -271,7 +269,7 @@ class NewtonViewerGL(ViewerGL):
             self.renderer.render_texture = render_texture
         self._implot = self._implot_ctx = None
         if self.gui is not None:
-            implot = _import_implot()
+            from imgui_bundle import implot
 
             self._patch_viewer_panel()
             # Keep camera keys active while ImGui captures mouse input for its controls.
@@ -874,9 +872,6 @@ class NewtonVisualizerBase(BaseVisualizer):
         if not self._runtime_headless:
             # pyglet sets WM_CLASS from the window caption, which ViewerGL defaults to "Newton".
             write_desktop_entry("isaaclab-newton-gl-viewer", "Newton", "Newton", _NEWTON_ICON_DIR / "icon_64.png")
-            # Newton's viewer imports imgui_bundle itself and disables its GUI on failure, so import it first.
-            with contextlib.suppress(ImportError):
-                _import_implot()
         with wp.ScopedDevice(sim.device):
             self._viewer = NewtonViewerGL(
                 width=self.cfg.window.size[0], height=self.cfg.window.size[1], headless=self._runtime_headless,
@@ -2665,41 +2660,3 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._viewer.renderer.sky_upper = tuple(upper_color)
         self._viewer.renderer.sky_lower = tuple(lower_color)
         self._viewer.renderer._light_color = tuple(self.cfg.backend.light_color)
-
-
-def _import_implot() -> Any:
-    """Import :mod:`imgui_bundle.implot`, working around a GLFW that was loaded without X11 support.
-
-    ``imgui_bundle`` links against ``libglfw.so.3``. When another ``libglfw.so.3`` is already loaded in the process,
-    such as a Wayland-only system GLFW on Ubuntu 26.04, the dynamic linker reuses it and the import fails with
-    ``undefined symbol: glfwGetX11Window``. The symbol is only used by the unused ImGui GLFW backend, because the
-    viewer window comes from pyglet. Loading the GLFW shipped in the ``imgui_bundle`` wheel with global symbol
-    visibility lets the linker resolve it, and the import is retried. This leaves two GLFW copies in the process,
-    which is acceptable because the resolved symbol belongs to a backend that is never used.
-    """
-    try:
-        from imgui_bundle import implot
-    except ImportError as exc:
-        if "undefined symbol: glfwGetX11Window" not in str(exc):
-            raise
-        spec = importlib.util.find_spec("imgui_bundle")
-        roots = [Path(p) for p in (spec.submodule_search_locations or [])] if spec else []
-        candidates = [
-            lib
-            for root in roots
-            for lib in sorted(root.glob("libglfw.so.3")) + sorted(root.parent.glob("imgui_bundle.libs/libglfw*.so*"))
-        ]
-        if not candidates:
-            raise
-        for lib in candidates:
-            try:
-                ctypes.CDLL(str(lib), mode=ctypes.RTLD_GLOBAL)
-                from imgui_bundle import implot
-            except (OSError, ImportError) as retry_exc:
-                logger.debug("Retrying the imgui_bundle import with %s failed: %s", lib, retry_exc)
-                continue
-            logger.warning("Loaded the GLFW bundled with imgui_bundle to resolve: %s", exc)
-            break
-        else:
-            raise exc
-    return implot
