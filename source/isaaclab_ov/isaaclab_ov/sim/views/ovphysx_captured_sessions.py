@@ -125,6 +125,14 @@ class OvPhysxCapturedSessions:
     _by_physx: ClassVar[dict[int, OvPhysxCapturedSessions]] = {}
 
     def __init__(self, physx: Any, stage: Any, device: str, usd_stage: Usd.Stage) -> None:
+        """Create the session reads and writes of ``physx`` and register them for :meth:`for_physx`.
+
+        Args:
+            physx: The ovphysx ``PhysX`` instance.
+            stage: The ovstage stage ``physx`` simulates, which resolves prim paths.
+            device: The CUDA device ``physx`` simulates on.
+            usd_stage: The USD stage ``physx`` loaded, which holds the deformable sim-mesh frames.
+        """
         self._physx = physx
         self._stage = stage
         self._device = wp.get_device(device)
@@ -145,13 +153,32 @@ class OvPhysxCapturedSessions:
 
     @classmethod
     def for_physx(cls, physx: Any) -> OvPhysxCapturedSessions | None:
-        """Return the session reads and writes of ``physx``, or ``None`` on a CPU scene, which uses its bindings."""
+        """Look up the session reads and writes of an ovphysx instance.
+
+        Args:
+            physx: The ovphysx ``PhysX`` instance.
+
+        Returns:
+            Its session reads and writes, or ``None`` on a CPU scene, which reads and writes its bindings.
+        """
         return cls._by_physx.get(id(physx))
 
     def takes_write(
         self, view: Any, tensor_type: TensorType, binding: Any, values: Any, *, indices: Any, mask: Any = None
     ) -> bool:
-        """Whether a write replays a captured session write instead of writing the binding."""
+        """Check whether a write replays a captured session write instead of writing the binding.
+
+        Args:
+            view: The view that writes.
+            tensor_type: The written tensor type.
+            binding: The view's binding of ``tensor_type``.
+            values: The source values.
+            indices: The written row indices, or ``None`` for every row.
+            mask: The written row mask, or ``None`` for every row.
+
+        Returns:
+            Whether the write replays a captured session write.
+        """
         # A masked wrench commit clears the wrench of every row it leaves out, earlier writes' included.
         if mask is not None and tensor_type in WRENCH_WRITES:
             return False
@@ -172,6 +199,9 @@ class OvPhysxCapturedSessions:
         """Wait for the queued replays before a binding write.
 
         A centre-of-mass write also releases every view's wrench writes, which ovphysx requires to capture again.
+
+        Args:
+            tensor_type: The tensor type the binding writes.
         """
         if tensor_type in COM_WRITES:
             self.release(None, WRENCH_WRITES)
@@ -179,11 +209,17 @@ class OvPhysxCapturedSessions:
             self.wait()
 
     def read_into(self, view: Any, tensor_type: TensorType, binding: Any, dst: wp.array) -> None:
-        """Replay the captured read of ``tensor_type`` into the flat binding-layout ``dst``.
+        """Replay the captured read of ``tensor_type`` into ``dst``.
 
-        Inside the caller's capture, the read's graph is recorded into the caller's graph instead; the read must have
-        run once outside any capture. A Jacobian or mass matrix uses the link poses as last refreshed: unlike its
+        Inside the caller's capture, the read's graph is recorded into the caller's graph; the first read into ``dst``
+        must run outside any capture. A Jacobian or mass matrix uses the link poses as last refreshed: unlike its
         binding read, it does not refresh the kinematics.
+
+        Args:
+            view: The view that reads.
+            tensor_type: The read tensor type, one of :data:`READS`.
+            binding: The view's binding of ``tensor_type``, whose layout ``dst`` takes.
+            dst: Flat destination in the binding's layout, kept across calls.
 
         Raises:
             ValueError: If the session's rows cannot be laid out over the binding's.
@@ -199,11 +235,18 @@ class OvPhysxCapturedSessions:
     def write_from(
         self, view: Any, tensor_type: TensorType, binding: Any, src: wp.array, mask: wp.array | None = None
     ) -> None:
-        """Replay the captured write of ``tensor_type`` from the flat binding-layout ``src``.
+        """Replay the captured write of ``tensor_type`` from ``src``.
 
-        ``mask`` (one ``bool`` per binding instance) commits only the selected instances' rows. ``src`` and ``mask`` are
-        read in place on each replay, so callers pass buffers kept across calls. The next step waits for the write.
-        Inside the caller's capture, the write's graph is recorded into the caller's graph, as for :meth:`read_into`.
+        Each replay reads ``src`` and ``mask`` in place; the next step waits for the write. Inside the caller's capture,
+        the write's graph is recorded into the caller's graph, as for :meth:`read_into`.
+
+        Args:
+            view: The view that writes.
+            tensor_type: The written tensor type, one of :data:`WRITES`.
+            binding: The view's binding of ``tensor_type``, whose layout ``src`` takes.
+            src: Flat source in the binding's layout, kept across calls.
+            mask: One ``bool`` per binding instance selecting the committed instances, kept across calls; ``None``
+                commits every instance.
 
         Raises:
             ValueError: If ``mask`` is not a contiguous ``bool`` array of one entry per binding instance on the
@@ -235,7 +278,12 @@ class OvPhysxCapturedSessions:
         wp.synchronize_stream(self._stream or wp.get_stream(self._device))
 
     def release(self, view: Any | None, tensor_types: frozenset[TensorType] | None = None) -> None:
-        """Release the captures of ``view`` (every view's when ``None``), or only those of ``tensor_types``."""
+        """Release captures, so that they capture again on their next call.
+
+        Args:
+            view: The view whose captures are released, or ``None`` for every view's.
+            tensor_types: The tensor types whose captures are released, or ``None`` for all.
+        """
         self.wait()
         captures = [
             table.pop(key)
@@ -571,11 +619,14 @@ class OvPhysxCapturedSessions:
         captured: _Capture,
         write: bool = False,
     ) -> tuple[_HeldQuery, list[str], list[int]] | None:
-        """Hold a query over ``prims``: the held query, its session rows, and rows per prim.
+        """Hold a query over ``prims`` for a capture.
 
         A read reads it once uncaptured, which plans the query and allocates the device columns the captured read
         reuses (ovphysx ``read_write/device.md``). A write opens the write session its graph commits and keeps it open.
-        Returns ``None`` when the session holds none of ``prims`` as ``object_type``.
+
+        Returns:
+            The held query, its session row paths, and its rows per prim; ``None`` when the session holds none of
+            ``prims`` as ``object_type``.
         """
         held = _HeldQuery(self._physx.query(object_type, prim_paths=[paths.intern_path(p) for p in prims]).wait())
         captured.queries.append(held)

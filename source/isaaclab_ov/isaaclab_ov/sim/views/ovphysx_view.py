@@ -487,11 +487,11 @@ class OvPhysxView:
           types in :data:`~isaaclab_ov.sim.views.ovphysx_captured_sessions.WRITES`): replays a captured ovphysx session
           write without waiting for the GPU, reading ``values`` and the ``bool`` ``mask`` in place, so pass the same
           buffers on every call; the next step waits for it.
-        - **Every other write, articulation root and joint state, wrenches by mask and rigid-body writes to a view that
-          holds articulation links included**: a blocking
-          ``TensorBinding`` write. A joint or root state write here refreshes no link poses, so the assets mark
-          :attr:`~isaaclab_ov.physics.OvPhysxManager.kinematics_dirty`, as a direct caller does; a centre-of-mass write
-          makes every view's wrench writes capture again.
+        - **Every other write** (by ``indices``, articulation root and joint state, wrenches by ``mask``, rigid-body
+          state of a view holding articulation links): a blocking ``TensorBinding`` write. A root
+          or joint state write refreshes no link poses; the assets then mark
+          :attr:`~isaaclab_ov.physics.OvPhysxManager.kinematics_dirty`, and so must a direct caller. A centre-of-mass
+          write makes every view's wrench writes capture again.
 
         Recording these writes into a caller's CUDA graph is covered in the OvPhysX backend guide.
 
