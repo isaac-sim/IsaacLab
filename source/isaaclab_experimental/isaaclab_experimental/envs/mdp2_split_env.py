@@ -212,6 +212,8 @@ class _GroupEnv(MDP2RLEnv):
             # The step's graphs hold the physics, so drop the graph the physics captured of its own first step: CUDA
             # ran out of memory for graphs near 2900 groups that kept both.
             self.sim.backend_manager.backend.invalidate_graph()
+        # What the group built for its first steps now stays: keep the collections of later captures from walking it.
+        gc.freeze()
         return runs
 
     def close(self) -> None:
