@@ -15,3 +15,7 @@
   :meth:`~isaaclab.actuators.ActuatorControl.write_joint_gains_mask`.
 * Added :meth:`~isaaclab.assets.BaseRigidObject.write_mesh_variant_to_sim_mask`, which selects the mesh variants of
   the masked environments.
+* Added :meth:`~isaaclab.assets.BaseArticulation.set_shape_materials_mask` and
+  :meth:`~isaaclab.assets.BaseRigidObject.set_shape_materials_mask`, which set the friction and restitution of each
+  collision shape of the masked bodies, and :attr:`~isaaclab.assets.BaseArticulation.num_shapes` and
+  :attr:`~isaaclab.assets.BaseRigidObject.num_shapes`, the number of shapes they take values of.

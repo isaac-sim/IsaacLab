@@ -1,10 +1,10 @@
 * **Breaking:** Removed ``MDP2RLEnv.episode_log``: a group of an :class:`~isaaclab_experimental.envs.MDP2SplitEnv` logs
   as any environment does, read with :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs`.
 * Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_material` to draw one value per world and
-  body, which every shape of the body takes, from ``num_buckets`` evenly spaced values of each range, a required
-  parameter as in MDP1, so that PhysX, which holds at most 64000 materials, can create them all. It sets the materials
-  through the assets' ``set_materials_mask``, so it randomizes any bodies on OvPhysX and runs inside CUDA graphs on
-  Newton. The friction sets both the static and the dynamic friction.
+  shape, as MDP1 does, from ``num_buckets`` evenly spaced values of each range, a required parameter as in MDP1, so
+  that PhysX, which holds at most 64000 materials, can create them all; ``None`` draws them from the whole range, as
+  MDP1 does on Newton. It sets the materials through the assets' ``set_shape_materials_mask``, so it randomizes any
+  bodies on OvPhysX and runs inside CUDA graphs on Newton. The friction sets both the static and the dynamic friction.
 * Changed the MDP builder to run hooks that take scene entities between the CUDA graphs on scenes whose commit cannot
   be captured, such as OvPhysX's, whose asset writes synchronize with the host.
 * Changed :class:`~isaaclab_experimental.envs.InteractiveSceneData` to commit the joint and root state on every

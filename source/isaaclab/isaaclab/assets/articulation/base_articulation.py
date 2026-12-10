@@ -192,6 +192,12 @@ class BaseArticulation(AssetBase):
         raise NotImplementedError()
 
     @property
+    def num_shapes(self) -> int:
+        """Number of collision shapes of each instance, over all its bodies, which
+        :meth:`set_shape_materials_mask` takes values of."""
+        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not count the shapes of an asset.")
+
+    @property
     def joint_names(self) -> list[str]:
         """Joint names in public API order.
 
@@ -1677,6 +1683,34 @@ class BaseArticulation(AssetBase):
             env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
         """
         raise NotImplementedError()
+
+    def set_shape_materials_mask(
+        self,
+        *,
+        static_friction: torch.Tensor | wp.array,
+        dynamic_friction: torch.Tensor | wp.array,
+        restitution: torch.Tensor | wp.array,
+        body_mask: wp.array | None = None,
+        env_mask: wp.array | None = None,
+    ) -> None:
+        """Set the friction and restitution of each collision shape of the masked bodies, as
+        :meth:`set_materials_mask` does for whole bodies.
+
+        Shapes follow the backend's order, so that a randomization can draw a value per shape, as MDP1's does, without
+        knowing which body each shape belongs to.
+
+        .. note::
+            This method expects full data.
+
+        Args:
+            static_friction: Static friction coefficients of all shapes. Shape is (num_instances, num_shapes).
+            dynamic_friction: Dynamic friction coefficients of all shapes. Shape is (num_instances, num_shapes).
+            restitution: Restitution coefficients of all shapes. Shape is (num_instances, num_shapes).
+            body_mask: Mask of the bodies whose shapes are updated. If None, then all the bodies are updated.
+                Shape is (num_bodies,).
+            env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
+        """
+        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not set the materials of shapes.")
 
     @leapp_tensor_semantics(kind=Kind.JOINT_POSITION, axes_resolver=joint_axes_resolver)
     def set_joint_position_target_index(

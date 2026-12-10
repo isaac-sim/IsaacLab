@@ -151,6 +151,38 @@ def test_reset_property_events_replay_in_the_graph_on_newton():
         env.close()
 
 
+def test_materials_are_drawn_per_shape_from_the_whole_range_without_buckets_on_newton():
+    """Without ``num_buckets``, the material event draws each shape's friction from the whole range, as MDP1 does on
+    Newton, so that the shapes of a body differ, and leaves the bodies outside ``body_ids`` alone."""
+    task_name = "Isaac-Lift-Franka-MDP2"
+    env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=newton"])
+    env_cfg.sim.device = "cuda:0"
+    env_cfg.scene.num_envs = 4
+    robot = mdp2.Entity("robot")
+    event = replace(
+        env_cfg.task.events["robot_physics_material"],
+        inputs={"asset": robot, "body_ids": robot.bodies("panda_link[0-7]")},
+        params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0), "num_buckets": None},
+    )
+    env_cfg.task = replace(env_cfg.task, events={**env_cfg.task.events, "robot_physics_material": event})
+    env = gym.make(task_name, cfg=env_cfg)
+    try:
+        env.reset(seed=0)
+        asset = env.unwrapped.scene["robot"]
+        friction = wp.to_torch(asset._shape_friction)
+        shape_body = wp.to_torch(asset._shape_body).long()
+        links = torch.tensor([name.startswith("panda_link") for name in asset.body_names], device=friction.device)
+        drawn = links[shape_body] & (shape_body >= 0)
+        values = friction[:, drawn]
+        assert ((values >= 0.5) & (values <= 1.0)).all()
+        # Continuous draws: no two shapes of a world share a value, also not those of one body.
+        assert all(len(row.unique()) == row.numel() for row in values)
+        hand = asset.body_names.index("panda_hand")
+        assert len(friction[:, shape_body == hand].unique()) == 1
+    finally:
+        env.close()
+
+
 @pytest.mark.ov
 def test_lift_randomizes_materials_and_gravity_on_ovphysx():
     """On OvPhysX, Lift draws its materials from the event's buckets, and its gravity curriculum sets the scene's

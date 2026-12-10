@@ -1009,6 +1009,36 @@ def write_body_materials_to_shapes_mask(
 
 
 @wp.kernel
+def write_shape_materials_mask(
+    friction: wp.array2d(dtype=wp.float32),
+    restitution: wp.array2d(dtype=wp.float32),
+    env_mask: wp.array(dtype=wp.bool),
+    body_mask: wp.array(dtype=wp.bool),
+    shape_body: wp.array(dtype=wp.int32),
+    shape_friction: wp.array2d(dtype=wp.float32),
+    shape_restitution: wp.array2d(dtype=wp.float32),
+):
+    """Write the friction and restitution of each shape of the masked bodies.
+
+    Args:
+        friction: Full shape friction. Shape is (num_envs, num_shapes).
+        restitution: Full shape restitution. Shape is (num_envs, num_shapes).
+        env_mask: Selected environment mask. Shape is (num_envs,).
+        body_mask: Selected public body mask. Shape is (num_bodies,).
+        shape_body: Public body of each shape, or -1 for none. Shape is (num_shapes,).
+        shape_friction: Shape friction. Shape is (num_envs, num_shapes).
+        shape_restitution: Shape restitution. Shape is (num_envs, num_shapes).
+    """
+    env_id, shape_id = wp.tid()
+    body_id = shape_body[shape_id]
+    if not env_mask[env_id] or body_id < 0:
+        return
+    if body_mask[body_id]:
+        shape_friction[env_id, shape_id] = friction[env_id, shape_id]
+        shape_restitution[env_id, shape_id] = restitution[env_id, shape_id]
+
+
+@wp.kernel
 def write_body_inertia_and_inverse_index(
     inertias: wp.array3d(dtype=wp.float32),
     env_ids: wp.array(dtype=Any),

@@ -500,34 +500,37 @@ def _randomize_rigid_body_material(
     *,
     friction_range: tuple[float, float],
     restitution_range: tuple[float, float],
-    num_buckets: int,
+    num_buckets: int | None,
 ) -> None:
-    num_bodies = asset.num_bodies
-    friction = _material_samples(rng, friction_range, num_buckets, num_bodies, 0)
-    restitution = _material_samples(rng, restitution_range, num_buckets, num_bodies, num_bodies)
-    asset.set_materials_mask(
+    num_shapes = asset.num_shapes
+    friction = _material_samples(rng, friction_range, num_buckets, num_shapes, 0)
+    restitution = _material_samples(rng, restitution_range, num_buckets, num_shapes, num_shapes)
+    asset.set_shape_materials_mask(
         static_friction=friction,
         dynamic_friction=friction,
         restitution=restitution,
-        body_mask=_mask_of(body_ids, num_bodies),
+        body_mask=_mask_of(body_ids, asset.num_bodies),
         env_mask=wp.from_torch(mask),
     )
 
 
 def _material_samples(
-    rng: torch.Tensor, value_range: tuple[float, float], num_buckets: int, num_bodies: int, offset: int
+    rng: torch.Tensor, value_range: tuple[float, float], num_buckets: int | None, num_shapes: int, offset: int
 ) -> torch.Tensor:
-    """Draw one value per world and body from ``num_buckets`` evenly spaced values over ``value_range``, the middles
-    of its equal parts."""
+    """Draw one value per world and shape uniformly over ``value_range``, or from ``num_buckets`` evenly spaced values
+    over it, the middles of its equal parts."""
     low, high = value_range
-    bucket = (uniform(rng, 0.0, 1.0, (num_bodies,), offset=offset) * num_buckets).floor().clamp(max=num_buckets - 1)
+    if num_buckets is None:
+        return uniform(rng, low, high, (num_shapes,), offset=offset)
+    bucket = (uniform(rng, 0.0, 1.0, (num_shapes,), offset=offset) * num_buckets).floor().clamp(max=num_buckets - 1)
     return low + (high - low) * (bucket + 0.5) / num_buckets
 
 
 randomize_rigid_body_material = Term(torch=_randomize_rigid_body_material, random=True)
-"""Draw the friction and restitution of the ``body_ids`` bodies uniformly, per world and body, from ``num_buckets``
-evenly spaced values of each range, so that PhysX, which holds at most 64000 materials, creates at most
-``num_buckets`` squared. Every shape of a body takes its body's values.
+"""Draw the friction and restitution of each collision shape of the ``body_ids`` bodies uniformly, per world and
+shape, as MDP1 does. With ``num_buckets``, the values come from that many evenly spaced values of each range, so that
+PhysX, which holds at most 64000 materials, creates at most ``num_buckets`` squared; ``None`` draws them from the
+whole range, as MDP1 does on Newton, which has no such limit.
 
 Articulations and rigid objects. The friction is both the static and the dynamic friction, as Newton has one
 coefficient. On Newton, it runs inside CUDA graphs, also as a reset event. Solvers that share materials across worlds,

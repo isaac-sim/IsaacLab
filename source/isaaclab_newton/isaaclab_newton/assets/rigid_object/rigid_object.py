@@ -1164,6 +1164,54 @@ class RigidObject(BaseRigidObject):
         )
         self._backend_manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
 
+    @property
+    def num_shapes(self) -> int:
+        """Number of collision shapes of each instance, over all its bodies, in the order of the Newton model."""
+        return self._shape_friction.shape[1]
+
+    def set_shape_materials_mask(
+        self,
+        *,
+        static_friction: torch.Tensor | wp.array,
+        dynamic_friction: torch.Tensor | wp.array,
+        restitution: torch.Tensor | wp.array,
+        body_mask: wp.array | None = None,
+        env_mask: wp.array | None = None,
+    ) -> None:
+        """Set the friction and restitution of each collision shape of the masked bodies using masks.
+
+        Newton has one friction coefficient, the static friction, so ``dynamic_friction`` is unused. Shapes follow the
+        order of the Newton model. The write runs on the device, so graphed pipelines can capture it.
+
+        .. note::
+            This method expects full data.
+
+        Args:
+            static_friction: Static friction coefficients of all shapes. Shape is (num_instances, num_shapes).
+            dynamic_friction: Unused. Shape is (num_instances, num_shapes).
+            restitution: Restitution coefficients of all shapes. Shape is (num_instances, num_shapes).
+            body_mask: Mask of the bodies whose shapes are updated. If None, then all bodies are used.
+                Shape is (num_bodies,).
+            env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
+
+        Raises:
+            ValueError: If the solver shares materials across worlds, like Kamino with its own collision detection.
+        """
+        if self._backend_manager.shares_materials:
+            raise ValueError("The solver shares materials across worlds, so they cannot be set per world.")
+        env_mask = self._ALL_ENV_MASK if env_mask is None else env_mask
+        body_mask = self._ALL_BODY_MASK if body_mask is None else body_mask
+        for name, values in (("static_friction", static_friction), ("restitution", restitution)):
+            self.assert_shape_and_dtype(values, (self.num_instances, self.num_shapes), wp.float32, name)
+        wp.launch(
+            shared_kernels.write_shape_materials_mask,
+            dim=self._shape_friction.shape,
+            inputs=[static_friction, restitution, env_mask, body_mask, self._shape_body],
+            outputs=[self._shape_friction, self._shape_restitution],
+            device=self.device,
+        )
+        self._backend_manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
+
     """
     Internal helper.
     """

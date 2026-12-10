@@ -972,6 +972,43 @@ class RigidObject(BaseRigidObject):
         shape_bodies = torch.zeros(self.root_view.max_shapes, dtype=torch.long)
         shared_kernels.write_body_materials(self.root_view, shape_bodies, materials, body_mask, env_mask)
 
+    @property
+    def num_shapes(self) -> int:
+        """Number of collision shapes of each instance, over all its bodies, in the order of the material view."""
+        return self.root_view.max_shapes
+
+    def set_shape_materials_mask(
+        self,
+        *,
+        static_friction: torch.Tensor | wp.array,
+        dynamic_friction: torch.Tensor | wp.array,
+        restitution: torch.Tensor | wp.array,
+        body_mask: wp.array | None = None,
+        env_mask: wp.array | None = None,
+    ) -> None:
+        """Set the friction and restitution of each collision shape of the masked bodies using masks.
+
+        This is a CPU-only write, as the shape materials are on the CPU. Shapes follow the order of the material
+        view. Shapes with compliant contacts keep their stiffness, which PhysX stores as a negative restitution.
+
+        .. note::
+            This method expects full data.
+
+        Args:
+            static_friction: Static friction coefficients of all shapes. Shape is (num_instances, num_shapes).
+            dynamic_friction: Dynamic friction coefficients of all shapes. Shape is (num_instances, num_shapes).
+            restitution: Restitution coefficients of all shapes. Shape is (num_instances, num_shapes).
+            body_mask: Mask of the bodies whose shapes are updated. If None, then all bodies are used.
+                Shape is (num_bodies,).
+            env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
+        """
+        materials = (static_friction, dynamic_friction, restitution)
+        num_shapes = self.num_shapes
+        for name, values in zip(("static_friction", "dynamic_friction", "restitution"), materials):
+            self.assert_shape_and_dtype(values, (self.num_instances, num_shapes), wp.float32, name)
+        shape_bodies = torch.zeros(num_shapes, dtype=torch.long)
+        shared_kernels.write_shape_materials(self.root_view, shape_bodies, materials, body_mask, env_mask)
+
     """
     Internal helper.
     """
