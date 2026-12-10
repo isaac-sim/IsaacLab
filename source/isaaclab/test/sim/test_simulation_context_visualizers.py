@@ -562,7 +562,8 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
 
     seen = []
     monkeypatch.setattr(VisualizerBackendCfg, "cloning_contexts", (object,))
-    cfg = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="newton", class_type=_FakeVisualizer))
+    monkeypatch.setitem(REQUIRES_STAGE_AND_MODEL, "stage_only", (True, False))
+    cfg = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="stage_only", class_type=_FakeVisualizer))
     cfg.backend.class_type = lambda actual: seen.append(actual) or _FakeVisualizer(actual)
     settings = {}
     physics_cfg = context_module.PhysicsCfg(class_type=Mock())
@@ -577,7 +578,7 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
     if fail_construct:
         cfgs.append(
             VisualizerCfg(
-                backend=VisualizerBackendCfg(visualizer_type="newton", class_type=_FailingConstructionVisualizer)
+                backend=VisualizerBackendCfg(visualizer_type="stage_only", class_type=_FailingConstructionVisualizer)
             )
         )
     cfg.backend = [cfg.backend]
