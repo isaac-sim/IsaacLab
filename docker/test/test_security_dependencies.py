@@ -21,6 +21,7 @@ class TestSecurityDependencies(unittest.TestCase):
         with (REPO_ROOT / "pyproject.toml").open("rb") as file:
             project = tomllib.load(file)["project"]
         self.assertIn("gitpython>=3.2.1", project["dependencies"])
+        self.assertIn("hydra-core>=1.4.0rc3", project["dependencies"])
         self.assertIn("pillow>=13.0.0", project["dependencies"])
         self.assertIn("urllib3>=2.8.0", project["dependencies"])
         self.assertIn("pyarrow==23.0.1", project["optional-dependencies"]["rerun"])
@@ -45,6 +46,7 @@ class TestSecurityDependencies(unittest.TestCase):
             with output.open("rb") as file:
                 project = tomllib.load(file)["project"]
             self.assertIn("gitpython>=3.2.1", project["dependencies"])
+            self.assertIn("hydra-core>=1.4.0rc3", project["dependencies"])
             self.assertIn("pillow>=13.0.0", project["dependencies"])
             self.assertIn("urllib3>=2.8.0", project["dependencies"])
             self.assertIn("pyarrow==23.0.1", project["optional-dependencies"]["all"])
@@ -56,6 +58,7 @@ class TestSecurityDependencies(unittest.TestCase):
             packages = {p["name"]: p["version"] for p in tomllib.load(file)["package"]}
         for name, version in {
             "aiohttp": "3.14.5",
+            "certifi": "2026.11.20",
             "gitpython": "3.2.1",
             "msgpack": "1.2.4",
             "packaging": "26.3",
