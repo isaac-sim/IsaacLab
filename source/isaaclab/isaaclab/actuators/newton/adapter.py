@@ -31,6 +31,7 @@ from newton.actuators import Actuator, ClampingBase, CommandInterfaceDelay, pars
 from .kernels import (
     build_implicit_dof_mask,
     build_per_dof_env_mask_kernel,
+    scatter_driven_kernel,
     set_mask_kernel,
     zero_at_indices_kernel,
 )
@@ -377,13 +378,11 @@ def read_group_parameter(collection: ActuatorCollection, name: str, component: s
             component name is unknown, no actuator exposes the parameter, or
             the parameter is shared instead of stored per actuator DOF.
     """
-    values: torch.Tensor | None = None
-    for parameter, entries in _group_parameter_owners(collection, name, component, attr):
-        if values is None:
-            values = torch.zeros((*entries.shape, *parameter.shape[1:]), dtype=parameter.dtype, device=parameter.device)
-        driven = entries >= 0
-        values[driven] = parameter[entries[driven]]
-    return values
+    # Owners drive disjoint joints, and fixed-shape gathers keep the read free of host syncs.
+    return sum(
+        torch.where(entries >= 0, wp.to_torch(parameter)[entries.clamp(min=0)], 0)
+        for parameter, entries in _group_parameter_owners(collection, name, component, attr)
+    )
 
 
 def write_group_parameter(
@@ -410,7 +409,7 @@ def write_group_parameter(
         values: New values, shape ``(num_selected_envs, num_selected_joints)``
             or broadcastable to it. Units follow the addressed parameter.
         env_ids: Environment indices or boolean mask of shape ``(num_instances,)``
-            to update. Defaults to all environments.
+            to update; a mask synchronizes with the host. Defaults to all environments.
         joint_ids: Group-local joint indices to update. Defaults to all of
             the group's joints.
 
@@ -427,17 +426,22 @@ def write_group_parameter(
             entries = entries[env_ids]
         if joint_ids is not None:
             entries = entries[:, joint_ids]
-        driven = entries >= 0
-        owner_values = values.to(device, dtype=parameter.dtype).expand(*entries.shape, *parameter.shape[1:])
-        parameter[entries[driven]] = owner_values[driven]
+        owner_values = values.to(device, dtype=wp.dtype_to_torch(parameter.dtype)).broadcast_to(entries.shape)
+        wp.launch(
+            scatter_driven_kernel,
+            dim=entries.shape,
+            inputs=[wp.from_torch(entries), wp.from_torch(owner_values)],
+            outputs=[parameter],
+            device=parameter.device,
+        )
 
 
 def _group_parameter_owners(
     collection: ActuatorCollection, name: str, component: str, attr: str
-) -> list[tuple[torch.Tensor, torch.Tensor]]:
+) -> list[tuple[wp.array, torch.Tensor]]:
     """Resolve the live storage exposing ``attr`` for one native group.
 
-    Returns, per owning actuator, the parameter storage as a tensor and the entry of
+    Returns, per owning actuator, the parameter storage and the entry of
     each environment and group joint along its leading axis (-1 where the actuator
     does not drive that joint).
     """
@@ -451,10 +455,14 @@ def _group_parameter_owners(
         if owner is None:
             continue
         parameter = getattr(owner, attr)
-        # Shared parameters (e.g. lookup tables) hold no entry per driven DOF, so the entries cannot index them.
-        if not isinstance(parameter, wp.array) or parameter.shape[0] != actuator.indices.shape[0]:
+        # Shared parameters (e.g. lookup tables) hold no entry per actuator, even when their length matches.
+        if (
+            attr in getattr(owner, "SHARED_PARAMS", ())
+            or not isinstance(parameter, wp.array)
+            or parameter.shape != (actuator.num_actuators,)
+        ):
             raise ValueError(f"Parameter '{attr}' of {type(owner).__name__} is not stored per actuator DOF.")
-        owners.append((wp.to_torch(parameter, requires_grad=False), entries))
+        owners.append((parameter, entries))
     if not owners:
         raise ValueError(f"No Newton actuator exposes parameter ('{component}', '{attr}').")
     return owners

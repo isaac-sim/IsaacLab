@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 import warp as wp
-from newton.actuators import Actuator, ActuatorControlPD
+from newton.actuators import Actuator, ActuatorControlPD, ClampingPositionBased, TransmissionFixed
 
 import isaaclab.actuators as actuator_api
 from isaaclab.actuators import (
@@ -31,7 +31,7 @@ from isaaclab.actuators import (
 )
 from isaaclab.actuators.actuator_control import ArticulationActuatorControl
 from isaaclab.actuators.newton import read_group_parameter, write_group_parameter
-from isaaclab.test.utils import test_devices
+from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils.warp import ProxyArray
 
 
@@ -274,16 +274,6 @@ class FakeActuatorControl(ActuatorControl):
 
     def submit_commands(self, collection: ActuatorCollection) -> None:
         self.submitted = True
-
-
-class _FakeNewtonActuator:
-    """Newton-actuator stand-in."""
-
-    def __init__(self, control, indices):
-        self.control = control
-        self.command_interface = None
-        self.clamping = []
-        self.indices = indices
 
 
 class NativeFakeActuatorControl(FakeActuatorControl):
@@ -620,14 +610,26 @@ def test_native_group_parameters_index_shared_and_split_newton_actuators():
     """Address the right storage entries when groups, environments and Newton actuators do not line up."""
     from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
 
-    def actuator(dofs: list[int], kp: list[float]) -> _FakeNewtonActuator:
-        control = SimpleNamespace(kp=wp.array(kp, dtype=wp.float32, device="cpu"))
-        return _FakeNewtonActuator(control=control, indices=wp.array(dofs, dtype=wp.uint32, device="cpu"))
+    def actuator(dofs: list, kp: list[float], **kwargs) -> Actuator:
+        control = ActuatorControlPD(kp=wp.array(kp, dtype=wp.float32, device="cpu"), kd=wp.zeros(len(kp), device="cpu"))
+        return Actuator(control=control, indices=wp.array(dofs, dtype=wp.uint32, device="cpu"), **kwargs)
 
     # Model DOFs start at 4, stride 5 per environment, and are permuted against the public joint order.
     joint_dofs = torch.tensor([[6, 4, 5], [11, 9, 10]])
-    outer = actuator([5, 6, 10, 11], [10.0, 11.0, 12.0, 13.0])  # joints 2 and 0
-    middle = actuator([9], [20.0])  # joint 1, environment 1 only
+    # Joints 2 and 0; the lookup table is shared although it holds one value per actuator.
+    table = (0.0, 1.0, 2.0, 3.0)
+    outer = actuator(
+        [5, 6, 10, 11],
+        [10.0, 11.0, 12.0, 13.0],
+        clamping=[ClampingPositionBased(lookup_positions=table, lookup_efforts=table)],
+    )
+    # Joint 1 in environment 1 only, through a transmission whose second joint (DOF 8) owns no entry.
+    middle = actuator(
+        [[9], [8]],
+        [20.0],
+        transmission=TransmissionFixed(gear=wp.ones((2, 1), dtype=wp.float32, device="cpu")),
+        actuator_indices=wp.array([0], dtype=wp.uint32, device="cpu"),
+    )
     control = NativeFakeActuatorControl()
     control.finalize_native_actuators = lambda collection: NewtonActuatorSelection(
         actuators=[outer, middle], joint_dof_indices=joint_dofs
@@ -662,6 +664,38 @@ def test_native_group_parameters_index_shared_and_split_newton_actuators():
     write_group_parameter(collection, "span", "drive", "kp", torch.tensor([[1.0, 2.0], [3.0, 4.0]]))
     torch.testing.assert_close(wp.to_torch(outer.control.kp), torch.tensor([2.0, 11.0, 4.0, 13.0]))
     torch.testing.assert_close(wp.to_torch(middle.control.kp), torch.tensor([3.0]))
+
+    with pytest.raises(ValueError, match="not stored per actuator DOF"):
+        write_group_parameter(collection, "first", "clamping", "lookup_efforts", torch.tensor([[99.0]]))
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_native_group_parameters_are_captured_without_host_syncs(device):
+    """Group parameter reads and writes record into a CUDA graph and replay with the current inputs."""
+    control = NativeFakeActuatorControl(device=device)
+    collection = ActuatorCollection(
+        {"native": _ideal_cfg([".*"], stiffness=1.0, damping=0.1, effort_limit=100.0)}, control
+    )
+    values = torch.zeros((1, 3), device=device)
+    env_ids = torch.tensor([1], device=device)
+    # Load the kernels before capturing.
+    write_group_parameter(collection, "native", "drive", "kp", values, env_ids=env_ids)
+    wp.synchronize_device(device)
+
+    torch.cuda.set_sync_debug_mode("error")
+    try:
+        with torch.cuda.stream(wp.stream_to_torch(wp.get_stream(device))), wp.ScopedCapture(device) as capture:
+            write_group_parameter(collection, "native", "drive", "kp", values, env_ids=env_ids)
+            read = read_group_parameter(collection, "native", "drive", "kp")
+    finally:
+        torch.cuda.set_sync_debug_mode("default")
+    values.fill_(5.0)
+    wp.capture_launch(capture.graph)
+    wp.synchronize_device(device)
+
+    expected = torch.tensor([[0.0, 0.0, 0.0], [5.0, 5.0, 5.0]], device=device)
+    torch.testing.assert_close(control.native_gains["kp"], expected)
+    torch.testing.assert_close(read, expected)
 
 
 def test_overlapping_groups_are_rejected():

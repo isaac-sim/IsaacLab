@@ -397,9 +397,12 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
         actuator_entries = []
         for actuator in selection.actuators:
             dofs = wp.to_torch(actuator.indices, requires_grad=False).to(self.device, dtype=torch.long)
+            # A transmission lists one row per joint; parameters belong to the first joint, as in Newton's selection.
+            if dofs.ndim == 2:
+                dofs = dofs[0]
             lookup_size = max(int(joint_dofs.max()), int(dofs.max())) + 1
-            lookup = torch.full((lookup_size,), -1, dtype=torch.long, device=self.device)
-            lookup[dofs] = torch.arange(len(dofs), device=self.device)
+            lookup = torch.full((lookup_size,), -1, dtype=torch.int32, device=self.device)
+            lookup[dofs] = torch.arange(len(dofs), dtype=torch.int32, device=self.device)
             actuator_entries.append(lookup[joint_dofs])
         for name in self._native_group_names:
             joint_ids = self._group_joint_indices[name]

@@ -55,6 +55,17 @@ def build_per_dof_env_mask_kernel(
     out_mask[i] = env_mask[env]
 
 
+@wp.kernel(enable_backward=False)
+def scatter_driven_kernel(
+    entries: wp.array2d(dtype=wp.int32), values: wp.array2d(dtype=Any), data: wp.array(dtype=Any)
+):
+    """Write ``values`` into ``data`` at ``entries``, skipping entries of -1."""
+    i, j = wp.tid()
+    entry = entries[i, j]
+    if entry >= 0:
+        data[entry] = values[i, j]
+
+
 # ---------------------------------------------------------------------------
 # Articulation-level kernels: in-graph post-actuator hook.
 # ---------------------------------------------------------------------------
