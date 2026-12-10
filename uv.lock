@@ -22,9 +22,9 @@ overrides = [
     { name = "mujoco", specifier = "~=4.1.0" },
     { name = "mujoco-usd-converter", specifier = "==0.11.0" },
     { name = "mujoco-warp", specifier = "~=4.1.0" },
-    { name = "newton", extras = ["sim"], marker = "extra != 'optix'", git = "https://github.com/newton-physics/newton.git?rev=cdd7d297e9b185840c03b94002f4e235b8adf5f4" },
-    { name = "newton", extras = ["sim", "optix"], marker = "extra == 'optix'", git = "https://github.com/newton-physics/newton.git?rev=cdd7d297e9b185840c03b94002f4e235b8adf5f4" },
-    { name = "newton-usd-schemas", specifier = ">=0.8.0" },
+    { name = "newton", extras = ["sim"], marker = "extra != 'optix'", git = "https://github.com/newton-physics/newton.git?rev=ff283c1ce2279bbcb2a021974d0fe3867e014c97" },
+    { name = "newton", extras = ["sim", "optix"], marker = "extra == 'optix'", git = "https://github.com/newton-physics/newton.git?rev=ff283c1ce2279bbcb2a021974d0fe3867e014c97" },
+    { name = "newton-usd-schemas", specifier = ">=0.9.0" },
     { name = "numpy", specifier = ">=2" },
     { name = "packaging", specifier = ">=26.3,<27" },
     { name = "pillow", specifier = ">=13.0.0" },
@@ -2140,9 +2140,9 @@ requires-dist = [
     { name = "moviepy", marker = "extra == 'video'", specifier = ">=1.0.3,<2.0.0.dev0" },
     { name = "myst-parser", marker = "extra == 'dev'" },
     { name = "newton", extras = ["optix"], marker = "extra == 'optix'" },
-    { name = "newton", extras = ["sim"], git = "https://github.com/newton-physics/newton.git?rev=cdd7d297e9b185840c03b94002f4e235b8adf5f4" },
+    { name = "newton", extras = ["sim"], git = "https://github.com/newton-physics/newton.git?rev=ff283c1ce2279bbcb2a021974d0fe3867e014c97" },
     { name = "newton-neural", marker = "extra == 'newton-neural'", specifier = "==0.1.0rc1", index = "https://pypi.org/simple" },
-    { name = "newton-usd-schemas", specifier = ">=0.8.0" },
+    { name = "newton-usd-schemas", specifier = ">=0.9.0" },
     { name = "numba", specifier = ">=0.63.1" },
     { name = "numpy", specifier = ">=2" },
     { name = "numpydantic", marker = "extra == 'rlinf'", specifier = ">=1.7.0" },
@@ -3605,7 +3605,7 @@ wheels = [
 [[package]]
 name = "newton"
 version = "1.9.0rc1"
-source = { git = "https://github.com/newton-physics/newton.git?rev=cdd7d297e9b185840c03b94002f4e235b8adf5f4#cdd7d297e9b185840c03b94002f4e235b8adf5f4" }
+source = { git = "https://github.com/newton-physics/newton.git?rev=ff283c1ce2279bbcb2a021974d0fe3867e014c97#ff283c1ce2279bbcb2a021974d0fe3867e014c97" }
 dependencies = [
     { name = "warp-lang" },
 ]
@@ -3636,11 +3636,11 @@ wheels = [
 
 [[package]]
 name = "newton-usd-schemas"
-version = "0.8.0"
+version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/8e/91/987ba07915cc63dff0253d64496e64b8a557de481d03cfab7dbb17a8c003/newton_usd_schemas-0.8.0.tar.gz", hash = "sha256:c04fadc30053f699245634518d66b57a7e333ca08161a400b7a35f9fc64a5564", size = 130768, upload-time = "2026-11-25T19:23:45.67Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e7/4b/a243f11524ac1bb267d92f2efa58a460447b2dce79063cc4918490489b12/newton_usd_schemas-0.9.0.tar.gz", hash = "sha256:69ff4a493db7fbe0a97514e730447b0f7dda1fa556856ca8a3fde724c93a79a6", size = 146880, upload-time = "2026-12-07T22:59:43.3Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c8/54/bc0b6ffb77cff6e194421149a5673139512db65e3ca7fd04c002e0c2fa28/newton_usd_schemas-0.8.0-py3-none-any.whl", hash = "sha256:192432ab5304ff1db0a4eb6b081f49fd1d3d968ba35b3fccc1c662f54cb72637", size = 44137, upload-time = "2026-11-25T19:23:44.476Z" },
+    { url = "https://files.pythonhosted.org/packages/03/fc/d33e4141ea6c31c9a2d92bb87d4b5f7b2ab5bff0968772e23036a6b5aa98/newton_usd_schemas-0.9.0-py3-none-any.whl", hash = "sha256:a864f35dab78860ef92428937044fd3073f5bc14cd89b3d8be9befcceb4b1390", size = 51010, upload-time = "2026-12-07T22:59:42.126Z" },
 ]
 
 [[package]]

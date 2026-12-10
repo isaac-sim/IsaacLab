@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 import warp as wp
-from newton.actuators import Actuator, DrivePD
+from newton.actuators import Actuator, ActuatorControlPD
 
 import isaaclab.actuators as actuator_api
 from isaaclab.actuators import (
@@ -285,7 +285,7 @@ class NativeFakeActuatorControl(FakeActuatorControl):
         super().__init__(*args, **kwargs)
         size = self.num_instances * self.num_joints
         self.newton_actuator = Actuator(
-            drive=DrivePD(kp=wp.zeros(size, device=self.device), kd=wp.zeros(size, device=self.device)),
+            control=ActuatorControlPD(kp=wp.zeros(size, device=self.device), kd=wp.zeros(size, device=self.device)),
             indices=wp.array(list(range(size)), dtype=wp.uint32, device=self.device),
         )
 
@@ -311,7 +311,7 @@ class NativeFakeActuatorControl(FakeActuatorControl):
     def native_gains(self) -> dict[str, torch.Tensor]:
         """Live torch views over the drive-owned gain storage."""
         shape = (self.num_instances, self.num_joints)
-        drive = self.newton_actuator.drive
+        drive = self.newton_actuator.control
         return {"kp": wp.to_torch(drive.kp).view(shape), "kd": wp.to_torch(drive.kd).view(shape)}
 
 
@@ -507,7 +507,9 @@ def test_native_explicit_groups_zero_solver_drives_and_build_no_lab_model(monkey
     control = FakeArticulationActuatorControl(articulation)
     size = articulation.num_instances * articulation.num_joints
     newton_actuator = Actuator(
-        drive=DrivePD(kp=wp.zeros(size, device=articulation.device), kd=wp.zeros(size, device=articulation.device)),
+        control=ActuatorControlPD(
+            kp=wp.zeros(size, device=articulation.device), kd=wp.zeros(size, device=articulation.device)
+        ),
         indices=wp.array(
             list(range(size)),
             dtype=wp.uint32,
@@ -566,9 +568,9 @@ def test_native_group_parameters_route_through_the_collection_door(env_ids):
     # and direct modification of the drive storage is observed by the door reads.
     group = collection["native"]
     assert group is control.newton_actuator
-    wp.to_torch(group.drive.kp).view(2, 3)[0, 0] = 21.0
+    wp.to_torch(group.control.kp).view(2, 3)[0, 0] = 21.0
     assert read_group_parameter(collection, "native", "drive", "kp")[0, 0] == 21.0
-    wp.to_torch(group.drive.kp).view(2, 3)[0, 0] = 2.0
+    wp.to_torch(group.control.kp).view(2, 3)[0, 0] = 2.0
 
     # The single write path patches the drive storage in place over an env/joint selection.
     write_group_parameter(
@@ -595,7 +597,7 @@ def test_native_group_parameters_route_through_the_collection_door(env_ids):
 
     # A parameter the drives do not expose raises instead of falling back to stale values.
     unsupported_control = NativeFakeActuatorControl()
-    del unsupported_control.newton_actuator.drive.kd
+    del unsupported_control.newton_actuator.control.kd
     unsupported = ActuatorCollection(
         {"native": _ideal_cfg([".*"], stiffness=11.0, damping=1.1, effort_limit=100.0)}, unsupported_control
     )

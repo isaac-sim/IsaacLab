@@ -455,7 +455,7 @@ def resolve_actuator_component(actuator: Actuator, component: str, attr: str) ->
     unknown component names or ambiguous clamping matches.
     """
     if component == "drive":
-        owner = actuator.drive
+        owner = actuator.control
     elif component == "delay":
         owner = actuator.command_interface
     elif component == "clamping":
@@ -635,12 +635,12 @@ def _create_actuators_from_usd(
 
     groups: dict[tuple, list[_ResolvedActuatorSpec]] = defaultdict(list)
     for local_idx, parsed in sorted(parsed_per_joint.items()):
-        drive_arguments = parsed.drive_class.resolve_arguments(dict(parsed.drive_kwargs))
+        drive_arguments = parsed.control_class.resolve_arguments(dict(parsed.control_kwargs))
         component_arguments = [
             (comp_cls, comp_cls.resolve_arguments(comp_kwargs)) for comp_cls, comp_kwargs in parsed.component_specs
         ]
-        sig = _actuator_signature(parsed.drive_class, drive_arguments, component_arguments)
-        groups[sig].append((local_idx, parsed.drive_class, drive_arguments, component_arguments))
+        sig = _actuator_signature(parsed.control_class, drive_arguments, component_arguments)
+        groups[sig].append((local_idx, parsed.control_class, drive_arguments, component_arguments))
 
     actuators = []
     for grouped_specs in groups.values():
@@ -707,7 +707,7 @@ def _create_actuators_from_usd(
 
         actuator = Actuator(
             indices=indices,
-            drive=drive,
+            control=drive,
             command_interface=delay,
             clamping=clampings,
             control_target_pos_attr="joint_target_pos",
