@@ -551,7 +551,7 @@ Attach a camera to a robot body to follow its motion, or select an existing view
 task's wrist-mounted and ego cameras. The view is supported in the Kit, Newton,
 Rerun, and Viser visualizers. **Kit** opens it as a separate **Streaming View** viewport, which can
 sit side by side with the default viewport for dual monitoring. **Newton**
-provides a **Camera Source** selector in the sidebar for switching between perspective and scene-camera
+provides a **Camera Source** selector in the **Controls** tab for switching between perspective and scene-camera
 views. A perspective view can also be a *tracking camera* that follows a robot or frames an environment.
 Selecting a scene sensor in **Camera Source** shows its channel: the **Channel** selector lists the
 sensor's outputs (RGB, depth, normals, or segmentation), and depth, normals, and segmentation are
@@ -634,6 +634,9 @@ Live plots stream per-step scalar data into the visualizer.
 
 Live Plot windows start hidden or collapsed, except for Rerun, where the Live Plots can be
 collapsed by selecting the "eye" icon. Supported on Kit, Newton, Rerun, and Viser.
+
+In the Newton visualizer, plots live in the **Live Plots** tab of the right pane, next to **Controls**.
+They are grouped by manager, rewards and terminations share one graph, and every group starts collapsed.
 
 **What's plotted:** per-episode total reward and episode length, plus any active manager
 term for manager-based environments (e.g. ``joint_pos``).
@@ -818,7 +821,7 @@ share button in the native UI.
 
 **Choosing how many environments are drawn**
 
-Every Newton viewer has a **Visible Envs** slider in its left panel that sets how many
+Every Newton viewer has a **Visible Envs** slider in the **Controls** tab that sets how many
 environments are drawn. It changes only what is rendered, not the simulation. In the RTX view the OVRTX renderer is
 shared with scene cameras, so the hidden environments also drop out of their images while the RTX view is shown;
 the HUD notes this next to the slider. Deformable (soft) objects are not hidden in the RTX view.

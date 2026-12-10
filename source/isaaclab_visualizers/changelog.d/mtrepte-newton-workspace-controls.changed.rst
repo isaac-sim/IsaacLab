@@ -1,0 +1,1 @@
+* Changed the Newton visualizer to use Newton's docked workspace and draw the Isaac Lab controls (Simulation, Debug Visuals, Rendering, Camera, and Key Bindings) as cards in its Controls tab, with Live Plots beside it and Properties under the scene tree. Newton's Selection API stays in the Controls tab as the Articulation Selector.

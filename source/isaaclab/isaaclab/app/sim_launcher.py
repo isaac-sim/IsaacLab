@@ -242,6 +242,18 @@ def _wants_rtx_viewer_camera(visualizer: VisualizerCfg) -> bool:
     return bool(backend.rtx_camera)
 
 
+def _docked_viewport_size(width: int, height: int) -> tuple[int, int]:
+    """Estimate the viewport of the Newton window's docked workspace, in pixels.
+
+    The scene tree, side panel, toolbar, timeline, status bar and viewport tab take a fixed share of the window, so
+    the viewport is narrower than the window. The camera is declared at this shape to avoid stretching or margins.
+    Resizing the window or dragging a splitter changes the shape later, and the viewer then fits the image inside
+    the viewport instead.
+    """
+    left, right = min(280, 0.28 * width), min(350, 0.31 * width)
+    return max(1, round(width - left - right)), max(1, height - 34 - 34 - 28 - 22)
+
+
 def _declare_viewer_camera(
     scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg
 ) -> tuple[str, VisualizerCfg, tuple[int, int], bool]:
@@ -256,6 +268,8 @@ def _declare_viewer_camera(
     # The window must open at the camera's aspect ratio; an oversized window is clamped by the window manager.
     visualizer.window.size = visualizer.window.fit_to_display()
     width, height = visualizer.window.size
+    if not visualizer.headless:
+        width, height = _docked_viewport_size(width, height)
     rotation = quat_from_matrix(create_rotation_matrix_from_view(
         torch.tensor([visualizer.eye]), torch.tensor([visualizer.lookat]), "Z", device="cpu"
     ))[0].tolist()  # fmt: skip

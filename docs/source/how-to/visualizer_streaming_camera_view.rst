@@ -123,7 +123,7 @@ Choose and control displayed views
 the Viewport tabs; it can also be placed side by side with the default interactive viewport
 for dual monitoring.
 
-The **Newton** visualizer has a **Camera Source** selector in the sidebar. Selecting a scene camera displays
+The **Newton** visualizer has a **Camera Source** selector in the **Controls** tab. Selecting a scene camera displays
 its tiled output in the main viewport instead of rendering a perspective view behind it.
 Selecting a perspective camera restores interactive scene rendering and picking.
 A tracking camera is listed as **Tracking Camera**; see :ref:`how-to-visualizer-tracking-cameras`.
