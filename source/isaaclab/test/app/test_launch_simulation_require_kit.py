@@ -315,19 +315,18 @@ def test_launching_kit_warns_with_the_reason_it_is_needed(kit_branch_taken):
     assert kit_branch_taken == [True]
 
 
-def test_close_removes_temporary_usd_layers_before_kit_exits(monkeypatch: pytest.MonkeyPatch, tmp_path):
-    """Kit's close terminates the process without atexit handlers, so temporary layers go first."""
+def test_close_releases_files_lent_until_exit_before_kit_exits(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """Kit's close terminates the process without atexit handlers, so files lent until exit go first."""
     from pathlib import Path
 
-    import isaaclab.utils.assets as assets_utils
+    from isaaclab.utils import asset_cache
 
-    monkeypatch.setattr(assets_utils.tempfile, "gettempdir", lambda: str(tmp_path))
-    temporary = Path(assets_utils._temporary_usd_dir())
-    (temporary / "isaaclab_usd_layer").mkdir(parents=True)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    lent = Path(asset_cache.process_lease().present(b"#usda 1.0\n", "scene.usda", "https://example.com/scene.usda"))
     existed_at_kit_close = []
     launcher = physx_app.KitLauncher.__new__(physx_app.KitLauncher)
     launcher._app = types.SimpleNamespace(
-        update=lambda: None, close=lambda exit_code: existed_at_kit_close.append(temporary.exists())
+        update=lambda: None, close=lambda exit_code: existed_at_kit_close.append(lent.exists())
     )
 
     launcher.close()

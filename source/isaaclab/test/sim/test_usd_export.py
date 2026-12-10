@@ -23,7 +23,7 @@ from isaaclab.sim.usd_export.base_usd_exporter import (
     UsdEdit,
 )
 from isaaclab.sim.usd_export.physx_usd_exporter import PhysxUsdExporter
-from isaaclab.utils import assets as assets_utils
+from isaaclab.utils import asset_cache
 
 
 class _Exporter(PhysxUsdExporter):
@@ -470,25 +470,24 @@ def test_relative_references_of_a_scene_opened_from_a_file_resolve_in_another_di
     assert exported.GetPrimAtPath("/World/Robot").GetTypeName() == "Xform"
 
 
-def test_a_cached_remote_asset_is_referenced_by_its_url_without_opening_it(tmp_path, capfd, caplog):
-    """The export names a cached remote asset by its URL in a copy no stage composes, so nothing opens the URL.
+def test_a_lent_remote_asset_is_referenced_by_its_url_without_opening_it(tmp_path, monkeypatch, capfd, caplog):
+    """The export names a lent copy of a remote asset by its URL in a copy no stage composes, so nothing opens the URL.
 
     An import resolves the URL only with a resolver that fetches it, so the export warns about it.
     """
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     url = "https://example.com/Robots/robot.usda"
-    cached = Path(assets_utils._mirror_path(url, str(tmp_path / "cache")))
-    cached.parent.mkdir(parents=True)
-    robot = Usd.Stage.CreateNew(str(cached))
-    robot.SetDefaultPrim(robot.DefinePrim("/Robot", "Xform"))
-    robot.Save()
+    lease = asset_cache.AssetLease()
+    lent = lease.present(b'#usda 1.0\n(defaultPrim = "Robot")\ndef Xform "Robot" {}\n', "robot.usda", url)
     stage = Usd.Stage.CreateInMemory()
-    stage.DefinePrim("/World/Robot").GetReferences().AddReference(str(cached))
+    stage.DefinePrim("/World/Robot").GetReferences().AddReference(lent)
     exporter = _Exporter(_scene(stage=stage, cable_objects={}))
     exporter._reduce_stage_to_environment = lambda stage: None
     held = []  # an engine import may keep the stage it read alive past the diff
     exporter.compute_diff = lambda stage: held.append(stage) or []
 
-    exported = Path(exporter.export(str(tmp_path / "export.usda")))
+    with lease:
+        exported = Path(exporter.export(str(tmp_path / "export.usda")))
 
     assert f"@{url}@" in exported.read_text()
     assert "Could not open asset" not in capfd.readouterr().err
