@@ -63,6 +63,49 @@ def test_add_launcher_args_registers_every_launcher_option():
         assert parser._option_string_actions[f"--{name}"]
 
 
+@pytest.mark.parametrize(
+    ("configured", "options", "expected"),
+    [
+        ("cpu", [], "cpu"),
+        ("cuda:1", [], "cuda:1"),
+        ("cuda:1", ["--device", "cpu"], "cpu"),
+        ("cpu", ["--device", "cuda:1"], "cuda:1"),
+        ("cpu", {"device": "cuda:1"}, "cuda:1"),
+    ],
+)
+def test_device_selection_preserves_task_defaults_and_explicit_overrides(monkeypatch, configured, options, expected):
+    """Only an explicit CLI or programmatic device overrides the task, including repeated preparation."""
+    monkeypatch.setattr(sim_launcher.sys, "platform", "linux")
+    parser = argparse.ArgumentParser()
+    add_launcher_args(parser)
+    args = vars(parser.parse_args(options)) if isinstance(options, list) else options
+    cfg = SimulationCfg(physics=PhysicsCfg(), device=configured)
+
+    for _ in range(2):
+        sim_launcher.validate_launch(cfg, args)
+        assert cfg.device == args["device"] == expected
+
+
+@pytest.mark.parametrize(
+    ("platform", "distributed", "visible_gpus", "expected"),
+    [("darwin", False, 0, "cpu"), ("linux", True, 4, "cuda:2"), ("linux", True, 1, "cuda:0")],
+)
+def test_platform_and_distributed_device_selection(monkeypatch, platform, distributed, visible_gpus, expected):
+    """Platform and distributed launch requirements still override the task's default device."""
+    monkeypatch.setattr(sim_launcher.sys, "platform", platform)
+    monkeypatch.setattr(sim_launcher.torch.cuda, "device_count", lambda: visible_gpus)
+    monkeypatch.setenv("LOCAL_RANK", "2")
+    monkeypatch.setenv("JAX_LOCAL_RANK", "0")
+    parser = argparse.ArgumentParser()
+    add_launcher_args(parser)
+    args = parser.parse_args([])
+    args.distributed = distributed
+    cfg = SimulationCfg(physics=PhysicsCfg(), device="cuda:1")
+
+    sim_launcher.validate_launch(cfg, args)
+    assert cfg.device == args.device == expected
+
+
 @pytest.mark.parametrize("deprecated_arg", ["--headless", "--enable_cameras", "--cpu"])
 def test_deprecated_render_flags_are_rejected(deprecated_arg: str):
     """Test that removed render flags are rejected by the parser."""

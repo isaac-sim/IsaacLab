@@ -32,6 +32,7 @@ from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
+from isaaclab.utils import validate
 from isaaclab.utils.string import string_to_callable
 from isaaclab.utils.version import has_kit
 
@@ -227,7 +228,6 @@ def _resolve_env_cfg() -> tuple[
     """Resolve task configuration and teleop ownership before runtime launch."""
     # Resolve the task configuration through Hydra so CLI presets are applied.
     env_cfg, _ = resolve_task_config(args_cli.task, "")
-    env_cfg.sim.device = args_cli.device
     env_cfg.scene.num_envs = args_cli.num_envs
     env_cfg.env_name = args_cli.task
     if not isinstance(env_cfg, ManagerBasedRLEnvCfg):
@@ -242,6 +242,17 @@ def _resolve_env_cfg() -> tuple[
         env_cfg.commands.object_pose.resampling_time_range = (1.0e9, 1.0e9)
         # add termination condition for reaching the goal otherwise the environment won't reset
         env_cfg.terminations.object_reached_goal = DoneTerm(func=mdp.object_reached_goal)
+
+    selected_cameras = ()
+    if args_cli.using_ovxr:
+        if args_cli.ovxr_camera_feed is not None:
+            selected_cameras = resolve_ovxr_camera_feeds(
+                env_cfg, args_cli, ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus)
+            )
+        env_cfg = prepare_ovxr_launch(env_cfg, args_cli.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
+    configs, kit_sources = validate_launch(env_cfg, args_cli)
+    if args_cli.using_ovxr:
+        reject_ovxr_runtime_conflicts(configs, kit_sources)
 
     teleop_cfg = select_teleop_cfg(
         env_cfg,
@@ -271,21 +282,9 @@ def _resolve_env_cfg() -> tuple[
     use_isaac_teleop = isinstance(teleop_cfg, IsaacTeleopCfg)
     if args_cli.using_ovxr and not use_isaac_teleop:
         raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
-    selected_cameras = ()
-    if args_cli.using_ovxr:
-        if args_cli.ovxr_camera_feed is not None:
-            # Resolve the panels before launch preparation removes the other cameras, so that an
-            # invalid selection or task layout fails before launch.
-            selected_cameras = resolve_ovxr_camera_feeds(
-                env_cfg, args_cli, ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus)
-            )
-        env_cfg = prepare_ovxr_launch(env_cfg, args_cli.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
-    # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
-    configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
-    if args_cli.using_ovxr:
-        reject_ovxr_runtime_conflicts(configs, kit_sources)
     if use_isaac_teleop and teleop_cfg.prepare_environment is not None:
         teleop_cfg.prepare_environment(env_cfg)
+    validate(env_cfg)
     return env_cfg, teleop_cfg, use_isaac_teleop, selected_cameras
 
 

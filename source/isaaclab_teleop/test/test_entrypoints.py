@@ -12,8 +12,64 @@ from contextlib import contextmanager
 from unittest import mock
 
 import pytest
+import torch
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.mark.parametrize(
+    ("entrypoint", "task"),
+    [
+        ("record_demos", "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow"),
+        ("teleop_se3_agent", "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel"),
+        ("replay_demos", "IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel"),
+    ],
+)
+def test_surface_gripper_workflows_preserve_cpu_and_reject_gpu_before_launch(monkeypatch, tmp_path, entrypoint, task):
+    """The real workflows retain task devices for input and simulation, and validate before starting a runtime."""
+    from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
+
+    module = importlib.import_module(f"isaaclab_teleop.entrypoints.{entrypoint}")
+    dataset_path = str(tmp_path / "demos.hdf5")
+    if entrypoint == "replay_demos":
+        dataset = HDF5DatasetFileHandler()
+        try:
+            dataset.create(dataset_path, env_name=task)
+            episode = EpisodeData()
+            episode.data = {"actions": torch.zeros(1, 1)}
+            dataset.write_episode(episode)
+        finally:
+            dataset.close()
+    launched = []
+
+    @contextmanager
+    def launch(cfg, args):
+        launched.append(cfg.sim.device)
+        assert cfg.sim.device == args.device == "cpu"
+        yield
+
+    monkeypatch.setattr(module, "launch_simulation", launch)
+    if entrypoint == "replay_demos":
+        monkeypatch.setattr(module, "replay_dataset", lambda *_args: None)
+    else:
+
+        def run(cfg, *args, **kwargs):
+            assert cfg.isaac_teleop.sim_device == "cpu"
+
+        monkeypatch.setattr(module, "record_demos" if entrypoint == "record_demos" else "run_teleoperation", run)
+
+    options = ["--task", task, "--viz", "kit"]
+    options += ["--dataset_file", dataset_path] if entrypoint != "teleop_se3_agent" else []
+    options += ["--teleop_device", "spacemouse"] if entrypoint != "replay_demos" else []
+    monkeypatch.setattr(sys, "argv", ["teleop"])
+    module._parse_args(options)
+    module.main()
+    assert launched == ["cpu"]
+
+    module._parse_args([*options, "--device", "cuda:0"])
+    with pytest.raises(ValueError, match="only supported on the CPU simulation device"):
+        module.main()
+    assert launched == ["cpu"]
 
 
 def test_live_entrypoint_preserves_resolved_camera_selection(monkeypatch):
