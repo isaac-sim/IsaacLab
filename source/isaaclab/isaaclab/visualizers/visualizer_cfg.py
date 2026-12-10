@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from .base_visualizer import BaseVisualizer
 
 
-VISUALIZER_TYPES = ("kit", "newton", "rerun", "viser")
+VISUALIZER_TYPES = ("newton", "rerun", "viser")
 """Built-in visualizer identifiers accepted by legacy recording sources."""
 
 VISUALIZER_ALIASES = {"newton_gl": "newton", "newton_rtx": "newton"}
@@ -163,7 +163,7 @@ class WindowCfg:
     fps: float = 30.0
     """Maximum Newton window update rate [Hz], measured in wall-clock time.
 
-    Headless on-demand recording is independent of this limit. Kit owns its application update cadence.
+    Headless on-demand recording is independent of this limit.
     """
 
     def validate_config(self) -> None:
@@ -225,7 +225,7 @@ class VisualizerCfg:
     """Shared image view, or None to use the visualizer's camera selection."""
 
     window: WindowCfg = WindowCfg()
-    """Native window settings used by Newton and Kit; network visualizers manage their own presentation."""
+    """Native window settings used by Newton; network visualizers manage their own presentation."""
 
     headless: bool = False
     """Render on demand without opening a native viewer window."""
@@ -238,7 +238,7 @@ class VisualizerCfg:
     frames an environment or follows an asset, and SceneCameraCfg refers to an existing scene sensor.
     Newton GL and RTX display the first source and offer a dropdown for switching sources. Newton GL adds a free
     view in front of a leading TrackingCameraCfg and shows that one first.
-    Kit, Rerun, and Viser display the first scene source in their camera panel.
+    Rerun and Viser display the first scene source in their camera panel.
     None uses eye/lookat/focal_length and the streaming settings below.
     Every explicit scene source must provide all requested streaming_gt_types channels.
     """
@@ -255,7 +255,7 @@ class VisualizerCfg:
     background_color: tuple[float, float, float] | None = None
     """Viewer perspective-camera background as normalized RGB values in ``[0, 1]``.
 
-    None preserves the scene HDR background in Kit and Newton RTX, or Newton GL's procedural sky.
+    None preserves the scene HDR background in Newton RTX, or Newton GL's procedural sky.
     An explicit color changes only the visible background, not scene lighting or reflections.
     Scene-camera images retain their sensor's :attr:`~isaaclab.sensors.CameraCfg.background_color`.
     """
@@ -263,7 +263,7 @@ class VisualizerCfg:
     # ── Streaming view ────────────────────────────────────────────────────────
     # Reads pixels from a scene-declared camera sensor, tiles them
     # across envs and GT types, and shows the result as an image panel in interactive
-    # visualizers (Newton GL, Kit) or pushes it per-step to sink-based ones (Rerun, Viser).
+    # visualizers (Newton GL) or pushes it per-step to sink-based ones (Rerun, Viser).
 
     streaming_view: bool = False
     """Enable the streaming camera image view (opt-in, disabled by default)."""

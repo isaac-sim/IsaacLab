@@ -659,7 +659,7 @@ class SimulationContext:
         Args:
             mode: Unused. Kept for backward compatibility.
             skip_app_pumping: When True, skip visualizers whose :meth:`~BaseVisualizer.pumps_app_update`
-                returns True (e.g. KitVisualizer).  This disables the Kit app loop and camera
+                returns True.  This disables the Kit app loop and camera
                 updates while still stepping standalone visualizers (Newton, Rerun, Viser).
                 Used by environment ``step()`` when ``render_enabled`` is False.
         """
@@ -676,7 +676,7 @@ class SimulationContext:
         Args:
             dt: Simulation time-step in seconds.
             skip_app_pumping: When True, skip visualizers whose :meth:`~BaseVisualizer.pumps_app_update`
-                returns True (e.g. KitVisualizer). This is used when the environment's ``render_enabled``
+                returns True. This is used when the environment's ``render_enabled``
                 flag is False — cameras and the Kit app loop are skipped, but standalone visualizers
                 (Newton, Rerun, Viser) still receive updates.
         """

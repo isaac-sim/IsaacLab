@@ -201,12 +201,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
 
     clone_context_type: ClassVar[type[ReplicateContext] | None] = None
 
-    supports_anim_recording: ClassVar[bool] = False
-    """Whether this backend can service ``--anim_recording_enabled`` (OVD Recorder).
-
-    Overridden by backends that implement the recorder (currently PhysX-only).
-    """
-
     @classmethod
     def _prepare_stage_creation(cls) -> None:
         """Perform backend-specific setup required before the USD stage is created."""
@@ -525,19 +519,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """
         self._sim = sim_context
         self._device = sim_context.cfg.device
-
-        # The OVD Recorder (omni.physx.pvd) only records PhysX simulations. On other backends the
-        # recording would silently never start, so the process would run until manually killed
-        # instead of stopping at `--anim_recording_stop_time` and saving the animation.
-        # ``get_setting`` may be absent on lightweight sim_context test doubles that only
-        # implement the ``cfg``/``device`` surface this method also reads above.
-        get_setting = getattr(sim_context, "get_setting", None)
-        if get_setting and get_setting("/isaaclab/anim_recording/enabled") and not self.supports_anim_recording:
-            raise ValueError(
-                f"'--anim_recording_enabled' was set, but the active physics backend ('{type(self).__name__}') does not"
-                " support the OVD Recorder, which only records Isaac Sim PhysX. Set the simulation's physics to"
-                " isaaclab_isaacsim.physics.PhysxCfg()."
-            )
 
     @abstractmethod
     def reset(self, soft: bool = False) -> None:

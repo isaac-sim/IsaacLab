@@ -168,13 +168,6 @@ class CoffeeRendering:
         self._visualizers = [
             visualizer for visualizer in env.sim.visualizers if isinstance(visualizer, CoffeeGLVisualizer)
         ]
-        if any(visualizer.cfg.backend.visualizer_type == "kit" for visualizer in env.sim.visualizers):
-            # Defer the optional runtime implementation until Kit has launched.
-            from .kit_rendering import CoffeeKitVisualizer
-
-            self._visualizers.extend(
-                visualizer for visualizer in env.sim.visualizers if isinstance(visualizer, CoffeeKitVisualizer)
-            )
         solvers = [
             solver
             for solver in implicit_mpm_solvers(self._backend_manager.backend.solver)
@@ -183,7 +176,7 @@ class CoffeeRendering:
         if len(solvers) != 1 or solvers[0].grains is None:
             raise ValueError("CoffeeRendering requires one SolverCoffeeMPM with grains_per_particle > 0.")
         if not self._visualizers:
-            raise ValueError("CoffeeRendering requires a coffee GL, RTX or Kit visualizer.")
+            raise ValueError("CoffeeRendering requires a coffee GL or RTX visualizer.")
         self._solver = solvers[0]
         self._dissolution = self._solver.dissolution
         device = self._model.device
@@ -390,16 +383,6 @@ class CoffeeRendering:
             water_mesh = viewer.objects[viewer._qualify("/coffee_water_surface")]
             roughness, metallic, checker, _ = water_mesh.material
             water_mesh.material = (roughness, metallic, checker, 1.0)
-
-    def draw_kit(self, visualizer) -> None:
-        """Publish the same grains and local liquid colours to Kit's USD stage."""
-        self.update()
-        visualizer.update_coffee(self._points, self._radii, self._colors, dynamic_radii=self._water is not None)
-        if self._surface is not None:
-            points, indices, normals, colors, fraction = self._water_surface_arrays()
-            visualizer.update_water(
-                points, indices, normals, None if colors is None else colors.numpy(), 0.42 + 0.40 * fraction
-            )
 
     def _water_surface_arrays(self):
         """Reconstruct once per physics state and interpolate tint on shared vertices."""

@@ -466,7 +466,7 @@ prim before construction.
 Cable rendering
 ^^^^^^^^^^^^^^^
 
-Cables render in the Kit viewport as ``UsdGeom.BasisCurves``. At render cadence the curve points are
+Cables render as ``UsdGeom.BasisCurves``. At render cadence the curve points are
 refreshed from the cable segment endpoints so the rendered shape always matches the simulation.
 The curve points stay on the simulation device. Periodic curves are skipped by the sync.
 

@@ -2663,7 +2663,7 @@ Visualizers are lightweight viewer apps for monitoring, debugging, and recording
 The details below describe how CLI visualizer arguments resolve together with
 ``SimulationCfg.visualizer_cfgs``.
 
-- ``--viz`` accepts **comma-separated** values (for example ``--viz kit,newton``).
+- ``--viz`` accepts **comma-separated** values (for example ``--viz viser,newton``).
   ``"newton_gl"`` is an alias for ``"newton"``. ``"newton_rtx"`` launches ``"newton"`` started in RTX, which adds the viewer camera the Renderer
   selector needs; plain ``"newton"`` opens in OpenGL with the selector greyed out.
 - ``SimulationCfg.visualizer_cfgs`` defaults to ``VisualizerCfg(backend=[])``. A concrete backend
@@ -2711,10 +2711,10 @@ Its ``backend`` contains only implementation-specific options. For example:
        ),
    )
 
-The old ``KitVisualizerCfg``, ``NewtonVisualizerCfg``, ``NewtonGLVisualizerCfg``,
+The old ``NewtonVisualizerCfg``, ``NewtonGLVisualizerCfg``,
 and ``ViserVisualizerCfg`` declarations are deprecated in Isaac Lab 3.2
 and remain available as configuration-only adapters. Launch translates their fields into ``VisualizerCfg``
-plus the corresponding ``KitBackendCfg``, ``NewtonGLBackendCfg``,
+plus the corresponding ``NewtonGLBackendCfg``,
 ``RerunBackendCfg``, or ``ViserBackendCfg``. ``default_visualizer_cfg`` is also deprecated in Isaac Lab 3.2
 and translated once, preserving explicit per-view overrides. Both forms use the same runtime implementation.
 Deprecated declarations emit ``DeprecationWarning``; update the configuration at its declaration site.
@@ -2724,7 +2724,7 @@ is deprecated in Isaac Lab 3.1, and it and its configuration are removed in Isaa
 Creating it emits a ``FutureWarning``. Switch to the Viser visualizer, which is also web-based and supports recording and replay: use ``--viz viser`` or
 ``VisualizerCfg(backend=ViserBackendCfg())``.
 
-Old Kit declarations retain their 1280-by-720 default. New shared declarations use
+New shared declarations use
 ``WindowCfg(size=(1920, 1080))`` by default, independent of backend; specify ``window.size`` to
 choose a resolution. Old Newton declarations retain automatic scene-camera discovery. With the new
 form, enable it explicitly using ``streaming_view=True`` or select a ``SceneCameraCfg``.
@@ -2734,7 +2734,7 @@ For registered tasks, no backend declaration is needed unless customizing its op
 .. code-block:: python
 
    sim_cfg = SimulationCfg(visualizer_cfgs=VisualizerCfg(max_visible_envs=16))
-   # Select with --viz newton or --viz kit,newton.
+   # Select with --viz newton or --viz viser,newton.
 
 Use ``isaaclab_tasks.utils.presets.MultiBackendVisualizerCfg`` to customize selectable alternatives.
 Registered tasks complete composition in ``resolve_task_config``. Standalone scripts declaring presets
@@ -2753,9 +2753,8 @@ with or without a visible ``--viz newton`` window.
 
 In Isaac Lab 2.x, passing ``--headless`` disabled all visualizers regardless of ``--viz``.
 In Isaac Lab 3.0 the flag is removed: a run opens windows for the visualizers selected by CLI or config,
-with no visualizers selected by default. To keep a selected visualizer windowless, e.g. on a
-machine without a display, set ``HEADLESS=1``: ``--viz kit`` then renders through the Replicator offscreen
-renderer and ``--viz newton`` through pyglet's EGL backend.
+with no visualizers selected by default. On a machine without a display, ``--viz newton`` renders
+through pyglet's EGL backend.
 
 .. list-table:: Headless visualizer requirements
    :header-rows: 1
@@ -2764,10 +2763,6 @@ renderer and ``--viz newton`` through pyglet's EGL backend.
    * - Visualizer
      - Headless mechanism
      - Extra requirement
-   * - ``kit``
-     - Replicator offscreen renderer (no display)
-     - ``--enable_cameras`` is removed; the launcher enables the Kit camera rendering that
-       ``render_rgb_array()`` needs itself, for example for ``--video viz:kit``.
    * - ``newton``
      - pyglet EGL backend (no display)
      - None — ``NewtonGLVisualizer`` auto-detects a missing ``$DISPLAY`` and selects EGL.
@@ -2775,13 +2770,7 @@ renderer and ``--viz newton`` through pyglet's EGL backend.
 **Headless video recording (``--video`` without ``--viz``).**
 
 In Isaac Lab 2.x, ``--video`` alone would use the Kit Replicator pipeline implicitly.
-In Isaac Lab 3.0, ``--video`` alone records from a headless Newton visualizer. The equivalent of the
-2.x behavior records from a headless Kit visualizer, configured by the Kit visualizer of the task config
-if it lists one:
-
-.. code-block:: bash
-
-   uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct --video viz:kit
+In Isaac Lab 3.0, ``--video`` alone records from a headless Newton visualizer.
 
 See :ref:`the --video sources <record_video_cli>`.
 
@@ -2795,11 +2784,7 @@ The ``viewer`` field (type :class:`~isaaclab.envs.common.ViewerCfg`) is deprecat
 Configure the viewport camera through :attr:`~isaaclab.sim.SimulationCfg.visualizer_cfgs`
 on the sim config instead.
 
-Similarly, :class:`~isaaclab.envs.ui.ViewportCameraController` is deprecated.  A shim class
-remains so existing imports do not break, but it raises a :class:`DeprecationWarning` at
-construction.  Camera tracking is now handled directly by
-:class:`~isaaclab_visualizers.kit.KitVisualizer` via ``origin_type`` and
-``origin_track_path`` on :class:`~isaaclab_visualizers.kit.KitBackendCfg`.
+``isaaclab.envs.ui.ViewportCameraController`` has been removed.
 
 .. code-block:: python
 
@@ -2812,9 +2797,8 @@ construction.  Camera tracking is now handled directly by
 
    env_cfg.sim.visualizer_cfgs = VisualizerCfg(eye=(4.5, 0.0, 6.0), lookat=(0.0, 0.0, 2.0))
 
-For asset-body tracking (previously ``origin_type="asset_root"`` / ``"asset_body"``), use
-:class:`~isaaclab_visualizers.kit.KitBackendCfg` with ``origin_type="asset"`` and
-``origin_track_path``:
+For asset-body tracking (previously ``origin_type="asset_root"`` / ``"asset_body"``), use a
+:class:`~isaaclab.visualizers.TrackingCameraCfg` (Newton GL only):
 
 .. code-block:: python
 
@@ -2825,16 +2809,9 @@ For asset-body tracking (previously ``origin_type="asset_root"`` / ``"asset_body
    env_cfg.viewer.asset_name = "robot"
 
    # After (Isaac Lab 3.x)
-   from isaaclab_visualizers.kit import KitBackendCfg
+   from isaaclab.visualizers import TrackingCameraCfg
 
-   from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
-
-   env_cfg.sim.visualizer_cfgs = VisualizerCfg(
-       backend=MultiBackendVisualizerCfg(kit=KitBackendCfg(origin_type="asset", origin_track_path="robot")),
-   )  # visualizer=kit
-
-The :class:`~isaaclab.envs.ui.ViewportCameraController` class is also deprecated; camera
-tracking is handled directly by :class:`~isaaclab_visualizers.kit.KitVisualizer`.
+   env_cfg.sim.visualizer_cfgs = VisualizerCfg(cameras=[TrackingCameraCfg(track_path="robot")])
 
 
 Custom visualizers receive their owning ``sim`` and bound ``cameras`` in ``initialize()``.
@@ -3027,7 +3004,7 @@ environment config, sourcing frames from the active visualizer or a scene sensor
    ]
    env = gym.make(task, cfg=env_cfg)
 
-Available sources: ``"viz"`` (auto-pick), ``"viz:kit"``, ``"viz:newton"``,
+Available sources: ``"viz"`` (auto-pick), ``"viz:newton"``,
 ``"viz:<type>:streaming_view"``, ``"sensor:<name>[:<channel>]"``. ``visualizer`` is accepted as the long
 form of ``viz``; ``newton_gl`` is an alias of ``newton``.
 The ``eye`` and ``lookat`` fields have been removed from ``VideoRecorderCfg``; position the
@@ -3146,7 +3123,7 @@ automatically by the importer based on the robot name and cannot be overridden.
            --fix-base \
            --joint-stiffness 100.0 \
            --joint-damping 1.0 \
-           --viz kit
+           --viz newton
 
 .. note::
 
@@ -3301,7 +3278,7 @@ are no longer available.
            source/isaaclab_assets/data/Robots/Unitree/h1.usd \
            --merge-mesh \
            --self-collision \
-           --viz kit
+           --viz newton
 
 New flags: ``--merge-mesh``, ``--collision-from-visuals``, ``--collision-type``, ``--self-collision``.
 
@@ -3649,6 +3626,16 @@ The teleoperation scripts and the project template generator also dropped option
 
 * The ``--max_stage_load_wait_s`` option of ``teleop_replay_agent.py``, which only bounded the Kit stage-load wait
 * The ``--include_ui_extension`` option of the project template generator, which added a Kit ``omni.ui`` extension
+
+The Kit visualizer and the Kit GUI have been removed:
+
+* The Kit visualizer (``--viz kit``, ``KitVisualizer``, ``KitBackendCfg``, ``viz:kit`` video); use ``--viz newton`` and ``viz:newton``
+* Livestreaming (``--livestream``, ``LIVESTREAM``); use the Rerun or Viser visualizer for remote viewing
+* Animation recording (``--anim_recording_*`` and the ``animation_recording*`` fields of ``BenchmarkLauncherConfig``),
+  which needed the windowed Kit app
+* The Kit env windows and widgets in ``isaaclab.envs.ui`` and ``isaaclab.ui.widgets``
+* The ``ui_window_class_type`` field of environment configs
+* The ``manager_visualizers`` attribute of environments
 
 
 Getting Help
@@ -4598,7 +4585,6 @@ PhysX and set the appropriate Isaac Sim Kit arguments. It is important that the 
 .. code-block:: bash
 
     uv run --extra isaacsim isaaclab benchmark runtime --task <task_name> \
-        --visualizer kit \
         --kit_args="--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/myovds/ \
         --/physics/omniPvdOutputEnabled=true"
 
