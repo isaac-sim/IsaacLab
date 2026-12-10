@@ -195,6 +195,11 @@ EXAMPLES = (
         "Drop granular MPM material on obstacles.",
     ),
     ProgramSpec(
+        "mpm-isosurface-rendering",
+        "examples/mpm/newton_mpm_isosurface_rendering.py",
+        "Draw MPM sand as a reconstructed surface instead of particles.",
+    ),
+    ProgramSpec(
         "mpm-two-way-coupling",
         "examples/mpm/newton_mpm_twoway_coupling.py",
         "Couple MPM sand with rigid bodies.",
