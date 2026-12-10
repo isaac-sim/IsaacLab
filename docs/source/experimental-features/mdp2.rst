@@ -474,12 +474,17 @@ as for 4096: its kernels are small and run one after another. On the Ant task wi
      - 82 ms
      - 0.58 ms
      - 754 s
+   * - 4096 × 1
+     - 705 ms
+     - 2482 ms
+     - 169 ms
+     - 0.55 ms
+     - 2246 s
 
 One group in an ``MDP2SplitEnv`` costs what the plain environment does, within the noise of the measurement. Many
 small groups suit controllers that are slower than the simulation, not training: stepping every one of 64 groups takes 9
-times as long as one simulation of the same worlds. The build time grows faster than the number of groups, and CUDA
-ran out of memory for graphs after about 2900 groups of this task had captured their step, so 4096 groups of one world
-did not build.
+times as long as one simulation of the same worlds. The build time grows faster than the number of groups: 4096 groups of one
+world take 37 minutes to build.
 
 An :class:`~isaaclab_experimental.mdp2.AsyncTerm` works in a group as in any environment: a group that waits for one
 runs between its graphs while the others replay theirs. ``verify_capture`` is not supported with separate groups yet.

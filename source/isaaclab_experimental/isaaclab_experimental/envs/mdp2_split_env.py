@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import gc
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import gymnasium as gym
@@ -205,6 +205,14 @@ class _GroupEnv(MDP2RLEnv):
     def step(self, action: torch.Tensor) -> VecEnvStepReturn:
         _activate(self.sim)
         return super().step(action)
+
+    def _capture_step(self) -> list[Callable[[], None]]:
+        runs = super()._capture_step()
+        if self._physics_capturable:
+            # The step's graphs hold the physics, so drop the graph the physics captured of its own first step: CUDA
+            # ran out of memory for graphs near 2900 groups that kept both.
+            self.sim.backend_manager.backend.invalidate_graph()
+        return runs
 
     def close(self) -> None:
         if not self._is_closed:
