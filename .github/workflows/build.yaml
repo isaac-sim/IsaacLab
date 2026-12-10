@@ -500,7 +500,7 @@ jobs:
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_rl"
-        extra-pip-packages: "git+https://github.com/nvidia-isaac/leapp.git@e43b3645edf66f34217ecafd26a11e56f7ac7870 torchrl>=0.13"
+        extra-pip-packages: "https://github.com/nvidia-isaac/leapp/releases/download/v0.9.0/leapp-0.9.0-py3-none-any.whl torchrl>=0.13"
         warp-cache: restore
         test-jobs: "4"
         container-name: isaac-lab-rl-test
