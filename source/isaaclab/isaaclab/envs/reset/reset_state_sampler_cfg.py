@@ -20,5 +20,10 @@ class ResetStateSamplerCfg:
     """Weighted scorers consuming per-entry metrics. An empty list selects uniformly."""
     uniform_weight: float = 0.0501
     """Weight added to every entry before normalization. A zero-total group draws uniformly."""
+    balance_iterations: int = 4
+    """Iterations of marginal balancing for a sampler given strata: each draws the strata of each axis, such as the
+    reset strategy and the object, equally often, while the weights of the entries within a stratum, and the ratios of
+    the strata where the axes cross, keep the scores'. Zero keeps the scores' distribution."""
+
     seed: int = 0
     """Initial seed of the independent per-environment random streams."""

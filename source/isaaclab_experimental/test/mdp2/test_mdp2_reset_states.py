@@ -170,6 +170,29 @@ def test_shared_states_restore_poses_relative_to_each_world_origin():
     torch.testing.assert_close(scene.data("robot", "joint_pos").torch, states["joint_pos"][slot])
 
 
+def test_strata_draw_each_category_equally_often():
+    """Shared states sorted into strata by an output, as MDP1's AlphaNIST reset sorts them by object: the strata are
+    drawn equally often however many states each holds, and each one's states evenly."""
+    scene = Scene(num_worlds=4096)
+    states = {
+        "joint_pos": torch.tensor([[0.0], [0.0], [0.0], [1.0]], device=DEVICE),
+        "object_pose_w": torch.tensor([[0, 0, 0, 0, 0, 0, 1]] * 4, dtype=torch.float32, device=DEVICE),
+    }
+    task_mdp, state = build(
+        scene,
+        source=mdp.FromTensors(states),
+        shared=True,
+        strata={"joint_pos": 2},
+        inputs={**CREDITED, "env_origins": scene_entity.env_origins},
+    )
+    reset_states = mdp.get_reset_states(state)
+    torch.testing.assert_close(reset_states.stratum_probabilities.cpu(), torch.tensor([0.5, 0.5]))
+    torch.testing.assert_close(reset_states.probabilities.cpu(), torch.tensor([1 / 6, 1 / 6, 1 / 6, 1 / 2]))
+    reset(task_mdp, state, [True] * 4096)
+    drawn = torch.bincount(reset_states.started_from, minlength=4).float() / 4096
+    torch.testing.assert_close(drawn.cpu(), torch.tensor([1 / 6, 1 / 6, 1 / 6, 1 / 2]), atol=0.03, rtol=0.0)
+
+
 def test_grouped_states_come_from_and_credit_the_worlds_of_each_group():
     """As MDP1's lift reset per object: the worlds of a group draw from one set of states, generated in their worlds,
     and share its success statistics."""
@@ -397,12 +420,29 @@ def test_backends_and_graph_replay_restore_and_record_the_same_states():
             },
             "needs the succeeded input",
         ),
+        (
+            {"source": mdp.FromTask(RESET_STATE_GENERATOR, num_states=2), "strata": {"joint_pos": 2}},
+            "strata name outputs of shared reset states",
+        ),
+        (
+            {
+                "source": mdp.FromTensors(
+                    {"joint_pos": torch.tensor([[0.5]]), "object_pose_w": torch.tensor([[0.0] * 6 + [1.0]])}
+                ),
+                "shared": True,
+                "strata": {"joint_pos": 2},
+                "inputs": {**CREDITED, "env_origins": scene_entity.env_origins},
+            },
+            r"must hold one category in \[0, 2\)",
+        ),
     ],
     ids=[
         "fill_misses_an_output",
         "shared_poses_without_origins",
         "crediting_without_ended_episodes",
         "scores_without_outcomes",
+        "strata_of_states_per_world",
+        "strata_of_fractional_values",
     ],
 )
 def test_invalid_reset_states_are_rejected_at_startup(params, message):

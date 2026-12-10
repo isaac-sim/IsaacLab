@@ -261,6 +261,8 @@ class ResetStates:
         credits: bool,
         default_reset_probability: float,
         record: RecordVisited | None,
+        strata: torch.Tensor | None = None,
+        strata_shape: tuple[int, ...] | None = None,
     ) -> None:
         first = next(iter(outputs.values()))
         num_worlds, device = first.shape[0], first.device
@@ -299,7 +301,11 @@ class ResetStates:
             device,
             group_ids=None if shared else wp.from_torch(self._group.int()),
             num_groups=self.num_groups,
+            strata=None if strata is None else wp.from_torch(strata.int().contiguous()),
+            strata_shape=strata_shape,
         )
+        self.strata = strata  # The stratum of each slot, if the event balances strata
+        self._strata_shape = strata_shape
         scores = [score for score in sampler.scores if isinstance(score, BetaSamplingScoreCfg)]
         self._prior = scores[0].target if scores else 0.0
 
@@ -337,6 +343,12 @@ class ResetStates:
     def success_rate(self) -> torch.Tensor:
         """Recent success rate of each slot, ``(num_groups, size)``, or ``(size,)`` if shared."""
         return self._per_slot(self.sampler.success_rate.torch)
+
+    @property
+    def stratum_probabilities(self) -> torch.Tensor | None:
+        """Probability that the next draw picks each stratum, in the shape of the event's ``strata``, or None."""
+        probabilities = self.sampler.stratum_probabilities
+        return None if probabilities is None else probabilities.torch.view(self._strata_shape).clone()
 
     @property
     def episode_counts(self) -> torch.Tensor:
@@ -484,6 +496,7 @@ def _init(
     groups: Callable[[TermContext], torch.Tensor] | None = None,
     default_reset_probability: float = 0.0,
     record: RecordVisited | None = None,
+    strata: Mapping[str, int] | None = None,
 ) -> None:
     """Build the reset states once from the source, then the sampler and bind the outputs it restores."""
     outputs = {name: _warp_view(ctx, name) for name in ctx.outputs}
@@ -496,6 +509,8 @@ def _init(
             "Shared or grouped reset states with poses need the env_origins input, so that poses transfer across"
             " worlds."
         )
+    if strata is not None and (not shared or not strata or not set(strata) <= ctx.outputs.keys()):
+        raise ValueError("strata name outputs of shared reset states, such as an object's mesh_variant_ids.")
     if record is not None and (shared or groups is not None or record.num_states < 1):
         raise ValueError("Recording needs reset states per world and at least one slot.")
     if sampler is not None and sampler.scores and "succeeded" not in ctx.inputs:
@@ -532,6 +547,8 @@ def _init(
     ):
         raise ValueError("Every output needs the same number of states, per group of worlds unless they are shared.")
 
+    strata_shape = None if strata is None else tuple(strata.values())
+    stratum = None if strata is None else _strata(states, strata)
     origins = ctx.inputs.get("env_origins")
     reset_states = ResetStates(
         states,
@@ -546,6 +563,8 @@ def _init(
         credits=credits,
         default_reset_probability=default_reset_probability,
         record=record,
+        strata=stratum,
+        strata_shape=strata_shape,
     )
     ctx.cache["reset_states"] = reset_states
     # Load every kernel and the sampler's sort and scan scratch before a graph captures the hooks: a step and a reset
@@ -558,6 +577,19 @@ def _init(
     if reset_states.tracks_steps:
         ended = (_as_warp(inputs[name]) for name in ("terminated", "time_out"))
         reset_states.step(nothing, rng, *ended, _as_warp(inputs.get("record_if")), commands)
+
+
+def _strata(states: Mapping[str, torch.Tensor], strata: Mapping[str, int]) -> torch.Tensor:
+    """Return the stratum of each shared state: the flat index of its categories, the values of the ``strata``
+    outputs, over the category counts."""
+    stratum = None
+    for name, size in strata.items():
+        values = states[name].reshape(len(states[name]), -1)
+        if values.shape[1] != 1 or (values != values.round()).any() or (values < 0).any() or (values >= size).any():
+            raise ValueError(f"The strata output '{name}' must hold one category in [0, {size}) per state.")
+        category = values[:, 0].long()
+        stratum = category if stratum is None else stratum * size + category
+    return stratum
 
 
 def _restore(
@@ -607,7 +639,11 @@ Params:
   reset does per object. Without it, each world has its own states;
 - ``default_reset_probability``: the fraction of resets that keep what the earlier reset events wrote. Those episodes
   are not credited to any slot;
-- ``record``: :class:`RecordVisited`, to store states visited during training.
+- ``record``: :class:`RecordVisited`, to store states visited during training;
+- ``strata``: for shared states, the outputs that sort them into strata, by their number of categories, such as
+  ``{"label": 8, "variant": 19}`` for a command that names the strategy that generated a state and an object's
+  ``mesh_variant_ids``: the sampler draws the categories of each output equally often, as MDP1's AlphaNIST reset does,
+  see :attr:`~isaaclab.envs.reset.ResetStateSamplerCfg.balance_iterations`.
 
 Inputs: ``succeeded``, the ended episode's success, credited to the slot it started from, required by a sampler
 with scores;

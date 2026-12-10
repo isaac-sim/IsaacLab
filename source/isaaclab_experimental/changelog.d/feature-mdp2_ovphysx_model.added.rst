@@ -20,3 +20,6 @@
   with filter objects, the total force against each filter object.
 * Added :attr:`~isaaclab_experimental.mdp2.MDP.final_reset_writes`, the scene fields that the reset events write
   after their last inferred commit.
+* Added the ``strata`` param of :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states`, outputs that sort shared
+  reset states into strata, whose categories the sampler draws equally often, and
+  :attr:`~isaaclab_experimental.mdp2.mdp.ResetStates.stratum_probabilities`.

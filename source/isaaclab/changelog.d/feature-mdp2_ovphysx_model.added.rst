@@ -19,3 +19,7 @@
   :meth:`~isaaclab.assets.BaseRigidObject.set_shape_materials_mask`, which set the friction and restitution of each
   collision shape of the masked bodies, and :attr:`~isaaclab.assets.BaseArticulation.num_shapes` and
   :attr:`~isaaclab.assets.BaseRigidObject.num_shapes`, the number of shapes they take values of.
+* Added ``strata`` to :class:`~isaaclab.envs.reset.ResetStateSampler` and
+  :attr:`~isaaclab.envs.reset.ResetStateSamplerCfg.balance_iterations`, which balance the draws over the axes of the
+  strata of the entries, such as reset strategies and objects, by iterative proportional fitting inside CUDA graphs,
+  and :attr:`~isaaclab.envs.reset.ResetStateSampler.stratum_probabilities`.
