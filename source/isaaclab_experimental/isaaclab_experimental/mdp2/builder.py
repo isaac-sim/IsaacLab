@@ -988,6 +988,7 @@ class MDPBuilder:
                 capturable=term.capturable and (self.schema.capturable_commit or not entities),
                 torch_hooks=context.backend is Backend.WARP and implementation is term.torch,
                 init=term.init,
+                init_after_startup=term.init_after_startup,
                 commit=cfg.commit if isinstance(cfg, Event) else False,
                 start=isinstance(cfg, Event) and cfg.mode is EventMode.START,
                 record=_record_tag(cfg, str(entry)),

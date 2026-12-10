@@ -30,3 +30,5 @@
 * **Breaking:** The ``commit`` callback of :func:`~isaaclab_experimental.mdp2.reset` takes the scene fields to commit,
   those written since the last commit, and environments commit only
   :attr:`~isaaclab_experimental.mdp2.MDP.final_reset_writes` after a reset.
+* Changed :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states` to build its states after the startup events and
+  their commit, as MDP1 resets do, so that generated states see the scene that the startup events randomized.

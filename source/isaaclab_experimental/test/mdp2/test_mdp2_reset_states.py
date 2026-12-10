@@ -5,6 +5,7 @@
 
 """Tests for resetting MDP2 tasks to stored reset states, on an analytic scene."""
 
+import functools
 from collections.abc import Collection
 
 import numpy as np
@@ -174,6 +175,48 @@ def test_generators_that_step_reject_states_that_end_at_any_step():
     # Started within [-0.5, -0.1], so that every step stayed within 0.5; a check of the last step only would also keep
     # those that started below -0.5.
     assert stored.min() >= 0.1 - 1e-5 and stored.max() <= 0.5 + 1e-5
+
+
+@wp.func
+def _draw_object(world: int, object_pose_w: wp.array(dtype=wp.transformf), rng: wp.int32):
+    position = wp.vec3(wp.randf(wp.rand_init(rng, 0), -1.0, 1.0), 0.0, 0.0)
+    object_pose_w[world] = wp.transformf(position, wp.quat_identity())
+
+
+def test_states_are_generated_in_the_scene_that_the_startup_events_set_up():
+    """The generator runs after the task's startup events and their commit, such as randomized materials: it keeps
+    the joint position that a startup event set."""
+    generator = mdp2.TaskCfg(
+        events={
+            "draw": mdp2.Event(
+                mdp2.Term(warp=_draw_object, random=True), outputs={"object_pose_w": target.root_link_pose_w}
+            )
+        },
+    )
+    scene = Scene(num_worlds=8)
+    commits = []
+    scene.commit = lambda mask, fields: commits.append(set(fields))
+    set_up = mdp2.Event(
+        mdp2.Term(torch=lambda mask, joint_pos: joint_pos.fill_(0.25)),
+        mode=mdp2.EventMode.STARTUP,
+        outputs={"joint_pos": robot.joint_pos},
+    )
+    source = mdp.FromTask(generator, num_states=4)
+    resets = mdp2.TaskCfg(
+        events={
+            "set_up": set_up,
+            "reset": mdp2.Event(mdp.reset_to_states, inputs=ENDED, outputs=outputs, params={"source": source}),
+        }
+    )
+    builder = mdp2.MDPBuilder(scene.schema)
+    builder.add_task(resets)
+    task_mdp = builder.finalize(device=DEVICE, backend="warp")
+    state = task_mdp.state(scene, seed=3)
+    mdp2.startup(task_mdp, state, functools.partial(scene.commit, None))
+
+    assert commits[0] == {robot.joint_pos}  # The task's startup commit, before the generator's rolls
+    stored = mdp.get_reset_states(state).states["joint_pos"]
+    torch.testing.assert_close(stored.cpu(), torch.full((8, 4, 1), 0.25))
 
 
 def test_shared_states_restore_poses_relative_to_each_world_origin():

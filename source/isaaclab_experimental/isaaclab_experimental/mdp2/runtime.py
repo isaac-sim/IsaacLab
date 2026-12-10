@@ -27,16 +27,23 @@ from .eager import call_init
 from .plan import Call, TermOp
 
 
-def startup(mdp: MDP, state: MDPState) -> None:
-    """Run the ``init`` hooks of the terms, then the startup events, once, in every world."""
+def startup(mdp: MDP, state: MDPState, commit: Callable[[frozenset[FieldSelector]], None] | None = None) -> None:
+    """Run the ``init`` hooks of the terms, then the startup events, once, in every world, then ``commit`` their
+    :attr:`~.compiled.MDP.startup_writes` of every world to the scene, then the ``init`` hooks that run after them."""
     for op in mdp.term_ops:
-        if op.init is not None:
+        if op.init is not None and not op.init_after_startup:
             call_init(mdp, op, state, op.init)
 
     mask = ProxyArray(wp.ones(mdp.num_worlds, dtype=wp.bool, device=mdp.device))
     call = Call(state, mask=mask)
     for launch in mdp.launches.startup:
         launch(call)
+    if commit is not None:
+        commit(mdp.startup_writes)
+
+    for op in mdp.term_ops:
+        if op.init is not None and op.init_after_startup:
+            call_init(mdp, op, state, op.init)
 
 
 def process_actions(mdp: MDP, state: MDPState, actions: ProxyArray) -> None:

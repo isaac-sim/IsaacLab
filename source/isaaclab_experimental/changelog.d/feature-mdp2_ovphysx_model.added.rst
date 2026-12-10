@@ -33,3 +33,6 @@
 * Added :meth:`~isaaclab_experimental.envs.InteractiveSceneData.simulate`, which advances the simulation by one
   control step, and :meth:`~isaaclab_experimental.envs.InteractiveSceneData.update`, which the environment's step and
   reset state generators share.
+* Added :attr:`~isaaclab_experimental.mdp2.Term.init_after_startup`, which runs a term's ``init`` hook after the
+  startup events and their commit, and the ``commit`` argument of :func:`~isaaclab_experimental.mdp2.startup`, which
+  commits the startup events' writes between them.

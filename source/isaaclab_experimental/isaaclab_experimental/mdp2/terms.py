@@ -92,6 +92,9 @@ class Term:
     random: bool = False  # Pass the use's per-world random stream as ``rng``, see :mod:`.rng`
     params: dict[str, Any] = field(default_factory=dict)  # Defaults of params that a use may leave out
     init: Callable | None = None  # ``fn(ctx, **params)`` run on the host once by ``startup``, to fill the state
+    # Run ``init`` after the startup events and their commit rather than before, such as to generate states in the
+    # scene that they randomized
+    init_after_startup: bool = False
     # False for Python hooks that cannot run inside a CUDA graph, such as hooks that read values on the host. They run
     # between the graphs, which splits them.
     capturable: bool = True

@@ -7,8 +7,9 @@
 
 A :class:`ResetStates` composes three parts that are chosen independently:
 
-- the states, a :class:`~isaaclab.envs.reset.ResetStateBuffer` that a source builds once at startup, and that
-  recording extends with states visited during training;
+- the states, a :class:`~isaaclab.envs.reset.ResetStateBuffer` that a source builds once at startup, after the
+  startup events and their commit, so that generated states see the scene they randomized, and that recording
+  extends with states visited during training;
 - the choice, a :class:`~isaaclab.envs.reset.ResetStateSampler` that credits each ended episode to the state it
   started from and draws the next one from the use's random stream, unless a slot is pinned;
 - the restore, which gathers the drawn states into the event's ``outputs``.
@@ -136,9 +137,9 @@ class StateGenerator:
         builder.add_task(task)
         self.mdp = builder.finalize(device=device, backend="warp")
         self.state, self.transition = self.mdp.state(scene_data, seed=seed), self.mdp.transition()
-        startup(self.mdp, self.state)
         self._mask = ProxyArray(wp.ones(self.mdp.num_worlds, dtype=wp.bool, device=device))
         self._commit = functools.partial(scene_data.commit, self._mask.warp)
+        startup(self.mdp, self.state, self._commit)
         self._scene_data, self._steps = scene_data, steps
         actions = ProxyArray(wp.zeros((self.mdp.num_worlds, self.mdp.action_dim), dtype=wp.float32, device=device))
         self._actions = actions
@@ -757,7 +758,7 @@ def _step(
 
 
 _hooks = Implementation(compute=_restore, update=_step, reset=_restore_commands)
-reset_to_states = Term(torch=_hooks, warp=_hooks, random=True, init=_init)
+reset_to_states = Term(torch=_hooks, warp=_hooks, random=True, init=_init, init_after_startup=True)
 """Reset the worlds to reset states drawn from a stored set, the MDP2 counterpart of MDP1's lift
 ``conditional_reset``.
 

@@ -115,6 +115,7 @@ class TermOp:
     capturable: bool = True  # Whether its hooks may run inside a CUDA graph
     torch_hooks: bool = False  # Whether a Warp MDP runs the term's Torch hooks, for a term without Warp ones
     init: Callable | None = None  # Eager ``fn(ctx, **params)`` that fills the state once, before the startup events
+    init_after_startup: bool = False  # Whether ``init`` runs after the startup events and their commit instead
     # Reset events: whether the scene commits the earlier events' writes before it runs, None to infer it
     commit: bool | None = False
     start: bool = False  # Events: a start event, which runs once its task starts, after the progress restarts

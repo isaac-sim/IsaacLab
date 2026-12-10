@@ -171,10 +171,9 @@ class MDP2Env:
             type(camera.cfg.renderer_cfg) is NewtonWarpRendererCfg for camera in self._cameras
         )
         if previous is None:
-            mdp2.startup(self.mdp, self.state)
             # Startup events write scene fields in place, which the scene commits to the solver, and change the model
             # through the assets, such as centers of mass, which the commit's refresh then reads.
-            self.scene_data.commit(self._all_envs.warp, self.mdp.startup_writes)
+            mdp2.startup(self.mdp, self.state, functools.partial(self.scene_data.commit, self._all_envs.warp))
         self.transition = transition
         self._observations = self._views(self.transition.observations)
         # The worlds that a step resets: those whose episodes ended, unless an episode budget restarts only some.
