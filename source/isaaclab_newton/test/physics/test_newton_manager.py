@@ -1308,23 +1308,6 @@ def _two_solver_configs() -> list[tuple[NewtonCfg, int]]:
     ]
 
 
-@pytest.mark.parametrize("device", test_devices())
-def test_outer_capture_replaces_the_graph_a_backend_captured_of_its_own_step(device):
-    """A backend that captured its own step releases that graph once an outer capture records the step, and the
-    outer graph steps it as its own did."""
-    cfg, decimation = _two_solver_configs()[0]
-    backend, alone = _pendulums(cfg, decimation, device, captured=True), _pendulums(cfg, decimation, device)
-    backend.step()
-    alone.step()
-    assert backend.graphs
-    outer = newton_backend.capture_graph(device, backend.step)
-    assert not backend.graphs
-    for _ in range(3):
-        wp.capture_launch(outer)
-        alone.step()
-    np.testing.assert_allclose(backend.state_0.joint_q.numpy(), alone.state_0.joint_q.numpy(), atol=1e-5)
-
-
 @pytest.mark.parametrize(
     ("device", "execution"),
     [
@@ -1338,12 +1321,17 @@ def test_outer_capture_replaces_the_graph_a_backend_captured_of_its_own_step(dev
 def test_backends_with_different_solvers_step_side_by_side(device, execution):
     """Each backend advances only its own model and matches a backend stepped alone.
 
-    An outer capture records each backend's step without running it or capturing a graph of its own. On the CPU,
-    both captures use Warp's CPU graph capture.
+    An outer capture records each backend's step without running it, and the backend releases the graph that it
+    captured of its own step before. On the CPU, both captures use Warp's CPU graph capture.
     """
     captured = execution != "eager"
     pair = [_pendulums(cfg, decimation, device, captured=captured) for cfg, decimation in _two_solver_configs()]
     alone = [_pendulums(cfg, decimation, device) for cfg, decimation in _two_solver_configs()]
+    if execution == "outer_capture":
+        for backend, reference in zip(pair, alone, strict=True):
+            backend.step()
+            reference.step()
+            assert backend.graphs
     start = [backend.state_0.joint_q.numpy().copy() for backend in pair]
     steps = [backend.step for backend in pair]
     if execution == "outer_capture":
