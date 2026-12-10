@@ -29,7 +29,6 @@ from newton import Model
 from newton._src.utils.selection import FrequencyLayout
 from newton.actuators import Actuator, ClampingBase, CommandInterfaceDelay, parse_actuator_prim
 from newton.selection import ArticulationView
-from warp_nn.utils import kernel_config
 
 from ...utils import index_fill_
 from .kernels import (
@@ -41,14 +40,6 @@ from .kernels import (
 
 if TYPE_CHECKING:
     from .. import ActuatorCollection
-
-
-NATIVE_ACTUATOR_KERNEL_CONFIG = {"adaptive": False, "tile_2d": (32, 16), "block_dim": 128}
-"""Warp-NN kernel configuration for native actuators.
-
-Warp-NN otherwise adapts its tiles to the actuator count, so every environment count compiles its own kernels.
-"""
-
 
 # ---------------------------------------------------------------------------
 # Abstract base — backend-independent logic
@@ -714,15 +705,14 @@ def _create_actuators_from_usd(
                 )
             )
 
-        with kernel_config(**NATIVE_ACTUATOR_KERNEL_CONFIG):
-            actuator = Actuator(
-                indices=indices,
-                control=drive,
-                command_interface=delay,
-                clamping=clampings,
-                control_target_pos_attr="joint_target_pos",
-                control_target_vel_attr="joint_target_vel",
-            )
+        actuator = Actuator(
+            indices=indices,
+            control=drive,
+            command_interface=delay,
+            clamping=clampings,
+            control_target_pos_attr="joint_target_pos",
+            control_target_vel_attr="joint_target_vel",
+        )
         actuators.append(actuator)
 
     return actuators
