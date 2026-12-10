@@ -76,8 +76,8 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             else []
         )
         for actuator in model_actuators:
-            if isinstance(actuator.drive, DriveBam):
-                actuator.drive.env_dof_stride = len(actuator.indices) // self.num_instances
+            if isinstance(actuator.control, DriveBam):
+                actuator.control.env_dof_stride = len(actuator.indices) // self.num_instances
         self._articulation._backend_manager.activate_newton_actuator_path()
 
         return native_group_names
@@ -254,7 +254,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             return []
         owned = []
         for actuator in adapter.actuators:
-            if not isinstance(actuator.drive, DriveBam):
+            if not isinstance(actuator.control, DriveBam):
                 continue
             local_dofs = set((actuator.indices.numpy() % adapter.num_joints).tolist())
             names = [name for name, dofs in self._bam_group_dofs.items() if dofs & local_dofs]
@@ -272,7 +272,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
                 that Newton does not use to group actuators.
         """
         for actuator, names in self._bam_actuators():
-            drive = actuator.drive
+            drive = actuator.control
             cfgs = [self._bam_cfgs[name] for name in names]
             settings = {
                 (c.vin_range, c.vin_drop_gain_range, c.stiff_frictionloss, c.backlash_joint_template) for c in cfgs
@@ -323,7 +323,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             if twin is None or joint_types[twin] != JointType.REVOLUTE:
                 raise ValueError(f"BAM backlash requires a revolute sibling play hinge: {twin_label}")
             indices.append(int(q_start[twin]))
-        actuator.drive.backlash_pos_indices = wp.array(indices, dtype=wp.uint32, device=self.device)
+        actuator.control.backlash_pos_indices = wp.array(indices, dtype=wp.uint32, device=self.device)
 
     def _bind_bam_actuators(self) -> None:
         """Bind this articulation's BAM actuators to the MJWarp solver, once per Newton actuator.
@@ -341,7 +341,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             )
         model = self._articulation._backend_manager.backend.model
         for actuator, names in self._bam_actuators():
-            drive = actuator.drive
+            drive = actuator.control
             if drive.external_torque is not None:
                 continue
             # Start-up sampling already checked that the groups sharing this actuator agree.

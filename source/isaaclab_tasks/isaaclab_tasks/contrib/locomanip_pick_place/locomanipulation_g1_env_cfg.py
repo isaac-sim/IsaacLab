@@ -80,7 +80,7 @@ def _build_g1_locomanipulation_pipeline():
     # -------------------------------------------------------------------------
     # SE3 Absolute Pose Retargeters (left and right wrists)
     # -------------------------------------------------------------------------
-    # Rotation offsets from G1TriHandUpperBodyRetargeter._retarget_abs:
+    # Wrist rotation offsets applied to the controller poses:
     #   Left:  (-0.2706, 0.6533, 0.2706, 0.6533) xyzw  -- 90 deg about Y then -45 deg about X
     #   Right: (-0.7071, 0, 0.7071, 0) xyzw
 
@@ -494,7 +494,6 @@ class LocomanipulationG1EnvCfg(ManagerBasedRLEnvCfg):
                 IsaacTeleopCfg,
                 XrAnchorRotationMode,
                 XrCameraFeedCfg,
-                XrCameraFeedLayoutCfg,
                 XrCfg,
             )
 
@@ -511,12 +510,9 @@ class LocomanipulationG1EnvCfg(ManagerBasedRLEnvCfg):
                 pipeline_builder=_build_g1_locomanipulation_pipeline,
                 sim_device=self.sim.device,
                 xr_cfg=self.xr,
-                xr_camera_feed_layout=XrCameraFeedLayoutCfg(placement="head_locked"),
                 xr_camera_feeds=[
                     XrCameraFeedCfg(
                         camera_name="robot_pov_cam",
-                        enable_dlss_ray_reconstruction=True,
-                        dlss_exec_mode="quality",
                         offset_m=(0.0, -0.15),
                         max_update_hz=0.0,
                     )

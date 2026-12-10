@@ -51,8 +51,8 @@ def test_live_entry_failure_closes_resources_and_reports_cause(
     import isaaclab_teleop
 
     failure = RuntimeError(f"{stage} failed")
-    camera = SimpleNamespace(close=Mock(), bind=lambda _env: contextlib.nullcontext())
     env = SimpleNamespace(
+        device="cpu",
         sim=SimpleNamespace(device="cpu", has_gui=False, visualizers=(), is_running=lambda: True),
         scene=SimpleNamespace(env_prim_paths=["/World/envs/env_0"]),
         reset=Mock(),
@@ -61,7 +61,6 @@ def test_live_entry_failure_closes_resources_and_reports_cause(
     env.unwrapped = env
     interface = MagicMock()
     interface.advance.side_effect = failure
-    monkeypatch.setattr(isaaclab_teleop.XrCameraFeedSession, "prepare", Mock(return_value=camera))
     monkeypatch.setattr(
         isaaclab_teleop,
         "create_haptic_feedback_driver",
@@ -112,7 +111,6 @@ def test_live_entry_failure_closes_resources_and_reports_cause(
         with caplog.at_level(logging.ERROR):
             entry_namespace["run_teleoperation"](cfg, getattr(cfg, "isaac_teleop", None), use_isaac_teleop=use_capture)
         assert f"{stage} failed" in caplog.text
-    camera.close.assert_called_once_with()
     assert env.close.call_count == int(stage != "environment")
 
 
@@ -125,7 +123,7 @@ def test_input_cleanup_failure_leaves_the_xr_session_open(monkeypatch, entry_nam
     from isaaclab.physics import PhysicsCfg
     from isaaclab.sim import SimulationContext
 
-    env, camera, xr = Mock(), Mock(), Mock()
+    env, xr = Mock(), Mock()
     interface = SimpleNamespace(session_cleanup_failed=True)
     presentation = None
     if ovxr:
@@ -139,7 +137,7 @@ def test_input_cleanup_failure_leaves_the_xr_session_open(monkeypatch, entry_nam
 
     def run(*_args, **_kwargs):
         state["context"] = current
-        runtime_namespace["close_teleop_resources"](env, camera, presentation, {}, interface)
+        runtime_namespace["close_teleop_resources"](env, presentation, {}, interface)
 
     monkeypatch.setattr(agent, "_resolve_env_cfg", lambda: (None, None, True, ()))
     monkeypatch.setattr(agent, "args_cli", SimpleNamespace(using_ovxr=ovxr), raising=False)
@@ -150,14 +148,13 @@ def test_input_cleanup_failure_leaves_the_xr_session_open(monkeypatch, entry_nam
     if ovxr:
         xr.request_shutdown.assert_called_once_with()
         xr.close.assert_not_called()
-    camera.close.assert_not_called()
     env.close.assert_called_once_with()
     clear.assert_called_once_with()
 
 
 @pytest.mark.parametrize(
     ("cleanup_stage", "has_primary_error"),
-    [("xr", True), ("environment", True), ("camera", False), ("camera", True), ("signals", False)],
+    [("xr", True), ("environment", True), ("xr", False), ("signals", False)],
 )
 def test_cleanup_preserves_first_error_and_closes_the_environment_last(
     entry_namespace, runtime_namespace, cleanup_stage, has_primary_error
@@ -173,7 +170,6 @@ def test_cleanup_preserves_first_error_and_closes_the_environment_last(
             raise cleanup_error
 
     xr = SimpleNamespace(close=lambda: close("xr"))
-    camera = SimpleNamespace(close=lambda: close("camera"))
     env = SimpleNamespace(close=lambda: close("environment"))
     runtime_namespace["restore_ovxr_shutdown_handlers"] = lambda _: close("signals")
 
@@ -182,12 +178,12 @@ def test_cleanup_preserves_first_error_and_closes_the_environment_last(
             if has_primary_error:
                 raise primary_error
         finally:
-            runtime_namespace["close_teleop_resources"](env, camera, entry_namespace["OvxrPresentation"](xr), {})
+            runtime_namespace["close_teleop_resources"](env, entry_namespace["OvxrPresentation"](xr), {})
 
     with pytest.raises(RuntimeError) as caught:
         exercise()
     assert caught.value is (primary_error if has_primary_error else cleanup_error)
-    assert events == ["xr", "camera", "environment", "signals"]
+    assert events == ["xr", "environment", "signals"]
     if has_primary_error:
         assert any("cleanup failed" in note for note in primary_error.__notes__)
 
@@ -214,11 +210,10 @@ def test_shutdown_signal_stays_owned_until_xr_drain_finishes(entry_namespace, ru
     try:
         runtime_namespace["close_teleop_resources"](
             SimpleNamespace(close=close_environment),
-            SimpleNamespace(close=lambda: events.append("camera")),
             entry_namespace["OvxrPresentation"](SimpleNamespace(close=close_xr)),
             {signal.SIGINT: original},
         )
-        assert events == ["shutdown", "xr", "camera", "shutdown", "environment"]
+        assert events == ["shutdown", "xr", "shutdown", "environment"]
         assert signal.getsignal(signal.SIGINT) is original
     finally:
         signal.signal(signal.SIGINT, original)
@@ -238,7 +233,6 @@ def test_partial_construction_cleans_only_the_new_context(
     clear = Mock(side_effect=lambda: state.update(context=None))
     monkeypatch.setattr(SimulationContext, "instance", lambda: state["context"])
     monkeypatch.setattr(SimulationContext, "clear_instance", clear)
-    camera = SimpleNamespace(close=Mock())
     xr = SimpleNamespace(close=Mock(side_effect=RuntimeError("drain failed") if drain_failed else None))
     failure = RuntimeError("environment construction failed")
     with pytest.raises(RuntimeError) as caught:
@@ -249,7 +243,7 @@ def test_partial_construction_cleans_only_the_new_context(
                 raise failure
             finally:
                 runtime_namespace["close_teleop_resources"](
-                    None, camera, entry_namespace["OvxrPresentation"](xr), {}, previous_context=previous
+                    None, entry_namespace["OvxrPresentation"](xr), {}, previous_context=previous
                 )
     assert caught.value is failure
     assert clear.call_count == int(new_context)

@@ -7,7 +7,7 @@ pydantic==2.10.6
 numpydantic==1.6.7
 transformers==4.51.3
 huggingface-hub==0.36.2
-diffusers==0.35.1
+diffusers==0.39.0
 # RigidTransform in the SDG converter needs SciPy >=1.16.
 scipy==1.16.3
 torch==2.11.0

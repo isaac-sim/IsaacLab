@@ -998,6 +998,7 @@ def test_skrl_agent_config_selection_is_explicit() -> None:
     assert resolve(None, None) == resolve(None, "PPO") == "skrl_cfg_entry_point"
     assert resolve(None, "AMP") == "skrl_amp_cfg_entry_point"
     assert resolve("skrl_custom_cfg_entry_point", None) == "skrl_custom_cfg_entry_point"
+    assert resolve("sac", None) == "skrl_sac_cfg_entry_point"
 
 
 def test_skrl_algorithm_comes_from_resolved_config() -> None:
