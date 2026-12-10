@@ -11,6 +11,8 @@ import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+import torch
+
 from isaaclab.actuators import ActuatorCollection
 from isaaclab.actuators.actuator_base_cfg import _is_implicit_actuator_cfg
 from isaaclab.actuators.actuator_control import ArticulationActuatorControl
@@ -94,7 +96,13 @@ class PhysxActuatorControl(ArticulationActuatorControl):
         adapter = self._actuator_runtime.adapter
         if adapter is None:
             return None
-        return NewtonActuatorSelection(actuators=adapter.actuators)
+        return NewtonActuatorSelection(
+            actuators=adapter.actuators,
+            # PhysX-family actuators index joints in the flat environment-major layout.
+            joint_dof_indices=torch.arange(collection.num_instances * collection.num_joints).view(
+                collection.num_instances, collection.num_joints
+            ),
+        )
 
     def compute_native_actuators(self, collection: ActuatorCollection, dt: float) -> bool:
         if not self._native_actuator_path_active or self._actuator_runtime is None:

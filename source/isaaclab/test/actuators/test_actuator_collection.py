@@ -300,7 +300,10 @@ class NativeFakeActuatorControl(FakeActuatorControl):
     def finalize_native_actuators(self, collection):
         from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
 
-        return NewtonActuatorSelection(actuators=[self.newton_actuator])
+        return NewtonActuatorSelection(
+            actuators=[self.newton_actuator],
+            joint_dof_indices=torch.arange(self.num_instances * self.num_joints).view(self.num_instances, -1),
+        )
 
     @property
     def native_gains(self) -> dict[str, torch.Tensor]:
@@ -516,7 +519,9 @@ def test_native_explicit_groups_zero_solver_drives_and_build_no_lab_model(monkey
     monkeypatch.setattr(
         control,
         "finalize_native_actuators",
-        lambda collection: NewtonActuatorSelection(actuators=[newton_actuator]),
+        lambda collection: NewtonActuatorSelection(
+            actuators=[newton_actuator], joint_dof_indices=torch.arange(size).view(articulation.num_instances, -1)
+        ),
     )
 
     collection = ActuatorCollection(

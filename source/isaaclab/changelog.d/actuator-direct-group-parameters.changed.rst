@@ -5,5 +5,4 @@
 * **Breaking:** Changed :class:`~isaaclab.actuators.newton.adapter.NewtonActuatorSelection` to carry the DOF of
   every joint (``joint_dof_indices``) instead of ``view`` and ``joint_user_to_backend_indices``. Custom
   :meth:`~isaaclab.actuators.ActuatorControl.finalize_native_actuators` implementations should return
-  ``NewtonActuatorSelection(actuators=...)``, passing ``joint_dof_indices`` unless the actuators index joints
-  as ``env * num_joints + joint``.
+  ``NewtonActuatorSelection(actuators=..., joint_dof_indices=...)``.

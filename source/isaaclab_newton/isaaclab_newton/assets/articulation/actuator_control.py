@@ -363,7 +363,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
         dof_layout = view.frequency_layouts[Model.AttributeFrequency.JOINT_DOF]
         dofs = torch.from_numpy(dof_layout.get_absolute_indices(view.world_count, view.count_per_world))
         dofs = dofs.reshape(self.num_instances, self.num_joints)
-        return dofs[:, self._articulation.map_joint_ids_to_backend(list(range(self.num_joints)))]
+        return dofs[:, self._articulation.map_joint_ids_to_backend(slice(None))]
 
     def _joint_dof_offset(self) -> int:
         """Return the first selected joint DOF's model offset within an environment."""

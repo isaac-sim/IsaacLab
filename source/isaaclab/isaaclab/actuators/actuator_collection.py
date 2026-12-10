@@ -389,10 +389,7 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
         entry of every group joint in the actuator's parameter arrays, which the
         group-scoped parameter access indexes directly.
         """
-        joint_dofs = selection.joint_dof_indices
-        if joint_dofs is None:
-            joint_dofs = torch.arange(self.num_instances * self.num_joints).view(self.num_instances, self.num_joints)
-        joint_dofs = joint_dofs.to(self.device, dtype=torch.long)
+        joint_dofs = selection.joint_dof_indices.to(self.device, dtype=torch.long)
         # Entry of each joint in every actuator's parameter arrays; -1 where the actuator does not drive it.
         actuator_entries = []
         for actuator in selection.actuators:

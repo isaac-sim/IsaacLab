@@ -408,8 +408,7 @@ def write_group_parameter(
         attr: Parameter name on that component (e.g. ``"kp"``, ``"max_effort"``).
         values: New values, shape ``(num_selected_envs, num_selected_joints)``
             or broadcastable to it. Units follow the addressed parameter.
-        env_ids: Environment indices or boolean mask of shape ``(num_instances,)``
-            to update; a mask synchronizes with the host. Defaults to all environments.
+        env_ids: Environment indices to update. Defaults to all environments.
         joint_ids: Group-local joint indices to update. Defaults to all of
             the group's joints.
 
@@ -507,11 +506,10 @@ class NewtonActuatorSelection:
     actuators: list[Actuator]
     """Newton actuators that may drive the articulation's joints."""
 
-    joint_dof_indices: torch.Tensor | None = None
+    joint_dof_indices: torch.Tensor
     """DOF of every joint, in the index space of :attr:`~newton.actuators.Actuator.indices`.
 
-    Shape is ``(num_instances, num_joints)`` in public joint order. ``None`` selects the flat
-    environment-major layout ``env * num_joints + joint`` of the PhysX-family adapters.
+    Shape is ``(num_instances, num_joints)`` in public joint order.
     """
 
 
