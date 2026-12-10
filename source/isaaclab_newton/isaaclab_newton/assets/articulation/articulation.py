@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import warnings
+import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -172,7 +173,7 @@ class Articulation(BaseArticulation):
     def _register_callbacks(self) -> None:
         """Register Newton lifecycle callbacks required before model finalization."""
         super()._register_callbacks()
-        self._model_init_handle = self._backend_manager.register_callback(
+        self._backend_manager.register_callback(
             self._configure_joint_target_modes,
             PhysicsEvent.MODEL_INIT,
             name=f"articulation_target_modes_{self.cfg.prim_path}",
@@ -3303,20 +3304,6 @@ class Articulation(BaseArticulation):
         # Let the articulation data know that it is fully instantiated and ready to use.
         self.data.is_primed = True
 
-    def _clear_callbacks(self) -> None:
-        """Clear lifecycle and post-step callbacks."""
-        super()._clear_callbacks()
-        if hasattr(self, "_model_init_handle") and self._model_init_handle is not None:
-            self._model_init_handle.deregister()
-            self._model_init_handle = None
-        # Remove the post-step republish hook registered in ``_create_buffers`` so the
-        # bound method does not linger on the backend's post-step callbacks after
-        # this articulation is gone (registered only for non-identity ordering).
-        post_step_callback = getattr(self, "_post_step_callback", None)
-        if post_step_callback is not None:
-            self._backend_manager.unregister_post_step_callback(post_step_callback)
-            self._post_step_callback = None
-
     def _create_buffers(self):
         self._ALL_INDICES = wp.array(np.arange(self.num_instances, dtype=np.int32), device=self.device)
         self._ALL_ENV_MASK = wp.ones((self.num_instances,), dtype=wp.bool, device=self.device)
@@ -3359,8 +3346,6 @@ class Articulation(BaseArticulation):
         # gather keeps a plain identity-ordering, non-ball-joint scene at zero
         # overhead (empty callback list). The reorders are then recorded into
         # every captured graph, so passthrough state getters never replay stale.
-        # The stored handle is the exact bound method ``_clear_callbacks`` later
-        # deregisters.
         # A ball-jointed articulation also needs the slot: its DOF-space joint_pos is derived, not
         # sim-bound, so it has to be republished after every step just like the ordering shadows.
         self._post_step_callback = None
@@ -3439,7 +3424,8 @@ class Articulation(BaseArticulation):
 
     def _process_actuators_cfg(self):
         """Process actuator configs through :class:`ActuatorCollection`."""
-        self._actuator_control = NewtonActuatorControl(self)
+        # the articulation owns its control; a weak proxy keeps the pair out of a reference cycle
+        self._actuator_control = NewtonActuatorControl(weakref.proxy(self))
         self.actuators = ActuatorCollection(
             self.cfg.actuators,
             self._actuator_control,
@@ -3460,7 +3446,10 @@ class Articulation(BaseArticulation):
             # Only the solver knows whether it transmits to tendons.
             backend = self._backend_manager.backend
             solver_cfg = backend.cfg.solver_cfg
-            self._fixed_tendon_control = solver_cfg.class_type.fixed_tendon_control(solver_cfg, self, backend.model)
+            # the articulation owns its tendon control; a weak proxy keeps the pair out of a reference cycle
+            self._fixed_tendon_control = solver_cfg.class_type.fixed_tendon_control(
+                solver_cfg, weakref.proxy(self), backend.model
+            )
 
     """
     Internal helpers -- Debugging.

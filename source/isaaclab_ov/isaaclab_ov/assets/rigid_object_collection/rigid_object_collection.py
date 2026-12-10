@@ -99,7 +99,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
 
         # register various callback functions
         self._register_callbacks()
-        self._debug_vis_handle = None
 
     """
     Properties

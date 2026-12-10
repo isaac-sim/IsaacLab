@@ -256,10 +256,6 @@ def _make_asset_shell(
     asset._nodal_pos_w_f32 = None
     asset._nodal_vel_w_f32 = None
     asset._is_initialized = True
-    asset._debug_vis_handle = None
-    asset._initialize_handle = None
-    asset._invalidate_initialize_handle = None
-    asset._prim_deletion_handle = None
     return asset
 
 

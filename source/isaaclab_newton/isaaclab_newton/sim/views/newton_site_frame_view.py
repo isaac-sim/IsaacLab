@@ -7,9 +7,7 @@
 
 from __future__ import annotations
 
-import contextlib
 import posixpath
-import sys
 
 import numpy as np
 import warp as wp
@@ -215,8 +213,6 @@ class NewtonSiteFrameView(BaseFrameView):
 
         stage = sim_utils.get_current_stage() if stage is None else stage
         self._site_specs = self._resolve_site_specs(stage, validate_xform_ops)
-        # Set only on the pre-model path below; released again by :meth:`close`.
-        self._physics_ready_handle = None
         self._site_body: wp.array | None = None
         self._site_local: wp.array | None = None
         self._site_xform_scale: wp.array | None = None
@@ -238,7 +234,7 @@ class NewtonSiteFrameView(BaseFrameView):
         if model is not None:
             self._initialize_from_specs(model)
         else:
-            self._physics_ready_handle = self._backend_manager.register_callback(
+            self._backend_manager.register_callback(
                 self._on_physics_ready, PhysicsEvent.PHYSICS_READY, name=f"site_view_{self._prim_path}"
             )
 
@@ -440,20 +436,7 @@ class NewtonSiteFrameView(BaseFrameView):
 
     def close(self) -> None:
         """Release the model-ready callback registered by this view."""
-        handle = self._physics_ready_handle
-        self._physics_ready_handle = None  # cleared first so a repeat close() cannot deregister twice
-        if handle is not None:
-            handle.deregister()
-
-    def __del__(self, _sys=sys):
-        """Best-effort cleanup when the view is collected without :meth:`close`.
-
-        ``sys`` is a default argument so it survives module teardown; nothing runs during interpreter finalization.
-        """
-        if _sys.is_finalizing() or _sys.meta_path is None:
-            return
-        with contextlib.suppress(Exception):  # never propagate from __del__
-            self.close()
+        self._backend_manager.deregister_owner(self)
 
     @property
     def prims(self) -> list:

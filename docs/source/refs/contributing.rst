@@ -703,6 +703,19 @@ or compile other subsets, invalidate reset, or compile another backend's update 
 Check cold compilation and warm execution separately.
 PVA shares pose/component storage and optional spatial outputs; backends own acquisition.
 
+Object Ownership
+^^^^^^^^^^^^^^^^
+
+A scene is the only strong owner of its entities, so dropping an entity frees it at once, together with its buffers
+and everything it registered. Strong references point from owner to owned. A helper keeps the data it reads, or a
+:func:`weakref.proxy` of its owner when it adapts the owner's methods. Register bound methods with
+:meth:`~isaaclab.physics.PhysicsManager.register_callback`, the Newton step hooks or the debug-visualization registry:
+each holds the method's object weakly and ends the registration when the object is freed, so cleaning up a
+registration never needs ``__del__`` or a stored handle. Registries that key by owner, such as Newton's solver-output
+requests, hold the owner weakly too, and :meth:`~isaaclab.physics.PhysicsManager.deregister_owner` ends everything an
+owner registered when it must stop earlier.
+``test_dropped_scene_frees_its_entities_and_ends_their_registrations`` checks this for every entity kind.
+
 Circular Imports
 ^^^^^^^^^^^^^^^^
 

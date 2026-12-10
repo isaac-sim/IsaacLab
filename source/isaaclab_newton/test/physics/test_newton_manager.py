@@ -11,6 +11,7 @@ from __future__ import annotations
 import gc
 import logging
 import threading
+import weakref
 from functools import partial as P
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,6 +52,9 @@ from newton.actuators import ActuatorControlPID
 from newton.sensors import SensorContact
 from newton.solvers import SolverBase, SolverImplicitMPM, SolverKamino, SolverMuJoCo, SolverVBD
 
+import isaaclab.sim as sim_utils
+from isaaclab.actuators import IdealPDActuatorCfg, ImplicitActuatorCfg
+from isaaclab.assets import ArticulationCfg, RigidObjectCfg, RigidObjectCollectionCfg
 from isaaclab.managers import (
     EventManager,
     EventTermCfg,
@@ -61,10 +65,14 @@ from isaaclab.managers import (
     RewardTermCfg,
 )
 from isaaclab.physics import PhysicsEvent
+from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.scene_data import SceneDataFormat, SceneDataProvider
+from isaaclab.sensors import ContactSensorCfg, FrameTransformerCfg, ImuCfg, JointWrenchSensorCfg, PvaCfg, RayCasterCfg
+from isaaclab.sensors.ray_caster.patterns import GridPatternCfg
 from isaaclab.sim import SimulationCfg, SimulationContext, build_simulation_context
+from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.test.utils import DeviceScope, test_devices
-from isaaclab.utils import instantiate
+from isaaclab.utils import configclass, instantiate
 
 # ----- Configuration and lifecycle -------------------------------------------------------
 
@@ -357,7 +365,7 @@ def test_reset_lets_consumers_bind_each_new_backend_before_the_solver_exists(mon
         builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=sim.cfg.physics))
         builder.add_joint_revolute(parent=-1, child=builder.add_body(mass=1.0), axis=(0, 0, 1))
         monkeypatch.setattr(sim, "_prepare_newton_visualizer_for_capture", lambda: events.append("prepare"))
-        sim.backend_manager.register_callback(on_physics_ready, PhysicsEvent.PHYSICS_READY, wrap_weak_ref=False)
+        sim.backend_manager.register_callback(on_physics_ready, PhysicsEvent.PHYSICS_READY)
 
         sim.reset()
         assert isinstance(sim.backend_manager.backend.solver, SolverMuJoCo)
@@ -568,6 +576,112 @@ def _recording_backend(
     return backend
 
 
+_ASSETS = Path(__file__).resolve().parents[1] / "assets" / "data"
+"""Directory holding the checked-in USD fixtures."""
+
+
+def _cube(prim_path: str, y: float, **spawn) -> RigidObjectCfg:
+    """Return a unit-mass cube with a collider at lateral offset ``y`` [m]."""
+    return RigidObjectCfg(
+        prim_path=prim_path,
+        spawn=sim_utils.CuboidCfg(
+            size=(0.2, 0.2, 0.2),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+            **spawn,
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, y, 0.5)),
+    )
+
+
+def _robot(name: str, usd: str, y: float, actuators: dict, **kwargs) -> ArticulationCfg:
+    """Return the articulation fixture ``usd`` at lateral offset ``y`` [m] inside every environment."""
+    return ArticulationCfg(
+        prim_path=f"{{ENV_REGEX_NS}}/{name}",
+        spawn=sim_utils.UsdFileCfg(usd_path=str(_ASSETS / usd)),
+        init_state=ArticulationCfg.InitialStateCfg(pos=(0.0, y, 1.0)),
+        actuators=actuators,
+        **kwargs,
+    )
+
+
+@configclass
+class _EveryEntitySceneCfg(InteractiveSceneCfg):
+    """One entity of each kind, with every feature that registers with the simulation."""
+
+    env_spacing = 12.0
+    terrain = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane")
+    cube = _cube("{ENV_REGEX_NS}/Cube", 0.0, activate_contact_sensors=True)
+    cubes = RigidObjectCollectionCfg(
+        rigid_objects={"a": _cube("{ENV_REGEX_NS}/A", 2.0), "b": _cube("{ENV_REGEX_NS}/B", 3.0)}
+    )
+    # Newton-native actuators add a post-actuator hook; joint wrenches request solver outputs.
+    pendulum = _robot(
+        "Pendulum",
+        "revolute_pendulum.usda",
+        6.0,
+        {"joint": IdealPDActuatorCfg(joint_names_expr=[".*"], stiffness=10.0, damping=1.0)},
+        enable_joint_wrench=True,
+    )
+    # A public joint order adds a post-step hook.
+    legs = _robot(
+        "Legs",
+        "floating_two_leg.usda",
+        8.0,
+        {"legs": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=10.0, damping=1.0)},
+        joint_ordering=("LF_KFE", "RH_HAA", "LF_HAA", "RH_KFE", "LF_HFE", "RH_HFE"),
+    )
+    # Fixed tendons build a solver tendon control.
+    hand = _robot(
+        "Hand",
+        "fixed_tendon_hand.usda",
+        10.0,
+        {"tendon_joints": ImplicitActuatorCfg(joint_names_expr=[".*J(1|2)"], stiffness=None, damping=None)},
+    )
+    imu = ImuCfg(prim_path="{ENV_REGEX_NS}/Cube")
+    pva = PvaCfg(prim_path="{ENV_REGEX_NS}/Cube")
+    contact = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Cube")
+    frames = FrameTransformerCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        target_frames=[FrameTransformerCfg.FrameCfg(name="arm", prim_path="{ENV_REGEX_NS}/Pendulum/Arm")],
+    )
+    wrench = JointWrenchSensorCfg(prim_path="{ENV_REGEX_NS}/Pendulum")
+    rays = RayCasterCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        pattern_cfg=GridPatternCfg(resolution=0.2, size=(0.4, 0.4)),
+        mesh_prim_paths=["/World/ground"],
+    )
+
+
+def test_dropped_scene_frees_its_entities_and_ends_their_registrations():
+    """A scene is the only owner of its entities: dropping it frees them and ends their callbacks, step hooks and
+    solver-output requests."""
+    sim_cfg = SimulationCfg(device="cpu", physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), use_cuda_graph=False))
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        callbacks = len(sim.backend_manager._callbacks)
+        scene = InteractiveScene(_EveryEntitySceneCfg(num_envs=2))
+        sim.reset()
+        scene.write_data_to_sim()
+        sim.step()
+        scene.update(sim.cfg.dt)
+        entities = {"scene": scene, **scene.articulations, **scene.rigid_objects, **scene.rigid_object_collections}
+        entities |= scene.sensors | {f"{name}.actuators": art.actuators for name, art in scene.articulations.items()}
+        alive = {name: weakref.ref(entity) for name, entity in entities.items()}
+
+        gc.collect()
+        gc.disable()
+        try:
+            del scene, entities
+            assert [name for name, ref in alive.items() if ref() is not None] == []
+            manager, backend = sim.backend_manager, sim.backend_manager.backend
+            assert len(manager._callbacks) == callbacks
+            assert backend.post_actuator_callbacks == backend.post_step_callbacks == []
+            assert manager.get_solver_observables() is None
+        finally:
+            gc.enable()
+
+
 # ----- Solver initialization and contacts ----------------------------------------------------
 
 
@@ -672,6 +786,10 @@ def test_hydroelastic_contacts_keep_per_contact_stiffness_when_nconmax_grows(dev
     assert np.any(backend.contacts.rigid_contact_stiffness.numpy()[:contact_count] > 0.0)
 
 
+class _Requester:
+    """Weakly referenceable stand-in for an asset or sensor that requests solver outputs."""
+
+
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 @pytest.mark.parametrize("replay", [False, True], ids=["eager", "replay"])
 def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, replay: bool, caplog) -> None:
@@ -684,7 +802,7 @@ def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, replay: bool, cap
     )
     with build_simulation_context(sim_cfg=SimulationCfg(dt=1.0 / 60.0, device=device, physics=cfg)) as sim:
         manager = sim.backend_manager
-        owner = object()
+        owner = _Requester()
         manager.request_solver_observables(SolverBase.ObservableKind.BODY_QDD, owner=owner)
         builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=cfg))
         builder.add_ground_plane()

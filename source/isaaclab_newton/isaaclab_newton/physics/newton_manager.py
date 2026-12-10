@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import weakref
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -21,7 +22,7 @@ from newton.solvers import SolverBase
 from pxr import UsdGeom
 
 import isaaclab.cloner as cloner
-from isaaclab.physics import CallbackHandle, PhysicsEvent, PhysicsManager
+from isaaclab.physics import PhysicsEvent, PhysicsManager, WeakCallback
 from isaaclab.physics.collision_filter import CollisionFilter
 from isaaclab.scene_data import SceneDataBackend, SceneDataProvider
 from isaaclab.sim import SimulationContext
@@ -225,17 +226,6 @@ class NewtonManager(PhysicsManager):
         """Return the SceneDataBackend for the SceneDataProvider."""
         return self._scene_data_backend
 
-    def register_callback(
-        self,
-        callback: Callable,
-        event: PhysicsEvent,
-        order: int = 0,
-        name: str | None = None,
-        wrap_weak_ref: bool = True,
-    ) -> CallbackHandle:
-        """Register a callback. Passes event to parent class."""
-        return super().register_callback(callback, event, order, name, wrap_weak_ref)
-
     def get_physics_sim_view(self) -> list:
         """Return the registered articulation views."""
         return list(self.views.values())
@@ -248,7 +238,8 @@ class NewtonManager(PhysicsManager):
         """Clear all Newton-specific state (callbacks cleared by super().close())."""
         self._close_backend(dispatch_stop=False)
         self._decimation = 1
-        self._requested_solver_observables: dict[object, set[str]] = {}
+        # requests end with their owner, so a removed asset or sensor is not kept alive by the manager
+        self._requested_solver_observables: weakref.WeakKeyDictionary[object, set[str]] = weakref.WeakKeyDictionary()
         self._handled_actions: tuple[ActionManager, InteractiveScene] | None = None
         # Site requests and replication outputs survive hard resets.
         # (body_pattern, xform floats) -> (label, transform)
@@ -548,19 +539,47 @@ class NewtonManager(PhysicsManager):
     def request_solver_observables(self, *kinds: str, owner: object) -> None:
         """Request an owner's solver outputs before initialization; requests survive hard resets.
 
-        Release the request with :meth:`release_solver_observables` when its consumer closes.
+        The manager references the owner weakly, so the request ends when the owner is freed. Release it earlier with
+        :meth:`release_solver_observables` when its consumer closes.
         """
         if self.backend is not None and self.backend.solver is not None:
             raise RuntimeError("Request solver observables before the first simulation reset.")
+        self._end_with_owner(owner)
         self._requested_solver_observables[owner] = set(kinds)
 
+    def deregister_owner(self, owner: object | None) -> None:
+        """End every callback, step hook and solver-output request of ``owner``; ``None`` ends those of freed owners.
+
+        The step graph is captured again, so it no longer runs the ended hooks.
+        """
+        super().deregister_owner(owner)
+        if owner is not None:
+            self._requested_solver_observables.pop(owner, None)
+        self._select_solver_observables()
+        backend = self.backend
+        if backend is None:
+            return
+        for hooks in (
+            backend.solver_init_callbacks,
+            backend.pre_actuator_callbacks,
+            backend.post_actuator_callbacks,
+            backend.state_force_callbacks,
+            backend.post_solver_substep_callbacks,
+            backend.post_step_callbacks,
+        ):
+            hooks[:] = [hook for hook in hooks if not (isinstance(hook, WeakCallback) and hook.owner is owner)]
+        backend.invalidate_graph()
+
     def release_solver_observables(self, owner: object) -> None:
-        """Remove an owner's requests and invalidate the step graph if the active outputs change.
+        """Remove an owner's requests and invalidate the step graph if the active outputs change."""
+        if self._requested_solver_observables.pop(owner, None) is not None:
+            self._select_solver_observables()
+
+    def _select_solver_observables(self) -> None:
+        """Select the outputs the live requests need; changing them invalidates the step graph.
 
         Retained outputs keep their allocated arrays.
         """
-        if self._requested_solver_observables.pop(owner, None) is None:
-            return
         backend = self.backend
         if backend is None or backend.solver_observables is None:
             return
@@ -593,23 +612,33 @@ class NewtonManager(PhysicsManager):
         """Run the model's Newton actuators inside the step; see :meth:`NewtonBackend.activate_actuators`."""
         self.backend.activate_actuators()
 
+    def _hook(self, callback: Callable) -> Callable:
+        """Return ``callback`` as a step hook; a bound method's hook ends when its object is freed."""
+        hook = WeakCallback.of(callback)
+        if isinstance(hook, WeakCallback):
+            self._end_with_owner(hook.owner)
+        return hook
+
     def register_solver_init_callback(self, callback: Callable[[], None]) -> None:
-        """Append a one-shot hook invoked once the solver exists, before the initial FK and any graph capture."""
-        self.backend.solver_init_callbacks.append(callback)
+        """Append a one-shot hook invoked once the solver exists, before the initial FK and any graph capture.
+
+        The hook ends with its bound method's object.
+        """
+        self.backend.solver_init_callbacks.append(self._hook(callback))
 
     def unregister_solver_init_callback(self, callback: Callable[[], None]) -> None:
         """Remove a pending one-shot solver initialization hook, if still registered."""
-        if self.backend is not None and callback in self.backend.solver_init_callbacks:
-            self.backend.solver_init_callbacks.remove(callback)
+        if self.backend is not None and WeakCallback.of(callback) in self.backend.solver_init_callbacks:
+            self.backend.solver_init_callbacks.remove(WeakCallback.of(callback))
 
     def register_pre_actuator_callback(self, callback: Callable[[], None]) -> None:
         """Append a hook invoked before the Newton actuators of every physics step.
 
         Each callback is recorded into the captured step, so it must be graph-safe; see
-        :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph`. Hard resets discard these hooks; register them
-        again when the new model is ready.
+        :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph`. Hooks end with their bound method's object, and
+        hard resets discard them; register them again when the new model is ready.
         """
-        self.backend.pre_actuator_callbacks.append(callback)
+        self.backend.pre_actuator_callbacks.append(self._hook(callback))
         self.backend.invalidate_graph()
 
     def register_post_actuator_callback(self, callback: Callable[[], None]) -> None:
@@ -618,29 +647,31 @@ class NewtonManager(PhysicsManager):
         Each callback is recorded into the captured step right after the Newton actuators and before the solver
         substeps, so its writes to ``state``/``control`` are visible to the integrator on the same iteration, and it
         must be graph-safe; see :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph`. Callbacks fire in
-        registration order. Hard resets discard these hooks; register them again when the new model is ready.
+        registration order. Hooks end with their bound method's object, and hard resets discard them; register them
+        again when the new model is ready.
         """
-        self.backend.post_actuator_callbacks.append(callback)
+        self.backend.post_actuator_callbacks.append(self._hook(callback))
         self.backend.invalidate_graph()
 
     def register_state_force_callback(self, callback: Callable[[State], None]) -> None:
         """Register a graph-safe callback that applies forces before every solver substep.
 
-        See :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph` for what graph-safe requires. Hard resets
-        discard these hooks; register them again when the new model is ready.
+        See :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph` for what graph-safe requires. Hooks end with
+        their bound method's object, and hard resets discard them; register them again when the new model is ready.
 
         Args:
             callback: Function that adds forces [N, N·m] to the provided state.
         """
-        if callback not in self.backend.state_force_callbacks:
-            self.backend.state_force_callbacks.append(callback)
+        hook = self._hook(callback)
+        if hook not in self.backend.state_force_callbacks:
+            self.backend.state_force_callbacks.append(hook)
             self.backend.invalidate_graph()
 
     def unregister_state_force_callback(self, callback: Callable[[State], None]) -> None:
         """Remove a force callback and invalidate Newton's cached step graphs."""
         backend = self.backend
-        if backend is not None and callback in backend.state_force_callbacks:
-            backend.state_force_callbacks.remove(callback)
+        if backend is not None and WeakCallback.of(callback) in backend.state_force_callbacks:
+            backend.state_force_callbacks.remove(WeakCallback.of(callback))
             backend.invalidate_graph()
 
     def register_post_solver_substep_callback(
@@ -648,13 +679,15 @@ class NewtonManager(PhysicsManager):
     ) -> None:
         """Register a graph-safe hook after each solve, before state swapping and force clearing.
 
-        Hard resets discard these hooks; register them again when the new model is ready.
+        Hooks end with their bound method's object, and hard resets discard them; register them again when the new
+        model is ready.
 
         Args:
             callback: Function receiving contacts, observables, output state and substep duration [s].
         """
-        if callback not in self.backend.post_solver_substep_callbacks:
-            self.backend.post_solver_substep_callbacks.append(callback)
+        hook = self._hook(callback)
+        if hook not in self.backend.post_solver_substep_callbacks:
+            self.backend.post_solver_substep_callbacks.append(hook)
             self.backend.invalidate_graph()
 
     def unregister_post_solver_substep_callback(
@@ -662,8 +695,8 @@ class NewtonManager(PhysicsManager):
     ) -> None:
         """Remove a post-solve callback and invalidate Newton's cached step graphs."""
         backend = self.backend
-        if backend is not None and callback in backend.post_solver_substep_callbacks:
-            backend.post_solver_substep_callbacks.remove(callback)
+        if backend is not None and WeakCallback.of(callback) in backend.post_solver_substep_callbacks:
+            backend.post_solver_substep_callbacks.remove(WeakCallback.of(callback))
             backend.invalidate_graph()
 
     def register_post_step_callback(self, callback: Callable[[], None]) -> None:
@@ -671,15 +704,16 @@ class NewtonManager(PhysicsManager):
 
         The hook reflects the state after all decimation iterations of the step. Callbacks must be graph-safe because
         they are recorded into the captured step; see :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph`.
-        Hard resets discard these hooks; register them again when the new model is ready.
+        Hooks end with their bound method's object, and hard resets discard them; register them again when the new
+        model is ready.
         """
-        self.backend.post_step_callbacks.append(callback)
+        self.backend.post_step_callbacks.append(self._hook(callback))
         self.backend.invalidate_graph()
 
     def unregister_post_step_callback(self, callback: Callable[[], None]) -> None:
         """Remove a post-step callback; removing an absent callback is a no-op."""
-        if self.backend is not None and callback in self.backend.post_step_callbacks:
-            self.backend.post_step_callbacks.remove(callback)
+        if self.backend is not None and WeakCallback.of(callback) in self.backend.post_step_callbacks:
+            self.backend.post_step_callbacks.remove(WeakCallback.of(callback))
             self.backend.invalidate_graph()
 
     def set_decimation(self, decimation: int) -> None:

@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import warnings
+import weakref
 from collections.abc import Sequence
 
 import numpy as np
@@ -4266,7 +4267,8 @@ class Articulation(BaseArticulation):
 
     def _process_actuators_cfg(self) -> None:
         """Build actuator instances and delegate runtime ownership to the collection."""
-        self._actuator_control = OvPhysxActuatorControl(self)
+        # the articulation owns its control; a weak proxy keeps the pair out of a reference cycle
+        self._actuator_control = OvPhysxActuatorControl(weakref.proxy(self))
         self.actuators = ActuatorCollection(
             self.cfg.actuators,
             self._actuator_control,

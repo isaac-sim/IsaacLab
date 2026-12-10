@@ -224,7 +224,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         self._tool_pattern = re.compile(expand_env_regex_ns(cfg.prim_path, template))
         self._target_pattern = re.compile(expand_env_regex_ns(cfg.target_prim_path, template))
         self._model = None
-        self._ready_handle = self._manager.register_callback(
+        self._manager.register_callback(
             self._queue_binding, PhysicsEvent.PHYSICS_READY, name="surface_gripper_solver_init"
         )
 
@@ -370,10 +370,8 @@ class SurfaceGripper(BaseSurfaceGripper):
         wp.copy(self._previous.pad_engaged_bs, self._current.pad_engaged_bs)
 
     def close(self) -> None:
-        """Detach callbacks before the model is released; safe to call twice."""
-        self._ready_handle.deregister()
-        self._manager.unregister_solver_init_callback(self._bind)
-        self._manager.unregister_state_force_callback(self._apply)
+        """End the gripper's callbacks and step hooks before the model is released; safe to call twice."""
+        self._manager.deregister_owner(self)
         self._model = None
 
     def _queue_binding(self, _event: Any) -> None:

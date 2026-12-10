@@ -64,8 +64,6 @@ class BasePva(SensorBase):
 
     def __init__(self, cfg: PvaCfg):
         # Validate before SensorBase registers callbacks or enables debug visualization.
-        self._initialize_handle = self._invalidate_initialize_handle = self._prim_deletion_handle = None
-        self._debug_vis_handle = None
         requested = frozenset(cfg.data_types)
         unsupported = requested - self.supported_data_types
         if unsupported:

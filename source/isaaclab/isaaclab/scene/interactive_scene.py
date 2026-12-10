@@ -8,7 +8,6 @@ from __future__ import annotations
 import copy
 import logging
 import warnings
-import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -45,7 +44,7 @@ from ..assets import (
     VisualMaterialCfg,
 )
 from ..markers import VisualizationMarkers, VisualizationMarkersCfg
-from ..physics import PhysicsEvent, PhysicsManager
+from ..physics import PhysicsEvent
 from ..sensors import CameraCfg, ContactSensorCfg, FrameTransformerCfg, LidarCfg, SensorBase, SensorBaseCfg
 from ..sim import SimulationContext
 from ..sim.usd_export import UsdExporter
@@ -157,19 +156,16 @@ class InteractiveScene:
         # assets (order 10) write to it.
         self._usd_export_base = None
         if self.cfg.export_usd_path is not None:
-            scene = weakref.proxy(self)
-            self._usd_export_base_handle = self.sim.backend_manager.register_callback(
-                lambda payload: PhysicsManager.safe_callback_invoke(lambda: scene._read_usd_export_base()),
-                PhysicsEvent.PHYSICS_READY,
-                order=0,
-            )
+            # The registrations end when this scene is freed.
+            self.sim.backend_manager.register_callback(self._read_usd_export_base, PhysicsEvent.PHYSICS_READY, order=0)
             # A stopped simulation loads the stage again when it is ready.
-            self._usd_export_base_reset_handle = self.sim.backend_manager.register_callback(
-                lambda payload: PhysicsManager.safe_callback_invoke(lambda: setattr(scene, "_usd_export_base", None)),
-                PhysicsEvent.STOP,
-            )
+            self.sim.backend_manager.register_callback(self._clear_usd_export_base, PhysicsEvent.STOP)
 
-    def _read_usd_export_base(self):
+    def _clear_usd_export_base(self, event) -> None:
+        """Forget the USD export's base; the stage loads again when a stopped simulation is ready."""
+        self._usd_export_base = None
+
+    def _read_usd_export_base(self, event) -> None:
         """Read the USD export's base; a failure is kept for :meth:`export_to_usd` rather than stopping the run."""
         if self._usd_export_base is not None:
             return  # Isaac Sim dispatches the event again after the assets have initialized, before any stop

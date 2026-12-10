@@ -97,10 +97,6 @@ def test_lidar_scan_slot_count(overrides, expected):
 def _lidar_without_runtime(*, num_envs: int, is_global: bool = False) -> OVRTXLidar:
     """Build a lidar without spawning a prim or renderer."""
     lidar = OVRTXLidar.__new__(OVRTXLidar)
-    lidar._initialize_handle = None
-    lidar._invalidate_initialize_handle = None
-    lidar._prim_deletion_handle = None
-    lidar._debug_vis_handle = None
     lidar._renderer = None
     lidar._render_data = None
     lidar._parent_view = None

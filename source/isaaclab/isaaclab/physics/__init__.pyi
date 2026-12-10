@@ -9,8 +9,9 @@ __all__ = [
     "PhysicsEvent",
     "PhysicsManager",
     "PhysicsCfg",
+    "WeakCallback",
 ]
 
 from .collision_filter import CollisionGroupCfg
-from .physics_manager import CallbackHandle, PhysicsEvent, PhysicsManager
+from .physics_manager import CallbackHandle, PhysicsEvent, PhysicsManager, WeakCallback
 from .physics_manager_cfg import PhysicsCfg

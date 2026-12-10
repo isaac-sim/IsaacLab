@@ -172,7 +172,6 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
         lambda _payload: events.append("first"),
         PhysicsEvent.STOP,
         order=0,
-        wrap_weak_ref=False,
     )
 
     class CollectedListener:
@@ -185,6 +184,8 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
     del collected_listener
     gc.collect()
     assert listener_ref() is None
+    # the freed listener's registration ends with it
+    assert len(manager._callbacks) == 1
 
     def failing_listener(_payload):
         events.append("failed")
@@ -194,13 +195,11 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
         failing_listener,
         PhysicsEvent.STOP,
         order=2,
-        wrap_weak_ref=False,
     )
     manager.register_callback(
         lambda _payload: events.append("last"),
         PhysicsEvent.STOP,
         order=3,
-        wrap_weak_ref=False,
     )
 
     with pytest.raises(RuntimeError, match=r"1 callback\(s\) failed") as exc_info:
@@ -213,7 +212,7 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
     assert manager.views == {}
 
 
-def test_close_surfaces_stop_errors_stored_by_safe_callback_invoke():
+def test_close_surfaces_stored_stop_errors():
     """STOP failures stored for an external event bus are drained during close."""
 
     class TestManager(_TestManager):
@@ -234,23 +233,13 @@ def test_close_surfaces_stop_errors_stored_by_safe_callback_invoke():
 
     def fail_stop(_payload):
         events.append("failed")
-        raise ValueError("stored STOP failure")
+        manager.store_callback_exception(ValueError("stored STOP failure"))
 
-    manager.register_callback(
-        lambda payload: PhysicsManager.safe_callback_invoke(
-            fail_stop,
-            payload,
-            backend_manager=manager,
-        ),
-        PhysicsEvent.STOP,
-        order=0,
-        wrap_weak_ref=False,
-    )
+    manager.register_callback(fail_stop, PhysicsEvent.STOP, order=0)
     manager.register_callback(
         lambda _payload: events.append("last"),
         PhysicsEvent.STOP,
         order=1,
-        wrap_weak_ref=False,
     )
 
     with pytest.raises(RuntimeError, match=r"1 callback\(s\) failed") as exc_info:

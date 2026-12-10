@@ -397,7 +397,6 @@ def _retained_binding_script() -> str:
         sim.backend_manager.register_callback(
             lambda _payload: print("OVPHYSX_STOP", flush=True),
             PhysicsEvent.STOP,
-            wrap_weak_ref=False,
         )
         cube_cfg = sim_utils.CuboidCfg(
             size=(0.5, 0.5, 0.5),

@@ -14,7 +14,7 @@ import weakref
 from abc import ABCMeta, abstractmethod
 from collections.abc import Callable
 from enum import Enum
-from types import FunctionType
+from types import FunctionType, MethodType
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..sim.utils.stage import get_current_stage
@@ -73,6 +73,30 @@ class CallbackHandle:
     def deregister(self) -> None:
         """Remove this callback from the manager."""
         self._manager.deregister_callback(self._id)
+
+
+class WeakCallback(weakref.WeakMethod):
+    """A bound method that does not keep its object alive; calling it once the object is freed does nothing.
+
+    Two weak callbacks of the same live method compare equal, so a registry finds a callback by wrapping the method.
+    """
+
+    def __call__(self, *args) -> Any:
+        method = super().__call__()
+        return None if method is None else method(*args)
+
+    @property
+    def owner(self) -> Any:
+        """The object whose method this holds, or None once it is freed.
+
+        A :class:`weakref.WeakMethod` is a weak reference to the method's object, which the base reference returns.
+        """
+        return weakref.ref.__call__(self)
+
+    @classmethod
+    def of(cls, callback: Callable) -> Callable:
+        """Hold a bound method weakly; return any other callable unchanged."""
+        return cls(callback) if isinstance(callback, MethodType) else callback
 
 
 def _active_manager(cls: type[PhysicsManager]) -> PhysicsManager | None:
@@ -162,6 +186,8 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         self._cfg = cfg
         self._device: str = "cuda:0"
         self._callbacks: dict[int, tuple[Any, Callable, int, str | None, Any]] = {}
+        # objects whose registrations end when they are freed, each through one finalizer
+        self._owners: weakref.WeakSet[object] = weakref.WeakSet()
         self._callback_id: int = 0
         self.views: dict[str, Any] = {}
         """Backend views by prim path expression, shared by the consumers of this manager."""
@@ -370,17 +396,17 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         event: PhysicsEvent,
         order: int = 0,
         name: str | None = None,
-        wrap_weak_ref: bool = True,
     ) -> CallbackHandle:
         """Register a callback for a physics event.
+
+        A bound method's object owns its registration: the manager holds the object weakly and ends the registration
+        when the object is freed, or earlier through :meth:`deregister_owner`.
 
         Args:
             callback: The callback function. Receives event payload as argument.
             event: The event to listen for.
             order: Priority order (lower = earlier). Default 0.
             name: Optional name for debugging.
-            wrap_weak_ref: If True, wrap bound methods with weak references
-                to prevent preventing garbage collection. Default True.
 
         Returns:
             CallbackHandle that can be used to deregister the callback.
@@ -396,8 +422,9 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         cid = self._callback_id
         self._callback_id += 1
 
-        if wrap_weak_ref:
-            callback = self._wrap_weak_ref(callback)
+        if isinstance(callback, MethodType):
+            self._end_with_owner(callback.__self__)
+            callback = WeakCallback(callback)
 
         subscription = self._subscribe_to_event(cid, callback, event, order, name)
 
@@ -416,6 +443,18 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
 
         event, callback, order, name, subscription = self._callbacks.pop(cid)
         self._unsubscribe_from_event(cid, event, subscription)
+
+    def deregister_owner(self, owner: object | None) -> None:
+        """End every registration whose bound method belongs to ``owner``; ``None`` ends those of freed owners."""
+        for cid, (_, callback, *_) in list(self._callbacks.items()):
+            if isinstance(callback, WeakCallback) and callback.owner is owner:
+                self.deregister_callback(cid)
+
+    def _end_with_owner(self, owner: object) -> None:
+        """End ``owner``'s registrations when it is freed, through one finalizer that does not retain this manager."""
+        if owner not in self._owners:
+            self._owners.add(owner)
+            weakref.finalize(owner, WeakCallback(self.deregister_owner), None).atexit = False
 
     def dispatch_event(self, event: PhysicsEvent, payload: Any = None) -> None:
         """Dispatch an event to all registered callbacks.
@@ -442,29 +481,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         for cid in list(self._callbacks.keys()):
             self.deregister_callback(cid)
         self._callbacks.clear()
-
-    def _wrap_weak_ref(self, callback: Callable) -> Callable:
-        """Wrap bound methods with weak references to prevent leaks.
-
-        Args:
-            callback: The callback to wrap.
-
-        Returns:
-            Wrapped callback if it's a bound method, otherwise original.
-        """
-        owner = getattr(callback, "__self__", None)
-        if owner is not None:
-            obj_ref = weakref.ref(owner)
-            method_name = callback.__name__
-
-            def weak_callback(payload: Any) -> Any:
-                obj = obj_ref()
-                if obj is None:
-                    return None
-                return getattr(obj, method_name)(payload)
-
-            return weak_callback
-        return callback
 
     def _subscribe_to_event(
         self,
@@ -746,48 +762,3 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
     def get_backend(self) -> str:
         """Get the tensor backend being used ("numpy" or "torch")."""
         return "torch" if "cuda" in self._device else "numpy"
-
-    @staticmethod
-    def safe_callback_invoke(
-        fn: Callable,
-        *args,
-        backend_manager: PhysicsManager | None = None,
-        physics_manager: PhysicsManager | None = None,
-    ) -> None:
-        """Invoke a callback, catching exceptions that would be swallowed by external event buses.
-
-        Ignores ``ReferenceError`` (from garbage-collected weakref proxies). All other
-        exceptions are forwarded to *backend_manager*.``store_callback_exception`` when
-        available (see note below), or re-raised immediately otherwise.
-
-        Args:
-            fn: Callback to invoke.
-            *args: Positional arguments for *fn*.
-            backend_manager: Manager that stores swallowed exceptions, if any.
-            physics_manager: Deprecated alias of *backend_manager*.
-
-        Note (Octi):
-            The carb event bus used by PhysX/Omniverse silently swallows exceptions raised
-            inside callbacks. ``PhysxManager`` works around this by storing the exception
-            and re-raising it after event dispatch completes (in ``reset()`` / ``step()``).
-            Backends that dispatch events directly (e.g. Newton) don't need this — exceptions
-            propagate normally — so ``store_callback_exception`` is not called for them.
-            This is a known wart; a cleaner solution is actively being explored.
-        """
-        if physics_manager is not None:
-            warnings.warn(
-                "safe_callback_invoke(physics_manager=...) is deprecated; use backend_manager.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            backend_manager = physics_manager
-        try:
-            fn(*args)
-        except ReferenceError:
-            pass
-        except Exception as e:
-            store_fn = getattr(backend_manager, "store_callback_exception", None)
-            if callable(store_fn):
-                store_fn(e)
-            else:
-                raise

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -124,35 +125,9 @@ class NewtonActuatorControl(ArticulationActuatorControl):
                 device=self.device,
             )
 
-        def _post_actuator() -> None:
-            # Telemetry reads _sim_bind_joint_pos inside the decimation loop, ahead of the
-            # post-step gather, so the DOF-space view is re-derived here.
-            articulation._data._gather_joint_coordinates()
-            wp.launch(
-                actuator_kernels.sync_torque_telemetry,
-                dim=(self.num_instances, self.num_joints),
-                inputs=[
-                    articulation._data._sim_bind_joint_pos,
-                    articulation._data._sim_bind_joint_vel,
-                    collection._joint_pos_target,
-                    collection._joint_vel_target,
-                    articulation._data.joint_stiffness.warp,
-                    articulation._data.joint_damping.warp,
-                    articulation._data.joint_effort_limits.warp,
-                    articulation._implicit_dof_mask,
-                    articulation._data._sim_bind_joint_effort,
-                    articulation._data._sim_bind_joint_computed_effort,
-                    articulation._joint_user_to_backend_map(),
-                    articulation.data.has_joint_ordering,
-                ],
-                outputs=[
-                    collection._computed_effort,
-                    collection._applied_effort,
-                ],
-                device=self.device,
-            )
-
-        self._articulation._backend_manager.register_post_actuator_callback(_post_actuator)
+        # the collection owns this control; a weak proxy keeps the pair out of a reference cycle
+        self._collection = weakref.proxy(collection)
+        articulation._backend_manager.register_post_actuator_callback(self._sync_torque_telemetry)
         if self._bam_cfgs:
             # Each group's model DOFs within one environment pair the Newton actuators with their groups.
             first_dof = self._joint_dof_offset()
@@ -235,6 +210,36 @@ class NewtonActuatorControl(ArticulationActuatorControl):
     def reset_native_actuators(self, env_ids: Sequence[int] | slice, env_mask: wp.array | None = None) -> None:
         if self._native_actuator_path_active and self._articulation._backend_manager.backend.actuators is not None:
             self._articulation._backend_manager.backend.actuators.reset(env_ids, env_mask)
+
+    def _sync_torque_telemetry(self) -> None:
+        """Publish the efforts the Newton actuators computed and applied in this physics step."""
+        articulation, collection = self._articulation, self._collection
+        # Telemetry reads _sim_bind_joint_pos inside the decimation loop, ahead of the
+        # post-step gather, so the DOF-space view is re-derived here.
+        articulation._data._gather_joint_coordinates()
+        wp.launch(
+            actuator_kernels.sync_torque_telemetry,
+            dim=(self.num_instances, self.num_joints),
+            inputs=[
+                articulation._data._sim_bind_joint_pos,
+                articulation._data._sim_bind_joint_vel,
+                collection._joint_pos_target,
+                collection._joint_vel_target,
+                articulation._data.joint_stiffness.warp,
+                articulation._data.joint_damping.warp,
+                articulation._data.joint_effort_limits.warp,
+                articulation._implicit_dof_mask,
+                articulation._data._sim_bind_joint_effort,
+                articulation._data._sim_bind_joint_computed_effort,
+                articulation._joint_user_to_backend_map(),
+                articulation.data.has_joint_ordering,
+            ],
+            outputs=[
+                collection._computed_effort,
+                collection._applied_effort,
+            ],
+            device=self.device,
+        )
 
     def _bam_actuators(self) -> list[tuple[Actuator, list[str]]]:
         """Return the Newton BAM actuators that drive this articulation, each with the BAM groups it drives.

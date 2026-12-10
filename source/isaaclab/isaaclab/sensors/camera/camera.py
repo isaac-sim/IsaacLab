@@ -326,16 +326,13 @@ class Camera(SensorBase):
         self._view: FrameView | None = None
 
     def __del__(self, _sys=sys):
-        """Unsubscribes from callbacks and cleans up renderer resources.
+        """Cleans up renderer resources.
 
         Skips cleanup during interpreter shutdown so destructor-time imports or renderer teardown
         cannot raise ``ImportError: sys.meta_path is None`` and mask the original exception.
         """
         if _sys.is_finalizing() or _sys.meta_path is None:
             return
-        # unsubscribe callbacks
-        super().__del__()
-
         # release the frame view's backend state, getattr covers partial initialization
         if getattr(self, "_view", None) is not None:
             self._view.close()

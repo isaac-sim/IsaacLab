@@ -52,7 +52,7 @@ class Conveyor(BaseConveyor):
         self._body_pattern = re.compile(self.cfg.body_pattern)
         self._conveyor: ConveyorForceModel | None = None
         self._manager.request_solver_observables(SolverBase.ObservableKind.CONTACT_F, owner=self)
-        self._physics_ready_handle = self._manager.register_callback(
+        self._manager.register_callback(
             self._queue_solver_binding, PhysicsEvent.PHYSICS_READY, name="surface_velocity_solver_init"
         )
 
@@ -89,12 +89,8 @@ class Conveyor(BaseConveyor):
         )
 
     def close(self) -> None:
-        """Detach lifecycle and graph callbacks before the model is released."""
-        self._manager.unregister_solver_init_callback(self._bind_solver)
-        self._physics_ready_handle.deregister()
-        self._manager.unregister_state_force_callback(self._apply)
-        self._manager.unregister_post_solver_substep_callback(self._update)
-        self._manager.release_solver_observables(self)
+        """End the conveyor's callbacks, step hooks and solver-output request before the model is released."""
+        self._manager.deregister_owner(self)
         self._conveyor = None
         self._is_initialized = False
 

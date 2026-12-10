@@ -11,12 +11,15 @@ import weakref
 from collections.abc import Callable
 from typing import Any
 
+from ..physics.physics_manager import WeakCallback
+
 
 class VisMarkerRegistry:
     """Tracks visualization marker callbacks and active marker groups."""
 
     def __init__(self):
         self._callbacks: dict[str, Callable[[Any], None]] = {}
+        self._debug_vis_callbacks: weakref.WeakKeyDictionary[Any, WeakCallback] = weakref.WeakKeyDictionary()
         self._groups: dict[str, Any] = {}
         self._consumers: set[object] = set()
         self.revision = 0
@@ -46,42 +49,22 @@ class VisMarkerRegistry:
         self._callbacks[name] = callback
         return name
 
-    def add_debug_vis_callback(self, owner: Any) -> str:
-        """Register an owner's debug visualization callback.
-
-        Args:
-            owner: Object implementing ``_debug_vis_callback(event)``.
-
-        Returns:
-            Callback identifier that can be passed to :meth:`remove_callback`.
-        """
-        callback_id = f"visualization_marker:{type(owner).__name__}:{id(owner)}"
-        owner_ref = weakref.proxy(owner)
-        return self.add_callback(callback_id, lambda event: owner_ref._debug_vis_callback(event))
+    def add_debug_vis_callback(self, owner: Any) -> None:
+        """Dispatch ``owner._debug_vis_callback(event)`` until the owner clears it or is freed."""
+        self._debug_vis_callbacks[owner] = WeakCallback(owner._debug_vis_callback)
 
     def clear_debug_vis_callback(self, owner: Any) -> None:
-        """Clear an owner's registered debug visualization callback, if any."""
-        callback_id = getattr(owner, "_debug_vis_handle", None)
-        if callback_id is not None:
-            self.remove_callback(callback_id)
-            owner._debug_vis_handle = None
+        """Stop dispatching an owner's debug visualization callback."""
+        self._debug_vis_callbacks.pop(owner, None)
 
     def remove_callback(self, callback_id: str) -> None:
         """Remove a visualization marker callback if it exists."""
         self._callbacks.pop(callback_id, None)
 
     def dispatch_callbacks(self, event: Any = None) -> None:
-        """Invoke all registered visualization marker callbacks.
-
-        Callbacks hold a weak proxy to their owner. An owner collected without
-        deregistering leaves a stale entry whose proxy raises on use, so drop those
-        rather than letting one dead owner abort the whole dispatch.
-        """
-        for callback_id, callback in list(self._callbacks.items()):
-            try:
-                callback(event)
-            except ReferenceError:
-                self._callbacks.pop(callback_id, None)
+        """Invoke all registered visualization marker callbacks."""
+        for callback in [*self._callbacks.values(), *self._debug_vis_callbacks.values()]:
+            callback(event)
 
     def set_group(self, group_id: str, state: Any) -> None:
         """Set or replace one visualization marker group state."""

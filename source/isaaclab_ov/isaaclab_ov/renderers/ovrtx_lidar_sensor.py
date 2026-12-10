@@ -206,8 +206,6 @@ class OVRTXLidar(SensorBase):
         if _sys.is_finalizing() or _sys.meta_path is None:
             return
 
-        super().__del__()
-
         parent_view = getattr(self, "_parent_view", None)
         if parent_view is not None:
             parent_view.close()

@@ -111,7 +111,6 @@ class SurfaceGripper(AssetBase, BaseSurfaceGripper):
 
         # flag for whether the sensor is initialized
         self._is_initialized = False
-        self._debug_vis_handle = None
 
         # register various callback functions
         self._register_callbacks()
