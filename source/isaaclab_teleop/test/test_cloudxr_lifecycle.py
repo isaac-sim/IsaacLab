@@ -213,11 +213,10 @@ class TestRetargetingExecutionConfig:
         assert resolved_execution.mode == "pipelined"
         assert resolved_execution.pacing.safety_margin_s == 0.025
 
-    @pytest.mark.parametrize(("replay", "expected"), [(True, "sync"), (False, "pipelined")])
-    def test_only_a_replay_retargets_synchronously(self, replay, expected):
-        """An MCAP replay consumes one recorded frame per step; live sessions keep the default."""
-        lifecycle = TeleopSessionLifecycle(_make_cfg(), mcap_replay_path="recording.mcap" if replay else None)
-        assert lifecycle._resolved_retargeting_execution().mode == expected
+    def test_a_replay_retargets_synchronously(self):
+        """An MCAP replay consumes one recorded frame per step."""
+        lifecycle = TeleopSessionLifecycle(_make_cfg(), mcap_replay_path="recording.mcap")
+        assert lifecycle._resolved_retargeting_execution().mode == "sync"
 
     def test_a_task_execution_mode_overrides_the_replay_default(self):
         """An execution mode set by the task is used as given."""

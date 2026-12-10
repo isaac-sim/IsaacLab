@@ -239,7 +239,6 @@ from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
 from isaaclab.cli import load_external_tasks
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.envs.utils._manual_success import _prepare_success_term
-from isaaclab.utils import replace
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import parse_env_cfg, setup_preset_cli
@@ -1780,18 +1779,12 @@ def _run_replay_batch(
 
         env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
 
-        teleop_cfg = env_cfg.isaac_teleop
-        if recorded_hand_frames is not None and teleop_cfg.retargeting_execution is None:
-            # The frame count ends a run only if every input read consumes exactly one recorded frame.
-            from isaacteleop.teleop_session_manager import RetargetingExecutionConfig
-
-            teleop_cfg = replace(teleop_cfg, retargeting_execution=RetargetingExecutionConfig(mode="sync"))
-
         for run_idx in range(args_cli.num_replays):
             # Keep the input owner visible to batch cleanup even when its drain fails.
             # CloudXR stays batch-owned so its IPC survives between replay devices.
+            # The replay session retargets synchronously, so the frame count can end a run.
             teleop_interface = create_isaac_teleop_device(
-                teleop_cfg,
+                env_cfg.isaac_teleop,
                 env_prim_path=env.scene.env_prim_paths[0],
                 sim_device=args_cli.device,
                 callbacks={},

@@ -40,7 +40,6 @@ import math
 import os
 import sys
 import time
-from typing import TYPE_CHECKING
 
 import gymnasium as gym
 import torch
@@ -69,6 +68,7 @@ from .. import (
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
 from ..device_selection import create_teleop_device, select_teleop_cfg
+from ._instruction_display import InstructionDisplay
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
@@ -88,9 +88,6 @@ from ._ovxr_runtime import (
     requires_hard_sim_reset,
     warn_rejected_teleop_frame,
 )
-
-if TYPE_CHECKING:
-    from ._instruction_display import InstructionDisplay
 
 # Mimic task variants (``*-Mimic-v0``) are registered when isaaclab_mimic is installed.
 if importlib.util.find_spec("isaaclab_mimic") is not None:
@@ -658,8 +655,6 @@ def run_simulation_loop(  # noqa: C901
     if use_isaac_teleop and not args_cli.using_ovxr:
         # the device reads these from the focused visualizer window, which OVXR does not open
         print("Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset")
-
-    from ._instruction_display import InstructionDisplay
 
     label_text = f"Recorded {current_recorded_demo_count} successful demonstrations."
     instruction_display = InstructionDisplay()

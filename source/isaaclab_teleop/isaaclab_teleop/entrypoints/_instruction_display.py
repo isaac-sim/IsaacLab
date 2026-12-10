@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 class InstructionDisplay:
-    """Handles instruction display for different teleop devices."""
+    """Logs subtask and demo instructions when their text changes."""
 
     def __init__(self) -> None:
         self._logged_text = {}

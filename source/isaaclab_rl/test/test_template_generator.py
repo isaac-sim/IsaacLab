@@ -561,7 +561,7 @@ def test_generated_files_cover_requested_agents_and_compile(
     """Generated workflows contain valid agent files and defer runtime imports.
 
     The external Cartpole case is also imported with ``omni``/``pxr`` blocked (NVBug 6251247): the generated package
-    ``__init__`` must stay passive, including when the omni-dependent example UI extension is generated.
+    ``__init__`` must stay passive.
     """
     project_name = f"template_imports_{'external' if external else 'internal'}"
     root_dir = tmp_path / ("external_root" if external else "internal_tasks")

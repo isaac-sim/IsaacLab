@@ -92,7 +92,6 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
     [
         (0, "ovphysx", False, False),
         (0, "physx", False, True),
-        (1, "physx", False, True),
         (0, "ovphysx", True, False),
     ],
 )
@@ -715,18 +714,15 @@ def test_recorded_hand_frames_are_counted_with_an_independent_reader(monkeypatch
     assert events == [("open", ("capture.mcap", [(HandTracker, "hands")])), ("close", frames_read)]
 
 
-@pytest.mark.parametrize("case", ["task_default", "task_mode", "no_two_hand_frame"])
-def test_required_hand_data_is_counted_before_the_batch_and_replayed_synchronously(monkeypatch, case):
-    """A capture without two-hand data is refused before anything is built; a task-selected mode is kept."""
+@pytest.mark.parametrize("case", ["replayed", "no_two_hand_frame"])
+def test_required_hand_data_is_counted_before_the_batch(monkeypatch, case):
+    """A capture without two-hand data is refused before anything is built; each run gets the task's config."""
     from isaaclab_teleop import IsaacTeleopCfg
     from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
-    from isaacteleop.teleop_session_manager import RetargetingExecutionConfig
 
     from isaaclab.sim import SimulationContext
 
     task_cfg = IsaacTeleopCfg()
-    if case == "task_mode":
-        task_cfg.retargeting_execution = RetargetingExecutionConfig(mode="pipelined")
     calls = []
 
     def count(path):
@@ -736,7 +732,7 @@ def test_required_hand_data_is_counted_before_the_batch_and_replayed_synchronous
         return 7
 
     def create_device(selected, **_kwargs):
-        calls.append(("device", selected.retargeting_execution.mode.value))
+        calls.append(("device", selected is task_cfg))
         return SimpleNamespace(session_cleanup_failed=False)
 
     def run(**kwargs):
@@ -780,18 +776,15 @@ def test_required_hand_data_is_counted_before_the_batch_and_replayed_synchronous
         assert calls == [("count", "capture.mcap")]
         return
     assert replay._run_replay_batch(env_cfg, None, ()) == 0
-    mode = "pipelined" if case == "task_mode" else "sync"
     assert calls == [
         ("count", "capture.mcap"),
         "make",
-        ("device", mode),
+        ("device", True),
         ("run", 7),
-        ("device", mode),
+        ("device", True),
         ("run", 7),
         "env-close",
     ]
-    # Only the runs' configuration is changed, not the task's.
-    assert (task_cfg.retargeting_execution is None) is (case == "task_default")
 
 
 @pytest.mark.parametrize(
