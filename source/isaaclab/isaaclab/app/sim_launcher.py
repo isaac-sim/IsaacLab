@@ -130,7 +130,6 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
         "--visualizer",
         "--viz",
         type=lambda value: value.split(","),
-        action=StoreAndMarkExplicit,
         default=None,
         help="Alias for visualizer=NAME (comma-separated names enable multiple viewers).",
     )
