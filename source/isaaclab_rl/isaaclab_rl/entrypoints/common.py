@@ -33,7 +33,7 @@ from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.envs.utils.video_recorder import check_video_extra_installed
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg, parse_video_source
 from isaaclab.renderers.renderer_cfg import RendererCfg
-from isaaclab.utils.assets import retrieve_file_path
+from isaaclab.utils.assets import get_asset_source, retrieve_file_path
 from isaaclab.utils.dict import print_dict
 from isaaclab.utils.images import make_camera_output_grid, normalize_camera_output_for_display
 from isaaclab.utils.io import dump_yaml
@@ -679,6 +679,28 @@ def resolve_play_checkpoint(
             f"No checkpoint available for framework {framework!r} and task {task!r}; pass --checkpoint"
         )
     return path
+
+
+def checkpoint_log_dir(checkpoint_path: str, log_root: str, *, nested: bool = False) -> str:
+    """Return the directory that play and export outputs of a checkpoint are written to.
+
+    Logs, videos, and exported policies are written to the checkpoint's run directory. A checkpoint retrieved from a
+    remote location is a cached file lent until the process exits, so its outputs are written to the experiment's log
+    root instead.
+
+    Args:
+        checkpoint_path: Local path of the resolved checkpoint.
+        log_root: Log root directory of the experiment.
+        nested: Whether checkpoints are stored in a subdirectory of their run directory, such as ``nn`` or
+            ``checkpoints``. Defaults to False.
+
+    Returns:
+        The output directory.
+    """
+    if get_asset_source(checkpoint_path, leased_only=True):
+        return os.path.abspath(log_root)
+    parent = os.path.dirname(checkpoint_path)
+    return os.path.dirname(parent) if nested else parent
 
 
 def write_run_manifest(
