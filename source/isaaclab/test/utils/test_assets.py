@@ -12,10 +12,12 @@ import importlib
 import json
 import logging
 import os
+import signal
 import socket
 import subprocess
 import sys
 import threading
+import time
 import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -646,9 +648,19 @@ def test_rewritten_usd_layers_outlive_the_process_only_in_a_given_download_dir(i
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
 @pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
 def test_a_process_forked_after_first_use_neither_accesses_nor_releases_assets(isolated_cache, asset_server):
-    """A child forked after remote assets were accessed fails instead of hanging, and leaves the parent's files."""
+    """A child forked after remote assets were accessed fails instead of hanging, even on a lock another thread held
+    during the fork, and leaves the parent's files."""
     (asset_server.directory / "robot.urdf").write_text("<robot/>")
     lent = assets_utils.retrieve_file_path(f"{asset_server.url}/robot.urdf")
+    held, release = threading.Event(), threading.Event()
+
+    def hold_the_cache_lock():
+        with asset_cache._LOCK:
+            held.set()
+            release.wait()
+
+    threading.Thread(target=hold_the_cache_lock, daemon=True).start()
+    held.wait()
     read, write = os.pipe()
     pid = os.fork()
     if pid == 0:
@@ -660,11 +672,52 @@ def test_a_process_forked_after_first_use_neither_accesses_nor_releases_assets(i
         asset_cache.close_process_leases()
         os.write(write, outcome)
         os._exit(0)
+    release.set()
     os.close(write)
-    os.waitpid(pid, 0)
+    deadline = time.monotonic() + 30
+    while os.waitpid(pid, os.WNOHANG) == (0, 0):
+        if time.monotonic() > deadline:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            pytest.fail("the forked process hung")
+        time.sleep(0.05)
     with os.fdopen(read, "rb") as child:
         assert child.read() == b"refused"
     assert Path(lent).read_text() == "<robot/>"
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
+def test_a_process_forked_before_first_use_lends_files_of_its_own(isolated_cache, asset_server):
+    """A child forked before remote assets were accessed keeps the files it retrieves when the parent cleans up."""
+    (asset_server.directory / "robot.urdf").write_text("<robot/>")
+    script = (
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "import isaaclab.utils.assets as assets_utils\n"
+        "from isaaclab.utils import asset_cache\n"
+        "asset_cache.process_lease().directory\n"
+        "path_read, path_write = os.pipe()\n"
+        "go_read, go_write = os.pipe()\n"
+        "pid = os.fork()\n"
+        "if pid == 0:\n"
+        "    path = assets_utils.retrieve_file_path(sys.argv[1])\n"
+        "    os.write(path_write, path.encode())\n"
+        "    os.read(go_read, 1)\n"
+        "    os._exit(0 if Path(path).read_text() == '<robot/>' else 1)\n"
+        "os.close(path_write)\n"
+        "os.read(path_read, 4096)\n"
+        "asset_cache.close_process_leases()\n"
+        "os.write(go_write, b'.')\n"
+        "print(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-W", "ignore", "-c", script, f"{asset_server.url}/robot.urdf"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=os.environ,
+    )
+    assert result.stdout.splitlines()[-1] == "0", result.stderr
 
 
 def test_files_of_a_process_that_exited_without_cleanup_are_removed_by_the_next(isolated_cache, asset_server):

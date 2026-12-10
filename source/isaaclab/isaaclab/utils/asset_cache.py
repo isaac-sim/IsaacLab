@@ -17,9 +17,10 @@ and releases both when it closes.
 OVStorage runs a native event loop and holds native lease handles. A process forked after OVStorage is first used
 inherits the handles but not the threads serving them, and dropping an inherited handle releases the parent's lease.
 Create processes that use remote assets with the ``"spawn"`` or ``"forkserver"`` start method, with :mod:`subprocess`,
-or by forking before the first remote asset is accessed. In a process forked afterwards, accessing a remote asset
-raises :class:`RuntimeError` instead of hanging, and closing an inherited lease does nothing. Nothing protects the
-parent from handles the forked process drops otherwise, for example at interpreter exit.
+or by forking before the first remote asset is accessed; a process forked that early lends files of its own. In a
+process forked afterwards, accessing a remote asset raises :class:`RuntimeError` instead of hanging, and closing an
+inherited lease does nothing. Nothing protects the parent from handles the forked process drops otherwise, for example
+at interpreter exit.
 """
 
 from __future__ import annotations
@@ -160,14 +161,18 @@ def is_cached(url: str, connection: tuple[str, Mapping[str, str]]) -> bool:
 
 
 def leased_source(path: str) -> str:
-    """Return the source of a file an open lease presents.
+    """Return the source of a file an open lease of this process presents.
 
     Args:
         path: Local file path.
 
     Returns:
-        URL or local path of the asset the file presents, or ``""`` when no open lease presents the file.
+        URL or local path of the asset the file presents, or ``""`` when no open lease of this process presents the
+        file.
     """
+    # the leases a forked process inherits are its parent's, and so may be the lock guarding them
+    if _forked_after_init():
+        return ""
     with _LOCK:
         return _LEASED_SOURCES.get(os.path.abspath(path), "")
 
@@ -245,8 +250,8 @@ class AssetLease(contextlib.ExitStack):
     laid out like their server in a directory of its own, so that relative references between them resolve. A
     presented file shares its storage with the cache: do not modify it, and copy it to change it.
 
-    Closing the lease removes its directory and releases its cached files. Only the process that created a lease closes
-    it; in a forked child, closing it does nothing.
+    Closing the lease removes its directory and releases its cached files. A lease is used in the process that created
+    it; in a forked child, its methods raise :class:`RuntimeError` and closing it does nothing.
 
     Example:
 
@@ -279,8 +284,9 @@ class AssetLease(contextlib.ExitStack):
         """Directory of the lease's files, created on first use and removed when the lease closes.
 
         Raises:
-            RuntimeError: When the process was forked after OVStorage was first used.
+            RuntimeError: When used in a process other than the one that created the lease.
         """
+        self._check_owner()
         with self._presenting:
             return self._get_directory()
 
@@ -292,7 +298,11 @@ class AssetLease(contextlib.ExitStack):
 
         Returns:
             Local path of the latest revision of the file the lease presents, or ``""`` when it presents none.
+
+        Raises:
+            RuntimeError: When used in a process other than the one that created the lease.
         """
+        self._check_owner()
         with self._presenting:
             return self._presented.get(source, ("", ""))[0]
 
@@ -311,7 +321,11 @@ class AssetLease(contextlib.ExitStack):
 
         Returns:
             Local path of the presented file.
+
+        Raises:
+            RuntimeError: When used in a process other than the one that created the lease.
         """
+        self._check_owner()
         cached = content.path if isinstance(content, ovstorage.LocalDelegate) else ""
         with self._presenting:
             presented = self._presented.get(source)
@@ -342,11 +356,19 @@ class AssetLease(contextlib.ExitStack):
         Args:
             path: Local path of a file in the lease's directory.
             source: URL or local path of the asset the file presents.
+
+        Raises:
+            RuntimeError: When used in a process other than the one that created the lease.
         """
+        self._check_owner()
         path = os.path.abspath(path)
         with _LOCK:
             _LEASED_SOURCES[path] = source
         self.callback(_forget_source, path)
+
+    def _check_owner(self) -> None:
+        if self._pid != os.getpid():
+            raise RuntimeError(f"This lease belongs to process {self._pid} and cannot be used in a forked process.")
 
     def _get_directory(self) -> Path:
         if self._directory is None:
@@ -370,6 +392,26 @@ def _check_process() -> None:
             " afterwards, so it cannot access remote assets. Create the process with the 'spawn' or 'forkserver'"
             " start method, or fork it before the first remote asset is accessed."
         )
+
+
+def _reset_after_fork() -> None:
+    """Give a process forked before OVStorage was first used lease state of its own.
+
+    A process forked afterwards keeps the state it inherited: dropping the native handles in it would release the
+    parent's leases.
+    """
+    global _LOCK, _PROCESS_LEASES, _PROCESS_LEASE, _LEASED_SOURCES, _VIEWS_OWNER
+    if _INIT_PID is not None:
+        return
+    _LOCK = threading.Lock()
+    _PROCESS_LEASES = []
+    _PROCESS_LEASE = None
+    _LEASED_SOURCES = {}
+    _VIEWS_OWNER = None
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_after_fork)
 
 
 @functools.cache
