@@ -120,6 +120,7 @@ def test_manager_supports_pinned_runtime_api(manager, monkeypatch, tmp_path, dev
 
     runtime = SimpleNamespace(PhysX=PinnedPhysX, PhysXConfig=pinned_config, bootstrap=lambda: None)
     monkeypatch.setattr(module, "ovphysx", runtime)
+    monkeypatch.setenv("ISAACLAB_OVPHYSX_EXECUTOR", "builtin")
 
     backend = module.OvPhysxBackend(OvPhysxBackendCfg(device=device, cooked_collider_cache_dir=cache_dir))
     physx = backend.physx

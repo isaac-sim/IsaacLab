@@ -103,6 +103,17 @@ limits to consider when configuring a task.
 See :doc:`/source/concepts/sensors/index` for sensor configuration and
 :doc:`/source/concepts/renderers` for renderer choices.
 
+.. warning::
+
+    DO NOT MERGE: on this forward-integration branch, OvPhysX runs on
+    ovfoundation's executor, the threads an application shares with OVStage and
+    the other OV libraries, instead of its own worker threads. The PhysX solver
+    tasks run on that executor too, because the backend no longer sets
+    ``/physics/physxDispatcher``. This needs an ovfoundation build that provides
+    ``ovfoundation.executor``. Set ``ISAACLAB_OVPHYSX_EXECUTOR=builtin`` to keep
+    OvPhysX's own worker threads. Drop this integration-only change before
+    merging the preceding changes.
+
 ..
    Implementation history: rigid objects #5426, articulations #5459,
    rigid-object collections #5570, contacts #5422, scene data #5589,
