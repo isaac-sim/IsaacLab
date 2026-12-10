@@ -38,6 +38,7 @@ from isaaclab.cloner import path, query
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg  # noqa: E402
 from isaaclab.scene_data import SceneDataProvider
 from isaaclab.sim import SimulationCfg, build_simulation_context  # noqa: E402
+from isaaclab.test.utils import DeviceScope, test_devices  # noqa: E402
 from isaaclab.utils import configclass  # noqa: E402
 
 from ..deformable_utils import (  # noqa: E402
@@ -1044,9 +1045,9 @@ _SESSION_DEFORMABLE_CASES = {
 }
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="OVPhysX deformables require CUDA")
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 @pytest.mark.parametrize("kind", list(_SESSION_DEFORMABLE_CASES))
-def test_session_deformable_reads_match_bindings(kind: str) -> None:
+def test_session_deformable_reads_match_bindings(kind: str, device: str) -> None:
     """Session reads of rotated, scaled, falling deformables match the binding: points taken from the sim-mesh frame
     to world.
 
@@ -1057,7 +1058,7 @@ def test_session_deformable_reads_match_bindings(kind: str) -> None:
     from isaaclab_ov.test.fixtures.views.captured_sessions import binding_values, replays_only
 
     spawn, tensor_types = _SESSION_DEFORMABLE_CASES[kind]
-    with _ovphysx_sim_context(device="cuda:0", gravity_enabled=True) as sim:
+    with _ovphysx_sim_context(device=device, gravity_enabled=True) as sim:
         deformable = _generate_deformable_scene(
             spawn(), num_objects=2, initial_rot=(0.0, 0.0, 0.3826834, 0.9238795), scale=(1.2, 0.8, 2.0)
         )
@@ -1106,13 +1107,13 @@ def _keep_first_tetrahedron(stage: Usd.Stage, path: str) -> None:
     prim.GetAttribute("surfaceFaceVertexIndices").Set(faces)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="OVPhysX deformables require CUDA")
-def test_session_deformable_reads_pad_shorter_bodies() -> None:
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_session_deformable_reads_pad_shorter_bodies(device: str) -> None:
     """A view over deformables with different node counts reads the binding's padding for the shorter body's missing
     nodes, not what the destination held before."""
     from isaaclab_ov.test.fixtures.views.captured_sessions import binding_values, replays_only
 
-    with _ovphysx_sim_context(device="cuda:0") as sim:
+    with _ovphysx_sim_context(device=device) as sim:
         paths = []
         for index in range(2):
             sim_utils.create_prim(f"/World/Mixed_{index}", "Xform", translation=(index * 1.0, 0.0, 1.0))
@@ -1122,7 +1123,7 @@ def test_session_deformable_reads_pad_shorter_bodies() -> None:
             paths.append(f"/World/Mixed_{index}/Object/simulation")
         _keep_first_tetrahedron(sim_utils.get_current_stage(), paths[1])
         sim.reset()
-        view = sim.backend_manager.backend.create_view(prim_paths=paths, device="cuda:0")
+        view = sim.backend_manager.backend.create_view(prim_paths=paths, device=device)
         try:
             expected = binding_values(view, TT.DEFORMABLE_SIM_NODAL_POSITION)
             assert expected.shape[1] == 5, "the four-node body needs a padded row"
@@ -1136,7 +1137,7 @@ def test_session_deformable_reads_pad_shorter_bodies() -> None:
             view.close()
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="OVPhysX deformables require CUDA")
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 @pytest.mark.parametrize(
     ("spawn", "tensor_type"),
     [
@@ -1144,12 +1145,12 @@ def test_session_deformable_reads_pad_shorter_bodies() -> None:
         (pretriangulated_surface_deformable_spawn_cfg, TT.SURFACE_DEFORMABLE_SIM_POSITION),
     ],
 )
-def test_session_deformable_reads_of_assets_interleaved_by_environment(spawn, tensor_type) -> None:
+def test_session_deformable_reads_of_assets_interleaved_by_environment(spawn, tensor_type, device: str) -> None:
     """With two deformable assets in each of two environments, ovphysx lays the bodies out environment by environment,
     so one asset's bodies sit apart; each asset reads its own bodies' nodes, as its binding does."""
     from isaaclab_ov.test.fixtures.views.captured_sessions import binding_values
 
-    with _ovphysx_sim_context(device="cuda:0") as sim:
+    with _ovphysx_sim_context(device=device) as sim:
         for index in range(2):
             sim_utils.create_prim(f"/World/Env_{index}", "Xform", translation=(index * 2.0, 0.0, 1.0))
         assets = [
@@ -1171,8 +1172,8 @@ def test_session_deformable_reads_of_assets_interleaved_by_environment(spawn, te
             torch.testing.assert_close(nodes, expected, atol=1e-5, rtol=0.0)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="OVPhysX deformables require CUDA")
-def test_session_deformable_reads_of_an_instanceable_reference(tmp_path) -> None:
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_session_deformable_reads_of_an_instanceable_reference(device: str, tmp_path) -> None:
     """A mesh-spawned deformable referenced from a USD file as an instanceable prim reads its sim mesh, an instance
     proxy, as its binding does."""
     from isaaclab_ov.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
@@ -1185,7 +1186,7 @@ def test_session_deformable_reads_of_an_instanceable_reference(tmp_path) -> None
         surface_deformable_props=OmniPhysicsDeformableBodyCfg(),
         physics_material=PhysxSurfaceDeformableBodyMaterialCfg(),
     )
-    with _ovphysx_sim_context(device="cuda:0") as sim:
+    with _ovphysx_sim_context(device=device) as sim:
         stage = sim_utils.get_current_stage()
         spawn.func("/World/Prototype", spawn)  # a body with a child sim mesh
         stage.Export(str(tmp_path / "cloth.usda"))
