@@ -172,3 +172,5 @@ USER isaaclab
 WORKDIR ${ISAACLAB_PATH}
 
 CMD ["bash"]
+
+# zz-i210480 CI probe: comment-only change (no functional impact)
