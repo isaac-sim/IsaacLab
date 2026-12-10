@@ -175,7 +175,8 @@ class OvPhysxCapturedSessions:
             return False
         if tensor_type not in _RIGID_BODY_WRITES:
             return True
-        # The session holds articulation links read-only; the binding writes a root link as its articulation's root.
+        # The session holds articulation links, and roots as their root link, read-only; the binding writes a root link
+        # as its articulation's root.
         holds_links = self._holds_links.get(id(view))
         if holds_links is None:
             holds_links = self._view_holds_links(view, binding)
@@ -512,16 +513,42 @@ class OvPhysxCapturedSessions:
         if object_type == SimObjectType.RIGID_BODY and not write:
             # A rigid-body binding may hold articulation links, which the session reads as links.
             part_types.append(SimObjectType.ARTICULATION_LINK)
-        mapped = 0
+        held_prims = set()
         for part_type in part_types:
             opened = self._hold_query(part_type, rows, names, paths, captured, write)
             if opened is not None:
                 held, session_rows, _ = opened
                 self._upload_binding_rows(held, self._lookup_binding_rows(binding_row_of, session_rows))
-                mapped += len(session_rows)
+                held_prims.update(session_rows)
+        mapped = len(held_prims)
+        if mapped != len(rows) and object_type == SimObjectType.RIGID_BODY and not write:
+            missing = [prim for prim in rows if prim not in held_prims]
+            mapped += self._map_root_links(missing, binding_row_of, names, paths, captured)
         if mapped != len(rows):
             raise ValueError(f"The session holds {mapped} of the binding's {len(rows)} rows.")
         return total
+
+    def _map_root_links(
+        self, prims: list[str], binding_row_of: dict[str, int], names: tuple, paths: Any, captured: _Capture
+    ) -> int:
+        """Hold the link query of the articulation roots among ``prims``, each read as its root link as the binding
+        reads it; returns the rows it maps."""
+        handles = [paths.intern_path(prim) for prim in prims]
+        with self._physx.read_sync(SimObjectType.ARTICULATION, ["linkPath"], prim_paths=handles) as result:
+            groups = _result_groups(result)
+            if not groups:
+                return 0
+            roots = _result_row_paths(result.dictionary, groups)
+            first_links = groups[0].tensors[0].numpy().reshape(len(roots), -1)[:, 0]
+            root_of = {
+                paths.path_to_string(ovstage.PrimPath(int(link))): root for root, link in zip(roots, first_links)
+            }
+        opened = self._hold_query(SimObjectType.ARTICULATION_LINK, list(root_of), names, paths, captured)
+        if opened is None:
+            return 0
+        held, session_rows, _ = opened
+        self._upload_binding_rows(held, [binding_row_of[root_of[link]] for link in session_rows])
+        return len(session_rows)
 
     def _map_dof_rows(self, binding: Any, names: tuple, paths: Any, captured: _Capture, write: bool = False) -> int:
         """Hold the query of a joint read or write, one session row per joint axis; returns the binding's rows."""
@@ -643,11 +670,12 @@ class OvPhysxCapturedSessions:
                     held.query.close().wait()
 
     def _view_holds_links(self, view: Any, binding: Any) -> bool:
-        """Ask ovphysx whether ``binding``'s prims include articulation links, and remember the answer for ``view``."""
+        """Ask ovphysx whether ``binding``'s prims include articulation links or roots, which the session does not hold
+        as rigid bodies, and remember the answer for ``view``."""
         with ovstage.PathDictionary(self._stage) as paths:
             prims = [paths.intern_path(prim) for prim in binding.prim_paths]
-            with self._physx.query(SimObjectType.ARTICULATION_LINK, prim_paths=prims).wait() as query:
-                holds_links = self._holds_links[id(view)] = query.metadata.total_prim_count > 0
+            with self._physx.query(SimObjectType.RIGID_BODY, prim_paths=prims).wait() as query:
+                holds_links = self._holds_links[id(view)] = query.metadata.total_prim_count < len(prims)
         return holds_links
 
     @staticmethod

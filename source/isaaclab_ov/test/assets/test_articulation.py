@@ -847,7 +847,8 @@ def _ball_slider_usd(path: Path) -> str:
 @pytest.mark.parametrize("device", _CUDA_DEVICES)
 def test_session_reads_pad_shorter_articulations(device: str, tmp_path: Path) -> None:
     """A view over articulations of different lengths and joint types reads and writes the binding's padded layout;
-    padding reads zero, a multi-axis joint's axes keep their order and a prismatic axis keeps its unit."""
+    padding reads zero, a multi-axis joint's axes keep their order and a prismatic axis keeps its unit. A rigid-body
+    pose over the articulation roots reads and writes each root link's, as the binding does."""
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0.0, 0.0, 0.0))
     with build_simulation_context(device=device, sim_cfg=sim_cfg) as sim:
         cfg = InteractiveSceneCfg(num_envs=1, env_spacing=2.0)
@@ -887,7 +888,8 @@ def test_session_reads_pad_shorter_articulations(device: str, tmp_path: Path) ->
                 )
                 _assert_write_matches(written, expected, f"padded {tensor_type.name}")
             binding_write(view, TT.DOF_POSITION, wp.array(positions, device=device))
-            for tensor_type in (TT.LINK_POSE, TT.LINK_VELOCITY, TT.DOF_POSITION, TT.DOF_VELOCITY):
+            # Over the roots, a rigid-body pose is each root link's.
+            for tensor_type in (TT.LINK_POSE, TT.LINK_VELOCITY, TT.DOF_POSITION, TT.DOF_VELOCITY, TT.RIGID_BODY_POSE):
                 expected = binding_values(view, tensor_type)
                 replayed = wp.zeros_like(expected)
                 view.read_into(tensor_type, replayed)  # captures the read
@@ -895,6 +897,13 @@ def test_session_reads_pad_shorter_articulations(device: str, tmp_path: Path) ->
                 with replays_only(view, tensor_type):
                     view.read_into(tensor_type, replayed)
                 _assert_session_matches(wp.to_torch(replayed), wp.to_torch(expected), tensor_type, tensor_type.name)
+            # Last: a root write refreshes no link poses, so the link reads above would see stale links after it.
+            start = binding_values(view, TT.RIGID_BODY_POSE)
+            lifted = wp.from_torch(
+                wp.to_torch(start) + torch.tensor([0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0], device=device)
+            )
+            written, expected = session_and_binding_writes(view, TT.RIGID_BODY_POSE, start, lifted)
+            _assert_write_matches(written, expected, "root RIGID_BODY_POSE")
         finally:
             view.close()
 
