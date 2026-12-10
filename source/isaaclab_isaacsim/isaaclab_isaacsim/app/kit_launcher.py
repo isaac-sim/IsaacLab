@@ -126,7 +126,6 @@ class KitLauncher(SimulationLauncher):
         self._python_logging_level = resolve_python_logging_level(launcher_args)
 
         # Define config members that are read from env-vars or keyword args
-        self._headless: bool  # always True: Isaac Lab opens no Kit window
         self._offscreen_render: bool  # 0: Disabled, 1: Enabled
         self._sim_experience_file: str  # Experience file to load
         self._video_enabled: bool  # Whether --video records from Kit rendering
@@ -287,7 +286,6 @@ class KitLauncher(SimulationLauncher):
         """
         if os.environ.get("XR", "0") != "0":
             logger.warning("The XR environment variable is ignored: Kit XR was removed. Use --ovxr for teleoperation.")
-        self._headless = True
         self._resolve_camera_settings(launcher_args)
         self._resolve_viewport_settings(launcher_args)
         self._resolve_device_settings(launcher_args)
@@ -298,14 +296,13 @@ class KitLauncher(SimulationLauncher):
         # Remove all values from input keyword args which are not meant for SimulationApp
         # Assign all the passed settings to a dictionary for the simulation app
         self._sim_app_config = {key: launcher_args[key] for key in _SIM_APP_CONFIG_KEYS & launcher_args.keys()}
-        self._sim_app_config["headless"] = self._headless
+        # Isaac Lab opens no Kit window
+        self._sim_app_config["headless"] = True
 
     def _resolve_camera_settings(self, launcher_args: dict):
         """Resolve camera related settings."""
         self._enable_cameras = bool(launcher_args.get("enable_cameras", False))
-        self._offscreen_render = False
-        if self._enable_cameras and self._headless:
-            self._offscreen_render = True
+        self._offscreen_render = self._enable_cameras
 
     def _resolve_viewport_settings(self, launcher_args: dict):
         """Resolve viewport related settings."""

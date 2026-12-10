@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Global Kit RTX settings for Kit rendering, recording, and XR."""
+"""Global Kit RTX settings for Kit rendering and recording."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ class IsaacRtxRendererGlobalSettingsCfg:
     """Global Kit RTX settings.
 
     These settings are applied to Kit/RTX carb settings. They affect the process-global RTX renderer
-    used by Kit rendering, recording, and XR.
+    used by Kit rendering and recording.
     """
 
     enable_translucency: bool | None = None

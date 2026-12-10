@@ -4,3 +4,4 @@
   ``--anim_recording_start_time`` and ``--anim_recording_stop_time`` launcher options and the PhysX
   ``AnimationRecorder``.
 * Removed ``isaaclab_isaacsim.renderers.visual_material``, whose Fabric material writer only the Kit visualizer used.
+* Removed ``isaaclab_isaacsim.renderers.kit_viewport_utils``, which only the Kit visualizer used.
