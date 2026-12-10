@@ -39,7 +39,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import PinholeCameraCfg
 from isaaclab.utils.math import create_rotation_matrix_from_view, quat_from_matrix
-from isaaclab.visualizers import SceneCameraCfg
+from isaaclab.visualizers import PerspectiveCameraCfg, SceneCameraCfg
 
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
@@ -99,6 +99,14 @@ def main():
         cfg.streaming_view = True
         cfg.streaming_envs = 12
         cfg.cameras = [SceneCameraCfg(prim_path=camera_cfg.prim_path)]
+        cfg_backends = cfg.backend if isinstance(cfg.backend, list) else [cfg.backend]
+        if args_cli.task == KIT_DEFAULT_TASK and any(
+            isinstance(backend, NewtonGLBackendCfg) for backend in cfg_backends
+        ):
+            cfg.cameras.insert(
+                0,
+                PerspectiveCameraCfg(eye=(17.0, -32.0, 27.0), lookat=(-8.0, 0.0, 0.0), focal_length=17.0),
+            )
 
     with launch_simulation(env_cfg, args_cli):
         # override with CLI arguments

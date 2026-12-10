@@ -264,6 +264,8 @@ combinations. Contributed tasks are not included.
 Use ``--checkpoint pretrained`` to load a published policy for the resolved task
 configuration. If none is available, the command exits with a message. Train the
 task locally and use ``latest`` or an explicit checkpoint path instead.
+Checkpoints are published for each library's default agent configuration. Multi-agent
+tasks publish SKRL MAPPO policies instead, so play them with ``--agent skrl_mappo_cfg_entry_point``.
 
 Maintainers can generate the preferred core-task checkpoint matrix with
 ``scripts/tools/train_and_publish_checkpoints.py``. Use ``--list --all --core``
@@ -316,12 +318,13 @@ since each task supports only the libraries it registers a config for:
    uv run isaaclab list_envs --show_presets
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --help
 
-Use ``--agent`` to select an alternate registered configuration. For example:
+Use ``--agent`` to select an alternate registered configuration, either by its full entry point key or by
+its short name without the ``<library>_`` prefix and ``_cfg_entry_point`` suffix. For example:
 
 .. code-block:: bash
 
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole \
-       --agent rsl_rl_with_symmetry_cfg_entry_point \
+       --agent with_symmetry \
        --run_name ppo_with_symmetry
 
 Agent configuration formats are library-specific:

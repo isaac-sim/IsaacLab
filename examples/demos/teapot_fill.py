@@ -45,9 +45,13 @@ DEFAULT_PARTICLES_PER_VOXEL_AXIS = 2.0
 DEFAULT_FILL_LEVEL = 0.70
 DEFAULT_MIN_RAY_HITS = 5
 DEFAULT_ISLAND_USD = (
-    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Counters/Island_A01/sm_fixture_island_a01_01.usd"
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/"
+    "Counters/Fixture_Island_A01/2026.10.09/sm_fixture_island_a01_01.usd"
 )
-DEFAULT_BOWL_USD = f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Bowl_G01/sm_kitchenware_bowl_g01_01.usd"
+DEFAULT_BOWL_USD = (
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Kitchenware_Bowl_G01/2026.10.09/"
+    "sm_kitchenware_bowl_g01_01.usd"
+)
 
 
 def _positive_finite_float(value: str) -> float:
@@ -498,7 +502,6 @@ def create_sim_cfg():
 
     cfg = sim_utils.SimulationCfg(
         dt=1.0 / SIMULATION_HZ,
-        device=args_cli.device,
         gravity=(0.0, 0.0, -9.81),
         visualizer_cfgs=VisualizerCfg(
             eye=CAMERA_EYE,

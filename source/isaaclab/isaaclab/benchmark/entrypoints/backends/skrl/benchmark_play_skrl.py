@@ -56,10 +56,9 @@ def _parse_args(argv: list[str]):
         default=None,
         help="Local or Nucleus checkpoint path to roll out; falls back to the published checkpoint when omitted.",
     )
-    parser.add_argument(
-        "--agent",
-        type=str,
-        default=None,
+    common.add_agent_arg(
+        parser,
+        agent_default=None,
         help="Agent configuration entry point (default: the task's canonical SKRL configuration).",
     )
     parser.add_argument(
@@ -177,7 +176,9 @@ def run(argv: list[str]) -> BenchmarkResult:
                     },
                 )
             else:
-                resume_path = common.resolve_play_checkpoint(args_cli.checkpoint, "skrl", args_cli.task, env_cfg)
+                resume_path = common.resolve_play_checkpoint(
+                    args_cli.checkpoint, "skrl", args_cli.task, env_cfg, agent_cfg_entry_point
+                )
 
             cfg = capture.run_config_from_env_cfg(env_cfg)
             formatter_types = [value.strip() for value in args_cli.benchmark_formatter.split(",") if value.strip()]

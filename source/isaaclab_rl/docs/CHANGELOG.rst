@@ -3,6 +3,57 @@ Changelog
 
 .. towncrier release notes start
 
+5.7.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added short names to ``--agent`` for every RL library: ``--agent sac`` selects
+  ``<library>_sac_cfg_entry_point``. Full entry point keys still work.
+
+Changed
+^^^^^^^
+
+* Changed the RSL-RL, RL-Games, and Stable-Baselines3 command-line overrides to set the agent device only when
+  ``--device`` is given.
+
+Fixed
+^^^^^
+
+* Fixed the RL-Games wrapper bootstrapping episodes that terminated and timed out on the same step, and the
+  Stable-Baselines3 wrapper bootstrapping time-outs of finite-horizon tasks. All wrappers now bootstrap only
+  time-outs that did not terminate, and only for infinite-horizon tasks.
+
+
+5.6.0 (2026-12-09)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :func:`~isaaclab_rl.utils.pretrained_checkpoint.get_pretrained_checkpoint_agent_entry_point` and
+  :func:`~isaaclab_rl.utils.pretrained_checkpoint.get_pretrained_checkpoint_agent_variant` to name published checkpoints.
+* Added the ``logger`` format to ``--capture_env_sensors_format``, which sends captured sensor frame grids to the
+  RSL-RL run's own logger (TensorBoard or W&B) through the ``"images"`` step info.
+* Added environment training progress to RSL-RL training checkpoints: for an environment with ``checkpoint`` and
+  ``restore`` methods, such as :class:`~isaaclab_experimental.envs.MDP2RLEnv`, the runner saves its progress, such as
+  its curricula's, with each checkpoint and restores it when training resumes.
+
+Changed
+^^^^^^^
+
+* Bumped the RSL-RL dependency to ``rsl-rl-lib-extras`` 6.1.0.0. Resumed runs now continue at the
+  iteration after the loaded checkpoint instead of repeating it, and the RND ``weight_schedule.final_value``
+  is scaled by the environment step ``dt`` like ``weight``.
+
+Fixed
+^^^^^
+
+* Fixed ``--checkpoint pretrained`` loading the published checkpoint for another ``--agent`` configuration, such as
+  RSL-RL SAC or skrl IPPO. Those configurations now fetch their own checkpoint name and report when none is published.
+
+
 5.5.3 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~
 

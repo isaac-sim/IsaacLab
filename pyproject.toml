@@ -52,7 +52,7 @@ dependencies = [
     "matplotlib>=3.10.3",
     # pillow: floor, not exact — an exact pin below Isaac Sim's prebundled version forces a
     # downgrade that deletes the prebundled copy other extensions symlink into (nvbugs 6410989).
-    "pillow>=12.3.0",
+    "pillow>=13.0.0",
     "botocore",  # omni.replicator.core S3 backend
     "starlette>=1.3.1",  # livestream; minimum patched for current security advisories
     "ovstorage==0.3.0",
@@ -84,10 +84,10 @@ dependencies = [
     "rich",
     "tqdm>=4.67.1",
     # Replace this validated source pin with a published release containing SAC before merging.
-    "rsl-rl-lib-extras==6.0.0.2",
-    "gitpython>=3.1.60",  # used by RL training and experiment logging
+    "rsl-rl-lib-extras==6.1.0.0",
+    "gitpython>=3.2.1",  # used by RL training and experiment logging
     # ----- newton (default physics engine) -----
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@838ddf544927333559af894dfba0edb1a9efba04",
+    "newton[sim] @ git+https://github.com/newton-physics/newton.git@ff283c1ce2279bbcb2a021974d0fe3867e014c97",
     # Import and mesh-processing packages used by Newton, including the ones that honoring
     # USD-authored ``physics:approximation`` requires. Keep these explicit instead of selecting
     # newton[importers], whose standalone USD dependency would overlap with usd-exchange.
@@ -101,7 +101,7 @@ dependencies = [
     "pycollada>=0.9",
     "resolve-robotics-uri-py>=0.4.0",
     "open3d>=0.19.0 ; python_version < '3.13' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
-    "newton-usd-schemas>=0.8.0",
+    "newton-usd-schemas>=0.9.0",
     "PyOpenGL-accelerate>=3.1.0",
     # ----- newton interactive viewer GUI (in base, no extra required) -----
     "imgui-bundle>=1.92.5",
@@ -117,13 +117,14 @@ video = ["moviepy>=1.0.3,<2.0.0.dev0"]
 optix = ["newton[optix]"]
 
 # Learned robot dynamics models and solvers backing the ``newton_nerd`` and ``newton_mjwarp_nerd`` physics presets.
-newton-neural = [
-    "newton-neural @ git+https://github.com/newton-physics/newton-neural.git@06da4d2a604f3dbb48127a9010c41511cdd37a32",
-]
+newton-neural = ["newton-neural==0.1.0rc1"]
 
 importers = [
     "isaacsim-asset-isolated==6.2.0.1",
     "tinyobjloader==2.0.0rc13",
+    # The PhysX schemas the importers apply. Isaac Lab exposes these before OpenUSD builds its schema
+    # registry; the importers' bundled fallback can only register afterwards, which is too late.
+    "physx-usd-schemas==25.11.2.72696984",
 ]
 
 # The test suite only. Kept free of the docs stack: Sphinx pulls docutils, which is
@@ -162,7 +163,7 @@ skrl = ["skrl[torch,warp]>=2.1.1"]
 skrl-jax = ["jax[cuda13] ; sys_platform == 'linux'", "skrl[jax]>=2.1.1"]
 
 rl-games = [
-    "aiohttp>=3.14.3",  # security floor; allow Isaac Sim kernels to select their exact version
+    "aiohttp>=3.14.5",  # security floor
     "rl-games @ git+https://github.com/isaac-sim/rl_games.git@optional-ray",
     "gym",
     "standard-distutils",
@@ -170,7 +171,7 @@ rl-games = [
 
 wandb = ["wandb>=0.13.11"]
 
-rsl-rl = ["rsl-rl-lib-extras==6.0.0.2"]
+rsl-rl = ["rsl-rl-lib-extras==6.1.0.0"]
 
 torchrl = ["torchrl>=0.13"]
 
@@ -199,6 +200,8 @@ mimic = [
     "isaaclab-mimic",
     "isaaclab-teleop",
     "ipywidgets>=8.1.5",
+    # The OpenCV build without FFmpeg that isaacsim-core also installs.
+    "opencv-python-headless-noffmpeg",
     "robomimic @ git+https://github.com/ARISE-Initiative/robomimic.git@v0.4.0 ; sys_platform == 'linux'",
 ]
 
@@ -218,7 +221,7 @@ ovxr = [
 ]
 rlinf = [
     "ray[default]>=2.47.0",
-    "virtualenv>=21.7.13",
+    "virtualenv>=21.17.0",
     "av>=12.3.0",
     "numpydantic>=1.7.0",
     "albumentations>=1.4.18",
@@ -253,7 +256,7 @@ torchvision = "0.26.0"
 ovphysx = "0.8.1.45833638316"
 ovrtx = "0.7.0.1794596436"
 ovstage = "0.4.0.1794520352"
-newton = "1.9.0.dev0"
+newton = "1.9.0rc1"
 warp = "1.20.0"
 
 [tool.ruff]
@@ -443,10 +446,10 @@ override-dependencies = [
     # Isaac Sim 6.2 pins MuJoCo and MuJoCo Warp 3.12; align them with Newton 4.1.
     "mujoco~=4.1.0",
     "mujoco-warp~=4.1.0",
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@838ddf544927333559af894dfba0edb1a9efba04 ; extra != 'optix'",
-    "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@838ddf544927333559af894dfba0edb1a9efba04 ; extra == 'optix'",
+    "newton[sim] @ git+https://github.com/newton-physics/newton.git@ff283c1ce2279bbcb2a021974d0fe3867e014c97 ; extra != 'optix'",
+    "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@ff283c1ce2279bbcb2a021974d0fe3867e014c97 ; extra == 'optix'",
     # Force the Newton-matched schemas over isaacsim's ==0.2.0 pin.
-    "newton-usd-schemas>=0.8.0",
+    "newton-usd-schemas>=0.9.0",
     # isaacsim-asset-isolated and isaacsim-robot-schema 6.2 pin usd-exchange ==2.3.0.
     "usd-exchange==3.0.1",
     # usd-optimize must share usd-exchange's OpenUSD build (26.08); bump the two together.
@@ -458,12 +461,17 @@ override-dependencies = [
     # isaacsim-core 6.2 pins fsspec 2026.2.0, while torch 2.11 requires 2026.6.0.
     "fsspec>=2026.6.0",
     # ovphysx caps packaging at <24 and isaacsim-core pins ==26.0; both caps are
-    # stricter than the code needs, so widening lets them resolve together at 26.0.
-    "packaging>=20,<27",
+    # stricter than the code needs. virtualenv 21.17 (rlinf) requires >=26.3.
+    "packaging>=26.3,<27",
     # isaacsim-kernel 6.2 pins the urllib3 release affected by GHSA-vxq7-64xx-v4gw.
     "urllib3>=2.8.0",
     # isaacsim-core 6.2 pins scipy 1.17.0, whose bundled OpenBLAS crashes when threads fork concurrently.
     "scipy>=1.18.0",
+    # isaacsim-kernel 6.2 caps Pillow at <13 and pins aiohttp 3.14.3, both below their security releases.
+    "pillow>=13.0.0",
+    "aiohttp>=3.14.5",
+    # aiohttp 3.14.5 requires yarl>=1.25.1; isaacsim-kernel 6.2 pins yarl 1.18.3.
+    "yarl>=1.25.1",
 ]
 python-preference = "only-managed"
 package = false
@@ -472,6 +480,7 @@ package = false
 egl-probe = { CMAKE_POLICY_VERSION_MINIMUM = "3.5" }
 
 [tool.uv.sources]
+newton-neural = { index = "pypi-public" }
 ovstorage = { index = "pypi-public" }
 ovphysx = { index = "pypi-public" }
 ovrtx = { index = "pypi-public" }

@@ -332,7 +332,7 @@ def run_simulator(
 
 def main() -> None:
     """Set up and run the Haply teleoperation example."""
-    sim_cfg = sim_utils.SimulationCfg(dt=1 / 200, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(dt=1 / 200)
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
 

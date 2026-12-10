@@ -31,9 +31,8 @@ from isaaclab_visualizers.viser import ViserBackendCfg
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg
 from ..renderers.renderer_cfg import RendererCfg
-from ..renderers.rtx_renderer_cfg import RtxRenderMode, resolve_rtx_render_mode
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
-from ..sensors.camera.camera_cfg import CameraCfg, render_data_types
+from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
@@ -59,8 +58,9 @@ class SimulationLauncher:
     """Starts the process runtime a resolved simulation config requires, and stops it.
 
     A backend package subclasses this and names the subclass in its config's ``launcher_type``.
-    :func:`launch_simulation` constructs it, which starts the runtime, and calls :meth:`close` when the
-    simulation ends.
+    :func:`launch_simulation` calls :meth:`resolve_configs` on every required launcher, then constructs each
+    one, which starts its runtime, and calls :meth:`close` when the simulation ends. Validation alone, such as
+    :func:`validate_launch`, does not import launchers.
     """
 
     device: str | None = None
@@ -80,12 +80,79 @@ class SimulationLauncher:
             exit_code: Exit status of the simulation, for runtimes that end the process.
         """
 
+    @staticmethod
+    def resolve_configs(configs: tuple[Any, ...]) -> None:
+        """Derive this runtime's settings from every consumer the launch declares.
+
+        :func:`launch_simulation` calls this once per required runtime, after :func:`validate_launch` declares
+        every consumer, including implicit viewer cameras, and before any runtime starts. The default leaves the
+        configurations unchanged.
+
+        Args:
+            configs: Configurations collected from the launch, such as physics, renderer, visualizer, and
+                sensor configurations, including nested ones.
+        """
+
 
 def add_launcher_args(parser: argparse.ArgumentParser) -> None:
-    """Add simulation-launcher CLI arguments (``--device``, ``--viz``, etc.) to *parser*.
+    """Add the simulation-launcher options to *parser*.
 
-    The arguments are defined by the Kit launcher, which consumes most of them.
+    The device, logging, reproducibility and visualizer options are defined here. The Kit launcher adds its own
+    options, such as ``--livestream`` and ``--kit_args``.
+
+    * ``device`` (str): The device to run the simulation on: ``cpu``, ``cuda`` (device ID ``0``) or ``cuda:N``.
+    * ``visualizer`` (list[str]): Visualizer backends to run; omit it to run none. A visualizer configured in
+      :attr:`~isaaclab.sim.SimulationCfg.visualizer_cfgs` supplies the settings of its type when selected.
+      Valid options are ``rerun``, ``newton`` (``newton_gl`` is an alias), ``viser`` and ``kit``; several can be
+      given as a comma-delimited list, for example ``--viz rerun,newton,viser``.
+    * ``max_visible_envs`` (int): Caps how many environments the visualizers show. More partial visualization
+      settings are in :class:`~isaaclab.visualizers.VisualizerCfg`.
+
+    Args:
+        parser: Argument parser to extend.
     """
+    arg_group = parser.add_argument_group(
+        "launcher arguments",
+        description="Simulation device, logging, reproducibility and visualizer options.",
+    )
+    arg_group.add_argument(
+        "--device",
+        type=str,
+        default=None,
+        help=(
+            'The device to run the simulation on. Can be "cpu", "cuda", "cuda:N", where N is the device ID.'
+            ' Defaults to the task\'s device, or "cpu" on macOS.'
+        ),
+    )
+    arg_group.add_argument(
+        "--visualizer",
+        "--viz",
+        type=lambda value: value.split(","),
+        default=None,
+        help="Alias for visualizer=NAME (comma-separated names enable multiple viewers).",
+    )
+    arg_group.add_argument(
+        "--verbose",  # Also read from sys.argv by the Kit launcher
+        action="store_true",
+        help="Enable verbose-level log output from the simulation.",
+    )
+    arg_group.add_argument(
+        "--info",  # Also read from sys.argv by the Kit launcher
+        action="store_true",
+        help="Enable info-level log output from the simulation.",
+    )
+    arg_group.add_argument(
+        "--deterministic",
+        action="store_true",
+        default=False,
+        help="Request reproducible simulation and rendering.",
+    )
+    arg_group.add_argument(
+        "--max_visible_envs",
+        type=int,
+        default=argparse.SUPPRESS,
+        help="Caps how many environments the visualizers show.",
+    )
     string_to_callable(_KIT_LAUNCHER).add_launcher_args(parser)
 
 
@@ -305,11 +372,9 @@ def validate_launch(  # noqa: C901
                     if isinstance(viewer.backend, NewtonGLBackendCfg):
                         for option, value in alias_options.items():
                             setattr(viewer.backend, option, value)
-        if livestream or launcher_args.get("xr", False):
+        if livestream:
             if not any(isinstance(viewer.backend, KitBackendCfg) for viewer in node.visualizer_cfgs):
-                node.visualizer_cfgs.append(
-                    template.replace(backend=KitBackendCfg(), headless=bool(launcher_args.get("xr", False)))
-                )
+                node.visualizer_cfgs.append(template.replace(backend=KitBackendCfg(), headless=False))
         node.visualizer_cfgs = [viewer for viewer in node.visualizer_cfgs if viewer.backend]
 
     viewers = [viewer for sim in simulations for viewer in sim.visualizer_cfgs]
@@ -419,28 +484,6 @@ def validate_launch(  # noqa: C901
                 f"Invalid backend combination: {conflict} cannot be used together with Isaac Sim / Kit "
                 f"({', '.join(kit_sources)}). Remove the Kit requirements and use a kitless renderer/visualizer."
             )
-    # Resolve process-wide render modes from all declarations, including nested and viewer cameras.
-    ovrtx_sensors = [
-        node
-        for node in configs
-        if isinstance(node, SensorBaseCfg) and isinstance(getattr(node, "renderer_cfg", None), OVRTXRendererCfg)
-    ]
-    ovrtx_renderers = [
-        cfg for cfg in configs if isinstance(cfg, RendererCfg) and cfg.launcher_type == OVRTXRendererCfg.launcher_type
-    ]
-    camera_modes = {
-        resolve_rtx_render_mode(sensor.render_settings, render_data_types(sensor))[0]
-        for sensor in ovrtx_sensors
-        if isinstance(sensor, CameraCfg)
-    }
-    minimal_only = (
-        camera_modes == {RtxRenderMode.MINIMAL}
-        and all(isinstance(sensor, CameraCfg) for sensor in ovrtx_sensors)
-        and all(any(sensor.renderer_cfg == renderer for sensor in ovrtx_sensors) for renderer in ovrtx_renderers)
-    )
-    for renderer in ovrtx_renderers:
-        if isinstance(renderer, OVRTXRendererCfg):
-            renderer._minimal_only = minimal_only
     launcher_args["livestream"] = livestream
 
     return configs, kit_sources
@@ -496,23 +539,16 @@ def launch_simulation(
         launcher_args["device"] = f"cuda:{local_rank}" if local_rank < num_visible_gpus else "cuda:0"
         set_cuda_device(launcher_args["device"])
         logger.info("Distributed device resolved to %s (local_rank=%d)", launcher_args["device"], local_rank)
-    if (
-        sys.platform == "darwin"
-        and launcher_args.get("device") == "cpu"
-        and not launcher_args.get("device_explicit", False)
-    ):
-        # the --device default on macOS, which has no CUDA
+    if sys.platform == "darwin" and not launcher_args.get("device"):
         logger.warning("No --device given; using 'cpu' because macOS has no CUDA.")
+        launcher_args["device"] = "cpu"
     if sim_cfg is not None:
         launcher_args["device"] = launcher_args.get("device") or sim_cfg.device
 
     livestream = launcher_args.get("livestream", -1)
     livestream = int(os.environ.get("LIVESTREAM", 0) if livestream is None or int(livestream) < 0 else livestream)
-    xr = (
-        launcher_args.get("xr", False) is True or os.environ.get("XR", "0") == "1"
-    )  # the XR flag or environment variable
-    if kit_sources and not livestream and not xr:
-        # Livestreaming and XR need Kit and have no replacement yet, so they do not warn.
+    if kit_sources and not livestream:
+        # Livestreaming needs Kit and has no replacement yet, so it does not warn.
         warnings.warn(
             f"Running on Isaac Sim (Kit) is deprecated in 3.1 and will be removed in 3.2 ({', '.join(kit_sources)}). "
             "Use Newton or OvPhysX physics, the OVRTX or Newton Warp renderer, and the Newton GL visualizer.",
@@ -525,7 +561,11 @@ def launch_simulation(
         for node in configs
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type
     ]
-    launchers = [string_to_callable(launcher_type)(launcher_args) for launcher_type in dict.fromkeys(launcher_types)]
+    launcher_classes = [string_to_callable(launcher_type) for launcher_type in dict.fromkeys(launcher_types)]
+    # Every runtime resolves its settings before the first one starts.
+    for launcher_class in launcher_classes:
+        launcher_class.resolve_configs(configs)
+    launchers = [launcher_class(launcher_args) for launcher_class in launcher_classes]
     # after the launchers, so a started Kit already backs the settings
     device = launcher_args.get("device")
     for launcher in launchers:

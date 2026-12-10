@@ -169,23 +169,8 @@ Select the tab that matches your input device:
 
    .. tab-item:: XR Headset (Meta Quest / Pico)
 
-      When using hand tracking via an XR headset, use the absolute action space
-      variant of the task and omit ``--teleop_device``. The Isaac Capture pipeline
-      is activated automatically via the ``--xr`` flag.
-
-      .. code:: bash
-
-         uv run --extra teleop,isaacsim isaaclab teleop record \
-         --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
-         --viz kit \
-         --dataset_file ./datasets/dataset.hdf5 \
-         --num_demos 10 \
-         --xr
-
-      .. note::
-
-         Ensure CloudXR is configured and the headset is connected before running.
-         See :ref:`cloudxr-teleoperation` for setup instructions.
+      XR recording of this task used Kit XR (``--xr``), which was removed. The task does not
+      support OVXR yet; see :ref:`ovxr-teleoperation` for the tasks that do.
 
 .. important::
    The order of the stacked cubes should be blue (bottom), red (middle), green (top).
@@ -222,7 +207,7 @@ Step 2: Synthetic Data Generation using Isaac Lab Mimic
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 We provide a pre-recorded HDF5 dataset containing 10 human demonstrations for the cube stacking task
-here: `[Cube Stacking Human Dataset] <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Mimic/franka_stack_datasets/dataset.hdf5>`__.
+here: `[Cube Stacking Human Dataset] <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Mimic/franka_stack_datasets/dataset.hdf5>`__.
 If you skipped :ref:`Step 1: Human Data Collection <teleop-imitation-step-1-human-data-collection>`, you can download this dataset and use it in the remaining tutorial steps.
 
 Place the dataset in the ``IsaacLab/datasets`` folder. You may need to create the folder if you skipped Step 1 and

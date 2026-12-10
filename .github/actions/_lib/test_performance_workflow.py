@@ -76,7 +76,7 @@ const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
     const needs = {
       build: {result: 'success'},
       changes: {outputs: {activated: outputs.activated, should_run: 'true'}},
-      config: {outputs: {paired_base_commit: 'base', base_image_config_outcome: 'success'}},
+      config: {outputs: {paired_base_commit: 'base'}},
     };
     const event = {event_name: eventName, run_attempt: '1', event: context.payload};
     const evaluate = code => new Function('needs', 'github', 'fromJSON', `return (${code})`)(needs, event, JSON.parse);

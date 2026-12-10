@@ -260,7 +260,7 @@ class VisualizationMarkers:
             return
 
         # Markers need the Kit (USD) backend to appear in any rendered frame: a native GUI window,
-        # RTX sensor rendering, XR, headless offscreen video capture (``has_offscreen_render``), or
+        # RTX sensor rendering, headless offscreen video capture (``has_offscreen_render``), or
         # a Kit-pumping visualizer. Note that this deliberately does NOT use ``sim.is_rendering``,
         # which is also true for non-Kit visualizers (e.g. ``newton``) that never pump Kit's
         # ``app.update()``. Standing up the Kit backend for such a visualizer leaves its raw USD
@@ -270,7 +270,6 @@ class VisualizationMarkers:
         needs_kit_backend = (
             sim.has_gui
             or bool(sim.get_setting("/isaaclab/render/rtx_sensors"))
-            or bool(sim.get_setting("/isaaclab/xr/enabled"))
             or getattr(sim, "has_offscreen_render", False)
             or any(
                 viz.supports_markers() and viz.pumps_app_update() and viz.cfg.enable_markers for viz in sim.visualizers

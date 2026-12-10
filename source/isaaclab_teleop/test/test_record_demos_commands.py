@@ -105,7 +105,6 @@ def test_recording_notifies_teleop_when_environment_zero_resets_itself(terminate
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
-        (["--xr", "--ovxr"], "mutually exclusive"),
         (["--ovxr_step_hz", "20"], "requires --ovxr"),
         (["--ovxr", "--ovxr_step_hz", "nan"], "finite and non-negative"),
         (["--ovxr_desktop_mirror"], "--ovxr_desktop_mirror requires --ovxr"),
@@ -221,7 +220,6 @@ def test_recording_ovxr_presentation_options_reach_session_construction(monkeypa
     The GPU selection reaches the one renderer configuration shared by the stereo session and its PiP camera.
     """
     import contextlib
-    from types import SimpleNamespace
 
     # These adapter tests require the OVRTX runtime and the optional Capture OVXR session module.
     pytest.importorskip("ovrtx")
@@ -257,9 +255,6 @@ def test_recording_ovxr_presentation_options_reach_session_construction(monkeypa
 
     monkeypatch.setattr(record_demos, "launch_simulation", launch)
     monkeypatch.setattr(record_demos, "has_kit", lambda: False)
-    monkeypatch.setattr(
-        isaaclab_teleop.XrCameraFeedSession, "prepare", lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None)
-    )
     monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
     monkeypatch.setattr(SimulationContext, "instance", lambda: None)
     with pytest.raises(SessionReached):
@@ -288,7 +283,7 @@ def test_instruction_display_logs_new_messages_without_kit_labels(caplog):
 
     from isaaclab_teleop.entrypoints._instruction_display import InstructionDisplay
 
-    display = InstructionDisplay(xr=False)
+    display = InstructionDisplay()
     with caplog.at_level(logging.INFO, logger="isaaclab_teleop.entrypoints._instruction_display"):
         display.show_subtask("Current objective: stack")
         display.show_subtask("Current objective: stack")

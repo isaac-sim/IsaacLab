@@ -226,9 +226,9 @@ class SuccessRateTracker:
         """Whether the tracker has seen exactly a full iteration's worth of steps.
 
         Assumes :meth:`record_step` is called exactly once per env step. This property is
-        used only by the rsl_rl wrapper (whose patched ``env.step`` calls
-        :meth:`record_step` once per env step); the rl_games observer ends iterations
-        directly via ``after_steps`` and does not use this property.
+        used only by the raw Gymnasium wrapper (whose patched ``env.step`` calls
+        :meth:`record_step` once per env step); the rsl_rl wrapper and rl_games observer
+        end iterations from their runner's own iteration hooks.
         Integrations that call :meth:`record_step` more or fewer times per env step will
         break iteration accounting.
         """

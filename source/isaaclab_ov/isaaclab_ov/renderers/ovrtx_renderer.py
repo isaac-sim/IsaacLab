@@ -54,19 +54,7 @@ import isaaclab.utils.warp  # noqa: F401  # initializes Warp runtime
 os.environ["OVRTX_SKIP_USD_CHECK"] = "1"
 
 
-from ovrtx import (
-    AttributeFilterMode,
-    BindingFlag,
-    DataAccess,
-    Device,
-    FilterKind,
-    PrimMode,
-    Renderer,
-    RendererConfig,
-    RenderProductSetOutputs,
-    Semantic,
-    TextureStreamingMode,
-)
+from ovrtx import Device, Renderer, RendererConfig, RenderProductSetOutputs, Semantic, TextureStreamingMode
 from PIL import Image
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
@@ -90,7 +78,6 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_map,
     decode_stable_id_semantic_id_map,
 )
-from isaaclab_ov.renderers.ovrtx_compat import uses_ovrtx_08
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
@@ -118,6 +105,13 @@ from isaaclab_ov.stage import (
     xform_tensor_from_numpy,
     xform_tensor_from_warp,
 )
+
+from ..ovstage_compat import usd_population
+from .ovrtx_compat import requires_ovstage, uses_ovrtx_08, validate_ovrtx_installation, validate_ovrtx_stage_route
+
+# OVRTX 1.0 drops renderer-owned scene bindings; it renders only from an attached OVStage.
+if TYPE_CHECKING or not requires_ovstage():
+    from ovrtx import AttributeFilterMode, BindingFlag, DataAccess, FilterKind, PrimMode
 
 if TYPE_CHECKING:
     from ovrtx import AttributeBinding, FrameOutput, Operation, PendingFetch, RenderVarOutput
@@ -326,6 +320,8 @@ class OVRTXBackend:
 
     def __init__(self, cfg: OVRTXBackendCfg):
         global _started_native_cfg
+        validate_ovrtx_stage_route(use_ovstage=cfg.use_ovstage)
+        validate_ovrtx_installation()
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
@@ -646,6 +642,7 @@ class OVRTXRenderer(BaseRenderer):
 
     def prepare_native_resources(self, *, use_ovstage: bool, share_ovstage: bool) -> None:
         """Acquire the configured engine and its stage after clone routing settles scene ownership."""
+        validate_ovrtx_stage_route(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
         read_gpu_transforms = os.environ.get("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1").strip()
         if read_gpu_transforms not in {"0", "1"}:
             raise ValueError(f"Invalid ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS: {read_gpu_transforms!r}. Expected 0 or 1.")
@@ -919,10 +916,11 @@ class OVRTXRenderer(BaseRenderer):
 
         try:
             if self.backend.cfg.use_ovstage:
-                reference = ovstage.population.add_usd_reference_from_string(self.scene.stage, usd, f"/{scope}")
+                population = usd_population()
+                reference = population.add_usd_reference_from_string(self.scene.stage, usd, f"/{scope}")
                 render_data.resources.callback(self._remove_usd_reference, reference)
 
-                ovstage.population.apply_usd_changes(self.scene.stage, ordinal=self.scene.ordinal)
+                population.apply_usd_changes(self.scene.stage, ordinal=self.scene.ordinal)
 
                 with self.scene.query([product_path]) as query:
                     self.scene.stage.write_attribute(
@@ -2062,13 +2060,12 @@ class OVRTXRenderer(BaseRenderer):
         for data in self.backend.unrendered:
             if data.searches_split and len(data.products) > 1:
                 logger.warning(
-                    "The first frame failed while camera %s rendered all %d environments in one render product."
+                    "The first frame failed while camera %s rendered all %d environments in one render product;"
+                    " the renderer errors above came from that frame."
                     " A render product renders the images of a group of environments."
                     " The camera now uses %d render products with at most %d environments each."
                     " Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=%d to skip this search."
                     " This saves startup time and gives the same groups on every GPU."
-                    " It can also save GPU memory,"
-                    " because the failed tries stay in the scene until the camera is removed."
                     " If several camera sensors warn, set the smallest value.",
                     data.spec.cfg.prim_path,
                     data.num_envs,
@@ -2262,9 +2259,10 @@ class OVRTXRenderer(BaseRenderer):
         if self.cfg.temp_usd_dir is not None:
             _write_combined_stage(Path(self.cfg.temp_usd_dir), usd)
         if self.backend.cfg.use_ovstage:
-            reference = ovstage.population.add_usd_reference_from_string(self.scene.stage, usd, f"/{scope}")
+            population = usd_population()
+            reference = population.add_usd_reference_from_string(self.scene.stage, usd, f"/{scope}")
             render_data.resources.callback(self._remove_usd_reference, reference)
-            ovstage.population.apply_usd_changes(self.scene.stage, ordinal=self.scene.ordinal)
+            population.apply_usd_changes(self.scene.stage, ordinal=self.scene.ordinal)
             # USD references drop external camera targets; author the relationship in Fabric.
             for product in render_data.products:
                 with self.scene.query([product.path]) as query:
@@ -2294,8 +2292,9 @@ class OVRTXRenderer(BaseRenderer):
 
     def _remove_usd_reference(self, reference: int) -> None:
         """Publish removal of a private USD reference at the shared stage's current ordinal."""
-        ovstage.population.remove_usd(self.scene.stage, reference)
-        ovstage.population.apply_usd_changes(self.scene.stage, ordinal=self.scene.ordinal)
+        population = usd_population()
+        population.remove_usd(self.scene.stage, reference)
+        population.apply_usd_changes(self.scene.stage, ordinal=self.scene.ordinal)
 
     def close(self) -> None:
         """Complete borrowed-buffer reads and release bindings; the registry owns the native engine."""
@@ -2444,9 +2443,10 @@ class OVRTXMesh:
             self._native_resources.close()
             usd = self.stage.GetRootLayer().ExportToString()
             if self.renderer.backend.cfg.use_ovstage:
-                reference = ovstage.population.add_usd_reference_from_string(self.renderer.scene.stage, usd, self.path)
+                population = usd_population()
+                reference = population.add_usd_reference_from_string(self.renderer.scene.stage, usd, self.path)
                 self._native_resources.callback(self.renderer._remove_usd_reference, reference)
-                ovstage.population.apply_usd_changes(self.renderer.scene.stage, ordinal=self.renderer.scene.ordinal)
+                population.apply_usd_changes(self.renderer.scene.stage, ordinal=self.renderer.scene.ordinal)
                 self.query = self._native_resources.enter_context(self.renderer.scene.query([self.path]))
             else:
                 reference = self.renderer.backend.renderer.add_usd_reference_from_string(usd, self.path)
@@ -2581,11 +2581,10 @@ class OVRTXMarkers:
                 usd = self._stage.GetRootLayer().ExportToString()
                 with self._resources:
                     if renderer.backend.cfg.use_ovstage:
-                        reference = ovstage.population.add_usd_reference_from_string(
-                            renderer.scene.stage, usd, self._path
-                        )
+                        population = usd_population()
+                        reference = population.add_usd_reference_from_string(renderer.scene.stage, usd, self._path)
                         self._resources.callback(renderer._remove_usd_reference, reference)
-                        ovstage.population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
+                        population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
                         self._root_query = self._resources.enter_context(renderer.scene.query([self._path]))
                         self._query = self._resources.enter_context(renderer.scene.query(paths))
                     else:

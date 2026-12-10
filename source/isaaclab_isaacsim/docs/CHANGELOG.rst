@@ -3,6 +3,36 @@ Changelog
 
 .. towncrier release notes start
 
+19.0.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :meth:`~isaaclab_isaacsim.app.KitLauncher.add_launcher_args` to add only the Kit options
+  (``--livestream``, ``--experience``, ``--kit_args`` and the animation recording options). Use
+  :func:`isaaclab.app.add_launcher_args`, which adds these and the device, logging, reproducibility and
+  visualizer options.
+* Changed the Kit launcher to use ``cuda:0`` when neither ``--device`` nor a simulation configuration selects a device.
+
+Removed
+^^^^^^^
+
+* Removed the Kit XR launch mode: the ``--xr`` launcher option, the ``XR`` environment variable and the
+  ``isaaclab.python.xr.openxr`` experience files. Use ``--ovxr`` on the teleoperation commands. Setting ``XR``
+  now logs a warning.
+
+
+18.0.1 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab_isaacsim.app.KitLauncher` leaving temporary rewritten USD layers behind when Kit
+  terminates the process on close.
+
+
 18.0.0 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~~
 

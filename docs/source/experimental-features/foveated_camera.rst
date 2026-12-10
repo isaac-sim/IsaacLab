@@ -7,13 +7,19 @@ Foveated Camera
 
 A :class:`~sensors.FoveatedCamera` samples densely at its fixation and sparsely in the periphery.
 The `fovi <https://nblauch.github.io/fovi>`__ library places the viewing rays. Moving the gaze rotates them
-relative to the physical camera's mount. The ``foveated-camera`` example lets you explore the scene below by moving
-the camera and steering its gaze; the bracketed options render the retina with OVRTX, whose first frame can take
-several minutes with a cold shader cache:
+relative to the physical camera's mount. Run the ``foveated-camera`` example with the default
+Newton Warp renderer to explore the scene by moving the camera and steering its gaze.
 
 .. code-block:: bash
 
-   uv run --extra fovi [--extra ovrtx] isaaclab example foveated-camera [renderer=ovrtx]
+   uv run --extra fovi isaaclab example foveated-camera
+
+To render the retina with OVRTX, use the command below. The first frame can take several minutes
+with a cold shader cache.
+
+.. code-block:: bash
+
+   uv run --extra fovi --extra ovrtx isaaclab example foveated-camera renderer=ovrtx
 
 The Newton viewer shows the camera's image, the foveated camera's cortical view (see `Sampling`_), covered at launch by
 a window that shows the fisheye on a curved viewing sphere beside that view: the green lens boundary follows the camera
