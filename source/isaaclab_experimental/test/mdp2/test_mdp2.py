@@ -2915,6 +2915,34 @@ def test_python_action_hooks_write_only_where_their_action_applies():
         build(write(1.0), lambda action, target: target.fill_(2.0), "torch")
 
 
+def test_action_terms_fill_their_cache_at_startup_and_cannot_be_random():
+    """An action term's init hook runs at startup, such as to allocate the buffers that its hooks launch into, so that
+    no allocation happens in a CUDA graph. Action terms cannot draw random numbers."""
+
+    def init(ctx, *, value):
+        ctx.cache["value"] = torch.full((ctx.num_worlds,), value, device=DEVICE)
+
+    def compute(action, target, cache, mask):
+        target[:, 0] = cache["value"]
+
+    term = mdp2.Term(torch=compute, shape=("worlds", 1), init=init)
+    act = mdp2.Action(term, outputs={"target": robot.joint_effort_target}, params={"value": 3.0})
+    scene = PointMassScene(num_worlds=2, joint_names=("a",), device=DEVICE)
+    builder = mdp2.MDPBuilder(scene.schema)
+    builder.add_task(mdp2.TaskCfg(actions={"act": act}))
+    mdp = builder.finalize(device=DEVICE, backend="warp")
+    state = mdp.state(scene)
+    mdp2.startup(mdp, state)
+    mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(torch.zeros(2, mdp.action_dim, device=DEVICE))))
+    assert scene.data("robot", "joint_effort_target").torch[:, 0].tolist() == [3.0, 3.0]
+
+    random = mdp2.Action(dataclasses.replace(term, random=True), outputs={"target": robot.joint_effort_target})
+    builder = mdp2.MDPBuilder(scene.schema)
+    builder.add_task(mdp2.TaskCfg(actions={"act": dataclasses.replace(random, params={"value": 3.0})}))
+    with pytest.raises(ValueError, match="action terms cannot be random"):
+        builder.finalize(device=DEVICE, backend="warp")
+
+
 def test_choice_draws_one_subtask_per_episode_and_world():
     """A choice draws one subtask per world at each reset, by its weights: only that subtask's uses run, the task is
     done once it is, and its ``stage`` is the drawn subtask."""

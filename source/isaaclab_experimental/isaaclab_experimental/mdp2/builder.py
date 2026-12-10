@@ -1210,8 +1210,10 @@ def _check_action(
     the actions that its outputs name.
     """
     term = entry.cfg.term
-    if term.random or term.init is not None:
-        errors.append(f"{entry}: action terms cannot be random or have an init hook.")
+    if term.random:
+        # Actions apply before every physics step, which would draw from the stream as often; a value drawn per
+        # episode, such as a delay, is a command.
+        errors.append(f"{entry}: action terms cannot be random; draw per-episode values with a command.")
     if output_shape is not None and len(output_shape) != 1:
         errors.append(f"{entry}: an action's shape is ('worlds', columns), got {term.shape}.")
     if isinstance(term, ExternalTerm) and (output_shape != (0,) or outputs or not supplies):

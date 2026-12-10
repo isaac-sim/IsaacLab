@@ -32,3 +32,5 @@
   :attr:`~isaaclab_experimental.mdp2.MDP.final_reset_writes` after a reset.
 * Changed :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states` to build its states after the startup events and
   their commit, as MDP1 resets do, so that generated states see the scene that the startup events randomized.
+* Changed action terms to accept an ``init`` hook, such as to allocate the buffers that their hooks launch into at
+  startup rather than in a CUDA graph. Action terms still cannot be random: a value drawn per episode is a command.
