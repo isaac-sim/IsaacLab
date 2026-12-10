@@ -139,6 +139,7 @@ def run_live_workflow(monkeypatch):
         vars(session).setdefault("start_render_worker", lambda *_args, **_kwargs: started)
         vars(session).setdefault("close", lambda: None)
         vars(env).setdefault("close", lambda: None)
+        vars(env).setdefault("device", "cpu")
         env.unwrapped = env
         env.scene = SimpleNamespace(env_prim_paths=["/World/envs/env_0"])
         env.sim.device = "cpu"
@@ -440,6 +441,7 @@ def run_record_workflow(monkeypatch):
         session.external_oxr_handles = lambda: None
         vars(session).setdefault("close", lambda: events.append("xr-close"))
         vars(session).setdefault("report_host_timing", lambda *_args: None)
+        vars(env).setdefault("device", "cpu")
         env.unwrapped = env
         monkeypatch.setattr(
             record_demos,
@@ -989,7 +991,7 @@ def test_teleop_launcher_preserves_the_resolved_physics_configuration(monkeypatc
     physics_cfg.solver_cfg.nconmax = 4096
     physics_cfg.solver_cfg.njmax = 1536
     env_cfg = SimpleNamespace(
-        sim=SimpleNamespace(physics=physics_cfg),
+        sim=SimpleNamespace(physics=physics_cfg, device="cpu"),
         scene=SimpleNamespace(),
         terminations=SimpleNamespace(time_out=None),
         isaac_teleop=IsaacTeleopCfg(),

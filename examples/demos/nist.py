@@ -582,7 +582,6 @@ def main() -> None:
         map_location=args.device,
     ).eval()
     cfg = NistEnvCfg(scene=NistSceneCfg(num_envs=args.num_envs))
-    cfg.sim.device = args.device
     cfg.sim.visualizer_cfgs = VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx"))
     print("Assets:", ", ".join(part.name for part in cfg.assemblies), flush=True)
     with launch_simulation(cfg=cfg, launcher_args=args) as physics:

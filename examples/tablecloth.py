@@ -45,7 +45,7 @@ parser.add_argument(
 add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
-if not args_cli.device.startswith("cuda"):
+if args_cli.device == "cpu":
     parser.error("This graph-captured example requires a CUDA device.")
 if any(not math.isfinite(speed) or speed <= 0 for speed in args_cli.speeds):
     parser.error("--speeds must contain positive finite values.")

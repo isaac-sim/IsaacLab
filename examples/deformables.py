@@ -232,7 +232,7 @@ def run_simulator(sim: "sim_utils.SimulationContext", entities: dict[str, "Defor
 
 def main():
     """Main function."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
     with launch_simulation(sim_cfg, args_cli) as physics_cfg:
         # Tune the CLI-selected backend for this example.
         if args_cli.physics == "newton_vbd":

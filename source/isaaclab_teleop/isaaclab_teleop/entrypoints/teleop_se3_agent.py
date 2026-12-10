@@ -242,6 +242,34 @@ def _resolve_env_cfg() -> tuple[
         # add termination condition for reaching the goal otherwise the environment won't reset
         env_cfg.terminations.object_reached_goal = DoneTerm(func=mdp.object_reached_goal)
 
+    teleop_cfg = select_teleop_cfg(
+        env_cfg,
+        args_cli.teleop_device,
+        {
+            "keyboard": se3_keyboard_teleop_cfg(
+                pos_sensitivity=0.05 * args_cli.sensitivity,
+                rot_sensitivity=0.05 * args_cli.sensitivity,
+                sim_device=env_cfg.sim.device,
+            ),
+            "spacemouse": se3_spacemouse_teleop_cfg(
+                pos_sensitivity=0.05 * args_cli.sensitivity,
+                rot_sensitivity=0.05 * args_cli.sensitivity,
+                sim_device=env_cfg.sim.device,
+            ),
+            "gamepad": se3_gamepad_teleop_cfg(
+                pos_sensitivity=0.1 * args_cli.sensitivity,
+                rot_sensitivity=0.1 * args_cli.sensitivity,
+                sim_device=env_cfg.sim.device,
+            ),
+        },
+        env_cfg.sim.device,
+    )
+    if isinstance(teleop_cfg, IsaacTeleopCfg):
+        env_cfg.isaac_teleop = teleop_cfg
+
+    use_isaac_teleop = isinstance(teleop_cfg, IsaacTeleopCfg)
+    if args_cli.using_ovxr and not use_isaac_teleop:
+        raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
     selected_cameras = ()
     if args_cli.using_ovxr:
         if args_cli.ovxr_camera_feed is not None:
@@ -252,38 +280,9 @@ def _resolve_env_cfg() -> tuple[
             )
         env_cfg = prepare_ovxr_launch(env_cfg, args_cli.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
     # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
-    configs, kit_sources = validate_launch(env_cfg, args_cli)
+    configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
     if args_cli.using_ovxr:
         reject_ovxr_runtime_conflicts(configs, kit_sources)
-
-    teleop_cfg = select_teleop_cfg(
-        env_cfg,
-        args_cli.teleop_device,
-        {
-            "keyboard": se3_keyboard_teleop_cfg(
-                pos_sensitivity=0.05 * args_cli.sensitivity,
-                rot_sensitivity=0.05 * args_cli.sensitivity,
-                sim_device=args_cli.device,
-            ),
-            "spacemouse": se3_spacemouse_teleop_cfg(
-                pos_sensitivity=0.05 * args_cli.sensitivity,
-                rot_sensitivity=0.05 * args_cli.sensitivity,
-                sim_device=args_cli.device,
-            ),
-            "gamepad": se3_gamepad_teleop_cfg(
-                pos_sensitivity=0.1 * args_cli.sensitivity,
-                rot_sensitivity=0.1 * args_cli.sensitivity,
-                sim_device=args_cli.device,
-            ),
-        },
-        args_cli.device,
-    )
-    if isinstance(teleop_cfg, IsaacTeleopCfg):
-        env_cfg.isaac_teleop = teleop_cfg
-
-    use_isaac_teleop = isinstance(teleop_cfg, IsaacTeleopCfg)
-    if args_cli.using_ovxr and not use_isaac_teleop:
-        raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
     if use_isaac_teleop and teleop_cfg.prepare_environment is not None:
         teleop_cfg.prepare_environment(env_cfg)
     return env_cfg, teleop_cfg, use_isaac_teleop, selected_cameras
@@ -428,7 +427,7 @@ def run_teleoperation(  # noqa: C901
             teleop_interface = create_teleop_device(
                 teleop_cfg,
                 env_prim_path=env.scene.env_prim_paths[0],
-                sim_device=args_cli.device,
+                sim_device=env.device,
                 callbacks=teleoperation_callbacks,
                 visualizers=env.sim.visualizers,
                 cloudxr_env_file=(None if args_cli.using_ovxr else args_cli.cloudxr_env),

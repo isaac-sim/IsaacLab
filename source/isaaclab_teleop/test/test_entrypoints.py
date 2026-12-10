@@ -30,7 +30,7 @@ def test_surface_gripper_workflows_keep_the_task_cpu_device(monkeypatch, tmp_pat
 
     @contextmanager
     def launch(cfg, args):
-        devices.append((cfg.sim.device, args.device))
+        devices.append(cfg.sim.device)
         yield
 
     def run(cfg, *args, **kwargs):
@@ -43,7 +43,7 @@ def test_surface_gripper_workflows_keep_the_task_cpu_device(monkeypatch, tmp_pat
     monkeypatch.setattr(sys, "argv", ["teleop"])
     module._parse_args(options)
     module.main()
-    assert devices == [("cpu", "cpu"), "cpu"]
+    assert devices == ["cpu", "cpu"]
 
 
 def test_live_entrypoint_preserves_resolved_camera_selection(monkeypatch):

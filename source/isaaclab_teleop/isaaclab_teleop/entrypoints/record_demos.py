@@ -366,6 +366,24 @@ def create_environment_config(
         logger.error(f"Failed to parse environment configuration: {e}")
         exit(1)
 
+    teleop_cfg = select_teleop_cfg(
+        env_cfg,
+        args_cli.teleop_device,
+        {
+            "keyboard": se3_keyboard_teleop_cfg(
+                pos_sensitivity=0.2, rot_sensitivity=0.5, sim_device=env_cfg.sim.device
+            ),
+            "spacemouse": se3_spacemouse_teleop_cfg(
+                pos_sensitivity=0.2, rot_sensitivity=0.5, sim_device=env_cfg.sim.device
+            ),
+        },
+        env_cfg.sim.device,
+    )
+    if isinstance(teleop_cfg, IsaacTeleopCfg):
+        env_cfg.isaac_teleop = teleop_cfg
+    elif args_cli.using_ovxr:
+        raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
+
     from isaaclab.app import validate_launch
 
     selected_cameras = ()
@@ -377,29 +395,16 @@ def create_environment_config(
                 env_cfg, args_cli, ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus)
             )
         env_cfg = prepare_ovxr_launch(env_cfg, env_cfg.scene.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
-    configs, kit_sources = validate_launch(env_cfg, args_cli)
-    if args_cli.using_ovxr:
-        reject_ovxr_runtime_conflicts(configs, kit_sources)
 
-    teleop_cfg = select_teleop_cfg(
-        env_cfg,
-        args_cli.teleop_device,
-        {
-            "keyboard": se3_keyboard_teleop_cfg(pos_sensitivity=0.2, rot_sensitivity=0.5, sim_device=args_cli.device),
-            "spacemouse": se3_spacemouse_teleop_cfg(
-                pos_sensitivity=0.2, rot_sensitivity=0.5, sim_device=args_cli.device
-            ),
-        },
-        args_cli.device,
-    )
     if isinstance(teleop_cfg, IsaacTeleopCfg):
-        env_cfg.isaac_teleop = teleop_cfg
-    elif args_cli.using_ovxr:
-        raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
-
-    # Preparation may select the task's action policy, which the recording loop applies.
-    if isinstance(teleop_cfg, IsaacTeleopCfg) and teleop_cfg.prepare_environment is not None:
-        teleop_cfg.prepare_environment(env_cfg)
+        if args_cli.using_ovxr or teleop_cfg.prepare_environment is not None:
+            # Resolve automatic backend choices that the preparation hook depends on.
+            configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
+            if args_cli.using_ovxr:
+                reject_ovxr_runtime_conflicts(configs, kit_sources)
+        # Preparation may select the task's action policy, which the recording loop applies.
+        if teleop_cfg.prepare_environment is not None:
+            teleop_cfg.prepare_environment(env_cfg)
 
     # Extract the success condition for manual evaluation in the main loop. Keep
     # an inert term registered under the same name so rewards and other manager
@@ -648,7 +653,7 @@ def run_simulation_loop(  # noqa: C901
         teleop_interface = create_teleop_device(
             teleop_cfg,
             env_prim_path=env.scene.env_prim_paths[0],
-            sim_device=args_cli.device,
+            sim_device=env.device,
             callbacks=teleoperation_callbacks,
             visualizers=env.sim.visualizers,
             # The OVXR session owns CloudXR and lends its OpenXR handles to the input device.
