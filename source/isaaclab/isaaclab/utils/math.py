@@ -1774,32 +1774,22 @@ def pose_in_A_to_pose_in_B(pose_in_A: torch.Tensor, pose_A_in_B: torch.Tensor) -
 
 
 def quat_slerp(q1: torch.Tensor, q2: torch.Tensor, tau: float | torch.Tensor) -> torch.Tensor:
-    """Performs spherical linear interpolation (SLERP) between two quaternions or batches of quaternions.
+    """Performs spherical linear interpolation (SLERP) between unit quaternions along the shortest arc.
 
-    Inputs are normalized and interpolated along the shortest arc. Nearly colinear pairs fall back to
-    normalized linear interpolation, which keeps values and gradients finite.
+    SLERP is the box-plus of ``q1`` with the scaled box-minus from ``q1`` to ``q2``.
 
     Args:
-        q1: First quaternion in (x, y, z, w) format. Shape is ``(..., 4)``.
-        q2: Second quaternion in (x, y, z, w) format. Shape is ``(..., 4)``, broadcastable with ``q1``.
+        q1: First unit quaternion in (x, y, z, w) format. Shape is ``(..., 4)``.
+        q2: Second unit quaternion in (x, y, z, w) format. Shape is ``(..., 4)``, broadcastable with ``q1``.
         tau: Interpolation coefficient between 0 (``q1``) and 1 (``q2``). A float, or a tensor of shape
             ``(..., 1)`` broadcastable with the quaternion batch shape.
 
     Returns:
-        Interpolated unit quaternion in (x, y, z, w) format. Shape is ``(..., 4)``.
+        Interpolated quaternion in (x, y, z, w) format with non-negative real part. Shape is ``(..., 4)``.
     """
-    q1 = torch.nn.functional.normalize(q1, dim=-1)
-    q2 = torch.nn.functional.normalize(q2, dim=-1)
-    dot = (q1 * q2).sum(dim=-1, keepdim=True)
-    q2 = torch.where(dot < 0.0, -q2, q2)
-    dot = dot.abs()
-    # Near-colinear pairs use LERP; zeroing their acos input keeps sin(theta) = 1 and autograd finite.
-    close = dot > 1.0 - 8.0 * torch.finfo(dot.dtype).eps
-    theta = torch.acos(torch.where(close, 0.0, dot))
-    sin_theta = torch.sin(theta)
-    w1 = torch.where(close, 1.0 - tau, torch.sin((1.0 - tau) * theta) / sin_theta)
-    w2 = torch.where(close, tau, torch.sin(tau * theta) / sin_theta)
-    return torch.nn.functional.normalize(w1 * q1 + w2 * q2, dim=-1)
+    q1, q2 = torch.broadcast_tensors(q1, q2)
+    delta = tau * quat_box_minus(q2, q1)
+    return quat_box_plus(q1.expand(*delta.shape[:-1], 4), delta)
 
 
 def interpolate_rotations(R1: torch.Tensor, R2: torch.Tensor, num_steps: int, axis_angle: bool = True) -> torch.Tensor:

@@ -893,12 +893,10 @@ def test_yaw_quat(device):
 
 @pytest.mark.parametrize("device", test_devices())
 def test_quat_slerp(device):
-    """SLERP matches SciPy for single and batched non-unit inputs and has finite gradients at colinear pairs."""
+    """SLERP matches SciPy for single and batched inputs and has finite gradients at colinear pairs."""
     rng = np.random.default_rng(42)
     q1_np = scipy_tf.Rotation.random(6, random_state=rng).as_quat()
     q2_np = scipy_tf.Rotation.random(6, random_state=rng).as_quat()
-    # Align hemispheres so SciPy's SLERP returns the same quaternion sign.
-    q2_np[(q1_np * q2_np).sum(-1) < 0] *= -1
     taus_np = rng.uniform(0.0, 1.0, size=6)
     expected = np.stack(
         [
@@ -906,11 +904,12 @@ def test_quat_slerp(device):
             for a, b, t in zip(q1_np, q2_np, taus_np)
         ]
     ).reshape(2, 3, 4)
+    expected *= np.sign(expected[..., 3:])
 
     q1 = torch.tensor(q1_np, device=device, dtype=torch.float64).reshape(2, 3, 4)
     q2 = torch.tensor(q2_np, device=device, dtype=torch.float64).reshape(2, 3, 4)
     tau = torch.tensor(taus_np, device=device, dtype=torch.float64).reshape(2, 3, 1)
-    out = math_utils.quat_slerp(q1 * 3.0, q2 * 0.5, tau)
+    out = math_utils.quat_slerp(q1, q2, tau)
     np.testing.assert_array_almost_equal(out.cpu().numpy(), expected, decimal=DECIMAL_PRECISION)
 
     # A single pair with a float weight, without mutating the inputs.

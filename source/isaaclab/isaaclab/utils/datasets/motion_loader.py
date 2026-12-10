@@ -163,11 +163,11 @@ def resample_motion(motion: dict[str, torch.Tensor], source_fps: float, target_f
     """
     if not all(np.isfinite(rate) and rate > 0 for rate in (source_fps, target_fps)):
         raise ValueError("Motion frame rates must be finite and positive.")
-    quat = motion["root_quat_w"]
+    quat = F.normalize(motion["root_quat_w"], dim=-1)
     if len(quat) < 2 or any(len(value) != len(quat) for value in motion.values()):
         raise ValueError("Motion arrays must share at least two frames.")
     if source_fps == target_fps:
-        return {**motion, "root_quat_w": F.normalize(quat, dim=-1)}
+        return {**motion, "root_quat_w": quat}
     dt = 1.0 / target_fps
     n = int(np.floor(((len(quat) - 1) / source_fps) / dt)) + 1
     if n < 2:
