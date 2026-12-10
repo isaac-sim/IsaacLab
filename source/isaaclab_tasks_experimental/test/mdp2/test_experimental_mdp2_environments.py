@@ -121,6 +121,9 @@ def test_reset_property_events_replay_in_the_graph_on_newton():
     env_cfg.scene.num_envs = 4
     names = ("robot_physics_material", "object_physics_inertia", "object_scale_mass")
     events = {name: replace(env_cfg.task.events[name], mode=mdp2.EventMode.RESET) for name in names}
+    # The inertias change through their own event only.
+    mass = events["object_scale_mass"]
+    events["object_scale_mass"] = replace(mass, params={**mass.params, "recompute_inertia": False})
     target = mdp2.Entity("object")
     events["object_com"] = mdp2.Event(
         mdp.randomize_rigid_body_com,

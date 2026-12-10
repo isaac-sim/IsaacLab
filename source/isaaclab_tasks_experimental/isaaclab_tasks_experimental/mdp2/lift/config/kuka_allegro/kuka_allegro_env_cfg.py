@@ -11,7 +11,6 @@ start states of a reset bank that rejects draws where the hand, the object, and 
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import mdp
-from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, RigidObjectCfg
@@ -88,11 +87,10 @@ class KukaAllegroLiftSceneCfg(LiftSceneCfg):
     )
 
 
-@configclass
-class KukaAllegroLiftPhysicsCfg(LiftPhysicsCfg):
-    ovphysx: OvPhysxCfg = replace(
-        LiftPhysicsCfg().ovphysx, legacy_joint_friction_replacements=KUKA_ALLEGRO_FRICTION_REPLACEMENTS
-    )
+PHYSICS = replace(
+    LiftPhysicsCfg(),
+    ovphysx=replace(LiftPhysicsCfg().ovphysx, legacy_joint_friction_replacements=KUKA_ALLEGRO_FRICTION_REPLACEMENTS),
+)
 
 
 GENERATOR = mdp2.TaskCfg(
@@ -281,8 +279,6 @@ TASK = replace(
 
 @configclass
 class KukaAllegroLiftEnvCfg(LiftEnvCfg):
-    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
-        dt=SIM_DT, render_interval=DECIMATION, physics=KukaAllegroLiftPhysicsCfg()
-    )
+    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(dt=SIM_DT, render_interval=DECIMATION, physics=PHYSICS)
     scene: KukaAllegroLiftSceneCfg = KukaAllegroLiftSceneCfg(num_envs=4096, env_spacing=3)
     task: mdp2.TaskCfg = TASK

@@ -93,14 +93,12 @@ class SO101LiftSceneCfg(LiftSceneCfg):
     )
 
 
-@configclass
-class SO101LiftPhysicsCfg(LiftPhysicsCfg):
-    # Pyramidal friction cones at unit impedance ratio let a held cube slip out of the rotating jaw.
-    newton_mjwarp = replace(
-        LiftPhysicsCfg().newton_mjwarp,
-        solver_cfg=replace(LiftPhysicsCfg().newton_mjwarp.solver_cfg, cone="elliptic", impratio=100.0),
-    )
-    default = newton_mjwarp
+# Pyramidal friction cones at unit impedance ratio let a held cube slip out of the rotating jaw.
+NEWTON = replace(
+    LiftPhysicsCfg().newton_mjwarp,
+    solver_cfg=replace(LiftPhysicsCfg().newton_mjwarp.solver_cfg, cone="elliptic", impratio=100.0),
+)
+PHYSICS = replace(LiftPhysicsCfg(), newton_mjwarp=NEWTON, default=NEWTON)
 
 
 GENERATOR = mdp2.TaskCfg(
@@ -242,8 +240,6 @@ TASK = replace(
 
 @configclass
 class SO101LiftEnvCfg(LiftEnvCfg):
-    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
-        dt=SIM_DT, render_interval=DECIMATION, physics=SO101LiftPhysicsCfg()
-    )
+    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(dt=SIM_DT, render_interval=DECIMATION, physics=PHYSICS)
     scene: SO101LiftSceneCfg = SO101LiftSceneCfg(num_envs=4096, env_spacing=2.0)
     task: mdp2.TaskCfg = TASK
