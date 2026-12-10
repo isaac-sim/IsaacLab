@@ -43,4 +43,5 @@ ovrtx-cache-warm = [
   "source/_isaaclab_testing/test/rendering/test_rendering_kitless_newton_ovrtx.py::test_rendering[ovstage-franka_cloth-newton-ovrtx]",
   "source/_isaaclab_testing/test/rendering/test_rendering_kitless_newton_ovrtx.py::test_rendering[ovstage-franka_soft-newton-ovrtx]",
   "source/_isaaclab_testing/test/rendering/test_rendering_kitless_newton_ovrtx.py::test_rendering[ovstage-franka_cable-newton-ovrtx]",
+  "source/isaaclab_ov/test/test_ovrtx_lidar.py::test_tiled_lidar_returns_are_local_to_each_environment",
 ]
