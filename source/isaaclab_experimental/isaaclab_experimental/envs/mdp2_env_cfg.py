@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Configurations of the environments that run an MDP2 task on an interactive scene."""
+"""Configurations of the environments that run an MDP2 task on a simulation."""
 
 from __future__ import annotations
 
@@ -20,6 +20,8 @@ from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 from isaaclab_experimental.mdp2 import MISSING, Backend, Observation, ObservationGroup, TaskCfg
 from isaaclab_experimental.mdp2.config import group_terms
+
+from .mdp2_simulator import SimulatorCfg
 
 
 class Step(enum.Enum):
@@ -59,8 +61,10 @@ class Stage:
 class MDP2EnvCfg:
     """Configuration for :class:`~isaaclab_experimental.envs.MDP2Env`."""
 
-    sim: SimulationCfg = SimulationCfg()
-    scene: InteractiveSceneCfg = MISSING
+    sim: SimulationCfg = SimulationCfg()  # The rigid-body scene's simulation; unused with a simulator
+    scene: InteractiveSceneCfg | None = None  # The rigid-body worlds, unless a simulator is given
+    # A simulator backend to run the task on instead of the rigid-body scene, see mdp2_simulator.SimulatorBackend
+    simulator: SimulatorCfg | None = None
     # Actions, commands, observations, rewards, terminations, and events, and subtasks; mdp2.split gives subtasks
     # their own worlds
     task: TaskCfg = MISSING
@@ -108,7 +112,8 @@ class MDP2RLEnvCfg(MDP2EnvCfg):
         without noise. The play scripts call it; tasks may extend it."""
         # A split with a number of worlds per subtask needs all of them.
         if not splits_by_count(self.task):
-            self.scene.num_envs = min(self.scene.num_envs, 50)
+            worlds = self.simulator if self.simulator is not None else self.scene
+            worlds.num_envs = min(worlds.num_envs, 50)
         self.task = _without_observation_noise(self.task)
 
 
