@@ -385,6 +385,7 @@ class OvPhysxView:
         self._read_views.clear()
         self._flat_layouts.clear()
         self._physx = None
+        self._sessions = None
         self._live_views.discard(self)
 
     @classmethod
