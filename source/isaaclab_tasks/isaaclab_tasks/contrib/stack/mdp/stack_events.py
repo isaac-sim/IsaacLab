@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import torch
 import warp as wp
+from isaaclab_newton.assets.articulation.kernels import update_default_joint_values
 
 import isaaclab.utils.math as math_utils
 from isaaclab.managers import SceneEntityCfg
@@ -35,8 +36,6 @@ def set_default_joint_pose(
     num_joints = len(default_pose)
     joint_ids = torch.arange(num_joints, device=env.device, dtype=torch.int32)
     # Use update_default_joint_values kernel to update all joints for all environments
-    from isaaclab_isaacsim.assets.articulation.kernels import update_default_joint_values
-
     wp.launch(
         update_default_joint_values,
         dim=(env.num_envs, num_joints),

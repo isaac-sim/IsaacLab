@@ -84,16 +84,14 @@ class _FakeMarkerVisualizer:
 
 
 @pytest.mark.parametrize(
-    ("has_gui", "rtx_sensors", "xr_enabled", "has_offscreen_render", "visualizers", "expected_backends"),
+    ("has_gui", "rtx_sensors", "has_offscreen_render", "visualizers", "expected_backends"),
     [
-        (True, False, False, False, [], ["kit"]),
-        (False, True, False, False, [], ["kit"]),
-        (False, False, True, False, [], ["kit"]),
-        (False, False, False, True, [], ["kit"]),
-        (False, False, False, False, [], []),
-        (False, False, False, False, [KitVisualizer(VisualizerCfg(backend=KitBackendCfg()))], ["kit"]),
+        (True, False, False, [], ["kit"]),
+        (False, True, False, [], ["kit"]),
+        (False, False, True, [], ["kit"]),
+        (False, False, False, [], []),
+        (False, False, False, [KitVisualizer(VisualizerCfg(backend=KitBackendCfg()))], ["kit"]),
         (
-            False,
             False,
             False,
             False,
@@ -104,7 +102,6 @@ class _FakeMarkerVisualizer:
             False,
             False,
             False,
-            False,
             [rerun_visualizer.RerunVisualizer(VisualizerCfg(backend=RerunBackendCfg()))]
             if rerun_visualizer is not None
             else [],
@@ -112,7 +109,6 @@ class _FakeMarkerVisualizer:
             marks=pytest.mark.skipif(rerun_visualizer is None, reason="requires rerun"),
         ),
         pytest.param(
-            False,
             False,
             False,
             False,
@@ -128,7 +124,6 @@ def test_marker_backend_selection(
     monkeypatch,
     has_gui: bool,
     rtx_sensors: bool,
-    xr_enabled: bool,
     has_offscreen_render: bool,
     visualizers: list,
     expected_backends: list[str],
@@ -139,12 +134,12 @@ def test_marker_backend_selection(
     would still spin up the Kit/USD marker backend (because it also makes ``sim.is_rendering``
     true), leaving raw USD marker writes undigested by Fabric. That desynced the point-instancer
     prototype table and crashed the next PhysX GPU step. The ``newton``-only case below
-    (``rtx_sensors``/``xr_enabled``/``has_gui``/``has_offscreen_render`` all False) must select
+    (``rtx_sensors``/``has_gui``/``has_offscreen_render`` all False) must select
     only the ``newton`` backend, never ``kit``.
     """
     marker = object.__new__(VisualizationMarkers)
     marker._backends = []
-    settings = {"/isaaclab/render/rtx_sensors": rtx_sensors, "/isaaclab/xr/enabled": xr_enabled}
+    settings = {"/isaaclab/render/rtx_sensors": rtx_sensors}
     fake_sim = type(
         "FakeSim",
         (),

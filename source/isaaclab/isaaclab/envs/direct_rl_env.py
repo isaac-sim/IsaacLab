@@ -333,8 +333,9 @@ class DirectRLEnv(gym.Env):
         Returns:
             A tuple containing the observations and extras.
         """
-        # terminal observations belong to the step that captured them
+        # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         # set the seed
         if seed is not None:
             self.seed(seed)
@@ -398,8 +399,9 @@ class DirectRLEnv(gym.Env):
         Returns:
             A tuple containing the observations, rewards, resets (terminated and truncated) and extras.
         """
-        # terminal observations belong to the step that captured them
+        # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         action = action.to(self.device)
         # add action noise
         if self.cfg.action_noise_model:
@@ -433,9 +435,10 @@ class DirectRLEnv(gym.Env):
         self.reset_buf = self.reset_terminated | self.reset_time_outs
         self.reward_buf = self._get_rewards()
 
-        # Resolve automatic and visualizer-requested resets before capturing or changing state.
+        # External truncations belong to the transition, not the task outcomes used during reset.
+        truncated = self.reset_time_outs
         if self.sim.consume_reset_request():
-            self.reset_terminated |= ~self.reset_buf
+            truncated = truncated | ~self.reset_buf
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
             if self.cfg.compute_final_obs:
                 self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())
@@ -468,7 +471,7 @@ class DirectRLEnv(gym.Env):
 
         self.obs_buf = self._compute_observations()
 
-        return self.obs_buf, self.reward_buf, self.reset_terminated, self.reset_time_outs, self.extras
+        return self.obs_buf, self.reward_buf, self.reset_terminated, truncated, self.extras
 
     @staticmethod
     def seed(seed: int = -1) -> int:

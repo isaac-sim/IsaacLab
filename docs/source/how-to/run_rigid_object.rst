@@ -33,7 +33,7 @@ The tutorial corresponds to the ``run_rigid_object.py`` script in the ``scripts/
 
    .. literalinclude:: ../../../scripts/tutorials/01_assets/run_rigid_object.py
       :language: python
-      :emphasize-lines: 55-74, 76-78, 98-110, 113-114, 120-121, 142-144, 150-151
+      :emphasize-lines: 55-74, 76-78, 98-110, 113-114, 120-121, 141-143, 149-150
       :linenos:
 
 

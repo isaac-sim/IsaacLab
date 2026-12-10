@@ -50,18 +50,12 @@ _MODULES_TO_STUB = [
     "isaacteleop.teleop_session_manager.teleop_state_manager_types",
     "isaacsim",
     "isaacsim.kit",
-    "isaacsim.kit.xr",
-    "isaacsim.kit.xr.teleop",
-    "isaacsim.kit.xr.teleop.bridge",
     "carb",
     "carb.settings",
     "carb.eventdispatcher",
     "omni",
     "omni.kit",
     "omni.kit.app",
-    "omni.kit.xr",
-    "omni.kit.xr.system",
-    "omni.kit.xr.system.openxr",
 ]
 
 _stubs_installed: dict[str, ModuleType | MagicMock] = {}
@@ -162,12 +156,12 @@ def test_positional_recording_options_preserve_public_constructor_contract(entry
 
     cfg = _make_cfg()
     if entry == "lifecycle":
-        lifecycle = TeleopSessionLifecycle(cfg, None, False, False, "capture.mcap", None, True, None)
+        lifecycle = TeleopSessionLifecycle(cfg, None, False, "capture.mcap", None, True, None)
     elif entry == "device":
-        device = IsaacTeleopDevice(cfg, None, False, False, "capture.mcap", None, True, None)
+        device = IsaacTeleopDevice(cfg, None, False, "capture.mcap", None, True, None)
         lifecycle = device._session_lifecycle
     else:
-        device = create_isaac_teleop_device(cfg, "cpu", None, None, False, False, "capture.mcap", None, True, None)
+        device = create_isaac_teleop_device(cfg, "cpu", None, None, False, "capture.mcap", None, True, None)
         lifecycle = device._session_lifecycle
     assert lifecycle._mcap_record_path == "capture.mcap"
     assert lifecycle._mcap_replay_path is None
@@ -223,8 +217,6 @@ class TestRetargetingExecutionConfig:
         with (
             patch.object(fake_tsm_module, "TeleopSessionConfig", session_config_cls),
             patch.object(fake_tsm_module, "TeleopSession", session_cls),
-            patch.object(lifecycle, "_ensure_xr_ar_profile_enabled"),
-            patch.object(lifecycle, "_acquire_kit_oxr_handles", return_value=object()),
         ):
             assert lifecycle.try_start_session() is True
 
@@ -264,7 +256,6 @@ class TestExternalOpenXRHandles:
         handles = object()
         lifecycle = TeleopSessionLifecycle(
             _make_cfg(),
-            use_kit_xr_bridge=False,
             external_oxr_handles_provider=lambda: handles,
         )
         lifecycle._pipeline = MagicMock()
@@ -284,7 +275,6 @@ class TestExternalOpenXRHandles:
     def test_provider_none_defers_session_creation(self):
         lifecycle = TeleopSessionLifecycle(
             _make_cfg(),
-            use_kit_xr_bridge=False,
             external_oxr_handles_provider=lambda: None,
         )
         lifecycle._pipeline = MagicMock()
@@ -305,7 +295,6 @@ def test_failed_session_entry_is_not_published_as_active(tmp_path, monkeypatch, 
     monkeypatch.setitem(sys.modules, replay_module.__name__, replay_module)
     lifecycle = TeleopSessionLifecycle(
         _make_cfg(),
-        use_kit_xr_bridge=False,
         mcap_replay_path=str(recording) if replay else None,
     )
     lifecycle._pipeline = MagicMock()
@@ -343,7 +332,7 @@ def test_device_failed_entry_stops_partial_session():
     startup_error = RuntimeError("pipeline construction failed")
     cfg = _make_cfg()
     cfg.pipeline_builder = MagicMock(side_effect=startup_error)
-    device = IsaacTeleopDevice(cfg, cloudxr_env_file="test.env", use_kit_xr_bridge=False)
+    device = IsaacTeleopDevice(cfg, cloudxr_env_file="test.env")
     launcher_class = MagicMock()
     launcher = launcher_class.return_value
     with (
@@ -363,7 +352,7 @@ def test_device_failed_entry_stops_partial_session():
 def test_device_anchor_cleanup_does_not_skip_session_stop(body_error):
     from isaaclab_teleop.isaac_teleop_device import IsaacTeleopDevice
 
-    device = IsaacTeleopDevice(_make_cfg(), use_kit_xr_bridge=False)
+    device = IsaacTeleopDevice(_make_cfg())
     cleanup_error = RuntimeError("anchor subscription cleanup failed")
     primary = ValueError("body failed") if body_error else None
     device._anchor_manager.cleanup = MagicMock(side_effect=cleanup_error)
@@ -400,7 +389,7 @@ def test_ui_cleanup_failure_still_drains_session_and_runtime(error_type):
 
 @pytest.mark.parametrize("replay", [False, True])
 def test_session_cleanup_error_without_borrowed_handles_is_suppressed(replay):
-    """Kit "Stop AR" invalidates the handles, so a failed exit still releases the session and runtime."""
+    """An externally torn-down session invalidates the handles; a failed exit still releases the session and runtime."""
     lifecycle = TeleopSessionLifecycle(_make_cfg(), mcap_replay_path="recording.mcap" if replay else None)
     session, launcher = MagicMock(), MagicMock()
     session.__exit__.side_effect = RuntimeError("XR_ERROR_HANDLE_INVALID")
@@ -427,7 +416,6 @@ def test_session_exit_failure_is_visible_and_retains_resources(body_error, error
     """OVXR replay exit failures stay visible even though input borrows no OpenXR handles."""
     lifecycle = TeleopSessionLifecycle(
         _make_cfg(),
-        use_kit_xr_bridge=False,
         external_oxr_handles_provider=None if replay else lambda: object(),
         ovxr_session=replay,
         mcap_replay_path="recording.mcap" if replay else None,

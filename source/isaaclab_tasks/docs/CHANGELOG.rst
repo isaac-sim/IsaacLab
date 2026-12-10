@@ -3,6 +3,30 @@ Changelog
 
 .. towncrier release notes start
 
+34.1.0 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added reset-label by assembly-variant heatmaps of the success rate and sampling probability to the NIST
+  ``variant_reset_accumulator`` term, published to RSL-RL's image logging every ``image_interval`` steps.
+
+Changed
+^^^^^^^
+
+* Read OVRTX scene ownership from the native backend configuration when rendering coffee geometry.
+* Updated the heterogeneous tabletop task to use the relocated Isaac Sim 6.3 SimReady assets.
+  Kept the two serving trays on their available 6.2 URLs.
+
+Fixed
+^^^^^
+
+* Fixed wrist-camera initialization in the Franka visuomotor stacking tasks on Newton while retaining hierarchy-independent camera path expressions.
+* Fixed type checkers rejecting :class:`~isaaclab_tasks.utils.PresetCfg` instances, such as a physics preset passed as
+  ``SimulationCfg(physics=...)``: they now take a preset for the config that it resolves to.
+
+
 34.0.0 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~~
 

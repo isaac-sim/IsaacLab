@@ -197,9 +197,7 @@ def test_external_replay_reads_resolved_target_frame(monkeypatch):
     lifecycle = MagicMock()
     monkeypatch.setattr("isaaclab_teleop.isaac_teleop_device.TeleopSessionLifecycle", lambda *a, **k: lifecycle)
     monkeypatch.setattr("isaaclab_teleop.isaac_teleop_device.ExternalXrAnchor", lambda *a, **k: MagicMock())
-    device = create_isaac_teleop_device(
-        cfg, env_prim_path="/Lab/Cells/Cell0", use_kit_xr_bridge=False, ovxr_session=True
-    )
+    device = create_isaac_teleop_device(cfg, env_prim_path="/Lab/Cells/Cell0", ovxr_session=True)
     device._dispatch_control_callbacks = lambda: None
 
     def read_target(path):

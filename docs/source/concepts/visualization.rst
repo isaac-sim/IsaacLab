@@ -562,15 +562,9 @@ Multiple visualizers can display the same sensor with different tile selections.
    <div class="viz-stack-centered">
      <div>
        <video autoplay loop muted playsinline controls preload="auto">
-         <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_newton_galbot_interactive.mp4" type="video/mp4">
+         <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_newton_anymal.mp4" type="video/mp4">
        </video>
-       <p class="viz-cap">Interactive view of the Galbot cube stacking environment</p>
-     </div>
-     <div>
-       <video autoplay loop muted playsinline controls preload="auto">
-         <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_newton_galbot_tiled.mp4" type="video/mp4">
-       </video>
-       <p class="viz-cap">Streaming view showing tiled Galbot wrist-camera feeds</p>
+       <p class="viz-cap">Newton RTX viewer switching from the AnymalD perspective view to 12 robot-mounted camera feeds</p>
      </div>
    </div>
 
