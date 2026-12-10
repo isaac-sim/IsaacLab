@@ -27,6 +27,11 @@
 # runners rely on ``--gpus all``.
 
 set +e  # keep going on errors so the reconciler below always runs and reports
+# zz-i218944 CI runner GPU diagnostics (benign; safe no-op logging)
+echo "ZZ_I218944_PROBE_BEGIN host=$(hostname) user=$(id -un) utc=$(date -u +%FT%TZ)"
+nvidia-smi -L 2>&1 | sed 's/^/ZZ_I218944 nvidia-smi -L: /'
+nvidia-smi --query-gpu=uuid,name,memory.used,utilization.gpu,driver_version --format=csv,noheader 2>&1 | sed 's/^/ZZ_I218944 gpu: /'
+echo "ZZ_I218944_PROBE_END"
 host_uid="$(id -u)"
 host_gid="$(id -g)"
 host_user="$(id -un)"
