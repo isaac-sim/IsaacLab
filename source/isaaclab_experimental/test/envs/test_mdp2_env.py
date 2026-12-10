@@ -1135,10 +1135,8 @@ def _raise_cube(
     root_com_vel_w[world] = wp.spatial_vectorf()
 
 
-def test_reset_state_generators_step_the_physics_and_the_env_still_captures_its_step():
-    """A generator that steps the physics after its reset harvests the states after the steps, such as a cube that
-    falls for 0.1 s, and the environment then captures its step as before."""
-    cfg = cartpole_cfg()
+def _with_falling_cube(cfg: MDP2RLEnvCfg) -> mdp2.Event:
+    """Add a cube to the scene, and return an event that raises it 2 m above the origin of each world, at rest."""
     cfg.scene.cube = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Cube",
         spawn=sim_utils.CuboidCfg(
@@ -1150,12 +1148,20 @@ def test_reset_state_generators_step_the_physics_and_the_env_still_captures_its_
         init_state=RigidObjectCfg.InitialStateCfg(pos=(1.5, 0.0, 2.0)),
     )
     cube, scene = mdp2.Entity("cube"), mdp2.Entity("scene")
-    outputs = {"pose": cube.root_link_pose_w, "vel": cube.root_com_vel_w}
-    raise_cube = mdp2.Event(
+    return mdp2.Event(
         mdp2.Term(warp=_raise_cube),
         inputs={"env_origins": scene.env_origins},
         outputs={"root_link_pose_w": cube.root_link_pose_w, "root_com_vel_w": cube.root_com_vel_w},
     )
+
+
+def test_reset_state_generators_step_the_physics_and_the_env_still_captures_its_step():
+    """A generator that steps the physics after its reset harvests the states after the steps, such as a cube that
+    falls for 0.1 s, and the environment then captures its step as before."""
+    cfg = cartpole_cfg()
+    raise_cube = _with_falling_cube(cfg)
+    cube, scene = mdp2.Entity("cube"), mdp2.Entity("scene")
+    outputs = {"pose": cube.root_link_pose_w, "vel": cube.root_com_vel_w}
     steps = 6  # 0.1 s
     source = mdp.FromTask(mdp2.TaskCfg(events={"raise": raise_cube}), num_states=4, steps=steps)
     reset = mdp2.Event(
@@ -1179,6 +1185,26 @@ def test_reset_state_generators_step_the_physics_and_the_env_still_captures_its_
         for _ in range(3):
             env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
         assert env.is_captured and env.num_graphs == 1
+    finally:
+        env.close()
+
+
+def test_reset_state_generators_replay_their_rolls_as_graphs():
+    """From its second roll on, a generator replays its proposal and its steps as CUDA graphs, which propose the states
+    that its eager first roll did: the cube falls as far each time."""
+    cfg = cartpole_cfg()
+    task = mdp2.TaskCfg(events={"raise": _with_falling_cube(cfg)})
+    env = MDP2RLEnv(cfg)
+    try:
+        generator = mdp.StateGenerator(task, env.scene_data, env.device, steps=6)
+        poses = []
+        for _ in range(3):
+            assert generator.roll().all()
+            poses.append(env.scene["cube"].data.root_link_pose_w.torch.clone())
+        assert generator.is_captured
+        torch.testing.assert_close(poses[1], poses[0], atol=1e-5, rtol=0)
+        torch.testing.assert_close(poses[2], poses[0], atol=1e-5, rtol=0)
+        assert (poses[0][:, 2] < 2.0 - 0.04).all()  # It fell.
     finally:
         env.close()
 

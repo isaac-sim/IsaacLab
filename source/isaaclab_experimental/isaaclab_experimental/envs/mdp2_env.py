@@ -10,7 +10,6 @@ from __future__ import annotations
 import copy
 import dataclasses
 import functools
-import itertools
 import math
 from collections import deque
 from collections.abc import Callable, Sequence
@@ -20,7 +19,6 @@ import gymnasium as gym
 import numpy as np
 import torch
 import warp as wp
-from isaaclab_newton.physics import NewtonManager
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
 from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
@@ -36,7 +34,6 @@ from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import rng
-from isaaclab_experimental.mdp2.capture import torch_in_warp_capture
 from isaaclab_experimental.mdp2.fusion import Fusion
 from isaaclab_experimental.mdp2.plan import Call
 
@@ -102,18 +99,8 @@ class MDP2Env:
         self._substeps = cfg.decimation if sim.backend_manager.handles_decimation() else 1
         self.scene_data = InteractiveSceneData(self.scene, sim, self.step_dt, cfg.decimation // self._substeps)
         self.scene_data.update(self.physics_dt)
-        # Newton actuators that it cannot capture, such as networks loaded from Torch checkpoints, run on the host:
-        # the physics, which steps them, and the scene reset, which resets them, then run between the graphs.
-        # OvPhysX synchronizes on scene writes, so they run between the graphs.
-        self._scene_capturable = isinstance(sim.backend_manager, NewtonManager)
-        actuators = sim.backend_manager.backend.actuators if self._scene_capturable else None
-        self._actuators_capturable = actuators is None or actuators.is_all_graphable
-        # The scene reset also resets the cameras, which only the Newton renderers do in a graph.
-        self._reset_capturable = (
-            self._actuators_capturable
-            and self._scene_capturable
-            and all(isinstance(camera.cfg.renderer_cfg, NewtonWarpRendererCfg) for camera in self._all_cameras.values())
-        )
+        self._scene_capturable = self.scene_data.writes_capturable
+        self._reset_capturable = self.scene_data.reset_capturable
 
         self._all_envs = ProxyArray(wp.ones(self.num_envs, dtype=wp.bool, device=self.device))
         self.common_step_counter = 0
@@ -186,7 +173,7 @@ class MDP2Env:
             self._commit_mask = ProxyArray(wp.zeros(self.num_envs, dtype=wp.bool, device=self.device))
 
         # The physics steps in the graphs where the backend captures its step and every actuator it runs.
-        self._physics_capturable = self.sim.backend_manager.supports_step_capture() and self._actuators_capturable
+        self._physics_capturable = self.scene_data.physics_capturable
         self._work = self._step_work()  # The work of a step, in order, each with whether a graph can capture it
         self._runs: list[Callable[[], None]] | None = None  # The captured step: graph replays and the work between them
         self._step_graph: wp.Graph | None = None  # The captured step, where it is one graph
@@ -429,28 +416,11 @@ class MDP2Env:
 
     def _capture_step(self) -> list[Callable[[], None]]:
         """Capture each run of capturable work of a step as one graph, and bind the other work between them."""
-        runs = []
-        for capturable, group in itertools.groupby(self._work, lambda item: item[0]):
-            steps = [step for _, step in group]
-            if not capturable:
-                # Eager work may change the model or the state through the assets, such as new masses, which the
-                # simulation applies when it next steps on the host; replayed graphs do not, so apply them here.
-                runs += [*steps, self.sim.forward]
-                continue
-
-            def run_all(steps: list[Callable[[], None]] = steps) -> None:
-                # Torch launches, of either backend, join the Warp capture, on the stream the physics captures on.
-                with torch_in_warp_capture(self.device, self._pool):
-                    for step in steps:
-                        step()
-
-            # The physics backend records the graph as it records its own step, such as on a stream of its own.
-            graph = self.sim.backend_manager.capture(run_all)
-            runs.append(functools.partial(wp.capture_launch, graph))
-            self.num_graphs += 1
-
-        if self.num_graphs == len(runs) == 1:
-            self._step_graph = graph
+        runs = self.scene_data.capture(self._work, self._pool)
+        graphs = [run.args[0] for run in runs if isinstance(run, functools.partial) and run.func is wp.capture_launch]
+        self.num_graphs += len(graphs)
+        if len(runs) == len(graphs) == 1:
+            self._step_graph = graphs[0]
         return runs
 
     def _transition(self, mdp: mdp2.MDP) -> mdp2.Transition:

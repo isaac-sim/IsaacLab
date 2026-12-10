@@ -8,12 +8,14 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Collection
+import itertools
+from collections.abc import Callable, Collection, Sequence
 from typing import Any
 
 import torch
 import warp as wp
 from isaaclab_newton.physics import NewtonManager
+from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
 from isaaclab.actuators import ActuatorBase
 from isaaclab.scene import InteractiveScene
@@ -23,6 +25,7 @@ from isaaclab.sim import SimulationContext
 from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_experimental.mdp2 import EntitySchema, FieldSchema, FieldSelector, SceneSchema
+from isaaclab_experimental.mdp2.capture import torch_in_warp_capture
 
 
 class InteractiveSceneData:
@@ -80,6 +83,22 @@ class InteractiveSceneData:
         self.sim = sim
         self.step_dt = step_dt
         self.physics_steps = physics_steps
+        # What a CUDA graph can capture. OvPhysX synchronizes on scene writes, so they run between the graphs. Newton
+        # actuators that it cannot capture, such as networks loaded from Torch checkpoints, run on the host: the
+        # physics, which steps them, and the scene reset, which resets them, then run between the graphs. The scene
+        # reset also resets the cameras, which only the Newton renderers do in a graph.
+        self.writes_capturable = isinstance(sim.backend_manager, NewtonManager)
+        actuators = sim.backend_manager.backend.actuators if self.writes_capturable else None
+        self.actuators_capturable = actuators is None or actuators.is_all_graphable
+        self.reset_capturable = (
+            self.actuators_capturable
+            and self.writes_capturable
+            and all(
+                isinstance(sensor.cfg.renderer_cfg, NewtonWarpRendererCfg)
+                for sensor in scene.sensors.values()
+                if isinstance(sensor, Camera)
+            )
+        )
         # The cameras render when the environment renders them; the other sensors refresh with every physics step,
         # together where they support it, as in the scene's update.
         sensors = [sensor for sensor in scene.sensors.values() if not isinstance(sensor, Camera)]
@@ -306,6 +325,36 @@ class InteractiveSceneData:
     def entity(self, name: str) -> Any:
         """Return the scene object of an entity, such as an articulation."""
         return self.scene[name]
+
+    @property
+    def physics_capturable(self) -> bool:
+        """Whether a CUDA graph can capture :meth:`simulate`: the backend captures its step and every actuator."""
+        return self.sim.backend_manager.supports_step_capture() and self.actuators_capturable
+
+    def capture(
+        self, work: Sequence[tuple[bool, Callable[[], None]]], pool: torch.cuda.MemPool
+    ) -> list[Callable[[], None]]:
+        """Capture each run of consecutive capturable ``work``, each item with whether a graph can capture it, as one
+        CUDA graph, and return the graph replays and the other work between them, in order. Torch allocates from
+        ``pool`` meanwhile, which must live as long as the graphs. Capturing runs only the host work."""
+        runs = []
+        for capturable, group in itertools.groupby(work, lambda item: item[0]):
+            steps = [step for _, step in group]
+            if not capturable:
+                # Eager work may change the model or the state through the assets, such as new masses, which the
+                # simulation applies when it next steps on the host; replayed graphs do not, so apply them here.
+                runs += [*steps, self.sim.forward]
+                continue
+
+            def run_all(steps: list[Callable[[], None]] = steps) -> None:
+                # Torch launches, of either backend, join the Warp capture, on the stream the physics captures on.
+                with torch_in_warp_capture(str(self.scene.device), pool):
+                    for step in steps:
+                        step()
+
+            # The physics backend records the graph as it records its own step, such as on a stream of its own.
+            runs.append(functools.partial(wp.capture_launch, self.sim.backend_manager.capture(run_all)))
+        return runs
 
     def commit(self, mask: wp.array, fields: Collection[FieldSelector]) -> None:
         """Pass the written fields of the masked worlds to the simulation, and recompute their body poses. Safe to

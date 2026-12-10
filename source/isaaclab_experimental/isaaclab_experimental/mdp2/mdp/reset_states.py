@@ -42,7 +42,8 @@ from ..builder import MDPBuilder
 from ..compiled import MDPState
 from ..config import TaskCfg
 from ..eager import TermContext
-from ..runtime import apply_actions, evaluate, process_actions, reset, startup
+from ..plan import Call
+from ..runtime import actions_capturable, apply_actions, process_actions, startup
 from ..terms import Implementation, Term
 
 
@@ -130,9 +131,15 @@ class StateGenerator:
     commits them to the scene, and evaluates its terminations, which reject states. With ``steps``, it then steps the
     simulation as many control steps, with zero actions, such as to let an object settle, and evaluates the
     terminations after each: a termination at any step rejects the state. The scene then holds the proposals.
+
+    With ``capture``, on scene data that can capture, such as an environment's, the first roll runs eagerly and the
+    next ones replay CUDA graphs: one of the proposal, and one of a control step, which each step replays. The task's
+    terms must then be safe to capture, as an environment's are, see :class:`~isaaclab_experimental.mdp2.Term`.
     """
 
-    def __init__(self, task: TaskCfg, scene_data: Any, device: str, seed: int = 0, steps: int = 0) -> None:
+    def __init__(
+        self, task: TaskCfg, scene_data: Any, device: str, seed: int = 0, steps: int = 0, capture: bool = True
+    ) -> None:
         builder = MDPBuilder(scene_data.schema)
         builder.add_task(task)
         self.mdp = builder.finalize(device=device, backend="warp")
@@ -144,20 +151,66 @@ class StateGenerator:
         actions = ProxyArray(wp.zeros((self.mdp.num_worlds, self.mdp.action_dim), dtype=wp.float32, device=device))
         self._actions = actions
         self._apply_actions = functools.partial(apply_actions, self.mdp, self.state, actions)
+        self._rejected = torch.zeros(self.mdp.num_worlds, dtype=torch.bool, device=device)
+
+        # The work of a roll, each item with whether a graph can capture it, as an environment steps.
+        # Scene data that cannot capture, such as a test's, says nothing of what can be.
+        capturable = functools.partial(getattr, scene_data)
+        launches = self.mdp.launches
+        reset_call = Call(self.state, mask=self._mask, commit=self._commit)
+        evaluate_call = Call(self.state, transition=self.transition, observations=self.transition.observations)
+        evaluation = [(launch.capturable, functools.partial(launch, evaluate_call)) for launch in launches.evaluate]
+        self._proposal = [
+            (capturable("reset_capturable", False), functools.partial(scene_data.reset, self._mask.warp)),
+            *[(launch.capturable, functools.partial(launch, reset_call)) for launch in launches.reset],
+            (capturable("writes_capturable", False), functools.partial(self._commit, self.mdp.final_reset_writes)),
+            *evaluation,
+            (True, lambda: self._rejected.copy_(self.transition.terminated.torch)),
+        ]
+        self._physics_capturable = capturable("physics_capturable", False) and actions_capturable(self.mdp)
+        self._settle_step = [
+            (self._physics_capturable, self._simulate),
+            *evaluation,
+            (True, lambda: self._rejected.logical_or_(self.transition.terminated.torch)),
+        ]
+        self._capture = capture and hasattr(scene_data, "capture") and wp.get_device(device).is_cuda
+        self._pool = torch.cuda.MemPool() if self._capture else None  # Torch memory that the graphs use
+        self._runs: tuple[list[Callable[[], None]], list[Callable[[], None]]] | None = None
+        self._rolled = False
 
     def roll(self) -> torch.Tensor:
         """Propose a state in every world and return which ones no termination rejects, ``(num_worlds,)``."""
-        self._scene_data.reset(self._mask.warp)
-        reset(self.mdp, self.state, self._mask, self._commit)
-        self._commit(self.mdp.final_reset_writes)
-        evaluate(self.mdp, self.state, self.transition)
-        rejected = self.transition.terminated.torch.clone()
-        for _ in range(self._steps):
-            process_actions(self.mdp, self.state, self._actions)
-            self._scene_data.simulate(self._apply_actions)
-            evaluate(self.mdp, self.state, self.transition)
-            rejected |= self.transition.terminated.torch
-        return ~rejected
+        captured = False
+        if self._runs is None and self._capture and self._rolled:
+            # The first roll loaded every kernel module, so the capture records launches only. Capturing did the host
+            # work of the physics steps of one control step.
+            capture = functools.partial(self._scene_data.capture, pool=self._pool)
+            self._runs, captured = (capture(self._proposal), capture(self._settle_step) if self._steps else []), True
+        proposal, settle_step = self._runs or ([work for _, work in self._proposal], None)
+        for run in proposal:
+            run()
+        for step in range(self._steps):
+            if settle_step is None:
+                for _, work in self._settle_step:
+                    work()
+                continue
+            for run in settle_step:
+                run()
+            if self._physics_capturable and not (captured and step == 0):
+                # The graph replayed the physics steps, but not their host work, such as counting them.
+                self._scene_data.sim.after_replay(self._scene_data.physics_steps)
+        self._rolled = True
+        return ~self._rejected
+
+    @property
+    def is_captured(self) -> bool:
+        """Whether the rolls replay CUDA graphs, which they do from the second roll on where they capture."""
+        return self._runs is not None
+
+    def _simulate(self) -> None:
+        """Step the simulation one control step with zero actions."""
+        process_actions(self.mdp, self.state, self._actions)
+        self._scene_data.simulate(self._apply_actions)
 
     def field(self, selector: Any) -> torch.Tensor:
         """Return the proposed values of a field of the MDP, such as a command that the generator samples. A command

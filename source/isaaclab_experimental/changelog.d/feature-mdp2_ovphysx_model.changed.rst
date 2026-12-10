@@ -37,3 +37,8 @@
 * Changed :class:`~isaaclab_experimental.mdp2.Reward` so that a world whose ``scale`` is 0 gets nothing from the term,
   even where its value is not finite, so that a scale can gate out worlds whose state broke, such as after a solver
   failure. Elsewhere the scale still multiplies the reward.
+* Changed :class:`~isaaclab_experimental.mdp2.mdp.StateGenerator`, and so
+  :class:`~isaaclab_experimental.mdp2.mdp.FromTask`, to replay its rolls as CUDA graphs from the second roll on, on
+  scene data that captures, such as an environment's: one of the proposal and one of a control step, which each step
+  replays. Its rejections stay on the device until the roll ends. Generator tasks must be safe to capture, as an
+  environment's are; ``capture=False`` rolls them eagerly.

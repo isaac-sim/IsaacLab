@@ -37,3 +37,6 @@
 * Added :attr:`~isaaclab_experimental.mdp2.Term.init_after_startup`, which runs a term's ``init`` hook after the
   startup events and their commit, and the ``commit`` argument of :func:`~isaaclab_experimental.mdp2.startup`, which
   commits the startup events' writes between them.
+* Added :meth:`~isaaclab_experimental.envs.InteractiveSceneData.capture`, which captures runs of capturable work as
+  CUDA graphs, and the scene data's ``writes_capturable``, ``reset_capturable`` and ``physics_capturable``, which say
+  what a graph can capture on its scene. The environment and reset state generators share them.
