@@ -238,6 +238,7 @@ def run(argv: list[str]) -> BenchmarkResult:
 
     with launch_simulation(env_cfg, args_cli):
         with contextlib.ExitStack() as cleanup:
+            cleanup.enter_context(common.preserve_torch_determinism())
             app_t1 = time.perf_counter_ns()
 
             apply_env_overrides(args_cli, env_cfg)
@@ -325,7 +326,6 @@ def run(argv: list[str]) -> BenchmarkResult:
             if args_cli.checkpoint is not None:
                 agent = agent.load(args_cli.checkpoint, env, print_system_info=True)
             if args_cli.deterministic:
-                cleanup.enter_context(common.preserve_torch_determinism())
                 configure_seed(env_cfg.seed, torch_deterministic=True)
 
             BenchmarkCallback = _build_benchmark_callback_class()

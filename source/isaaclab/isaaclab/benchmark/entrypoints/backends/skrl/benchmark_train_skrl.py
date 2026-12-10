@@ -383,7 +383,6 @@ def run(argv: list[str]) -> BenchmarkResult | None:
 
             runner = _BenchmarkRunner(env, agent_cfg)
             if args_cli.deterministic:
-                cleanup.enter_context(common.preserve_torch_determinism())
                 configure_seed(env_cfg.seed, torch_deterministic=True)
             bt = runner._trainer
 

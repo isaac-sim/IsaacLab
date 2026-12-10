@@ -860,11 +860,7 @@ def _torch_backend_state() -> tuple[bool, bool, bool, bool]:
 
 def test_scoped_backend_state_restores_values_after_exception() -> None:
     """Backend-global settings are restored when a scoped operation fails."""
-    from isaaclab_rl.entrypoints.common import (
-        preserve_attribute,
-        preserve_torch_determinism,
-        scoped_torch_backend_flags,
-    )
+    from isaaclab_rl.entrypoints.common import preserve_attribute, scoped_torch_backend_flags
 
     original = _torch_backend_state()
     deterministic = torch.are_deterministic_algorithms_enabled()
@@ -873,7 +869,6 @@ def test_scoped_backend_state_restores_values_after_exception() -> None:
 
     with pytest.raises(RuntimeError, match="failed"):
         with (
-            preserve_torch_determinism(),
             scoped_torch_backend_flags(
                 cuda_matmul_allow_tf32=False,
                 cudnn_allow_tf32=True,

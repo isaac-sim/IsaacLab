@@ -103,6 +103,9 @@ def scoped_torch_backend_flags(
 ) -> Iterator[None]:
     """Temporarily configure Torch backend flags.
 
+    The deterministic-algorithm mode is restored as well, so a run inside the scope may enable determinism through
+    :func:`~isaaclab.utils.seed.configure_seed` without leaking it to the caller.
+
     Args:
         cuda_matmul_allow_tf32: Whether CUDA matrix multiplication may use TF32.
         cudnn_allow_tf32: Whether cuDNN may use TF32.
@@ -116,6 +119,7 @@ def scoped_torch_backend_flags(
         (torch.backends.cudnn, "benchmark", cudnn_benchmark),
     )
     with ExitStack() as cleanup:
+        cleanup.enter_context(preserve_torch_determinism())
         for target, name, value in settings:
             cleanup.enter_context(preserve_attribute(target, name))
             setattr(target, name, value)
