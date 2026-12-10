@@ -267,9 +267,10 @@ class UsdFileCfg(FileCfg):
     - **Modifying existing properties**: This is done by specifying the respective properties in the configuration
       class. For instance, to modify the scale of the imported prim, set the :attr:`scale` parameter.
 
-    A file in other units (``metersPerUnit`` or ``kilogramsPerUnit``) is converted to the stage's units when it is
-    referenced, so the asset keeps its physical size and its standard USD physics values. The :attr:`scale` applies
-    on top of that conversion. See :func:`~isaaclab.sim.utils.prims.add_usd_reference` for what is converted.
+    Isaac Lab stages use meters and kilograms. A file declaring other units through ``metersPerUnit`` or
+    ``kilogramsPerUnit`` is converted when referenced, preserving its physical size and standard USD physics values.
+    The :attr:`scale` applies on top of unit conversion, for intentional resizing. See
+    :func:`~isaaclab.sim.utils.prims.add_usd_reference` for what is converted.
 
     See :meth:`spawn_from_usd` for more information.
 
