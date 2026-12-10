@@ -556,8 +556,8 @@ def run_simulation_loop(  # noqa: C901
 ) -> int:
     """Run the main simulation loop for collecting demonstrations.
 
-    Sets up callback functions for teleop device, initializes the UI,
-    and runs the main loop that processes user inputs and environment steps.
+    Sets up callback functions for the teleop device and runs the main loop that processes user inputs and
+    environment steps.
     Records demonstrations when success conditions are met.
 
     Args:
