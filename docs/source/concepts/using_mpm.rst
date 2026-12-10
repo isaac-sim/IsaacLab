@@ -313,6 +313,55 @@ Recycled sites start with fresh material. Use the full bed to keep footprints ou
 
    uv run --no-sync isaaclab example mpm-sleeping
 
+Streaming a particle pool
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For terrain much larger than the region a robot disturbs, spawn only a pool of particles and let it follow
+a tracked body. Set :attr:`~isaaclab_newton.assets.MPMObjectCfg.streaming` of the material's object to a
+:class:`~isaaclab_newton.assets.StreamingCfg`. The object creates the pool when the solver is initialized
+and registers the pool's update before every solver step and the pinning of its margin after it. It takes
+all particles of its solver, so the object must be the solver's only MPM object. :attr:`~isaaclab_newton.assets.MPMObject.streaming_pool`
+gives the pool, and resetting the object also resets the pool of the selected environments.
+
+The settings use these terms:
+
+* The **patch** is the rectangle of sand that is simulated, centered on a tracked body.
+* The **margin** is a ring of sand around the patch that is held in place and supports the patch's edge.
+* The **pool** is the patch and its margin together: all the sand that is loaded for one tracked body.
+* A **tile** is a square of the ground. The tiles are fixed; the patch moves by whole tiles.
+* The **surface** is the set of collision shapes on which the sand lies.
+
+Without a cache, sand that leaves the pool is recycled with fresh material, so tracks are not kept.
+With a :class:`~isaaclab_newton.assets.ParticleCacheCfg`, leaving tiles are saved on the device and
+restored when a pool returns, and several tracked bodies per environment can share one pool store. Spawn
+the particles of a cached pool with
+:class:`~isaaclab_newton.sim.spawners.mpm.StreamingMPMGridCfg`, which also reserves the spare simulation
+slots. In a coupled solver the pool belongs to the solver's MPM entry.
+
+The pool places its sand on the collision shapes named by
+:attr:`~isaaclab_newton.assets.StreamingCfg.surface_prim_path`. When those shapes belong to the
+environments, such as a test bed for each robot, every environment gets the surface of its own shapes.
+A spawner box above zero rests the sand on the surface; a box below zero fills the layer under it.
+
+:attr:`~isaaclab_newton.assets.ParticleCacheCfg.cache_property` selects which particle properties a saved
+tile keeps, for example ``["particle_qd", "particle_stress"]``. Properties that are left out take no
+memory in the store, and returning sand gets their default material state.
+
+The streaming example drags a sphere through such a pool, on one ground mesh shared by all environments or
+on a sand box in each environment:
+
+.. code-block:: bash
+
+   uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming.py
+   uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming.py --surface sandbox --num_envs 4
+
+Several tracked bodies in one environment share the pool's slots and its tile cache. In this example six spheres
+write a word in the sand, one letter each, every sphere followed by its own pool:
+
+.. code-block:: bash
+
+   uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming_multiobject.py
+
 Until the pins include the companion
 `Newton runtime <https://github.com/newton-physics/newton/pull/5217>`_ and
 `Warp allocation support <https://github.com/NVIDIA/warp/commit/ebc394da436cd0bbadedd5c7cabc40d4bac7e901>`_,
