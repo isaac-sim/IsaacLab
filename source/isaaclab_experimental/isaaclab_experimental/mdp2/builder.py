@@ -62,7 +62,6 @@ from .config import (
     time_out,
     tunable,
 )
-from .external_term import ExternalTerm
 from .plan import (
     ActionOp,
     ActionSlot,
@@ -76,7 +75,7 @@ from .plan import (
     build_plan,
 )
 from .scene import SceneSchema
-from .terms import Implementation, Term, hook_arguments, keyword_names
+from .terms import ExternalTerm, Implementation, Term, hook_arguments, keyword_names
 
 
 @dataclass(frozen=True)
@@ -495,7 +494,8 @@ class MDPBuilder:
         for context in contexts:
             names = {op.slot for op in context.ops[Phase.ACTIONS]}
             for op in context.ops[Phase.ACTIONS]:
-                unknown = [name for name in getattr(op, "supplies", ()) if name not in names - {op.slot}]
+                supplies = op.supplies if isinstance(op, TermOp) else ()
+                unknown = [name for name in supplies if name not in names - {op.slot}]
                 if unknown:
                     context.errors.append(
                         f"{op.name}: gives the columns of {unknown}, which are no other actions of its task:"

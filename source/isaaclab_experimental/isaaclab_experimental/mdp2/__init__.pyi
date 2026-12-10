@@ -141,7 +141,7 @@ from .config import (
     time_out,
     tunable,
 )
-from .external_term import ExternalTerm, ExternalWorker, Executor, OnMissing, external_workers
+from .external_term import ExternalWorker, external_workers
 from .eager import TermContext
 from .plan import ExecutionPlan, ObservationSlot, Segment, Step, StepKind, TaskNode, TaskTree, TunedValue
 from .rng import uniform
@@ -158,4 +158,4 @@ from .runtime import (
     tune,
 )
 from .scene import EntitySchema, FieldSchema, SceneData, SceneSchema
-from .terms import Implementation, State, Term
+from .terms import Executor, ExternalTerm, Implementation, OnMissing, State, Term

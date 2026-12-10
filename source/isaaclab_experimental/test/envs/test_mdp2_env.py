@@ -452,6 +452,12 @@ def test_split_env_steps_groups_on_their_own():
         # The external term waits between two graphs of its group, once per step, with its group's worlds.
         assert [group.num_graphs for group in env.groups.values()] == [1, 2]
         assert [tuple(joint_pos.shape) for joint_pos in seen] == [(8, 2)] * 3
+        # A task that no longer fits the rows is rejected, and the group keeps the task it had.
+        group = env.groups["rarely"]
+        kept = group.mdp
+        with pytest.raises(ValueError, match="'rarely' differs from 'often'"):
+            group.update_task(replace(group.cfg.task, subtasks={"rarely": mismatched.subtasks["rarely"]}))
+        assert group.mdp is kept
     finally:
         env.close()
 
@@ -924,11 +930,11 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
     # The cameras render after the resets, so the other terms would see the last step's images.
     image_sum = mdp2.Term(torch=lambda image: image.float().sum(dim=(1, 2, 3)))
     reward = mdp2.Reward(image_sum, inputs={"image": mdp2.Entity("camera").rgb})
-    with pytest.raises(ValueError, match="only observations and actions may read cameras"):
+    with pytest.raises(ValueError, match="only observations and external actions may read cameras"):
         MDP2RLEnv(replace(cfg, task=replace(cfg.task, rewards={**cfg.task.rewards, "image": reward})))
     cfg.step = [Step.PHYSICS, Step.EVALUATE, Step.RESET, Step.RENDER, Step.OBSERVE]
-    # An action may read a camera, such as an agent that acts on images: it sees the frames of the last step. This
-    # one never has a result, so the caller's actions stay.
+    # An external action may read a camera, such as an agent that acts on images: it sees the frames of the last
+    # step. This one never has a result, so the caller's actions stay.
     seen = []
     agent = mdp2.ExternalTerm(
         compute=lambda image: seen.append(image),

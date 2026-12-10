@@ -50,7 +50,8 @@ class MDP2SplitEnv:
     :meth:`MDP2RLEnv.episode_log`, and ``rows`` the worlds of each as a slice of the rows.
 
     Each group builds the config's scene with its share of the worlds, so the groups cost their simulations' build
-    time and memory. Only Newton physics can run several simulations in a process, and only without a viewer.
+    time and memory. Only Newton physics can run several simulations in a process, and only without a viewer. A step
+    orders the groups' graphs after the actions and before the results on the CUDA stream that it is called on.
     """
 
     def __init__(self, cfg: MDP2RLEnvCfg, render_mode: str | None = None, **kwargs: Any) -> None:
@@ -188,8 +189,8 @@ class _GroupEnv(MDP2RLEnv):
         self._split, self._name = split, name
         super().__init__(cfg, render_mode, **kwargs)
 
-    def _transition(self) -> mdp2.Transition:
-        return self._split._rows_of(self._name, self.mdp.transition())
+    def _transition(self, mdp: mdp2.MDP) -> mdp2.Transition:
+        return self._split._rows_of(self._name, mdp.transition())
 
 
 def _map(fn: Callable[[ProxyArray], Any], buffers: dict[str, Any]) -> dict[str, Any]:

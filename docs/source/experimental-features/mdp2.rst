@@ -343,7 +343,9 @@ worker and stops the worker when it closes.
 
    teleop = mdp2.ExternalTerm(compute=teleop_action, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
    actions = {
-       "arm": mdp2.DirectAction(robot.joint_pos_target, subset=robot.joints("panda_joint.*"), scale=0.5),
+       "arm": mdp2.DirectAction(
+           robot.joint_pos_target, subset=robot.joints("panda_joint.*"), offset=robot.default_joint_pos, scale=0.5
+       ),
        "teleop": mdp2.Action(
            teleop,
            inputs={"joint_pos": robot.joint_pos, "episode_length": mdp2.episode_length},
@@ -364,10 +366,11 @@ worker and stops the worker when it closes.
   as it trains: its actions scale, clip and write what the device gives, ``mdp2.last_action`` and a recorded action
   hold it, and the policy keeps the columns of the other actions, such as the legs of the same robot. The term takes
   no columns of its own, ``shape=("worlds", 0)``. A world without a result of its episode keeps the columns that the
-  caller gave, so a holding device commands nothing before its first result or after a reset.
+  caller gave, before a holding device's first result and after a reset: with zeros from the caller and the default
+  joint positions as the action's offset, as above, the arm holds its default pose until the device has a result.
 - **Inputs.** A request copies its inputs, so ``compute`` may keep and change them, and they are as old as the
-  request: a holding ``compute`` that blocks on a peer returns a result of the state it was asked with. An action may
-  read cameras, such as an agent that acts on images, and sees the frames that the last step rendered.
+  request: a holding ``compute`` that blocks on a peer returns a result of the state it was asked with. An external
+  action may read cameras, such as an agent that acts on images, and sees the frames that the last step rendered.
 - **Resets.** A reset clears the output of a holding term in its worlds, and these worlds drop the result of a request
   from their last episode. For a device to end an episode, let ``compute`` write a flag that a termination of the
   task reads, which ends the episode of a world in the same step; ``post(lambda env: env.reset())`` resets every

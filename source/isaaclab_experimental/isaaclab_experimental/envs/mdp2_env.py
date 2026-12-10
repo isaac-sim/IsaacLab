@@ -53,6 +53,9 @@ class MDP2Env:
 
     :attr:`observations` holds a tensor per concatenated group, flat or in the group's shape, and a dict of tensors,
     one per term with the term's shape and type, per group that is not concatenated.
+
+    Step the environment from Torch's default CUDA stream, which the workers of external terms use too: the
+    environment adds no waits between other streams and those that its graphs replay on.
     """
 
     diagnostics: ClassVar[bool] = False  # Whether evaluate writes the reward and termination of every term
@@ -151,15 +154,15 @@ class MDP2Env:
             episode_streams=self.cfg.episode_streams,
         )
         # The cameras that some term reads render, once per control step, after the resets: for the observations, and
-        # for the actions of the next step.
+        # for the external actions of the next step.
         read = set()
         for op in mdp.term_ops:
             for selector in op.inputs.values():
                 name = selector.name if isinstance(selector, mdp2.Entity) else selector.entity
-                if name in self._all_cameras and op.phase not in (mdp2.Phase.OBSERVATIONS, mdp2.Phase.ACTIONS):
+                if name in self._all_cameras and op.phase is not mdp2.Phase.OBSERVATIONS and not op.supplies:
                     raise ValueError(
-                        f"{op.name} reads the camera '{name}': only observations and actions may read cameras. An"
-                        " action sees the frames of the last step."
+                        f"{op.name} reads the camera '{name}': only observations and external actions may read"
+                        " cameras. An external action sees the frames of the last step."
                     )
                 read.add(name)
         cameras = [camera for name, camera in self._all_cameras.items() if name in read]
@@ -168,6 +171,7 @@ class MDP2Env:
         state = mdp.state(self.scene_data, seed=self._seed)
         if previous is not None:
             mdp2.migrate(*previous, mdp, state)
+        transition = self._transition(mdp)
         # The environment takes the new MDP only once it is valid, so that a rejected task leaves it as it was.
         self.mdp, self.state, self._cameras = mdp, state, cameras
         # The external terms that both tasks have keep their workers; those of the uses that are gone stop.
@@ -185,7 +189,7 @@ class MDP2Env:
             if self.mdp.startup_writes:
                 # Startup events write scene fields in place, which the scene commits to the solver.
                 self.scene_data.commit(self._all_envs.warp, self.mdp.startup_writes)
-        self.transition = self._transition()
+        self.transition = transition
         self._observations = self._views(self.transition.observations)
         # The worlds that a step resets: those whose episodes ended, unless an episode budget restarts only some.
         self._resets = ProxyArray(wp.zeros_like(self.transition.done.warp)) if self._budgeted else self.transition.done
@@ -316,15 +320,13 @@ class MDP2Env:
         if not self._is_closed:
             # The captured steps reference scene buffers and solver hooks.
             self._runs = self._step_graph = None
-            try:
-                for worker in self._external:
-                    worker.shutdown()
-            finally:
-                self.sim.stop()
-                self.scene.close()
-                del self.state, self.transition, self.scene_data, self.scene
-                self.sim.close()
-                self._is_closed = True
+            for worker in self._external:
+                worker.shutdown()
+            self.sim.stop()
+            self.scene.close()
+            del self.state, self.transition, self.scene_data, self.scene
+            self.sim.close()
+            self._is_closed = True
 
     def _step_or_replay(self, action: torch.Tensor) -> None:
         """Run a control step: eagerly the first time, then as CUDA graphs. Render after it if rendering is on."""
@@ -457,9 +459,9 @@ class MDP2Env:
             self._step_graph = graph
         return runs
 
-    def _transition(self) -> mdp2.Transition:
-        """Return the buffers that the steps of the MDP write their results into."""
-        return self.mdp.transition()
+    def _transition(self, mdp: mdp2.MDP) -> mdp2.Transition:
+        """Return the buffers that the steps of an MDP write their results into, or raise if it does not fit them."""
+        return mdp.transition()
 
     def _after_evaluate(self) -> None:
         """Read the step's results before the worlds that ended are reset. Part of the captured step."""
