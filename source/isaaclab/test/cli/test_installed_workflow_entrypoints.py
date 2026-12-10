@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -153,8 +152,9 @@ def test_example_catalog_lists_packaged_examples(capsys):
     assert "bin-packing" in output
     assert "newton-dominoes" in output
     assert "mpm-two-way-coupling" in output
-    assert "uv run --extra isaacsim --extra rsl-rl isaaclab example mpm-g1-coupling" in output
-    assert "uv run --extra ov isaaclab example camera" in output
+    lines = dict(line.split(maxsplit=1) for line in output.splitlines())
+    assert lines["mpm-g1-coupling"].endswith("[extras: isaacsim, rsl-rl]")
+    assert lines["camera"].endswith("[extras: ov]")
     assert "teapot-fill" not in output
 
 
@@ -261,11 +261,11 @@ def test_program_command_dispatches_to_packaged_script(command, command_name, pr
         mock.patch.object(programs, "find_spec", side_effect=lambda name: object() if name == "isaacsim" else None),
         mock.patch.object(programs, "run_program") as run_program,
     ):
-        command([program_name, "--viz", "none"])
+        command([program_name, "--physics", "newton_mjwarp"])
 
     catalog = programs.DEMOS if command_name == "demo" else programs.EXAMPLES
     selected = next(program for program in catalog if program.name == program_name)
-    run_program.assert_called_once_with(command_name, selected, ["--viz", "none"])
+    run_program.assert_called_once_with(command_name, selected, ["--physics", "newton_mjwarp"])
 
 
 def test_program_command_forwards_help_to_selected_module():
@@ -296,29 +296,12 @@ def test_program_command_rejects_unknown_name(command):
         command(["does-not-exist"])
 
 
-@pytest.mark.parametrize("checkout", [True, False])
-def test_program_command_reports_missing_optional_dependencies(checkout, monkeypatch, capsys):
-    """Install hints use the checkout configuration or the installed release's overrides."""
-    if not checkout:
-        monkeypatch.setattr(programs, "ISAACLAB_ROOT", Path(programs.__file__).resolve().parent)
-        monkeypatch.setattr(programs, "__version__", "3.1.0")
+def test_program_command_reports_missing_optional_dependencies(capsys):
+    """A program with missing modules must name every extra it needs."""
     with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
         cli.demo(["pick-and-place"])
 
-    error = capsys.readouterr().err
-    if checkout:
-        assert "uv run --extra isaacsim --extra teleop isaaclab demo pick-and-place" in error
-    else:
-        assert (
-            "uvx --python 3.12 --torch-backend cu130 --prerelease=allow "
-            "--index https://pypi.nvidia.com --index-strategy unsafe-best-match "
-            "--overrides https://raw.githubusercontent.com/isaac-sim/IsaacLab/v3.1.0/"
-            "tools/wheel_builder/uv-overrides.txt "
-            "--from 'isaaclab[isaacsim,teleop]==3.1.0' isaaclab demo pick-and-place"
-        ) in error
-        assert programs.DEMOS[0].launch_command("demo") == (
-            "uvx --python 3.12 --torch-backend cu130 --from 'isaaclab==3.1.0' isaaclab demo zoo"
-        )
+    assert "Install the extras: isaacsim, teleop." in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("command_name", "args"), [("demo", ["zoo", "--headless"]), ("example", ["cables"])])

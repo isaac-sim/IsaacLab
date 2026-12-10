@@ -261,14 +261,14 @@ Focused examples
 
       .. code-block:: bash
 
-         uvx --torch-backend cu130 isaaclab example tablecloth --device cuda:0
+         uv run isaaclab example tablecloth --device cuda:0
 
       Newton is the default visualizer. For the Isaac Sim RTX viewport,
       install the ``isaacsim`` extra and select ``--visualizer kit``.
 
       .. code-block:: bash
 
-         uvx --torch-backend cu130 --from 'isaaclab[isaacsim]' isaaclab example tablecloth --device cuda:0 --visualizer kit
+         uv run --extra isaacsim isaaclab example tablecloth --device cuda:0 --visualizer kit
 
       Kit videos: `five-speed overview
       <https://github.com/user-attachments/assets/6a22e791-ed3c-4488-9853-6e8afdbcbcc2>`__
@@ -291,9 +291,8 @@ Focused examples
 
       .. code-block:: bash
 
-         uvx --torch-backend cu130 isaaclab example sharpa-rj45
+         uv run isaaclab example sharpa-rj45
 
-      From a checkout, use ``uv run isaaclab example sharpa-rj45``.
       The Newton visualizer displays one GB300 rack; ``--viz kit`` and a Newton window that starts in RTX
       (``initial_renderer="rtx"``) load the full render-only data center without adding physics geometry.
       Requires the external Rizon/SHARPA robot asset bundle; see the

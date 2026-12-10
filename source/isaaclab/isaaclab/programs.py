@@ -15,7 +15,6 @@ from importlib.util import find_spec
 from pathlib import Path
 from types import ModuleType
 
-from . import __version__
 from .paths import ISAACLAB_ROOT
 
 
@@ -29,22 +28,6 @@ class ProgramSpec:
     extras: tuple[str, ...] = ()
     required_modules: tuple[str, ...] = ()
     newton_gl_args: tuple[str, ...] | None = ()
-
-    def launch_command(self, command: str) -> str:
-        """Return a launch command using the checkout's dependencies or a released package."""
-        if Path(__file__).resolve().parent != ISAACLAB_ROOT:
-            prefix = "uv run" + "".join(f" --extra {extra}" for extra in self.extras)
-        else:
-            prefix = "uvx --python 3.12 --torch-backend cu130"
-            if "isaacsim" in self.extras:
-                prefix += (
-                    " --prerelease=allow --index https://pypi.nvidia.com --index-strategy unsafe-best-match"
-                    f" --overrides https://raw.githubusercontent.com/isaac-sim/IsaacLab/v{__version__}"
-                    "/tools/wheel_builder/uv-overrides.txt"
-                )
-            extras = f"[{','.join(self.extras)}]" if self.extras else ""
-            prefix += f" --from 'isaaclab{extras}=={__version__}'"
-        return f"{prefix} isaaclab {command} {self.name}"
 
     def missing_modules(self) -> tuple[str, ...]:
         """Return required Python modules that are unavailable."""
@@ -318,8 +301,9 @@ def run_program(command: str, program: ProgramSpec, args: list[str] | None = Non
     missing_modules = program.missing_modules()
     if missing_modules:
         missing = ", ".join(missing_modules)
+        extras = ", ".join(program.extras)
         raise ModuleNotFoundError(
-            f"{command} {program.name!r} requires missing module(s): {missing}. Run: {program.launch_command(command)}"
+            f"{command} {program.name!r} requires missing module(s): {missing}. Install the extras: {extras}."
         )
     path = program.path
     if not path.is_file():
@@ -408,7 +392,7 @@ def run_program_cli(command: str, catalog: tuple[ProgramSpec, ...], args: list[s
             parser.error("the list command does not accept additional arguments")
         name_width = max(len(program.name) for program in catalog)
         for program in catalog:
-            install_hint = f"  [{program.launch_command(command)}]" if program.extras else ""
+            install_hint = f"  [extras: {', '.join(program.extras)}]" if program.extras else ""
             print(f"{program.name:<{name_width}}  {program.summary}{install_hint}")
         return
 
@@ -421,7 +405,6 @@ def run_program_cli(command: str, catalog: tuple[ProgramSpec, ...], args: list[s
     missing_modules = program.missing_modules()
     if missing_modules:
         missing = ", ".join(missing_modules)
-        parser.error(
-            f"{command} {program.name!r} requires missing module(s): {missing}. Run: {program.launch_command(command)}"
-        )
+        extras = ", ".join(program.extras)
+        parser.error(f"{command} {program.name!r} requires missing module(s): {missing}. Install the extras: {extras}.")
     run_program(command, program, args[1:])
