@@ -105,3 +105,121 @@ def compute_mean_vec3f_over_particles(
     for j in range(num_particles):
         acc = acc + data[i, j]
     result[i] = acc / float(num_particles)
+
+
+@wp.kernel
+def sample_mesh_heights(
+    mesh: wp.uint64,
+    ray_z: float,
+    ray_length: float,
+    offset: float,
+    points: wp.array(dtype=wp.vec3f),
+    hit: wp.array(dtype=wp.int32),
+):
+    """Set each point's height [m] to the mesh surface below its XY position plus an offset."""
+    i = wp.tid()
+    p = points[i]
+    query = wp.mesh_query_ray(mesh, wp.vec3f(p[0], p[1], ray_z), wp.vec3f(0.0, 0.0, -1.0), ray_length)
+    hit[i] = wp.where(query.result, 1, 0)
+    if query.result:
+        points[i] = wp.vec3f(p[0], p[1], ray_z - query.t + offset)
+
+
+@wp.kernel
+def blend_surface_to_ground(
+    points: wp.array(dtype=wp.vec3f),
+    normals: wp.array(dtype=wp.vec3f),
+    covered: wp.array2d(dtype=wp.int32),
+    origin: wp.vec2f,
+    tile_size: float,
+    blend_width: float,
+    ground_points: wp.array2d(dtype=wp.vec3f),
+    ground_normals: wp.array2d(dtype=wp.vec3f),
+):
+    """Pull the rim of a sand surface toward the ground sheet that continues it, so the two join without a step.
+
+    Only vertices within ``blend_width`` [m] of a tile that the sheet draws are moved; the rest of the surface
+    is untouched. ``covered`` marks the tiles of the sheet's grid that hold drawn sand.
+    """
+    vertex = wp.tid()
+    p = points[vertex]
+    cell_x = int(wp.floor((p[0] - origin[0]) / tile_size))
+    cell_y = int(wp.floor((p[1] - origin[1]) / tile_size))
+    distance = blend_width
+    # the band is no wider than a tile, so the surrounding tiles are enough
+    for dx in range(-1, 2):
+        for dy in range(-1, 2):
+            x, y = cell_x + dx, cell_y + dy
+            if x >= 0 and y >= 0 and x < covered.shape[0] and y < covered.shape[1]:
+                if covered[x, y] != 0:
+                    continue
+            lo = origin + wp.vec2f(float(x), float(y)) * tile_size
+            gap = wp.vec2f(
+                wp.max(wp.max(lo[0] - p[0], p[0] - lo[0] - tile_size), 0.0),
+                wp.max(wp.max(lo[1] - p[1], p[1] - lo[1] - tile_size), 0.0),
+            )
+            distance = wp.min(distance, wp.length(gap))
+    if distance >= blend_width:
+        return
+
+    # the height and normal of the sheet at this position, from the triangle the sheet draws there
+    u = (p[0] - origin[0]) / tile_size
+    v = (p[1] - origin[1]) / tile_size
+    x = wp.clamp(int(wp.floor(u)), 0, ground_points.shape[0] - 2)
+    y = wp.clamp(int(wp.floor(v)), 0, ground_points.shape[1] - 2)
+    fx, fy = wp.clamp(u - float(x), 0.0, 1.0), wp.clamp(v - float(y), 0.0, 1.0)
+    ax, ay, bx, by, cx, cy = x, y, x + 1, y, x, y + 1
+    weights = wp.vec3f(1.0 - fx - fy, fx, fy)
+    if fx + fy > 1.0:
+        ax, ay, bx, by, cx, cy = x + 1, y + 1, x, y + 1, x + 1, y
+        weights = wp.vec3f(fx + fy - 1.0, 1.0 - fx, 1.0 - fy)
+    height = (
+        weights[0] * ground_points[ax, ay][2]
+        + weights[1] * ground_points[bx, by][2]
+        + weights[2] * ground_points[cx, cy][2]
+    )
+    # the underside of the sand must not be lifted into its upper surface
+    if p[2] < height - 2.0 * blend_width:
+        return
+    normal = wp.normalize(
+        weights[0] * ground_normals[ax, ay] + weights[1] * ground_normals[bx, by] + weights[2] * ground_normals[cx, cy]
+    )
+    t = distance / blend_width
+    weight = t * t * t * (t * (6.0 * t - 15.0) + 10.0)
+    # The rim ends a little under the sheet, which draws the outermost sand tiles too, so that the closed edge
+    # of the surface does not show through it.
+    points[vertex] = wp.vec3f(p[0], p[1], wp.lerp(height - 0.25 * blend_width, p[2], weight))
+    normals[vertex] = wp.normalize(wp.lerp(normal, normals[vertex], weight))
+
+
+@wp.kernel
+def cut_surface_at_pools(
+    points: wp.array(dtype=wp.vec3f),
+    centers: wp.array2d(dtype=wp.vec2f),
+    half_size: wp.vec2f,
+    world: int,
+    keep_inside: int,
+    indices: wp.array(dtype=wp.int32),
+):
+    """Keep the triangles of a surface on one side of the rectangles around the streaming pools.
+
+    A triangle whose center lies inside a rectangle of ``half_size`` [m] around a pool center is kept when
+    ``keep_inside`` is nonzero and removed otherwise; outside all rectangles it is the reverse. A removed
+    triangle is collapsed onto its first vertex, which draws nothing. ``world`` selects the pools of one world,
+    or of all worlds when negative.
+    """
+    triangle = wp.tid()
+    a, b, c = indices[3 * triangle], indices[3 * triangle + 1], indices[3 * triangle + 2]
+    center = (points[a] + points[b] + points[c]) / 3.0
+    inside = int(0)
+    first, last = world, world + 1
+    if world < 0:
+        first, last = 0, centers.shape[0]
+    for w in range(first, last):
+        for anchor in range(centers.shape[1]):
+            offset = wp.vec2f(center[0], center[1]) - centers[w, anchor]
+            if wp.abs(offset[0]) < half_size[0] and wp.abs(offset[1]) < half_size[1]:
+                inside = 1
+    if inside != keep_inside:
+        indices[3 * triangle + 1] = a
+        indices[3 * triangle + 2] = a
