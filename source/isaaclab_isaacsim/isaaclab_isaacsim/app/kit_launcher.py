@@ -451,7 +451,7 @@ class KitLauncher(SimulationLauncher):
 
     def _resolve_device_settings(self, launcher_args: dict):
         """Resolve simulation GPU device related settings."""
-        device = launcher_args.get("device", "cuda:0")
+        device = launcher_args.get("device") or "cuda:0"
         distributed = launcher_args.get("distributed", False)
 
         if "cuda" not in device and "cpu" not in device:
@@ -676,7 +676,6 @@ class KitLauncher(SimulationLauncher):
         settings.set("/isaaclab/has_gui", not self._headless or self._livestream >= 1)
         settings.set("/isaaclab/render/offscreen", self._offscreen_render)
         settings.set("/isaaclab/livestream", self._livestream)
-        settings.set("/isaaclab/video/enabled", self._video_enabled)
 
         # publish the reproducible-rendering intent; rendering backends read this on initialization
         settings.set("/isaaclab/render/deterministic", self._deterministic_rendering)

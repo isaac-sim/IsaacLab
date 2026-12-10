@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+4.3.4 (2026-12-10)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* The Kit visualizer no longer reads the removed ``/isaaclab/xr/enabled`` setting.
+
+
 4.3.3 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~
 

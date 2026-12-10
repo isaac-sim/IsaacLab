@@ -16,7 +16,7 @@ import pytest
 import torch
 import warp as wp
 from isaaclab_ov.renderers import OVRTXLidarCfg
-from isaaclab_ov.renderers.ovrtx_compat import uses_ovrtx_08
+from isaaclab_ov.renderers.ovrtx_compat import requires_ovstage, uses_ovrtx_08
 from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidar
 
 from isaaclab.utils import validate
@@ -255,12 +255,11 @@ def test_cpu_mapped_spherical_cloud_preserves_returns(monkeypatch, raw_version, 
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
 def test_tiled_lidar_returns_are_local_to_each_environment():
     """Identical targets give sensor-local hits, and resetting one tile preserves the other."""
-    from isaaclab_ov.physics import OvPhysxCfg
-
     import isaaclab.sim as sim_utils
     from isaaclab.assets import RigidObjectCfg
     from isaaclab.scene import InteractiveSceneCfg
     from isaaclab.utils import configclass, instantiate, replace
+    from isaaclab.visualizers import VisualizerCfg
 
     @configclass
     class SceneCfg(InteractiveSceneCfg):
@@ -291,11 +290,22 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         world_spherical = replace(world, prim_path="{ENV_REGEX_NS}/WorldSpherical", elements_coords_type="SPHERICAL")
         periodic = replace(lidar, prim_path="{ENV_REGEX_NS}/Periodic", update_period=10.0)
 
-    with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
+    if requires_ovstage():
+        from isaaclab_newton.physics import NewtonCfg
+
+        physics = NewtonCfg()
+    else:
+        from isaaclab_ov.physics import OvPhysxCfg
+
+        physics = OvPhysxCfg()
+
+    sim_cfg = sim_utils.SimulationCfg(physics=physics)
+    sim_cfg.visualizer_cfgs = VisualizerCfg(headless=True)
+    with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
         scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
         sim.register_interactive_scene(scene)
         sim.reset()
-        sim.step()
+        sim.step(render=False)
         scene.update(sim.get_physics_dt())
         lidar = scene["lidar"]
         data = lidar.data
@@ -333,7 +343,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         pose = target.data.root_link_pose_w.torch.clone()
         pose[1, :3] += pose.new_tensor([0.3, 0.3, -0.3])
         target.write_root_pose_to_sim_index(root_pose=pose)
-        sim.step()
+        sim.step(render=False)
         scene.update(sim.get_physics_dt())
         assert not torch.allclose(lidar.data.points.torch[1], kept, atol=1e-3)
         assert periodic.data.valid.torch[0].all()

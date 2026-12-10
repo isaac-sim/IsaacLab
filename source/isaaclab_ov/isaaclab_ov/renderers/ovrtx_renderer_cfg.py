@@ -44,6 +44,8 @@ class OVRTXBackendCfg(BackendCfg):
     # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
     log_level: str = "error"
     """Native renderer log level."""
+    log_to_terminal: bool = False
+    """Whether the native renderer also prints its messages below fatal to the terminal."""
     use_ovstage: bool = MISSING
     """Whether the engine borrows a simulation-owned OVStage instead of using its internal stage."""
     read_gpu_transforms: bool = MISSING
@@ -106,6 +108,13 @@ class OVRTXRendererCfg(RendererCfg):
 
     log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
     """Path for OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
+
+    log_to_terminal: bool = False
+    """Whether OVRTX prints all its messages to the terminal. Defaults to False.
+
+    By default, OVRTX prints only fatal messages to the terminal, and the log file at :attr:`log_file_path` keeps
+    the messages at :attr:`log_level`. OVRTX reads this choice once per process, when its first renderer starts.
+    """
 
     enable_shadows: bool = False
     """Whether lights cast shadows in RTX Minimal mode. Defaults to False.

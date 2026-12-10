@@ -1028,7 +1028,7 @@ def _maybe_launch_cloudxr(cloudxr_env_path: str | None, auto_launch: bool):
 def _prepare_env_cfg(
     task: str,
     num_envs: int,
-    device: str,
+    device: str | None,
     overrides: Sequence[str] = (),
 ) -> tuple[ManagerBasedRLEnvCfg, object | None, tuple[OvLibrariesXrCameraFeedCfg, ...]]:
     """Build and tweak an env config suitable for non-interactive replay.
@@ -1071,7 +1071,7 @@ def _prepare_env_cfg(
     Args:
         task: Registered task name to load the env config for.
         num_envs: Number of parallel environments.
-        device: Simulation device (e.g. ``"cuda:0"``).
+        device: Simulation device (e.g. ``"cuda:0"``), or None to keep the task's device.
         overrides: Hydra-style ``key=value`` overrides forwarded to :func:`parse_env_cfg`.
 
     Returns:
@@ -1784,7 +1784,7 @@ def _run_replay_batch(
             teleop_interface = create_isaac_teleop_device(
                 env_cfg.isaac_teleop,
                 env_prim_path=env.scene.env_prim_paths[0],
-                sim_device=args_cli.device,
+                sim_device=env.device,
                 callbacks={},
                 cloudxr_env_file=None,
                 auto_launch_cloudxr=False,
