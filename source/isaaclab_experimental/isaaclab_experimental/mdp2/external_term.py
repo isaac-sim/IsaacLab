@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Async terms: terms whose calculation runs off the step, such as a world model, a teleoperation device, or a
+"""External terms: terms whose calculation runs off the step, such as a world model, a teleoperation device, or a
 language model.
 
 The step only reads the newest result, from a buffer on the device. The environment exchanges requests and results
@@ -29,21 +29,21 @@ from .terms import Implementation, Term, hook_arguments
 
 
 class OnMissing(enum.Enum):
-    """What a step does while an :class:`AsyncTerm` has no new result."""
+    """What a step does while an :class:`ExternalTerm` has no new result."""
 
     WAIT = enum.auto()  # Wait for it: the step blocks, the physics does not advance, and the viewer keeps rendering
     HOLD = enum.auto()  # Go on with the last result, and take the new one at the step after it arrives
 
 
 class Executor(enum.Enum):
-    """Where the ``compute`` of an :class:`AsyncTerm` runs."""
+    """Where the ``compute`` of an :class:`ExternalTerm` runs."""
 
     THREAD = enum.auto()  # In a thread of its own: for calls that wait on a device or a network
     INLINE = enum.auto()  # In the thread that steps the environment: for devices that must be polled from it
 
 
 @dataclass(frozen=True)
-class AsyncTerm(Term):
+class ExternalTerm(Term):
     """A term whose calculation runs off the step, used like any other as an observation, a quantity, or an action.
 
     ``compute(**inputs)`` gets copies of the inputs and params that it names, as Torch tensors of every world, and
@@ -70,11 +70,11 @@ class AsyncTerm(Term):
 
     def __post_init__(self) -> None:
         if self.compute is None:
-            raise ValueError("An AsyncTerm needs 'compute', the function that its worker runs.")
+            raise ValueError("An ExternalTerm needs 'compute', the function that its worker runs.")
         # A copy, such as of ``dataclasses.replace``, comes with the hooks of the term it copies.
-        own = self.torch is None or getattr(self.torch.compute, "__func__", None) is AsyncTerm._read
+        own = self.torch is None or getattr(self.torch.compute, "__func__", None) is ExternalTerm._read
         if not own or self.warp is not None:
-            raise ValueError("An AsyncTerm runs 'compute' in its worker: it takes no 'torch' or 'warp' hooks.")
+            raise ValueError("An ExternalTerm runs 'compute' in its worker: it takes no 'torch' or 'warp' hooks.")
         holds = self.on_missing is OnMissing.HOLD
         # A holding term only reads its buffer, inside the graphs. A waiting one blocks on the host between them.
         hooks = Implementation(compute=self._read, reset=_clear if holds else None)
@@ -86,12 +86,12 @@ class AsyncTerm(Term):
     ) -> Any:
         """Return the newest result, after waiting for it where the term waits; an action writes it to its output.
 
-        A method, so that :func:`async_workers` finds the term of an op by its hook."""
+        A method, so that :func:`external_workers` finds the term of an op by its hook."""
         return _read(cache, mask, **arguments)
 
 
 def _read(cache: dict, mask: torch.Tensor | None = None, **arguments: Any) -> Any:
-    worker: AsyncWorker = cache["async"]
+    worker: ExternalWorker = cache["external"]
     if worker.output is None:
         if worker.term.on_missing is OnMissing.WAIT:
             worker.wait()
@@ -104,15 +104,15 @@ def _read(cache: dict, mask: torch.Tensor | None = None, **arguments: Any) -> An
 
 def _clear(cache: dict, mask: torch.Tensor, **arguments: Any) -> None:
     """Clear the output in the reset worlds, which then drop the result of a request from their last episode."""
-    worker: AsyncWorker = cache["async"]
+    worker: ExternalWorker = cache["external"]
     worker.value.masked_fill_(mask.view(-1, *[1] * (worker.value.ndim - 1)), 0)
     worker.episode.add_(mask)
 
 
-class AsyncWorker:
-    """The worker of one use of an :class:`AsyncTerm`: its thread, its request in flight, and its newest result."""
+class ExternalWorker:
+    """The worker of one use of an :class:`ExternalTerm`: its thread, its request in flight, and its newest result."""
 
-    def __init__(self, term: AsyncTerm, num_worlds: int) -> None:
+    def __init__(self, term: ExternalTerm, num_worlds: int) -> None:
         self.term = term
         self.num_worlds = num_worlds
         self.value: torch.Tensor | None = None  # The newest result, which the step reads; written in place
@@ -140,7 +140,7 @@ class AsyncWorker:
             outputs = [argument for argument, selector in op.inputs.items() if selector in op.writes]
             if len(outputs) != 1 or op.shape != (0,):
                 raise ValueError(
-                    f"{op.name}: an async action takes no columns of the action, shape=('worlds', 0), and writes one"
+                    f"{op.name}: an external action takes no columns of the action, shape=('worlds', 0), and writes one"
                     f" output, got shape {('worlds', *op.shape)} and outputs {outputs}."
                 )
             self.output = outputs[0]
@@ -151,7 +151,7 @@ class AsyncWorker:
             self.episode = torch.zeros(self.num_worlds, dtype=torch.int32, device=device)
         self._arguments, self._idle, self._post = arguments, idle, post
         if self.term.executor is Executor.THREAD and self._thread is None:
-            self._thread = threading.Thread(target=self._serve, name=f"mdp2-async-{op.name}", daemon=True)
+            self._thread = threading.Thread(target=self._serve, name=f"mdp2-external-{op.name}", daemon=True)
             self._thread.start()
 
     def sync(self) -> None:
@@ -197,7 +197,7 @@ class AsyncWorker:
                 self._latch(result)
                 return
             if deadline is not None and time.monotonic() > deadline:
-                raise TimeoutError(f"An async term waited more than {self.term.timeout} s for its result.")
+                raise TimeoutError(f"An external term waited more than {self.term.timeout} s for its result.")
             self._idle()
             if inline:
                 time.sleep(0.001)
@@ -244,7 +244,7 @@ class AsyncWorker:
     def _raise(self) -> None:
         if self._error is not None:
             error, self._error = self._error, None
-            raise RuntimeError("An async term's compute failed in its worker.") from error
+            raise RuntimeError("An external term's compute failed in its worker.") from error
 
     def _serve(self) -> None:
         """Run requests as they arrive, one at a time, until the worker closes."""
@@ -266,24 +266,24 @@ class AsyncWorker:
                 self._lock.notify_all()
 
 
-def async_workers(
+def external_workers(
     mdp: MDP,
     state: MDPState,
     idle: Callable[[], None] = lambda: None,
     post: Callable[[Callable], None] | None = None,
-) -> list[AsyncWorker]:
-    """Bind the workers of the MDP's async terms to it, and return them.
+) -> list[ExternalWorker]:
+    """Bind the workers of the MDP's external terms to it, and return them.
 
-    The caller calls :meth:`AsyncWorker.sync` on each where a step starts, before the actions apply, and
-    :meth:`AsyncWorker.shutdown` when it is done. ``idle`` runs while a term waits, such as to render the viewer, and
+    The caller calls :meth:`ExternalWorker.sync` on each where a step starts, before the actions apply, and
+    :meth:`ExternalWorker.shutdown` when it is done. ``idle`` runs while a term waits, such as to render the viewer, and
     ``post`` takes the functions that a ``compute`` posts.
     """
     workers = []
     for op in mdp.term_ops:
         term = getattr(op.compute, "__self__", None)
-        if isinstance(term, AsyncTerm):
+        if isinstance(term, ExternalTerm):
             # The worker of a use that an earlier MDP had came with its cache, see :func:`~.runtime.migrate`.
-            worker = state.caches[op.name].setdefault("async", AsyncWorker(term, mdp.num_worlds))
+            worker = state.caches[op.name].setdefault("external", ExternalWorker(term, mdp.num_worlds))
             worker.bind(op, state.arguments[op.name], mdp.device, idle, post)
             workers.append(worker)
     return workers

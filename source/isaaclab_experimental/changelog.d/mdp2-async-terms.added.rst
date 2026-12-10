@@ -1,4 +1,4 @@
-* Added :class:`~isaaclab_experimental.mdp2.AsyncTerm`, a term whose calculation runs off the step, such as a world
+* Added :class:`~isaaclab_experimental.mdp2.ExternalTerm`, a term whose calculation runs off the step, such as a world
   model, a teleoperation device, or a language model: the step waits for its result or holds the last one.
 * Added :meth:`~isaaclab_experimental.envs.MDP2Env.post`, which runs a function where the next step starts, from any
   thread.

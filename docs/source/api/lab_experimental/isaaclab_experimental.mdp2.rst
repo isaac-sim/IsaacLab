@@ -14,7 +14,7 @@ Terms and task configuration
    :nosignatures:
 
    Term
-   AsyncTerm
+   ExternalTerm
    OnMissing
    Executor
    Implementation
@@ -85,7 +85,7 @@ Scene data
    FieldSchema
 
 .. autoclass:: Term
-.. autoclass:: AsyncTerm
+.. autoclass:: ExternalTerm
 .. autoclass:: OnMissing
    :members:
 .. autoclass:: Executor

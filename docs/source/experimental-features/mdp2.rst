@@ -316,10 +316,10 @@ episode ended.
    success_rate = env.episode_records()["termination/success"].mean()
 
 
-Async terms
------------
+External terms
+--------------
 
-An :class:`~isaaclab_experimental.mdp2.AsyncTerm` is a term whose calculation runs off the step: a world model, a
+An :class:`~isaaclab_experimental.mdp2.ExternalTerm` is a term whose calculation runs off the step: a world model, a
 teleoperation device, a language model, a policy server. It is used like any other term, as an observation, a
 quantity, or an action, so it composes with ``when``, subtasks, and ``update_task``. Its ``compute`` gets copies of the
 inputs it names and returns the output of every world, or None when it has none yet. The environment runs it in a
@@ -328,7 +328,7 @@ worker and stops the worker when it closes.
 .. code-block:: python
 
    # A world model renders the observation of each step, from the action and the state that the step reached.
-   frames = mdp2.AsyncTerm(compute=world_model.generate, shape=("worlds", 3, 224, 224), start=world_model.load)
+   frames = mdp2.ExternalTerm(compute=world_model.generate, shape=("worlds", 3, 224, 224), start=world_model.load)
    observations = {
        "policy": {"frames": mdp2.Observation(frames, inputs={"action": mdp2.last_action, "joint_pos": robot.joint_pos})}
    }
@@ -340,7 +340,7 @@ worker and stops the worker when it closes.
        frame = device.advance()  # None until the device tracks
        return None if frame is None else retarget(frame, joint_pos)  # A row of joint targets per world
 
-   teleop = mdp2.AsyncTerm(compute=teleop_targets, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
+   teleop = mdp2.ExternalTerm(compute=teleop_targets, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
    actions = {
        "teleop": mdp2.Action(
            teleop,
@@ -358,9 +358,9 @@ worker and stops the worker when it closes.
   where it is computed, such as after the cameras rendered, which splits the step's CUDA graph in two there. A holding
   term only reads its buffer, inside the graph, so it adds no graph; where the step starts, the environment takes a
   result that arrived and copies the inputs of the next request.
-- **Actions.** An async action takes no columns of the policy's action, ``shape=("worlds", 0)``, and writes its result
-  to its one output field, in every world: it replaces the task's action terms for that field rather than feeding
-  them, so a device that gives a pose retargets it in ``compute``.
+- **Actions.** An external action takes no columns of the policy's action, ``shape=("worlds", 0)``, and writes its
+  result to its one output field, in every world: it replaces the task's action terms for that field rather than
+  feeding them, so a device that gives a pose retargets it in ``compute``.
 - **Resets.** A reset clears the output of a holding term in its worlds, and these worlds drop the result of a request
   from their last episode.
 - **Executors.** ``Executor.THREAD`` runs ``compute`` in a thread of its own, for calls that wait on a device or a
@@ -369,12 +369,12 @@ worker and stops the worker when it closes.
   step starts, such as ``post(lambda env: env.tune("rewards.track.weight", 3.0))``.
   :meth:`~isaaclab_experimental.envs.MDP2Env.post` does the same from any thread.
 
-Measured on Cartpole at 4096 worlds: 364 µs per step without async terms, 372 µs with a holding observation, and
+Measured on Cartpole at 4096 worlds: 364 µs per step without external terms, 372 µs with a holding observation, and
 385 µs with a waiting one whose ``compute`` doubles the joint positions.
 
 A world model that also stands in for the physics is an observation that takes ``mdp2.last_action``: it generates
-each step's frames from the action, and a second async term as a quantity gives the rewards and terminations its
-state. The simulation still steps, as ``Step.PHYSICS`` is not optional, and an async term cannot write the scene's
+each step's frames from the action, and a second external term as a quantity gives the rewards and terminations its
+state. The simulation still steps, as ``Step.PHYSICS`` is not optional, and an external term cannot write the scene's
 state.
 
 A waiting quantity that observations read is computed again after resets, so it waits twice per step, as does a waiting
@@ -488,7 +488,7 @@ small groups suit controllers that are slower than the simulation, not training:
 times as long as one simulation of the same worlds. A group takes about 0.14 s to build, so 4096 groups of one world
 take 9 minutes.
 
-An :class:`~isaaclab_experimental.mdp2.AsyncTerm` works in a group as in any environment: a group that waits for one
+An :class:`~isaaclab_experimental.mdp2.ExternalTerm` works in a group as in any environment: a group that waits for one
 runs between its graphs while the others replay theirs. ``verify_capture`` is not supported with separate groups yet.
 
 

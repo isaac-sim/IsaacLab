@@ -391,7 +391,7 @@ def test_captured_steps_match_eager_steps_and_the_torch_backend():
 
 def test_separate_split_steps_groups_on_their_own():
     """The groups of a separate split step when asked, as an environment of their task alone does, and otherwise stay
-    as they are. A group may wait for an async term, and be used on its own, while the others replay their graphs."""
+    as they are. A group may wait for an external term, and be used on its own, while the others replay their graphs."""
     seen = []
 
     def watch(joint_pos):
@@ -400,7 +400,7 @@ def test_separate_split_steps_groups_on_their_own():
 
     cfg = cartpole_cfg()
     cfg.seed = 3
-    watched = mdp2.Quantity(mdp2.AsyncTerm(compute=watch, shape=("worlds",)), inputs={"joint_pos": robot.joint_pos})
+    watched = mdp2.Quantity(mdp2.ExternalTerm(compute=watch, shape=("worlds",)), inputs={"joint_pos": robot.joint_pos})
     rarely_task = replace(cfg.task, quantities={**cfg.task.quantities, "watched": replace(watched, record=True)})
     cfg.task = mdp2.split(separate=True, often=cfg.task, rarely=rarely_task)
     # Only as the whole task of an MDP2SplitEnv: not in another environment, nor inside another task.
@@ -442,7 +442,7 @@ def test_separate_split_steps_groups_on_their_own():
                 env.groups["rarely"].update_task(env.groups["rarely"].cfg.task)
                 assert not env.groups["rarely"].episode_length_buf.any()
         assert [group.common_step_counter for group in env.groups.values()] == [8, 3]
-        # The async term waits between two graphs of its group, once per step, with its group's worlds.
+        # The external term waits between two graphs of its group, once per step, with its group's worlds.
         assert [group.num_graphs for group in env.groups.values()] == [1, 2]
         assert [tuple(joint_pos.shape) for joint_pos in seen] == [(8, 2)] * 3
     finally:
@@ -1224,8 +1224,8 @@ def test_tunables_switches_stages_variations_and_control_actions_run_in_the_capt
         env.close()
 
 
-def test_async_terms_hold_inside_the_graph_wait_between_graphs_and_post_to_the_step():
-    """A holding async term adds no graph to the captured step and a waiting one splits it; a function that a worker
+def test_external_terms_hold_inside_the_graph_wait_between_graphs_and_post_to_the_step():
+    """A holding external term adds no graph to the captured step and a waiting one splits it; a function that a worker
     posts runs where the next step starts; closing the environment stops the workers."""
     posted = []
 
@@ -1236,7 +1236,7 @@ def test_async_terms_hold_inside_the_graph_wait_between_graphs_and_post_to_the_s
     graphs = {}
     for missing in (mdp2.OnMissing.HOLD, mdp2.OnMissing.WAIT):
         cfg = cartpole_cfg()
-        term = mdp2.AsyncTerm(compute=double, shape=("worlds", "joints"), on_missing=missing)
+        term = mdp2.ExternalTerm(compute=double, shape=("worlds", "joints"), on_missing=missing)
         cfg.task.observations["model"] = {"double": mdp2.Observation(term, inputs={"joint_pos": robot.joint_pos})}
         env = MDP2RLEnv(cfg)
         try:
@@ -1249,7 +1249,7 @@ def test_async_terms_hold_inside_the_graph_wait_between_graphs_and_post_to_the_s
                     assert torch.equal(observations["model"], 2.0 * joint_pos)
             assert env.is_captured
             graphs[missing] = env.num_graphs
-            (worker,) = env._async
+            (worker,) = env._external
         finally:
             env.close()
         assert not worker._thread.is_alive()
@@ -1257,8 +1257,8 @@ def test_async_terms_hold_inside_the_graph_wait_between_graphs_and_post_to_the_s
     assert posted  # Each ran in the stepping thread, with the environment
 
 
-def test_async_action_waits_before_the_captured_physics():
-    """An async action that waits does so where the step starts, so the step stays one graph, and its result drives
+def test_external_action_waits_before_the_captured_physics():
+    """An external action that waits does so where the step starts, so the step stays one graph, and its result drives
     the physics of that step."""
     frames = {"count": 0}
 
@@ -1269,7 +1269,7 @@ def test_async_action_waits_before_the_captured_physics():
         return torch.full((NUM_ENVS, joint_pos.shape[1]), 50.0, device=joint_pos.device)
 
     cfg = cartpole_cfg()
-    term = mdp2.AsyncTerm(compute=device, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
+    term = mdp2.ExternalTerm(compute=device, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
     cfg.task.actions = {
         "teleop": mdp2.Action(
             term,

@@ -3213,8 +3213,8 @@ def test_uses_that_tasks_of_a_sequence_define_alike_run_as_one():
     assert [step["policy"][0].tolist() for step in history[2:]] == [[1.0, 0.0, 0.5, 1.0], [0.5, 1.0, 0.75, 0.0]]
 
 
-def async_mdp(backend: str, **uses) -> tuple:
-    """Return a point-mass MDP of two worlds with the given uses, its scene, state, transition, and async workers."""
+def external_mdp(backend: str, **uses) -> tuple:
+    """Return a point-mass MDP of two worlds with the given uses, its scene, state, transition, and external workers."""
     scene = PointMassScene(2)
     uses.setdefault("actions", {"joint_effort": mdp2.DirectAction(robot.joint_effort_target, scale=2.0)})
     task = mdp2.TaskCfg(terminations={"time_out": mdp2.TimeLimit(episode_length_s=10.0)}, **uses)
@@ -3225,23 +3225,23 @@ def async_mdp(backend: str, **uses) -> tuple:
     mdp2.startup(mdp, state)
     transition = mdp.transition()
     idle = []
-    workers = mdp2.async_workers(mdp, state, idle=lambda: idle.append(1))
+    workers = mdp2.external_workers(mdp, state, idle=lambda: idle.append(1))
     env_reset(mdp, state, scene, transition.observations, torch.ones(2, dtype=torch.bool))
     return mdp, scene, state, transition, workers, idle
 
 
 @pytest.mark.parametrize("backend", ["torch", "warp"])
-def test_async_observation_waits_for_the_result_of_its_step(backend):
+def test_external_observation_waits_for_the_result_of_its_step(backend):
     """A waiting observation is computed off the step, from the action, the state its step reached, and the episode
     length, which tells a model such as a world model the worlds that start an episode."""
 
     def frames(action, joint_pos, episode_length):
         return torch.stack([2.0 * joint_pos, action + episode_length[:, None]], dim=1)
 
-    term = dataclasses.replace(mdp2.AsyncTerm(compute=frames), shape=("worlds", 2, "joints"))
+    term = dataclasses.replace(mdp2.ExternalTerm(compute=frames), shape=("worlds", 2, "joints"))
     inputs = {"action": mdp2.last_action, "joint_pos": robot.joint_pos, "episode_length": mdp2.episode_length}
     observations = {"policy": {"model": mdp2.Observation(term, inputs=inputs)}}
-    mdp, scene, state, transition, workers, _ = async_mdp(backend, observations=observations)
+    mdp, scene, state, transition, workers, _ = external_mdp(backend, observations=observations)
     try:
         for step in range(1, 4):
             for worker in workers:
@@ -3256,7 +3256,7 @@ def test_async_observation_waits_for_the_result_of_its_step(backend):
     assert not workers[0]._thread.is_alive()
 
 
-def test_async_observation_holds_and_drops_results_of_ended_episodes():
+def test_external_observation_holds_and_drops_results_of_ended_episodes():
     """A holding observation keeps stepping with its last result, and a world that reset drops the result of a request
     from its last episode."""
     release = threading.Event()
@@ -3265,9 +3265,9 @@ def test_async_observation_holds_and_drops_results_of_ended_episodes():
         release.wait()
         return joint_pos + 1.0
 
-    term = mdp2.AsyncTerm(compute=compute, shape=("worlds", "joints"), on_missing=mdp2.OnMissing.HOLD)
+    term = mdp2.ExternalTerm(compute=compute, shape=("worlds", "joints"), on_missing=mdp2.OnMissing.HOLD)
     observations = {"policy": {"model": mdp2.Observation(term, inputs={"joint_pos": robot.joint_pos})}}
-    mdp, scene, state, transition, workers, _ = async_mdp("torch", observations=observations)
+    mdp, scene, state, transition, workers, _ = external_mdp("torch", observations=observations)
     (worker,) = workers
     try:
         for _ in range(2):  # The worker is busy with the request of the first step: the steps go on with zeros
@@ -3287,15 +3287,15 @@ def test_async_observation_holds_and_drops_results_of_ended_episodes():
         worker.shutdown()
 
 
-def test_async_action_waits_before_the_physics_and_times_out():
-    """An async action polled in the stepping thread waits where the step starts, while the caller's idle work runs,
+def test_external_action_waits_before_the_physics_and_times_out():
+    """An external action polled in the stepping thread waits where the step starts, while the caller's idle work runs,
     and writes its result to its output; a wait past its timeout raises."""
     frames = iter([None, None, torch.full((2, 1), 3.0)])
-    device = mdp2.AsyncTerm(
+    device = mdp2.ExternalTerm(
         compute=lambda: next(frames, None), shape=("worlds", 0), executor=mdp2.Executor.INLINE, timeout=0.05
     )
     actions = {"teleop": mdp2.Action(device, outputs={"target": robot.joint_effort_target})}
-    mdp, scene, state, transition, (worker,), idle = async_mdp("torch", actions=actions)
+    mdp, scene, state, transition, (worker,), idle = external_mdp("torch", actions=actions)
     worker.sync()
     assert len(idle) == 2  # The frames without a result
     env_step(mdp, state, scene, torch.zeros(2, mdp.action_dim), transition)
