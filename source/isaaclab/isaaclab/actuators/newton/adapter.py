@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeAlias
 
@@ -29,6 +30,7 @@ from newton import Model
 from newton._src.utils.selection import FrequencyLayout
 from newton.actuators import Actuator, ClampingBase, CommandInterfaceDelay, parse_actuator_prim
 from newton.selection import ArticulationView
+from warp_nn.utils import kernel_config
 
 from ...utils import index_fill_
 from .kernels import (
@@ -40,6 +42,12 @@ from .kernels import (
 
 if TYPE_CHECKING:
     from .. import ActuatorCollection
+
+
+def native_actuator_kernel_config() -> AbstractContextManager[None]:
+    """Keep Warp-NN kernels reusable across different numbers of actuator instances."""
+    return kernel_config(adaptive=False, tile_2d=(32, 16), block_dim=128)
+
 
 # ---------------------------------------------------------------------------
 # Abstract base — backend-independent logic
@@ -705,14 +713,15 @@ def _create_actuators_from_usd(
                 )
             )
 
-        actuator = Actuator(
-            indices=indices,
-            control=drive,
-            command_interface=delay,
-            clamping=clampings,
-            control_target_pos_attr="joint_target_pos",
-            control_target_vel_attr="joint_target_vel",
-        )
+        with native_actuator_kernel_config():
+            actuator = Actuator(
+                indices=indices,
+                control=drive,
+                command_interface=delay,
+                clamping=clampings,
+                control_target_pos_attr="joint_target_pos",
+                control_target_vel_attr="joint_target_vel",
+            )
         actuators.append(actuator)
 
     return actuators
