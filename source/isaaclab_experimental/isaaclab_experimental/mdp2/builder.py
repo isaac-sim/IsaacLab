@@ -521,8 +521,9 @@ class MDPBuilder:
                 for op in ops:
                     for name, spec in op.state.items() if isinstance(op, TermOp) else ():
                         selector = term_state(op.use, name)
-                        if field_shapes.setdefault(selector, spec.shape) != spec.shape:
-                            errors.append(f"The world configs give '{selector}' different shapes.")
+                        layout = (spec.shape, spec.dtype)
+                        if field_shapes.setdefault(selector, layout) != layout:
+                            errors.append(f"The world configs give '{selector}' different shapes or types.")
         if errors:
             raise ValueError("Invalid MDP:\n  " + "\n  ".join(errors))
 
@@ -908,7 +909,7 @@ class MDPBuilder:
         arguments = {
             **dict.fromkeys(names),
             **fields,
-            **{name: ArrayLayout(wp.float32, len(shape), {}) for name, shape in state_shapes.items()},
+            **{name: ArrayLayout(term.state[name].dtype, len(shape), {}) for name, shape in state_shapes.items()},
             **{name: ArrayLayout(wp.float32, 1 + len(output_shape), {}) for name in command},
             **{name: ArrayLayout(wp.float32, 2, {}) for name in action},
         }
@@ -949,7 +950,9 @@ class MDPBuilder:
         # Other terms can read its state.
         for name, shape in state_shapes.items():
             selector = term_state(str(entry), name)
-            context.mdp_fields[selector] = ArrayLayout(wp.float32, len(shape), {}, () if name in shared else shape[1:])
+            context.mdp_fields[selector] = ArrayLayout(
+                term.state[name].dtype, len(shape), {}, () if name in shared else shape[1:]
+            )
 
         context.ops[cfg.phase].append(
             TermOp(
