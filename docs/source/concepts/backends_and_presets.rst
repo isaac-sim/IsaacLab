@@ -146,7 +146,7 @@ conventions:
      - Meaning
    * - ``rtx``
      - RTX renderer. Selects OVRTX. OVRTX cannot run with Kit, so runs that require Kit for physics
-       or XR must use ``newton_warp``.
+       must use ``newton_warp``.
    * - ``newton_warp``
      - Newton Warp renderer. This is the default for tasks that use the
        multi-backend renderer preset.
@@ -163,9 +163,8 @@ conventions:
    still imports and emits a ``DeprecationWarning``; it is removed in 3.2.
 
    ``isaaclab_isaacsim`` is the Kit path, so the package itself is deprecated in 3.1 and removed in 3.2.
-   Launching Kit emits a ``FutureWarning`` that lists why it is needed
-   (XR, which has no replacement yet, does not warn). Use ``isaaclab_newton`` or ``isaaclab_ov`` for
-   Kit-free runs.
+   Launching Kit emits a ``FutureWarning`` that lists why it is needed. Use ``isaaclab_newton`` or
+   ``isaaclab_ov`` for Kit-free runs.
 
 Defaults are concrete so that running a task without selectors is predictable.
 A solver is not a separate backend: ``newton_mjwarp`` and ``newton_kamino``
