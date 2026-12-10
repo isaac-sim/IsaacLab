@@ -97,7 +97,6 @@ def _make_env(visualizers=(), sensors: dict | None = None):
     "source,expected",
     [
         ("viz", ("viz", "", "")),
-        ("rerun", ("viz", "rerun", "")),
         ("newton", ("viz", "newton", "")),
         ("newton_gl", ("viz", "newton", "")),
         ("viser", ("viz", "viser", "")),

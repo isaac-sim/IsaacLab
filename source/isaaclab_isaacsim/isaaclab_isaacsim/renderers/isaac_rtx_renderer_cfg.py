@@ -91,7 +91,7 @@ class IsaacRtxRendererGlobalSettingsCfg:
 
     ``None`` preserves the launch-time setting. :class:`~isaaclab_isaacsim.app.KitLauncher`
     enables the all-environment spectator view before RTX startup when video recording
-    is requested. Environments must be spatially separated when this setting is enabled.
+    and camera rendering are both enabled. Environments must be spatially separated when this setting is enabled.
     """
 
     carb_settings: dict[str, Any] | None = None

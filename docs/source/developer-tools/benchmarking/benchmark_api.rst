@@ -250,9 +250,9 @@ supported options. ``backend_args`` bypasses the common request contract.
 See the :mod:`isaaclab.benchmark` API reference for the exhaustive field list.
 
 An empty ``visualizers`` tuple explicitly disables every visualizer. ``None``
-preserves task and environment defaults. Enabling cameras, rendering,
-deterministic behavior, or animation recording changes the
-workload and must be kept identical across compared runs.
+preserves task and environment defaults. Enabling cameras, rendering, or
+deterministic behavior changes the workload and must be kept identical across
+compared runs.
 
 Choose output formats
 ---------------------

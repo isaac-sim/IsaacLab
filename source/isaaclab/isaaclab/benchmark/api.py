@@ -49,9 +49,6 @@ class BenchmarkLauncherConfig:
         max_visible_envs: Maximum number of environments shown by visualizers.
         experience: Isaac Sim experience file.
         deterministic: Whether to request deterministic rendering and backend behavior.
-        animation_recording: Whether to record time-sampled USD animations.
-        animation_recording_start_time: Simulation time when animation recording starts [s].
-        animation_recording_stop_time: Simulation time when animation recording stops [s].
         kit_args: Arguments forwarded directly to Omniverse Kit.
         verbose: Whether to enable verbose simulator logging.
         info: Whether to enable informational simulator logging.
@@ -63,9 +60,6 @@ class BenchmarkLauncherConfig:
     max_visible_envs: int | None = None
     experience: str | None = None
     deterministic: bool = False
-    animation_recording: bool = False
-    animation_recording_start_time: float | None = None
-    animation_recording_stop_time: float | None = None
     kit_args: str | None = None
     verbose: bool = False
     info: bool = False

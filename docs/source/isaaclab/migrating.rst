@@ -3631,6 +3631,8 @@ The Kit visualizer and the Kit GUI have been removed:
 
 * The Kit visualizer (``--viz kit``, ``KitVisualizer``, ``KitBackendCfg``, ``viz:kit`` video); use ``--viz newton`` and ``viz:newton``
 * Livestreaming (``--livestream``, ``LIVESTREAM``); use the Rerun or Viser visualizer for remote viewing
+* Animation recording (``--anim_recording_*`` and the ``animation_recording*`` fields of ``BenchmarkLauncherConfig``),
+  which needed the windowed Kit app
 * The Kit env windows and widgets in ``isaaclab.envs.ui`` and ``isaaclab.ui.widgets``
 * The ``ui_window_class_type`` field of environment configs
 * The ``manager_visualizers`` attribute of environments

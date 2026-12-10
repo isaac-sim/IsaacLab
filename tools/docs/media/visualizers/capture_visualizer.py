@@ -1082,7 +1082,7 @@ def _main_hero(seed: int = 42) -> None:
         )
 
         print()
-        print(f"All 5 hero clips written to {output_dir}.")
+        print(f"All three hero clips written to {output_dir}.")
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
@@ -1849,14 +1849,11 @@ def _streaming_newton_gl_worker_main(argv: list[str]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _main_streaming(skip: list[str] | None = None) -> None:
+def _main_streaming() -> None:
     """Regenerate every streaming-view clip.
 
-    The Newton GL portion is spawned as its own subprocess with the extras it needs. Pass
-    ``skip=["newton"]`` to skip it.
+    The Newton GL capture is spawned as its own subprocess with the extras it needs.
     """
-    skip = set(skip or [])
-
     script_dir = Path(__file__).resolve().parent
     repo_root = script_dir.parents[3]
     output_dir = repo_root / "docs" / "source" / "_static" / "visualizers"
@@ -1866,39 +1863,36 @@ def _main_streaming(skip: list[str] | None = None) -> None:
     # Baked into the output clips, so a 10s capture plays back as a 5s clip.
     speed_factor = 2.0
 
-    if "newton" not in skip:
-        print("--- newton_gl + Galbot cube stacking (streaming view) ---")
-        interactive_mp4 = output_dir / "streaming_newton_galbot_interactive.mp4"
-        tiled_mp4 = output_dir / "streaming_newton_galbot_tiled.mp4"
-        subprocess.run(
-            [
-                "uv",
-                "run",
-                "--frozen",
-                "--extra",
-                _STREAMING_NEWTON_GL_UV_EXTRAS,
-                "--with",
-                "python-xlib",
-                "python",
-                str(script_dir / "capture_visualizer.py"),
-                "--newton-gl-worker",
-                str(interactive_mp4),
-                str(tiled_mp4),
-                "--record-s",
-                str(record_s),
-                "--settle-s",
-                "60",
-                "--speed-factor",
-                str(speed_factor),
-            ],
-            cwd=repo_root,
-            check=True,
-        )
-    else:
-        print("--- skipping newton_gl (--skip) ---")
+    print("--- newton_gl + Galbot cube stacking (streaming view) ---")
+    interactive_mp4 = output_dir / "streaming_newton_galbot_interactive.mp4"
+    tiled_mp4 = output_dir / "streaming_newton_galbot_tiled.mp4"
+    subprocess.run(
+        [
+            "uv",
+            "run",
+            "--frozen",
+            "--extra",
+            _STREAMING_NEWTON_GL_UV_EXTRAS,
+            "--with",
+            "python-xlib",
+            "python",
+            str(script_dir / "capture_visualizer.py"),
+            "--newton-gl-worker",
+            str(interactive_mp4),
+            str(tiled_mp4),
+            "--record-s",
+            str(record_s),
+            "--settle-s",
+            "60",
+            "--speed-factor",
+            str(speed_factor),
+        ],
+        cwd=repo_root,
+        check=True,
+    )
 
     print()
-    print(f"Streaming-view clips written to {output_dir} (skipped: {', '.join(sorted(skip)) or 'none'}).")
+    print(f"Streaming-view clips written to {output_dir}.")
 
 
 # ===========================================================================
@@ -1919,17 +1913,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=main.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     subparsers = parser.add_subparsers(dest="pipeline")
 
-    hero_parser = subparsers.add_parser("hero", help="Regenerate the 5 hero_*.mp4 clips.")
+    hero_parser = subparsers.add_parser("hero", help="Regenerate the three hero_*.mp4 clips.")
     hero_parser.add_argument("--seed", type=int, default=42)
 
-    showcase_parser = subparsers.add_parser("showcase", help="Regenerate the 5 showcase_*.mp4 clips.")
+    showcase_parser = subparsers.add_parser("showcase", help="Regenerate the three showcase_*.mp4 clips.")
     showcase_parser.add_argument("--num-envs", type=int, default=512)
     showcase_parser.add_argument(
         "--skip", action="append", default=[], help="Visualizer to skip entirely (repeatable)."
     )
 
-    streaming_parser = subparsers.add_parser("streaming", help="Regenerate the streaming-view clips.")
-    streaming_parser.add_argument("--skip", action="append", default=[], choices=["newton"])
+    subparsers.add_parser("streaming", help="Regenerate the streaming-view clips.")
 
     subparsers.add_parser("all", help="Regenerate every clip (default).")
 
@@ -1942,7 +1935,7 @@ def main() -> None:
     elif args.pipeline == "showcase":
         _main_showcase(num_envs=args.num_envs, skip=args.skip)
     elif args.pipeline == "streaming":
-        _main_streaming(skip=args.skip)
+        _main_streaming()
     else:
         _main_hero()
         _main_showcase()

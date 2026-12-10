@@ -118,8 +118,7 @@ uv run isaaclab play --rl_library rsl_rl \
   --num_envs 1 --device cuda:0 --visualizer newton
 ```
 
-Use `--visualizer newton_gl` instead for the lightweight Newton viewer. No external callback or
-particle-setting override is required for either visualizer.
+No external callback or particle-setting override is required.
 
 ## Learning contract
 

@@ -274,29 +274,6 @@ class KitLauncher(SimulationLauncher):
                 " or --kit_args=--ext-folder=/path/to/ext1."
             ),
         )
-        arg_group.add_argument(
-            "--anim_recording_enabled",
-            action="store_true",
-            help="Enable recording time-sampled USD animations from IsaacLab PhysX simulations.",
-        )
-        arg_group.add_argument(
-            "--anim_recording_start_time",
-            type=float,
-            default=0,
-            help=(
-                "Set time that animation recording begins playing. If not set, the recording will start from the"
-                " beginning."
-            ),
-        )
-        arg_group.add_argument(
-            "--anim_recording_stop_time",
-            type=float,
-            default=10,
-            help=(
-                "Set time that animation recording stops playing. If the process is shutdown before the stop time is"
-                " exceeded, then the animation is not recorded."
-            ),
-        )
 
     """
     Internal functions.
@@ -315,7 +292,6 @@ class KitLauncher(SimulationLauncher):
         self._resolve_viewport_settings(launcher_args)
         self._resolve_device_settings(launcher_args)
         self._resolve_experience_file(launcher_args)
-        self._resolve_anim_recording_settings(launcher_args)
         self._resolve_kit_args(launcher_args)
 
         # Prepare final simulation app config
@@ -456,22 +432,6 @@ class KitLauncher(SimulationLauncher):
         self._deterministic_rendering = bool(deterministic_mode)
         logger.info("Loading experience file: %s", self._sim_experience_file)
 
-    def _resolve_anim_recording_settings(self, launcher_args: dict):
-        """Resolve animation recording settings; recording needs the ``omni.physx.pvd`` extension."""
-        self._anim_recording = None
-        if not launcher_args.get("anim_recording_enabled", False):
-            return
-        if self._headless:
-            raise ValueError("Animation recording is not supported in headless mode.")
-        start_time = launcher_args.get("anim_recording_start_time", 0)
-        stop_time = launcher_args.get("anim_recording_stop_time", 10)
-        if start_time >= stop_time:
-            raise ValueError(
-                f"'anim_recording_start_time' {start_time} must be less than 'anim_recording_stop_time' {stop_time}"
-            )
-        self._anim_recording = (start_time, stop_time)
-        sys.argv += ["--enable", "omni.physx.pvd"]
-
     def _resolve_kit_args(self, launcher_args: dict):
         """Resolve additional arguments passed to Kit."""
         self._kit_args = launcher_args.get("kit_args", "").split()
@@ -561,11 +521,6 @@ class KitLauncher(SimulationLauncher):
 
         # use fixed time stepping disabled; custom loop runner from Isaac Sim is used instead
         settings.set("/app/player/useFixedTimeStepping", False)
-
-        if self._anim_recording is not None:
-            settings.set("/isaaclab/anim_recording/enabled", True)
-            settings.set("/isaaclab/anim_recording/start_time", self._anim_recording[0])
-            settings.set("/isaaclab/anim_recording/stop_time", self._anim_recording[1])
 
 
 def _share_stage_context() -> None:

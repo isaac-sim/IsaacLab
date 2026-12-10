@@ -6,3 +6,6 @@
 * Removed livestreaming: the ``livestream`` launcher argument, the ``LIVESTREAM`` environment variable and the
   ``livestream`` field of :class:`~isaaclab.benchmark.BenchmarkLauncherConfig`. Use the Rerun or Viser visualizer
   for remote viewing.
+* Removed animation recording: the ``animation_recording``, ``animation_recording_start_time`` and
+  ``animation_recording_stop_time`` fields of :class:`~isaaclab.benchmark.BenchmarkLauncherConfig` and
+  ``PhysicsManager.supports_anim_recording``. It needed the windowed Kit app.

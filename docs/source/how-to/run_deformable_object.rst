@@ -19,8 +19,8 @@ collision mesh details, see the `PhysX documentation`_.
 
 .. note::
 
-   This tutorial automatically tetrahedralizes volume deformables, and its default
-   visualizer is Kit. Run it with the ``isaacsim`` and ``tetrahedralization`` extras:
+   This tutorial automatically tetrahedralizes volume deformables. Run it with the
+   ``isaacsim`` and ``tetrahedralization`` extras:
 
    .. code-block:: bash
 

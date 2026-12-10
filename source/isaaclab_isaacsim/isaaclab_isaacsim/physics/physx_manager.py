@@ -10,16 +10,11 @@ This module manages PhysX physics simulation lifecycle, configuration, callbacks
 
 from __future__ import annotations
 
-import glob
 import logging
-import os
-import re
-import time
 import warnings
 from collections.abc import Callable, Sequence
-from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -92,88 +87,6 @@ _PHYSICS_EVENT_TO_ISAAC_EVENT: dict[PhysicsEvent, IsaacEvents] = {
 _PHYSICS_EVENT_VALUE_TO_ISAAC_EVENT: dict[str, IsaacEvents] = {
     event.value: isaac_event for event, isaac_event in _PHYSICS_EVENT_TO_ISAAC_EVENT.items()
 }
-
-
-class AnimationRecorder:
-    """Handles animation recording using PhysX PVD interface."""
-
-    def __init__(self, sim_context: SimulationContext):
-        self._sim = sim_context
-        self._enabled = bool(sim_context.get_setting("/isaaclab/anim_recording/enabled"))
-        self._started_at: float | None = None
-        self._physx_pvd = None
-
-        if self._enabled:
-            self._start_time = sim_context.get_setting("/isaaclab/anim_recording/start_time")
-            self._stop_time = sim_context.get_setting("/isaaclab/anim_recording/stop_time")
-            self._setup_output_dir()
-
-    def _setup_output_dir(self) -> None:
-        """Initialize recording directory and PVD interface."""
-        from omni.physxpvd.bindings import _physxPvd
-
-        repo_path = os.path.join(carb.tokens.get_tokens_interface().resolve("${app}"), "..")
-        timestamp = datetime.now().strftime("%Y_%m_%d_%H%M%S")
-        self._output_dir = os.path.join(repo_path, "anim_recordings", timestamp).replace("\\", "/").rstrip("/") + "/"
-        os.makedirs(self._output_dir, exist_ok=True)
-
-        self._physx_pvd = _physxPvd.acquire_physx_pvd_interface()
-        self._sim.set_setting("/persistent/physics/omniPvdOvdRecordingDirectory", self._output_dir)
-        self._sim.set_setting("/physics/omniPvdOutputEnabled", True)
-
-    @property
-    def enabled(self) -> bool:
-        return self._enabled
-
-    def update(self) -> bool:
-        """Update recording state. Returns True if recording finished."""
-        if not self._enabled:
-            return False
-        if self._started_at is None:
-            self._started_at = time.time()
-        if time.time() - self._started_at > self._stop_time:
-            self._finish()
-            return True
-        return False
-
-    def _finish(self) -> None:
-        """Finalize and export the recording."""
-        logger.warning("[AnimationRecorder] Finishing recording. This may take a few minutes.")
-
-        physx = omni.physx.get_physx_simulation_interface()
-        physx.detach_stage()
-
-        stage_path = os.path.join(self._output_dir, "stage_simulation.usdc")
-        sim_utils.save_stage(stage_path, save_and_reload_in_place=False)
-
-        ovd_files = [f for f in glob.glob(os.path.join(self._output_dir, "*.ovd")) if not f.endswith("tmp.ovd")]
-        if ovd_files and self._physx_pvd:
-            input_ovd = max(ovd_files, key=os.path.getctime)
-            self._physx_pvd.ovd_to_usd_over_with_layer_creation(
-                input_ovd,
-                stage_path,
-                self._output_dir,
-                "baked_animation_recording.usda",
-                self._start_time,
-                self._stop_time,
-                True,
-                False,
-            )
-            self._update_usda_start_time(os.path.join(self._output_dir, "baked_animation_recording.usda"))
-
-        self._sim.set_setting("/physics/omniPvdOutputEnabled", False)
-
-    def _update_usda_start_time(self, file_path: str) -> None:
-        """Patch the start time in the exported USDA file."""
-        with open(file_path) as f:
-            content = f.read()
-        match = re.search(r"timeCodesPerSecond\s*=\s*(\d+)", content)
-        if match:
-            fps = int(match.group(1))
-            new_start = int(self._start_time * fps)
-            content = re.sub(r"startTimeCode\s*=\s*\d+", f"startTimeCode = {new_start}", content)
-            with open(file_path, "w") as f:
-                f.write(content)
 
 
 class PhysxBackend:
@@ -389,7 +302,6 @@ class PhysxManager(PhysicsManager):
         self._stage_id: int = -1
         self._subscriptions: dict[str, Any] = {}
         self._fabric: Any = None
-        self._anim_recorder: AnimationRecorder | None = None
         self._callback_exception: Exception | None = None
         self._gpu_articulation_aliasing_tally: dict[int, dict[str, tuple[int, int]]] = {}
         self._gpu_articulation_aliasing_warning_logged: set[int] = set()
@@ -400,8 +312,6 @@ class PhysxManager(PhysicsManager):
     backend_name = "physx"
 
     clone_context_type = PhysxReplicateContext
-
-    supports_anim_recording: ClassVar[bool] = True
 
     class _SimManagerStub:
         """No-op stub for Isaac Sim APIs expecting simulation_manager_interface."""
@@ -433,7 +343,6 @@ class PhysxManager(PhysicsManager):
         self._setup_subscriptions()
         self._configure_physics()
         self._load_fabric()
-        self._anim_recorder = AnimationRecorder(sim_context)
         self._scene_data_backend = PhysxSceneDataBackend(self)
         self.kinematics_dirty = False
 
@@ -523,11 +432,6 @@ class PhysxManager(PhysicsManager):
         """Step the physics simulation."""
         sim = self._sim
         if sim is None:
-            return 0
-
-        if self._anim_recorder and self._anim_recorder.enabled and self._anim_recorder.update():
-            logger.warning("Animation recording finished. Shutting down.")
-            omni.kit.app.get_app().shutdown()
             return 0
 
         physx_sim = omni.physx.get_physx_simulation_interface()

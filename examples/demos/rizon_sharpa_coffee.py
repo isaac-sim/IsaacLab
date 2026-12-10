@@ -213,7 +213,6 @@ def _make_env_cfg(args, video_stride):
         ),
     ]
     if args.backdrop == "kitchen" and "newton_rtx" in args.visualizer:
-        # The kitchen framing applies to the Newton view when it starts in RTX.
         cfg.sim.visualizer_cfgs[0].eye, cfg.sim.visualizer_cfgs[0].lookat = (0.86, -0.61, 0.70), (0.53, -0.03, 0.10)
     return cfg
 
