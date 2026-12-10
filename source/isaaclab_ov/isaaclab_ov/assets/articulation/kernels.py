@@ -311,6 +311,13 @@ def _write_joint_friction_component(
         out_buffer[env_id, joint_id, component] = in_data[data_i, data_j]
 
 
+@wp.func
+def _clamp_dynamic_joint_friction(env_id: wp.int32, joint_id: wp.int32, out_buffer: wp.array3d(dtype=wp.float32)):
+    """Keep the dynamic friction at most the static friction, which PhysX requires: a write of the static friction
+    alone, such as a randomization, would otherwise leave a preserved dynamic friction above it and be rejected."""
+    out_buffer[env_id, joint_id, 1] = wp.min(out_buffer[env_id, joint_id, 1], out_buffer[env_id, joint_id, 0])
+
+
 @wp.kernel
 def write_joint_friction_data_to_buffer_index(
     in_static: Any,
@@ -348,6 +355,7 @@ def write_joint_friction_data_to_buffer_index(
     _write_joint_friction_component(in_static, i, j, env_id, joint_id, 0, out_buffer)
     _write_joint_friction_component(in_dynamic, i, j, env_id, joint_id, 1, out_buffer)
     _write_joint_friction_component(in_viscous, i, j, env_id, joint_id, 2, out_buffer)
+    _clamp_dynamic_joint_friction(env_id, joint_id, out_buffer)
 
 
 @cache
@@ -407,6 +415,7 @@ def write_joint_friction_data_to_buffer_mask(
     _write_joint_friction_component(in_static, i, j, i, j, 0, out_buffer)
     _write_joint_friction_component(in_dynamic, i, j, i, j, 1, out_buffer)
     _write_joint_friction_component(in_viscous, i, j, i, j, 2, out_buffer)
+    _clamp_dynamic_joint_friction(i, j, out_buffer)
 
 
 @cache
