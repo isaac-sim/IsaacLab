@@ -290,8 +290,8 @@ class SO101CubeStackEnvCfg(stack_joint_pos_env_cfg.SO101CubeStackEnvCfg):
                 pipeline_builder=_build_so101_stack_pipeline,
                 prepare_environment=_prepare_so101_teleop_environment,
                 sim_device=self.sim.device,
-                # Rebase all teleop output poses into the robot base frame: the device reads this
-                # prim's world transform each frame and left-multiplies its inverse onto the XR
+                # Rebase all teleop output poses into the robot base frame: the OVXR session reads this
+                # prim's world transform each frame and the device left-multiplies its inverse onto the XR
                 # anchor (``base_T_world @ world_T_anchor``), so the clutch retargeter works
                 # in the base frame -- the IK command's root frame (the FrameTransformer source
                 # also uses ``Robot/base``). The clutch's reset-origin home (_BASE_T_GRIPPER_HOME)

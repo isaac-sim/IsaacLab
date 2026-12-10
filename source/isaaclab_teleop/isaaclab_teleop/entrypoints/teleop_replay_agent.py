@@ -104,8 +104,8 @@ Stats output:
     rendered frames during the active window to contribute.
     OVXR owns rendering independently, so application render-call timing
     statistics remain empty for OVXR replays. A replay without
-    ``--ovxr`` has no application render loop either; it reports its
-    outcome with the same empty timing statistics.
+    ``--ovxr`` or a visualizer has no application render loop either; it
+    reports its outcome with the same empty timing statistics.
 
     Each active iteration also emits one ``GpuStatsProvider.sample()``
     call. The default :class:`NvmlGpuStatsProvider` snapshots GPU
@@ -1253,10 +1253,7 @@ def _warmup_replay(env: gym.Env, run_index: int, presentation: OvxrPresentation 
     # Only the first run waits; later runs share the same stage and only need the per-run reset.
     if run_index == 0:
         if args_cli.replay_start_delay_s > 0:
-            print(
-                f"Additional warmup buffer: rendering for {args_cli.replay_start_delay_s:.1f}s"
-                " before consuming MCAP frames."
-            )
+            print(f"Warmup buffer: rendering for {args_cli.replay_start_delay_s:.1f}s before consuming MCAP frames.")
             buffer_start_s = time.monotonic()
             while env.sim.is_running() and time.monotonic() - buffer_start_s < args_cli.replay_start_delay_s:
                 if presentation is not None and presentation.session.shutdown_requested:
@@ -1782,7 +1779,8 @@ def _run_replay_batch(
         for run_idx in range(args_cli.num_replays):
             # Keep the input owner visible to batch cleanup even when its drain fails.
             # CloudXR stays batch-owned so its IPC survives between replay devices.
-            # The replay session retargets synchronously, so the frame count can end a run.
+            # Unless the task sets ``retargeting_execution``, the replay session retargets
+            # synchronously, so the frame count can end a run.
             teleop_interface = create_isaac_teleop_device(
                 env_cfg.isaac_teleop,
                 env_prim_path=env.scene.env_prim_paths[0],

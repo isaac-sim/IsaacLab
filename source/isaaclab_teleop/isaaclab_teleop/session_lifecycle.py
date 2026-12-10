@@ -1595,7 +1595,7 @@ class TeleopSessionLifecycle:
         logger.info("CloudXR runtime auto-launched")
 
     def _pin_cloudxr_to_render_device(self) -> None:
-        """Point the CloudXR runtime at the GPU the frames are rendered on.
+        """Pin the CloudXR runtime to the simulation CUDA device.
 
         Left to itself the runtime takes the first Vulkan physical device. That
         enumeration is unrelated to the CUDA ordering Isaac Lab selects the
