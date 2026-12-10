@@ -9,18 +9,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-
-
-class _StoreAndMarkExplicit(argparse.Action):
-    """Store the value and set ``<dest>_explicit``, for options whose default must stay a real value.
-
-    ``--device`` defaults to ``"cuda:0"`` (``"cpu"`` on macOS) because scripts read ``args_cli.device`` before
-    launch, yet the macOS CPU fallback in :func:`~isaaclab.app.launch_simulation` needs to know whether it was passed.
-    """
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        setattr(namespace, self.dest, values)
-        setattr(namespace, f"{self.dest}_explicit", True)
+from typing import Any
 
 
 def add_launcher_args(parser: argparse.ArgumentParser) -> None:
@@ -82,3 +71,21 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
         default=argparse.SUPPRESS,
         help="Caps how many environments the visualizers show.",
     )
+
+
+class _StoreAndMarkExplicit(argparse.Action):
+    """Store the value and set ``<dest>_explicit``, for options whose default must stay a real value.
+
+    ``--device`` defaults to ``"cuda:0"`` (``"cpu"`` on macOS) because scripts read ``args_cli.device`` before
+    launch, yet the macOS CPU fallback in :func:`~isaaclab.app.launch_simulation` needs to know whether it was passed.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        setattr(namespace, self.dest, values)
+        setattr(namespace, f"{self.dest}_explicit", True)
