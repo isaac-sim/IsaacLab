@@ -22,6 +22,7 @@ import weakref
 from collections.abc import Sequence
 from dataclasses import MISSING
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -32,6 +33,8 @@ import warp as wp
 # The ovrtx C library links to its own USD libraries; keep it from loading the pxr Python package.
 os.environ["OVRTX_SKIP_USD_CHECK"] = "1"
 
+from isaaclab_ov.ovstage_compat import usd_population
+from isaaclab_ov.renderers.ovrtx_compat import validate_ovrtx_installation
 from isaaclab_ov.renderers.ovrtx_shader_cache import redirect_shader_cache
 from isaaclab_ov.stage import xform_tensor_from_warp
 from ovrtx import Renderer, RendererConfig, TextureStreamingMode
@@ -125,6 +128,7 @@ class _OvxrEngine:
     """
 
     def __init__(self, cfg: _OvxrEngineCfg):
+        validate_ovrtx_installation()
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
@@ -262,7 +266,10 @@ class _OvxrPanelRenderData:
         self.camera_paths = list(spec.camera_prim_paths)
         self.width = spec.cfg.width
         self.height = spec.cfg.height
-        self.num_cols = self.num_rows = 1
+        # The panel's one render product, with an atlas of one tile.
+        self.products = [
+            SimpleNamespace(path=self.render_product_path, camera_paths=self.camera_paths, num_cols=1, num_rows=1)
+        ]
         self.camera_xform_binding: ovstage.Query | None = None
         self.camera_transforms = wp.empty(len(self.camera_paths), dtype=wp.mat44d, device=device)
         self.resources = contextlib.ExitStack()
@@ -278,8 +285,9 @@ class _OvxrPanelRenderData:
 
 def _remove_usd_reference(scene: OvstageBackend, reference: int) -> None:
     """Publish removal of a private USD reference at the stage's current ordinal."""
-    ovstage.population.remove_usd(scene.stage, reference)
-    ovstage.population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
+    population = usd_population()
+    population.remove_usd(scene.stage, reference)
+    population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
 
 
 class _OvxrMarkers:
@@ -354,9 +362,10 @@ class _OvxrMarkers:
             if indices:
                 usd = self._stage.GetRootLayer().ExportToString()
                 with self._resources:
-                    reference = ovstage.population.add_usd_reference_from_string(scene.stage, usd, self._path)
+                    population = usd_population()
+                    reference = population.add_usd_reference_from_string(scene.stage, usd, self._path)
                     self._resources.callback(_remove_usd_reference, scene, reference)
-                    ovstage.population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
+                    population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
                     self._root_query = self._resources.enter_context(scene.query([self._path]))
                     self._query = self._resources.enter_context(scene.query(paths))
                     self._resources = self._resources.pop_all()

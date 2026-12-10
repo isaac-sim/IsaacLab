@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Factory assembly environments adapted from AlphaNIST:
+"""NIST assembly environments adapted from AlphaNIST:
 
 @article{zhang2026alphanist,
   title={AlphaNIST: Emergent Assembly Skills from Binary Task Rewards},
@@ -13,5 +13,15 @@
   journal={arXiv preprint arXiv:2610.13354},
   year={2026},
   url={https://arxiv.org/abs/2610.13354},
+}
+
+The success-guided reset sampling (SGS) is adapted from:
+
+@inproceedings{zhang2026balanced,
+  title={A Balanced Data Diet: Addressing the Exploration Bottleneck in Mega-Scale RL for Robot Control},
+  author={Zhang, Octi and Guaman Castro, Mateo and Yin, Patrick and Dagnino, Ignacio and Gupta, Abhishek
+    and Scalise, Rosario and Boots, Byron},
+  booktitle={Conference on Robot Learning (CoRL)},
+  year={2026},
 }
 """

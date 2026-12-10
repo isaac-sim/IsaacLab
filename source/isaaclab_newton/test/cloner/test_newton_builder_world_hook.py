@@ -114,7 +114,7 @@ def test_explicit_global_import_uses_global_world(
     monkeypatch.setattr(newton.ModelBuilder, "add_usd", import_usd)
     terrain_import = mock.Mock(return_value=[])
     monkeypatch.setattr(replicate_module, "inject_terrain_heightfields", terrain_import)
-    manager = SimpleNamespace(inject_sites=mock.Mock(return_value=({}, {}, {})), record_clone=mock.Mock())
+    manager = SimpleNamespace(inject_sites=mock.Mock(return_value=({}, {})), record_clone=mock.Mock())
     sim = SimpleNamespace(
         backend_manager=manager,
         device="cpu",

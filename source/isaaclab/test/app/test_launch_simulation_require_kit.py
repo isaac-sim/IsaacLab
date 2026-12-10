@@ -23,6 +23,7 @@ import warnings
 
 import isaaclab_isaacsim.app as physx_app
 import pytest
+from isaaclab_ov.renderers import OVRTXLidarCfg, RtxRenderMode
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
@@ -30,7 +31,9 @@ from isaaclab.app import SimulationLauncher, launch_simulation
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
 from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg
+from isaaclab.utils.tensor_processors import TensorProcessorCfg
 from isaaclab.visualizers import VisualizerCfg
 
 
@@ -60,7 +63,9 @@ def test_require_kit_is_additive(kit_branch_taken, launcher_args):
 
 
 def test_kit_rejects_ovrtx_before_loading_runtime(monkeypatch: pytest.MonkeyPatch):
-    class CustomPhysxCfg(sim_launcher.PhysxCfg):
+    from isaaclab_isaacsim.physics import PhysxCfg
+
+    class CustomPhysxCfg(PhysxCfg):
         pass
 
     calls = []
@@ -86,7 +91,24 @@ def test_kit_rejects_ovrtx_before_loading_runtime(monkeypatch: pytest.MonkeyPatc
     assert calls == []
 
 
-def test_kitless_ovrtx_registers_before_user_code(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize(
+    "output, companion, minimal_only",
+    [
+        ("simple_shading_full_mdl", None, True),
+        ("rgb", "minimal-setting", True),
+        ("edges", "processor", True),
+        ("rgb", "invalid-processor", None),
+        ("simple_shading_full_mdl", "nested-camera", False),
+        ("simple_shading_full_mdl", "minimal-camera", True),
+        ("simple_shading_full_mdl", "unbound-renderer", False),
+        ("simple_shading_full_mdl", "lidar", False),
+        (None, "unbound-renderer", False),
+        ("simple_shading_full_mdl", "viewer", False),
+        ("simple_shading_full_mdl", "other-consumer", False),
+    ],
+)
+def test_kitless_ovrtx_registers_before_user_code(monkeypatch, output, companion, minimal_only):
+    """Resolve every declared consumer before runtime startup, without rewriting camera settings."""
     calls = []
     monkeypatch.setitem(
         sys.modules, "ovrtx", types.SimpleNamespace(register_schema_paths=lambda: calls.append("register"))
@@ -95,13 +117,49 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch: pytest.MonkeyPatc
         sim=SimulationCfg(
             physics=sim_launcher.NewtonCfg(),
             device="cpu",
-            visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx")),
+            visualizer_cfgs=VisualizerCfg(
+                backend=NewtonGLBackendCfg(initial_renderer="rtx" if companion == "viewer" else "opengl")
+            ),
         ),
         scene=InteractiveSceneCfg(num_envs=2, env_spacing=4.0),
     )
+    camera = CameraCfg(data_types=[output] if output else [], renderer_cfg=sim_launcher.OVRTXRendererCfg())
+    cameras = [camera] if output else []
+    cfg.scene.nested = types.SimpleNamespace(cameras=cameras)
+    if companion in ("minimal-setting", "invalid-processor"):
+        camera.renderer_cfg.apply_render_mode(camera, RtxRenderMode.MINIMAL)
+    if companion in ("processor", "invalid-processor"):
+        inputs = ["rgb_hdr" if companion == "invalid-processor" else "simple_shading_full_mdl"]
+        camera.tensor_processors = [TensorProcessorCfg(inputs=inputs, outputs=[output])]
+    elif companion in ("nested-camera", "minimal-camera"):
+        cameras.append(
+            CameraCfg(
+                data_types=["rgb" if companion == "nested-camera" else "simple_shading_full_mdl"],
+                renderer_cfg=sim_launcher.OVRTXRendererCfg(enable_shadows=True),
+            )
+        )
+    elif companion == "lidar":
+        camera.renderer_cfg.motion_bvh = "auto"
+        cfg.scene.lidar = OVRTXLidarCfg(
+            renderer_cfg=camera.renderer_cfg, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
+        )
+    elif companion == "unbound-renderer":
+        cfg.other = sim_launcher.OVRTXRendererCfg(log_level="warn")
+    elif companion == "other-consumer":
+        cfg.other = RendererCfg()
+        cfg.other.launcher_type = sim_launcher.OVRTXRendererCfg.launcher_type
+    settings = [dict(camera.render_settings) for camera in cameras]
+    if minimal_only is None:
+        with pytest.raises(ValueError, match="rgb_hdr"), launch_simulation(cfg):
+            pytest.fail("Invalid configuration reached user code")
+        assert calls == []
+        return
     with launch_simulation(cfg, {"visualizer": ["newton"]}):
+        assert all(camera.renderer_cfg._minimal_only is minimal_only for camera in cameras)
+        assert [camera.render_settings for camera in cameras] == settings
+        if companion == "unbound-renderer":
+            assert cfg.other._minimal_only is False
         calls.append("user")
-
     assert calls == ["register", "user"]
 
 
@@ -115,11 +173,15 @@ def test_newton_rtx_selection_launches_newton_in_rtx_without_a_warning():
 
 
 def test_newton_gl_alias_selects_newton_without_a_warning():
-    cfg = SimulationCfg(physics=sim_launcher.NewtonCfg())
+    cfg = SimulationCfg(
+        physics=sim_launcher.NewtonCfg(),
+        visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx")),
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         sim_launcher.validate_launch(cfg, {"visualizer": ["newton_gl"]})
     assert [viewer.backend.visualizer_type for viewer in cfg.visualizer_cfgs] == ["newton"]
+    assert [viewer.backend.initial_renderer for viewer in cfg.visualizer_cfgs] == ["opengl"]
 
 
 def test_initial_renderer_opens_in_opengl_and_rtx_needs_the_viewer_camera():
@@ -253,32 +315,32 @@ def test_launching_kit_warns_with_the_reason_it_is_needed(kit_branch_taken):
     assert kit_branch_taken == [True]
 
 
-@pytest.mark.parametrize("launcher_args", [{"livestream": 1}, {"xr": True}], ids=["livestream", "xr"])
-def test_livestream_and_xr_launch_kit_without_the_deprecation_warning(kit_branch_taken, launcher_args):
+def test_close_removes_temporary_usd_layers_before_kit_exits(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """Kit's close terminates the process without atexit handlers, so temporary layers go first."""
+    from pathlib import Path
+
+    import isaaclab.utils.assets as assets_utils
+
+    monkeypatch.setattr(assets_utils.tempfile, "gettempdir", lambda: str(tmp_path))
+    temporary = Path(assets_utils._temporary_usd_dir())
+    (temporary / "isaaclab_usd_layer").mkdir(parents=True)
+    existed_at_kit_close = []
+    launcher = physx_app.KitLauncher.__new__(physx_app.KitLauncher)
+    launcher._app = types.SimpleNamespace(
+        update=lambda: None, close=lambda exit_code: existed_at_kit_close.append(temporary.exists())
+    )
+
+    launcher.close()
+
+    assert existed_at_kit_close == [False]
+
+
+def test_livestream_launches_kit_without_the_deprecation_warning(kit_branch_taken):
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message="Running on Isaac Sim")
         with launch_simulation(
-            SimulationCfg(physics=PhysicsCfg(), device="cpu"), {"require_kit": True, **launcher_args}
+            SimulationCfg(physics=PhysicsCfg(), device="cpu"), {"require_kit": True, "livestream": 1}
         ):
             pass
 
     assert kit_branch_taken == [True]
-
-
-def test_the_xr_environment_variable_launches_kit_without_the_deprecation_warning(kit_branch_taken, monkeypatch):
-    monkeypatch.setenv("XR", "1")
-    with warnings.catch_warnings():
-        warnings.filterwarnings("error", message="Running on Isaac Sim")
-        with launch_simulation(SimulationCfg(physics=PhysicsCfg(), device="cpu"), {"require_kit": True}):
-            pass
-
-    assert kit_branch_taken == [True]
-
-
-def test_the_launcher_physics_selector_warns_for_isaac_sim_and_still_selects_it():
-    from isaaclab_isaacsim.physics import PhysxCfg
-
-    cfg = SimulationCfg(device="cpu")
-    with pytest.warns(FutureWarning, match="'isaacsim_physx' runs on Isaac Sim"):
-        sim_launcher.validate_launch(cfg, {"physics": "isaacsim_physx"})
-    assert isinstance(cfg.physics, PhysxCfg)

@@ -36,17 +36,17 @@ PhysX backends
 Surface grippers require CPU simulation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx`` surface-gripper tasks.
+**Affects:** Isaac Sim PhysX surface-gripper tasks.
 
 Surface grippers require CPU simulation. This includes the UR10 Long/Short Suction stacking tasks,
 the Galbot Right Arm Suction stacking task, and its relative and absolute Mimic variants.
-Pass ``--device cpu`` when running teleoperation. Zero and random agents preserve these tasks'
-CPU defaults when ``--device`` is omitted; an explicit GPU override is unsupported.
+These tasks select CPU simulation themselves, so every workflow runs them on the CPU when ``--device``
+is omitted; an explicit GPU override is unsupported.
 
 GPU articulation solver partition aliasing
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx`` on CUDA when
+**Affects:** Isaac Sim PhysX on CUDA when
 ``PhysxCfg.gpu_max_num_partitions > 1``.
 
 The PhysX GPU articulation solver can corrupt articulation state when a scene contains
@@ -61,7 +61,7 @@ issue is fixed. Isaac Lab logs a warning for managed PhysX
 Sensor readings are stale immediately after a reset
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx``, ``physics=ovphysx``, and any RTX-based renderer.
+**Affects:** Isaac Sim PhysX, ``physics=ovphysx``, and any RTX-based renderer.
 
 Many physics engines do a simulation step as a two-level call: ``forward()`` and ``simulate()``,
 where the kinematic and dynamic states are updated respectively. PhysX has only a single
@@ -87,7 +87,7 @@ agent learns successfully, the termination rate drops and the effect becomes les
 Exiting the process
 ~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``physics=isaacsim_physx``.
+**Affects:** Isaac Sim PhysX.
 
 When exiting a process with ``Ctrl+C``, occasionally the below error may appear:
 
@@ -103,50 +103,6 @@ message and continue with terminating the process. On Windows systems, please us
 
 Newton backends
 ---------------
-
-OpenUSD can crash while parsing collider-rich rigid bodies
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-**Affects:** Kitless Newton workflows using OpenUSD releases earlier than 26.05, and Isaac Sim
-releases earlier than 6.1. Isaac Sim 6.1 and later contain the upstream fix in their bundled
-OpenUSD runtime.
-
-Older OpenUSD releases have a thread-safety issue in
-``UsdPhysics.LoadUsdPhysicsFromRange`` when multiple colliders belong to the same rigid body.
-Newton uses this API while importing a USD stage, so affected processes can terminate during
-scene creation with a segmentation fault, access violation, heap-corruption message, or hang.
-The issue and upstream fix are described in `OpenUSD PR #4002`_.
-
-.. note::
-
-   For kitless workflows, Isaac Lab obtains the ``pxr`` modules from ``usd-exchange``.
-   ``usd-exchange`` and ``usd-core`` are alternative Python distributions of the same OpenUSD
-   runtime and should not be installed together because both provide ``pxr``. They use different
-   distribution version schemes: for example, ``usd-exchange==3.0.0`` provides OpenUSD 26.08.
-   Isaac Sim instead uses its own Kit-bundled OpenUSD runtime.
-
-As a workaround for an affected kitless or pre-6.1 Isaac Sim runtime, limit OpenUSD to one worker
-thread. Set ``PXR_WORK_THREAD_LIMIT`` before launching Python so the limit is present before any
-``pxr`` module initializes:
-
-.. tab-set::
-
-   .. tab-item:: Linux
-
-      .. code-block:: bash
-
-         PXR_WORK_THREAD_LIMIT=1 uv run isaaclab train --rl_library rsl_rl --task Isaac-Reach-Franka physics=newton_mjwarp
-
-   .. tab-item:: Windows
-
-      .. code-block:: batch
-
-         set PXR_WORK_THREAD_LIMIT=1
-         uv run isaaclab train --rl_library rsl_rl --task Isaac-Reach-Franka physics=newton_mjwarp
-
-This environment variable limits OpenUSD's process-wide worker pool to one thread and can reduce
-USD import performance. Use it only with affected runtimes, and remove it after upgrading to an
-OpenUSD provider that contains the fix or to Isaac Sim 6.1 or later.
 
 .. _known-issues-closed-loop-newton:
 
@@ -165,7 +121,7 @@ Renderers
 Blank initial frames from the camera
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** RTX-based renderers (``renderer=isaacsim_rtx``, ``renderer=ovrtx``).
+**Affects:** The OVRTX renderer (``renderer=ovrtx``).
 
 When using the :class:`~isaaclab.sensors.Camera` sensor in standalone scripts, the first few frames
 may be blank. This is a known issue with the simulator where it needs a few steps to load the material
@@ -210,14 +166,11 @@ for the affected version.
 Scene partitioning is capped at 15625 partitions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** ``renderer=isaacsim_rtx`` with scene partitioning enabled, and ``renderer=ovrtx``.
+**Affects:** ``renderer=ovrtx``.
 
 The underlying ``rtx.scenedb.plugin`` allocates a fixed-size pool of scene partitions and
-caps it at 15625, regardless of which renderer requests them. Isaac Lab assigns one scene
-partition per environment when
-:attr:`~isaaclab_physx.renderers.IsaacRtxRendererCfg.enable_scene_partitioning` is enabled
-for the Isaac RTX renderer, and OVRTX always assigns one scene partition per environment, so
-runs with more than 15625 environments exceed the pool on either backend. Once the cap is
+caps it at 15625. OVRTX always assigns one scene partition per environment, so
+runs with more than 15625 environments exceed the pool. Once the cap is
 hit, ``rtx.scenedb.plugin`` logs a warning and discards the remaining partitions:
 
 .. code-block:: text
@@ -234,7 +187,7 @@ geometry instead of their own.
 Large RTX camera workloads can return black or corrupted images
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** RTX-based renderers (``renderer=isaacsim_rtx``, ``renderer=ovrtx``), independent of
+**Affects:** The OVRTX renderer (``renderer=ovrtx``), independent of
 the physics backend.
 
 Increasing the camera count, resolution, or path-tracing samples per pixel (SPP) can cause camera
@@ -248,10 +201,15 @@ memory. The threshold depends on the padded atlas dimensions and rendering setti
 no universal camera-count limit. See `Isaac Lab issue #8412`_ for affected configurations,
 reproduction steps, and fix status.
 
-As a workaround, reduce the camera resolution, camera count, or path-tracing SPP, and inspect
-images from all cameras before training. Reducing the camera count may leave the atlas dimensions
-unchanged because of tile padding. Path-tracing SPP is distinct from the direct-lighting
-``samples_per_pixel`` setting.
+Above the renderer buffer limit, the OVRTX renderer (``renderer=ovrtx``) fails the frame with an
+error. By default, it then renders the camera sensor in smaller groups of environments, and a
+warning names the group size. Smaller groups avoid the buffer limit but not out-of-GPU-memory
+errors, because each step still renders all groups.
+
+Instead of smaller groups, you can reduce the image size, the number of
+environments, or path-tracing SPP. Then inspect images from all cameras before training. Fewer
+environments can leave the tiled image the same size because of tile padding. Path-tracing SPP is
+distinct from the direct-lighting ``samples_per_pixel`` setting.
 
 If RTX image quality is not required, the Newton Warp and Newton OptiX renderers
 (``renderer=newton_warp`` or ``renderer=newton_optix``) do not render through Vulkan and are not
@@ -274,7 +232,6 @@ are stored in the instanceable asset's USD file and not in its stage reference's
 .. _Isaac Lab issue #8121: https://github.com/isaac-sim/IsaacLab/issues/8121
 .. _Isaac Lab issue #8412: https://github.com/isaac-sim/IsaacLab/issues/8412
 .. _Omniverse Isaac Sim documentation: https://docs.isaacsim.omniverse.nvidia.com/latest/overview/known_issues.html#
-.. _OpenUSD PR #4002: https://github.com/PixarAnimationStudios/OpenUSD/pull/4002
 
 
 Asset import

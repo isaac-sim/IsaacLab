@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import cache
 from typing import Any, TypeAlias
 
 import torch
@@ -64,7 +65,7 @@ class ResetStateBuffer:
             if repeated_ids is None:
                 repeated_ids = wp.zeros(num_states, dtype=wp.int32, device=device)
             result = wp.empty((num_states, *value.shape[1:]), dtype=value.dtype, device=device)
-            _gather(value, repeated_ids, None, result)
+            _copy_rows(value, repeated_ids, None, result, scatter=False)
             return result
 
         self._states = _map_state(states, copy_array)
@@ -106,13 +107,9 @@ class ResetStateBuffer:
         Returns:
             The supplied output tree, or a new tree when ``out`` is None.
         """
-        state_indices = _as_array(state_indices)
-        if state_indices.ndim != 1 or state_indices.dtype not in (wp.int32, wp.int64):
-            raise ValueError("state_indices must be a one-dimensional int32 or int64 array.")
+        state_indices = self._indices(state_indices, mask)
         if mask is not None:
             mask = _as_array(mask)
-            if mask.shape != state_indices.shape or mask.dtype != wp.bool or mask.device != state_indices.device:
-                raise ValueError("mask must be a boolean array matching state_indices shape and device.")
             if out is None:
                 raise ValueError("Masked reads require a preallocated out tree.")
         num_rows = state_indices.shape[0]
@@ -127,27 +124,66 @@ class ResetStateBuffer:
                 ),
             )
 
+        for source, target in self._pair_fields(out, state_indices, "out"):
+            _copy_rows(source, state_indices, mask, target, scatter=False)
+        return out
+
+    def set_state(
+        self,
+        state_indices: wp.array | ProxyArray | torch.Tensor,
+        values: ResetStateBuffer.State,
+        *,
+        mask: wp.array | ProxyArray | torch.Tensor | None = None,
+    ) -> None:
+        """Copy the value rows enabled by ``mask`` into the selected stored states, the inverse of :meth:`get_state`.
+
+        Invalid indices are skipped. Enabled rows that select the same state write it in an unspecified order. Like
+        :meth:`get_state` with ``out``, this performs no allocation or host synchronization and can be captured.
+
+        Args:
+            state_indices: Dense int32 or int64 row positions, shape [N], on the buffer device.
+            values: Tree with the stored schema and N leading rows.
+            mask: Boolean selection, shape [N]. None writes every value row.
+        """
+        state_indices = self._indices(state_indices, mask)
+        mask = None if mask is None else _as_array(mask)
+        for source, value in self._pair_fields(values, state_indices, "values"):
+            _copy_rows(value, state_indices, mask, source, scatter=True)
+
+    def _indices(self, state_indices, mask) -> wp.array:
+        state_indices = _as_array(state_indices)
+        if state_indices.ndim != 1 or state_indices.dtype not in (wp.int32, wp.int64):
+            raise ValueError("state_indices must be a one-dimensional int32 or int64 array.")
+        if mask is not None:
+            mask = _as_array(mask)
+            if mask.shape != state_indices.shape or mask.dtype != wp.bool or mask.device != state_indices.device:
+                raise ValueError("mask must be a boolean array matching state_indices shape and device.")
+        return state_indices
+
+    def _pair_fields(
+        self, tree: ResetStateBuffer.State, state_indices: wp.array, name: str
+    ) -> list[tuple[wp.array, wp.array]]:
+        """Pair each stored field with the field of ``tree`` that has ``len(state_indices)`` rows."""
+        num_rows = state_indices.shape[0]
         fields: list[tuple[wp.array, wp.array]] = []
 
         def collect_fields(states, target):
             if not isinstance(target, dict) or target.keys() != states.keys():
-                raise ValueError("out must match the stored state tree.")
-            for name, value in states.items():
+                raise ValueError(f"{name} must match the stored state tree.")
+            for key, value in states.items():
                 if isinstance(value, dict):
-                    collect_fields(value, target[name])
+                    collect_fields(value, target[key])
                     continue
                 shape = (num_rows, *value.shape[1:])
-                result = _as_array(target[name], dtype=value.dtype)
+                result = _as_array(target[key], dtype=value.dtype)
                 if (result.shape, result.dtype, result.device) != (shape, value.dtype, value.device):
-                    raise ValueError(f"out field {name!r} must match the stored trailing shape, dtype, and device.")
+                    raise ValueError(f"{name} field {key!r} must match the stored trailing shape, dtype, and device.")
                 if state_indices.device != value.device:
                     raise ValueError("state_indices and stored states must share a device.")
                 fields.append((value, result))
 
-        collect_fields(self._states, out)
-        for source, target in fields:
-            _gather(source, state_indices, mask, target)
-        return out
+        collect_fields(self._states, tree)
+        return fields
 
 
 def _map_state(states: ResetStateBuffer.State, function: Callable) -> ResetStateBuffer.State:
@@ -171,43 +207,47 @@ def _as_array(value, dtype=None) -> wp.array:
     return value
 
 
-def _gather(source, ids, mask, target) -> None:
-    if target.size:
+def _copy_rows(source, ids, mask, target, *, scatter: bool) -> None:
+    shape = source.shape if scatter else target.shape
+    if source.size and target.size:
         wp.launch(
-            _gather_kernel,
-            target.shape,
-            [source, ids, mask, target],
-            device=source.device,
+            _make_copy_rows_kernel(source.ndim, scatter), shape, [source, ids, mask, target], device=source.device
         )
 
 
-@wp.kernel
-def _gather_kernel(
-    source: Any,
-    ids: wp.array(dtype=Any),
-    mask: wp.array(dtype=wp.bool),
-    target: Any,
-):
-    i, j, k, component = int(0), int(0), int(0), int(0)
-    if wp.static(len(source.shape) == 1):
-        i = wp.tid()
-    elif wp.static(len(source.shape) == 2):
-        i, j = wp.tid()
-    elif wp.static(len(source.shape) == 3):
-        i, j, k = wp.tid()
-    else:
-        i, j, k, component = wp.tid()
-    if mask and not mask[i]:
-        return
-    index = wp.int64(ids[i])
-    if index < wp.int64(0) or index >= wp.int64(source.shape[0]):
-        return
-    row = int(index)
-    if wp.static(len(source.shape) == 1):
-        target[i] = source[row]
-    elif wp.static(len(source.shape) == 2):
-        target[i, j] = source[row, j]
-    elif wp.static(len(source.shape) == 3):
-        target[i, j, k] = source[row, j, k]
-    else:
-        target[i, j, k, component] = source[row, j, k, component]
+@cache
+def _make_copy_rows_kernel(ndim: int, scatter: bool):
+    """Specialize indexed row copying by rank and direction while preserving strided views."""
+
+    @wp.kernel
+    def copy_rows_kernel(source: Any, ids: wp.array(dtype=Any), mask: wp.array(dtype=wp.bool), target: Any):
+        i, j, k, component = int(0), int(0), int(0), int(0)
+        if wp.static(ndim == 1):
+            i = wp.tid()
+        elif wp.static(ndim == 2):
+            i, j = wp.tid()
+        elif wp.static(ndim == 3):
+            i, j, k = wp.tid()
+        else:
+            i, j, k, component = wp.tid()
+        if mask and not mask[i]:
+            return
+        count = source.shape[0]
+        if wp.static(scatter):
+            count = target.shape[0]
+        index = wp.int64(ids[i])
+        if index < wp.int64(0) or index >= wp.int64(count):
+            return
+        source_row, target_row = int(index), i
+        if wp.static(scatter):
+            source_row, target_row = i, int(index)
+        if wp.static(ndim == 1):
+            target[target_row] = source[source_row]
+        elif wp.static(ndim == 2):
+            target[target_row, j] = source[source_row, j]
+        elif wp.static(ndim == 3):
+            target[target_row, j, k] = source[source_row, j, k]
+        else:
+            target[target_row, j, k, component] = source[source_row, j, k, component]
+
+    return copy_rows_kernel

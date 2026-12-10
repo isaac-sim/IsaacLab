@@ -12,13 +12,14 @@ from typing import TYPE_CHECKING
 import torch
 from tqdm import tqdm
 
+from isaaclab.envs.reset import ResetStateSampler, ResetStateSamplerCfg
 from isaaclab.managers import EventTermCfg, ManagerTermBase
 from isaaclab.utils import instantiate
 
 from isaaclab_tasks.utils.success_monitor import SuccessMonitorCfg
 
 from . import reset_state
-from .variant_sampling import Sampler, SamplerCfg
+from .variant_sampling import BalancedVariantScoreCfg
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -33,6 +34,12 @@ class variant_reset_accumulator(ManagerTermBase):
 
     All envs share a single table of validated states stored in
     env-origin-relative coordinates, so any env can be reset to any stored state.
+
+    With ``image_interval`` > 0, every that many environment steps the term publishes reset-label by
+    assembly-variant heatmaps of the success rate and the sampling probability in ``env.extras["images"]``.
+    Rows follow the reset labels and columns the assembly variants; both are listed in the precollection log.
+    Success runs from red (0) to green (1), probability from red to green at the most likely cell,
+    and cells without outcomes are gray.
     """
 
     def __init__(self, cfg, env):
@@ -56,7 +63,7 @@ class variant_reset_accumulator(ManagerTermBase):
         self.sampled_slots = torch.full((env.num_envs,), -1, device=env.device, dtype=torch.long)
         self.sampled_cells = torch.full_like(self.sampled_slots, -1)
         self.precollecting_phase = True
-        self._sampling_cfg: SamplerCfg = cfg.params["sampling"]
+        self._sampling_cfg: ResetStateSamplerCfg = cfg.params["sampling"]
 
         self.state_tag_names: list[str] = []
         self.variant_names: tuple[str, ...] = ()
@@ -65,12 +72,12 @@ class variant_reset_accumulator(ManagerTermBase):
         self._num_cells = 1
         self._num_variants = 1
         self._variant_ids = torch.zeros(env.num_envs, dtype=torch.int32, device=env.device)
-        self.cell_probabilities = torch.full((1, 1), torch.nan, device=env.device)
 
         self._success_monitor_cfg: SuccessMonitorCfg = cfg.params["success_monitor_cfg"]
         self.monitor_success_rate: torch.Tensor | None = None
         self.success_monitor = None
-        self._sampler: Sampler | None = None
+        self._sampler: ResetStateSampler | None = None
+        self._image_step = 0
 
     def __call__(
         self,
@@ -80,12 +87,13 @@ class variant_reset_accumulator(ManagerTermBase):
         acceptance_conditions: dict,
         state_table_size: int,
         success_monitor_cfg: SuccessMonitorCfg,
-        sampling: SamplerCfg,
+        sampling: ResetStateSamplerCfg,
         reset_term: EventTermCfg | None = None,
         state_tag_term: str = "reset_strategies",
         variant_context: str = "assembly_variants",
         report: bool = False,
         monitor_exclude_terms: list[str] | tuple[str, ...] = (),
+        image_interval: int = 0,
     ):
         if isinstance(env_ids, slice):
             env_ids = torch.arange(env.num_envs, device=env.device)[env_ids]
@@ -124,18 +132,47 @@ class variant_reset_accumulator(ManagerTermBase):
 
         if env_ids.numel() > 0:
             if self._sampler is None:
-                self._sampler = Sampler(self._sampling_cfg, self.monitor_success_rate)
-
-            probs, slot_idx = self._sample_marginally_balanced(len(env_ids))
-            self.sampled_slots[env_ids] = slot_idx
+                self._sampler = ResetStateSampler(
+                    self._sampling_cfg.replace(seed=(self._sampling_cfg.seed + (env.cfg.seed or 0)) % 2**32),
+                    env.num_envs,
+                    self.state_data.shape[0],
+                    env.device,
+                    metrics={
+                        "monitor_success_rate": self.monitor_success_rate,
+                        "cell_indices": self.state_cell_indices,
+                    },
+                )
+            self._sampler.reset(env_ids=env_ids)
+            self.sampled_slots.copy_(self._sampler.state_ids.torch)
+            slot_idx = self.sampled_slots[env_ids]
             self.sampled_cells[env_ids] = self.state_cell_indices[slot_idx]
             reset_state.set_reset_state(env, self.state_data[slot_idx], env_ids, self.reset_assets, is_relative=True)
+            if image_interval > 0 and env.common_step_counter - self._image_step >= image_interval:
+                self._image_step = env.common_step_counter
+                env.extras["images"] = self._cell_heatmaps()
             env.extras["diagnostics"] = {
-                "factory_reset_slot": self.sampled_slots,
-                "factory_reset_cell": self.sampled_cells,
-                "factory_reset_labels": tuple(self.state_tag_names),
-                "factory_asset_variants": self.variant_names,
+                "nist_reset_slot": self.sampled_slots,
+                "nist_reset_cell": self.sampled_cells,
+                "nist_reset_labels": tuple(self.state_tag_names),
+                "nist_asset_variants": self.variant_names,
             }
+
+    def _cell_heatmaps(self) -> dict[str, torch.Tensor]:
+        """Render per-cell success rate and sampling probability as uint8 (H, W, 3) images on the device."""
+        shape = (len(self.state_tag_names), self._num_variants)
+        measured = (self.success_monitor.success_size > 0).float()
+        success = torch.zeros(self._num_cells, device=measured.device).index_add_(
+            0, self.state_cell_indices, self.success_monitor.success_rate * measured
+        )
+        counts = torch.zeros_like(success).index_add_(0, self.state_cell_indices, measured)
+        success = torch.where(counts > 0, success / counts.clamp(min=1), torch.nan)
+        probs = self._sampler.probabilities.torch.float()
+        probs = torch.zeros_like(success).index_add_(0, self.state_cell_indices, probs)
+        probs = probs / probs.max().clamp(min=1e-12)
+        return {
+            "Metrics/reset_success_rate": _heatmap(success.view(shape)),
+            "Metrics/reset_probability": _heatmap(probs.view(shape)),
+        }
 
     def _precollect(self, env: ManagerBasedRLEnv, reset_term: EventTermCfg) -> None:
         variants = env.event_manager.get_term_cfg(self._variant_context_name).func
@@ -147,8 +184,11 @@ class variant_reset_accumulator(ManagerTermBase):
         self._num_cells = len(self.state_tag_names) * self._num_variants
         if self._state_target_size < self._num_cells:
             raise ValueError("state_table_size must cover every reset-label and assembly-variant cell.")
-        self.cell_probabilities = torch.full(
-            (len(self.state_tag_names), self._num_variants), torch.nan, device=env.device
+        score_cfg = self._sampling_cfg.scores[0]
+        if not isinstance(score_cfg, BalancedVariantScoreCfg):
+            raise TypeError("Variant reset sampling requires BalancedVariantScoreCfg.")
+        self._sampling_cfg = self._sampling_cfg.replace(
+            scores=[score_cfg.replace(num_labels=len(self.state_tag_names), num_variants=self._num_variants)]
         )
 
         capacity = self.state_data.shape[0]
@@ -219,34 +259,11 @@ class variant_reset_accumulator(ManagerTermBase):
         populated_counts = counts[counts > 0]
         print(
             f"[reset_accumulator] joint cells: {int((counts > 0).sum())}/{self._num_cells}, "
-            f"states per populated cell: {int(populated_counts.min())}-{int(populated_counts.max())}"
+            f"states per populated cell: {int(populated_counts.min())}-{int(populated_counts.max())}, "
+            f"reset labels (rows): {self.state_tag_names}, assembly variants (columns): {list(self.variant_names)}"
         )
         del self.cfg.params["reset_term"]
         self.precollecting_phase = False
-
-    def _sample_marginally_balanced(self, num_samples: int) -> tuple[torch.Tensor, torch.Tensor]:
-        """Balance label and asset marginals without flattening their joint curriculum."""
-        probabilities = self._sampler.probabilities()
-        raw_cell_probabilities = probabilities.new_zeros(self._num_cells)
-        raw_cell_probabilities.scatter_add_(0, self.state_cell_indices, probabilities)
-        cell_probabilities = raw_cell_probabilities.view_as(self.cell_probabilities).clone()
-        for _ in range(4):
-            cell_probabilities.div_(cell_probabilities.sum(dim=1, keepdim=True) * cell_probabilities.shape[0])
-            cell_probabilities.div_(cell_probabilities.sum(dim=0, keepdim=True) * cell_probabilities.shape[1])
-
-        self.cell_probabilities.copy_(cell_probabilities)
-        cell_scale = cell_probabilities.flatten().div_(raw_cell_probabilities)
-        probabilities.mul_(cell_scale[self.state_cell_indices]).div_(probabilities.sum())
-        return probabilities, self._sampler.sample(probabilities, num_samples)
-
-    def _sample_variant(self, num_samples: int, variant_id: int) -> tuple[torch.Tensor, torch.Tensor]:
-        """Sample reset states for one scheduled assembly variant."""
-        probabilities = self._sampler.probabilities()
-        probabilities.mul_(self.state_cell_indices.remainder(self._num_variants) == variant_id)
-        probabilities.div_(probabilities.sum())
-        self.cell_probabilities.zero_()
-        self.cell_probabilities.flatten().scatter_add_(0, self.state_cell_indices, probabilities)
-        return probabilities, self._sampler.sample(probabilities, num_samples)
 
     def apply_sampled_slots(self, env_ids: torch.Tensor) -> None:
         """Restore the assigned table slots for the requested environments."""
@@ -288,3 +305,39 @@ class PreparedTermChoice(ManagerTermBase):
     def prepare(self, samples: torch.Tensor) -> None:
         """Set the partition indices used by the next call."""
         self._next_samples.copy_(samples)
+
+
+class ChainedResetTerms(ManagerTermBase):
+    """Apply reset terms in order and propagate their per-environment validity."""
+
+    def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self.terms: dict[str, EventTermCfg] = cfg.params["terms"]
+        self.is_valid = torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        env_ids: torch.Tensor,
+        terms: dict[str, EventTermCfg],
+        probability: float = 1.0,
+    ) -> None:
+        env_ids = env.scene._ALL_INDICES[env_ids]
+        self.is_valid[env_ids] = True
+        if probability < 1.0:
+            env_ids = env_ids[torch.rand(env_ids.numel(), device=env.device) < probability]
+        if env_ids.numel() == 0:
+            return
+        for term in terms.values():
+            term.func(env, env_ids, **term.params)
+            reported = getattr(term.func, "is_valid", None)
+            if reported is not None:
+                self.is_valid[env_ids] &= reported[env_ids]
+
+
+def _heatmap(values: torch.Tensor, cell_pixels: int = 16) -> torch.Tensor:
+    """Color a 2D grid in [0, 1] from red to green, NaN in gray, as a uint8 (H, W, 3) image."""
+    rgb = torch.stack((1.0 - values, values, torch.zeros_like(values)), dim=-1)
+    rgb = torch.where(values.isnan().unsqueeze(-1), 0.5, rgb)
+    image = rgb.repeat_interleave(cell_pixels, 0).repeat_interleave(cell_pixels, 1)
+    return image.mul(255).round_().to(torch.uint8)

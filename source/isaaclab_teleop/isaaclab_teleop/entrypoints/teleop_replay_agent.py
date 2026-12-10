@@ -15,7 +15,7 @@ teleop script remains ``teleop_se3_agent.py``.
 OVXR viewer:
     ``--ovxr`` presents replay through an independently owned OVXR session while
     tracker and control input remain sourced from MCAP. See
-    ``source/isaaclab_teleop/docs/kitless_xr.md`` for installation and launch
+    ``docs/source/how-to/ovxr_teleoperation.rst`` for installation and launch
     instructions.
 
     Optional camera quads use ``--ovxr_camera_feed NAME`` with the same rate option
@@ -224,62 +224,11 @@ Warmup:
     :meth:`IsaacTeleopDevice.advance`, so ``ReplaySession.update()``
     does not advance through the MCAP.
 
-XR-active replay:
-    Pass ``--cloudxr_env <shorthand-or-path>`` (and optionally
-    ``--no-auto_launch_cloudxr``) to auto-spawn the CloudXR runtime and
-    engage the simulator's XR pipeline during replay. ``--cloudxr_env`` mirrors
-    the flag on ``record_demos.py`` and accepts the same ``cloudxrjs``
-    / ``avp`` shorthands. This is required (not optional) for two
-    distinct reasons:
+XR replay:
+    Use ``--ovxr`` to view replay through the standalone OVXR session. Configure
+    CloudXR with ``--cloudxr_env`` and ``--auto_launch_cloudxr`` when needed. The
+    recorded MCAP remains the action source; spectator input does not replace it.
 
-    A. **Performance parity with live teleop.** A pure-replay run (no
-       XR, no CloudXR) skips the entire simulator XR rendering pipeline,
-       so frame timings, render load, GPU/CPU contention, and any
-       XR-side bottlenecks do not appear -- a captured trajectory
-       that replayed at 90Hz under those conditions could easily run
-       at 30Hz once XR is actually active. For perf regression or
-       benchmarking the replay loop must reproduce the same simulator
-       configuration the original recording ran under.
-
-    B. **Correct ``world_T_anchor`` for playback.** The recorded
-       tracker stream (head / hands / controllers) lives in
-       OpenXR-local space; the world-frame poses the env consumes
-       come from ``world_T_anchor @ oxr_pose``. With XR active,
-       :class:`~isaaclab_teleop.xr_anchor_manager.XrAnchorManager` resolves
-       ``world_T_anchor`` through ``XrAnchorSynchronizer`` (the same
-       path used at record time), so the live anchor semantics --
-       including any dynamic-anchor following of a prim and runtime
-       recentering -- are reproduced. Without XR active, the manager
-       falls back to the static :class:`~isaaclab_teleop.XrCfg`
-       values, which only happen to match record-time semantics when
-       the anchor never moved.
-
-    The full incantation also needs the launcher's ``--xr`` flag
-    plus a few simulator-side carb settings to flip the AR profile and
-    load the teleop XR bridge (the replay path skips both for the
-    headless-CI default; we have not yet promoted them to a single
-    ``--xr_active`` knob)::
-
-        uv run python teleop_replay_agent.py \\
-            --task <task> --replay_file <X.mcap> \\
-            --xr --device cuda:0 \\
-            --cloudxr_env cloudxrjs \\
-            --kit_args="--/xr/profile/ar/enabled=true \\
-                        --enable isaacsim.kit.xr.teleop.bridge \\
-                        --/persistent/xr/openxr/disableInputBindings=true"
-
-    The headset is purely a viewer / anchor source -- the recorded MCAP
-    remains the sole source of action; live controller input from the
-    spectator's headset does not displace the replayed trajectory.
-
-    Multi-run note: ``--num_replays > 1`` IS supported in XR-active
-    mode. The CloudXR runtime is launched once at the agent (batch)
-    scope and shared across runs (``_maybe_launch_cloudxr``); each
-    per-run :class:`~isaaclab_teleop.IsaacTeleopDevice` is constructed
-    with ``auto_launch_cloudxr=False`` so the per-run lifecycle does
-    not stop the runtime on teardown. Only the per-run
-    ``TeleopSession`` is torn down between replays; the OpenXR
-    instance/session stay alive.
 """
 
 import argparse
@@ -302,7 +251,6 @@ from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
 from isaaclab.cli import load_external_tasks
-from isaaclab.devices.openxr import remove_camera_configs
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.utils import replace
@@ -318,6 +266,7 @@ from .. import (
     OvLibrariesXrCameraFeedCfg,
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
+from ..xr_cfg import remove_camera_configs
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     prepare_ovxr_launch,
@@ -473,8 +422,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "Path to a CloudXR ``.env`` file, or a shorthand: 'cloudxrjs' (Quest/Pico) or 'avp'"
             " (Apple Vision Pro). Default is None -- CloudXR is not launched. Pair with"
-            " the launcher's ``--xr`` and simulator-side AR-profile settings for spectate-on-headset"
-            " replay; see the script docstring for the full command."
+            " ``--ovxr`` to view the replay on a headset; see the script docstring."
         ),
     )
     parser.add_argument(
@@ -1136,7 +1084,7 @@ def _maybe_launch_cloudxr(cloudxr_env_path: str | None, auto_launch: bool):
 def _prepare_env_cfg(
     task: str,
     num_envs: int,
-    device: str,
+    device: str | None,
     overrides: Sequence[str] = (),
 ) -> tuple[ManagerBasedRLEnvCfg, object | None, tuple[OvLibrariesXrCameraFeedCfg, ...]]:
     """Build and tweak an env config suitable for non-interactive replay.
@@ -1179,7 +1127,7 @@ def _prepare_env_cfg(
     Args:
         task: Registered task name to load the env config for.
         num_envs: Number of parallel environments.
-        device: Simulation device (e.g. ``"cuda:0"``).
+        device: Simulation device (e.g. ``"cuda:0"``), or None to keep the task's device.
         overrides: Hydra-style ``key=value`` overrides forwarded to :func:`parse_env_cfg`.
 
     Returns:
@@ -1208,16 +1156,14 @@ def _prepare_env_cfg(
         env_cfg = remove_camera_configs(env_cfg)
     selected_cameras = ()
     if args_cli.ovxr:
-        if args_cli.xr:
-            raise ValueError("--xr and --ovxr are mutually exclusive OpenXR frame-loop owners")
         if args_cli.ovxr_camera_feed is not None:
             from ..ovxr_renderer import OvxrRendererCfg
 
             # Resolve the panels before launch preparation removes the other cameras, so that an
             # invalid selection or task layout fails before launch.
             selected_cameras = resolve_ovxr_camera_feeds(env_cfg, args_cli, OvxrRendererCfg())
-        env_cfg = prepare_ovxr_launch(env_cfg, task, num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
-    # A task without a physics selection keeps None: SimulationContext defaults it to PhysxCfg.
+        env_cfg = prepare_ovxr_launch(env_cfg, num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
+    # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
     configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
     if args_cli.ovxr:
         reject_ovxr_runtime_conflicts(configs, kit_sources)
@@ -1927,7 +1873,7 @@ def _run_replay_batch(
         else:
             cloudxr_launcher = _maybe_launch_cloudxr(args_cli.cloudxr_env, args_cli.auto_launch_cloudxr)
 
-        if has_kit() and (not args_cli.disable_external_cameras or args_cli.kit_visualizer or args_cli.xr):
+        if has_kit() and (not args_cli.disable_external_cameras or args_cli.kit_visualizer):
             from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import apply_isaac_rtx_global_settings
 
             apply_isaac_rtx_global_settings(IsaacRtxRendererGlobalSettingsCfg(antialiasing_mode="DLSS"))
@@ -1948,7 +1894,7 @@ def _run_replay_batch(
             teleop_interface = create_isaac_teleop_device(
                 teleop_cfg,
                 env_prim_path=env.scene.env_prim_paths[0],
-                sim_device=args_cli.device,
+                sim_device=env.device,
                 callbacks={},
                 cloudxr_env_file=None,
                 auto_launch_cloudxr=False,

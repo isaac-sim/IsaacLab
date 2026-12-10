@@ -8,9 +8,9 @@ from __future__ import annotations
 from dataclasses import MISSING
 from typing import TYPE_CHECKING
 
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
+from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
@@ -21,7 +21,6 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.markers.config import FRAME_MARKER_CFG
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import FrameTransformerCfg, OffsetCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import GroundPlaneCfg, UsdFileCfg
@@ -312,7 +311,8 @@ class TerminationsCfg:
 class PhysicsCfg(PresetCfg):
     """Physics backend presets for stack tasks."""
 
-    isaacsim_physx = PhysxCfg(
+    ovphysx = OvPhysxCfg(
+        friction_offset_threshold=0.04,
         bounce_threshold_velocity=0.01,
         gpu_found_lost_aggregate_pairs_capacity=1024 * 1024 * 4,
         gpu_total_aggregate_pairs_capacity=2**21,
@@ -328,10 +328,8 @@ class PhysicsCfg(PresetCfg):
             nconmax=200,
             impratio=10.0,
             cone="elliptic",
-            update_data_interval=2,
             iterations=100,
             ls_iterations=15,
-            ls_parallel=False,
             use_mujoco_contacts=False,
             ccd_iterations=35,
         ),
@@ -340,8 +338,8 @@ class PhysicsCfg(PresetCfg):
         num_substeps=2,
         debug_mode=False,
     )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx)
-    default = isaacsim_physx
+    physx = ovphysx
+    default = ovphysx
 
 
 def raise_if_surface_gripper_on_newton(env_cfg) -> None:
@@ -359,7 +357,7 @@ def raise_if_surface_gripper_on_newton(env_cfg) -> None:
     if isinstance(env_cfg.sim.physics, NewtonCfg):
         raise ValueError(
             "Surface grippers are only supported by the PhysX backend; the Newton backend has no "
-            "surface-gripper implementation. Re-run this task with physics=isaacsim_physx (the default)."
+            "surface-gripper implementation. Re-run this task with its default physics."
         )
 
 

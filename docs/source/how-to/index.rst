@@ -62,16 +62,6 @@ How-to Guides
 
             :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
 
-      .. container:: guide-entry
-
-         :doc:`Deep-dive into launching the simulation </source/how-to/launch_app>`
-
-         Configure and launch simulation applications from Python and the command line.
-
-         .. container:: guide-metadata
-
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
-
    .. container:: guide-group
 
       .. _asset-authoring:
@@ -112,11 +102,11 @@ How-to Guides
 
          :doc:`Interacting with a surface gripper </source/how-to/run_surface_gripper>`
 
-         Attach and release rigid objects with a surface gripper.
+         Configure a scene-owned Newton suction tool or operate an authored PhysX gripper.
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag-newton:`Newton` :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
 
       .. container:: guide-entry
 
@@ -362,6 +352,16 @@ How-to Guides
 
             :guide-tag:`PhysX` :guide-tag-newton:`Newton`
 
+      .. container:: guide-entry
+
+         :doc:`Training on neural robot dynamics (NeRD) </source/how-to/neural_robot_dynamics>`
+
+         Record robot trajectories from a task, train a neural robot dynamics (NeRD) model, and train RL policies on it.
+
+         .. container:: guide-metadata
+
+            :guide-tag-newton:`Newton`
+
    .. container:: guide-group
 
       .. rubric:: Sensors, Cameras, and Rendering
@@ -390,7 +390,7 @@ How-to Guides
 
          :doc:`Select and configure a Renderer </source/how-to/configure_rendering>`
 
-         Choose Newton Warp, Newton OptiX, OVRTX, or legacy Isaac RTX and tune the selected renderer.
+         Choose Newton Warp, Newton OptiX, or OVRTX and tune the selected renderer.
 
          .. container:: guide-metadata
 
@@ -542,19 +542,29 @@ How-to Guides
 
       .. container:: guide-entry
 
-         :doc:`Setting up Isaac Capture with CloudXR </source/how-to/cloudxr_teleoperation>`
+         :doc:`Teleoperating a robot arm with a keyboard </source/how-to/keyboard_teleoperation>`
 
-         Connect XR devices through CloudXR for immersive teleoperation.
+         Stack cubes with a Franka arm from the keyboard, SpaceMouse, or gamepad, then record demonstrations; no headset needed.
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`OvPhysX` :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
-         :doc:`Kitless XR with Isaac Capture </source/how-to/kitless_xr>`
+         :doc:`Teleoperating with an XR headset (OVXR) </source/how-to/ovxr_teleoperation>`
 
-         Install Isaac Capture and OVXR packages for live teleoperation and MCAP replay.
+         Teleoperate a bimanual humanoid from an XR headset, record demonstrations, and replay MCAP captures without Isaac Sim.
+
+         .. container:: guide-metadata
+
+            :guide-tag:`OvPhysX` :guide-tag-newton:`Newton`
+
+      .. container:: guide-entry
+
+         :doc:`Setting up CloudXR and XR devices </source/how-to/cloudxr_teleoperation>`
+
+         Prepare the workstation and network, connect Quest, Pico, or Apple Vision Pro, and add Manus gloves or Haptikos exoskeletons.
 
       .. container:: guide-entry
 
@@ -574,11 +584,11 @@ How-to Guides
 
          :doc:`Recording animations of simulations </source/how-to/record_animation>`
 
-         Capture simulation state and export an animation.
+         Record Newton RTX video or use deprecated Kit USD animation workflows.
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag-newton:`Newton` :guide-tag:`OvPhysX` :guide-tag:`RTX`
 
       .. container:: guide-entry
 
@@ -596,15 +606,19 @@ How-to Guides
 
          Capture and inspect runtime traces with NVIDIA Nsight Systems.
 
+   .. container:: guide-group
+
+      .. rubric:: Model-based learning
+
+      .. container:: guide-entry
+
+         :doc:`SuperMimic-style Motion Tracking </source/experimental-features/model_based>`
+
+         Download reference data and train or play a G1 policy with RSL-RL SuperMimic.
+
 .. container:: guide-browser-note
 
    .. note::
 
       This collection is a work in progress. If a question is not answered here, open an issue on the
       `Isaac Lab GitHub repository <https://github.com/isaac-sim/IsaacLab>`_.
-
-.. toctree::
-   :hidden:
-
-   kitless_xr
-   kitless_xr_source

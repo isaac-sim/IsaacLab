@@ -663,6 +663,31 @@ def test_hung_process_report_names_where_it_is_stuck(monkeypatch, tmp_path: Path
     assert pre_kill_diag.index("HANG STACK DUMP") < pre_kill_diag.index("SYSTEM DIAGNOSTICS BODY")
 
 
+@posix_only
+@pytest.mark.parametrize("journals", [True, False])
+def test_progress_deadline_tracks_journal_not_console(monkeypatch, tmp_path: Path, journals: bool):
+    """Only journal records count as progress, so a process that keeps printing can still time out."""
+    orchestrator = _load_orchestrator_module()
+    monkeypatch.setattr(orchestrator, "_capture_system_diagnostics", lambda: "system diagnostics")
+    monkeypatch.setattr(orchestrator, "HANG_DUMP_GRACE", 1, raising=False)
+    child = tmp_path / "child.py"
+    child.write_text(
+        "import os, time\n"
+        "for i in range(12):\n"
+        f"    if i == 0 or {journals}:\n"
+        "        with open(os.environ['ISAACLAB_TEST_JOURNAL'], 'a') as f: f.write('{}\\n')\n"
+        "    print('still noisy', flush=True)\n"
+        "    time.sleep(0.2)\n"
+    )
+    env = dict(os.environ, ISAACLAB_TEST_JOURNAL=str(tmp_path / "journal.jsonl"))
+    _, stdout, _, kill_reason, wall_time, _ = orchestrator.capture_test_output_with_timeout(
+        [sys.executable, str(child)], timeout=10, env=env, options=orchestrator._CaptureOptions(progress_timeout=1)
+    )
+    assert kill_reason == ("" if journals else "timeout")
+    assert wall_time < 10
+    assert b"still noisy" in stdout
+
+
 def test_hang_dump_plugin_is_inert_without_signal_support(monkeypatch) -> None:
     """The plugin loads on every platform, so it must no-op where the signal does not exist."""
     if str(TOOLS_DIR) not in sys.path:
@@ -710,7 +735,7 @@ def test_windows_timeout_keeps_output_and_kills_the_process_tree(monkeypatch, tm
 def test_performance_files_reserve_the_runner_without_xdist(monkeypatch, tmp_path):
     """Reserving every slot for timing tests must not split their measurements across pytest workers."""
     orchestrator = _load_orchestrator_module()
-    performance_files = ["test_kit_startup_performance.py", "test_robot_load_performance.py"]
+    performance_files = ["test_exclusive_a.py", "test_exclusive_b.py"]
     files = [str(tmp_path / name) for name in (*performance_files, "test_regular.py")]
     observed = {}
 
@@ -718,6 +743,7 @@ def test_performance_files_reserve_the_runner_without_xdist(monkeypatch, tmp_pat
         observed[Path(job.path).name] = (job.slots, workers)
         return orchestrator._FileResult(reports=[], status={}, failed=False)
 
+    monkeypatch.setattr(orchestrator.test_settings, "EXCLUSIVE_TESTS", performance_files)
     monkeypatch.setenv("TEST_JOBS", "4")
     monkeypatch.delenv("ISAACLAB_TEST_QUEUE", raising=False)
     monkeypatch.setattr(orchestrator, "_run_test_file", run)
@@ -732,7 +758,7 @@ def test_external_git_asset_tests_receive_extended_startup_deadline():
     orchestrator = _load_orchestrator_module()
 
     startup_deadline = orchestrator._resolve_startup_deadline(
-        "test_environments_isaacsim_physx.py", timeout=10000, is_cold_cache_test=False
+        "test_environments_newton.py", timeout=10000, is_cold_cache_test=False
     )
 
     assert startup_deadline == orchestrator.test_settings.GIT_ASSET_STARTUP_TIMEOUT

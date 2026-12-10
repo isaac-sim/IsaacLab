@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import re
+import posixpath
 import sys
 
 import numpy as np
@@ -21,6 +21,7 @@ import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.physics import PhysicsEvent
 from isaaclab.scene_data import SceneDataFormat
+from isaaclab.sim.utils.queries import resolve_prim_path_mapping
 from isaaclab.sim.views.base_frame_view import BaseFrameView
 from isaaclab.sim.views.fabric_xform_selection import FabricXformSelection
 from isaaclab.sim.views.xform_space_writer import FrameViewLocalSpaceWriter, FrameViewWorldSpaceWriter
@@ -309,15 +310,22 @@ class NewtonSiteFrameView(BaseFrameView):
                     if not len(env_ids):
                         continue
                     root, template = sources[plan.topology.world_prototypes[index]], templates[index]
-                    pattern = re.compile(root + suffix)
-                    prims = sim_utils.get_all_matching_child_prims(
-                        root, lambda prim: pattern.fullmatch(prim.GetPath().pathString) is not None, stage=stage
-                    )
+                    prims = resolve_prim_path_mapping(root, template, stage, suffix_regex=suffix)
                     if not prims:
                         raise RuntimeError(f"FrameView '{path_expr}' could not resolve source prim '{root + suffix}'.")
                     ids = tuple(map(int, env_ids))
-                    source_args = validate_xform_ops, root, template, ids, stage
-                    specs.extend((expression_index, self._resolve_source_prim(prim, *source_args)) for prim in prims)
+                    for prim, source_root, destination_root in prims:
+                        spec = self._resolve_source_prim(
+                            prim, validate_xform_ops, source_root, destination_root, ids, stage
+                        )
+                        specs.append((expression_index, spec))
+                continue
+
+            root_worlds = cloner.path.get_root_worlds(plan, path_expr) if plan is not None else None
+            if root_worlds is not None:
+                env_ids = tuple(map(int, root_worlds))
+                paths = tuple(plan.env_template.format(i) for i in env_ids)
+                specs.append((expression_index, (None, wp.transform(), (1.0, 1.0, 1.0), True, env_ids, paths)))
                 continue
 
             prims = sim_utils.find_matching_prims(path_expr, stage)
@@ -366,22 +374,10 @@ class NewtonSiteFrameView(BaseFrameView):
                 spec_tail = (wp.transform(pos, quat), scale, False, env_ids, dest_paths)
                 if source_root is not None and destination_template is not None:
                     assert env_ids is not None
-                    suffix = cloner.path.relative_to(body_path, source_root)
-                    # A separately declared frame can be cloned below a body outside its source root.
-                    if suffix is None and source_root.startswith(body_path + "/"):
-                        suffix = source_root[len(body_path) :]
-                        body_patterns = []
-                        for env_id in env_ids:
-                            destination_root = destination_template.format(env_id)
-                            if not destination_root.endswith(suffix):
-                                raise RuntimeError(
-                                    f"FrameView destination root '{destination_root}' does not end with '{suffix}'."
-                                )
-                            body_patterns.append(destination_root[: -len(suffix)])
-                        return (tuple(body_patterns), *spec_tail)
-                    if suffix is None:
-                        raise RuntimeError(f"FrameView source body '{body_path}' is not under '{source_root}'.")
-                    body_patterns = tuple(destination_template.format(env_id) + suffix for env_id in env_ids)
+                    relative = posixpath.relpath(body_path, source_root)
+                    body_patterns = tuple(
+                        posixpath.normpath(f"{destination_template.format(i)}/{relative}") for i in env_ids
+                    )
                 else:
                     body_patterns = (body_path,)
                 return (body_patterns, *spec_tail)
@@ -489,8 +485,7 @@ class NewtonSiteFrameView(BaseFrameView):
         self._site_local = wp.array([wp.transform(*x) for x in site_locals], dtype=wp.transformf, device=device)
         self._site_xform_scale = wp.array([wp.vec3f(*scale) for scale in site_scales], dtype=wp.vec3f, device=device)
         self._site_indices = wp.array(list(range(self._count)), dtype=wp.int32, device=device)
-        self._pos_buf = wp.zeros(self._count, dtype=wp.vec3f, device=device)
-        self._quat_buf = wp.zeros(self._count, dtype=wp.vec4f, device=device)
+        self._pos_buf, self._quat_buf = self._allocate_world_pose_buffers(self._count, device)
         self._local_pos_buf = wp.zeros(self._count, dtype=wp.vec3f, device=device)
         self._local_quat_buf = wp.zeros(self._count, dtype=wp.vec4f, device=device)
         self._scale_buf = wp.zeros(self._count, dtype=wp.vec3f, device=device)

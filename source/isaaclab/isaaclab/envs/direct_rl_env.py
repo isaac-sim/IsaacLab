@@ -252,8 +252,8 @@ class DirectRLEnv(gym.Env):
         # show deprecation message for rerender_on_reset
         if self.cfg.rerender_on_reset:
             msg = (
-                "\033[93m\033[1m[DEPRECATION WARNING] DirectRLEnvCfg.rerender_on_reset is deprecated. Use"
-                " DirectRLEnvCfg.num_rerenders_on_reset instead.\033[0m"
+                "[DEPRECATION WARNING] DirectRLEnvCfg.rerender_on_reset is deprecated. Use"
+                " DirectRLEnvCfg.num_rerenders_on_reset instead."
             )
             warnings.warn(
                 msg,
@@ -333,8 +333,9 @@ class DirectRLEnv(gym.Env):
         Returns:
             A tuple containing the observations and extras.
         """
-        # terminal observations belong to the step that captured them
+        # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         # set the seed
         if seed is not None:
             self.seed(seed)
@@ -344,7 +345,6 @@ class DirectRLEnv(gym.Env):
         self._reset_idx(indices)
 
         # update articulation kinematics
-        self.scene.write_data_to_sim()
         self.sim.forward()
 
         # if sensors are added to the scene, make sure we render to reflect changes in reset
@@ -399,8 +399,9 @@ class DirectRLEnv(gym.Env):
         Returns:
             A tuple containing the observations, rewards, resets (terminated and truncated) and extras.
         """
-        # terminal observations belong to the step that captured them
+        # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         action = action.to(self.device)
         # add action noise
         if self.cfg.action_noise_model:
@@ -434,8 +435,16 @@ class DirectRLEnv(gym.Env):
         self.reset_buf = self.reset_terminated | self.reset_time_outs
         self.reward_buf = self._get_rewards()
 
-        # -- reset envs that terminated/timed-out and log the episode information
-        reset_env_ids = self._reset_envs_from_buffer()
+        # External truncations belong to the transition, not the task outcomes used during reset.
+        truncated = self.reset_time_outs
+        if self.sim.consume_reset_request():
+            truncated = truncated | ~self.reset_buf
+            reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
+            if self.cfg.compute_final_obs:
+                self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())
+            self._reset_idx(reset_env_ids)
+        else:
+            reset_env_ids = self._reset_envs_from_buffer()
         if reset_env_ids is None:
             if self.cfg.compute_final_obs:
                 raise RuntimeError(
@@ -446,23 +455,10 @@ class DirectRLEnv(gym.Env):
                     "Mask-native reset overrides must return reset indices when RTX reset rerenders are enabled."
                 )
         elif len(reset_env_ids) > 0:
-            # if sensors are added to the scene, make sure we render to reflect changes in reset
-            if self.render_enabled and is_rendering and self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
+            self.sim.forward()
+            if self.render_enabled and is_rendering and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):
                     self.sim.render()
-
-        # -- handle episode reset requested from visualizer UI controls
-        if self.sim.consume_reset_request():
-            if reset_env_ids is None:
-                manual_reset_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
-            else:
-                not_yet_reset = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
-                if len(reset_env_ids) > 0:
-                    index_fill_(not_yet_reset, reset_env_ids, False)
-                manual_reset_ids = not_yet_reset.nonzero(as_tuple=False).squeeze(-1).int()
-            if len(manual_reset_ids) > 0:
-                index_fill_(self.reset_terminated, manual_reset_ids, True)
-                self._reset_idx(manual_reset_ids)
 
         # post-step: step interval event
         if self.cfg.events:
@@ -475,7 +471,7 @@ class DirectRLEnv(gym.Env):
 
         self.obs_buf = self._compute_observations()
 
-        return self.obs_buf, self.reward_buf, self.reset_terminated, self.reset_time_outs, self.extras
+        return self.obs_buf, self.reward_buf, self.reset_terminated, truncated, self.extras
 
     @staticmethod
     def seed(seed: int = -1) -> int:
@@ -559,8 +555,9 @@ class DirectRLEnv(gym.Env):
     def close(self):
         """Cleanup for the environment."""
         if not self._is_closed:
-            # Stop simulation first to allow physics to clean up properly
+            # Deliver stop callbacks before detaching scene-owned grippers.
             self.sim.stop()
+            self.scene.close()
 
             # Drop cached observation tensors so they don't survive close via
             # gymnasium's wrapper chain.

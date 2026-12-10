@@ -48,7 +48,7 @@ class G1TerrainEnv(ManagerBasedRLEnv):
             raise ValueError("The reconstructed courses support one robot per scene.")
         is_physx = isinstance(cfg.sim.physics, PhysxCfg)
         if not is_physx and not isinstance(cfg.sim.physics, NewtonCfg):
-            raise ValueError("Select physics=isaacsim_physx or physics=newton_mjwarp.")
+            raise ValueError("Select physics=physx or physics=newton_mjwarp.")
         if isinstance(cfg, G1GranularEnvCfg) and is_physx:
             cfg.sim.device = "cpu"
         super().__init__(cfg, **kwargs)
