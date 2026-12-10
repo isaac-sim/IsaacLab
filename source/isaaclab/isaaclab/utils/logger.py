@@ -195,12 +195,9 @@ class RateLimitFilter(logging.Filter):
 def _supports_color(stream: IO[str]) -> bool:
     """Return whether text written to a stream can use ANSI colors.
 
-    ``NO_COLOR`` turns the colors off. ``FORCE_COLOR`` turns them on for output that is not a terminal but shows
-    colors, such as CI logs. Otherwise, only a terminal other than ``TERM=dumb`` gets colors, so that files and
-    pipes get no escape codes.
+    ``NO_COLOR`` turns the colors off. Otherwise, only a terminal other than ``TERM=dumb`` gets colors, so that files
+    and pipes get no escape codes.
     """
     if os.environ.get("NO_COLOR"):
         return False
-    if os.environ.get("FORCE_COLOR"):
-        return True
     return os.environ.get("TERM") != "dumb" and hasattr(stream, "isatty") and stream.isatty()

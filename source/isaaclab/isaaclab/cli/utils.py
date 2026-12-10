@@ -136,9 +136,7 @@ def _colorize(text: str, color: str, stream: IO[str]) -> str:
     # isaaclab.utils are installed.
     if os.environ.get("NO_COLOR"):
         return text
-    if not os.environ.get("FORCE_COLOR") and (
-        os.environ.get("TERM") == "dumb" or not (hasattr(stream, "isatty") and stream.isatty())
-    ):
+    if os.environ.get("TERM") == "dumb" or not (hasattr(stream, "isatty") and stream.isatty()):
         return text
     return f"{color}{text}{_ANSI_COLOR_RESET}"
 

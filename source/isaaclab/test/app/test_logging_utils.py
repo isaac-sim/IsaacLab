@@ -31,8 +31,6 @@ def _isolated_root(monkeypatch: pytest.MonkeyPatch):
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
     monkeypatch.setattr(sys, "argv", ["prog"])
-    # output that is not a terminal stays plain, unless the environment forces colors
-    monkeypatch.delenv("FORCE_COLOR", raising=False)
     root.handlers.clear()
     root.setLevel(logging.WARNING)
     try:
@@ -115,9 +113,6 @@ def test_console_handlers_outlive_a_redirection(monkeypatch, capsys):
         pytest.param(False, {}, False, id="redirected"),
         pytest.param(True, {"NO_COLOR": "1"}, False, id="no-color"),
         pytest.param(True, {"TERM": "dumb"}, False, id="dumb-terminal"),
-        pytest.param(False, {"FORCE_COLOR": "1"}, True, id="forced-redirected"),
-        pytest.param(True, {"TERM": "dumb", "FORCE_COLOR": "1"}, True, id="forced-dumb-terminal"),
-        pytest.param(False, {"NO_COLOR": "1", "FORCE_COLOR": "1"}, False, id="no-color-overrides-force"),
     ],
 )
 def test_console_color_policy(
