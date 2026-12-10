@@ -3,6 +3,70 @@ Changelog
 
 .. towncrier release notes start
 
+53.0.0 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`~isaaclab.app.SimulationLauncher.resolve_configs`, which :func:`~isaaclab.app.launch_simulation`
+  calls for each required runtime before any runtime starts, so a backend's launcher can derive its settings from
+  every declared consumer. The core launcher no longer contains OVRTX startup-mode policy.
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab.envs.ManagerBasedEnv`, :class:`~isaaclab.envs.ManagerBasedRLEnv`, and
+  :class:`~isaaclab.envs.DirectRLEnv` to clear ``extras["images"]`` at the start of each step and reset, like
+  ``extras["final_obs"]``, so images a task publishes are logged once by RL libraries that read them, such as RSL-RL.
+* Resolve OVRTX startup modes from the complete launch configuration, including nested sensors, viewer cameras,
+  and tensor-processor inputs, before constructing runtime consumers.
+* Changed the RSL-RL benchmark early-stop wrapper to close each success-rate iteration from the runner's
+  ``iteration_callbacks`` instead of counting environment steps. On convergence the converged iteration is now
+  logged and saved before training stops.
+* Changed the default Isaac Sim asset release from 6.2 to 6.3 in the asset root resolution, the Kit app files, the
+  China mirror profile and the documentation links.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the automatic Torch inference fallback from neural actuators, and the export of TorchScript
+  files to ONNX. The network file's extension selects the runtime: an ``.onnx`` file runs with Warp-NN and fails at
+  initialization on unsupported operators or shapes; any other file is a TorchScript module that Torch runs, which a
+  CUDA graph cannot record. Replace the legacy ANYdrive ``anydrive_3_lstm_jit.pt`` asset with
+  ``anydrive_3_lstm.onnx`` in the same directory to keep Warp-NN.
+
+Fixed
+^^^^^
+
+* Fixed the console logging handlers installed by :func:`~isaaclab.app.launch_simulation` to write to the current
+  ``sys.stdout`` / ``sys.stderr``. A handler installed while the notebooks hid simulation output in a temporary file
+  kept that file after it closed, so a later log record, such as the cached checkpoint notice on a notebook rerun,
+  printed a ``ValueError: I/O operation on closed file`` logging traceback.
+* Fixed :func:`~isaaclab.utils.assets.retrieve_file_path` leaving rewritten USD layers in the temporary
+  directory after exit. They are now removed at process exit unless ``download_dir`` is given.
+* Fixed :class:`~isaaclab.benchmark.recorders.VersionInfoRecorder` recording no MuJoCo version when MuJoCo 4.1 or
+  later is installed, which ships as ``mujoco-core``.
+* Fixed :func:`~isaaclab.sim.schemas.define_deformable_body_properties` overwriting the authored visual topology
+  of Newton volume deformables and invalidating their texture coordinates.
+* Fixed volume deformable visual embedding rejecting every tetrahedron of sub-millimeter bodies, failing for
+  large meshes with vertices far outside the simulation hull, and warning for vertices only marginally outside it.
+* Fixed pre-tetrahedralized volume deformables with an authored but empty visual mesh failing setup; the mesh now
+  takes the tetrahedral surface.
+* Fixed the play benchmarks loading the published checkpoint for another ``--agent`` configuration.
+* Fixed late camera render-setting errors by validating type-name/value pairs before camera startup.
+  A setting left as a string by a shell-stripped command-line override gets quoting guidance.
+* Fixed regex clone-source resolution with ``resolve_prim_path_mapping``, preserving every matching
+  hierarchy and destination occurrence.
+* Fixed the simulation clock to count the physics steps integrated: :meth:`~isaaclab.physics.PhysicsManager.step` and
+  ``after_replay`` return them, so a Newton step folding the decimation loop counts each one, an idle step none, and
+  :meth:`~isaaclab.physics.PhysicsManager.get_simulation_time` (count times ``dt``) is no longer 0 on PhysX.
+* Fixed the Windows CLI passing quoted arguments to ``.bat`` launchers, such as ``python.bat -c "import sys"``,
+  with escaped quotes that ``cmd.exe`` split into several arguments.
+* Fixed the RSL-RL benchmark early-stop wrapper for ``rsl-rl-lib-extras`` 6.1, which leaves the runner
+  iteration unset until the first update; it no longer saves ``model_None.pt`` or fails counting iterations.
+
+
 52.0.0 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~~
 
