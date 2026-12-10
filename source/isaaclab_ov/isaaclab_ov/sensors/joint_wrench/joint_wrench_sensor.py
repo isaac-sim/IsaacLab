@@ -128,10 +128,10 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         """Build the tensor binding and buffers once native physics is ready."""
         super()._initialize_impl()
 
-        backend = self._backend_manager.backend
-        if backend is None:
+        physx_instance = self._backend_manager.get_physx_instance()
+        if physx_instance is None:
             raise RuntimeError("OvPhysxManager has not been initialized yet.")
-        self._physx_instance = backend.physx
+        self._physx_instance = physx_instance
 
         # Resolve the articulation root and translate to an fnmatch glob.
         root_prim_path_expr = self._resolve_articulation_root_prim_path()
@@ -139,7 +139,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         pattern = path_expr_to_glob(pattern)
 
         paths = cloner.path.expand_env_pattern(pattern, self._sim.get_clone_plan())
-        self._root_view = backend.create_view(prim_paths=paths, device=self._device)
+        self._root_view = self._backend_manager.backend.create_view(prim_paths=paths, device=self._device)
         self._wrench_binding = self._root_view.binding_for(TT.LINK_INCOMING_JOINT_FORCE)
         if self._wrench_binding.body_count == 0 or self._wrench_binding.count == 0:
             raise RuntimeError(f"Joint wrench sensor matched zero bodies at '{self.cfg.prim_path}'.")

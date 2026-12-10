@@ -324,12 +324,10 @@ class DeformableObject(BaseDeformableObject):
         )
 
     def _initialize_impl(self) -> None:
-        backend = self._backend_manager.backend
-        if backend is None:
+        physx_instance = self._backend_manager.get_physx_instance()
+        if physx_instance is None:
             raise RuntimeError("OvPhysxManager has not been initialized yet.")
-        # Views are created by the OvPhysX instance that simulates this asset.
-        self._ovphysx_backend = backend
-        self._ovphysx = backend.physx
+        self._ovphysx = physx_instance
         self._device = self._backend_manager.get_device()
         if not wp.get_device(self._device).is_cuda:
             raise RuntimeError(
@@ -421,7 +419,7 @@ class DeformableObject(BaseDeformableObject):
         root_pattern = re.sub(r"\{ENV_REGEX_NS\}", "*", root_path_expr)
         root_pattern = sim_utils.path_expr_to_glob(root_pattern)
         try:
-            self._root_physx_view = self._ovphysx_backend.create_view(
+            self._root_physx_view = self._backend_manager.backend.create_view(
                 OvPhysxDeformableBodyView,
                 prim_paths=cloner.path.expand_env_pattern(root_pattern, plan),
                 device=self._device,
@@ -456,7 +454,7 @@ class DeformableObject(BaseDeformableObject):
                 TT.DEFORMABLE_MATERIAL_BENDING_DAMPING,
             ]
             try:
-                self._material_physx_view = self._ovphysx_backend.create_view(
+                self._material_physx_view = self._backend_manager.backend.create_view(
                     prim_paths=cloner.path.expand_env_pattern(material_pattern, plan),
                     device="cpu",
                     tensor_types=material_tensor_types,

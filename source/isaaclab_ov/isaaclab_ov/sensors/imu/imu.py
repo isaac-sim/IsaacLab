@@ -119,8 +119,8 @@ class Imu(BaseImu):
         """
         super()._initialize_impl()
 
-        backend = self._backend_manager.backend
-        if backend is None:
+        physx_instance = self._backend_manager.get_physx_instance()
+        if physx_instance is None:
             raise RuntimeError("OvPhysxManager has not been initialized yet.")
 
         self._rigid_parent_expr, fixed_pos_b, fixed_quat_b = self._resolve_rigid_body_ancestor_expr()
@@ -128,7 +128,7 @@ class Imu(BaseImu):
         # Translate the regex-style path expression to an ovphysx fnmatch glob.
         pattern = path_expr_to_glob(self._rigid_parent_expr)
 
-        self._root_view = backend.create_view(pattern=pattern, device=self._device)
+        self._root_view = self._backend_manager.backend.create_view(pattern=pattern, device=self._device)
         self._pose_binding = self._root_view.binding_for(TT.RIGID_BODY_POSE)
         self._vel_binding = self._root_view.binding_for(TT.RIGID_BODY_VELOCITY)
         self._com_binding = self._root_view.binding_for(TT.RIGID_BODY_COM_POSE)

@@ -224,13 +224,13 @@ class FrameTransformer(BaseFrameTransformer):
         tracked_body_names = [body_name for body_name in body_names_to_frames.keys()]
 
         # --- OVPhysX: create one TT.RIGID_BODY_POSE view per unique tracked body ---
-        backend = self._backend_manager.backend
-        if backend is None:
+        physx_instance = self._backend_manager.get_physx_instance()
+        if physx_instance is None:
             raise RuntimeError(
                 "OvPhysxManager has not been initialized yet."
                 " Reset the simulation context before adding the FrameTransformer."
             )
-        self._physx_instance = backend.physx
+        self._physx_instance = physx_instance
         self._body_views = []
         self._body_read_bufs = []  # one (num_envs,) wp.transformf buffer per body
         self._body_dst_flat_indices = []  # (num_envs,) int32 destination slots per body
@@ -239,7 +239,7 @@ class FrameTransformer(BaseFrameTransformer):
 
         for body_slot, tracked_path in enumerate(tracked_prim_paths):
             pattern = path_expr_to_glob(tracked_path)
-            view = backend.create_view(pattern=pattern, device=self._device)
+            view = self._backend_manager.backend.create_view(pattern=pattern, device=self._device)
             try:
                 binding = view.binding_for(TT.RIGID_BODY_POSE)
             except OvPhysxView.AttributeUnavailable as exc:

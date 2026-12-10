@@ -181,7 +181,10 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
             if body_paths:
                 # The poses publish through the view's session reads; the binding gives the rows and their order.
                 backend.rigid_body_view = backend.create_view(
-                    prim_paths=body_paths, device=device, tensor_types=[TensorType.RIGID_BODY_POSE], eager=True
+                    prim_paths=body_paths,
+                    device=device,
+                    tensor_types=[TensorType.RIGID_BODY_POSE],
+                    eager=True,
                 )
             self.setup(backend, device, entries)
             self._pending_setup = None
@@ -226,9 +229,7 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
         if entries is not None:
             self._setup_deformable_bindings(backend, entries, device)
 
-    def _setup_deformable_bindings(
-        self, backend: OvPhysxBackend, entries: Sequence[DeformableStageEntry], device: str
-    ) -> None:
+    def _setup_deformable_bindings(self, backend, entries: Sequence[DeformableStageEntry], device: str) -> None:
         """Bind exact planned deformables directly into one flat publication buffer."""
         from isaaclab_ov import tensor_types as TT
 
@@ -242,7 +243,10 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
                 TT.DEFORMABLE_SIM_NODAL_POSITION if deformable_type == "volume" else TT.SURFACE_DEFORMABLE_SIM_POSITION
             )
             view = backend.create_view(
-                prim_paths=[entry.root_path for entry in entries], device=device, tensor_types=[tensor_type], eager=True
+                prim_paths=[entry.root_path for entry in entries],
+                device=device,
+                tensor_types=[tensor_type],
+                eager=True,
             )
             if tuple(view.binding_for(tensor_type).shape) != (len(entries), count, 3):
                 raise RuntimeError("OVPhysX deformable node counts disagree with the clone plan.")

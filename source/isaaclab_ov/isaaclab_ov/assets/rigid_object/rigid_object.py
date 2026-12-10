@@ -924,12 +924,10 @@ class RigidObject(BaseRigidObject):
 
     def _initialize_impl(self) -> None:
         # acquire ovphysx instance
-        backend = self._backend_manager.backend
-        if backend is None:
+        physx_instance = self._backend_manager.get_physx_instance()
+        if physx_instance is None:
             raise RuntimeError("OvPhysxManager has not been initialized yet.")
-        # Views are created by the OvPhysX instance that simulates this asset.
-        self._ovphysx_backend = backend
-        self._ovphysx = backend.physx
+        self._ovphysx = physx_instance
         # Derive the device from PhysicsManager (which mirrors SimulationContext.cfg.device).
         # The ovphysx PhysX object does not expose a .device property; reading it would
         # raise AttributeError (masked by hasattr) and fall back to "cuda:0" even when the
@@ -953,7 +951,7 @@ class RigidObject(BaseRigidObject):
         # surface here with a helpful message rather than as a raw wheel exception
         # (or a KeyError) at first writer call.
         paths = cloner.path.expand_env_pattern(pattern, self._backend_manager._sim.get_clone_plan())
-        self._root_view = self._ovphysx_backend.create_view(prim_paths=paths, device=self._device)
+        self._root_view = self._backend_manager.backend.create_view(prim_paths=paths, device=self._device)
         for tt in (
             TT.RIGID_BODY_POSE,
             TT.RIGID_BODY_VELOCITY,

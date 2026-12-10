@@ -1336,7 +1336,7 @@ def test_session_rigid_body_reads_of_links_match_bindings(scene: _ArticulationSc
         for env in range(articulation.num_instances)
         for body in BRANCHING_PHYSX_BODY_NAMES
     ]
-    view = articulation._ovphysx_backend.create_view(prim_paths=paths, device=scene.device)
+    view = scene.sim.backend_manager.backend.create_view(prim_paths=paths, device=scene.device)
     try:
         expected = binding_values(view, tensor_type)
         replayed = wp.zeros_like(expected)
@@ -1357,7 +1357,7 @@ def test_rigid_body_writes_to_links_take_the_binding(scene: _ArticulationScene, 
     articulation = scene.islands["floating"]
     base = BRANCHING_PHYSX_BODY_NAMES[0]
     paths = [f"/World/floating/Env_{env}/Robot/{base}" for env in range(articulation.num_instances)]
-    view = articulation._ovphysx_backend.create_view(prim_paths=paths, device=scene.device)
+    view = scene.sim.backend_manager.backend.create_view(prim_paths=paths, device=scene.device)
     try:
         start = wp.clone(binding_values(view, tensor_type))
         moved = wp.to_torch(start).clone()
