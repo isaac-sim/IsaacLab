@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import copy
 import dataclasses
-import gc
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -105,9 +104,6 @@ class MDP2SplitEnv:
             self.close()
             raise
 
-        # Each graph capture ends with a garbage collection, which walks every object of every group: take those
-        # that exist out of it, until the environment closes.
-        gc.freeze()
         self.device, self.step_dt = first.device, first.step_dt
         self.single_observation_space, self.single_action_space = (
             first.single_observation_space,
@@ -179,7 +175,6 @@ class MDP2SplitEnv:
             env.close()
         _activate(None)
         self._stages.Clear()
-        gc.unfreeze()
 
     def _rows_of(self, name: str, own: mdp2.Transition) -> mdp2.Transition:
         """Return a group's rows of the environment's results, for the buffers that its MDP would allocate. The first
@@ -205,7 +200,7 @@ class _GroupEnv(MDP2RLEnv):
     writes its results into the group's rows of the split environment's."""
 
     def __init__(self, split: MDP2SplitEnv, name: str, cfg: MDP2RLEnvCfg, render_mode: str | None, **kwargs: Any):
-        self._split, self._name, self._frozen = split, name, False
+        self._split, self._name = split, name
         super().__init__(cfg, render_mode, **kwargs)
 
     def _transition(self) -> mdp2.Transition:
@@ -229,11 +224,6 @@ class _GroupEnv(MDP2RLEnv):
             # The step's graphs hold the physics, so drop the graph the physics captured of its own first step: CUDA
             # ran out of memory for graphs near 2900 groups that kept both.
             self.sim.backend_manager.backend.invalidate_graph()
-        if not self._frozen:
-            # What the group built for its first steps stays: keep the collections of later captures from walking it.
-            # Only once, so that what a changed task leaves behind is still collected.
-            gc.freeze()
-            self._frozen = True
         return runs
 
     def close(self) -> None:

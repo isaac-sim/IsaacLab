@@ -1084,5 +1084,5 @@ def _paused_gc():
         yield
     finally:
         if was_enabled:
+            # Collection resumes on its own schedule: a full collection here would walk the whole heap per capture.
             gc.enable()
-            gc.collect()
