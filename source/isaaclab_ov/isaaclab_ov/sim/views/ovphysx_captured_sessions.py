@@ -108,6 +108,9 @@ COM_WRITES = frozenset((TensorType.ARTICULATION_BODY_COM_POSE, TensorType.RIGID_
 
 _DEFORMABLES = (SimObjectType.DEFORMABLE_VOLUME, SimObjectType.DEFORMABLE_SURFACE)
 
+_SIM_MESH_APIS = frozenset(("OmniPhysicsVolumeDeformableSimAPI", "OmniPhysicsSurfaceDeformableSimAPI"))
+"""API schemas that mark the prim a deformable body simulates, whose path keys its session rows."""
+
 _ANGULAR_JOINT_TYPES = (2, 3, 4)
 """``dofJointType`` values whose axis the session reports in degrees: revolute, unwrapped revolute, spherical."""
 
@@ -602,7 +605,7 @@ class OvPhysxCapturedSessions:
         ovphysx reports ``points`` in the sim-mesh frame and ``velocities`` in world; the points pass through each sim
         mesh's world transform on the stage ovphysx loaded (:meth:`_sim_mesh_frames`).
         """
-        prims = self._deformable_prims(object_type, names[0], list(binding.prim_paths))
+        prims = self._deformable_prims(list(binding.prim_paths))
         opened = self._hold_query(object_type, prims, names, paths, captured)
         session_rows, counts = (opened[1], opened[2]) if opened is not None else ([], [])
         nodes = binding.shape[1]
@@ -724,22 +727,24 @@ class OvPhysxCapturedSessions:
                 for group in groups
             }
 
-    def _deformable_prims(self, object_type: SimObjectType, attribute: str, prims: list[str]) -> list[str]:
-        """The deformable prim the session reads for each binding prim: the prim itself, or the one below it.
+    def _deformable_prims(self, prims: list[str]) -> list[str]:
+        """The sim mesh the session reads for each binding body, by ovphysx's rule: the body itself or its child that
+        carries a deformable sim API (:data:`_SIM_MESH_APIS`), on the stage ovphysx loaded.
 
-        A mesh-spawned body binds its outer prim, while the session reads the deformable mesh prim under it.
+        Raises:
+            ValueError: If a body is not on the loaded stage, or has no sim mesh or several.
         """
-        with self._physx.read_sync(object_type, [attribute]) as result:
-            session = [
-                path for group in _result_groups(result) for path in _result_row_paths(result.dictionary, [group])
-            ]
-        known = set(session)
         found = []
-        for prim in prims:
-            below = [prim] if prim in known else [path for path in session if path.startswith(prim + "/")]
-            if len(below) != 1:
-                raise ValueError(f"{prim} has {len(below)} {object_type.name} prims; one is required.")
-            found.append(below[0])
+        for path in prims:
+            body = self._usd_stage.GetPrimAtPath(path)
+            if not body.IsValid():
+                raise ValueError(f"{path} is not on the stage ovphysx loaded.")
+            sims = [
+                prim for prim in (body, *body.GetChildren()) if _SIM_MESH_APIS.intersection(prim.GetAppliedSchemas())
+            ]
+            if len(sims) != 1:
+                raise ValueError(f"{path} has {len(sims)} deformable sim meshes; one is required.")
+            found.append(sims[0].GetPath().pathString)
         return found
 
     def _sim_mesh_frames(self, paths: list[str]) -> np.ndarray:
