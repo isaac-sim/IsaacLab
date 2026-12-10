@@ -739,9 +739,9 @@ class OvPhysxCapturedSessions:
             body = self._usd_stage.GetPrimAtPath(path)
             if not body.IsValid():
                 raise ValueError(f"{path} is not on the stage ovphysx loaded.")
-            sims = [
-                prim for prim in (body, *body.GetChildren()) if _SIM_MESH_APIS.intersection(prim.GetAppliedSchemas())
-            ]
+            # An instanceable body's children are instance proxies, which ovphysx simulates too.
+            children = body.GetFilteredChildren(Usd.TraverseInstanceProxies())
+            sims = [prim for prim in (body, *children) if _SIM_MESH_APIS.intersection(prim.GetAppliedSchemas())]
             if len(sims) != 1:
                 raise ValueError(f"{path} has {len(sims)} deformable sim meshes; one is required.")
             found.append(sims[0].GetPath().pathString)

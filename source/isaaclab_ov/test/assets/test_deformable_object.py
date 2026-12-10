@@ -1169,3 +1169,32 @@ def test_session_deformable_reads_of_assets_interleaved_by_environment(spawn, te
             expected = wp.to_torch(binding_values(asset.root_view, tensor_type))
             nodes = asset.data.nodal_pos_w.torch.reshape(expected.shape)
             torch.testing.assert_close(nodes, expected, atol=1e-5, rtol=0.0)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="OVPhysX deformables require CUDA")
+def test_session_deformable_reads_of_an_instanceable_reference(tmp_path) -> None:
+    """A mesh-spawned deformable referenced from a USD file as an instanceable prim reads its sim mesh, an instance
+    proxy, as its binding does."""
+    from isaaclab_ov.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
+    from isaaclab_ov.test.fixtures.views.captured_sessions import binding_values
+
+    from isaaclab.sim.schemas import OmniPhysicsDeformableBodyCfg
+
+    spawn = sim_utils.MeshRectangleCfg(
+        size=(0.2, 0.2),
+        surface_deformable_props=OmniPhysicsDeformableBodyCfg(),
+        physics_material=PhysxSurfaceDeformableBodyMaterialCfg(),
+    )
+    with _ovphysx_sim_context(device="cuda:0") as sim:
+        stage = sim_utils.get_current_stage()
+        spawn.func("/World/Prototype", spawn)  # a body with a child sim mesh
+        stage.Export(str(tmp_path / "cloth.usda"))
+        stage.RemovePrim("/World/Prototype")
+        cloth = stage.DefinePrim("/World/Cloth")
+        cloth.GetReferences().AddReference(str(tmp_path / "cloth.usda"), "/World/Prototype")
+        cloth.SetInstanceable(True)
+        asset = DeformableObject(DeformableObjectCfg(prim_path="/World/Cloth", spawn=None))
+        sim.reset()  # the asset reads its nodes through the captured session as it initializes
+        expected = wp.to_torch(binding_values(asset.root_view, TT.SURFACE_DEFORMABLE_SIM_POSITION))
+        nodes = asset.data.nodal_pos_w.torch.reshape(expected.shape)
+        torch.testing.assert_close(nodes, expected, atol=1e-5, rtol=0.0)
