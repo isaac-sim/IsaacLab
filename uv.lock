@@ -2135,7 +2135,7 @@ requires-dist = [
     { name = "jinja2" },
     { name = "junitparser", marker = "extra == 'test'" },
     { name = "lazy-loader", specifier = ">=0.4" },
-    { name = "leapp", marker = "extra == 'leapp'", url = "https://github.com/nvidia-isaac/leapp/releases/download/v0.9.0/leapp-0.9.0-py3-none-any.whl" },
+    { name = "leapp", marker = "extra == 'leapp'", specifier = "==0.9.0", index = "https://pypi.org/simple" },
     { name = "matplotlib", specifier = ">=3.10.3" },
     { name = "meshio", specifier = ">=5.3.5" },
     { name = "moviepy", marker = "extra == 'video'", specifier = ">=1.0.3,<2.0.0.dev0" },
@@ -3171,7 +3171,7 @@ wheels = [
 [[package]]
 name = "leapp"
 version = "0.9.0"
-source = { url = "https://github.com/nvidia-isaac/leapp/releases/download/v0.9.0/leapp-0.9.0-py3-none-any.whl" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fast-sugiyama" },
     { name = "onnx" },
@@ -3183,34 +3183,8 @@ dependencies = [
     { name = "torch" },
 ]
 wheels = [
-    { url = "https://github.com/nvidia-isaac/leapp/releases/download/v0.9.0/leapp-0.9.0-py3-none-any.whl", hash = "sha256:1c00d417bf2a870828341f2b86920ac48da97c45a69638936ee7e1940e3f6f95" },
+    { url = "https://files.pythonhosted.org/packages/c3/b0/9e2c6c5063497a5f9fa0c3bfce280a115066657da8f18f614fc631a35263/leapp-0.9.0-py3-none-any.whl", hash = "sha256:d2dfbbd80eb9e10d395d847a8e1003b12180f7150ce220309950c29036b0dac3", size = 312160, upload-time = "2026-12-10T23:05:08.431Z" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "cupti-python", marker = "sys_platform == 'linux' and extra == 'warp-cu12'", specifier = ">=12.8,<13" },
-    { name = "cupti-python", marker = "sys_platform == 'linux' and extra == 'warp-cu13'", specifier = ">=13,<14" },
-    { name = "executorch", marker = "extra == 'executorch'", specifier = ">=1.6.0" },
-    { name = "fast-sugiyama", specifier = ">=0.5.3" },
-    { name = "flake8", marker = "extra == 'dev'" },
-    { name = "mypy", marker = "extra == 'dev'" },
-    { name = "onnx", specifier = ">=1.19.0" },
-    { name = "onnxruntime", specifier = ">=1.20.0" },
-    { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], marker = "extra == 'warp-cu12'", specifier = ">=1.20.0,<1.27" },
-    { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], marker = "extra == 'warp-cu13'", specifier = ">=1.27.0" },
-    { name = "onnxscript", specifier = ">=0.7.1" },
-    { name = "opencv-python-headless", marker = "extra == 'test'", specifier = ">=4.8" },
-    { name = "pillow", specifier = ">=10.0.0" },
-    { name = "pytest", marker = "extra == 'dev'" },
-    { name = "pyyaml", specifier = ">=6.0" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = "==0.17.1" },
-    { name = "safetensors", specifier = ">=0.5.0" },
-    { name = "torch", specifier = ">=2.7.0" },
-    { name = "warp-lang", marker = "extra == 'test'", specifier = ">=1.20" },
-    { name = "warp-lang", marker = "extra == 'warp-cu12'", specifier = ">=1.20" },
-    { name = "warp-lang", marker = "extra == 'warp-cu13'", specifier = ">=1.20" },
-]
-provides-extras = ["dev", "executorch", "test", "warp-cu12", "warp-cu13"]
 
 [[package]]
 name = "libcoal"
