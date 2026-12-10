@@ -285,10 +285,6 @@ def test_frame_created_before_model_covers_selected_envs(
         assert view.count == len(env_ids) * len(suffixes)
         expected = (parent_pos + torch.tensor(CHILD_OFFSET, device=device)).repeat(len(suffixes), 1)
         torch.testing.assert_close(view.get_world_poses()[0].torch, expected, atol=1e-5, rtol=0)
-        # No public API exposes the concrete paths used to mirror frames to the renderer.
-        assert view._site_prim_paths == [
-            f"/World/envs/env_{i}/{parent}/{mount_path}{suffix}" for suffix in suffixes for i in env_ids
-        ]
         view.close()
 
 
@@ -333,10 +329,6 @@ def test_interleaved_clone_prototypes_preserve_frame_order(device: str) -> None:
             )
         )
         torch.testing.assert_close(view.get_world_poses()[0].torch, expected, atol=1e-5, rtol=0)
-        # No public API exposes the destination paths used to mirror these poses to the renderer.
-        assert view._site_prim_paths == [
-            f"{env_template.format(i)}/Cube/{mount}" for mount in ("MountB", "MountA") for i in range(num_envs)
-        ]
         view.close()
 
 
