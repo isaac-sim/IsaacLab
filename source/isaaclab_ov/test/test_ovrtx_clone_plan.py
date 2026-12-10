@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import importlib.util
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -565,10 +566,19 @@ def test_deferred_render_copy_failure_requires_stage_reset(monkeypatch: pytest.M
         backend.close()
 
 
-def test_clone_dependency_boundaries():
+def test_clone_dependency_boundaries() -> None:
     """Contexts select routes without importing consumers; consumers do not reinterpret topology."""
     import isaaclab_ov.cloner.replicate as clone_module
     import isaaclab_ov.stage as stage_module
+
+    def imported_names(tree: ast.AST, package: str) -> Iterator[str]:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                yield from (alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                module = importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+                yield module
+                yield from (f"{module}.{alias.name}" for alias in node.names)
 
     renderer_tree = ast.parse(Path(ovrtx_renderer_module.__file__).read_text())
     assert not any(
@@ -580,15 +590,12 @@ def test_clone_dependency_boundaries():
     )
     stage_tree = ast.parse(Path(stage_module.__file__).read_text())
     assert not any(
-        isinstance(node, ast.ImportFrom) and node.module.startswith("isaaclab_ov.renderers")
-        for node in ast.walk(stage_tree)
+        name == "isaaclab_ov.renderers" or name.startswith("isaaclab_ov.renderers.")
+        for name in imported_names(stage_tree, "isaaclab_ov")
     )
     clone_tree = ast.parse(Path(clone_module.__file__).read_text())
     for function in (node for node in ast.walk(clone_tree) if isinstance(node, ast.FunctionDef)):
-        assert not any(
-            isinstance(node, ast.ImportFrom) and node.module == "isaaclab_ov.renderers.ovrtx_renderer"
-            for node in ast.walk(function)
-        )
+        assert "isaaclab_ov.renderers.ovrtx_renderer" not in imported_names(function, "isaaclab_ov.cloner")
 
 
 @pytest.mark.parametrize(
