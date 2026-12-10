@@ -272,7 +272,8 @@ class VisualizationMarkers:
             or bool(sim.get_setting("/isaaclab/render/rtx_sensors"))
             or getattr(sim, "has_offscreen_render", False)
             or any(
-                viz.supports_markers() and viz.cfg.backend.visualizer_type == "kit" and viz.cfg.enable_markers for viz in sim.visualizers
+                viz.supports_markers() and viz.cfg.backend.visualizer_type == "kit" and viz.cfg.enable_markers
+                for viz in sim.visualizers
             )
         )
         if needs_kit_backend:

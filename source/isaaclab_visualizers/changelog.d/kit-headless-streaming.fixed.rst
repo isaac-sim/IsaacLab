@@ -1,1 +1,1 @@
-* Fixed headless Kit visualizers suppressing RTX camera updates between streaming-view captures.
+* Corrected headless Kit visualizers to report that they do not update Kit during their simulation step.

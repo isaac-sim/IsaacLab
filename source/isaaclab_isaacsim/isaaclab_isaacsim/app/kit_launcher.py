@@ -676,7 +676,6 @@ class KitLauncher(SimulationLauncher):
         settings.set("/isaaclab/has_gui", not self._headless or self._livestream >= 1)
         settings.set("/isaaclab/render/offscreen", self._offscreen_render)
         settings.set("/isaaclab/livestream", self._livestream)
-        settings.set("/isaaclab/video/enabled", self._video_enabled)
 
         # publish the reproducible-rendering intent; rendering backends read this on initialization
         settings.set("/isaaclab/render/deterministic", self._deterministic_rendering)
