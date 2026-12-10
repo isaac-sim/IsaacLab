@@ -32,12 +32,12 @@ from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.utils.string import string_to_callable
 from isaaclab.utils.version import has_kit
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.core.lift import mdp
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
+from isaaclab_tasks.utils.task_registration import run_task_registration_callback
 
 from .. import (
     CLOUDXR_AVP_ENV,
@@ -169,7 +169,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if argv is not None:
         sys.argv = [sys.argv[0], *argv]
     parser = _build_parser()
+    # Registration must precede preset parsing, including task-specific --help.
+    remaining_args_env_registration = run_task_registration_callback(sys.argv[1:])
     args_cli, hydra_args = setup_preset_cli(parser)
+    if remaining_args_env_registration is not None:
+        _, hydra_args = setup_preset_cli(parser, remaining_args_env_registration)
 
     # Enable external camera rendering by default (``--disable_external_cameras`` turns it off). The
     # ``--enable_cameras`` CLI flag was removed in Isaac Lab 3.0 (see #6656), so pass the intent to
@@ -185,11 +189,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--ovrtx_active_cuda_gpus requires --ovxr")
     validate_ovxr_presentation_args(parser, args_cli, using_ovxr=args_cli.using_ovxr)
 
-    # Call an external callback if requested.
-    if args_cli.external_callback:
-        remaining = string_to_callable(args_cli.external_callback, separator=".")()
-        if remaining is not None:
-            _, hydra_args = setup_preset_cli(parser, remaining)
     sys.argv = [sys.argv[0]] + hydra_args
 
     # Resolve CLI profile names once; runtime construction receives a path or None.
