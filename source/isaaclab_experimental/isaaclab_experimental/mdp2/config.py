@@ -284,7 +284,8 @@ class Reward(TermCfg):
     """Configuration for a reward term, whose output adds ``weight * scale * value * step_dt`` to the reward.
 
     The ``scale`` is a field that the MDP changes, such as a curriculum's ramp of a penalty, and the ``weight`` the
-    value that :func:`~.tune` changes.
+    value that :func:`~.tune` changes. Where the scale is 0, the term adds nothing, even if its value is not finite, so
+    that a scale can gate out worlds whose state broke, such as after a solver failure.
     """
 
     phase: ClassVar[Phase] = Phase.REWARDS

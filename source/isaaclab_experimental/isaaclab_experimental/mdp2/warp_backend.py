@@ -411,11 +411,13 @@ def _compute(code: Fusion, mdp: MDP, op: TermOp, conditions: Sequence[str] = (),
             code.world(*_under(conditions, *lines), writes=[*writes, *_computed_state(op)])
         case Phase.REWARDS:
             weights = _array(code, "reward_weights", wp.array2d(dtype=wp.float32))
-            scale = f"{weights}[world, {op.index}] * {code.constant(float, mdp.step_dt)}"
+            reward = f"{weights}[world, {op.index}] * {code.constant(float, mdp.step_dt)} * {_value(code, mdp, op)}"
             if op.scale is not None:
-                scale = f"{scale} * {_array(code, op.scale, wp.array(dtype=wp.float32))}[world]"
+                # A zero scale gates the term out, even where its value is not finite.
+                scale = f"{_array(code, op.scale, wp.array(dtype=wp.float32))}[world]"
+                reward = f"wp.where({scale} == 0.0, 0.0, {scale} * {reward})"
             rewards = _result(code, "rewards")
-            lines = [f"reward = {scale} * {_value(code, mdp, op)}", f"{rewards}[world] = {rewards}[world] + reward"]
+            lines = [f"reward = {reward}", f"{rewards}[world] = {rewards}[world] + reward"]
             writes = ["rewards"]
             if mdp.diagnostics:
                 terms = _result(code, "reward_terms")

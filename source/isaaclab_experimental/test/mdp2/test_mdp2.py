@@ -1518,6 +1518,36 @@ def test_curriculum_reads_quantity_and_scales_noise_and_rewards():
     assert torch.equal(results["torch"], results["warp"])
 
 
+@wp.func
+def _joint_value(world: int, joint_pos: wp.array2d(dtype=float), index: int) -> float:
+    return joint_pos[world, index]
+
+
+joint_value = mdp2.Term(torch=lambda joint_pos, *, index: joint_pos[:, index], warp=_joint_value)
+
+
+def test_a_zero_reward_scale_gates_out_a_term_even_where_its_value_is_not_finite():
+    """A world whose scale is 0 gets nothing from the term, even a NaN, such as a penalty on the torques of a world
+    whose solver failed; elsewhere the scale multiplies the reward, and a NaN still shows."""
+    for backend in ("torch", "warp"):
+        scene = PointMassScene(num_worlds=4, joint_names=("x", "y"), device=DEVICE)
+        builder = mdp2.MDPBuilder(scene.schema)
+        gate = mdp2.Quantity(joint_value, inputs={"joint_pos": robot.joint_pos}, params={"index": 1})
+        builder.add_quantity("gate", gate)
+        value = mdp2.Reward(
+            joint_value, inputs={"joint_pos": robot.joint_pos}, params={"index": 0}, scale=mdp2.quantities.gate
+        )
+        builder.add_reward("value", value)
+        mdp = builder.finalize(device=DEVICE, backend=backend)
+        state, transition = mdp.state(scene), mdp.transition()
+        joint_positions = scene.data("robot", "joint_pos").torch
+        nan = float("nan")
+        joint_positions.copy_(torch.tensor([[nan, 0.0], [nan, 1.0], [1.0, 0.0], [1.0, 2.0]], device=DEVICE))
+        mdp2.evaluate(mdp, state, transition)
+        expected = torch.tensor([0.0, nan, 0.0, 2.0 * mdp.step_dt], device=DEVICE)
+        torch.testing.assert_close(transition.rewards.torch, expected, equal_nan=True, msg=backend)
+
+
 def test_step_threshold_switches_each_world_at_its_first_reset_after_the_threshold():
     """The step counter survives resets, and the schedule switches a world only when it resets past the threshold.
     A checkpoint keeps both for a resumed run; with another number of worlds, it keeps only the steps."""

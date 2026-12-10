@@ -34,3 +34,6 @@
   their commit, as MDP1 resets do, so that generated states see the scene that the startup events randomized.
 * Changed action terms to accept an ``init`` hook, such as to allocate the buffers that their hooks launch into at
   startup rather than in a CUDA graph. Action terms still cannot be random: a value drawn per episode is a command.
+* Changed :class:`~isaaclab_experimental.mdp2.Reward` so that a world whose ``scale`` is 0 gets nothing from the term,
+  even where its value is not finite, so that a scale can gate out worlds whose state broke, such as after a solver
+  failure. Elsewhere the scale still multiplies the reward.
