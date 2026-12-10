@@ -8,6 +8,7 @@ __all__ = [
     "MPMParticleMaterialCfg",
     "MPMParticleSpawnerCfg",
     "MPMPointsCfg",
+    "ParticleSurfaceCfg",
     "StreamingMPMGridCfg",
     "create_mpm_particle_visualization",
     "sample_particle_tile",
@@ -16,6 +17,12 @@ __all__ = [
 ]
 
 from .mpm import spawn_mpm_particles
-from .mpm_cfg import MPMGridCfg, MPMParticleMaterialCfg, MPMParticleSpawnerCfg, MPMPointsCfg
+from .mpm_cfg import (
+    MPMGridCfg,
+    MPMParticleMaterialCfg,
+    MPMParticleSpawnerCfg,
+    MPMPointsCfg,
+    ParticleSurfaceCfg,
+)
 from .streaming import StreamingMPMGridCfg, sample_particle_tile, spawn_streaming_mpm_particles
 from .visualization import create_mpm_particle_visualization
