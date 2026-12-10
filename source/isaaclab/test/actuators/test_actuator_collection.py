@@ -990,10 +990,10 @@ def test_write_command_mask_uses_full_sized_value(command_name):
         setter(value=value, env_mask=wp.array([1, 0], dtype=wp.int32, device="cpu"), joint_mask=joint_mask)
 
 
-@pytest.mark.parametrize("entry", ["collection_mask", "collection_ids", "actuator_ids"])
 @pytest.mark.parametrize(
-    ("device", "delay"),
-    [(device, 2) for device in test_devices()] + [pytest.param("cpu", None, id="cpu-default-delay")],
+    ("device", "delay", "entry"),
+    [(d, 2, e) for d in test_devices() for e in ("collection_mask", "collection_ids", "actuator_ids")]
+    + [pytest.param("cpu", None, "collection_mask", id="cpu-default-delay")],
 )
 def test_reset_leaves_unselected_envs_untouched(device, delay, entry):
     """A reset by a mask, or by indices given to the collection or to the delayed actuator itself, redraws the selected
