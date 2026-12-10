@@ -32,7 +32,7 @@ import omni.physx
 import omni.timeline
 import omni.usd
 import usdrt
-from pxr import Sdf, Usd, UsdPhysics, UsdUtils
+from pxr import Sdf, Tf, Usd, UsdPhysics, UsdUtils
 
 try:
     from usdrt import hierarchy
@@ -387,6 +387,7 @@ class PhysxManager(PhysicsManager):
         self._view_created: bool = False
         self._assets_loaded: bool = True
         self._stage_id: int = -1
+        self._prim_deletion_notice: Tf.Notice.Listener | None = None
         self._subscriptions: dict[str, Any] = {}
         self._fabric: Any = None
         self._anim_recorder: AnimationRecorder | None = None
@@ -429,6 +430,7 @@ class PhysxManager(PhysicsManager):
 
         super().initialize(sim_context)
         self._stage_id = get_current_stage_id()
+        self._watch_prim_deletions(sim_context.stage)
 
         self._setup_subscriptions()
         self._configure_physics()
@@ -614,6 +616,7 @@ class PhysxManager(PhysicsManager):
 
     def close(self) -> None:
         """Clean up physics resources."""
+        self._watch_prim_deletions(None)
         # Detach PhysX from the stage FIRST to prevent shape/actor cleanup errors
         # This disconnects PhysX from USD before any deletion events are fired
         if physx_sim := omni.physx.get_physx_simulation_interface():
@@ -1085,6 +1088,7 @@ class PhysxManager(PhysicsManager):
             return
 
         self._stage_id = new_stage_id
+        self._watch_prim_deletions(stage)
         self._callbacks.clear()
         self._assets_loaded = True
 
@@ -1101,3 +1105,19 @@ class PhysxManager(PhysicsManager):
         self._subscriptions["assets_loaded"] = self._event_bus.observe_event(
             event_name=ctx.stage_event_name(omni.usd.StageEventType.ASSETS_LOADED), on_event=on_loaded
         )
+
+    def _watch_prim_deletions(self, stage: Usd.Stage | None) -> None:
+        """Watch only the active USD stage for removed prims."""
+        if self._prim_deletion_notice is not None:
+            self._prim_deletion_notice.Revoke()
+            self._prim_deletion_notice = None
+        if stage is not None:
+            self._prim_deletion_notice = Tf.Notice.Register(
+                Usd.Notice.ObjectsChanged, self._on_stage_objects_changed, stage
+            )
+
+    def _on_stage_objects_changed(self, notice: Usd.Notice.ObjectsChanged, stage: Usd.Stage) -> None:
+        for path in notice.GetResyncedPaths():
+            # Resyncs also report additions and layer edits where the composed prim still exists.
+            if path.IsPrimPath() and not stage.GetPrimAtPath(path).IsValid():
+                self._event_bus.dispatch_event(IsaacEvents.PRIM_DELETION.value, payload={"prim_path": path.pathString})
