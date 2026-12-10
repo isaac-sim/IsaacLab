@@ -21,6 +21,7 @@ from isaaclab_experimental.envs import (
     MDP2EnvCfg,
     MDP2RLEnv,
     MDP2RLEnvCfg,
+    MDP2SplitEnv,
     ResetStep,
     Stage,
     Step,
@@ -386,6 +387,58 @@ def test_captured_steps_match_eager_steps_and_the_torch_backend():
     for captured_step, eager_step in zip(torch_run, torch_eager_run):
         for key, value in captured_step.items():
             assert torch.equal(value, eager_step[key])
+
+
+def test_separate_split_steps_groups_on_their_own():
+    """The groups of a separate split step when asked, as an environment of their task alone does, and otherwise stay
+    as they are."""
+    cfg = cartpole_cfg()
+    cfg.seed = 3
+    cfg.task = mdp2.split(separate=True, often=cfg.task, rarely=cfg.task)
+    # Only as the whole task of an MDP2SplitEnv: not in another environment, nor inside another task.
+    with pytest.raises(ValueError, match="MDP2SplitEnv"):
+        MDP2RLEnv(replace(cfg, task=mdp2.sequence(only=cfg.task)))
+
+    generator = torch.Generator(device="cuda:0").manual_seed(0)
+    actions = [2.0 * torch.rand(NUM_ENVS, 1, device="cuda:0", generator=generator) - 1.0 for _ in range(8)]
+    # The second group first steps once the first replays its graph, and then captures its own.
+    both = (3, 5, 6)
+    env = MDP2SplitEnv(cfg)
+    try:
+        often, rarely = env.rows["often"], env.rows["rarely"]
+        assert (often, rarely) == (slice(0, 8), slice(8, 16))
+        observations, _ = env.reset()
+        history = []
+        for k, action in enumerate(actions):
+            held = observations["policy"][rarely].clone()
+            state = env.groups["rarely"].scene["robot"].data.joint_pos.torch.clone()
+            observations, rewards, _, _, extras = env.step(
+                action, groups=["often", "rarely"] if k in both else ["often"]
+            )
+            assert extras["stepped"].tolist() == [True] * 8 + [k in both] * 8
+            if k not in both:
+                assert torch.equal(observations["policy"][rarely], held)
+                assert torch.equal(env.groups["rarely"].scene["robot"].data.joint_pos.torch, state)
+            history.append((observations["policy"][often].clone(), rewards[often].clone()))
+        assert [group.common_step_counter for group in env.groups.values()] == [8, 3]
+        assert all(group.is_captured for group in env.groups.values())
+    finally:
+        env.close()
+
+    # The first group's task alone, with the group's seed and actions.
+    cfg = cartpole_cfg()
+    cfg.seed = 3
+    cfg.scene.num_envs = 8
+    cfg.task = mdp2.split(often=cfg.task)
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        for action, (policy, rewards) in zip(actions, history):
+            observations, alone_rewards, _, _, _ = env.step(action[:8])
+            torch.testing.assert_close(observations["policy"], policy, atol=1e-4, rtol=0.0)
+            torch.testing.assert_close(alone_rewards, rewards, atol=1e-4, rtol=0.0)
+    finally:
+        env.close()
 
 
 @pytest.mark.parametrize("task_worlds", [None, [12, 4]])

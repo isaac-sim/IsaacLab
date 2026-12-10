@@ -225,6 +225,11 @@ class MDPBuilder:
         missing = list(_missing_uses(task))
         if missing:
             raise ValueError(f"The task leaves {missing} MISSING: set them, or set them to None to leave them out.")
+        if _separate(task):
+            raise ValueError(
+                "A split with separate=True gives its subtasks simulations of their own: it must be the whole task of"
+                " an MDP2SplitEnv."
+            )
         configs = _expand(task, self.schema.num_worlds)
         if len(configs) == 1:
             self._add_task(configs[0][0], (), (), False, {})
@@ -1298,6 +1303,11 @@ def _check_hook(
             inspect.signature(hook).bind(**dict.fromkeys(names))
         except TypeError as error:
             errors.append(f"{entry}: {hook.__name__!r} is called with {names} of {sorted(arguments)}: {error}.")
+
+
+def _separate(task: TaskCfg) -> bool:
+    """Return whether a task or one of its subtasks is a split into separate simulations."""
+    return task.separate or any(_separate(subtask) for subtask in task.subtasks.values())
 
 
 def _missing_uses(task: TaskCfg, prefix: str = "") -> Iterator[str]:

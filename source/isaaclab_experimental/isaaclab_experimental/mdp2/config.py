@@ -427,6 +427,8 @@ class TaskCfg:
     mode: TaskMode = TaskMode.TOGETHER
     require: int | None = None  # Together: the subtasks that must be done, None for all of those with a completion
     worlds: dict[str, int] | None = None  # Split: the worlds of each subtask, None for even shares
+    # Split: give each subtask a simulation of its own, which steps on its own; only as the task of an MDP2SplitEnv
+    separate: bool = False
     weights: dict[str, float] | None = None  # Choice: the relative chance of each subtask, None for even chances
     # Keep the task's progress out of its parent's completion and score, for an event to watch rather than a goal, such
     # as drops of an object. Only a subtask of a task that runs its subtasks together can be tracked
@@ -581,9 +583,13 @@ def choice(weights: dict[str, float] | None = None, **subtasks: TaskCfg) -> Task
     return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.CHOICE, weights=weights)
 
 
-def split(worlds: dict[str, int] | None = None, **subtasks: TaskCfg) -> TaskCfg:
+def split(worlds: dict[str, int] | None = None, separate: bool = False, **subtasks: TaskCfg) -> TaskCfg:
     """Run each subtask in its own worlds, ``worlds[name]`` of them, or an even share if ``worlds`` is None; the first
     subtasks get one more world when the worlds do not split evenly. A split may be anywhere in a task, such as a step
     of a sequence, and several subtasks that split divide the same worlds: a world runs, of each, the subtask of its
-    share."""
-    return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SPLIT, worlds=worlds)
+    share.
+
+    With ``separate``, each subtask also gets a simulation of its own, so that the worlds of some subtasks can step
+    while those of the others stay as they are: see :class:`~isaaclab_experimental.envs.MDP2SplitEnv`, which runs such
+    a split as its task."""
+    return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SPLIT, worlds=worlds, separate=separate)

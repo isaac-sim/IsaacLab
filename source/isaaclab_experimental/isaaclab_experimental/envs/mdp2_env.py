@@ -196,6 +196,7 @@ class MDP2Env:
         self._physics_capturable = self.sim.backend_manager.supports_step_capture() and self._actuators_capturable
         self._work = self._step_work()  # The work of a step, in order, each with whether a graph can capture it
         self._runs: list[Callable[[], None]] | None = None  # The captured step: graph replays and the work between them
+        self._step_graph: wp.Graph | None = None  # The captured step, where it is one graph
         self.num_graphs = 0  # CUDA graphs that one captured step replays
         self._stepped = False
 
@@ -310,7 +311,7 @@ class MDP2Env:
     def close(self) -> None:
         if not self._is_closed:
             # The captured steps reference scene buffers and solver hooks.
-            self._runs = None
+            self._runs = self._step_graph = None
             for worker in self._async:
                 worker.shutdown()
             self.sim.stop()
@@ -321,6 +322,12 @@ class MDP2Env:
 
     def _step_or_replay(self, action: torch.Tensor) -> None:
         """Run a control step: eagerly the first time, then as CUDA graphs. Render after it if rendering is on."""
+        self._begin_step(action)
+        self._run_step()
+        self._end_step()
+
+    def _begin_step(self, action: torch.Tensor) -> None:
+        """Take the actions of a control step, on the host."""
         # The posted functions run first: one that updates the task changes the actions that the step takes.
         while self._posted:
             self._posted.popleft()(self)
@@ -331,19 +338,26 @@ class MDP2Env:
         for worker in self._async:
             worker.sync()
 
+    def _run_step(self, stream: wp.Stream | None = None) -> None:
+        """Run the work of a control step. A step that is one CUDA graph replays on ``stream``, if given, without
+        waiting for it: the caller orders the stream after the actions and before it reads the step's results."""
         if self._runs is None and self._capturable and self._stepped:
             # The first step loaded every kernel module, so capture records launches without advancing the clock.
             self._runs = self._capture_step()
-        if self._runs is not None:
-            for run in self._runs:
-                run()
-            # The graphs replayed the physics steps, but not their host work, such as counting them.
-            if self._physics_capturable:
-                self.sim.after_replay(self.cfg.decimation // self._substeps)
-        else:
+        if self._runs is None:
             for _, work in self._work:
                 work()
+        elif self._step_graph is not None:
+            wp.capture_launch(self._step_graph, stream=stream)
+        else:
+            for run in self._runs:
+                run()
 
+    def _end_step(self) -> None:
+        """Count a control step, and render after it if rendering is on."""
+        # The graphs replayed the physics steps, but not their host work, such as counting them.
+        if self._runs is not None and self._physics_capturable:
+            self.sim.after_replay(self.cfg.decimation // self._substeps)
         self._stepped = True
         self.common_step_counter += 1
 
@@ -433,6 +447,8 @@ class MDP2Env:
             runs.append(functools.partial(wp.capture_launch, graph))
             self.num_graphs += 1
 
+        if self.num_graphs == len(runs) == 1:
+            self._step_graph = graph
         return runs
 
     def _after_evaluate(self) -> None:
