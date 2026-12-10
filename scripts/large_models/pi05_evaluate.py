@@ -10,9 +10,8 @@ With Isaac Lab installed, run (Linux with an NVIDIA GPU, git and uv)::
     uv run --with 'msgpack>=1.2.4' python scripts/large_models/pi05_evaluate.py \\
         --num_envs 8 --trials 32 --output logs/pi05/tabletop --viz none
 
-The first run fetches a pinned OpenPI checkout, raises msgpack and certifi in its lock to their
-security releases, prepares its Python 3.11 environment and downloads the 12.4 GB checkpoint
-``gs://openpi-assets-simeval/pi05_droid_jointpos`` anonymously.
+The first run fetches a pinned OpenPI checkout, prepares its Python 3.11 environment and
+downloads the 12.4 GB checkpoint ``gs://openpi-assets-simeval/pi05_droid_jointpos`` anonymously.
 Later runs reuse the caches. No OpenPI installation, Google login or separate server command is
 needed. Setup and model loading can take several minutes. OpenPI runs in a child process and is
 stopped on exit. By default it uses the first visible GPU without JAX preallocation.
@@ -49,7 +48,6 @@ from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
 
-import tomllib
 import warp as wp
 
 wp.config.enable_backward = False
@@ -91,8 +89,6 @@ from isaaclab_tasks.utils import parse_env_cfg  # noqa: E402
 CAMERAS = ("over_shoulder_left_camera", "wrist_cam")
 POLICY_IMAGE_SIZE = 224
 OPENPI_REVISION = "215abfb217dbac7d5f1273282331b9b1866c0479"
-# Security releases newer than the ones OpenPI's lock selects at OPENPI_REVISION.
-OPENPI_SECURITY_UPDATES = {"certifi": "2026.11.20", "msgpack": "1.2.4"}
 
 
 @contextmanager
@@ -105,16 +101,7 @@ def policy_connection():
 
     # OpenPI's JAX/Python requirements belong to its own environment, never Isaac Lab's.
     environment = os.environ.copy()
-    for name in (
-        "UV_PROJECT_ENVIRONMENT",
-        "UV_FROZEN",
-        "UV_LOCKED",
-        "VIRTUAL_ENV",
-        "PYTHONPATH",
-        "PYTHONHOME",
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-    ):
+    for name in ("UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME", "GIT_DIR", "GIT_WORK_TREE"):
         environment.pop(name, None)
     environment["GIT_LFS_SKIP_SMUDGE"] = "1"
     environment["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
@@ -134,12 +121,6 @@ def policy_connection():
             check=True,
         )
         subprocess.run(git + ["checkout", "--detach", OPENPI_REVISION], env=environment, check=True)
-    with (checkout / "uv.lock").open("rb") as file:
-        locked = {package["name"]: package["version"] for package in tomllib.load(file)["package"]}
-    if any(locked.get(name) != version for name, version in OPENPI_SECURITY_UPDATES.items()):
-        upgrades = [f"--upgrade-package={name}=={version}" for name, version in OPENPI_SECURITY_UPDATES.items()]
-        lock = ["uv", "lock", "--python", "3.11", "--project", str(checkout), *upgrades]
-        subprocess.run(lock, env=environment, check=True)
 
     with socket_module.socket() as listener:
         listener.bind(("127.0.0.1", 0))
