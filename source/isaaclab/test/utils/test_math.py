@@ -1060,44 +1060,22 @@ def test_interpolate_rotations():
         interp_times = np.linspace(0, 1, num_steps)
         expected = slerp(interp_times).as_matrix()
 
-        # Test 1:
         # interpolate_rotations returns one extra rotation matrix hence num_steps-1
-        result_quat = math_utils.interpolate_rotations(rmat1, rmat2, num_steps - 1, axis_angle=False)
-
-        # Assert that the result is almost equal to the expected quaternion
-        np.testing.assert_array_almost_equal(result_quat.cpu(), expected, decimal=DECIMAL_PRECISION)
-
-        # Test 2:
-        # Interpolate_rotations using axis_angle and ensure the result is still the same
-        # interpolate_rotations returns one extra rotation matrix hence num_steps-1
-        result_axis_angle = math_utils.interpolate_rotations(rmat1, rmat2, num_steps - 1, axis_angle=True)
-
-        # Assert that the result is almost equal to the expected quaternion
-        np.testing.assert_array_almost_equal(result_axis_angle.cpu(), expected, decimal=DECIMAL_PRECISION)
+        result = math_utils.interpolate_rotations(rmat1, rmat2, num_steps - 1)
+        np.testing.assert_array_almost_equal(result.cpu(), expected, decimal=DECIMAL_PRECISION)
 
 
-@pytest.mark.parametrize("axis_angle", [True, False])
-def test_interpolate_rotations_small_angle(axis_angle: bool) -> None:
-    """Small rotations (below the removed 0.05 rad shortcut) still start at R1 and end at R2."""
+def test_interpolate_rotations_small_angle() -> None:
+    """Small rotations (below the removed 0.05 rad shortcut) interpolate from R1 to R2."""
+    z_axis = torch.tensor([[0.0, 0.0, 1.0]])
     r1 = torch.eye(3)
-    r2 = math_utils.matrix_from_quat(
-        math_utils.quat_from_angle_axis(torch.tensor([0.04]), torch.tensor([[0.0, 0.0, 1.0]]))
-    )[0]
+    r2 = math_utils.matrix_from_quat(math_utils.quat_from_angle_axis(torch.tensor([0.04]), z_axis))[0]
+    r_mid = math_utils.matrix_from_quat(math_utils.quat_from_angle_axis(torch.tensor([0.02]), z_axis))[0]
 
-    steps = math_utils.interpolate_rotations(r1, r2, num_steps=4, axis_angle=axis_angle)
-    torch.testing.assert_close(steps[0], r1, atol=1e-6, rtol=1e-6)
-    torch.testing.assert_close(steps[-1], r2, atol=1e-6, rtol=1e-6)
-    torch.testing.assert_close(
-        steps[2],
-        r1
-        @ math_utils.matrix_from_quat(
-            math_utils.quat_from_angle_axis(torch.tensor([0.02]), torch.tensor([[0.0, 0.0, 1.0]]))
-        )[0],
-        atol=1e-6,
-        rtol=1e-6,
-    )
+    steps = math_utils.interpolate_rotations(r1, r2, num_steps=4)
+    torch.testing.assert_close(steps[[0, 2, 4]], torch.stack([r1, r_mid, r2]), atol=1e-6, rtol=1e-6)
 
-    same = math_utils.interpolate_rotations(r2, r2, num_steps=3, axis_angle=axis_angle)
+    same = math_utils.interpolate_rotations(r2, r2, num_steps=3)
     torch.testing.assert_close(same, r2.expand(4, 3, 3), atol=1e-6, rtol=1e-6)
 
 
