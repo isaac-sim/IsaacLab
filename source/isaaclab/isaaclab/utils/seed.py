@@ -12,6 +12,8 @@ import numpy as np
 import torch
 import warp as wp
 
+from .module import preserve_attribute
+
 
 def configure_seed(seed: int | None, torch_deterministic: bool = False) -> int:
     """Set seed across all random number generators (torch, numpy, random, warp).
@@ -47,11 +49,17 @@ def configure_seed(seed: int | None, torch_deterministic: bool = False) -> int:
 
 @contextmanager
 def preserve_torch_determinism() -> Iterator[None]:
-    """Restore the PyTorch settings that :func:`configure_seed` enables, for a run inside the caller's process."""
-    cudnn, warn_only = torch.backends.cudnn, torch.is_deterministic_algorithms_warn_only_enabled()
-    state = torch.are_deterministic_algorithms_enabled(), cudnn.benchmark, cudnn.deterministic
-    try:
-        yield
-    finally:
-        torch.use_deterministic_algorithms(state[0], warn_only=warn_only)
-        cudnn.benchmark, cudnn.deterministic = state[1:]
+    """Restore the PyTorch settings that :func:`configure_seed` enables, for a run inside the caller's process.
+
+    Covers the deterministic-algorithm mode, including its warn-only flag, and the cuDNN determinism flags.
+    """
+    deterministic = torch.are_deterministic_algorithms_enabled()
+    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
+    with (
+        preserve_attribute(torch.backends.cudnn, "deterministic"),
+        preserve_attribute(torch.backends.cudnn, "benchmark"),
+    ):
+        try:
+            yield
+        finally:
+            torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
