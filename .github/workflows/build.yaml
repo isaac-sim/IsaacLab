@@ -1354,6 +1354,7 @@ jobs:
           test_rendering_kitless_newton_ovrtx.py,
           test_rendering_kitless_ovphysx_ovrtx.py,
           test_contrib_environments_kitless.py,
+          test_cartpole_lidar.py,
           test_ovrtx_lidar.py
         # Only the standalone OVRTX path compiles PSO blobs into the shader
         # cache directory. newton_warp exercises the Warp rasterizer, which

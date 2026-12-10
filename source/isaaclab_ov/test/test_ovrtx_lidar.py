@@ -259,6 +259,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
     from isaaclab.assets import RigidObjectCfg
     from isaaclab.scene import InteractiveSceneCfg
     from isaaclab.utils import configclass, instantiate, replace
+    from isaaclab.visualizers import VisualizerCfg
 
     @configclass
     class SceneCfg(InteractiveSceneCfg):
@@ -298,11 +299,13 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
 
         physics = OvPhysxCfg()
 
-    with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=physics)) as sim:
+    sim_cfg = sim_utils.SimulationCfg(physics=physics)
+    sim_cfg.visualizer_cfgs = VisualizerCfg(headless=True)
+    with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
         scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
         sim.register_interactive_scene(scene)
         sim.reset()
-        sim.step()
+        sim.step(render=False)
         scene.update(sim.get_physics_dt())
         lidar = scene["lidar"]
         data = lidar.data
@@ -340,7 +343,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         pose = target.data.root_link_pose_w.torch.clone()
         pose[1, :3] += pose.new_tensor([0.3, 0.3, -0.3])
         target.write_root_pose_to_sim_index(root_pose=pose)
-        sim.step()
+        sim.step(render=False)
         scene.update(sim.get_physics_dt())
         assert not torch.allclose(lidar.data.points.torch[1], kept, atol=1e-3)
         assert periodic.data.valid.torch[0].all()
