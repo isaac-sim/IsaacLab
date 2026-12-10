@@ -25,7 +25,8 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Callable, Collection, Mapping
+import math
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -161,12 +162,20 @@ class FromTask:
     The task's reset events draw a state in every world, and the states that none of its terminations reject are
     kept. If the task has a ``descriptor`` observation group, ``oversample_factor`` times as many states are harvested
     and the ones most spread over the descriptor are kept.
+
+    With ``strata``, outputs of shared states and their numbers of categories, such as an object's
+    ``mesh_variant_ids``, each stratum gets an even share of the distinct states that the generator proposes in it, as
+    MDP1's AlphaNIST reset collects them: at most ``max_attempts_per_stratum`` proposals each if given, after which a
+    stratum with a state keeps what it got. The remaining states are the other distinct ones, sparsest strata first.
+    A stratum without states is an error.
     """
 
     task: TaskCfg
     num_states: int
     oversample_factor: float = 2.0
     max_rolls: int = 2000
+    strata: Mapping[str, int] | None = None
+    max_attempts_per_stratum: int | None = None
 
     def __call__(self, ctx: TermContext, groups: torch.Tensor | None) -> dict[str, torch.Tensor]:
         num_worlds, device = ctx.num_worlds, ctx.rng.device
@@ -176,6 +185,8 @@ class FromTask:
             raise ValueError("FromTask must harvest at least as many states as it keeps, and keep at least one.")
         generator = StateGenerator(self.task, ctx.scene_data, str(device), seed=int(ctx.rng[0]))
         descriptor = generator.transition.observations.get("descriptor")
+        if self.strata is not None and (groups is not None or descriptor is not None):
+            raise ValueError("FromTask stratifies shared reset states, without a descriptor.")
         size = self.num_states if descriptor is None else round(self.num_states * self.oversample_factor)
         # Scene outputs are read from the scene the generator writes; commands from the generator's own state.
         fields = {
@@ -187,6 +198,9 @@ class FromTask:
         # World-frame poses are kept relative to the environment origins when the use binds them.
         origins = ctx.inputs.get("env_origins")
         poses = _world_poses(ctx) if origins is not None else set()
+
+        if self.strata is not None:
+            return _harvest_strata(self, generator, fields, origins, poses)
 
         harvest = {name: value.new_zeros(num_groups, size, *value.shape[1:]) for name, value in fields.items()}
         filled = torch.zeros(num_groups, dtype=torch.long, device=device)
@@ -222,6 +236,113 @@ class FromTask:
             rows = torch.arange(num_groups, device=device)
             harvest = {name: value[rows[:, None], kept] for name, value in harvest.items()}
         return harvest if groups is not None else {name: value[0] for name, value in harvest.items()}
+
+
+@dataclass
+class FromSources:
+    """Shared reset states from several sources, one after the other, such as a :class:`FromTask` for each reset
+    strategy, whose generators may step the physics differently. Each source draws from its own random stream."""
+
+    sources: Sequence[Callable[[TermContext, torch.Tensor | None], dict[str, torch.Tensor]]]
+
+    def __call__(self, ctx: TermContext, groups: torch.Tensor | None) -> dict[str, torch.Tensor]:
+        if groups is not None or not self.sources:
+            raise ValueError("FromSources concatenates the shared reset states of at least one source.")
+        # Generators seed from the first world's stream, so each source's own offset keeps their draws apart.
+        parts = [
+            source(dataclasses.replace(ctx, rng=ctx.rng + 7919 * i), None) for i, source in enumerate(self.sources)
+        ]
+        if any(part.keys() != parts[0].keys() for part in parts):
+            raise ValueError("Every source of FromSources must return states for the same outputs.")
+        return {name: torch.cat([part[name] for part in parts]) for name in parts[0]}
+
+
+def _harvest_strata(
+    source: FromTask,
+    generator: StateGenerator,
+    fields: Mapping[str, torch.Tensor],
+    origins: torch.Tensor | None,
+    poses: Collection[str],
+) -> dict[str, torch.Tensor]:
+    """Harvest shared states with an even share for each stratum, then fill the rest sparsest strata first."""
+    strata, capacity = dict(source.strata), source.num_states
+    if not set(strata) <= fields.keys():
+        raise ValueError(f"FromTask strata {sorted(strata)} must be outputs of the event, {sorted(fields)}.")
+    num_strata = math.prod(strata.values())
+    quota = capacity // num_strata
+    if quota < 1:
+        raise ValueError(f"FromTask needs at least one state for each of its {num_strata} strata.")
+    budget = source.max_attempts_per_stratum
+    device = next(iter(fields.values())).device
+    attempts = torch.zeros(num_strata, dtype=torch.long, device=device)
+    # Distinct accepted states, flattened, with their strata, in the order they were proposed.
+    rows = torch.empty(0, sum(value[0].numel() for value in fields.values()), device=device)
+    labels = torch.empty(0, dtype=torch.long, device=device)
+    for _ in range(source.max_rolls):
+        accepted = generator.roll()
+        values = {name: _minus_origin(value, origins) if name in poses else value for name, value in fields.items()}
+        stratum = _strata({name: values[name] for name in strata}, strata)
+        # A stratum takes the proposals that its budget allows; it stops counting once it is full.
+        counts = torch.bincount(labels, minlength=num_strata)
+        within = _ranks(stratum)
+        # As in MDP1, the budget limits filling a stratum up to its share, not finding its first state.
+        allowed = (
+            accepted if budget is None else accepted & ((attempts[stratum] + within < budget) | (counts == 0)[stratum])
+        )
+        attempts += torch.bincount(stratum, minlength=num_strata) * (counts < quota)
+        if budget is not None:
+            attempts.clamp_(max=budget)
+        flat = torch.cat([value.reshape(len(value), -1).float() for value in values.values()], dim=1)
+        rows, labels = _distinct(torch.cat((rows, flat[allowed])), torch.cat((labels, stratum[allowed])), len(rows))
+        # A stratum keeps no more states than it could ever contribute, the capacity less the others' shares.
+        rank = _ranks(labels)
+        shares = torch.bincount(labels, minlength=num_strata).clamp(max=quota)
+        keep = rank < capacity - (shares.sum() - shares)[labels]
+        rows, labels = rows[keep], labels[keep]
+        counts = torch.bincount(labels, minlength=num_strata)
+        exhausted = counts >= quota if budget is None else (counts >= quota) | (attempts >= budget) & (counts > 0)
+        if exhausted.all() and len(rows) >= capacity:
+            break
+    else:
+        counts = torch.bincount(labels, minlength=num_strata)
+        if (counts == 0).any() or len(rows) < capacity:
+            raise RuntimeError(
+                f"FromTask harvested {len(rows)} of {capacity} distinct reset states after {source.max_rolls} rolls,"
+                f" with {int((counts == 0).sum())} of {num_strata} strata empty."
+            )
+    counts = torch.bincount(labels, minlength=num_strata)
+    if (counts == 0).any():
+        raise RuntimeError(f"FromTask found no valid state in {int((counts == 0).sum())} of {num_strata} strata.")
+    # Each stratum keeps its first ``quota`` states, then the others fill the rest by their rank in their stratum.
+    rank = _ranks(labels)
+    kept = torch.argsort(torch.where(rank < quota, 0, rank), stable=True)[:capacity]
+    kept = kept[torch.argsort(labels[kept], stable=True)]
+    states, start = {}, 0
+    for name, value in fields.items():
+        width = value[0].numel()
+        states[name] = rows[kept, start : start + width].to(value.dtype).view(capacity, *value.shape[1:])
+        start += width
+    return states
+
+
+def _ranks(labels: torch.Tensor) -> torch.Tensor:
+    """Return the rank of each element among the earlier elements of its label."""
+    order = torch.argsort(labels, stable=True)
+    rank = torch.empty_like(order)
+    rank[order] = torch.arange(len(order), device=labels.device) - torch.searchsorted(labels[order], labels[order])
+    return rank
+
+
+def _distinct(rows: torch.Tensor, labels: torch.Tensor, kept: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """Drop the rows that repeat an earlier row of the same stratum, keeping the first ``kept`` rows, which are
+    distinct already, and the order."""
+    keyed = torch.cat((labels[:, None].to(rows.dtype), rows), dim=1)
+    _, inverse = torch.unique(keyed, dim=0, return_inverse=True)
+    first = torch.full((int(inverse.max()) + 1 if len(inverse) else 0,), len(rows), device=rows.device)
+    first.scatter_reduce_(0, inverse, torch.arange(len(rows), device=rows.device), reduce="amin")
+    keep = first[inverse] == torch.arange(len(rows), device=rows.device)
+    keep[:kept] = True
+    return rows[keep], labels[keep]
 
 
 def _farthest_points(points: torch.Tensor, count: int) -> torch.Tensor:

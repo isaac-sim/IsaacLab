@@ -23,3 +23,7 @@
 * Added the ``strata`` param of :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states`, outputs that sort shared
   reset states into strata, whose categories the sampler draws equally often, and
   :attr:`~isaaclab_experimental.mdp2.mdp.ResetStates.stratum_probabilities`.
+* Added ``strata`` and ``max_attempts_per_stratum`` to :class:`~isaaclab_experimental.mdp2.mdp.FromTask`, which
+  share the generated states evenly over the strata of outputs, such as a reset strategy and an object's mesh variant,
+  and :class:`~isaaclab_experimental.mdp2.mdp.FromSources`, which concatenates the shared states of several sources,
+  such as one generator task per reset strategy.

@@ -193,6 +193,93 @@ def test_strata_draw_each_category_equally_often():
     torch.testing.assert_close(drawn.cpu(), torch.tensor([1 / 6, 1 / 6, 1 / 6, 1 / 2]), atol=0.03, rtol=0.0)
 
 
+@wp.func
+def _draw_category(
+    world: int,
+    joint_pos: wp.array2d(dtype=float),
+    object_pose_w: wp.array(dtype=wp.transformf),
+    rng: wp.int32,
+    first: int,
+    count: int,
+):
+    """Draw a category in ``[first, first + count)`` as the joint position, and a position along x."""
+    category = first + wp.min(int(wp.randf(wp.rand_init(rng, 0)) * float(count)), count - 1)
+    joint_pos[world, 0] = float(category)
+    position = wp.vec3(wp.randf(wp.rand_init(rng, 1), -1.0, 1.0), 0.0, 0.0)
+    object_pose_w[world] = wp.transformf(position, wp.quat_identity())
+
+
+draw_category = mdp2.Term(warp=_draw_category, random=True)
+
+
+@wp.func
+def _rare(world: int, joint_pos: wp.array2d(dtype=float), object_pose_w: wp.array(dtype=wp.transformf)) -> bool:
+    """Reject category 3, except where the object lies far along x."""
+    return joint_pos[world, 0] == 3.0 and wp.transform_get_translation(object_pose_w[world])[0] < 0.9
+
+
+rare = mdp2.Term(warp=_rare)
+
+
+def category_generator(first: int = 0, count: int = 4) -> mdp2.TaskCfg:
+    return mdp2.TaskCfg(
+        events={"draw": mdp2.Event(draw_category, outputs=outputs, params={"first": first, "count": count})},
+        terminations={
+            "rare": mdp2.Termination(
+                rare, inputs={"joint_pos": robot.joint_pos, "object_pose_w": target.root_link_pose_w}
+            )
+        },
+    )
+
+
+def build_shared(scene: Scene, source, **params):
+    return build(
+        scene, source=source, shared=True, inputs={**CREDITED, "env_origins": scene_entity.env_origins}, **params
+    )
+
+
+def test_stratified_generation_shares_the_states_evenly_over_the_strata():
+    """As MDP1's AlphaNIST reset collects them: each stratum gets an even share of distinct states however rarely the
+    generator proposes valid ones in it, and the rest go to the sparsest strata."""
+    scene = Scene(num_worlds=64)
+    source = mdp.FromTask(category_generator(), num_states=22, strata={"joint_pos": 4})
+    task_mdp, state = build_shared(scene, source)
+    stored = mdp.get_reset_states(state).states
+    categories = stored["joint_pos"][:, 0].long()
+    assert categories.tolist() == sorted(categories.tolist())
+    counts = torch.bincount(categories, minlength=4)
+    assert counts.sum() == 22 and counts.min() >= 5 and counts.max() <= 6
+    assert len(torch.unique(torch.cat([stored["joint_pos"], stored["object_pose_w"]], dim=1), dim=0)) == 22
+
+    # A budget of proposals per stratum leaves the rare one short, and the others fill its share.
+    source = mdp.FromTask(category_generator(), num_states=22, strata={"joint_pos": 4}, max_attempts_per_stratum=16)
+    task_mdp, state = build_shared(Scene(num_worlds=64), source)
+    counts = torch.bincount(mdp.get_reset_states(state).states["joint_pos"][:, 0].long(), minlength=4)
+    assert counts.sum() == 22 and counts[3] < 5 and counts[:3].min() >= 6
+
+
+def test_stratified_generation_fails_for_a_stratum_without_valid_states():
+    source = mdp.FromTask(category_generator(0, 3), num_states=8, strata={"joint_pos": 4}, max_rolls=20)
+    with pytest.raises(RuntimeError, match="1 of 4 strata empty"):
+        build_shared(Scene(num_worlds=16), source)
+
+
+def test_sources_concatenate_and_strata_balance_across_them():
+    """Two generators, such as two reset strategies, each harvest their states; the states balance over all."""
+    scene = Scene(num_worlds=32)
+    source = mdp.FromSources(
+        [
+            mdp.FromTask(category_generator(), num_states=8, strata={"joint_pos": 4}),
+            mdp.FromTask(category_generator(0, 3), num_states=6),
+        ]
+    )
+    task_mdp, state = build_shared(scene, source, strata={"joint_pos": 4})
+    reset_states = mdp.get_reset_states(state)
+    categories = reset_states.states["joint_pos"][:, 0].long()
+    assert categories[:8].tolist() == [0, 0, 1, 1, 2, 2, 3, 3] and categories[8:].max() < 3
+    torch.testing.assert_close(reset_states.stratum_probabilities.cpu(), torch.full((4,), 0.25))
+
+
 def test_grouped_states_come_from_and_credit_the_worlds_of_each_group():
     """As MDP1's lift reset per object: the worlds of a group draw from one set of states, generated in their worlds,
     and share its success statistics."""

@@ -37,6 +37,7 @@ __all__ = [
     "reached",
     "survival",
     "StateGenerator",
+    "FromSources",
     "FromTask",
     "FromFile",
     "FromTensors",
@@ -125,6 +126,7 @@ from .events import (
 from .metrics import ang_vel_z_command_error, below, episode_mean, lin_vel_xy_command_error, reached, survival
 from .reset_states import (
     StateGenerator,
+    FromSources,
     FromTask,
     FromFile,
     FromTensors,
