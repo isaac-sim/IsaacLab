@@ -12,9 +12,10 @@ tile cache, which keeps the sand they leave, so the letters stay when the sphere
 .. code-block:: bash
 
     uv run isaaclab -p examples/mpm/newton_mpm_streaming_multiobject.py
+    uv run isaaclab -p examples/mpm/newton_mpm_streaming_multiobject.py --particles
 
-Only the sand inside the pools is drawn. The sand a pool has left is kept in the cache and shows again when
-a pool returns to it.
+By default the sand is drawn as a surface, which also shows the sand the pools have left. With ``--particles``
+only the sand inside the pools is drawn.
 
 Requires the companion Newton runtime with particle streaming.
 """
@@ -33,6 +34,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument(
     "--max_steps", type=int, default=None, help="Frames; negative runs until the viewer closes. Default: one writing."
 )
+parser.add_argument("--particles", action="store_true", help="Draw the particles of the pools instead of the surface.")
 add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton_gl"])
 args_cli = parser.parse_args()
@@ -185,7 +187,7 @@ def create_scene_cfg(paths: np.ndarray):
     """A ground slab, the sand pools on it and one kinematic sphere for each letter."""
     from isaaclab_newton.assets import MPMObjectCfg, ParticleCacheCfg, StreamingCfg
     from isaaclab_newton.sim.schemas import NewtonCollisionCfg
-    from isaaclab_newton.sim.spawners.mpm import MPMParticleMaterialCfg, StreamingMPMGridCfg
+    from isaaclab_newton.sim.spawners.mpm import MPMParticleMaterialCfg, ParticleSurfaceCfg, StreamingMPMGridCfg
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
@@ -219,6 +221,9 @@ def create_scene_cfg(paths: np.ndarray):
                 jitter=0.0,
                 material=MPMParticleMaterialCfg(density=1500.0, young_modulus=1.0e7, friction=0.7),
                 visual_color=SAND_COLOR,
+                visual_surface=None
+                if args_cli.particles
+                else ParticleSurfaceCfg(voxel_size=0.5 * VOXEL_SIZE, max_grid_cells=1 << 21, color=SAND_COLOR),
                 tile_size=STREAM_TILE,
                 simulation_capacity_multiplier=len(WORD) * POOL_SLOT_MULTIPLIER,
             ),

@@ -13,6 +13,7 @@ one ground mesh shared by all environments or a sand box in each environment.
     uv run isaaclab -p examples/mpm/newton_mpm_streaming.py
     uv run isaaclab -p examples/mpm/newton_mpm_streaming.py --surface sandbox --num_envs 4
     uv run isaaclab -p examples/mpm/newton_mpm_streaming.py --no-cache
+    uv run isaaclab -p examples/mpm/newton_mpm_streaming.py --isosurface
 
 With the tile cache (the default) the sand the pool leaves is saved and comes back when the sphere returns,
 so the track of the first lap is still there on the second. Without it, the pool reuses its particles with
@@ -45,6 +46,7 @@ parser.add_argument(
 parser.add_argument(
     "--cache", action=argparse.BooleanOptionalAction, default=True, help="Keep the sand the pool leaves behind."
 )
+parser.add_argument("--isosurface", action="store_true", help="Draw the sand as a surface instead of particles.")
 parser.add_argument(
     "--cache-property",
     nargs="*",
@@ -170,7 +172,12 @@ def create_scene_cfg():
     """A surface, the sand pool on it and a kinematic sphere in every environment."""
     from isaaclab_newton.assets import MPMObjectCfg, ParticleCacheCfg, StreamingCfg
     from isaaclab_newton.sim.schemas import NewtonCollisionCfg
-    from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg, StreamingMPMGridCfg
+    from isaaclab_newton.sim.spawners.mpm import (
+        MPMGridCfg,
+        MPMParticleMaterialCfg,
+        ParticleSurfaceCfg,
+        StreamingMPMGridCfg,
+    )
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
@@ -190,6 +197,11 @@ def create_scene_cfg():
         "material": MPMParticleMaterialCfg(density=1500.0, young_modulus=1.0e7, friction=0.7),
         "visual_color": SAND_COLOR,
     }
+    if args_cli.isosurface:
+        # The viewer reconstructs the surface of the pool's sand; the pool's spare slots are skipped.
+        grid["visual_surface"] = ParticleSurfaceCfg(
+            voxel_size=0.5 * VOXEL_SIZE, max_grid_cells=1 << 20, color=SAND_COLOR
+        )
     cache = None
     if args_cli.cache:
         # A cached pool also reserves the spare slots its tiles need.
