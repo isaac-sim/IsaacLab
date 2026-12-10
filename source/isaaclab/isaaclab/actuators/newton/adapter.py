@@ -380,7 +380,7 @@ def read_group_parameter(collection: ActuatorCollection, name: str, component: s
     """
     # Owners drive disjoint joints, and fixed-shape gathers keep the read free of host syncs.
     return sum(
-        torch.where(entries >= 0, wp.to_torch(parameter)[entries.clamp(min=0)], 0)
+        torch.where(entries >= 0, wp.to_torch(parameter, requires_grad=False)[entries.clamp(min=0)], 0)
         for parameter, entries in _group_parameter_owners(collection, name, component, attr)
     )
 
@@ -457,7 +457,7 @@ def _group_parameter_owners(
         parameter = getattr(owner, attr)
         # Shared parameters (e.g. lookup tables) hold no entry per actuator, even when their length matches.
         if (
-            attr in getattr(owner, "SHARED_PARAMS", ())
+            attr in owner.SHARED_PARAMS
             or not isinstance(parameter, wp.array)
             or parameter.shape != (actuator.num_actuators,)
         ):

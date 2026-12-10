@@ -676,7 +676,7 @@ def test_native_group_parameters_are_captured_without_host_syncs(device):
     collection = ActuatorCollection(
         {"native": _ideal_cfg([".*"], stiffness=1.0, damping=0.1, effort_limit=100.0)}, control
     )
-    values = torch.zeros((1, 3), device=device)
+    values = torch.zeros((1, 1), device=device)
     env_ids = torch.tensor([1], device=device)
     # Load the kernels before capturing.
     write_group_parameter(collection, "native", "drive", "kp", values, env_ids=env_ids)
