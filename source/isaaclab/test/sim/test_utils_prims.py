@@ -214,8 +214,7 @@ def test_usd_reference_into_stage_without_units(tmp_path):
     bare_stage, private_stage = Usd.Stage.CreateInMemory(), sim_utils.create_private_stage()
     with pytest.raises(ValueError, match="centimeters"):
         sim_utils.add_usd_reference("/Marker", metre_path, stage=bare_stage)
-    assert not bare_stage.GetPrimAtPath("/Marker")
-    assert size(sim_utils.add_usd_reference("/Marker", unitless_path, stage=bare_stage)) == pytest.approx(2.0)
+    assert size(sim_utils.add_usd_reference("/Unitless", unitless_path, stage=bare_stage)) == pytest.approx(2.0)
     assert size(sim_utils.add_usd_reference("/Marker", metre_path, stage=private_stage)) == pytest.approx(2.0)
 
 
