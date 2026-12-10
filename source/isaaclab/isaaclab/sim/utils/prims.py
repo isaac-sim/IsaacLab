@@ -1036,6 +1036,21 @@ def add_usd_reference(
     stage = get_current_stage() if stage is None else stage
     with Ar.ResolverContextBinder(stage.GetPathResolverContext()):
         usd_path = retrieve_file_path(usd_path)
+    # the file's units are read before the stage changes, so a refused file leaves the stage as it was
+    layer = Sdf.Layer.FindOrOpen(usd_path)
+    metadata = None if layer is None else layer.pseudoRoot
+    # stage units per file unit, which convert the file's values
+    length = (
+        metadata.GetInfo(UsdGeom.Tokens.metersPerUnit) / UsdGeom.GetStageMetersPerUnit(stage)
+        if metadata is not None and metadata.HasInfo(UsdGeom.Tokens.metersPerUnit)
+        else 1.0
+    )
+    if not math.isclose(length, 1.0, rel_tol=1e-6) and not UsdGeom.StageHasAuthoredMetersPerUnit(stage):
+        raise ValueError(
+            f"Cannot reference '{usd_path}' at '{prim_path}': the stage authors no metersPerUnit, which USD reads as"
+            f" centimeters, so the file would be scaled by {length:g}. Create the stage with create_new_stage() or"
+            " create_private_stage(), or author its units with UsdGeom.SetStageMetersPerUnit()."
+        )
     prim = stage.GetPrimAtPath(prim_path)
     if not prim.IsValid():
         prim = stage.DefinePrim(prim_path, prim_type)
@@ -1047,25 +1062,11 @@ def add_usd_reference(
     if variants:
         select_usd_variants(prim_path, variants, stage=stage)
 
-    layer = Sdf.Layer.FindOrOpen(usd_path)
-    if layer is None:
+    if metadata is None:
         return prim
-    metadata = layer.pseudoRoot
     up_axis = metadata.GetInfo(UsdGeom.Tokens.upAxis)
     if metadata.HasInfo(UsdGeom.Tokens.upAxis) and up_axis != UsdGeom.GetStageUpAxis(stage):
         logger.warning(f"'{usd_path}' is {up_axis}-up, unlike the stage; its up axis is not converted.")
-    # stage units per file unit, which convert the file's values
-    length = (
-        metadata.GetInfo(UsdGeom.Tokens.metersPerUnit) / UsdGeom.GetStageMetersPerUnit(stage)
-        if metadata.HasInfo(UsdGeom.Tokens.metersPerUnit)
-        else 1.0
-    )
-    if not math.isclose(length, 1.0, rel_tol=1e-6) and not UsdGeom.StageHasAuthoredMetersPerUnit(stage):
-        raise ValueError(
-            f"Cannot reference '{usd_path}' at '{prim_path}': the stage authors no metersPerUnit, which USD reads as"
-            f" centimeters, so the file would be scaled by {length:g}. Create the stage with create_new_stage() or"
-            " create_private_stage(), or author its units with UsdGeom.SetStageMetersPerUnit()."
-        )
     mass = (
         metadata.GetInfo(UsdPhysics.Tokens.kilogramsPerUnit) / UsdPhysics.GetStageKilogramsPerUnit(stage)
         if metadata.HasInfo(UsdPhysics.Tokens.kilogramsPerUnit)

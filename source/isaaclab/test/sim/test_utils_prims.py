@@ -215,6 +215,9 @@ def test_usd_reference_into_stage_without_units(tmp_path):
     with pytest.raises(ValueError, match="centimeters"):
         sim_utils.add_usd_reference("/Marker", metre_path, stage=bare_stage)
     assert size(sim_utils.add_usd_reference("/Unitless", unitless_path, stage=bare_stage)) == pytest.approx(2.0)
+    # the refusal leaves no prim behind, so the error's remedy works on the same stage
+    UsdGeom.SetStageMetersPerUnit(bare_stage, 1.0)
+    assert size(sim_utils.create_prim("/Marker", usd_path=metre_path, stage=bare_stage)) == pytest.approx(2.0)
     assert size(sim_utils.add_usd_reference("/Marker", metre_path, stage=private_stage)) == pytest.approx(2.0)
 
 
