@@ -46,7 +46,7 @@ def instance_randomize_cube_positions_in_world_frame(
 ) -> torch.Tensor:
     """The position of the cubes in the world frame."""
     if not hasattr(env, "rigid_objects_in_focus"):
-        return torch.full((env.num_envs, 9), fill_value=-1)
+        return torch.full((env.num_envs, 9), fill_value=-1.0, device=env.device)
 
     cube_1: RigidObjectCollection = env.scene[cube_1_cfg.name]
     cube_2: RigidObjectCollection = env.scene[cube_2_cfg.name]
@@ -95,7 +95,7 @@ def instance_randomize_cube_orientations_in_world_frame(
 ) -> torch.Tensor:
     """The orientation of the cubes in the world frame."""
     if not hasattr(env, "rigid_objects_in_focus"):
-        return torch.full((env.num_envs, 9), fill_value=-1)
+        return torch.full((env.num_envs, 12), fill_value=-1.0, device=env.device)
 
     cube_1: RigidObjectCollection = env.scene[cube_1_cfg.name]
     cube_2: RigidObjectCollection = env.scene[cube_2_cfg.name]
@@ -202,7 +202,7 @@ def instance_randomize_object_obs(
         cube_1 to cube_3,
     """
     if not hasattr(env, "rigid_objects_in_focus"):
-        return torch.full((env.num_envs, 9), fill_value=-1)
+        return torch.full((env.num_envs, 39), fill_value=-1.0, device=env.device)
 
     cube_1: RigidObjectCollection = env.scene[cube_1_cfg.name]
     cube_2: RigidObjectCollection = env.scene[cube_2_cfg.name]

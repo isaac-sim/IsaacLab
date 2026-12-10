@@ -242,8 +242,10 @@ def randomize_rigid_objects_in_focus(
     if env_ids is None:
         return
 
-    # List of rigid objects in focus for each env (dim = [num_envs, num_rigid_objects])
-    env.rigid_objects_in_focus = []
+    # Index of the rigid object in focus per asset for each env (dim = [num_envs, num_rigid_objects]).
+    # Only the reset envs are resampled, so the selections of the other envs must be kept.
+    if len(getattr(env, "rigid_objects_in_focus", ())) != env.num_envs:
+        env.rigid_objects_in_focus = [[0] * len(asset_cfgs) for _ in range(env.num_envs)]
 
     for cur_env in range(env.num_envs)[env_ids] if isinstance(env_ids, slice) else env_ids.tolist():
         # Sample in focus object poses
@@ -279,7 +281,7 @@ def randomize_rigid_objects_in_focus(
                 body_velocities=object_states[:, :, 7:], env_ids=torch.tensor([cur_env], device=env.device)
             )
 
-        env.rigid_objects_in_focus.append(selected_ids)
+        env.rigid_objects_in_focus[cur_env] = selected_ids
 
 
 def randomize_visual_texture_material(
