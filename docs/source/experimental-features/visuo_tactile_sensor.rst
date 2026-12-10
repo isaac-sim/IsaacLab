@@ -41,7 +41,7 @@ Available command-line options include:
 * ``--normal_contact_stiffness``: Normal contact stiffness for force field computation
 * ``--tangential_stiffness``: Tangential stiffness for shear forces
 * ``--friction_coefficient``: Friction coefficient for shear forces
-* ``--viz``: Select one or more visualizers, such as ``newton`` or ``viser``
+* ``--viz``: Select one or more visualizers, such as ``newton``
 * ``--debug_sdf_closest_pts``: Visualize closest SDF points for debugging
 * ``--debug_tactile_sensor_pts``: Visualize tactile sensor points for debugging
 * ``--trimesh_vis_tactile_points``: Enable trimesh-based visualization of tactile points
@@ -49,7 +49,7 @@ Available command-line options include:
 .. note::
 
    Since Isaac Lab 3.0, visualizers are selected independently from the simulation backend. Use the ``--viz``
-   argument to choose the visualizer backend, such as ``newton`` or ``viser``. The TacSL example currently supports
+   argument to choose the visualizer backend, such as ``newton``. The TacSL example currently supports
    only the PhysX simulation backend; running the tactile sensor simulation with the Newton backend is not
    supported.
 
