@@ -120,9 +120,9 @@ FORK_USD = (
 )
 CANTINA_USD = f"{ISAACLAB_NUCLEUS_DIR}/Environments/TableClothPull/tablecloth_cantina.usdc"
 
-# Table coordinates are authored in centimeters; USD references do not convert stage units.
-TABLE_ASSET_SIZE = (91.44, 152.7302, 76.20)
-TABLE_ASSET_TOP_THICKNESS = 2.54
+# Table asset size in meters: the file is authored in centimeters and spawns converted to the stage's meters.
+TABLE_ASSET_SIZE = (0.9144, 1.527302, 0.7620)
+TABLE_ASSET_TOP_THICKNESS = 0.0254
 # Keep the calibrated front edge at x = -0.20 m when enlarging the dining table.
 TABLE_SIZE = (0.48, 0.84)
 TABLE_CENTER_X = 0.04
