@@ -1134,3 +1134,38 @@ def test_session_deformable_reads_pad_shorter_bodies() -> None:
             torch.testing.assert_close(wp.to_torch(replayed), wp.to_torch(expected), atol=1e-5, rtol=0.0)
         finally:
             view.close()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="OVPhysX deformables require CUDA")
+@pytest.mark.parametrize(
+    ("spawn", "tensor_type"),
+    [
+        (pre_tetrahedralized_deformable_spawn_cfg, TT.DEFORMABLE_SIM_NODAL_POSITION),
+        (pretriangulated_surface_deformable_spawn_cfg, TT.SURFACE_DEFORMABLE_SIM_POSITION),
+    ],
+)
+def test_session_deformable_reads_of_assets_interleaved_by_environment(spawn, tensor_type) -> None:
+    """With two deformable assets in each of two environments, ovphysx lays the bodies out environment by environment,
+    so one asset's bodies sit apart; each asset reads its own bodies' nodes, as its binding does."""
+    from isaaclab_ov.test.fixtures.views.captured_sessions import binding_values
+
+    with _ovphysx_sim_context(device="cuda:0") as sim:
+        for index in range(2):
+            sim_utils.create_prim(f"/World/Env_{index}", "Xform", translation=(index * 2.0, 0.0, 1.0))
+        assets = [
+            DeformableObject(
+                DeformableObjectCfg(
+                    prim_path=f"/World/Env_[^/]*/{name}",
+                    spawn=spawn(),
+                    init_state=DeformableObjectCfg.InitialStateCfg(pos=(0.0, y, 1.0)),
+                )
+            )
+            for name, y in (("A", 0.0), ("B", 0.5))
+        ]
+        sim.reset()  # each asset reads its nodes through the captured session as it initializes
+        sim.step()
+        for asset in assets:
+            asset.update(sim.cfg.dt)
+            expected = wp.to_torch(binding_values(asset.root_view, tensor_type))
+            nodes = asset.data.nodal_pos_w.torch.reshape(expected.shape)
+            torch.testing.assert_close(nodes, expected, atol=1e-5, rtol=0.0)

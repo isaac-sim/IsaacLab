@@ -367,7 +367,12 @@ class OvPhysxCapturedSessions:
                     names = [name for name, _ in held.attributes]
                     held.read = self._physx.read(held.query, names, cuda_stream=self._capture_stream.cuda_stream).wait()
                     columns = _result_columns(held.read.dictionary, _result_groups(held.read))
-                    self._copy_columns_to(held, columns, width, flat)
+                    # The row starts were uploaded from the warm read; the graph's read must lay its rows out alike.
+                    if any(not np.array_equal(starts, held.starts[name]) for name, (_, starts) in columns.items()):
+                        raise ValueError(
+                            f"{tensor_type.name}: the captured read lays out its rows unlike the warm read."
+                        )
+                    self._copy_columns_to(held, {name: column for name, (column, _) in columns.items()}, width, flat)
             return captured
         except BaseException:
             captured.close()
@@ -452,11 +457,11 @@ class OvPhysxCapturedSessions:
         count, offset = held.binding_rows.shape[0], 0
         for name, lanes in held.attributes:
             if held.frames is not None:
-                inputs = [columns[name], held.binding_rows, held.bodies, held.frames]
+                inputs = [columns[name], held.row_starts[name], held.binding_rows, held.bodies, held.frames]
                 dim = count
                 kernel = _transform_to_binding_rows
             else:
-                inputs = [columns[name], held.binding_rows, held.scales, lanes, offset, width]
+                inputs = [columns[name], held.row_starts[name], held.binding_rows, held.scales, offset, width]
                 dim = (count, lanes)
                 kernel = _copy_to_binding_rows
             wp.launch(kernel, dim=dim, inputs=inputs, outputs=[dst], device=self._device, stream=self._capture_stream)
@@ -466,7 +471,7 @@ class OvPhysxCapturedSessions:
         """Copy each binding row of ``src`` into its session row of the held write session's columns."""
         count, offset = held.binding_rows.shape[0], 0
         for name, lanes in held.attributes:
-            inputs = [src, held.binding_rows, held.scales, lanes, offset, width]
+            inputs = [src, held.binding_rows, held.scales, offset, width, held.row_starts[name]]
             wp.launch(
                 _copy_from_binding_rows,
                 dim=(count, lanes),
@@ -653,9 +658,13 @@ class OvPhysxCapturedSessions:
                 tensor = next((t for t in group.tensors if t.size), group.tensors[0])
                 lanes[dictionary.token_to_string(group.attribute)] = math.prod(tensor.shape[1:])
             held.attributes = [(name, lanes[name]) for name in names]
+            columns = _result_columns(dictionary, groups)
+            for name, (_, starts) in columns.items():
+                held.starts[name] = starts
+                held.row_starts[name] = wp.array(starts, dtype=wp.int32, device=self._device)
             if write:
                 held.groups = groups
-                held.columns = _result_columns(dictionary, groups)
+                held.columns = {name: column for name, (column, _) in columns.items()}
             counts = [int(tensor.shape[0]) for tensor in groups[0].tensors]
             return held, _result_row_paths(dictionary, groups), counts
         finally:
@@ -771,21 +780,32 @@ def _result_row_paths(dictionary: Any, groups: list[Any]) -> list[str]:
     return [dictionary.path_to_string(handles[first.prim_offset + i]) for i in range(first.prim_count)]
 
 
-def _result_columns(dictionary: Any, groups: list[Any]) -> dict[str, wp.array]:
-    """Each attribute's column as one flat ``float32`` array; an array group's per-prim tensors joined into one."""
+def _result_columns(dictionary: Any, groups: list[Any]) -> dict[str, tuple[wp.array, np.ndarray]]:
+    """Each attribute's column as one flat ``float32`` array, and the element each session row starts at in it.
+
+    A fixed group has one tensor; an array group has one per prim, which ovphysx may lay out apart (e.g. two deformable
+    assets' bodies interleaved by environment). The column spans them all, and each row starts in its own tensor.
+    """
     columns = {}
+    item = wp.types.type_size_in_bytes(wp.float32)
     for group in groups:
-        # The per-prim tensors must form one block; an empty prim carries no memory.
-        tensors = [tensor for tensor in group.tensors if tensor.size] or group.tensors[:1]
-        for before, after in zip(tensors, tensors[1:]):
-            if after.ptr != before.ptr + before.size * wp.types.type_size_in_bytes(before.dtype):
-                raise ValueError("The session read returns an array group whose tensors are not contiguous.")
         name = dictionary.token_to_string(group.attribute)
         if name in columns:
             # e.g. a jacobian or massMatrix over articulations of different structure, one group each.
             raise ValueError(f"The session holds {name!r} in several groups; one layout is required.")
-        size = sum(tensor.size for tensor in tensors)
-        columns[name] = wp.array(ptr=tensors[0].ptr, dtype=wp.float32, shape=(size,), device=tensors[0].device)
+        # An empty prim carries no memory and no rows.
+        tensors = [tensor for tensor in group.tensors if tensor.size] or group.tensors[:1]
+        base = min(tensor.ptr for tensor in tensors)
+        span = (max(tensor.ptr + tensor.size * item for tensor in tensors) - base) // item
+        if span > np.iinfo(np.int32).max:
+            raise ValueError(
+                f"The session's {name!r} tensors span {span} elements; int32 row starts cannot reach them."
+            )
+        starts = [
+            (tensor.ptr - base) // item + np.arange(tensor.shape[0]) * math.prod(tensor.shape[1:]) for tensor in tensors
+        ]
+        column = wp.array(ptr=base, dtype=wp.float32, shape=(span,), device=tensors[0].device)
+        columns[name] = (column, np.concatenate(starts).astype(np.int32))
     return columns
 
 
@@ -809,19 +829,20 @@ def _release_all(releases: Iterable[Callable[[], Any]]) -> None:
 @wp.kernel
 def _copy_to_binding_rows(
     src: wp.array(dtype=wp.float32),
+    starts: wp.array(dtype=wp.int32),
     binding_rows: wp.array(dtype=wp.int32),
     scales: wp.array(dtype=wp.float32),
-    lanes: wp.int32,
     offset: wp.int32,
     width: wp.int32,
     dst: wp.array(dtype=wp.float32),
 ):
-    """Copy session row ``i`` to binding row ``binding_rows[i]``: ``dst[binding_rows[i], offset + k] = src[i, k]``.
+    """Copy session row ``i``, which starts at ``src[starts[i]]``, to binding row ``binding_rows[i]``:
+    ``dst[binding_rows[i], offset + k] = src[starts[i] + k]``.
 
     ``scales`` is empty except on joint reads: degrees to radians on angular axes, ``1`` on linear ones.
     """
     i, k = wp.tid()
-    value = src[i * lanes + k]
+    value = src[starts[i] + k]
     if scales.shape[0] > 0:
         value = value * scales[i]
     dst[binding_rows[i] * width + offset + k] = value
@@ -830,14 +851,17 @@ def _copy_to_binding_rows(
 @wp.kernel
 def _transform_to_binding_rows(
     src: wp.array(dtype=wp.float32),
+    starts: wp.array(dtype=wp.int32),
     binding_rows: wp.array(dtype=wp.int32),
     bodies: wp.array(dtype=wp.int32),
     frames: wp.array(dtype=wp.mat44),
     dst: wp.array(dtype=wp.float32),
 ):
-    """Transform one deformable node per thread from its sim-mesh frame to world, onto its binding row."""
+    """Transform one deformable node per thread, starting at ``src[starts[i]]``, from its sim-mesh frame to world, onto
+    its binding row."""
     i = wp.tid()
-    p = wp.transform_point(frames[bodies[i]], wp.vec3(src[i * 3], src[i * 3 + 1], src[i * 3 + 2]))
+    s = starts[i]
+    p = wp.transform_point(frames[bodies[i]], wp.vec3(src[s], src[s + 1], src[s + 2]))
     d = binding_rows[i] * 3
     dst[d] = p[0]
     dst[d + 1] = p[1]
@@ -849,12 +873,13 @@ def _copy_from_binding_rows(
     src: wp.array(dtype=wp.float32),
     binding_rows: wp.array(dtype=wp.int32),
     scales: wp.array(dtype=wp.float32),
-    lanes: wp.int32,
     offset: wp.int32,
     width: wp.int32,
+    starts: wp.array(dtype=wp.int32),
     dst: wp.array(dtype=wp.float32),
 ):
-    """Copy binding row ``binding_rows[i]`` to session row ``i``: ``dst[i, k] = src[binding_rows[i], offset + k]``.
+    """Copy binding row ``binding_rows[i]`` to session row ``i``, which starts at ``dst[starts[i]]``:
+    ``dst[starts[i] + k] = src[binding_rows[i], offset + k]``.
 
     ``scales`` is empty except on joint writes: radians to degrees on angular axes, ``1`` on linear ones.
     """
@@ -862,7 +887,7 @@ def _copy_from_binding_rows(
     value = src[binding_rows[i] * width + offset + k]
     if scales.shape[0] > 0:
         value = value * scales[i]
-    dst[i * lanes + k] = value
+    dst[starts[i] + k] = value
 
 
 @wp.kernel
@@ -905,6 +930,10 @@ class _HeldQuery:
     """The write session's groups, one per attribute, which the graph fills and commits."""
     columns: dict[str, wp.array] = field(default_factory=dict)
     """Each write group's column as one flat array, by attribute."""
+    starts: dict[str, np.ndarray] = field(default_factory=dict)
+    """The element each session row starts at in its attribute's column, by attribute, as the held query lays it out."""
+    row_starts: dict[str, wp.array] = field(default_factory=dict)
+    """``starts`` on the simulation device, which the copy kernels index."""
     mask: wp.array | None = None
     """One ``bool`` per session row, which a masked write's graph derives from the caller's mask; ``None`` for a whole
     write."""
