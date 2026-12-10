@@ -173,6 +173,13 @@ _expose_mujoco_usd_schemas()
 _expose_newton_usd_schemas()
 _expose_physx_usd_schemas()
 
+# Isaac Lab uses MuJoCo only for physics, so turn off its renderer unless the user chose a backend. MuJoCo's default
+# backend imports the Python ``glfw`` package, which loads a Wayland-only GLFW in a Wayland session and then breaks
+# the ``imgui_bundle`` import of the Newton viewers (``undefined symbol: glfwGetX11Window``). The ``egl`` backend
+# breaks the windowed viewers instead. The Isaac Lab Docker image sets the same default. Core initialization runs
+# before Isaac Lab imports ``mujoco``, and processes started by the ``isaaclab`` CLI inherit the default.
+os.environ.setdefault("MUJOCO_GL", "disable")
+
 
 try:
     __version__ = importlib.metadata.version("isaaclab")
