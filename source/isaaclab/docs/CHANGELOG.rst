@@ -3,6 +3,141 @@ Changelog
 
 .. towncrier release notes start
 
+51.1.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``PhysicsManager.check_step()`` to check asynchronous physics failures after publishing completed state
+  and simulation time, including outer graph replays.
+* Added :attr:`~isaaclab.sim.spawners.from_files.from_files_cfg.FileCfg.make_uninstanceable` to
+  :class:`~isaaclab.sim.spawners.from_files.from_files_cfg.UrdfFileCfg` and
+  :class:`~isaaclab.sim.spawners.from_files.from_files_cfg.MjcfFileCfg` by moving it from
+  :class:`~isaaclab.sim.spawners.from_files.from_files_cfg.UsdFileCfg` to the shared base, so spawn-time overrides
+  such as ``collision_props`` reach the colliders the importers author inside USD instances.
+* Added a ``variants`` argument to :func:`~isaaclab.sim.utils.prims.create_prim` and
+  :func:`~isaaclab.sim.utils.prims.add_usd_reference` that selects variants of the referenced file before its
+  units are converted.
+
+Changed
+^^^^^^^
+
+* Switched the optional Newton Neural dependency to the PyPI wheel and exposed the
+  ``newton-neural`` extra in published Isaac Lab wheels.
+* Changed the ``PhysicsManager.step()`` contract to count only completed physics steps, returning zero during graph
+  recording. Outer graph callers must call ``SimulationContext.after_replay(num_steps)`` after every replay,
+  including the first, to publish simulation time and check asynchronous failures.
+* **Breaking:** Changed the :attr:`~isaaclab.sim.UsdFileCfg.scale` of a file in other units to apply on top of
+  the conversion to the stage's units. Remove a ``scale`` that only undid the units on Isaac Lab 3.0. A file whose
+  ``metersPerUnit`` contradicts its geometry now spawns at the size its metadata declares: correct the file's
+  metadata.
+* Changed :func:`~isaaclab.sim.utils.transforms.standardize_xform_ops` to leave the scale unchanged for a
+  ``xformOp:scale:unitsResolve`` attribute outside ``xformOpOrder``, which has no effect in USD, instead of
+  multiplying it into the scale.
+* Changed :func:`~isaaclab.sim.utils.stage.create_new_stage` to declare the Z-up, meter and kilogram conventions
+  of Isaac Lab stages, so that referenced files are converted to them.
+* Changed DC motor and neural actuator configs to author ``NewtonEffortSpeedClampingAPI`` instead of
+  ``NewtonDCMotorClampingAPI``, which ``newton-usd-schemas`` 0.9 deprecates. A kept asset actuator prim
+  with the deprecated schema now gets the replacement with its values unchanged.
+* Changed the minimum ``newton-usd-schemas`` version to 0.9.0, which Newton 1.9 requires for its
+  actuator schemas.
+
+Fixed
+^^^^^
+
+* Fixed resets requested from a visualizer or the UI being reported as terminated in
+  :class:`~isaaclab.envs.ManagerBasedRLEnv`, :class:`~isaaclab.envs.DirectRLEnv` and
+  :class:`~isaaclab.envs.DirectMARLEnv`. They are now reported as truncated without changing the task's
+  termination and timeout buffers used by reset-time metrics and curricula.
+* Fixed standalone URDF and MJCF conversion failing with "Cannot find a valid schema" for PhysX schemas such as
+  ``PhysicsJointStateAPI`` after the process had created prims. The ``importers`` extra now installs
+  ``physx-usd-schemas``.
+* Raised the ``rlinf`` extra's virtualenv minimum to 21.17.0 and the packaging override minimum to 26.3, the GR00T
+  Diffusers pin to 0.39.0, and the msgpack minimum in the pi0.5 client's documented command to 1.2.4 to select
+  upstream security fixes.
+* Raised the Pillow minimum to 13.0.0, GitPython to 3.2.1 and aiohttp to 3.14.5 (with yarl 1.25.1)
+  to select upstream security fixes, overriding Isaac Sim 6.2's older pins in source and wheel installations.
+* Fixed the Newton GL visualizer failing to start in a Wayland session with ``undefined symbol: glfwGetX11Window``.
+  Importing ``mujoco`` loaded the Python ``glfw`` package, which picks a Wayland-only GLFW in that session and made the
+  later ``imgui_bundle`` import fail. Isaac Lab uses MuJoCo only for physics, so importing ``isaaclab`` now
+  defaults ``MUJOCO_GL`` to ``disable``, matching the Isaac Lab Docker image. An existing ``MUJOCO_GL`` value is kept.
+* Fixed redundant Warp-NN compilation when PhysX and OVPhysX use Newton-native neural actuators at different
+  environment counts.
+* Fixed interactive pick-and-place launch commands to include the teleoperation extra.
+* Fixed demo and example install hints and gallery commands, which used ``uvx`` without the package index and
+  dependency overrides that Isaac Sim and Isaac Capture need. Hints now name the extras to install, and the gallery
+  builds ``uv run`` commands, which take those settings from the checkout.
+* Preserved USD asset path expressions during localization so conditional sublayers
+  in assets such as the Isaac Sim 6.3 UR10e compose correctly.
+* Fixed the play benchmarks loading the published checkpoint for another ``--agent`` configuration.
+* Fixed precision loss when converting mixed Python sequences to an explicit integer dtype.
+  Sequence and scalar conversion now follows PyTorch construction rules directly, including
+  rejecting overflowing integers and unsupported scalar element types instead of converting through NumPy.
+* Fixed repeated references to a frozen dataclass or container retaining unwrapped callable strings
+  during configuration construction. References now reuse the transformed value within the same declaring module context.
+* Fixed :func:`~isaaclab.sim.utils.find_global_fixed_joint_prim` missing an MJCF fixed-base joint whose world
+  endpoint targets the asset's non-rigid Xform, so ``fix_root_link=True`` no longer adds a second world joint.
+* Fixed ``fix_root_link=True`` raising ``RuntimeError`` in :func:`~isaaclab.sim.schemas.modify_articulation_root_properties`
+  when the root link's ``NewtonArticulationRootAPI`` properties come from a referenced layer. The former root's
+  properties are removed, and blocked when a referenced layer still provides them.
+* Fixed :func:`~isaaclab.sim.utils.resolve_matching_prims_from_source` traversing the whole stage without a clone
+  plan. A concrete path is looked up directly, and an expression walks only its source instance.
+* Relaxed :meth:`~isaaclab.sim.SimulationContext.set_camera_view` type hints to accept any float sequence.
+* Fixed startup activity labels staying active when a :class:`~isaaclab.utils.timer.Timer` fails to start or stop.
+* Fixed :func:`~isaaclab.utils.logger.configure_logging` truncating the log file when reconfigured within the
+  same second.
+* Unified legacy and backend articulation-root relocation so local and referenced properties moved completely
+  without leaving values, connections or relationship targets on the former root.
+* Fixed the simulation clock to count the physics steps integrated: :meth:`~isaaclab.physics.PhysicsManager.step` and
+  ``after_replay`` return them, so a Newton step folding the decimation loop counts each one, an idle step none, and
+  :meth:`~isaaclab.physics.PhysicsManager.get_simulation_time` (count times ``dt``) is no longer 0 on PhysX.
+* Fixed USD files referenced with :func:`~isaaclab.sim.utils.prims.add_usd_reference`, which includes those spawned
+  with :class:`~isaaclab.sim.UsdFileCfg`, ignoring their ``metersPerUnit`` and ``kilogramsPerUnit`` since Isaac Lab
+  3.0. A file in millimeters keeps its size, placement, mass, inertia, joint limits and drive gains in a meter
+  stage again. As with the Omniverse Metrics Assembler in Isaac Lab 2.3, a ``xformOp:scale:unitsResolve`` op on
+  the referencing prim converts the file's geometry, and the file stays referenced and unchanged.
+* Fixed :func:`~isaaclab.sim.utils.transforms.standardize_xform_ops` applying a ``xformOp:scale:unitsResolve`` op
+  twice when it follows a scale op, applying a referenced one again when the prim is standardized again, and
+  dropping the scale of a prim without a ``xformOp:scale`` op, such as one from a unitsResolve, single-axis scale
+  or transform op. Superseded transform attributes are removed regardless of their operation suffix.
+* Fixed :class:`~isaaclab.utils.buffers.CircularBuffer` silently broadcasting appended frames whose shape differs
+  from the first append, and reads with keys that are not one integer index per batch.
+* Fixed :meth:`~isaaclab.utils.buffers.DelayBuffer.set_time_lag` broadcasting a lag tensor that does not have one
+  entry per selected batch.
+* Fixed :func:`~isaaclab.utils.array.index_fill_` broadcasting Boolean masks that do not match the selected
+  dimension and truncating floating-point or complex indices.
+* Fixed :func:`~isaaclab.utils.array.convert_to_torch` losing precision when converting Python sequences to an
+  explicit integer or double-precision dtype.
+* Fixed :func:`~isaaclab.utils.images.normalize_depth` accepting ``max_depth`` or ``tanh_scale`` values that are
+  not positive and finite.
+* Fixed :class:`~isaaclab.utils.noise.NoiseModelWithAdditiveBias` failing on component-valued bias parameters when
+  reset before its first observation.
+* Fixed :class:`~isaaclab.utils.tensor_processors.DigitalFilter` with an empty feedback coefficient list ``A``
+  (FIR filters), and rejected an empty input coefficient list ``B``.
+* Fixed :func:`~isaaclab.utils.tensor_processors.clip` failing when both bounds are None.
+* Fixed :func:`~isaaclab.utils.dict.update_class_from_dict` failing on frozen dataclass members, which are now
+  rebuilt, and dropping values given as one-shot iterators.
+* Fixed :func:`~isaaclab.utils.dict.class_to_dict` and :func:`~isaaclab.utils.dict.update_class_from_dict` failing on
+  non-string dictionary keys.
+* Fixed :func:`~isaaclab.utils.dict.convert_dict_to_backend` ignoring an iterator ``array_types`` in nested dictionaries.
+* Fixed :func:`~isaaclab.utils.dict.update_dict` failing when a nested mapping replaces a non-mapping or read-only value.
+* Fixed :func:`~isaaclab.utils.string.callable_to_string` truncating lambdas at the first comma or line end, and
+  serializing callables nested under classes, such as ``collections:Counter.update`` or an inherited classmethod,
+  to a reference that does not resolve.
+* Fixed :func:`~isaaclab.utils.string.string_to_callable` and config strings not resolving dotted references
+  such as ``module:Outer.Inner``.
+* Fixed :func:`~isaaclab.utils.string.string_to_slice` rejecting ``repr`` output such as ``slice(None, -3, None)``
+  and accepting trailing text.
+* Fixed :func:`~isaaclab.utils.string.find_root_prim_path_from_regex` missing regex metacharacters such as
+  ``.``, ``+`` and ``\d``.
+* Fixed config construction failing on frozen dataclass members that hold callable strings. They are now rebuilt
+  with the wrapped value instead of assigned in place.
+* Fixed robot albedo textures that reference ``<UDIM>`` tiles, such as the Rizon 4s arm, failing to
+  load in the Newton viewer by updating Newton to the ``release-1.9`` commit that imports first-row
+  UDIM tiles as a shared atlas.
+
+
 51.0.0 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~~
 

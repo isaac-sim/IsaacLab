@@ -3,6 +3,25 @@ Changelog
 
 .. towncrier release notes start
 
+5.6.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :func:`~isaaclab_rl.utils.pretrained_checkpoint.get_pretrained_checkpoint_agent_entry_point` and
+  :func:`~isaaclab_rl.utils.pretrained_checkpoint.get_pretrained_checkpoint_agent_variant` to name published checkpoints.
+
+Fixed
+^^^^^
+
+* Fixed the RL-Games wrapper bootstrapping episodes that terminated and timed out on the same step, and the
+  Stable-Baselines3 wrapper bootstrapping time-outs of finite-horizon tasks. All wrappers now bootstrap only
+  time-outs that did not terminate, and only for infinite-horizon tasks.
+* Fixed ``--checkpoint pretrained`` loading the published checkpoint for another ``--agent`` configuration, such as
+  RSL-RL SAC or skrl IPPO. Those configurations now fetch their own checkpoint name and report when none is published.
+
+
 5.5.2 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~
 

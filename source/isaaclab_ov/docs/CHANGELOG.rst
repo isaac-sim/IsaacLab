@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+12.1.1 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed articulation-root relocation leaving authored properties on the former root by using the shared relocation operation.
+
+
 12.1.0 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~~
 

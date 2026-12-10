@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+4.0.2 (2026-12-10)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Accounted for captured physics steps and checked asynchronous failures after the first graph replay as well as later replays.
+
+
 4.0.1 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~
 
