@@ -14,7 +14,6 @@ import warnings
 from collections.abc import Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING
 
-import numpy as np
 import torch
 import warp as wp
 from prettytable import PrettyTable
@@ -103,8 +102,8 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
             )
         self._build_groups(resolved_cfgs, resolved_group_joints)
         selection = self._control.finalize_native_actuators(self)
-        # Per native group: (Newton actuator, parameter entry of each env and group joint, driven group joints).
-        self._newton_group_entries: dict[str, list[tuple[object, torch.Tensor, torch.Tensor]]] = {}
+        # Per native group: (Newton actuator, parameter entry of each env and group joint; -1 where not driven).
+        self._newton_group_entries: dict[str, list[tuple[object, torch.Tensor]]] = {}
         if self._native_group_names:
             if selection is None:
                 raise RuntimeError(
@@ -397,8 +396,8 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
         # Entry of each joint in every actuator's parameter arrays; -1 where the actuator does not drive it.
         actuator_entries = []
         for actuator in selection.actuators:
-            dofs = torch.from_numpy(actuator.indices.numpy().astype(np.int64)).to(self.device)
-            lookup_size = int(torch.cat((joint_dofs.flatten(), dofs)).max()) + 1
+            dofs = wp.to_torch(actuator.indices, requires_grad=False).to(self.device, dtype=torch.long)
+            lookup_size = max(int(joint_dofs.max()), int(dofs.max())) + 1
             lookup = torch.full((lookup_size,), -1, dtype=torch.long, device=self.device)
             lookup[dofs] = torch.arange(len(dofs), device=self.device)
             actuator_entries.append(lookup[joint_dofs])
@@ -409,16 +408,12 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
             matched = []
             for actuator, entries in zip(selection.actuators, actuator_entries):
                 entries = entries[:, joint_ids]
-                driven = (entries >= 0).any(dim=0)
-                if not driven.any():
-                    continue
-                if (entries[:, driven] < 0).any():
-                    raise RuntimeError(f"A Newton actuator drives joints of group '{name}' in only some environments.")
-                matched.append((actuator, entries, driven))
+                if (entries >= 0).any():
+                    matched.append((actuator, entries))
             if not matched:
                 raise RuntimeError(f"No Newton actuator drives any joint of group '{name}'.")
             self._newton_group_entries[name] = matched
-            self._groups[name] = matched[0][0] if len(matched) == 1 else tuple(actuator for actuator, _, _ in matched)
+            self._groups[name] = matched[0][0] if len(matched) == 1 else tuple(actuator for actuator, _ in matched)
 
     def _implicit_group_joint_indices(self) -> list[slice | torch.Tensor]:
         """Joint selectors of the implicit groups, consumed by backend implicit-DOF masks."""

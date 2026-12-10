@@ -617,7 +617,7 @@ def test_native_group_parameters_route_through_the_collection_door(env_ids):
 
 
 def test_native_group_parameters_index_shared_and_split_newton_actuators():
-    """Address the right storage entries when groups and Newton actuators do not line up."""
+    """Address the right storage entries when groups, environments and Newton actuators do not line up."""
     from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
 
     def actuator(dofs: list[int], kp: list[float]) -> _FakeNewtonActuator:
@@ -627,7 +627,7 @@ def test_native_group_parameters_index_shared_and_split_newton_actuators():
     # Model DOFs start at 4, stride 5 per environment, and are permuted against the public joint order.
     joint_dofs = torch.tensor([[6, 4, 5], [11, 9, 10]])
     outer = actuator([5, 6, 10, 11], [10.0, 11.0, 12.0, 13.0])  # joints 2 and 0
-    middle = actuator([9, 4], [20.0, 21.0])  # joint 1, environment 1 stored first
+    middle = actuator([9], [20.0])  # joint 1, environment 1 only
     control = NativeFakeActuatorControl()
     control.finalize_native_actuators = lambda collection: NewtonActuatorSelection(
         actuators=[outer, middle], joint_dof_indices=joint_dofs
@@ -644,7 +644,7 @@ def test_native_group_parameters_index_shared_and_split_newton_actuators():
     assert collection["span"] == (outer, middle)
     torch.testing.assert_close(read_group_parameter(collection, "first", "drive", "kp"), torch.tensor([[11.0], [13.0]]))
     torch.testing.assert_close(
-        read_group_parameter(collection, "span", "drive", "kp"), torch.tensor([[21.0, 10.0], [20.0, 12.0]])
+        read_group_parameter(collection, "span", "drive", "kp"), torch.tensor([[0.0, 10.0], [20.0, 12.0]])
     )
 
     write_group_parameter(
@@ -657,11 +657,11 @@ def test_native_group_parameters_index_shared_and_split_newton_actuators():
         joint_ids=torch.tensor([1]),
     )
     torch.testing.assert_close(wp.to_torch(outer.control.kp), torch.tensor([10.0, 11.0, 99.0, 13.0]))
-    torch.testing.assert_close(wp.to_torch(middle.control.kp), torch.tensor([20.0, 21.0]))
+    torch.testing.assert_close(wp.to_torch(middle.control.kp), torch.tensor([20.0]))
 
     write_group_parameter(collection, "span", "drive", "kp", torch.tensor([[1.0, 2.0], [3.0, 4.0]]))
     torch.testing.assert_close(wp.to_torch(outer.control.kp), torch.tensor([2.0, 11.0, 4.0, 13.0]))
-    torch.testing.assert_close(wp.to_torch(middle.control.kp), torch.tensor([3.0, 1.0]))
+    torch.testing.assert_close(wp.to_torch(middle.control.kp), torch.tensor([3.0]))
 
 
 def test_overlapping_groups_are_rejected():

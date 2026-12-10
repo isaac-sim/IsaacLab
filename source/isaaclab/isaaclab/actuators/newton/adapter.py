@@ -378,10 +378,11 @@ def read_group_parameter(collection: ActuatorCollection, name: str, component: s
             the parameter is shared instead of stored per actuator DOF.
     """
     values: torch.Tensor | None = None
-    for parameter, entries, driven in _group_parameter_owners(collection, name, component, attr):
+    for parameter, entries in _group_parameter_owners(collection, name, component, attr):
         if values is None:
             values = torch.zeros((*entries.shape, *parameter.shape[1:]), dtype=parameter.dtype, device=parameter.device)
-        values[:, driven] = parameter[entries[:, driven]]
+        driven = entries >= 0
+        values[driven] = parameter[entries[driven]]
     return values
 
 
@@ -406,9 +407,10 @@ def write_group_parameter(
         name: Actuator group name.
         component: Component kind: ``"drive"``, ``"delay"``, or ``"clamping"``.
         attr: Parameter name on that component (e.g. ``"kp"``, ``"max_effort"``).
-        values: New values, shape ``(len(env_ids), len(joint_ids))``. Units
-            follow the addressed parameter.
-        env_ids: Environment indices to update. Defaults to all environments.
+        values: New values, shape ``(num_selected_envs, num_selected_joints)``
+            or broadcastable to it. Units follow the addressed parameter.
+        env_ids: Environment indices or boolean mask of shape ``(num_instances,)``
+            to update. Defaults to all environments.
         joint_ids: Group-local joint indices to update. Defaults to all of
             the group's joints.
 
@@ -420,30 +422,31 @@ def write_group_parameter(
         env_ids = env_ids.to(device)
     if joint_ids is not None:
         joint_ids = joint_ids.to(device, dtype=torch.long)
-    for parameter, entries, driven in _group_parameter_owners(collection, name, component, attr):
+    for parameter, entries in _group_parameter_owners(collection, name, component, attr):
         if env_ids is not None:
             entries = entries[env_ids]
         if joint_ids is not None:
-            entries, driven = entries[:, joint_ids], driven[joint_ids]
-        values = values.to(device, dtype=parameter.dtype).expand(*entries.shape, *parameter.shape[1:])
-        parameter[entries[:, driven]] = values[:, driven]
+            entries = entries[:, joint_ids]
+        driven = entries >= 0
+        owner_values = values.to(device, dtype=parameter.dtype).expand(*entries.shape, *parameter.shape[1:])
+        parameter[entries[driven]] = owner_values[driven]
 
 
 def _group_parameter_owners(
     collection: ActuatorCollection, name: str, component: str, attr: str
-) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+) -> list[tuple[torch.Tensor, torch.Tensor]]:
     """Resolve the live storage exposing ``attr`` for one native group.
 
-    Returns, per owning actuator, the parameter storage as a tensor, the entry of
-    each environment and group joint along its leading axis, and the mask of group
-    joints that actuator drives.
+    Returns, per owning actuator, the parameter storage as a tensor and the entry of
+    each environment and group joint along its leading axis (-1 where the actuator
+    does not drive that joint).
     """
     if name not in collection._groups:
         raise KeyError(name)
     if name not in collection._native_group_names:
         raise ValueError(f"Actuator group '{name}' is not executed by Newton actuators.")
     owners = []
-    for actuator, entries, driven in collection._newton_group_entries[name]:
+    for actuator, entries in collection._newton_group_entries[name]:
         owner = resolve_actuator_component(actuator, component, attr)
         if owner is None:
             continue
@@ -451,7 +454,7 @@ def _group_parameter_owners(
         # Shared parameters (e.g. lookup tables) hold no entry per driven DOF, so the entries cannot index them.
         if not isinstance(parameter, wp.array) or parameter.shape[0] != actuator.indices.shape[0]:
             raise ValueError(f"Parameter '{attr}' of {type(owner).__name__} is not stored per actuator DOF.")
-        owners.append((wp.to_torch(parameter, requires_grad=False), entries, driven))
+        owners.append((wp.to_torch(parameter, requires_grad=False), entries))
     if not owners:
         raise ValueError(f"No Newton actuator exposes parameter ('{component}', '{attr}').")
     return owners
