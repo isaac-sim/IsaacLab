@@ -117,7 +117,7 @@ def _resolve_checkpoint(
     if args_cli.checkpoint == "pretrained":
         if isinstance(agent_cfg, (RslRlSacRunnerCfg, RslRlSuperMimicRunnerCfg)):
             raise ValueError("Published checkpoints are PPO policies and cannot be loaded by OffPolicyRunner agents.")
-        return resolve_published_checkpoint("rsl_rl", args_cli.task, env_cfg)
+        return resolve_published_checkpoint("rsl_rl", args_cli.task, env_cfg, args_cli.agent)
     if args_cli.checkpoint and os.path.isdir(args_cli.checkpoint):
         return get_checkpoint_path(
             os.path.dirname(args_cli.checkpoint), os.path.basename(args_cli.checkpoint), agent_cfg.load_checkpoint
@@ -135,7 +135,8 @@ def export_rsl_rl_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: R
         agent_cfg.load_checkpoint = args_cli.checkpoint
     if args_cli.experiment_name is not None:
         agent_cfg.experiment_name = args_cli.experiment_name
-    agent_cfg.device = args_cli.device
+    if args_cli.device is not None:
+        agent_cfg.device = args_cli.device
 
     env_cfg.scene.num_envs = 1
     # certain randomizations occur in the environment initialization so we set the seed here

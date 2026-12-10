@@ -291,7 +291,6 @@ def main():
         )
 
     env_cfg, _ = resolve_task_config(env_name, "")
-    env_cfg.sim.device = args_cli.device
     env_cfg.scene.num_envs = num_envs
 
     # extract success checking function to invoke in the main loop

@@ -98,7 +98,7 @@ def define_markers() -> "VisualizationMarkers":
 
 def main():
     """Main function."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
     scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=0.0)
     scene_cfg.world = AssetBaseCfg(prim_path="/World")
     with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):

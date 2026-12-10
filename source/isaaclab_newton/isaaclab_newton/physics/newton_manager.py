@@ -12,7 +12,6 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
 import warp as wp
 from newton import Axis, Contacts, ModelBuilder, ModelFlags, State
 from newton.selection import ArticulationView
@@ -99,26 +98,17 @@ class NewtonManager(PhysicsManager):
 
     @classmethod
     def setup_deformable_body(cls, prim: Any, deformable_type: str, sim_mesh_prim: Any, vis_mesh_prim: Any) -> None:
-        """Apply Newton's token deformable anchor schemas and sync the visual mesh geometry."""
+        """Apply Newton's deformable anchor schemas.
+
+        Volume visual meshes keep their authored topology; scene data embeds their vertices in the
+        simulation tetrahedra. Surface visual meshes take the simulation mesh topology.
+        """
         sim_mesh_path = sim_mesh_prim.GetPath().pathString
         token = "PhysicsVolumeDeformableSimAPI" if deformable_type == "volume" else "PhysicsSurfaceDeformableSimAPI"
         if not sim_mesh_prim.AddAppliedSchema(token):
             raise RuntimeError(f"Failed to set {deformable_type} deformable sim API on prim '{sim_mesh_path}'.")
-        # Newton renders the simulation mesh directly: overwrite the visual mesh geometry until
-        # separate visual/simulation meshes are supported.
-        vis_mesh = UsdGeom.Mesh(vis_mesh_prim)
-        if deformable_type == "volume":
-            tet_mesh = UsdGeom.TetMesh(sim_mesh_prim)
-            surface_indices = tet_mesh.GetSurfaceFaceVertexIndicesAttr().Get()
-            if surface_indices is None or len(surface_indices) == 0:
-                raise ValueError(
-                    f"Deformable body at '{prim.GetPath().pathString}' has no surface indices on its TetMesh"
-                    " prim; cannot sync to visual mesh."
-                )
-            vis_mesh.GetPointsAttr().Set(tet_mesh.GetPointsAttr().Get())
-            vis_mesh.GetFaceVertexIndicesAttr().Set(np.asarray(surface_indices).flatten())
-            vis_mesh.GetFaceVertexCountsAttr().Set([3] * len(surface_indices))
-        else:
+        if deformable_type == "surface":
+            vis_mesh = UsdGeom.Mesh(vis_mesh_prim)
             sim_mesh = UsdGeom.Mesh(sim_mesh_prim)
             vis_mesh.GetFaceVertexIndicesAttr().Set(sim_mesh.GetFaceVertexIndicesAttr().Get())
             vis_mesh.GetFaceVertexCountsAttr().Set(sim_mesh.GetFaceVertexCountsAttr().Get())
@@ -207,12 +197,18 @@ class NewtonManager(PhysicsManager):
         if sim is None or not sim.is_playing():
             return 0
         self.backend.step()
-        return self.after_replay(1)
+        steps = self.after_replay(1)
+        return 0 if self.backend.device.is_capturing else steps
 
     def after_replay(self, num_steps: int) -> int:
         """Publish that the bodies moved, and return the physics steps of the decimation loops the calls ran."""
         self._mark_transforms_changed()
         return num_steps * (self.backend.decimation if self.backend.handles_decimation() else 1)
+
+    def check_step(self) -> None:
+        """Check completed device work, including outer graph replays, after publishing state and time."""
+        if self.backend is not None and not self.backend.device.is_capturing:
+            self.backend.solver_ops.check_step(self._cfg.debug_mode)
 
     def close(self) -> None:
         """Clean up Newton physics resources."""
@@ -567,14 +563,21 @@ class NewtonManager(PhysicsManager):
         if kinds == backend.solver_observables.kinds:
             return
         backend.solver_observables = backend.solver_observables.select(kinds) if kinds else None
+        diagnostic = (
+            backend.solver_ops.diagnostic_kinds & backend.solver.supported_observables
+            if self._cfg.debug_mode
+            else frozenset()
+        )
+        step_kinds = kinds | diagnostic
+        backend.step_observables = backend.step_observables.select(step_kinds) if step_kinds else None
         if backend.contact_observables is not None:
             backend.contact_observables = backend.contact_observables.select(
-                kinds | SensorContact.solver_observable_kinds
+                step_kinds | SensorContact.solver_observable_kinds
             )
         backend.invalidate_graph()
 
     def get_solver_observables(self) -> SolverBase.Observables | None:
-        """Return the outputs populated by each solver substep, or ``None`` when unrequested."""
+        """Return caller-requested outputs populated by each solver substep, or ``None`` when unrequested."""
         return self.backend.solver_observables if self.backend is not None else None
 
     def get_scene_data_provider(self) -> SceneDataProvider:

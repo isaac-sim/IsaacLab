@@ -52,13 +52,7 @@ def main(args: argparse.Namespace):
 
     # train on each environment
     for env_name in TEST_RL_ENVS:
-        # print a colored output to catch the attention of the user
-        # this should be a multi-line print statement
-        print("\033[91m==============================================\033[0m")
-        print("\033[91m==============================================\033[0m")
-        print(f"\033[91mTraining on {env_name} with {args.lib_name}...\033[0m")
-        print("\033[91m==============================================\033[0m")
-        print("\033[91m==============================================\033[0m")
+        print(f"\nTraining on {env_name} with {args.lib_name}...\n")
 
         # run the training script
         subprocess.run(

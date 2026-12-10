@@ -3,16 +3,11 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""OpenXR teleoperation devices (legacy).
+"""XR anchor configuration forwarded from :mod:`isaaclab_teleop` (legacy).
 
 .. deprecated::
-    This package has moved to :mod:`isaaclab_teleop.deprecated.openxr`.
-    Please migrate to :mod:`isaaclab_teleop` which provides the
-    :class:`~isaaclab_teleop.IsaacTeleopDevice` as a replacement.
-
-    Imports from this package will continue to work for backwards
-    compatibility.  Individual class constructors emit
-    :class:`DeprecationWarning` at instantiation time.
+    Import :class:`~isaaclab_teleop.XrCfg`, ``XrAnchorRotationMode`` and
+    :func:`~isaaclab_teleop.remove_camera_configs` from :mod:`isaaclab_teleop`.
 """
 
 from ...utils.module import lazy_export

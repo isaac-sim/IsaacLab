@@ -3,6 +3,173 @@ Changelog
 
 .. towncrier release notes start
 
+54.0.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added short names to ``--agent`` in the benchmark play entry points, matching training and playback.
+* Added ``PhysicsManager.check_step()`` to check asynchronous physics failures after publishing completed state
+  and simulation time, including outer graph replays.
+* Added :func:`isaaclab.sim.utils.make_ancestors_uninstanceable`, which disables instancing on the instances
+  enclosing a prim so the prim is no longer an instance proxy.
+* Added a ``variants`` argument to :func:`~isaaclab.sim.utils.prims.create_prim` and
+  :func:`~isaaclab.sim.utils.prims.add_usd_reference` that selects variants of the referenced file before its
+  units are converted.
+
+Changed
+^^^^^^^
+
+* Defined the ``--device``, ``--viz``, ``--verbose``, ``--info``, ``--deterministic`` and ``--max_visible_envs``
+  launcher options in :mod:`isaaclab.app` instead of the Kit launcher. :func:`~isaaclab.app.add_launcher_args`
+  adds the same options as before.
+* Changed ``--viz`` to no longer set ``visualizer_explicit`` on the parsed arguments. Nothing reads it, and it
+  was already documented as removed; check ``args_cli.visualizer`` instead.
+* Switched the optional Newton Neural dependency to the PyPI wheel and exposed the
+  ``newton-neural`` extra in published Isaac Lab wheels.
+* Changed the ``PhysicsManager.step()`` contract to count only completed physics steps, returning zero during graph
+  recording. Outer graph callers must call ``SimulationContext.after_replay(num_steps)`` after every replay,
+  including the first, to publish simulation time and check asynchronous failures.
+* **Breaking:** ``--device`` now defaults to ``None``, so a task's ``SimulationCfg.device`` selects the simulation
+  device unless ``--device`` is given; macOS still runs on the CPU when it is omitted. Scripts that copy
+  ``args_cli.device`` into a configuration before :func:`~isaaclab.app.launch_simulation` should drop the copy, since
+  launching applies an explicit ``--device``, and read the device from ``env.device`` or after launch instead.
+* **Breaking:** Changed the :attr:`~isaaclab.sim.UsdFileCfg.scale` of a file in other units to apply on top of
+  the conversion to the stage's units. Remove a ``scale`` that only undid the units on Isaac Lab 3.0. A file whose
+  ``metersPerUnit`` contradicts its geometry now spawns at the size its metadata declares: correct the file's
+  metadata.
+* Changed :func:`~isaaclab.sim.utils.transforms.standardize_xform_ops` to leave the scale unchanged for a
+  ``xformOp:scale:unitsResolve`` attribute outside ``xformOpOrder``, which has no effect in USD, instead of
+  multiplying it into the scale.
+* Changed :func:`~isaaclab.sim.utils.stage.create_new_stage` to declare the Z-up, meter and kilogram conventions
+  of Isaac Lab stages, so that referenced files are converted to them.
+* Changed DC motor and neural actuator configs to author ``NewtonEffortSpeedClampingAPI`` instead of
+  ``NewtonDCMotorClampingAPI``, which ``newton-usd-schemas`` 0.9 deprecates. A kept asset actuator prim
+  with the deprecated schema now gets the replacement with its values unchanged.
+* Changed the minimum ``newton-usd-schemas`` version to 0.9.0, which Newton 1.9 requires for its
+  actuator schemas.
+
+Removed
+^^^^^^^
+
+* Removed the deprecated Kit XR OpenXR devices and retargeters from :mod:`isaaclab.devices.openxr`
+  (``OpenXRDevice``, ``ManusVive`` and the ``retargeters`` package). Use :class:`~isaaclab_teleop.IsaacTeleopDevice`
+  with ``--ovxr``. :mod:`isaaclab.devices.openxr` keeps only the ``XrCfg`` and ``remove_camera_configs`` forwards.
+* Removed :mod:`isaaclab.ui.xr_widgets` and ``PinkIKControllerCfg.xr_enabled``, which drew Kit XR widgets.
+* Removed the ``xr`` option of :class:`~isaaclab.benchmark.BenchmarkLauncherConfig` and the Kit XR handling of the
+  ``/isaaclab/xr/enabled`` and ``/isaaclab/xr/auto_start`` settings in
+  :class:`~isaaclab.sim.SimulationContext` and :class:`~isaaclab.markers.VisualizationMarkers`.
+
+Fixed
+^^^^^
+
+* Fixed resets requested from a visualizer or the UI being reported as terminated in
+  :class:`~isaaclab.envs.ManagerBasedRLEnv`, :class:`~isaaclab.envs.DirectRLEnv` and
+  :class:`~isaaclab.envs.DirectMARLEnv`. They are now reported as truncated without changing the task's
+  termination and timeout buffers used by reset-time metrics and curricula.
+* Fixed standalone URDF and MJCF conversion failing with "Cannot find a valid schema" for PhysX schemas such as
+  ``PhysicsJointStateAPI`` after the process had created prims. The ``importers`` extra now installs
+  ``physx-usd-schemas``.
+* Fixed the Mimic locomanipulation occupancy-map utilities failing with ``No module named 'cv2'`` without Isaac Sim.
+  The ``mimic`` extra now installs ``opencv-python-headless-noffmpeg``, the OpenCV build Isaac Sim uses.
+* Raised the ``rlinf`` extra's virtualenv minimum to 21.17.0 and the packaging override minimum to 26.3, the GR00T
+  Diffusers pin to 0.39.0, and the msgpack minimum in the pi0.5 client's documented command to 1.2.4 to select
+  upstream security fixes.
+* Raised the Pillow minimum to 13.0.0, GitPython to 3.2.1 and aiohttp to 3.14.5 (with yarl 1.25.1)
+  to select upstream security fixes, overriding Isaac Sim 6.2's older pins in source and wheel installations.
+* Fixed the Newton GL visualizer failing to start in a Wayland session with ``undefined symbol: glfwGetX11Window``.
+  Importing ``mujoco`` loaded the Python ``glfw`` package, which picks a Wayland-only GLFW in that session and made the
+  later ``imgui_bundle`` import fail. Isaac Lab uses MuJoCo only for physics, so importing ``isaaclab`` now
+  defaults ``MUJOCO_GL`` to ``disable``, matching the Isaac Lab Docker image. An existing ``MUJOCO_GL`` value is kept.
+* Fixed redundant Warp-NN compilation when PhysX and OVPhysX use Newton-native neural actuators at different
+  environment counts.
+* Fixed interactive pick-and-place launch commands to include the teleoperation extra.
+* Fixed demo and example install hints and gallery commands, which used ``uvx`` without the package index and
+  dependency overrides that Isaac Sim and Isaac Capture need. Hints now name the extras to install, and the gallery
+  builds ``uv run`` commands, which take those settings from the checkout.
+* Preserved USD asset path expressions during localization so conditional sublayers
+  in assets such as the Isaac Sim 6.3 UR10e compose correctly.
+* Fixed workflows replacing a task's simulation device, such as the CPU device that surface-gripper tasks require,
+  with ``cuda:0`` when ``--device`` is omitted.
+* Fixed USD files referenced with :func:`~isaaclab.sim.utils.prims.add_usd_reference`, which includes those spawned
+  with :class:`~isaaclab.sim.UsdFileCfg`, ignoring their ``metersPerUnit`` and ``kilogramsPerUnit`` since Isaac Lab
+  3.0. A file in millimeters keeps its size, placement, mass, inertia, joint limits and drive gains in a meter
+  stage again. As with the Omniverse Metrics Assembler in Isaac Lab 2.3, a ``xformOp:scale:unitsResolve`` op on
+  the referencing prim converts the file's geometry, and the file stays referenced and unchanged.
+* Fixed :func:`~isaaclab.sim.utils.transforms.standardize_xform_ops` applying a ``xformOp:scale:unitsResolve`` op
+  twice when it follows a scale op, applying a referenced one again when the prim is standardized again, and
+  dropping the scale of a prim without a ``xformOp:scale`` op, such as one from a unitsResolve, single-axis scale
+  or transform op. Superseded transform attributes are removed regardless of their operation suffix.
+* Fixed robot albedo textures that reference ``<UDIM>`` tiles, such as the Rizon 4s arm, failing to
+  load in the Newton viewer by updating Newton to the ``release-1.9`` commit that imports first-row
+  UDIM tiles as a shared atlas.
+
+
+53.0.0 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`~isaaclab.app.SimulationLauncher.resolve_configs`, which :func:`~isaaclab.app.launch_simulation`
+  calls for each required runtime before any runtime starts, so a backend's launcher can derive its settings from
+  every declared consumer. The core launcher no longer contains OVRTX startup-mode policy.
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab.envs.ManagerBasedEnv`, :class:`~isaaclab.envs.ManagerBasedRLEnv`, and
+  :class:`~isaaclab.envs.DirectRLEnv` to clear ``extras["images"]`` at the start of each step and reset, like
+  ``extras["final_obs"]``, so images a task publishes are logged once by RL libraries that read them, such as RSL-RL.
+* Resolve OVRTX startup modes from the complete launch configuration, including nested sensors, viewer cameras,
+  and tensor-processor inputs, before constructing runtime consumers.
+* Changed the RSL-RL benchmark early-stop wrapper to close each success-rate iteration from the runner's
+  ``iteration_callbacks`` instead of counting environment steps. On convergence the converged iteration is now
+  logged and saved before training stops.
+* Changed the default Isaac Sim asset release from 6.2 to 6.3 in the asset root resolution, the Kit app files, the
+  China mirror profile and the documentation links.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the automatic Torch inference fallback from neural actuators, and the export of TorchScript
+  files to ONNX. The network file's extension selects the runtime: an ``.onnx`` file runs with Warp-NN and fails at
+  initialization on unsupported operators or shapes; any other file is a TorchScript module that Torch runs, which a
+  CUDA graph cannot record. Replace the legacy ANYdrive ``anydrive_3_lstm_jit.pt`` asset with
+  ``anydrive_3_lstm.onnx`` in the same directory to keep Warp-NN.
+
+Fixed
+^^^^^
+
+* Fixed the console logging handlers installed by :func:`~isaaclab.app.launch_simulation` to write to the current
+  ``sys.stdout`` / ``sys.stderr``. A handler installed while the notebooks hid simulation output in a temporary file
+  kept that file after it closed, so a later log record, such as the cached checkpoint notice on a notebook rerun,
+  printed a ``ValueError: I/O operation on closed file`` logging traceback.
+* Fixed :func:`~isaaclab.utils.assets.retrieve_file_path` leaving rewritten USD layers in the temporary
+  directory after exit. They are now removed at process exit unless ``download_dir`` is given.
+* Fixed :class:`~isaaclab.benchmark.recorders.VersionInfoRecorder` recording no MuJoCo version when MuJoCo 4.1 or
+  later is installed, which ships as ``mujoco-core``.
+* Fixed :func:`~isaaclab.sim.schemas.define_deformable_body_properties` overwriting the authored visual topology
+  of Newton volume deformables and invalidating their texture coordinates.
+* Fixed volume deformable visual embedding rejecting every tetrahedron of sub-millimeter bodies, failing for
+  large meshes with vertices far outside the simulation hull, and warning for vertices only marginally outside it.
+* Fixed pre-tetrahedralized volume deformables with an authored but empty visual mesh failing setup; the mesh now
+  takes the tetrahedral surface.
+* Fixed the play benchmarks loading the published checkpoint for another ``--agent`` configuration.
+* Fixed late camera render-setting errors by validating type-name/value pairs before camera startup.
+  A setting left as a string by a shell-stripped command-line override gets quoting guidance.
+* Fixed regex clone-source resolution with ``resolve_prim_path_mapping``, preserving every matching
+  hierarchy and destination occurrence.
+* Fixed the simulation clock to count the physics steps integrated: :meth:`~isaaclab.physics.PhysicsManager.step` and
+  ``after_replay`` return them, so a Newton step folding the decimation loop counts each one, an idle step none, and
+  :meth:`~isaaclab.physics.PhysicsManager.get_simulation_time` (count times ``dt``) is no longer 0 on PhysX.
+* Fixed the Windows CLI passing quoted arguments to ``.bat`` launchers, such as ``python.bat -c "import sys"``,
+  with escaped quotes that ``cmd.exe`` split into several arguments.
+* Fixed the RSL-RL benchmark early-stop wrapper for ``rsl-rl-lib-extras`` 6.1, which leaves the runner
+  iteration unset until the first update; it no longer saves ``model_None.pt`` or fails counting iterations.
+
+
 52.0.0 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~~
 

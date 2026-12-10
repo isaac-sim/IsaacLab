@@ -200,7 +200,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene) -> 
 def main() -> None:
     """Launch the robot zoo showcase."""
     torch.manual_seed(42)
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005)
     with launch_simulation(sim_cfg, args_cli) as physics_cfg:
         if isinstance(physics_cfg, NewtonCfg) and isinstance(physics_cfg.solver_cfg, MJWarpSolverCfg):
             physics_cfg.solver_cfg.integrator = "implicitfast"

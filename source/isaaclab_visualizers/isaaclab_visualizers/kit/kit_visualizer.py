@@ -65,8 +65,8 @@ class KitVisualizer(BaseVisualizer):
         """
         super().__init__(cfg)
         settings = get_settings_manager()
-        # Livestreaming and XR need Kit and have no replacement yet, so they do not warn.
-        if not (settings.get("/isaaclab/livestream") or settings.get("/isaaclab/xr/enabled")):
+        # Livestreaming needs Kit and has no replacement yet, so it does not warn.
+        if not settings.get("/isaaclab/livestream"):
             warnings.warn(
                 "The Kit visualizer (KitBackendCfg, '--viz kit') is deprecated and will be removed in 3.2. Use the"
                 " Newton GL visualizer (NewtonGLBackendCfg, '--viz newton_gl') for the interactive window,"
@@ -451,8 +451,8 @@ class KitVisualizer(BaseVisualizer):
                 self.kit_manager_visualizers[source.manager_name] = DirectScalarLiveVisualizer(source)
 
     def pumps_app_update(self) -> bool:
-        """KitVisualizer calls app.update() in step(), so render() should not do it again."""
-        return True
+        """Headless Kit updates on capture; only a windowed step updates the app."""
+        return not self._runtime_headless
 
     def set_camera_view(
         self, eye: tuple[float, float, float] | list[float], target: tuple[float, float, float] | list[float]

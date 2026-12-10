@@ -234,8 +234,6 @@ def _launcher_argv(launcher: BenchmarkLauncherConfig) -> list[str]:
         argv.append("--deterministic")
     _append_value(argv, "--kit_args", launcher.kit_args)
     _append_value(argv, "--livestream", launcher.livestream)
-    if launcher.xr:
-        argv.append("--xr")
     if launcher.verbose:
         argv.append("--verbose")
     if launcher.info:

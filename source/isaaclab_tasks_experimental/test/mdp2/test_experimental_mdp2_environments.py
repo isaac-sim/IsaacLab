@@ -3,7 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Smoke tests that build and step every registered experimental MDP2 task on Newton MJWarp."""
+"""Smoke tests that build and step every registered experimental MDP2 task on Newton MJWarp, and on OvPhysX those
+that support it."""
 
 import gymnasium as gym
 import isaaclab_tasks_experimental  # noqa: F401
@@ -33,9 +34,25 @@ NUM_GRAPHS = {
 which Newton runs inside the graph."""
 
 
-@pytest.mark.parametrize("task_name", MDP2_TASKS)
-def test_mdp2_environment_resets_and_steps(task_name):
-    env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=newton_mjwarp"])
+OVPHYSX_TASKS = [
+    "Isaac-Ant-MDP2",
+    "Isaac-Cartpole-Camera-MDP2",
+    "Isaac-Cartpole-MDP2",
+    "Isaac-Humanoid-MDP2",
+    "Isaac-Reach-Franka-MDP2",
+    "Isaac-Reach-SO101-MDP2",
+    "Isaac-Reach-UR10-MDP2",
+]
+"""Tasks without terms that write Newton's model, such as material or gravity events."""
+
+
+@pytest.mark.parametrize(
+    ("task_name", "physics"),
+    [pytest.param(task, "newton_mjwarp", id=task) for task in MDP2_TASKS]
+    + [pytest.param(task, "ovphysx", id=f"{task}-ovphysx", marks=pytest.mark.ov) for task in OVPHYSX_TASKS],
+)
+def test_mdp2_environment_resets_and_steps(task_name, physics):
+    env_cfg, _ = resolve_task_config(task_name, None, overrides=[f"physics={physics}"])
     env_cfg.sim.device = "cuda:0"
     env_cfg.scene.num_envs = 4
     env = gym.make(task_name, cfg=env_cfg)
@@ -56,53 +73,8 @@ def test_mdp2_environment_resets_and_steps(task_name):
         for before, after in zip(times, times[1:]):
             assert after - before == pytest.approx(env.unwrapped.step_dt)
         # The second step captured the step's graphs.
-        if task_name in NUM_GRAPHS:
+        if physics == "newton_mjwarp" and task_name in NUM_GRAPHS:
             assert env.unwrapped.num_graphs == NUM_GRAPHS[task_name]
-    finally:
-        env.close()
-
-
-@pytest.mark.parametrize("disabled", [None, "action_rate", "joint_vel"])
-def test_reach_curriculum_sets_reward_weights_at_first_reset_after_threshold(disabled):
-    """The Reach curriculum keeps its reward weights until the first reset after its step threshold, then sets them
-    in every world, from a captured step. It skips a reward that the task disables and leaves every other weight
-    unchanged."""
-    task_name = "Isaac-Reach-Franka-MDP2"
-    env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=newton_mjwarp"])
-    env_cfg.sim.device = "cuda:0"
-    env_cfg.scene.num_envs = 4
-    env_cfg.curriculum_after_steps = 5
-    # Episodes of four steps: the first resets come before the threshold, the next ones after it.
-    step_dt = env_cfg.sim.dt * env_cfg.decimation
-    time_limit = mdp2.TimeLimit(episode_length_s=4 * step_dt)
-    rewards = {**env_cfg.task.rewards, **({disabled: None} if disabled else {})}
-    terminations = {**env_cfg.task.terminations, "time_out": time_limit}
-    env_cfg.task = replace(env_cfg.task, rewards=rewards, terminations=terminations)
-    env = gym.make(task_name, cfg=env_cfg)
-    try:
-        unwrapped = env.unwrapped
-        indices = {op.use: op.index for op in unwrapped.mdp.ops[mdp2.Phase.REWARDS]}
-        names = [name for name in ("action_rate", "joint_vel") if name != disabled]
-        assert f"rewards.{disabled}" not in indices
-        weights = unwrapped.state.reward_weights.torch
-        initial, final = weights.clone(), weights.clone()
-        for name in names:
-            final[:, indices[f"rewards.{name}"]] = getattr(env_cfg, f"curriculum_{name}")
-
-        env.reset(seed=0)
-        actions = torch.zeros(env.action_space.shape, device=unwrapped.device)
-        early_reset, applied_at = False, None
-        for step in range(1, 13):
-            _, _, terminated, truncated, _ = env.step(actions)
-            resetting = bool((terminated | truncated).any())
-            early_reset |= resetting and step <= env_cfg.curriculum_after_steps
-            if applied_at is None and resetting and step > env_cfg.curriculum_after_steps:
-                applied_at = step
-            expected = final if applied_at is not None else initial
-            torch.testing.assert_close(weights, expected, msg=f"weights after step {step}")
-        assert early_reset and applied_at is not None
-        # Steps after the first replay the captured graphs, so the curriculum ran inside one.
-        assert applied_at > 1 and unwrapped.num_graphs > 0
     finally:
         env.close()
 
@@ -121,3 +93,31 @@ def test_locomotion_world_configs_must_share_gear_ratios():
     with pytest.raises(ValueError, match="gear ratios"):
         gym.make(task_name, cfg=env_cfg)
     assert SimulationContext.instance() is None
+
+
+@pytest.mark.parametrize(
+    "physics", ["newton_mjwarp", pytest.param("ovphysx", marks=pytest.mark.ov)], ids=["newton_mjwarp", "ovphysx"]
+)
+def test_ended_episodes_start_from_the_reset_state(physics):
+    """A world whose Ant fell restarts at its reset pose, which the observations of the step that reset it see,
+    also where the asset reads its data from the simulation when it is read."""
+    task_name = "Isaac-Ant-MDP2"
+    env_cfg, _ = resolve_task_config(task_name, None, overrides=[f"physics={physics}"])
+    env_cfg.sim.device = "cuda:0"
+    env_cfg.scene.num_envs = 4
+    env = gym.make(task_name, cfg=env_cfg)
+    try:
+        env.reset(seed=0)
+        robot = env.unwrapped.scene["robot"]
+        actions = torch.zeros(env.action_space.shape, device=env.unwrapped.device)
+        env.step(actions)
+        pose = robot.data.root_link_pose_w.torch.clone()
+        pose[0, 2] = 0.1
+        robot.write_root_link_pose_to_sim_index(root_pose=pose[:1], env_ids=[0])
+        obs, _, terminated, _, _ = env.step(actions)
+        assert terminated.tolist() == [True, False, False, False]
+        height = robot.data.default_root_pose.torch[0, 2].item()
+        assert robot.data.root_link_pose_w.torch[0, 2].item() == pytest.approx(height)
+        assert obs["policy"][0, 0].item() == pytest.approx(height)
+    finally:
+        env.close()
