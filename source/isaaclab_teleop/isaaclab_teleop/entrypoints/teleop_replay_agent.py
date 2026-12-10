@@ -440,7 +440,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # Enable external camera rendering by default so the replay mimics the production teleop env (perf
     # parity with live camera rendering); ``--disable_external_cameras`` turns it off. The
     # ``--enable_cameras`` CLI flag was removed in Isaac Lab 3.0 (see #6656), so pass the intent to
-    # the launcher; this selects a camera-rendering experience that provides RTX/DLSS.
+    # the launcher.
     # Everywhere else we read ``args_cli.disable_external_cameras`` directly.
     args_cli.enable_cameras = not args_cli.disable_external_cameras
 

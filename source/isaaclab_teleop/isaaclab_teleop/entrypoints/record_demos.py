@@ -234,7 +234,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     # Enable external camera rendering by default (``--disable_external_cameras`` turns it off). The
     # ``--enable_cameras`` CLI flag was removed in Isaac Lab 3.0 (see #6656), so pass the intent to
-    # the launcher; this selects a camera-rendering experience that provides RTX/DLSS support.
+    # the launcher.
     # Everywhere else we read ``args_cli.disable_external_cameras`` directly.
     args_cli.enable_cameras = not args_cli.disable_external_cameras
     if args_cli.ovxr_step_hz is not None:

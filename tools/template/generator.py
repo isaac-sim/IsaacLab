@@ -356,7 +356,6 @@ def generate(specification: dict) -> None:
         assert specification["authors"] and all(author.strip() for author in specification["authors"]), (
             "At least one author is required"
         )
-        specification["authors_toml"] = json.dumps(", ".join(specification["authors"]))[1:-1]
         assert specification["initial_content"] in ("blank", "cartpole", "stubbed"), "Invalid initial project content"
         assert specification["task_name"].isascii() and specification["task_name"].isidentifier(), (
             "Task family name must be an ASCII identifier"

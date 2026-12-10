@@ -3639,6 +3639,7 @@ The deprecated Kit XR API has been removed. Use the Isaac Teleop API shown above
 * ``XrCfg.near_plane``, ``XrCfg.anchor_rotation_custom_func`` and ``XrAnchorRotationMode.CUSTOM``
 * The ``--xr`` launcher option and the ``XR`` environment variable, which now logs a warning; use ``--ovxr``
 * The ``--max_stage_load_wait_s`` option of ``teleop_replay_agent.py``, which only bounded the Kit stage-load wait
+* The ``--include_ui_extension`` option of the project template generator, which added a Kit ``omni.ui`` extension
 
 
 Getting Help

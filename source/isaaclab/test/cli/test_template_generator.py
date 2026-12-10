@@ -84,7 +84,7 @@ def test_main_collects_canonical_external_project_choices():
 def test_main_skips_task_prompts_for_blank_project():
     """Blank projects must collect project metadata without asking for task or RL choices."""
     handler = mock.Mock(spec=CLIHandler)
-    handler.input_select.side_effect = ["External", "Blank", "No"]
+    handler.input_select.side_effect = ["External", "Blank"]
     handler.input_path.return_value = "/tmp"
     handler.input_text.side_effect = ["empty_project", "Test Author"]
 

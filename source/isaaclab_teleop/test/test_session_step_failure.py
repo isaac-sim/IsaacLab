@@ -159,8 +159,8 @@ class TestStepFailureDiagnosis:
         session.__exit__.assert_called_once()
         assert lifecycle._session is None
 
-    def test_kit_replay_exit_error_is_suppressed_without_latching(self):
-        """Kit replay keeps the Kit teardown suppression; only the step failure ends the replay."""
+    def test_replay_exit_error_is_suppressed_without_latching(self):
+        """A replay suppresses the teardown error; only the step failure ends the replay."""
         error = ValueError("invalid recorded input")
         lifecycle = _make_failing_lifecycle(error, mcap_replay_path="recording.mcap")
         session = lifecycle._session
