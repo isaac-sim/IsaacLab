@@ -37,6 +37,18 @@ def test_create_new_stage():
     assert root_prim.IsValid()
 
 
+def test_create_private_stage():
+    """Test a private stage carries the Z-up, metre and kilogram conventions and leaves the current stage in place."""
+    current_stage = sim_utils.create_new_stage()
+    stage = sim_utils.create_private_stage()
+
+    assert stage != current_stage
+    assert UsdGeom.GetStageUpAxis(stage) == UsdGeom.Tokens.z
+    assert UsdGeom.GetStageMetersPerUnit(stage) == 1.0
+    assert UsdPhysics.GetStageKilogramsPerUnit(stage) == 1.0
+    assert sim_utils.get_current_stage() == current_stage
+
+
 def test_save_and_open_stage():
     """Test saving and opening a stage."""
     with tempfile.TemporaryDirectory() as temp_dir:

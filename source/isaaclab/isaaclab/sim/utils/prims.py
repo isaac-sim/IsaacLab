@@ -1012,7 +1012,8 @@ def add_usd_reference(
     * Backend-specific physics values, physics values inside instances, and the up axis are not converted.
       A warning names them.
 
-    A file without authored units is in the stage's units.
+    A file without authored units is in the stage's units. A stage without authored ``metersPerUnit`` is in
+    centimeters, USD's fallback, and a conversion it causes is warned.
 
     Args:
         prim_path: The prim path where the reference will be attached.
@@ -1063,6 +1064,11 @@ def add_usd_reference(
         if metadata.HasInfo(UsdPhysics.Tokens.kilogramsPerUnit)
         else 1.0
     )
+    if not math.isclose(length, 1.0, rel_tol=1e-6) and not UsdGeom.StageHasAuthoredMetersPerUnit(stage):
+        logger.warning(
+            f"Scaling '{prim_path}' by {length:g}: the stage authors no metersPerUnit, which USD reads as centimeters."
+            " A stage holding metres should be created with create_new_stage() or create_private_stage()."
+        )
     # units authored in single precision differ from the stage's beyond the seventh digit
     if math.isclose(length, 1.0, rel_tol=1e-6) and math.isclose(mass, 1.0, rel_tol=1e-6):
         return prim

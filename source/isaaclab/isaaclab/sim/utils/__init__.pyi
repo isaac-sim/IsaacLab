@@ -51,6 +51,7 @@ __all__ = [
     "count_total_labels",
     "resolve_paths",
     "create_new_stage",
+    "create_private_stage",
     "open_stage",
     "use_stage",
     "save_stage",
@@ -126,6 +127,7 @@ from .semantics import (
 from .stage import (
     resolve_paths,
     create_new_stage,
+    create_private_stage,
     open_stage,
     use_stage,
     save_stage,

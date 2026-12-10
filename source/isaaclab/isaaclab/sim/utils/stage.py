@@ -154,14 +154,30 @@ def create_new_stage() -> Usd.Stage:
                        sessionLayer=Sdf.Find('anon:0x7fba6c01c5c0:World7-session.usda'),
                        pathResolverContext=<invalid repr>)
     """
-    from pxr import Usd, UsdGeom, UsdPhysics, UsdUtils  # noqa: PLC0415
+    from pxr import UsdUtils  # noqa: PLC0415
+
+    stage = create_private_stage()
+    _context.stage = stage
+    UsdUtils.StageCache.Get().Insert(stage)
+    return stage
+
+
+def create_private_stage() -> Usd.Stage:
+    """Create an in-memory, Z-up USD stage in metres and kilograms that does not become the current stage.
+
+    Use it for a stage a component builds for itself, such as marker prototypes handed to a renderer. USD reads a
+    stage without authored units as centimeters, so a stage from ``Usd.Stage.CreateInMemory()`` converts the
+    metre assets referenced into it by a factor of 100.
+
+    Returns:
+        Usd.Stage: The created USD stage.
+    """
+    from pxr import Usd, UsdGeom, UsdPhysics  # noqa: PLC0415
 
     stage: Usd.Stage = Usd.Stage.CreateInMemory()
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     UsdPhysics.SetStageKilogramsPerUnit(stage, 1.0)
-    _context.stage = stage
-    UsdUtils.StageCache.Get().Insert(stage)
     return stage
 
 

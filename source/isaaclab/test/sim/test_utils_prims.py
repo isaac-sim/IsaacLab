@@ -196,6 +196,32 @@ def test_usd_reference_units(
     assert properties.GetMassAttr().Get() == 2000.0
 
 
+def test_usd_reference_into_stage_without_units(tmp_path, caplog):
+    """Warn when a stage without authored units scales a metre file as centimeters; a private stage keeps its size."""
+    usd_path = str(tmp_path / "marker.usda")
+    file_stage = Usd.Stage.CreateNew(usd_path)
+    UsdGeom.SetStageMetersPerUnit(file_stage, 1.0)
+    file_stage.SetDefaultPrim(UsdGeom.Xform.Define(file_stage, "/Marker").GetPrim())
+    UsdGeom.Cube.Define(file_stage, "/Marker/Arrow")
+    file_stage.Save()
+
+    def size(prim):
+        bound = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_]).ComputeWorldBound(prim)
+        return bound.ComputeAlignedRange().GetSize()[0]
+
+    bare_stage, private_stage = Usd.Stage.CreateInMemory(), sim_utils.create_private_stage()
+    with caplog.at_level("WARNING"):
+        bare = sim_utils.add_usd_reference("/Marker", usd_path, stage=bare_stage)
+    assert size(bare) == pytest.approx(200.0)
+    assert "centimeters" in caplog.text
+
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        private = sim_utils.add_usd_reference("/Marker", usd_path, stage=private_stage)
+    assert size(private) == pytest.approx(2.0)
+    assert not caplog.text
+
+
 @pytest.mark.parametrize(
     "input_type",
     ["list", "tuple", "numpy", "torch_cpu", "torch_cuda"],
