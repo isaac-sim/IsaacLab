@@ -521,7 +521,7 @@ def module_is_available(module: str) -> bool:
 
 def visualizer_is_available(visualizer: str | None) -> bool:
     """Return whether the package implementing a visualizer is importable."""
-    if visualizer is None:
+    if visualizer in {None, "none"}:
         return True
     if importlib.util.find_spec("isaaclab_visualizers") is None:
         return False

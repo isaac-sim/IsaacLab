@@ -29,14 +29,6 @@ class ProgramSpec:
     required_modules: tuple[str, ...] = ()
     newton_gl_args: tuple[str, ...] | None = ()
 
-    def uvx_command(self, command: str) -> str:
-        """Return the command for running the program from a released package."""
-        uvx = "uvx --torch-backend cu130"
-        if not self.extras:
-            return f"{uvx} isaaclab {command} {self.name}"
-        extras = ",".join(self.extras)
-        return f"{uvx} --from 'isaaclab[{extras}]' isaaclab {command} {self.name}"
-
     def missing_modules(self) -> tuple[str, ...]:
         """Return required Python modules that are unavailable."""
         return tuple(module for module in self.required_modules if find_spec(module) is None)
@@ -110,7 +102,8 @@ DEMOS = (
         "pick-and-place",
         "examples/demos/pick_and_place.py",
         "Interactively pick and place a cube.",
-        **_ISAACSIM,
+        extras=("isaacsim", "teleop"),
+        required_modules=_ISAACSIM["required_modules"],
         newton_gl_args=None,
     ),
     ProgramSpec(
@@ -313,8 +306,9 @@ def run_program(command: str, program: ProgramSpec, args: list[str] | None = Non
     missing_modules = program.missing_modules()
     if missing_modules:
         missing = ", ".join(missing_modules)
+        extras = ", ".join(program.extras)
         raise ModuleNotFoundError(
-            f"{command} {program.name!r} requires missing module(s): {missing}. Run: {program.uvx_command(command)}"
+            f"{command} {program.name!r} requires missing module(s): {missing}. Install the extras: {extras}."
         )
     path = program.path
     if not path.is_file():
@@ -403,7 +397,7 @@ def run_program_cli(command: str, catalog: tuple[ProgramSpec, ...], args: list[s
             parser.error("the list command does not accept additional arguments")
         name_width = max(len(program.name) for program in catalog)
         for program in catalog:
-            install_hint = f"  [{program.uvx_command(command)}]" if program.extras else ""
+            install_hint = f"  [extras: {', '.join(program.extras)}]" if program.extras else ""
             print(f"{program.name:<{name_width}}  {program.summary}{install_hint}")
         return
 
@@ -416,7 +410,6 @@ def run_program_cli(command: str, catalog: tuple[ProgramSpec, ...], args: list[s
     missing_modules = program.missing_modules()
     if missing_modules:
         missing = ", ".join(missing_modules)
-        parser.error(
-            f"{command} {program.name!r} requires missing module(s): {missing}. Run: {program.uvx_command(command)}"
-        )
+        extras = ", ".join(program.extras)
+        parser.error(f"{command} {program.name!r} requires missing module(s): {missing}. Install the extras: {extras}.")
     run_program(command, program, args[1:])

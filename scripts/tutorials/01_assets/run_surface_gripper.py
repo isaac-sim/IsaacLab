@@ -167,7 +167,7 @@ def run_simulator(
 def main():
     """Main function."""
     # Configure the simulation
-    sim_cfg = sim_utils.SimulationCfg(device=args_cli.device, physics=PhysxCfg())
+    sim_cfg = sim_utils.SimulationCfg(physics=PhysxCfg())
     # Launch the simulator runtime that the configuration needs
     with launch_simulation(sim_cfg, args_cli):
         # Initialize the simulation context

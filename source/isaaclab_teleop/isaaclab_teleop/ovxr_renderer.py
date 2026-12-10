@@ -32,6 +32,7 @@ import numpy as np
 import ovstage
 import warp as wp
 from isaaclab_ov.cloner import ovstage_replicate
+from isaaclab_ov.ovstage_compat import usd_population
 from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.renderers.ovrtx_usd import build_render_product_as_string
 from isaaclab_ov.stage import (
@@ -869,7 +870,7 @@ class _OvxrPanelCameras:
         if not scheduled_paths:
             scene.populate(usd)
             return
-        population = ovstage.population
+        population = usd_population()
         description = population.Desc(
             domains=scene.cfg.population_domains,
             selectors=[
@@ -1372,9 +1373,10 @@ class OvxrRenderer(BaseRenderer):
         scope, product_path = render_data.render_scope_name, render_data.render_product_path
         usd = self._panel_product_usd(spec, render_data)
         try:
-            reference = ovstage.population.add_usd_reference_from_string(scene.stage, usd, f"/{scope}")
+            population = usd_population()
+            reference = population.add_usd_reference_from_string(scene.stage, usd, f"/{scope}")
             render_data.resources.callback(_remove_usd_reference, scene, reference)
-            ovstage.population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
+            population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
             with scene.query([product_path]) as query:
                 # USD references drop external camera targets; author the relationship in Fabric.
                 scene.stage.write_attribute(

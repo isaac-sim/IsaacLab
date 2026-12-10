@@ -152,22 +152,22 @@ def test_captured_deferred_validation_restores_checks_and_rejects_real_overflow(
     with defer_mpm_status_checks(manager):
         assert len(checks) == 1  # Entry validates the preceding window.
         wp.capture_launch(capture.graph)
-        driver.check_step(captured=True, debug=False)
+        driver.check_step(debug=False)
         assert len(checks) == 1
-        driver.check_step(captured=True, debug=True)
+        driver.check_step(debug=True)
         assert len(checks) == 2
         with defer_mpm_status_checks(manager):
-            driver.check_step(captured=True, debug=False)
+            driver.check_step(debug=False)
         assert len(checks) == 4  # The nested scope validates independently.
     assert len(checks) == 5
-    driver.check_step(captured=True, debug=False)
+    driver.check_step(debug=False)
     assert len(checks) == 6
 
     with pytest.raises(ValueError, match="controller failed"):
         with defer_mpm_status_checks(manager):
             raise ValueError("controller failed")
     assert len(checks) == 7  # Rejecting the body restores scope without accepting the window.
-    driver.check_step(captured=True, debug=False)
+    driver.check_step(debug=False)
     assert len(checks) == 8
 
     backend = manager.backend
@@ -177,19 +177,17 @@ def test_captured_deferred_validation_restores_checks_and_rejects_real_overflow(
                 manager.backend = copy.copy(backend)
     finally:
         manager.backend = backend
-    driver.check_step(captured=True, debug=False)
+    driver.check_step(debug=False)
 
     with pytest.raises(RuntimeError, match="working set requires 2 slots"):
         with defer_mpm_status_checks(manager):
             state.particle_f.assign(np.array([[0.0001, 0.0, 0.0]] * 2, dtype=np.float32))
             wp.capture_launch(capture.graph)
-            driver.check_step(captured=True, debug=False)
+            driver.check_step(debug=False)
             with pytest.raises(RuntimeError, match="working set requires 2 slots"):
                 reset_mpm_solver_state(manager.backend, state=state, flags=0)
     with pytest.raises(RuntimeError, match="working set requires 2 slots"):
-        driver.check_step(captured=True, debug=False)
-    with pytest.raises(RuntimeError, match="working set requires 2 slots"):
-        driver.check_step(captured=False, debug=False)
+        driver.check_step(debug=False)
     with pytest.raises(RuntimeError, match="working set requires 2 slots"):
         with defer_mpm_status_checks(manager):
             pytest.fail("A pre-existing native fault entered a new rollout window.")
