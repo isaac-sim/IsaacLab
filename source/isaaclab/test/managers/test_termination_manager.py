@@ -7,7 +7,6 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
-import warp as wp
 
 from isaaclab.managers import TerminationManager, TerminationTermCfg
 
@@ -121,9 +120,3 @@ def test_time_out_vs_terminated_split(env):
     out = tm.compute()
     assert torch.all(out)
     assert torch.all(tm.terminated) and torch.all(tm.time_outs)
-
-    # Every compute writes the net signal in place into the tensor dones returns, which dones_wp views
-    env.counter = 11
-    assert tm.compute() is out and out is tm.dones
-    assert wp.to_torch(tm.dones_wp).data_ptr() == out.data_ptr()
-    assert torch.all(~out)

@@ -12,7 +12,6 @@ from typing import Any, ClassVar
 import gymnasium as gym
 import numpy as np
 import torch
-import warp as wp
 
 from ..managers import CommandManager, CurriculumManager, RewardManager, TerminationManager
 from ..utils import index_fill_
@@ -249,15 +248,13 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         if self.sim.consume_reset_request():
             self.reset_terminated |= ~self.reset_buf
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
-            reset_env_mask = self._ALL_ENV_MASK
         else:
             reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
-            reset_env_mask = self.termination_manager.dones_wp
         if len(reset_env_ids) > 0:
             if self.cfg.compute_final_obs:
                 self.extras["final_obs"] = self.observation_manager.compute()
             self.recorder_manager.record_pre_reset(reset_env_ids)
-            self._reset_idx(reset_env_ids, reset_env_mask)
+            self._reset_idx(reset_env_ids)
             self.sim.forward()
             if self.render_enabled and is_rendering and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):
@@ -369,20 +366,16 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         self.observation_space = gym.vector.utils.batch_space(self.single_observation_space, self.num_envs)
         self.action_space = gym.vector.utils.batch_space(self.single_action_space, self.num_envs)
 
-    def _reset_idx(self, env_ids: torch.Tensor | slice, env_mask: wp.array | None = None):
+    def _reset_idx(self, env_ids: torch.Tensor | slice):
         """Reset environments based on specified indices.
 
         Args:
             env_ids: A slice or environment indices on the environment device.
-            env_mask: Boolean mask of the same environments, which the scene resets by. Shape is (num_envs,).
-                Defaults to None, in which case the scene resets by the indices. :meth:`step` passes the termination
-                mask (or every environment on a requested reset), :meth:`reset` and :meth:`reset_to` the mask they
-                convert the indices into once, so an override must accept this parameter.
         """
         # update the curriculum for environments that need a reset
         self.curriculum_manager.compute(env_ids=env_ids)
         # reset the internal buffers of the scene elements
-        self.scene.reset(env_ids, env_mask)
+        self.scene.reset(env_ids)
         # apply events such as randomizations for environments that need a reset
         if "reset" in self.event_manager.active_terms:
             env_step_count = self._sim_step_counter // self.cfg.decimation

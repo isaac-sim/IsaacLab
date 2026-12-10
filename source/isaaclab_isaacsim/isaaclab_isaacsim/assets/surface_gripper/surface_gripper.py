@@ -440,10 +440,10 @@ class SurfaceGripper(AssetBase, BaseSurfaceGripper):
 
         Args:
             env_ids: Indices of the grippers to reset. Defaults to None (all grippers).
-            env_mask: Boolean mask of the grippers to reset. Shape is (num_envs,). Used when ``env_ids`` is None;
-                given both, the gripper view takes the indices. Defaults to None.
+            env_mask: Boolean mask of the grippers to reset. Shape is (num_envs,). Takes precedence over
+                ``env_ids``. Defaults to None.
         """
-        if env_mask is not None and env_ids is None:
+        if env_mask is not None:
             self.reset_mask(env_mask)
         else:
             self.reset_index(self._resolve_env_ids(env_ids))

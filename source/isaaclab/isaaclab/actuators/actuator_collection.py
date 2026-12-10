@@ -26,7 +26,7 @@ from . import actuator_kernels
 from .actuator_base import ActuatorBase, resolve_joint_parameter
 from .actuator_base_cfg import ActuatorBaseCfg, _is_implicit_actuator_cfg
 from .actuator_control import _JOINT_PROPERTY_KEYS, ActuatorControl
-from .actuator_pd import IdealPDActuator, ImplicitActuator, _DelayedActuator
+from .actuator_pd import IdealPDActuator, ImplicitActuator
 from .actuator_pd_cfg import DelayedImplicitActuatorCfg
 
 logger = logging.getLogger(__name__)
@@ -108,12 +108,6 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
             for actuator_name in self._native_group_names:
                 self._groups[actuator_name] = self._resolve_newton_group_actuators(actuator_name)
         self._validate_coverage()
-        # the mask a reset by indices is converted into once, kept only for the delayed groups, which reset by a mask
-        self._reset_env_mask = (
-            wp.zeros(self.num_instances, dtype=wp.bool, device=self.device)
-            if any(isinstance(actuator, _DelayedActuator) for actuator in self._groups.values())
-            else None
-        )
         self._build_execution_plan()
         if self._debug_value_resolution:
             self._print_value_resolution_table()
@@ -205,15 +199,15 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
             env_mask: Boolean mask of the environments to reset. Shape is (num_instances,). Takes precedence over
                 ``env_ids`` and does not synchronize the device. Defaults to None.
         """
-        env_ids = self._control._normalize_index_sequence(env_ids)
-        if env_mask is None and self._reset_env_mask is not None:
-            env_mask = resolve_1d_mask(ids=env_ids, all_mask=self._all_true_env_mask, scratch_mask=self._reset_env_mask)
-        group_env_ids = None if env_mask is not None else env_ids
+        # every group resets by one mask: a given mask as is, indices converted into the collection's own mask
+        env_mask = resolve_1d_mask(
+            ids=env_ids, mask=env_mask, all_mask=self._all_true_env_mask, scratch_mask=self._reset_env_mask
+        )
         for actuator in self._groups.values():
             # Newton-executed groups are reset through the backend below.
             if isinstance(actuator, ActuatorBase):
-                actuator.reset(group_env_ids, env_mask)
-        self._control.reset_native_actuators(slice(None) if group_env_ids is None else group_env_ids, env_mask)
+                actuator.reset(None, env_mask)
+        self._control.reset_native_actuators(slice(None), env_mask)
 
     def compute(self, dt: float = 0.0) -> None:
         """Compute processed actuator commands and telemetry.
@@ -279,6 +273,7 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
         # All joint IDs and masks
         self._all_joint_ids = wp.array(list(range(self.num_joints)), dtype=wp.int32, device=self.device)
         self._all_true_env_mask = wp.ones(self.num_instances, dtype=wp.bool, device=self.device)
+        self._reset_env_mask = wp.zeros(self.num_instances, dtype=wp.bool, device=self.device)
         self._all_true_joint_mask = wp.ones(self.num_joints, dtype=wp.bool, device=self.device)
 
         # Proxy arrays for the buffers

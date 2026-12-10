@@ -97,8 +97,15 @@ class _DelayedActuator:
         return self._delay_buffer
 
     def reset(self, env_ids: Sequence[int] | slice | None = None, env_mask: wp.array | None = None) -> None:
+        """Reset the selected environments and redraw their delays.
+
+        Args:
+            env_ids: Environment indices or a slice to reset. They are converted into a mask allocated on each call;
+                ``env_mask`` avoids the conversion. Defaults to None, which resets all environments.
+            env_mask: Boolean mask of the environments to reset. Shape is (num_envs,). Takes precedence over
+                ``env_ids`` and does not synchronize the device. Defaults to None.
+        """
         super().reset(env_ids, env_mask)
-        # the collection passes every reset as a mask; indices given to the actuator itself are converted on this call
         if env_mask is None and env_ids is not None:
             all_mask = wp.ones(self._num_envs, dtype=wp.bool, device=self._device)
             env_mask = resolve_1d_mask(ids=env_ids, all_mask=all_mask, scratch_mask=wp.zeros_like(all_mask))

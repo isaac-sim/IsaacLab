@@ -6,7 +6,6 @@
 """Manager-based environment with selection-aware heterogeneous resets."""
 
 import torch
-import warp as wp
 
 from isaaclab.envs import ManagerBasedRLEnv
 from isaaclab.utils import index_fill_
@@ -17,12 +16,11 @@ from .selection_utils import SceneEntitySelectionCfg
 class MultitaskManipulationEnv(ManagerBasedRLEnv):
     """Manager-based manipulation environment whose assets occupy partial physics views."""
 
-    def _reset_idx(self, env_ids: torch.Tensor | slice, env_mask: wp.array | None = None) -> None:
+    def _reset_idx(self, env_ids: torch.Tensor | slice) -> None:
         """Reset global environments through each asset's view-row mapping.
 
         Args:
             env_ids: Global environment IDs to reset.
-            env_mask: Boolean mask of the same environments. Unused: each asset resets the rows of its own view.
         """
         global_env_ids = self.scene._ALL_INDICES[env_ids]
 
