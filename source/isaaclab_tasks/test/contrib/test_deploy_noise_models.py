@@ -37,16 +37,11 @@ def test_noise_is_sampled_per_component_and_held_until_reset() -> None:
     assert not torch.equal(resampled[[1, 2]], noise[[1, 2]])
 
 
-def test_scale_noise_scales_data() -> None:
-    """The scale operation multiplies the data by the sampled factor instead of zeroing it."""
-    model = _make_model(UniformNoiseCfg(n_min=0.9, n_max=1.1, operation="scale"), num_envs=8)
-    model.reset()
-    data = torch.full((8, 3), 2.0)
-    noisy = model(data)
-    assert ((noisy >= 1.8) & (noisy <= 2.2)).all()
-    model.reset([3])
-    noisy = model(data)
-    assert ((noisy >= 1.8) & (noisy <= 2.2)).all()
+def test_non_additive_noise_is_rejected() -> None:
+    """Only additive reset-held noise is supported."""
+    cfg = ResetSampledConstantNoiseModelCfg(noise_cfg=UniformNoiseCfg(operation="scale"))
+    with pytest.raises(ValueError, match="only supports 'add'"):
+        cfg.validate()
 
 
 def _make_model(noise_cfg: UniformNoiseCfg, num_envs: int) -> ResetSampledConstantNoiseModel:

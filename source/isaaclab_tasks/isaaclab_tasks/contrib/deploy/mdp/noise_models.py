@@ -19,95 +19,34 @@ from dataclasses import MISSING
 from typing import TYPE_CHECKING
 
 import torch
-import warp as wp
 
 from isaaclab.utils import configclass
 from isaaclab.utils.math import quat_from_euler_xyz, quat_mul
-from isaaclab.utils.noise import ConstantNoiseCfg, NoiseModel, NoiseModelCfg
+from isaaclab.utils.noise import (
+    ConstantNoiseCfg,
+    NoiseModel,
+    NoiseModelCfg,
+    NoiseModelWithAdditiveBias,
+    NoiseModelWithAdditiveBiasCfg,
+)
 
 if TYPE_CHECKING:
     from isaaclab.utils.noise import NoiseCfg
 
 
-class ResetSampledConstantNoiseModel(NoiseModel):
+class ResetSampledConstantNoiseModel(NoiseModelWithAdditiveBias):
     """Noise model that samples noise ONLY during reset and applies it consistently.
 
-    The noise is sampled from the configured distribution ONLY during reset and applied consistently
-    until the next reset. Unlike regular noise that generates new random values every step,
-    this model maintains the same noise values throughout an episode.
-
-    Note:
-        This noise model was used since the noise randimization should only be done at reset time.
-        Other noise models(Eg: GaussianNoise) were not used since this randomizes the noise at every time-step.
+    The noise is sampled independently for each component from the configured distribution at reset and held until
+    the next reset. It is a :class:`~isaaclab.utils.noise.NoiseModelWithAdditiveBias` whose per-component bias is the
+    configured noise, with no per-step noise.
     """
 
-    def __init__(self, noise_model_cfg: NoiseModelCfg, num_envs: int, device: str):
-        # initialize parent class
-        super().__init__(noise_model_cfg, num_envs, device)
-        # store the noise configuration
-        self._noise_cfg = noise_model_cfg.noise_cfg
-        # per-environment, per-component noise; allocated by the first observation, which sets its shape
-        self._sampled_noise: torch.Tensor | None = None
-
-    def reset(self, env_ids: Sequence[int] | slice | None = None, env_mask: wp.array | None = None):
-        """Reset the noise model by sampling NEW noise values.
-
-        This method samples new noise for the specified environments using the configured noise function.
-        The sampled noise will remain constant until the next reset. Resets before the first observation
-        are skipped, since that observation sets the noise shape and samples every environment.
-
-        Args:
-            env_ids: The environment ids to reset the noise model for. Defaults to None,
-                in which case all environments are considered.
-            env_mask: Boolean mask of the environments to reset. Shape is (num_envs,). Takes precedence over
-                ``env_ids``. Defaults to None.
-        """
-        if self._sampled_noise is None:
-            return
-        if env_mask is not None:
-            # sample every environment and keep the selected ones, so the mask is never compacted on the host
-            mask = wp.to_torch(env_mask).view(-1, *([1] * (self._sampled_noise.dim() - 1)))
-            torch.where(mask, self._sample_noise(self._sampled_noise), self._sampled_noise, out=self._sampled_noise)
-            return
-        # resolve the environment ids
-        if env_ids is None:
-            env_ids = slice(None)
-        self._sampled_noise[env_ids] = self._sample_noise(self._sampled_noise[env_ids])
-
-    def __call__(self, data: torch.Tensor) -> torch.Tensor:
-        """Apply the pre-sampled noise to the data.
-
-        This method applies the noise that was sampled during the last reset.
-        No new noise is generated - the same values are used consistently.
-
-        Args:
-            data: The data to apply the noise to. Shape is (num_envs, ...).
-
-        Returns:
-            The data with the noise applied. Shape is the same as the input data.
-        """
-        # on first apply, sample an independent value per component; each term has its own model, so the shape is fixed
-        if self._sampled_noise is None:
-            self._sampled_noise = self._sample_noise(data)
-
-        # apply the noise based on operation
-        if self._noise_cfg.operation == "add":
-            return data + self._sampled_noise
-        elif self._noise_cfg.operation == "scale":
-            return data * self._sampled_noise
-        elif self._noise_cfg.operation == "abs":
-            return self._sampled_noise
-        else:
-            raise ValueError(f"Unknown operation in noise: {self._noise_cfg.operation}")
-
-    def _sample_noise(self, like: torch.Tensor) -> torch.Tensor:
-        """Sample one noise value per element of ``like``.
-
-        The noise function is applied to the identity of its operation (ones for ``"scale"``, zeros
-        otherwise), so the result is the noise term itself for every operation.
-        """
-        identity = torch.ones_like(like) if self._noise_cfg.operation == "scale" else torch.zeros_like(like)
-        return self._noise_cfg.func(identity, self._noise_cfg)
+    def __init__(self, noise_model_cfg: ResetSampledConstantNoiseModelCfg, num_envs: int, device: str):
+        bias_model_cfg = NoiseModelWithAdditiveBiasCfg(
+            noise_cfg=ConstantNoiseCfg(bias=0.0), bias_noise_cfg=noise_model_cfg.noise_cfg
+        )
+        super().__init__(bias_model_cfg, num_envs, device)
 
 
 @configclass
@@ -119,8 +58,16 @@ class ResetSampledConstantNoiseModelCfg(NoiseModelCfg):
     noise_cfg: NoiseCfg = MISSING
     """The noise configuration for the noise.
 
-    Based on this configuration, the noise is sampled at every reset of the noise model.
+    Based on this configuration, the noise is sampled for each component at every reset of the noise model.
+    Only the ``"add"`` operation is supported.
     """
+
+    def validate_config(self) -> None:
+        """Validate that the noise is additive."""
+        if self.noise_cfg.operation != "add":
+            raise ValueError(
+                f"ResetSampledConstantNoiseModelCfg only supports 'add', got '{self.noise_cfg.operation}'."
+            )
 
 
 class ResetSampledQuaternionNoiseModel(NoiseModel):
