@@ -21,7 +21,6 @@ from ..utils import clone, instantiate
 from ..utils.types import ArticulationActions
 from ..utils.warp import ProxyArray
 from ..utils.warp.launch_cache import _WarpLaunchCache
-from ..utils.warp.memory import resolve_1d_mask
 from . import actuator_kernels
 from .actuator_base import ActuatorBase, resolve_joint_parameter
 from .actuator_base_cfg import ActuatorBaseCfg, _is_implicit_actuator_cfg
@@ -199,15 +198,12 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
             env_mask: Boolean mask of the environments to reset. Shape is (num_instances,). Takes precedence over
                 ``env_ids`` and does not synchronize the device. Defaults to None.
         """
-        # every group resets by one mask: a given mask as is, indices converted into the collection's own mask
-        env_mask = resolve_1d_mask(
-            ids=env_ids, mask=env_mask, all_mask=self._all_true_env_mask, scratch_mask=self._reset_env_mask
-        )
+        group_env_ids = None if env_mask is not None else self._control._normalize_index_sequence(env_ids)
         for actuator in self._groups.values():
             # Newton-executed groups are reset through the backend below.
             if isinstance(actuator, ActuatorBase):
-                actuator.reset(None, env_mask)
-        self._control.reset_native_actuators(slice(None), env_mask)
+                actuator.reset(group_env_ids, env_mask)
+        self._control.reset_native_actuators(slice(None) if group_env_ids is None else group_env_ids, env_mask)
 
     def compute(self, dt: float = 0.0) -> None:
         """Compute processed actuator commands and telemetry.
@@ -273,7 +269,6 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
         # All joint IDs and masks
         self._all_joint_ids = wp.array(list(range(self.num_joints)), dtype=wp.int32, device=self.device)
         self._all_true_env_mask = wp.ones(self.num_instances, dtype=wp.bool, device=self.device)
-        self._reset_env_mask = wp.zeros(self.num_instances, dtype=wp.bool, device=self.device)
         self._all_true_joint_mask = wp.ones(self.num_joints, dtype=wp.bool, device=self.device)
 
         # Proxy arrays for the buffers
