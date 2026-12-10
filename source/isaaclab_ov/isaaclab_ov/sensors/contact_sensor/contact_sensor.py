@@ -182,10 +182,10 @@ class ContactSensor(BaseContactSensor):
     def _initialize_impl(self) -> None:
         super()._initialize_impl()
 
-        physx_instance = self._backend_manager.get_physx_instance()
-        if physx_instance is None:
+        backend = self._backend_manager.backend
+        if backend is None:
             raise RuntimeError("OvPhysxManager has not been initialized yet.")
-        self._physx_instance = physx_instance
+        physx_instance = self._physx_instance = backend.physx
 
         self._body_names, sensor_patterns, filter_rows = self._resolve_prim_paths()
         self._num_sensors = len(self._body_names)
@@ -244,12 +244,7 @@ class ContactSensor(BaseContactSensor):
                     "per body."
                 )
             pose_paths = self._contact_binding.sensor_paths
-            self._root_view = OvPhysxView(
-                physx_instance,
-                prim_paths=pose_paths,
-                device=self._device,
-                sessions=self._backend_manager.get_captured_sessions(),
-            )
+            self._root_view = backend.create_view(prim_paths=pose_paths, device=self._device)
             self._pose_binding = self._root_view.binding_for(TT.RIGID_BODY_POSE)
             if self._pose_binding.count != self._contact_binding.sensor_count:
                 raise RuntimeError(

@@ -180,13 +180,8 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
                         body_paths.extend(bodies.dictionary.get_path_strings(group.prim_list))
             if body_paths:
                 # The poses publish through the view's session reads; the binding gives the rows and their order.
-                backend.rigid_body_view = OvPhysxView(
-                    backend.physx,
-                    prim_paths=body_paths,
-                    device=device,
-                    tensor_types=[TensorType.RIGID_BODY_POSE],
-                    eager=True,
-                    sessions=backend.captured_sessions,
+                backend.rigid_body_view = backend.create_view(
+                    prim_paths=body_paths, device=device, tensor_types=[TensorType.RIGID_BODY_POSE], eager=True
                 )
             self.setup(backend, device, entries)
             self._pending_setup = None
@@ -246,13 +241,8 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
             tensor_type = (
                 TT.DEFORMABLE_SIM_NODAL_POSITION if deformable_type == "volume" else TT.SURFACE_DEFORMABLE_SIM_POSITION
             )
-            view = OvPhysxView(
-                backend.physx,
-                prim_paths=[entry.root_path for entry in entries],
-                device=device,
-                tensor_types=[tensor_type],
-                eager=True,
-                sessions=backend.captured_sessions,
+            view = backend.create_view(
+                prim_paths=[entry.root_path for entry in entries], device=device, tensor_types=[tensor_type], eager=True
             )
             if tuple(view.binding_for(tensor_type).shape) != (len(entries), count, 3):
                 raise RuntimeError("OVPhysX deformable node counts disagree with the clone plan.")
@@ -395,6 +385,18 @@ class OvPhysxBackend:
         self.usd_stage = usd_stage
         if wp.get_device(self._device).is_cuda:  # a CPU scene reads its bindings
             self.captured_sessions = OvPhysxCapturedSessions(self.physx, self.stage, self._device, usd_stage)
+
+    def create_view(self, view_cls: type[OvPhysxView] = OvPhysxView, **kwargs: Any) -> OvPhysxView:
+        """Create a view over prims of this instance, reading and writing through its captured sessions.
+
+        Args:
+            view_cls: :class:`OvPhysxView` or a subclass of it.
+            **kwargs: The view's arguments other than ``physx`` and ``sessions``.
+
+        Returns:
+            The view.
+        """
+        return view_cls(self.physx, sessions=self.captured_sessions, **kwargs)
 
     def close(self) -> None:
         """Release bindings, the runtime, and its stage in native teardown order."""
@@ -683,14 +685,6 @@ class OvPhysxManager(PhysicsManager):
     def get_physx_instance(self) -> Any:
         """Return the underlying ovphysx.PhysX instance (or None if not yet created)."""
         return None if self.backend is None else self.backend.physx
-
-    def get_captured_sessions(self) -> OvPhysxCapturedSessions | None:
-        """Return the captured session reads and writes to hand to each :class:`OvPhysxView` of the instance.
-
-        Returns:
-            The backend's captured sessions, or ``None`` before a stage attaches or on a CPU simulation.
-        """
-        return None if self.backend is None else self.backend.captured_sessions
 
     def get_gravity(self) -> tuple[float, float, float]:
         """Return the last successfully applied world-frame gravity vector [m/s^2].

@@ -997,10 +997,12 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         Then creates the :class:`RigidObjectCollectionData` container and primes
         the asset-side buffers.
         """
-        physx_instance = self._backend_manager.get_physx_instance()
-        if physx_instance is None:
+        backend = self._backend_manager.backend
+        if backend is None:
             raise RuntimeError("OvPhysxManager has not been initialized yet.")
-        self._ovphysx = physx_instance
+        # Views are created by the OvPhysX instance that simulates this asset.
+        self._ovphysx_backend = backend
+        self._ovphysx = backend.physx
         self._device = self._backend_manager.get_device()
 
         self._prim_paths: list[str] = []
@@ -1039,12 +1041,8 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             TT.BODY_COM_POSE: TT.RIGID_BODY_COM_POSE,
             TT.BODY_INERTIA: TT.RIGID_BODY_INERTIA,
         }
-        self._root_view = OvPhysxView(
-            self._ovphysx,
-            prim_paths=self._prim_paths,
-            device=self._device,
-            key_aliases=key_aliases,
-            sessions=self._backend_manager.get_captured_sessions(),
+        self._root_view = self._ovphysx_backend.create_view(
+            prim_paths=self._prim_paths, device=self._device, key_aliases=key_aliases
         )
         for store_key in key_aliases:
             try:

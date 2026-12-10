@@ -21,8 +21,6 @@ from isaaclab.sim.utils.queries import path_expr_to_glob
 
 from isaaclab_ov import tensor_types as TT
 
-from ..views.ovphysx_view import OvPhysxView
-
 COLLIDER_TENSORS = {
     "material": TT.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION,
     "contact_offset": TT.RIGID_BODY_CONTACT_OFFSET,
@@ -88,13 +86,7 @@ class UsdExporter(PhysxUsdExporter):
         # Bound as the assets bind them: OVPhysX matches globs, one path per environment in environment order.
         pattern = path_expr_to_glob(re.sub(r"\{ENV_REGEX_NS\}", "*", path_expr))
         paths = cloner.path.expand_env_pattern(pattern, self.scene.sim.get_clone_plan())
-        manager = self.scene.sim.backend_manager
-        view = OvPhysxView(
-            manager.get_physx_instance(),
-            prim_paths=paths,
-            device=self.scene.sim.device,
-            sessions=manager.get_captured_sessions(),
-        )
+        view = self.scene.sim.backend_manager.backend.create_view(prim_paths=paths, device=self.scene.sim.device)
         try:
             # The view reads its counts from a binding, which the asset data needs before it reads any.
             view.try_binding_for(TT.ROOT_POSE if articulation else TT.RIGID_BODY_POSE)

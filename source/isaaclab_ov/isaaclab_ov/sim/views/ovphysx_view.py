@@ -256,9 +256,8 @@ class OvPhysxView:
             Used only when ``eager`` is set; defaults to every applicable type.
         eager: If ``True``, create bindings up front and raise if none could be created.
             Defaults to ``False`` (lazy: bindings are created on first access).
-        sessions: The captured session reads and writes of ``physx`` on a CUDA simulation, from
-            :meth:`~isaaclab_ov.physics.OvPhysxManager.get_captured_sessions`. ``None`` reads and writes every
-            type through its ``TensorBinding``.
+        sessions: The captured session reads and writes of ``physx`` on a CUDA simulation, which
+            ``OvPhysxBackend.create_view`` passes. ``None`` reads and writes every type through its ``TensorBinding``.
     """
 
     # Keep views reachable until manager shutdown so cached TensorBinding

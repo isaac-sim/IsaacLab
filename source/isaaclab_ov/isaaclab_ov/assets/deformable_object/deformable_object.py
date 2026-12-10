@@ -324,10 +324,12 @@ class DeformableObject(BaseDeformableObject):
         )
 
     def _initialize_impl(self) -> None:
-        physx_instance = self._backend_manager.get_physx_instance()
-        if physx_instance is None:
+        backend = self._backend_manager.backend
+        if backend is None:
             raise RuntimeError("OvPhysxManager has not been initialized yet.")
-        self._ovphysx = physx_instance
+        # Views are created by the OvPhysX instance that simulates this asset.
+        self._ovphysx_backend = backend
+        self._ovphysx = backend.physx
         self._device = self._backend_manager.get_device()
         if not wp.get_device(self._device).is_cuda:
             raise RuntimeError(
@@ -419,8 +421,8 @@ class DeformableObject(BaseDeformableObject):
         root_pattern = re.sub(r"\{ENV_REGEX_NS\}", "*", root_path_expr)
         root_pattern = sim_utils.path_expr_to_glob(root_pattern)
         try:
-            self._root_physx_view = OvPhysxDeformableBodyView(
-                physx_instance,
+            self._root_physx_view = self._ovphysx_backend.create_view(
+                OvPhysxDeformableBodyView,
                 prim_paths=cloner.path.expand_env_pattern(root_pattern, plan),
                 device=self._device,
                 tensor_types=body_tensor_types,
@@ -428,7 +430,6 @@ class DeformableObject(BaseDeformableObject):
                 simulation_nodal_position_type=self._sim_nodal_position_type,
                 simulation_element_indices_type=self._sim_element_indices_type,
                 collision_element_indices_type=self._collision_element_indices_type,
-                sessions=self._backend_manager.get_captured_sessions(),
             )
         except Exception as error:
             raise RuntimeError(
@@ -455,13 +456,11 @@ class DeformableObject(BaseDeformableObject):
                 TT.DEFORMABLE_MATERIAL_BENDING_DAMPING,
             ]
             try:
-                self._material_physx_view = OvPhysxView(
-                    physx_instance,
+                self._material_physx_view = self._ovphysx_backend.create_view(
                     prim_paths=cloner.path.expand_env_pattern(material_pattern, plan),
                     device="cpu",
                     tensor_types=material_tensor_types,
                     eager=True,
-                    sessions=self._backend_manager.get_captured_sessions(),
                 )
             except Exception as error:
                 self._root_physx_view = None

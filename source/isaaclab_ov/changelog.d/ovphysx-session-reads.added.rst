@@ -1,3 +1,3 @@
-* Added the ``sessions`` argument of :class:`~isaaclab_ov.sim.views.OvPhysxView` and
-  :meth:`~isaaclab_ov.physics.OvPhysxManager.get_captured_sessions`, which the assets and sensors pass so that their
-  views replay captured ovphysx session reads and writes.
+* Added ``OvPhysxBackend.create_view``, which creates an :class:`~isaaclab_ov.sim.views.OvPhysxView` over prims of
+  its OvPhysX instance with the instance's captured session reads and writes; the assets and sensors create their
+  views through it.

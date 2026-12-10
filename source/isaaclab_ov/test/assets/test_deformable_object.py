@@ -1110,7 +1110,6 @@ def _keep_first_tetrahedron(stage: Usd.Stage, path: str) -> None:
 def test_session_deformable_reads_pad_shorter_bodies() -> None:
     """A view over deformables with different node counts reads the binding's padding for the shorter body's missing
     nodes, not what the destination held before."""
-    from isaaclab_ov.sim.views import OvPhysxView
     from isaaclab_ov.test.fixtures.views.captured_sessions import binding_values, replays_only
 
     with _ovphysx_sim_context(device="cuda:0") as sim:
@@ -1123,10 +1122,7 @@ def test_session_deformable_reads_pad_shorter_bodies() -> None:
             paths.append(f"/World/Mixed_{index}/Object/simulation")
         _keep_first_tetrahedron(sim_utils.get_current_stage(), paths[1])
         sim.reset()
-        manager = sim.backend_manager
-        view = OvPhysxView(
-            manager.get_physx_instance(), prim_paths=paths, device="cuda:0", sessions=manager.get_captured_sessions()
-        )
+        view = sim.backend_manager.backend.create_view(prim_paths=paths, device="cuda:0")
         try:
             expected = binding_values(view, TT.DEFORMABLE_SIM_NODAL_POSITION)
             assert expected.shape[1] == 5, "the four-node body needs a padded row"
