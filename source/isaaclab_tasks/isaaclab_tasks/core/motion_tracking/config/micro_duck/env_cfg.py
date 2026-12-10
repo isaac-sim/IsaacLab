@@ -7,15 +7,18 @@
 
 from __future__ import annotations
 
+from dataclasses import MISSING
 from typing import Literal
+
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
+from isaaclab.sensors import ContactSensorCfg
+from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
-
-from isaaclab_tasks.contrib.microduck.flat_env_cfg import MicroDuckSceneCfg, MicroDuckVelocityFlatEnvCfg
 
 from isaaclab_assets.robots.microduck import MICRODUCK_CFG
 
@@ -30,7 +33,6 @@ from ...motion_tracking_env_cfg import (
     RewardsCfg,
     TerminationsCfg,
 )
-from .rewards import motion_body_position_error_exp
 
 
 @configclass
@@ -85,8 +87,16 @@ class MicroDuckTrackingSceneCfg(MotionTrackingSceneCfg):
     """MicroDuck's articulated body and foot-to-foot contact sensor."""
 
     robot = replace(MICRODUCK_CFG, prim_path="{ENV_REGEX_NS}/Robot", soft_joint_pos_limit_factor=1.0)
-    self_collision = MicroDuckSceneCfg().self_collision
-    contact_forces = MicroDuckSceneCfg().contact_forces
+    self_collision = ContactSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/Geometry/trunk_base/.*/ankle_left",
+        filter_prim_paths_expr=["{ENV_REGEX_NS}/Robot/Geometry/trunk_base/.*/ankle_right"],
+        history_length=4,
+    )
+    contact_forces = ContactSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/Geometry/trunk_base(/.*/(ankle_left|ankle_right))?",
+        history_length=3,
+        track_air_time=True,
+    )
 
 
 @configclass
@@ -106,14 +116,14 @@ class MicroDuckTrackingRewardsCfg(RewardsCfg):
     motion_body_pos = replace(RewardsCfg().motion_body_pos, params={"command_name": "motion", "std": 0.05})
     motion_body_lin_vel = replace(RewardsCfg().motion_body_lin_vel, params={"command_name": "motion", "std": 0.25})
     motion_feet_pos = RewTerm(
-        func=motion_body_position_error_exp,
+        func=mdp.motion_relative_body_position_error_exp,
         weight=4.0,
-        params={"command_name": "motion", "body_names": ["ankle_left", "ankle_right"], "std": 0.02},
+        params={"command_name": "motion", "body_indices": MISSING, "std": 0.02, "per_body": True},
     )
     motion_head_pos = RewTerm(
-        func=motion_body_position_error_exp,
+        func=mdp.motion_relative_body_position_error_exp,
         weight=4.0,
-        params={"command_name": "motion", "body_names": ["jaw_soft"], "std": 0.02},
+        params={"command_name": "motion", "body_indices": MISSING, "std": 0.02, "per_body": True},
     )
     action_rate_l2 = replace(RewardsCfg().action_rate_l2, weight=-0.05)
     self_collisions = replace(
@@ -171,8 +181,28 @@ class MicroDuckMotionTrackingEnvCfg(MotionTrackingEnvCfg):
     rewards: MicroDuckTrackingRewardsCfg = MicroDuckTrackingRewardsCfg()
     terminations: MicroDuckTrackingTerminationsCfg = MicroDuckTrackingTerminationsCfg()
     events: MicroDuckTrackingEventCfg = MicroDuckTrackingEventCfg()
-    sim = MicroDuckVelocityFlatEnvCfg().sim
+    sim: SimulationCfg = SimulationCfg(
+        physics=NewtonCfg(
+            solver_cfg=MJWarpSolverCfg(
+                njmax=96,
+                nconmax=16,
+                iterations=100,
+                ls_iterations=50,
+                cone="pyramidal",
+                impratio=1.0,
+                integrator="implicitfast",
+                use_mujoco_contacts=False,
+            ),
+            collision_cfg=NewtonCollisionPipelineCfg(max_triangle_pairs=2500000),
+            default_shape_cfg=NewtonShapeCfg(margin=0.0),
+            num_substeps=1,
+        )
+    )
 
     def __post_init__(self):
         super().__post_init__()
         self.episode_length_s = 14.0
+        self.rewards.motion_feet_pos.params["body_indices"] = [
+            self.commands.motion.body_names.index(name) for name in ("ankle_left", "ankle_right")
+        ]
+        self.rewards.motion_head_pos.params["body_indices"] = [self.commands.motion.body_names.index("jaw_soft")]

@@ -56,17 +56,39 @@ def motion_global_anchor_orientation_error_exp(env: ManagerBasedRLEnv, command_n
     return torch.exp(-error / std**2)
 
 
-def motion_relative_body_position_error_exp(env: ManagerBasedRLEnv, command_name: str, std: float) -> torch.Tensor:
+def motion_relative_body_position_error_exp(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    std: float,
+    body_indices: list[int] | slice = slice(None),
+    per_body: bool = False,
+) -> torch.Tensor:
     """Reward body position tracking after horizontal position and yaw alignment.
 
-    ``reward = exp(-mean(dx**2 + dy**2 + dz**2) / std**2)``.
+    By default, ``reward = exp(-mean(dx**2 + dy**2 + dz**2) / std**2)``.
+    With ``per_body=True``, each selected body's exponential reward is computed
+    independently before averaging. The reference retains its world height.
+
+    Args:
+        env: The environment containing the motion command.
+        command_name: Name of the motion command.
+        std: Position-error scale in meters.
+        body_indices: Nonempty selection in the command's tracked-body order, not
+            the articulation's body order. Resolve names once during configuration
+            or initialization. Defaults to all tracked bodies.
+        per_body: Whether to average exponential rewards instead of squared errors.
+
+    Returns:
+        Tracking rewards with shape ``(num_envs,)``.
     """
     command: MotionCommand = env.command_manager.get_term(command_name)
 
-    body_pos_w = command.body_pos_relative_w
-    robot_body_pos_w = command.robot_body_pos_w
+    body_pos_w = command.body_pos_relative_w[:, body_indices]
+    robot_body_pos_w = command.robot_body_pos_w[:, body_indices]
 
     error = torch.sum(torch.square(body_pos_w - robot_body_pos_w), dim=-1)
+    if per_body:
+        return torch.exp(-error / std**2).mean(-1)
     return torch.exp(-error.mean(-1) / std**2)
 
 

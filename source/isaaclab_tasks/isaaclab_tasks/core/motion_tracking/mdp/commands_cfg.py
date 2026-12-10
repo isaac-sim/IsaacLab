@@ -37,10 +37,6 @@ class MotionCommandCfg(CommandTermCfg):
     """Body defining the reference alignment frame."""
     body_names: list[str] = MISSING
     """Tracked bodies in order, starting with the articulation root."""
-    body_name_map: dict[str, str] = {}
-    """Articulation body names mapped to full-body NPZ names; unmapped names are unchanged."""
-    input_velocity_point: Literal["link", "com"] = "com"
-    """Full-body NPZ linear velocities refer to link origins or body COMs; FK outputs already use COMs."""
     pose_range: dict[str, tuple[float, float]] = {}
     """Reset offsets: x/y/z [m] and roll/pitch/yaw [rad]."""
     velocity_range: dict[str, tuple[float, float]] = {}
@@ -51,3 +47,7 @@ class MotionCommandCfg(CommandTermCfg):
     adaptive_lambda: float = 0.8
     adaptive_uniform_ratio: float = 0.1
     adaptive_alpha: float = 0.001
+    body_name_map: dict[str, str] = {}
+    """Articulation body names mapped to full-body NPZ names; unmapped names are unchanged."""
+    input_velocity_point: Literal["link", "com"] = "com"
+    """Full-body NPZ linear velocities refer to link origins or body COMs; FK outputs already use COMs."""
