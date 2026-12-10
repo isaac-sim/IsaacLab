@@ -104,7 +104,6 @@ def create_sim_cfg() -> SimulationCfg:
 
     return sim_utils.SimulationCfg(
         dt=DT,
-        device=args_cli.device,
         gravity=(0.0, 0.0, -GRAVITY),
         visualizer_cfgs=VisualizerCfg(
             backend=MultiBackendVisualizerCfg(newton_gl=NewtonGLBackendCfg(particle_color=PARTICLE_COLOR)),
