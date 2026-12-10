@@ -477,6 +477,34 @@ def test_retrievals_are_checked_against_the_server(isolated_cache, asset_server,
     assert list(spool.iterdir()) == []
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="reads the peak resident set size of a Linux process")
+def test_downloads_stream_to_disk(isolated_cache, asset_server):
+    """Retrieving an uncached file does not hold it in memory."""
+    size = 256 << 20
+    (asset_server.directory / "policy.pt").write_bytes(os.urandom(size))
+    # VmHWM is the peak of this process's own memory; ru_maxrss would include this test process's peak
+    script = (
+        "import sys\n"
+        "import isaaclab.utils.assets as assets_utils\n"
+        "def peak():\n"
+        "    return next(int(line.split()[1]) for line in open('/proc/self/status') if line.startswith('VmHWM:'))\n"
+        # build the stacks before measuring
+        "assets_utils.check_file_path(sys.argv[1])\n"
+        "before = peak()\n"
+        "assets_utils.retrieve_file_path(sys.argv[1])\n"
+        "print(peak() - before)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-W", "ignore", "-c", script, f"{asset_server.url}/policy.pt"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=os.environ,
+    )
+    peak_growth = int(result.stdout.splitlines()[-1]) * 1024
+    assert peak_growth < size / 2, f"peak resident set size grew by {peak_growth >> 20} MiB"
+
+
 def test_a_file_the_server_deleted_is_not_served(isolated_cache, asset_server):
     """A remote file the reachable server reports missing is missing, though an earlier version is cached."""
     (asset_server.directory / "policy.pt").write_bytes(b"weights")
@@ -554,14 +582,19 @@ def test_lent_files_live_until_their_lease_closes(isolated_cache, asset_server):
 def test_presenting_a_file_never_writes_over_a_cached_copy(isolated_cache, asset_server):
     """Sources that share a local path, such as URLs differing in their query, are presented side by side."""
     (asset_server.directory / "robot.urdf").write_text("<robot/>")
+    (asset_server.directory / "other.urdf").write_text('<robot name="other"/>')
+    asset_server.validators["/other.urdf"] = "weak"
     url = f"{asset_server.url}/robot.urdf"
     connection = ("http", {"prefix": f"{asset_server.url}/", "root_url": f"{asset_server.url}/"})
 
     with asset_cache.AssetLease() as lease:
         cached = lease.present(asset_cache.fetch(url, connection), "robot.urdf", url)
-        other = lease.present(b'<robot name="other"/>', "robot.urdf", f"{url}?revision=2")
+        download = asset_cache.fetch(f"{asset_server.url}/other.urdf", connection)
+        other = lease.present(download, "robot.urdf", f"{url}?revision=2")
         assert other != cached and Path(other).read_text() == '<robot name="other"/>'
         assert Path(cached).read_text() == "<robot/>"
+        # the download the cache does not keep is removed once presented
+        assert not Path(download.path).exists()
 
 
 def test_download_dir_copies_are_independent_and_kept_while_current(isolated_cache, asset_server, tmp_path, caplog):

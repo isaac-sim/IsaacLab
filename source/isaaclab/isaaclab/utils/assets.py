@@ -347,10 +347,7 @@ def read_file(path: str) -> io.BytesIO:
             return io.BytesIO(f.read())
     if file_status == 0:
         raise FileNotFoundError(f"Unable to find the file: {path}")
-    content = _fetch(path.replace(os.sep, "/"))
-    if isinstance(content, bytes):
-        return io.BytesIO(content)
-    with content, open(content.path, "rb") as f:
+    with _fetch(path.replace(os.sep, "/")) as content, open(content.path, "rb") as f:
         return io.BytesIO(f.read())
 
 
@@ -573,8 +570,8 @@ def _localize(path: str, lease: Callable[[], AssetLease], download_dir: str | No
         report_activity(None)
 
 
-def _fetch(url: str) -> ovstorage.LocalDelegate | bytes:
-    """Return the cached copy, or the contents, of the server's version of ``url``.
+def _fetch(url: str) -> ovstorage.LocalDelegate | asset_cache.DownloadedFile:
+    """Return a local copy of the server's version of ``url``, which the caller closes.
 
     Raises:
         FileNotFoundError: When the server does not have the file.
@@ -609,37 +606,20 @@ def _save(url: str, download_dir: str, force_download: bool) -> str:
             target,
         )
     else:
-        try:
-            if force_download or not _same_contents(target, content):
-                _write_atomically(target, content)
-        finally:
-            if isinstance(content, ovstorage.LocalDelegate):
-                content.close()
+        with content:
+            if force_download or not os.path.isfile(target) or not filecmp.cmp(target, content.path, shallow=False):
+                _copy_atomically(content.path, target)
     _ASSET_SOURCES[os.path.abspath(target)] = (url, download_dir)
     return target
 
 
-def _same_contents(path: str, content: ovstorage.LocalDelegate | bytes) -> bool:
-    """Whether the file at ``path`` exists and holds ``content``."""
-    if not os.path.isfile(path):
-        return False
-    if isinstance(content, bytes):
-        with open(path, "rb") as f:
-            return os.path.getsize(path) == len(content) and f.read() == content
-    return filecmp.cmp(path, content.path, shallow=False)
-
-
-def _write_atomically(path: str, content: ovstorage.LocalDelegate | bytes) -> None:
-    """Replace the file at ``path`` with an independent copy of ``content``, so readers never see a partial file."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    temporary_path = f"{path}.{uuid.uuid4().hex}.partial"
+def _copy_atomically(source: str, target: str) -> None:
+    """Replace ``target`` with an independent copy of ``source``, so readers never see a partial file."""
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    temporary_path = f"{target}.{uuid.uuid4().hex}.partial"
     try:
-        if isinstance(content, bytes):
-            with open(temporary_path, "wb") as f:
-                f.write(content)
-        else:
-            shutil.copyfile(content.path, temporary_path)
-        os.replace(temporary_path, path)
+        shutil.copyfile(source, temporary_path)
+        os.replace(temporary_path, target)
     finally:
         with contextlib.suppress(OSError):
             os.remove(temporary_path)

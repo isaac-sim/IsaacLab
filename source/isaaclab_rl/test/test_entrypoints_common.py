@@ -247,8 +247,10 @@ def test_checkpoint_outputs_go_to_the_run_or_for_a_lent_checkpoint_to_the_log_ro
 
     assert rl_common.checkpoint_log_dir(str(local), str(tmp_path / "logs"), nested=nested) == str(run_dir)
     with asset_cache.AssetLease() as lease:
-        lent = lease.present(b"weights", "model.pt", "https://example.com/run/nn/model.pt")
-        assert rl_common.checkpoint_log_dir(lent, "logs", nested=nested) == os.path.abspath("logs")
+        lent = lease.directory / "model.pt"
+        lent.write_bytes(b"weights")
+        lease.register(str(lent), "https://example.com/run/nn/model.pt")
+        assert rl_common.checkpoint_log_dir(str(lent), "logs", nested=nested) == os.path.abspath("logs")
 
 
 def test_create_isaaclab_env_uses_registered_torch_env_by_default(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -478,9 +478,11 @@ def test_a_lent_remote_asset_is_referenced_by_its_url_without_opening_it(tmp_pat
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     url = "https://example.com/Robots/robot.usda"
     lease = asset_cache.AssetLease()
-    lent = lease.present(b'#usda 1.0\n(defaultPrim = "Robot")\ndef Xform "Robot" {}\n', "robot.usda", url)
+    lent = lease.directory / "robot.usda"
+    lent.write_text('#usda 1.0\n(defaultPrim = "Robot")\ndef Xform "Robot" {}\n')
+    lease.register(str(lent), url)
     stage = Usd.Stage.CreateInMemory()
-    stage.DefinePrim("/World/Robot").GetReferences().AddReference(lent)
+    stage.DefinePrim("/World/Robot").GetReferences().AddReference(str(lent))
     exporter = _Exporter(_scene(stage=stage, cable_objects={}))
     exporter._reduce_stage_to_environment = lambda stage: None
     held = []  # an engine import may keep the stage it read alive past the diff

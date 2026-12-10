@@ -9,7 +9,7 @@ Remote assets are cached in a content-addressed OVStorage byte cache under :func
 validated against the server's strong validator (ETag): a changed asset is downloaded again, and an asset the server
 reports as missing is not served. While the server cannot be reached, the last version the cache proved for an
 address is served. Assets the server reports without a strong validator are not cached and are downloaded on every
-retrieval.
+retrieval. Downloads stream to disk.
 
 An :class:`AssetLease` lends out cached files. It pins them against eviction, presents them under their original names
 and releases both when it closes.
@@ -37,7 +37,7 @@ import threading
 import uuid
 from collections.abc import Coroutine, Mapping
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, NamedTuple
 
 import ovstorage
 from filelock import FileLock
@@ -54,8 +54,8 @@ _INIT_PID: int | None = None
 _LOCK = threading.Lock()
 """Guards the built stacks, the process leases, the leased sources and this process's view directory."""
 
-_STACKS: dict[tuple[str, tuple[tuple[str, str], ...]], ovstorage.LayerBase] = {}
-"""Built OVStorage stack of each backend connection."""
+_STACKS: dict[tuple[str, tuple[tuple[str, str], ...]], _Stacks] = {}
+"""Built OVStorage stacks of each backend connection."""
 
 _PROCESS_LEASES: list[AssetLease] = []
 """Leases closed when the process or Kit exits."""
@@ -97,12 +97,12 @@ def stat(url: str, connection: tuple[str, Mapping[str, str]]) -> ovstorage.Info:
         ovstorage.Error: When the server does not report the asset.
         RuntimeError: When the process was forked after OVStorage was first used.
     """
-    stack = _stack(connection)
-    return _run(stack.stat(url))
+    stacks = _stacks(connection)
+    return _run(stacks.lookup.stat(url))
 
 
-def fetch(url: str, connection: tuple[str, Mapping[str, str]]) -> ovstorage.LocalDelegate | bytes:
-    """Return a cached copy of the current revision of a remote asset, downloading it when it is not cached.
+def fetch(url: str, connection: tuple[str, Mapping[str, str]]) -> ovstorage.LocalDelegate | DownloadedFile:
+    """Return a local copy of the current revision of a remote asset, downloading it when it is not cached.
 
     Concurrent downloads of the same asset, in this process or in others, wait for the first one.
 
@@ -111,27 +111,36 @@ def fetch(url: str, connection: tuple[str, Mapping[str, str]]) -> ovstorage.Loca
         connection: OVStorage backend kind and connection configuration of the server holding the asset.
 
     Returns:
-        A delegate leasing the cached copy, which the caller closes, or the asset's contents when the server reports
-        no strong validator and the asset cannot be cached.
+        A delegate leasing the cached copy, or a downloaded file when the server reports no strong validator and the
+        asset cannot be cached. The caller closes either when it has finished with the file.
 
     Raises:
         ovstorage.Error: When the asset cannot be downloaded, for example because the server does not have it.
         RuntimeError: When the process was forked after OVStorage was first used.
     """
-    stack = _stack(connection)
-    delegate = _cached_copy(stack, url)
+    stacks = _stacks(connection)
+    delegate = _cached_copy(stacks.lookup, url)
     if delegate is not None:
         return delegate
     fill_locks = cache_directory() / "fills"
     fill_locks.mkdir(parents=True, exist_ok=True)
+    address = ovstorage.address.parse(url)
     # a fixed set of lock files: unrelated downloads that share one only wait for each other
-    with FileLock(fill_locks / f"{hashlib.sha256(url.encode()).hexdigest()[:2]}.lock"):
-        delegate = _cached_copy(stack, url)
+    with FileLock(fill_locks / f"{hashlib.sha256(address.encode()).hexdigest()[:2]}.lock"):
+        delegate = _cached_copy(stacks.lookup, url)
         if delegate is not None:
             return delegate
-        data, _ = _run(stack.read_bytes(url))
-        delegate = _cached_copy(stack, url)
-    return data if delegate is None else delegate
+        try:
+            delegate = _run(stacks.fill.materialize(url))
+        except BaseException:
+            _remove(stacks.staged.paths.pop(address, ""))
+            raise
+        staged = stacks.staged.paths.pop(address, "")
+    if delegate.path == staged:
+        return DownloadedFile(delegate)
+    # the byte cache copied the staged file and dropped the backend's delegate, which leaves the file behind
+    _remove(staged)
+    return delegate
 
 
 def is_cached(url: str, connection: tuple[str, Mapping[str, str]]) -> bool:
@@ -151,7 +160,7 @@ def is_cached(url: str, connection: tuple[str, Mapping[str, str]]) -> bool:
         RuntimeError: When the process was forked after OVStorage was first used.
     """
     try:
-        delegate = _cached_copy(_stack(connection), url)
+        delegate = _cached_copy(_stacks(connection).lookup, url)
     except ovstorage.Error:
         return False
     if delegate is None:
@@ -306,16 +315,16 @@ class AssetLease(contextlib.ExitStack):
         with self._presenting:
             return self._presented.get(source, ("", ""))[0]
 
-    def present(self, content: ovstorage.LocalDelegate | bytes, relative_path: str, source: str) -> str:
-        """Present the contents of a remote file under its original name.
+    def present(self, content: ovstorage.LocalDelegate | DownloadedFile, relative_path: str, source: str) -> str:
+        """Present a local copy of a remote file under its original name.
 
-        A delegate's cached copy is linked, and the lease takes over the delegate. Contents are written to a file the
-        lease owns. Presenting the cached copy a source already has in this lease closes the delegate and returns the
-        earlier file; another revision of the source, or a file whose path is taken, is presented in a directory of its
-        own.
+        A delegate's cached copy is linked, and the lease takes over the delegate. A downloaded file is linked or copied
+        and then closed. Presenting the cached copy a source already has in this lease closes the delegate and returns
+        the earlier file; another revision of the source, or a file whose path is taken, is presented in a directory of
+        its own.
 
         Args:
-            content: Delegate leasing the cached copy, or contents the server reported without a strong validator.
+            content: Delegate leasing the cached copy, or a downloaded file the cache does not keep.
             relative_path: Path of the file in the lease's directory, laid out like the server.
             source: URL of the remote file.
 
@@ -337,15 +346,12 @@ class AssetLease(contextlib.ExitStack):
             if presented is not None or os.path.lexists(path):
                 path = self._get_directory() / uuid.uuid4().hex / relative_path
             path.parent.mkdir(parents=True, exist_ok=True)
-            if not cached:
-                path.write_bytes(content)
-            else:
+            if cached:
                 self.enter_context(content)
-                try:
-                    os.link(cached, path)
-                except OSError:
-                    # hard links need one file system that supports them; a copy lives as long as the lease
-                    shutil.copyfile(cached, path)
+                _link_or_copy(cached, path)
+            else:
+                with content:
+                    _link_or_copy(content.path, path)
             self._presented[source] = (str(path), cached)
         self.register(str(path), source)
         return str(path)
@@ -377,6 +383,29 @@ class AssetLease(contextlib.ExitStack):
             self.callback(shutil.rmtree, directory, ignore_errors=True)
             self._directory = directory
         return self._directory
+
+
+class DownloadedFile:
+    """A downloaded remote file that the cache does not keep, removed when it is closed.
+
+    The cache keeps only files the server reports with a strong validator.
+    """
+
+    def __init__(self, delegate: ovstorage.LocalDelegate):
+        self.path = delegate.path
+        """Local path of the downloaded file."""
+        self._delegate = delegate
+
+    def __enter__(self) -> DownloadedFile:
+        return self
+
+    def __exit__(self, *exc_details: Any) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Release the download and remove its file."""
+        self._delegate.close()
+        _remove(self.path)
 
 
 def _forked_after_init() -> bool:
@@ -427,19 +456,26 @@ def _run(coroutine: Coroutine[Any, Any, Any]) -> Any:
     return asyncio.run_coroutine_threadsafe(coroutine, _owned_loop().loop).result()
 
 
-def _stack(connection: tuple[str, Mapping[str, str]]) -> ovstorage.LayerBase:
-    """Return the cached stack serving a backend connection, building it on first use."""
+def _stacks(connection: tuple[str, Mapping[str, str]]) -> _Stacks:
+    """Return the cached stacks serving a backend connection, building them on first use."""
     _check_process()
     kind, config = connection
     key = (kind, tuple(sorted(config.items())))
     with _LOCK:
         if key not in _STACKS:
-            _STACKS[key] = _run(_compose(kind, config).build())
+            staged = _StagedFiles(name="below_cache", layer_type="wrapper", inner="redirects")
+            staged.paths = {}
+            lookup = _CacheMisses(name="below_cache", layer_type="wrapper", inner="redirects")
+            _STACKS[key] = _Stacks(
+                lookup=_run(_compose(kind, config, lookup).build()),
+                fill=_run(_compose(kind, config, staged).build()),
+                staged=staged,
+            )
         return _STACKS[key]
 
 
-def _compose(kind: str, config: Mapping[str, str]) -> ovstorage.Stack:
-    """Byte cache over a backend connection, with misses reported instead of materialized."""
+def _compose(kind: str, config: Mapping[str, str], below_cache: ovstorage.LayerBase) -> ovstorage.Stack:
+    """Byte cache over a backend connection, with ``below_cache`` deciding what a cache miss does."""
     request = ovstorage.ConnectionRequest(kind)
     for key, value in config.items():
         request.add_config(key, ovstorage.ConfigValue.string(value))
@@ -455,8 +491,8 @@ def _compose(kind: str, config: Mapping[str, str]) -> ovstorage.Stack:
     return (
         ovstorage.Stack(root="cache")
         .with_registry(ovstorage.PluginRegistry([str(ovstorage.bundled_plugins_dir())]))
-        .wrapper(ByteCache("cache", "misses", cache_config))
-        .wrapper(_CacheMisses(name="misses", layer_type="wrapper", inner="redirects"))
+        .wrapper(ByteCache("cache", "below_cache", cache_config))
+        .wrapper(below_cache)
         .wrapper(RedirectFollower("redirects", "origin"))
         .backend(PluginBackend(kind, "origin"))
         .connection("origin", request)
@@ -527,17 +563,61 @@ def _lock_file(path: Path) -> BinaryIO:
     return stream
 
 
+def _link_or_copy(source: str, target: Path) -> None:
+    """Give ``target`` the contents of ``source``, sharing its storage when the file system allows."""
+    try:
+        os.link(source, target)
+    except OSError:
+        # hard links need one file system that supports them; a copy has the same lifetime
+        shutil.copyfile(source, target)
+
+
+def _remove(path: str) -> None:
+    """Remove a staged download, if there is one left."""
+    if path:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+
+
 def _forget_source(path: str) -> None:
     with _LOCK:
         _LEASED_SOURCES.pop(path, None)
 
 
+class _Stacks(NamedTuple):
+    """OVStorage stacks over one backend connection, sharing one byte cache."""
+
+    lookup: ovstorage.LayerBase
+    """Serves cached copies and reports misses without downloading."""
+
+    fill: ovstorage.LayerBase
+    """Downloads misses into the cache."""
+
+    staged: _StagedFiles
+    """Records the files the fill stack's backend stages."""
+
+
 class _CacheMisses(ovstorage.LayerBase):
     """Wrapper below the byte cache that reports a materialize miss instead of downloading the asset.
 
-    The byte cache materializes a hit without reaching this layer. A miss is filled with ``read_bytes``, because
-    materializing through OVStorage 0.3.0's HTTP backend leaves its staging file behind.
+    The byte cache materializes a hit without reaching this layer.
     """
 
     async def materialize(self, address: str, **kwargs: Any) -> ovstorage.LocalDelegate:
         raise ovstorage.UnsupportedError(f"not cached: {address}")
+
+
+class _StagedFiles(ovstorage.LayerBase):
+    """Wrapper below the byte cache that records the file the backend stages for each materialize.
+
+    OVStorage 0.3.0's HTTP backend leaves a staged file behind when its delegate is dropped, which the byte cache does
+    once it has copied the file into its store.
+    """
+
+    paths: dict[str, str]
+    """Staged file of each address being materialized, popped by :func:`fetch`."""
+
+    async def materialize(self, address: str, **kwargs: Any) -> ovstorage.LocalDelegate:
+        delegate = await super().materialize(address, **kwargs)
+        self.paths[address] = delegate.path
+        return delegate
