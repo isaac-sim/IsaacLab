@@ -47,6 +47,7 @@ Guidelines for modifications:
 
 ## Contributors
 
+* Abrar Anwar
 * Achintya Paningapalli
 * Advait Jayant
 * Agon Serifi
