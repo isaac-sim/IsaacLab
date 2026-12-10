@@ -90,6 +90,44 @@ def test_newton_visualizer_log_mesh_requires_initialized_viewer():
         visualizer.log_mesh("/surface", points, indices)
 
 
+def test_particle_surface_renderer_rebuilds_a_static_surface_only_on_a_new_revision():
+    """Material that does not move is extracted once per revision, with the extractor given for it."""
+    model = SimpleNamespace(device=wp.get_device("cpu"), particle_radius=object(), particle_flags=object())
+    backend_manager = SimpleNamespace(backend=SimpleNamespace(model=model, state_0=SimpleNamespace(particle_q=None)))
+    viewer = _Viewer()
+    visualizer = _make_newton_visualizer(viewer, cfg=VisualizerCfg(enable_markers=False, backend=NewtonGLBackendCfg()))
+    static_surface = Mock()
+    vertices, indices = wp.zeros(4, dtype=wp.vec3), wp.zeros(6, dtype=wp.int32)
+    static_surface.extract.return_value.to_arrays.return_value = (vertices, indices, wp.zeros(4, dtype=wp.vec3))
+    renderer = ParticleSurfaceRenderer(
+        [visualizer],
+        Mock(world_count=1),
+        path="/sand",
+        color=(0.7, 0.6, 0.4),
+        opacity=1.0,
+        use_cuda_graph=False,
+        backend_manager=backend_manager,
+        static_surface=static_surface,
+    )
+    positions, radii = wp.zeros(3, dtype=wp.vec3), wp.zeros(3, dtype=float)
+
+    renderer.update_static(0, 5, positions, radii)
+    renderer.update_static(0, 5, positions, radii)
+    assert static_surface.extract.call_count == 1
+    assert renderer.static_revision(0) == 5 and renderer.static_revision(1) is None
+    visualizer.step(0.1)
+    assert viewer.logged_mesh[0] == "/sand_static_0"
+    assert len(viewer.logged_mesh[1]) == 4 and not viewer.logged_mesh[3]["hidden"]
+
+    renderer.update_static(0, 6, positions, radii)
+    assert static_surface.extract.call_count == 2
+    # no particles hide the surface without an extraction
+    renderer.update_static(0, 7, wp.zeros(0, dtype=wp.vec3), wp.zeros(0, dtype=float))
+    assert static_surface.extract.call_count == 2
+    visualizer.step(0.1)
+    assert viewer.logged_mesh[3]["hidden"]
+
+
 def test_particle_surface_renderer_stages_latest_mesh_and_hides_empty_surface(monkeypatch: pytest.MonkeyPatch):
     """A reusable extractor must stage visible and empty meshes through the viewer API."""
     model = SimpleNamespace(

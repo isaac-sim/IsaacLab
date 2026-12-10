@@ -31,6 +31,7 @@ from .kernels import (
     vec6f,
 )
 from .mpm_object_data import MPMObjectData
+from .sand_ground import SandGround
 
 _SURFACE_CALLBACK = "mpm_particle_surface"
 """Name of the render callback that updates the surface; one surface covers all MPM particles of a scene."""
@@ -278,6 +279,8 @@ class MPMObject(BaseDeformableObject):
             # The solver is built after the assets; the pool is created once it exists.
             self._backend_manager.register_solver_init_callback(self._create_streaming_pool)
         self._surface_renderer = None
+        self._sand_ground = None
+        self._resting_revision = None
         if getattr(self.cfg.spawn, "visual_surface", None) is not None:
             # Visualizers start after the assets, so the surface is created on the first rendered frame.
             self._sim.add_render_callback(_SURFACE_CALLBACK, self._update_surface)
@@ -399,16 +402,17 @@ class MPMObject(BaseDeformableObject):
 
             cfg = self.cfg.spawn.visual_surface
             model = self._backend_manager.backend.model
-            surface = newton.geometry.ParticleSurface(
+            settings = dict(
                 voxel_size=cfg.voxel_size,
                 kernel_radius=cfg.kernel_radius,
                 threshold=cfg.threshold,
                 anisotropic=cfg.anisotropic,
                 field_smooth_iterations=cfg.field_smooth_iterations,
                 mesh_smooth_iterations=cfg.mesh_smooth_iterations,
-                max_grid_cells=cfg.max_grid_cells,
-                world_count=max(model.world_count, 1),
                 device=model.device,
+            )
+            surface = newton.geometry.ParticleSurface(
+                max_grid_cells=cfg.max_grid_cells, world_count=max(model.world_count, 1), **settings
             )
             self._surface_renderer = ParticleSurfaceRenderer(
                 self._sim.visualizers,
@@ -420,12 +424,66 @@ class MPMObject(BaseDeformableObject):
                 # Sizing the grid on the fly reads back from the device, which a CUDA graph cannot record.
                 use_cuda_graph=cfg.max_grid_cells is not None,
                 backend_manager=self._backend_manager,
+                # Sand that a streaming pool keeps but does not simulate is drawn apart.
+                static_surface=newton.geometry.ParticleSurface(**settings),
             )
             # The surface stands in for the particles.
             for visualizer in self._sim.visualizers:
                 if hasattr(visualizer, "set_particles_visible"):
                     visualizer.set_particles_visible(False)
+        self._update_resting_surfaces()
         self._surface_renderer.update()
+
+    def _finish_resting_surface(self, world: int, vertices: wp.array, indices: wp.array, normals: wp.array) -> None:
+        """Leave the pools' part to the live surface and join the rim to the ground sheet."""
+        self._sand_ground.cut(world, vertices, indices, keep_inside=False)
+        self._sand_ground.blend(world, vertices, normals)
+
+    def _update_resting_surfaces(self) -> None:
+        """Draw the sand that cached streaming pools keep but do not simulate, when it changed.
+
+        A cached pool saves the tiles it leaves, so that sand is not among the simulated particles. Its
+        surface is rebuilt only when a pool moves.
+        """
+        from isaaclab_newton.physics.mpm_solver import implicit_mpm_solvers  # noqa: PLC0415
+
+        backend = self._backend_manager.backend
+        for solver in implicit_mpm_solvers(backend.solver):
+            # A Newton build without particle streaming has no such attribute.
+            pool = getattr(solver, "particle_streaming", None)
+            if not hasattr(pool, "resting_particles"):
+                continue
+            revision = pool.resting_revision
+            if revision == self._resting_revision:
+                continue
+            self._resting_revision = revision
+            if self._sand_ground is None:
+                cfg = self.cfg.spawn.visual_surface
+                self._sand_ground = SandGround(
+                    pool,
+                    self._sim.visualizers,
+                    path="/Visuals/particle_surface_ground",
+                    # a band of a few surface cells, as wide as the surface needs to turn into the sheet
+                    blend_width=max(3.0 * cfg.voxel_size, 2.0 * pool.tile_radius),
+                    color=cfg.color,
+                    opacity=cfg.opacity,
+                    roughness=cfg.roughness,
+                )
+                # the live surface keeps the pools' part, the surface of the sand at rest the part around them
+                self._surface_renderer.finish = lambda vertices, indices, normals: self._sand_ground.cut(
+                    -1, vertices, indices, keep_inside=True
+                )
+            # the sheet draws the ground no pool has reached; the sand surfaces are joined to it at their rim
+            self._sand_ground.update()
+            for world in range(max(backend.model.world_count, 1)):
+                self._surface_renderer.update_static(
+                    world,
+                    revision,
+                    *pool.resting_particles(world),
+                    finish=lambda vertices, indices, normals, world=world: self._finish_resting_surface(
+                        world, vertices, indices, normals
+                    ),
+                )
 
     def _create_buffers(self):
         self._ALL_INDICES = wp.array(np.arange(self._num_instances, dtype=np.int32), device=self.device)

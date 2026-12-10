@@ -1,0 +1,187 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+"""Ground sheet that stands in for the sand a cached streaming pool has not generated yet."""
+
+from __future__ import annotations
+
+import numpy as np
+import warp as wp
+
+from .kernels import blend_surface_to_ground, cut_surface_at_pools, sample_mesh_heights
+
+_MAX_SHEET_TILES = 1024
+"""Largest extent of a sheet along one axis [tiles]. A larger surface is covered around the pools only."""
+
+
+class SandGround:
+    """Draw untouched sand as a sheet over the surface a cached streaming pool is placed on.
+
+    A cached pool generates the sand of a tile when a pool first reaches it, so the ground beyond has no
+    particles to reconstruct a surface from. The sheet has one quad per tile, follows the surface mesh at the
+    height of untouched sand, and leaves out the tiles that hold drawn sand. :meth:`blend` pulls the rim of a
+    sand surface toward the sheet so the two join without a step.
+
+    Environments that share one surface mesh share one sheet.
+    """
+
+    def __init__(self, pool, visualizers, *, path: str, blend_width: float, color, opacity: float, roughness: float):
+        """Sample one sheet per surface mesh.
+
+        Args:
+            pool: Newton's cached streaming pool.
+            visualizers: Visualizers that accept meshes through ``log_mesh``.
+            path: Viewer path prefix of the sheets.
+            blend_width: Width [m] of the band over which a sand surface is pulled toward the sheet.
+            color: RGB color of the sheets.
+            opacity: Opacity of the sheets.
+            roughness: Roughness of the sheets.
+        """
+        self._pool = pool
+        self._visualizers = [visualizer for visualizer in visualizers if hasattr(visualizer, "log_mesh")]
+        self._path = path
+        self._material = dict(color=tuple(color), opacity=opacity, roughness=roughness, metallic=0.0)
+        self._tile = float(pool.tile_size)
+        # The live surface of a pool and the surface of the sand at rest meet on a line through the middle of
+        # the pool's kinematic ring. Both hold the ring's sand on either side of it, so they agree there.
+        self._cut_half_size = wp.vec2f(*(0.5 * size + 0.5 * pool.margin for size in pool.window_size))
+        self._blend_width = min(self._tile, blend_width)
+        device = pool.model.device
+        level = pool.untouched_sand_height
+        origins = pool.origins.numpy()[:, :2]
+        mesh_ids = pool.surface_ids.numpy()
+        self._sheets = []
+        self._sheet_of_world = {}
+        for mesh_id in dict.fromkeys(mesh_ids.tolist()):
+            worlds = np.flatnonzero(mesh_ids == mesh_id)
+            bounds = pool.surface_bounds[worlds[0]]
+            lower = np.floor(bounds[0, :2] / self._tile).astype(int)
+            upper = np.ceil(bounds[1, :2] / self._tile).astype(int)
+            # a very large surface is covered around the pools' origins only
+            center = np.rint(origins[worlds].mean(axis=0) / self._tile).astype(int)
+            lower = np.maximum(lower, center - _MAX_SHEET_TILES // 2)
+            upper = np.minimum(upper, center + _MAX_SHEET_TILES // 2)
+            x = np.arange(lower[0], upper[0] + 1) * self._tile
+            y = np.arange(lower[1], upper[1] + 1) * self._tile
+            xx, yy = np.meshgrid(x, y, indexing="ij")
+            positions = np.stack((xx, yy, np.zeros_like(xx)), axis=-1).reshape(-1, 3).astype(np.float32)
+            # a ray on the outermost edge of the mesh is numerically ambiguous
+            positions[:, :2] = np.clip(positions[:, :2], bounds[0, :2] + 1.0e-4, bounds[1, :2] - 1.0e-4)
+            points = wp.array(positions, dtype=wp.vec3f, device=device)
+            hit = wp.zeros(len(positions), dtype=wp.int32, device=device)
+            wp.launch(
+                sample_mesh_heights,
+                dim=len(positions),
+                inputs=[wp.uint64(mesh_id), pool.ray_z, pool.ray_length, level],
+                outputs=[points, hit],
+                device=device,
+            )
+            shape = (len(x), len(y))
+            heights = points.numpy()[:, 2].reshape(shape)
+            slope_x = np.gradient(heights, self._tile, axis=0) if shape[0] > 1 else np.zeros_like(heights)
+            slope_y = np.gradient(heights, self._tile, axis=1) if shape[1] > 1 else np.zeros_like(heights)
+            normals = np.stack((-slope_x, -slope_y, np.ones_like(heights)), axis=-1)
+            normals /= np.linalg.norm(normals, axis=-1, keepdims=True)
+            ii, jj = np.meshgrid(np.arange(shape[0] - 1), np.arange(shape[1] - 1), indexing="ij")
+            a = (ii * shape[1] + jj).reshape(-1)
+            faces = np.stack((a, a + shape[1], a + 1, a + 1, a + shape[1], a + shape[1] + 1), axis=1)
+            # a tile with a corner off the mesh has no surface to follow
+            on_mesh = hit.numpy().reshape(shape) != 0
+            drawable = on_mesh[:-1, :-1] & on_mesh[1:, :-1] & on_mesh[:-1, 1:] & on_mesh[1:, 1:]
+            sheet = dict(
+                worlds=worlds.tolist(),
+                lower=lower,
+                points=points,
+                grid_points=points.reshape(shape),
+                normals=wp.array(normals.reshape(-1, 3).astype(np.float32), dtype=wp.vec3f, device=device),
+                faces=faces,
+                drawable=drawable,
+                covered=wp.zeros((shape[0] - 1, shape[1] - 1), dtype=wp.int32, device=device),
+                origin=wp.vec2f(*(lower * self._tile)),
+            )
+            sheet["grid_normals"] = sheet["normals"].reshape(shape)
+            for world in worlds.tolist():
+                self._sheet_of_world[world] = len(self._sheets)
+            self._sheets.append(sheet)
+
+    def update(self) -> None:
+        """Leave out the tiles that hold drawn sand, after the pools moved."""
+        for index, sheet in enumerate(self._sheets):
+            covered = np.zeros(sheet["drawable"].shape, dtype=np.int32)
+            for world in sheet["worlds"]:
+                tiles = self._pool.sand_tiles(world) - sheet["lower"]
+                inside = np.all((tiles >= 0) & (tiles < covered.shape), axis=1)
+                covered[tiles[inside, 0], tiles[inside, 1]] = 1
+            sheet["covered"].assign(covered)
+            # The sheet also draws the outermost tiles that hold sand. A reconstructed surface ends a little
+            # inside its last tile, which would leave a gap; those tiles were only ever in a pool's kinematic
+            # ring, so their sand is untouched and lies at the sheet's height.
+            padded = np.pad(covered, 1, constant_values=1)
+            interior = np.ones_like(covered)
+            for dx in range(3):
+                for dy in range(3):
+                    interior &= padded[dx : dx + covered.shape[0], dy : dy + covered.shape[1]]
+            keep = (sheet["drawable"] & (interior == 0)).reshape(-1)
+            hidden = not keep.any()
+            # an empty mesh cannot be submitted: hide the sheet when sand covers all of it
+            faces = sheet["faces"] if hidden else sheet["faces"][keep]
+            indices = wp.array(faces.reshape(-1), dtype=wp.int32, device=sheet["points"].device)
+            for visualizer in self._visualizers:
+                visualizer.log_mesh(
+                    f"{self._path}_{index}",
+                    sheet["points"],
+                    indices,
+                    normals=sheet["normals"],
+                    hidden=hidden,
+                    backface_culling=False,
+                    dynamic=True,
+                    **self._material,
+                )
+
+    def cut(self, world: int, vertices: wp.array, indices: wp.array, keep_inside: bool) -> None:
+        """Keep the part of a sand surface inside or outside the pools, in place, so their ring is drawn once.
+
+        Args:
+            world: World whose pools bound the cut; negative for the pools of all worlds.
+            vertices: Vertex positions [m] of the surface.
+            indices: Triangle vertex indices of the surface.
+            keep_inside: Keep the part inside the pools (the simulated sand) or outside them (the sand at rest).
+        """
+        if indices.shape[0] == 0:
+            return
+        wp.launch(
+            cut_surface_at_pools,
+            dim=indices.shape[0] // 3,
+            inputs=[vertices, self._pool.window_centers, self._cut_half_size, world, int(keep_inside)],
+            outputs=[indices],
+            device=vertices.device,
+        )
+
+    def blend(self, world: int, vertices: wp.array, normals: wp.array) -> None:
+        """Pull the rim of a world's sand surface toward the sheet, in place.
+
+        Args:
+            world: World the surface belongs to.
+            vertices: Vertex positions [m] of the surface.
+            normals: Vertex normals of the surface.
+        """
+        if vertices.shape[0] == 0:
+            return
+        sheet = self._sheets[self._sheet_of_world[world]]
+        wp.launch(
+            blend_surface_to_ground,
+            dim=vertices.shape[0],
+            inputs=[
+                vertices,
+                normals,
+                sheet["covered"],
+                sheet["origin"],
+                self._tile,
+                self._blend_width,
+                sheet["grid_points"],
+                sheet["grid_normals"],
+            ],
+            device=vertices.device,
+        )

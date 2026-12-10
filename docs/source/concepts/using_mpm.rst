@@ -347,6 +347,12 @@ A spawner box above zero rests the sand on the surface; a box below zero fills t
 tile keeps, for example ``["particle_qd", "particle_stress"]``. Properties that are left out take no
 memory in the store, and returning sand gets their default material state.
 
+With ``visual_surface`` set on the pool's spawner, the material's asset draws the pool as a surface and,
+for a cached pool, also the sand it has left behind, so tracks stay visible after the pool moves on. The
+surface of that sand is rebuilt only when the pool moves. Ground that no pool has reached yet has no
+particles; it is drawn as a sheet that follows the surface at the height of untouched sand, and the rim of
+the sand's surface is blended into it.
+
 The streaming example drags a sphere through such a pool, on one ground mesh shared by all environments or
 on a sand box in each environment:
 

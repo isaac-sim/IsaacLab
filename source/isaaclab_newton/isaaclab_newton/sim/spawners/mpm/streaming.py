@@ -48,6 +48,7 @@ def spawn_streaming_mpm_particles(prim_path, cfg: StreamingMPMGridCfg, translati
         visual_color=cfg.visual_color,
         visual_material=cfg.visual_material,
         visual_update_frequency=cfg.visual_update_frequency,
+        visual_surface=cfg.visual_surface,
     )
     return spawn_mpm_particles(prim_path, points_cfg, translation=translation, orientation=orientation, **kwargs)
 
