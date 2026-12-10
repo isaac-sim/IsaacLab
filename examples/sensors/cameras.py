@@ -231,9 +231,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
 
 def main() -> None:
     """Run the camera example."""
-    sim_cfg = sim_utils.SimulationCfg(
-        dt=0.005, device=args_cli.device, physics=OvPhysxCfg(), use_fabric=not args_cli.disable_fabric
-    )
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg(), use_fabric=not args_cli.disable_fabric)
     scene_cfg = SensorsSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
     with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
