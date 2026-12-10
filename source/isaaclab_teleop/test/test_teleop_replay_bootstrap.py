@@ -143,6 +143,7 @@ def test_replay_bootstrap_waits_only_for_an_active_kit_application(
         calls.append("render")
 
     env = SimpleNamespace(
+        device="cpu",
         scene=SimpleNamespace(physics_backend=backend, env_prim_paths=["/Lab/Cells/Cell0"]),
         sim=SimpleNamespace(
             device="cpu",
@@ -268,6 +269,7 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
         return SimpleNamespace(outcome="success", to_dict=lambda index: {"outcome": "success"})
 
     env = SimpleNamespace(
+        device="cpu",
         sim=SimpleNamespace(is_running=lambda: True),
         scene=SimpleNamespace(env_prim_paths=["/Lab/Cells/Cell0"]),
         close=lambda: calls.append("env-close"),
@@ -339,6 +341,7 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
     runtime = SimpleNamespace(stop=Mock())
     device = SimpleNamespace(session_cleanup_failed=False)
     env = SimpleNamespace(
+        device="cpu",
         scene=SimpleNamespace(env_prim_paths=["/Lab/Cells/Cell0"]),
         sim=SimpleNamespace(is_running=lambda: True),
         close=Mock(side_effect=cleanup),
@@ -470,6 +473,7 @@ def test_replay_control_timing_uses_recorded_events_or_explicit_legacy_start(mon
             return torch.zeros(1)
 
     env = SimpleNamespace(
+        device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="newton_mjwarp", env_prim_paths=["/World/envs/env_0"]),
         sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: frame < 15),
@@ -552,6 +556,7 @@ def test_unrendered_replay_reports_its_outcome_only_without_kit(monkeypatch, kit
         return None, None, torch.tensor([False]), torch.tensor([False]), {}
 
     env = SimpleNamespace(
+        device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="ovphysx", env_prim_paths=["/World/envs/env_0"]),
         sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: len(steps) < 3),
@@ -657,6 +662,7 @@ def test_required_hand_data_ends_the_run_after_the_recorded_frames(
         return None, None, torch.tensor([False]), torch.tensor([False]), {}
 
     env = SimpleNamespace(
+        device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="ovphysx", env_prim_paths=["/World/envs/env_0"]),
         sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: len(frames) < 6),
@@ -782,6 +788,7 @@ def test_required_hand_data_is_counted_before_the_batch_and_replayed_synchronous
         return SimpleNamespace(outcome="success", to_dict=lambda index: {"outcome": "success"})
 
     env = SimpleNamespace(
+        device="cpu",
         sim=SimpleNamespace(is_running=lambda: True),
         scene=SimpleNamespace(env_prim_paths=["/World/envs/env_0"]),
         close=lambda: calls.append("env-close"),

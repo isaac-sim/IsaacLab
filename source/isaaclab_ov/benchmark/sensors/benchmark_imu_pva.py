@@ -89,7 +89,7 @@ def _read_only(sensor) -> None:
 def main() -> None:
     """Run the selected sensor benchmark and print latency statistics."""
     sim_dt = 1.0 / 120.0
-    sim_cfg = SimulationCfg(dt=sim_dt, device=args_cli.device, physics=OvPhysxCfg(), gravity=(0.0, 0.0, -9.81))
+    sim_cfg = SimulationCfg(dt=sim_dt, physics=OvPhysxCfg(), gravity=(0.0, 0.0, -9.81))
     with build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = ImuPvaBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,

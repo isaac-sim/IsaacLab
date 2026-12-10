@@ -188,7 +188,6 @@ def make_sim_cfg() -> sim_utils.SimulationCfg:
 
     return sim_utils.SimulationCfg(
         dt=0.005,
-        device=args_cli.device,
         physics=physics_cfg,
         use_fabric=not args_cli.disable_fabric,
     )

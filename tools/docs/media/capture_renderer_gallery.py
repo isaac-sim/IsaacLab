@@ -301,16 +301,18 @@ def _capture(args: argparse.Namespace) -> None:
     from isaaclab.utils.images import compose_image
 
     if renderer_requires_kit(args.renderer_backend):
-        sim_cfg = sim_utils.SimulationCfg(dt=1.0 / 60.0, render_interval=1, device=args.device, use_fabric=True)
+        sim_cfg = sim_utils.SimulationCfg(dt=1.0 / 60.0, render_interval=1, use_fabric=True)
     else:
         from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 
         sim_utils.create_new_stage()
         sim_cfg = sim_utils.SimulationCfg(
             dt=1.0 / 60.0,
-            device=args.device,
             physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(integrator="implicitfast"), num_substeps=8),
         )
+
+    if args.device is not None:
+        sim_cfg.device = args.device
 
     data_types = capture_data_types(args.renderer_backend, args.capture_group)
     sim = sim_utils.SimulationContext(sim_cfg)

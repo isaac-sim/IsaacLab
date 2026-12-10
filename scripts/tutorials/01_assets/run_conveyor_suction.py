@@ -139,7 +139,6 @@ def main() -> None:
     add_launcher_args(parser)
     args = parser.parse_args()
     cfg = sim_utils.SimulationCfg(
-        device=args.device,
         dt=1.0 / 120,
         physics=NewtonCfg(
             solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, integrator="implicitfast", cone="elliptic"),
