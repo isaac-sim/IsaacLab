@@ -1513,7 +1513,6 @@ def main() -> None:
 
     env_cfg = resolve_presets(FrankaPourResetDatasetEnvCfg())
     env_cfg.scene.num_envs = 1
-    env_cfg.sim.device = args.device
     env_cfg.seed = args.seed
     with launch_simulation(env_cfg, args):
         env = _GeneratorEnv(env_cfg)

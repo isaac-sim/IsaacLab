@@ -348,5 +348,7 @@ VARIANT_ACCUMULATOR_RESET = EventTerm(
         "sampling": ResetStateSamplerCfg(history_length=1, scores=[BalancedVariantScoreCfg()], uniform_weight=0.0),
         "reset_term": SCENE_RESET,
         "report": True,
+        # Heatmaps every 200 RSL-RL iterations of 32 steps.
+        "image_interval": 6400,
     },
 )

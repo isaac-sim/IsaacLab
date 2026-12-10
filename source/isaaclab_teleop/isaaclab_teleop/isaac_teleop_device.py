@@ -42,8 +42,8 @@ class IsaacTeleopDevice:
     This device provides an interface between Isaac Capture's retargeting pipeline
     and Isaac Lab environments.  It composes three focused collaborators:
 
-    * :class:`XrAnchorManager` -- XR anchor prim setup, synchronization,
-      and coordinate-frame transform computation.
+    * :class:`XrAnchorManager` -- XR anchor prim setup and coordinate-frame
+      transform computation.
     * :class:`TeleopSessionLifecycle` -- pipeline building, OpenXR handle
       acquisition, session creation/destruction, and action-tensor extraction.
     * :class:`CommandHandler` -- callback registration for START / STOP / RESET
@@ -123,7 +123,6 @@ class IsaacTeleopDevice:
         cfg: IsaacTeleopCfg,
         cloudxr_env_file: str | None = None,
         auto_launch_cloudxr: bool = True,
-        use_kit_xr_bridge: bool = True,
         mcap_record_path: str | None = None,
         mcap_replay_path: str | None = None,
         enable_debug_visualization: bool = False,
@@ -144,11 +143,6 @@ class IsaacTeleopDevice:
             auto_launch_cloudxr: Whether to auto-launch the CloudXR runtime
                 when *cloudxr_env_file* is set.  Ignored when
                 *cloudxr_env_file* is ``None``.
-            use_kit_xr_bridge: Whether to source live OpenXR handles from Kit's
-                XR bridge (``True``, the full XR rendering / anchor path) or run
-                standalone (``False``) with ``isaacteleop`` owning its own OpenXR
-                session through the CloudXR runtime -- teleop I/O with no Kit XR
-                rendering.  Typically wired to the ``--xr`` CLI flag.
             external_oxr_handles_provider: Optional callback returning handles
                 borrowed from an application-owned OVXR context.
                 Supplying this capability delegates XR rendering/anchoring to
@@ -193,7 +187,6 @@ class IsaacTeleopDevice:
             cfg,
             cloudxr_env_file=cloudxr_env_file,
             auto_launch_cloudxr=auto_launch_cloudxr,
-            use_kit_xr_bridge=use_kit_xr_bridge,
             external_oxr_handles_provider=external_oxr_handles_provider,
             ovxr_session=self._ovxr_session,
             mcap_record_path=mcap_record_path,
@@ -425,7 +418,7 @@ class IsaacTeleopDevice:
 
         If the Isaac Capture session has not been started yet (because the OpenXR
         handles were not available at ``__enter__`` time), this method will
-        attempt to start it on each call. Once the selected Kit or external XR
+        attempt to start it on each call. Once the selected XR
         provider exposes handles, the session is created transparently.
 
         Args:
@@ -456,7 +449,7 @@ class IsaacTeleopDevice:
         Returns:
             A flattened action :class:`torch.Tensor` ready for the Isaac Lab
             environment, or ``None`` if the session has not started yet
-            (e.g. still waiting for the user to start AR).
+            (e.g. still waiting for OpenXR handles).
 
         Raises:
             RuntimeError: If called outside of a context manager or an external
@@ -635,27 +628,12 @@ class IsaacTeleopDevice:
         self._prev_right_a_pressed = current
 
 
-def _enable_teleop_bridge() -> None:
-    """Enable the XR teleop bridge extension and configure carb settings.
-
-    Must be called after the Kit launcher has started.
-    """
-    import carb.settings
-    import omni.kit.app
-
-    carb.settings.get_settings().set("/persistent/xr/openxr/disableInputBindings", True)
-    carb.settings.get_settings().set('/xr/openxr/components/"isaacsim.kit.xr.teleop.bridge"/enabled', True)
-    ext_manager = omni.kit.app.get_app().get_extension_manager()
-    ext_manager.set_extension_enabled_immediate("isaacsim.kit.xr.teleop.bridge", True)
-
-
 def create_isaac_teleop_device(
     cfg: IsaacTeleopCfg,
     sim_device: str | None = None,
     callbacks: dict[str, Callable] | None = None,
     cloudxr_env_file: str | None = None,
     auto_launch_cloudxr: bool = True,
-    use_kit_xr_bridge: bool = True,
     mcap_record_path: str | None = None,
     mcap_replay_path: str | None = None,
     enable_debug_visualization: bool = False,
@@ -671,11 +649,7 @@ def create_isaac_teleop_device(
     This helper centralises the boilerplate that every script must execute
     before constructing an :class:`IsaacTeleopDevice`:
 
-    1. Disable default OpenXR input bindings (prevents conflicts).
-    2. Enable the ``isaacsim.kit.xr.teleop.bridge`` extension (live mode
-       only -- replay mode skips this since it never touches the XR
-       runtime).
-    3. Optionally override :attr:`IsaacTeleopCfg.sim_device` so action tensors
+    1. Optionally override :attr:`IsaacTeleopCfg.sim_device` so action tensors
        land on the same device the caller uses for the simulation.
 
     Note:
@@ -696,14 +670,6 @@ def create_isaac_teleop_device(
             when *cloudxr_env_file* is set.  Set to ``False`` to skip the
             launch (e.g. when running the runtime externally).  Ignored
             when *cloudxr_env_file* is ``None``.
-        use_kit_xr_bridge: Whether to drive the session from Kit's XR bridge
-            (the full XR rendering / anchor path).  When ``True`` (default) the
-            ``isaacsim.kit.xr.teleop.bridge`` extension is enabled and the
-            session sources its OpenXR handles from Kit.  When ``False`` the
-            session runs standalone -- the bridge is left untouched and
-            ``isaacteleop`` creates its own OpenXR session through the CloudXR
-            runtime, so teleop I/O works headless without Kit XR rendering.
-            Typically wired to the ``--xr`` CLI flag.
         external_oxr_handles_provider: Optional callback returning handles
             borrowed from an application-owned OVXR context. That owner supplies
             static anchoring or commits dynamic anchor poses before input reads.
@@ -739,13 +705,6 @@ def create_isaac_teleop_device(
             "set at most one to switch between LIVE recording and REPLAY playback."
         )
 
-    # Replay sessions never talk to Kit's XR bridge, and standalone sessions
-    # (use_kit_xr_bridge=False) deliberately bypass it, so loading/enabling the
-    # bridge extension would only add startup latency, noisy log lines, and --
-    # for standalone -- pull in the Kit XR rendering stack we want to avoid.
-    if mcap_replay_path is None and use_kit_xr_bridge:
-        _enable_teleop_bridge()
-
     if env_prim_path is not None:
         cfg = replace(cfg)
         if cfg.target_frame_prim_path is not None:
@@ -764,7 +723,6 @@ def create_isaac_teleop_device(
         cfg,
         cloudxr_env_file=cloudxr_env_file,
         auto_launch_cloudxr=auto_launch_cloudxr,
-        use_kit_xr_bridge=use_kit_xr_bridge,
         external_oxr_handles_provider=external_oxr_handles_provider,
         ovxr_session=ovxr_session,
         mcap_record_path=mcap_record_path,

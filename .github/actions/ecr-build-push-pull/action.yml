@@ -14,14 +14,18 @@ inputs:
     description: 'Tag for the Docker image (e.g. my-image:latest).'
     required: true
   isaacsim-base-image:
-    description: 'IsaacSim base image (passed as ISAACSIM_BASE_IMAGE_ARG build-arg).'
-    required: true
+    description: >
+      Base image (passed as ISAACSIM_BASE_IMAGE_ARG build-arg). Dockerfile.kitless declares its
+      own, so the default only keys its deps cache.
+    default: 'ubuntu'
+    required: false
   isaacsim-version:
-    description: 'IsaacSim version (passed as ISAACSIM_VERSION_ARG build-arg).'
-    required: true
+    description: 'Base image tag (passed as ISAACSIM_VERSION_ARG build-arg).'
+    default: '24.04'
+    required: false
   dockerfile-path:
     description: 'Path to Dockerfile, relative to the repository root'
-    default: 'docker/Dockerfile.base'
+    default: 'docker/Dockerfile.kitless'
     required: false
   platform:
     description: 'Target platform for the build and its dependency-cache identity'
@@ -40,7 +44,7 @@ inputs:
   cache-tag:
     description: Tag used for the ECR layer cache image (e.g. "cache-base", "cache-curobo").
     required: false
-    default: 'cache'
+    default: 'cache-kitless'
   verify-test-path:
     description: >
       Path to a test file or directory asserted against a freshly built image, before it is

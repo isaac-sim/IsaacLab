@@ -56,10 +56,9 @@ def _parse_args(argv: list[str]):
         default=None,
         help="Local or Nucleus checkpoint path to roll out; falls back to the published checkpoint when omitted.",
     )
-    parser.add_argument(
-        "--agent",
-        type=str,
-        default=None,
+    common.add_agent_arg(
+        parser,
+        agent_default=None,
         help="Agent configuration entry point (default: the task's canonical SKRL configuration).",
     )
     parser.add_argument(

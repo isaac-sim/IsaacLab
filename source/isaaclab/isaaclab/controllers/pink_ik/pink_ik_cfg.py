@@ -99,6 +99,3 @@ class PinkIKControllerCfg:
 
     If False, the solver will ignore joint limit violations and return the closest solution found.
     """
-
-    xr_enabled: bool = False
-    """If True, the Pink IK controller will send information to the XRVisualization."""
