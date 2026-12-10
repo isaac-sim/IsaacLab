@@ -927,7 +927,10 @@ def test_ovrtx_render_batch_stops_the_split_search_after_the_last_smaller_layout
     assert later.value.__cause__.__notes__ == [note]
     assert [len(products) for products in submissions] == products_per_step
     _assert_no_product_stepped_twice(submissions)
-    assert not caplog.records
+    # Each failed try that the search continues says which layout it tries next.
+    assert len(caplog.messages) == len(products_per_step) - 1
+    for message, n in zip(caplog.messages, products_per_step[1:]):
+        assert message.endswith(f"now tries {n} render products with at most {num_envs // n} environments each.")
 
 
 @pytest.mark.parametrize("max_envs, layout", [(4, [4, 4]), ("all", [8])], ids=["integer", "all"])
@@ -1189,7 +1192,8 @@ def test_ovrtx_split_search_halves_the_sensor_with_the_largest_buffer_first(
     _assert_no_product_stepped_twice(submissions)
     assert [[product.num_envs for product in camera.products] for camera in cameras] == layouts
     assert not renderer.backend.unrendered
-    assert len(caplog.records) == len(too_large)
+    # One warning after each failed try, and one for each split sensor at the end.
+    assert len(caplog.records) == 2 * len(too_large)
 
 
 def _add_renderer_on_shared_engine(renderer: OVRTXRenderer, cfg: "OVRTXRendererCfg | None" = None) -> OVRTXRenderer:
