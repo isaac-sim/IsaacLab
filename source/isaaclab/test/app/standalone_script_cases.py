@@ -243,7 +243,7 @@ OVERRIDES = {
     "examples/bin_packing.py": ScriptOverride(startup_timeout=600.0),
     "examples/heterogeneous_scene.py": ScriptOverride(args=("--num_task", "2")),
     "examples/mpm/newton_mpm_granular.py": ScriptOverride(fixed_physics_backend="newton_mpm"),
-    "examples/mpm/newton_mpm_surface.py": ScriptOverride(
+    "examples/mpm/newton_mpm_isosurface_rendering.py": ScriptOverride(
         fixed_physics_backend="newton_mpm", visualizers=(None, "newton_gl")
     ),
     "examples/mpm/newton_mpm_twoway_coupling.py": ScriptOverride(
