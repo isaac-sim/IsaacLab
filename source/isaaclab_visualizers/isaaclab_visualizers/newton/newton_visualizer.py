@@ -878,6 +878,18 @@ class NewtonViewerGL(ViewerGL):
                     imgui.push_item_width(-110 * widgets.scale)  # leave room for the label after each field
                     draw(imgui)
                     imgui.pop_item_width()
+        # Newton's articulation Selection API; the legacy sidebar drew it, and the workspace has no copy.
+        # The panel draws its own plain header, so the card replaces it while the body draws.
+        with widgets.group("Articulation Selector", default_open=False) as opened:
+            hover_tooltip(imgui, "Select articulations by name pattern and inspect their joints, links, and attributes")
+            if opened:
+                draw_header, set_next_open = imgui.collapsing_header, imgui.set_next_item_open
+                imgui.collapsing_header = lambda *args, **kwargs: True
+                imgui.set_next_item_open = lambda *args, **kwargs: None
+                try:
+                    self.gui._render_selection_panel()
+                finally:
+                    imgui.collapsing_header, imgui.set_next_item_open = draw_header, set_next_open
         with widgets.group("Key Bindings", default_open=False) as opened:
             hover_tooltip(imgui, "What each camera, keyboard, and mouse control does")
             if opened:
@@ -889,17 +901,6 @@ class NewtonViewerGL(ViewerGL):
                     imgui.pop_style_color()
                     for line in lines:
                         imgui.text_disabled(line)
-        # Newton's articulation Selection API; the legacy sidebar drew it last, and the workspace has no copy.
-        # The panel draws its own plain header, so the card replaces it while the body draws.
-        with widgets.group("Selection API", default_open=False) as opened:
-            if opened:
-                draw_header, set_next_open = imgui.collapsing_header, imgui.set_next_item_open
-                imgui.collapsing_header = lambda *args, **kwargs: True
-                imgui.set_next_item_open = lambda *args, **kwargs: None
-                try:
-                    self.gui._render_selection_panel()
-                finally:
-                    imgui.collapsing_header, imgui.set_next_item_open = draw_header, set_next_open
 
     @staticmethod
     def _tinted_button(imgui, label: str, size: tuple, rgb: tuple[float, float, float] | None) -> bool:

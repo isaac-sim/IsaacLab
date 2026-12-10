@@ -1669,7 +1669,7 @@ def test_newton_workspace_draws_isaac_lab_controls_as_cards(monkeypatch):
     imgui = Mock()
     viewer._draw_workspace_controls(imgui)
 
-    assert drawn == ["Simulation", "Rendering", "Camera", "Key Bindings", "Selection API"]
+    assert drawn == ["Simulation", "Rendering", "Camera", "Articulation Selector", "Key Bindings"]
     assert all(section.call_count == 1 for _, section in viewer._view_sections)
     viewer._render_training_controls.assert_called_once_with(imgui, full_width=True)
     gui._render_selection_panel.assert_called_once_with()  # Newton's Selection API stays reachable
@@ -1680,7 +1680,7 @@ def test_newton_workspace_lists_markers_only_when_a_task_registers_them(monkeypa
     viewer, _, drawn = _workspace_viewer(monkeypatch, marker_groups=(object(),))
     viewer._draw_marker_controls = Mock()
     viewer._draw_workspace_controls(Mock())
-    assert drawn == ["Simulation", "Debug Visuals", "Key Bindings", "Selection API"]
+    assert drawn == ["Simulation", "Debug Visuals", "Articulation Selector", "Key Bindings"]
     viewer._draw_marker_controls.assert_called_once()
 
 
