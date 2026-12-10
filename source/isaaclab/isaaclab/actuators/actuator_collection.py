@@ -21,11 +21,12 @@ from ..utils import clone, instantiate
 from ..utils.types import ArticulationActions
 from ..utils.warp import ProxyArray
 from ..utils.warp.launch_cache import _WarpLaunchCache
+from ..utils.warp.memory import resolve_1d_mask
 from . import actuator_kernels
 from .actuator_base import ActuatorBase, resolve_joint_parameter
 from .actuator_base_cfg import ActuatorBaseCfg, _is_implicit_actuator_cfg
 from .actuator_control import _JOINT_PROPERTY_KEYS, ActuatorControl
-from .actuator_pd import IdealPDActuator, ImplicitActuator
+from .actuator_pd import IdealPDActuator, ImplicitActuator, _DelayedActuator
 from .actuator_pd_cfg import DelayedImplicitActuatorCfg
 
 logger = logging.getLogger(__name__)
@@ -107,6 +108,12 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
             for actuator_name in self._native_group_names:
                 self._groups[actuator_name] = self._resolve_newton_group_actuators(actuator_name)
         self._validate_coverage()
+        # the mask a reset by indices is converted into once, kept only for the delayed groups, which reset by a mask
+        self._reset_env_mask = (
+            wp.zeros(self.num_instances, dtype=wp.bool, device=self.device)
+            if any(isinstance(actuator, _DelayedActuator) for actuator in self._groups.values())
+            else None
+        )
         self._build_execution_plan()
         if self._debug_value_resolution:
             self._print_value_resolution_table()
@@ -198,7 +205,10 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
             env_mask: Boolean mask of the environments to reset. Shape is (num_instances,). Takes precedence over
                 ``env_ids`` and does not synchronize the device. Defaults to None.
         """
-        group_env_ids = None if env_mask is not None else self._control._normalize_index_sequence(env_ids)
+        env_ids = self._control._normalize_index_sequence(env_ids)
+        if env_mask is None and self._reset_env_mask is not None:
+            env_mask = resolve_1d_mask(ids=env_ids, all_mask=self._all_true_env_mask, scratch_mask=self._reset_env_mask)
+        group_env_ids = None if env_mask is not None else env_ids
         for actuator in self._groups.values():
             # Newton-executed groups are reset through the backend below.
             if isinstance(actuator, ActuatorBase):

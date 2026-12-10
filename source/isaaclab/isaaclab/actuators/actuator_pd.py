@@ -57,9 +57,6 @@ class _DelayedActuator:
         # over new command tensors each step, so a CUDA graph that captures the actuator needs this fixed array
         self._stacked_commands = wp.zeros((self._num_envs, 3, self.num_joints), dtype=wp.float32, device=self._device)
         self._stacked_commands_torch = wp.to_torch(self._stacked_commands)
-        # the selection of a caller that resets by environment indices, converted once on the device
-        self._all_env_mask = wp.ones(self._num_envs, dtype=wp.bool, device=self._device)
-        self._reset_env_mask = wp.zeros(self._num_envs, dtype=wp.bool, device=self._device)
 
     @property
     def positions_delay_buffer(self) -> DelayBufferWarp:
@@ -101,9 +98,10 @@ class _DelayedActuator:
 
     def reset(self, env_ids: Sequence[int] | slice | None = None, env_mask: wp.array | None = None) -> None:
         super().reset(env_ids, env_mask)
-        # resets through the articulation arrive as a mask; the indices of a direct caller are converted here, once
+        # the collection passes every reset as a mask; indices given to the actuator itself are converted on this call
         if env_mask is None and env_ids is not None:
-            env_mask = resolve_1d_mask(ids=env_ids, all_mask=self._all_env_mask, scratch_mask=self._reset_env_mask)
+            all_mask = wp.ones(self._num_envs, dtype=wp.bool, device=self._device)
+            env_mask = resolve_1d_mask(ids=env_ids, all_mask=all_mask, scratch_mask=wp.zeros_like(all_mask))
         self._delay_buffer.reset(env_mask)
 
     def compute(

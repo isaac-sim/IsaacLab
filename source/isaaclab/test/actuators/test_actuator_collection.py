@@ -990,12 +990,14 @@ def test_write_command_mask_uses_full_sized_value(command_name):
         setter(value=value, env_mask=wp.array([1, 0], dtype=wp.int32, device="cpu"), joint_mask=joint_mask)
 
 
+@pytest.mark.parametrize("entry", ["collection_mask", "collection_ids", "actuator_ids"])
 @pytest.mark.parametrize(
     ("device", "delay"),
     [(device, 2) for device in test_devices()] + [pytest.param("cpu", None, id="cpu-default-delay")],
 )
-def test_masked_reset_leaves_unselected_envs_untouched(device, delay):
-    """A mask reset redraws the masked environments' delays without a device sync and keeps the others."""
+def test_reset_leaves_unselected_envs_untouched(device, delay, entry):
+    """A reset by a mask, or by indices given to the collection or to the delayed actuator itself, redraws the selected
+    environments' delays and keeps the others; the mask reset does not synchronize the device."""
     control = FakeActuatorControl(num_envs=4, device=device)
     # The default max_delay of None runs without delay.
     cfg = DelayedPDActuatorCfg(
@@ -1008,14 +1010,20 @@ def test_masked_reset_leaves_unselected_envs_untouched(device, delay):
     for _ in range(3):
         collection.compute()
     env_mask = torch.tensor([False, True, False, True], device=device)
+    env_ids = env_mask.nonzero().squeeze(-1).int()
 
-    if device.startswith("cuda"):
-        torch.cuda.synchronize(device)
-        torch.cuda.set_sync_debug_mode("error")
-    try:
-        collection.reset(env_mask=wp.from_torch(env_mask, dtype=wp.bool))
-    finally:
-        torch.cuda.set_sync_debug_mode("default")
+    if entry == "collection_ids":
+        collection.reset(env_ids)
+    elif entry == "actuator_ids":
+        collection["delayed"].reset(env_ids)
+    else:
+        if device.startswith("cuda"):
+            torch.cuda.synchronize(device)
+            torch.cuda.set_sync_debug_mode("error")
+        try:
+            collection.reset(env_mask=wp.from_torch(env_mask, dtype=wp.bool))
+        finally:
+            torch.cuda.set_sync_debug_mode("default")
 
     torch.testing.assert_close(
         wp.to_torch(delay_buffer.time_lags), torch.where(env_mask, delay or 0, initial_delay).to(torch.int)
