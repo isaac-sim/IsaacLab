@@ -18,7 +18,7 @@ from isaaclab.app import logging_utils
 from isaaclab.cli import utils as cli_utils
 from isaaclab.utils.logger import configure_logging
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless, pytest.mark.windows_ci]
+pytestmark = [pytest.mark.unit, pytest.mark.windows_ci]
 
 
 @contextlib.contextmanager

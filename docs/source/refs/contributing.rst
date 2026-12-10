@@ -1123,8 +1123,9 @@ or pruning tests. It maintains the detailed criteria for deciding whether a test
   ``ovphysx``, ``ovrtx`` or ``ovstage``. Mark the whole file through ``pytestmark`` when every test
   qualifies; otherwise mark the qualifying tests or parameters. CI selects test files by searching
   their text for ``pytest.mark.<marker>``, so a mark applied by a shared helper must also be named in
-  the test file. The repository root ``conftest.py`` enforces both rules for ``pytest.mark.ov`` outside
-  ``source/isaaclab_ov/test``.
+  the test file. The repository root ``conftest.py`` checks newly loaded OV imports and helper-applied
+  ``pytest.mark.ov`` tokens during executed ``source/`` test runs outside ``source/isaaclab_ov/test``
+  (cached imports from earlier tests in the same process are not re-detected).
 
 Use the same commands on Linux and Windows:
 

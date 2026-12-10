@@ -260,7 +260,6 @@ def test_rsl_rl_training_resume_searches_experiment_runs(tmp_path: Path) -> None
     assert _rsl_rl_resume_path(tmp_path, distillation=True, resume=True, checkpoint=str(teacher)) == str(teacher)
 
 
-@pytest.mark.kitless
 def test_pbt_checkpoint_objectives_round_trip_after_a_failed_read(tmp_path, monkeypatch):
     """Policy exchange preserves scalar scores and retries a complete read after consuming the stream."""
     pytest.importorskip("rl_games")

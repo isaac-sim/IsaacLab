@@ -21,9 +21,10 @@ Level markers (``unit`` / ``integration`` / ``benchmark``) are applied per file 
 and registered in the repo-root ``pyproject.toml``. Select them with the standard ``-m`` syntax,
 e.g. ``pytest -m unit source/isaaclab/test`` or ``pytest -m "not unit" source/isaaclab/test``.
 
-Also enforces ``pytest.mark.ov`` on ``source/`` tests outside ``source/isaaclab_ov/test``: tests that import an
-Omniverse runtime wheel (:data:`_OV_LIBRARIES`) must carry ``pytest.mark.ov``, and files whose ``ov`` mark comes
-from a shared helper must still contain the literal ``pytest.mark.ov`` token so CI file selection discovers them.
+Also checks ``pytest.mark.ov`` on executed ``source/`` tests outside ``source/isaaclab_ov/test``: tests that newly
+load an Omniverse runtime wheel (:data:`_OV_LIBRARIES`) must carry ``pytest.mark.ov``, and files whose ``ov`` mark
+comes from a shared helper must still contain the literal ``pytest.mark.ov`` token so CI file selection discovers
+them. Cached imports from earlier tests in the same process are not re-detected.
 
 Also loads ``tools/ovrtx_log.py``, which replays the OVRTX renderer log per test, so every suite that
 builds a renderer reports what it logged the same way, and ``tools/hang_dump.py``, which lets the CI
@@ -74,10 +75,27 @@ _OV_PACKAGE_TESTS = Path("source/isaaclab_ov/test")
 """``isaaclab_ov`` test directory, whose files CI selects as a whole without per-file ``ov`` marks."""
 
 
+def _loaded_ov_libraries() -> set[str]:
+    """Return installed Omniverse runtime libraries currently loaded in ``sys.modules``.
+
+    Unit tests that stub ``sys.modules`` with ``MagicMock``, ``SimpleNamespace``, or loader-less
+    ``ModuleSpec`` doubles have no module loader and do not count as importing an OV wheel.
+    """
+    loaded: set[str] = set()
+    for name in _OV_LIBRARIES:
+        module = sys.modules.get(name)
+        spec = getattr(module, "__spec__", None) if isinstance(module, types.ModuleType) else None
+        if spec is not None and spec.loader is not None:
+            loaded.add(name)
+    return loaded
+
+
 @dataclass
 class _OvMarkerState:
-    """Per-session state for :data:`_OV_MARKER` enforcement."""
+    """Per-session state for :data:`_OV_MARKER` checks."""
 
+    checked_paths: dict[Path, bool] = field(default_factory=dict)
+    seen_libraries: set[str] = field(default_factory=_loaded_ov_libraries)
     collection_loads: dict[Path, set[str]] = field(default_factory=dict)
     unmarked_collection_modules: dict[Path, set[str]] = field(default_factory=dict)
     file_has_token: dict[Path, bool] = field(default_factory=dict)
@@ -93,27 +111,22 @@ def _ov_state(config) -> _OvMarkerState:
 
 
 def _requires_ov_marker_guard(config, path: Path) -> bool:
-    """Return whether ``path`` is a ``source/`` test file outside ``source/isaaclab_ov/test``."""
-    try:
-        rel = path.resolve().relative_to(Path(config.rootpath).resolve())
-    except ValueError:
-        return False
-    return len(rel.parts) >= 2 and rel.parts[0] == "source" and not rel.is_relative_to(_OV_PACKAGE_TESTS)
+    """Return whether ``path`` is a ``source/`` test file outside ``source/isaaclab_ov/test``.
 
-
-def _loaded_ov_libraries() -> set[str]:
-    """Return installed Omniverse runtime libraries currently loaded in ``sys.modules``.
-
-    Unit tests that stub ``sys.modules`` with ``MagicMock``, ``SimpleNamespace``, or loader-less
-    ``ModuleSpec`` doubles have no module loader and do not count as importing an OV wheel.
+    Results are cached on first observation (during collection or setup) so later test phases do
+    not call :meth:`Path.resolve` while a test has monkeypatched :func:`os.path.realpath`.
     """
-    loaded: set[str] = set()
-    for name in _OV_LIBRARIES:
-        module = sys.modules.get(name)
-        spec = getattr(module, "__spec__", None) if isinstance(module, types.ModuleType) else None
-        if spec is not None and spec.loader is not None:
-            loaded.add(name)
-    return loaded
+    state = _ov_state(config)
+    cached = state.checked_paths.get(path)
+    if cached is None:
+        try:
+            rel = path.resolve().relative_to(Path(config.rootpath).resolve())
+        except ValueError:
+            cached = False
+        else:
+            cached = len(rel.parts) >= 2 and rel.parts[0] == "source" and not rel.is_relative_to(_OV_PACKAGE_TESTS)
+        state.checked_paths[path] = cached
+    return cached
 
 
 def _file_mentions_ov_marker(state: _OvMarkerState, path: Path) -> bool:
@@ -164,15 +177,19 @@ def _registered_markers(config) -> set[str]:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_make_collect_report(collector):
-    """Record checked test modules whose top-level import loads an Omniverse runtime library."""
+    """Record checked test modules whose top-level import newly loads an Omniverse runtime library."""
     if not isinstance(collector, pytest.Module) or not _requires_ov_marker_guard(collector.config, collector.path):
         return (yield)
+    state = _ov_state(collector.config)
     before = _loaded_ov_libraries()
+    state.seen_libraries.update(before)
     try:
         return (yield)
     finally:
-        if newly_loaded := (_loaded_ov_libraries() - before):
-            _ov_state(collector.config).collection_loads.setdefault(collector.path, set()).update(newly_loaded)
+        current = _loaded_ov_libraries()
+        if newly_loaded := (current - before - state.seen_libraries):
+            state.collection_loads.setdefault(collector.path, set()).update(newly_loaded)
+        state.seen_libraries.update(current)
 
 
 def pytest_collection_modifyitems(config, items):
@@ -277,9 +294,11 @@ def pytest_runtest_logfinish(nodeid, location):
     _journal_write({"event": "finish", "node_id": nodeid})
 
 
-def _fail_if_unmarked_ov_phase(item, before: set[str]) -> None:
-    """Fail ``item`` when the preceding test phase newly imported an OV wheel without ``pytest.mark.ov``."""
-    newly_loaded = _loaded_ov_libraries() - before
+def _fail_if_unmarked_ov_phase(item, state: _OvMarkerState, before: set[str]) -> None:
+    """Fail ``item`` when the preceding test phase newly loaded an OV wheel without ``pytest.mark.ov``."""
+    current = _loaded_ov_libraries()
+    newly_loaded = current - before - state.seen_libraries
+    state.seen_libraries.update(current)
     if not newly_loaded or item.get_closest_marker(_OV_MARKER) is not None:
         return
     libraries = ", ".join(sorted(newly_loaded))
@@ -292,17 +311,19 @@ def _fail_if_unmarked_ov_phase(item, before: set[str]) -> None:
 
 @contextlib.contextmanager
 def _guard_ov_phase(item):
-    """Fail ``item`` if the wrapped test phase imports an OV wheel without ``pytest.mark.ov``."""
+    """Fail ``item`` if the wrapped test phase newly loads an OV wheel without ``pytest.mark.ov``."""
     if not _requires_ov_marker_guard(item.config, item.path):
         yield
         return
+    state = _ov_state(item.config)
     before = _loaded_ov_libraries()
+    state.seen_libraries.update(before)
     try:
         yield
     except pytest.skip.Exception:
-        _fail_if_unmarked_ov_phase(item, before)
+        _fail_if_unmarked_ov_phase(item, state, before)
         raise
-    _fail_if_unmarked_ov_phase(item, before)
+    _fail_if_unmarked_ov_phase(item, state, before)
 
 
 @pytest.hookimpl(wrapper=True)

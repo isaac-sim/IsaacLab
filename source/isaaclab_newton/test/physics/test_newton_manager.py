@@ -91,7 +91,6 @@ def test_native_body_variants_have_one_geometry_owner():
         assert all(symbol not in path.read_text() for symbol in forbidden)
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
     "binding, expected, use_authored_scales",
     [

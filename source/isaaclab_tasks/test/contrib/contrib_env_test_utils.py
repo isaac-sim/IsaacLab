@@ -21,6 +21,7 @@ from typing import Literal
 
 import gymnasium as gym
 import pytest
+from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 from isaaclab.app import validate_launch
 
@@ -59,13 +60,23 @@ def _skip_reason(task_name: str) -> str | None:
     return next((reason for substring, reason in _SKIPPED_TASK_SUBSTRINGS.items() if substring in task_name), None)
 
 
+def _task_launch(task_name: str) -> tuple[Runtime, bool]:
+    """Return the runtime and whether Omniverse runtime libraries are used by ``task_name``."""
+    args = {}
+    configs, kit_sources = validate_launch(parse_env_cfg(task_name), args)
+    uses_ov = any(
+        type(node).__module__.startswith("isaaclab_ov.")
+        or (isinstance(node, NewtonGLBackendCfg) and node.initial_renderer == "rtx")
+        for node in configs
+    )
+    if not kit_sources:
+        return "kitless", uses_ov
+    return ("kit_cameras" if args["enable_cameras"] else "kit"), uses_ov
+
+
 def task_runtime(task_name: str) -> Runtime:
     """Return the runtime an environment's default configuration launches with."""
-    args = {}
-    _, kit_sources = validate_launch(parse_env_cfg(task_name), args)
-    if not kit_sources:
-        return "kitless"
-    return "kit_cameras" if args["enable_cameras"] else "kit"
+    return _task_launch(task_name)[0]
 
 
 def _variant_family(task_name: str) -> tuple[str, str]:
@@ -93,11 +104,14 @@ def contrib_environment_params(runtime: Runtime) -> list:
     """
     tasks_by_family: dict[tuple[str, str, Runtime], list[str]] = defaultdict(list)
     task_marks = {}
+    task_uses_ov = {}
     covered = [*_COVERED_TASKS, *(name for name in gym.registry if name.startswith(_COVERED_TASK_PREFIXES))]
     for task_param in setup_environment(multi_agent=False, tier="contrib", exclude_task_names=covered):
         task_name = getattr(task_param, "values", (task_param,))[0]
         task_marks[task_name] = getattr(task_param, "marks", ())
-        tasks_by_family[(*_variant_family(task_name), task_runtime(task_name))].append(task_name)
+        family_runtime, uses_ov = _task_launch(task_name)
+        task_uses_ov[task_name] = uses_ov
+        tasks_by_family[(*_variant_family(task_name), family_runtime)].append(task_name)
 
     params = []
     for (_, _, family_runtime), task_names in sorted(tasks_by_family.items()):
@@ -107,6 +121,8 @@ def contrib_environment_params(runtime: Runtime) -> list:
             task_names, key=lambda name: (_skip_reason(name) is not None, "-Rough-" not in name, len(name), name)
         )
         marks = task_marks[task_name]
+        if task_uses_ov[task_name]:
+            marks = (*marks, pytest.mark.ov)
         if (skip_reason := _skip_reason(task_name)) is not None:
             marks = (*marks, pytest.mark.skip(reason=skip_reason))
         params.append(pytest.param(task_name, id=task_name, marks=marks))

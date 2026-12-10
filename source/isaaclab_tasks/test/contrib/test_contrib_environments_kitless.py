@@ -37,6 +37,7 @@ def test_nist_registration():
         assert not (task_root / old_file).exists()
 
 
+# OV-backed contributed environments carry pytest.mark.ov from contrib_environment_params.
 @pytest.mark.parametrize("task_name", contrib_environment_params("kitless"))
 def test_contrib_environments_kitless(task_name):
     _run_environments(task_name, device="cuda", num_envs=num_envs(task_name))

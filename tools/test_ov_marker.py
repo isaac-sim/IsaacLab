@@ -28,6 +28,7 @@ def _prepare_workspace(tmp_path: Path) -> tuple[Path, dict[str, str]]:
         textwrap.dedent(
             """\
             [tool.pytest.ini_options]
+            addopts = ["--strict-markers"]
             markers = [
                 "ov: tests using Omniverse runtime libraries",
             ]
@@ -293,3 +294,55 @@ def test_stubs_and_exempt_paths_do_not_require_ov_marker(tmp_path: Path) -> None
         "tools/test_non_source_exempt.py",
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_teardown_handles_monkeypatched_realpath_and_restored_ov_modules(tmp_path: Path) -> None:
+    """Teardown neither calls ``realpath`` under active monkeypatches nor misflags restored OV modules."""
+    workspace, env = _prepare_workspace(tmp_path)
+    _write_module(
+        workspace,
+        "source/pkg/test/test_teardown_edges.py",
+        """\
+        import os
+        import sys
+        import pytest
+
+        @pytest.mark.ov
+        def test_marked_loads_ovphysx():
+            import ovphysx
+            assert ovphysx.LOADED
+
+        def test_unmarked_hides_ovphysx_temporarily(monkeypatch):
+            monkeypatch.setitem(sys.modules, "ovphysx", None)
+            assert sys.modules["ovphysx"] is None
+
+        def test_monkeypatched_realpath_without_strict(monkeypatch):
+            monkeypatch.setattr(os.path, "realpath", lambda path: path)
+            assert os.path.realpath("demo") == "demo"
+
+        def test_follow_up_tmp_path_remains_clean(tmp_path):
+            assert tmp_path.is_dir()
+        """,
+    )
+    result = _run_pytest(workspace, env, "source/pkg/test/test_teardown_edges.py")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_repo_pyproject_enables_strict_markers_and_rejects_kitless(tmp_path: Path) -> None:
+    """The repository ``pyproject.toml`` enforces ``--strict-markers`` so removed ``kitless`` marks fail."""
+    workspace, env = _prepare_workspace(tmp_path)
+    shutil.copyfile(_REPO_ROOT / "pyproject.toml", workspace / "pyproject.toml")
+    _write_module(
+        workspace,
+        "source/pkg/test/test_removed_kitless.py",
+        """\
+        import pytest
+
+        @pytest.mark.kitless
+        def test_stale_marker():
+            pass
+        """,
+    )
+    result = _run_pytest(workspace, env, "source/pkg/test/test_removed_kitless.py")
+    assert result.returncode != 0
+    assert "'kitless' not found in `markers` configuration option" in (result.stdout + result.stderr)
