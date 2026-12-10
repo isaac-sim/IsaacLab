@@ -2070,11 +2070,12 @@ class OVRTXRenderer(BaseRenderer):
                     # A try can take many seconds, so say after its renderer errors that the search goes on.
                     logger.warning(
                         "The first frame failed while camera %s rendered %d environments per render product."
-                        " Renderer errors before this message are expected."
+                        " The OVRTX log file %s has the expected renderer errors of that frame."
                         " A render product renders the images of a group of environments."
                         " Isaac Lab now tries %d render products with at most %d environments each.",
                         halved.spec.cfg.prim_path,
                         failed_num_envs,
+                        self.cfg.log_file_path,
                         len(halved.products),
                         halved.num_envs_per_render_product,
                     )
