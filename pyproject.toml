@@ -200,6 +200,8 @@ mimic = [
     "isaaclab-mimic",
     "isaaclab-teleop",
     "ipywidgets>=8.1.5",
+    # The OpenCV build without FFmpeg that isaacsim-core also installs.
+    "opencv-python-headless-noffmpeg",
     "robomimic @ git+https://github.com/ARISE-Initiative/robomimic.git@v0.4.0 ; sys_platform == 'linux'",
 ]
 

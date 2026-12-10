@@ -184,12 +184,21 @@ jobs:
           echo "::error::Missing Isaac Sim image configuration in $config"
           exit 1
         fi
-        image_tag="isaac-lab-ci:pr-${{ github.event.pull_request.number }}-${{ github.sha }}"
+        # build.yaml pushes its CI image under the unsuffixed tag in the same ECR repository.
+        image_tag="isaac-lab-ci:pr-${{ github.event.pull_request.number }}-${{ github.sha }}-base"
         echo "base_image=${base_image}:${base_tag}" >> "$GITHUB_OUTPUT"
         echo "base_image_name=${base_image}" >> "$GITHUB_OUTPUT"
         echo "base_image_tag=${base_tag}" >> "$GITHUB_OUTPUT"
         echo "image_tag=${image_tag}" >> "$GITHUB_OUTPUT"
 
+    - name: Set up uv
+      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      with:
+        # As above, a pull request's uv cache cannot serve any other pull request.
+        enable-cache: false
+
+    # The only x86 build of the base image, so it checks for bundled files that break Isaac Sim
+    # imports (nvbugs 6343978).
     - name: Build or fetch Isaac Lab image
       uses: ./.github/actions/ecr-build-push-pull
       with:
@@ -198,6 +207,7 @@ jobs:
         isaacsim-version: ${{ steps.config.outputs.base_image_tag }}
         dockerfile-path: docker/Dockerfile.base
         cache-tag: cache-base
+        verify-test-path: docker/test/test_image_invariants.py
 
     - name: Log in to NGC for the base image
       uses: ./.github/actions/_lib/setup-docker-config

@@ -1976,6 +1976,7 @@ mimic = [
     { name = "ipywidgets" },
     { name = "isaaclab-mimic" },
     { name = "isaaclab-teleop" },
+    { name = "opencv-python-headless-noffmpeg" },
     { name = "robomimic", marker = "sys_platform != 'win32'" },
 ]
 newton-neural = [
@@ -2148,6 +2149,7 @@ requires-dist = [
     { name = "numpydantic", marker = "extra == 'rlinf'", specifier = ">=1.7.0" },
     { name = "onnx", specifier = ">=1.18.0" },
     { name = "open3d", marker = "(python_full_version < '3.13' and platform_machine != 'aarch64') or (python_full_version < '3.13' and sys_platform != 'linux')", specifier = ">=0.19.0" },
+    { name = "opencv-python-headless-noffmpeg", marker = "extra == 'mimic'" },
     { name = "ovphysx", marker = "extra == 'ov'", specifier = "==0.8.1.45833638316", index = "https://pypi.org/simple" },
     { name = "ovphysx", marker = "extra == 'ovphysx'", specifier = "==0.8.1.45833638316", index = "https://pypi.org/simple" },
     { name = "ovrtx", marker = "extra == 'ov'", specifier = "==0.7.0.1794596436", index = "https://pypi.org/simple" },

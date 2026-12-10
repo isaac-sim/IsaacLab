@@ -121,9 +121,6 @@ jobs:
       isaaclab_image_name: ${{ steps.load.outputs.isaaclab_image_name }}
       ovphysx_wheelhouse_image: ${{ steps.load.outputs.ovphysx_wheelhouse_image }}
       ci_image_tag: ${{ steps.image_tag.outputs.ci_image_tag }}
-      base_isaacsim_image_name: ${{ steps.base_load.outputs.name }}
-      base_isaacsim_image_tag: ${{ steps.base_load.outputs.version }}
-      base_image_config_outcome: ${{ steps.base_load.outcome }}
       paired_base_commit: ${{ steps.perf_pair.outputs.base_commit }}
       paired_base_error: ${{ steps.perf_pair.outputs.reason }}
     steps:
@@ -184,34 +181,13 @@ jobs:
       continue-on-error: true
       run: python3 -m tools.performance_regression.pr_comparison resolve --checkout-root "$GITHUB_WORKSPACE"
 
-    - name: Check out the PR base image configuration
-      id: base_config_checkout
-      if: github.event_name == 'pull_request' && steps.perf_pair.outcome == 'success'
-      continue-on-error: true
-      uses: actions/checkout@v6
-      with:
-        ref: ${{ steps.perf_pair.outputs.base_commit }}
-        fetch-depth: 1
-        sparse-checkout: .github/workflows/config.yaml
-        sparse-checkout-cone-mode: false
-    - name: Read the PR base image configuration
-      id: base_load
-      if: github.event_name == 'pull_request' && steps.base_config_checkout.outcome == 'success'
-      continue-on-error: true
-      run: |
-        set -euo pipefail
-        name=$(yq -er .isaacsim_image_name .github/workflows/config.yaml)
-        version=$(yq -er .isaacsim_image_tag .github/workflows/config.yaml)
-        echo "name=$name" >> "$GITHUB_OUTPUT"
-        echo "version=$version" >> "$GITHUB_OUTPUT"
-
   performance-regression-route:
     name: Check for a reusable performance baseline
     needs: [changes, config]
     if: >-
       github.event_name == 'pull_request' && github.run_attempt == '1' &&
       needs.changes.outputs.activated == 'true' && needs.changes.outputs.should_run == 'true' &&
-      needs.config.outputs.paired_base_commit != '' && needs.config.outputs.base_image_config_outcome == 'success'
+      needs.config.outputs.paired_base_commit != ''
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -264,6 +240,7 @@ jobs:
         "${contract_env}/bin/python" -m pytest -q \
           docker/test/test_dockerfile_nonroot.py docker/test/test_security_dependencies.py
 
+  # Builds the kit-less CI image; repository ruleset 16056339 still requires this check name.
   build:
     name: Build Base Docker Image
     # Skipping every required check would let an untested PR merge.
@@ -282,21 +259,10 @@ jobs:
         fetch-depth: 1
         lfs: true
 
-    - name: Set up uv
-      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
-      with:
-        enable-cache: true
-
-    # Check for bundled files that break Isaac Sim imports (nvbugs 6343978).
     - name: Build and push to ECR
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        dockerfile-path: docker/Dockerfile.base
-        cache-tag: cache-base
-        verify-test-path: docker/test/test_image_invariants.py
 
   build-curobo:
     name: Build cuRobo Docker Image
@@ -339,8 +305,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "isaaclab_tasks"
         exclude-pattern: "test_rendering_,test_video_recording.py"
         shard-index: "0"
@@ -367,8 +331,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "isaaclab_tasks"
         exclude-pattern: "test_rendering_,test_video_recording.py"
         shard-index: "1"
@@ -395,8 +357,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "isaaclab_tasks"
         exclude-pattern: "test_rendering_,test_video_recording.py"
         shard-index: "2"
@@ -422,8 +382,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "not isaaclab_"
         extra-uv-packages: "opencv-python-headless==4.13.0.90"
         shard-index: "0"
@@ -449,8 +407,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "not isaaclab_"
         extra-uv-packages: "opencv-python-headless==4.13.0.90"
         shard-index: "1"
@@ -476,8 +432,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "not isaaclab_"
         extra-uv-packages: "opencv-python-headless==4.13.0.90"
         shard-index: "2"
@@ -514,8 +468,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         extra-pip-packages: "${{ steps.ov_pins.outputs.ovphysx }}"
         include-files: "test_standalone_scripts.py"
         standalone-script-scope: "demos"
@@ -547,8 +499,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "isaaclab_rl"
         extra-pip-packages: "git+https://github.com/nvidia-isaac/leapp.git@e43b3645edf66f34217ecafd26a11e56f7ac7870 torchrl>=0.13"
         warp-cache: restore
@@ -571,8 +521,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "isaaclab_visualizers,test_visualizers_rtx.py,test_rendering_architecture.py,test_golden_image.py"
         warp-cache: restore
         ovrtx-shader-cache: restore
@@ -595,8 +543,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "isaaclab_assets,isaaclab_contrib,isaaclab_teleop,isaaclab_mimic,isaaclab_experimental,isaaclab_fovi"
         warp-cache: restore
         ovrtx-shader-cache: restore
@@ -665,8 +611,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "isaaclab_newton,isaaclab_neural,isaaclab_tasks/test/neural,scripts/neural"
         warp-cache: restore
         ovrtx-shader-cache: restore
@@ -702,8 +646,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "isaaclab_ov"
         extra-pip-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
         wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
@@ -785,8 +727,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         include-files: >-
           test_contrib_environments_kitless.py,
           test_video_recording.py
@@ -828,11 +768,7 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "isaaclab"
-        # warp-optix matches newton[optix]; pyoptix is named so it lands in the --no-deps overlay.
-        extra-uv-packages: "pytetwild[all]>=0.3.0,<0.4 warp-optix~=0.3.0 pyoptix==9.1.1"
         extra-pip-packages: >-
           ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
         wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
@@ -873,10 +809,7 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "isaaclab"
-        extra-uv-packages: "pytetwild[all]>=0.3.0,<0.4"
         extra-pip-packages: >-
           ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
         wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
@@ -975,10 +908,6 @@ jobs:
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        dockerfile-path: docker/Dockerfile.base
-        cache-tag: cache-base
         pull-on-deps-hit: 'true'
 
     - name: Check out the PR base revision
@@ -1009,14 +938,15 @@ jobs:
     - name: Resolve the base revision's dependency image
       id: base_dependencies
       continue-on-error: true
-      if: steps.base_checkout.outcome == 'success' && steps.pr_baseline.outputs.reused != 'true' && needs.config.outputs.base_image_config_outcome == 'success'
+      if: steps.base_checkout.outcome == 'success' && steps.pr_baseline.outputs.reused != 'true'
       uses: ./.github/actions/ecr-build-push-pull
+      # The base checkout runs its own copy of the action, which may predate its kit-less defaults.
       with:
         image-tag: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}
-        isaacsim-base-image: ${{ needs.config.outputs.base_isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.base_isaacsim_image_tag }}
-        dockerfile-path: docker/Dockerfile.base
-        cache-tag: cache-base
+        isaacsim-base-image: ubuntu
+        isaacsim-version: '24.04'
+        dockerfile-path: docker/Dockerfile.kitless
+        cache-tag: cache-kitless
         pull-on-deps-hit: 'true'
 
     - name: Benchmark the PR base
@@ -1066,7 +996,6 @@ jobs:
         PERF_BASELINE_REUSED: ${{ steps.pr_baseline.outputs.reused }}
         BASE_CHECKOUT: ${{ steps.base_checkout.outcome }}
         BASE_RESTORE: ${{ steps.pr_baseline.outcome }}
-        BASE_CONFIG: ${{ needs.config.outputs.base_image_config_outcome }}
         BASE_IMAGE: ${{ steps.base_dependencies.outcome }}
         BASE_MEASUREMENT: ${{ steps.measure_base.outcome }}
         BASE_ARCHIVE: ${{ steps.base_artifact.outcome }}
@@ -1084,8 +1013,6 @@ jobs:
         fi
         if [ "$BASE_CHECKOUT" != success ]; then
           baseline_issue="The base source checkout failed; baseline FPS is unavailable."
-        elif [ "$BASE_CONFIG" != success ]; then
-          baseline_issue="The base image configuration could not be read; the base benchmark did not run."
         elif [ "$BASE_IMAGE" = failure ]; then
           baseline_issue="The base dependency image could not be prepared; the base benchmark did not run."
         elif [ "$BASE_MEASUREMENT" = failure ]; then
@@ -1374,8 +1301,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         filter-pattern: "isaaclab_tasks,isaaclab_newton"
         # Warm every supported rigid core environment on Newton. MJWarp
         # specializes kernels per model config, so a small representative task
@@ -1422,12 +1347,9 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         # Warm standalone OVRTX shader paths using the rendering subset below.
         filter-pattern: "isaaclab"
         extra-pip-packages: "${{ steps.ov_pins.outputs.ovrtx }} ${{ steps.ov_pins.outputs.ovphysx }}"
-        extra-uv-packages: "pytetwild[all]>=0.3.0,<0.4"
         include-files: >-
           test_rendering_kitless_newton_ovrtx.py,
           test_rendering_kitless_ovphysx_ovrtx.py,
