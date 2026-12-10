@@ -45,7 +45,7 @@ dependencies = [
     "gymnasium>=1.2.0",
     "trimesh>=4.6.8",  # lower bound inherited from newton[importers]
     "pyglet>=2.1.6,<3",
-    "transformers==5.10.4",
+    "transformers==5.17.0",
     "einops",
     "warp-lang==1.20.0",
     "warp-nn>=0.5.0",
@@ -77,8 +77,8 @@ dependencies = [
     "tensordict>=0.10.0",
     "numba>=0.63.1",
     # ----- rl utilities -----
-    # rc2 is the tested floor for ConfigStore replace=True; switch to stable 1.4 when released.
-    "hydra-core>=1.4.0rc2",
+    # rc2 added ConfigStore replace=True and rc3 the instantiate() security fix; switch to stable 1.4 when released.
+    "hydra-core>=1.4.0rc3",
     "h5py>=3.15.0",
     "packaging",
     "rich",
