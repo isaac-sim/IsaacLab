@@ -62,6 +62,8 @@ jobs:
           ^source/isaaclab_(physx|newton|ov)/isaaclab_.*/test/fixtures/ :: Backend fixture implementation
           ^source/isaaclab/test/benchmark/test_asset_suite_runtime_semantics\.py$ :: Kit-less pytest subset
           ^source/isaaclab/(isaaclab/sim/converters/|test/sim/test_(urdf|mjcf)_converter\.py$) :: Standalone URDF and MJCF converters
+          ^source/isaaclab/isaaclab/__init__\.py$ :: USD schema exposure before the schema registry is built
+          ^source/isaaclab/test/sim/test_spawn_from_files\.py$ :: URDF spawn after other prims
           ^tools/wheel_builder/uv-overrides\.txt$ :: Importer dependency overrides
           ^\.github/workflows/kitless-docker\.yml$ :: This workflow file
           ^\.github/actions/detect-changes/ :: Change-detection action
