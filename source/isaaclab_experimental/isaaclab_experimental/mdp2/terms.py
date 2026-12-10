@@ -160,28 +160,27 @@ class ExternalTerm(Term):
         if self.compute is None:
             raise ValueError("An ExternalTerm needs 'compute', the function that its worker runs.")
         # A copy, such as of ``dataclasses.replace``, comes with the hooks of the term it copies.
-        own = self.torch is None or getattr(self.torch.compute, "__func__", None) is ExternalTerm._read
+        own = self.torch is None or self.torch.compute is _read
         if not own or self.warp is not None:
             raise ValueError("An ExternalTerm runs 'compute' in its worker: it takes no 'torch' or 'warp' hooks.")
         holds = self.on_missing is OnMissing.HOLD
         # A holding term only reads its buffer, inside the graphs. A waiting one blocks on the host between them.
-        hooks = Implementation(compute=self._read, reset=_clear if holds else None)
+        hooks = Implementation(compute=_read, reset=_clear if holds else None)
         object.__setattr__(self, "torch", hooks)
         object.__setattr__(self, "capturable", holds)
 
-    def _read(
-        self, cache: dict, mask: torch.Tensor | None = None, action: torch.Tensor | None = None, **arguments: Any
-    ) -> torch.Tensor | None:
-        """Return the newest result, after waiting for it where the term waits and runs in some world. An action
-        returns nothing: its worker wrote its result into the action where the step started.
 
-        A method, so that :func:`~.external_term.external_workers` finds the term of an op by its hook."""
-        worker = cache["external"]  # An ExternalWorker
-        if worker.columns is not None:
-            return None
-        if self.on_missing is OnMissing.WAIT and worker.runs(mask):
-            worker.wait()
-        return worker.value
+def _read(
+    cache: dict, mask: torch.Tensor | None = None, action: torch.Tensor | None = None, **arguments: Any
+) -> torch.Tensor | None:
+    """Return the newest result, after waiting for it where the term waits and runs in some world. An action
+    returns nothing: its worker wrote its result into the action where the step started."""
+    worker = cache["external"]  # An ExternalWorker
+    if worker.columns is not None:
+        return None
+    if worker.term.on_missing is OnMissing.WAIT and worker.runs(mask):
+        worker.wait()
+    return worker.value
 
 
 def _clear(cache: dict, mask: torch.Tensor, **arguments: Any) -> None:

@@ -986,6 +986,7 @@ class MDPBuilder:
                 record=isinstance(cfg, Quantity) and cfg.record,
                 columns=columns,
                 slot=(entry.name or entry.path[-1]) if isinstance(cfg, Action) else "",
+                external=term if isinstance(term, ExternalTerm) else None,
                 supplies=supplies,
                 rate=cfg.rate if isinstance(cfg, Action) else ActionRate.PHYSICS,
                 labels=labels,

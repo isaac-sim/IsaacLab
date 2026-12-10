@@ -29,9 +29,6 @@ from .mdp2_env_cfg import MDP2RLEnvCfg
 NUM_STREAMS = 8
 """CUDA streams that the groups' graphs replay on, side by side: more did not step the groups faster."""
 
-RETURNED = ("observations", "rewards", "terminated", "truncated")
-"""The results of a group's steps that a step of the environment returns, as fields of its transition."""
-
 
 class MDP2SplitEnv:
     """Groups of worlds that step on their own: the subtasks of an :func:`~isaaclab_experimental.mdp2.split`, each
@@ -107,7 +104,7 @@ class MDP2SplitEnv:
         self.action_space = gym.vector.utils.batch_space(self.single_action_space, num_envs)
         # A row per world, which a step overwrites in the groups it steps.
         self.obs_buf: VecEnvObs = first._views(self._results["observations"])
-        self._returned = tuple(self._results[name].torch for name in RETURNED[1:])
+        self._returned = tuple(self._results[name].torch for name in ("rewards", "terminated", "truncated"))
         # The streams that the groups' graphs replay on.
         cuda = wp.get_device(self.device).is_cuda
         self._streams = [wp.Stream(self.device) for _ in range(min(len(names), NUM_STREAMS))] if cuda else []
@@ -162,7 +159,12 @@ class MDP2SplitEnv:
     def _rows_of(self, name: str, own: mdp2.Transition) -> mdp2.Transition:
         """Return a group's transition, which its MDP allocated, with the group's rows of what a step returns in
         place of its own buffers. The first group gives these results their layout, which the others must match."""
-        returned = {field: getattr(own, field) for field in RETURNED}
+        returned = {
+            "observations": own.observations,
+            "rewards": own.rewards,
+            "terminated": own.terminated,
+            "truncated": own.truncated,
+        }
         if not self._results:
             self._results = _map(
                 lambda buffer: ProxyArray(

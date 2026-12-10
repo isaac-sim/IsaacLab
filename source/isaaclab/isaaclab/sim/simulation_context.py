@@ -966,7 +966,7 @@ def use_simulation(sim: SimulationContext | None) -> Iterator[None]:
     Args:
         sim: The simulation to make current, or None for no current simulation and stage.
     """
-    previous, previous_stage = SimulationContext._instance, getattr(stage_utils._context, "stage", None)
+    previous, previous_stage = SimulationContext._instance, stage_utils.get_current_stage()
     SimulationContext._instance = sim
     stage_utils._context.stage = None if sim is None else sim.stage
     try:

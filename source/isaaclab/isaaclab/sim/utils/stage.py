@@ -312,7 +312,7 @@ def close_stage(stage: Usd.Stage | None = None) -> bool:
     """
     from pxr import UsdUtils  # noqa: PLC0415
 
-    current = getattr(_context, "stage", None)
+    current = get_current_stage()
     if stage is None or stage == current:
         stage, _context.stage = current, None
     if stage:  # A stage that already closed is expired

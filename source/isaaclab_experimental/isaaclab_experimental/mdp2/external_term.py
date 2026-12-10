@@ -223,10 +223,9 @@ def external_workers(
     """
     workers = []
     for op in mdp.term_ops:
-        term = getattr(op.compute, "__self__", None)
-        if isinstance(term, ExternalTerm):
+        if op.external is not None:
             # The worker of a use that an earlier MDP had came with its cache, see :func:`~.runtime.migrate`.
-            worker = state.caches[op.name].setdefault("external", ExternalWorker(term, mdp.num_worlds))
+            worker = state.caches[op.name].setdefault("external", ExternalWorker(op.external, mdp.num_worlds))
             worker.bind(op, mdp, state, idle, post)
             workers.append(worker)
     return workers
