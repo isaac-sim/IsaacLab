@@ -17,8 +17,9 @@ to drive arrays.
 
 from __future__ import annotations
 
+import contextlib
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeAlias
 
@@ -40,6 +41,25 @@ from .kernels import (
 
 if TYPE_CHECKING:
     from .. import ActuatorCollection
+
+
+@contextlib.contextmanager
+def without_mathdx_gemm() -> Iterator[None]:
+    """Compile the Warp modules first loaded in the context without libmathdx (cuBLASDx) tile GEMMs.
+
+    Native neural actuators run their network once while they are constructed, which compiles its Warp-NN kernels.
+    Warp-NN adapts those kernels' tiles to the actuator count, so each new environment count can compile new ones.
+    libmathdx's link-time compilation adds seconds to each of them, while these small networks run about as fast with
+    Warp's built-in GEMM. Warp reads the option when a module first loads, so modules loaded earlier are unaffected.
+    """
+    # TODO: Remove once Warp-NN compiles its tile GEMMs without libmathdx by default (NVIDIA/warp-nn#19).
+    enabled = wp.config.enable_mathdx_gemm
+    wp.config.enable_mathdx_gemm = False
+    try:
+        yield
+    finally:
+        wp.config.enable_mathdx_gemm = enabled
+
 
 # ---------------------------------------------------------------------------
 # Abstract base — backend-independent logic
@@ -705,14 +725,15 @@ def _create_actuators_from_usd(
                 )
             )
 
-        actuator = Actuator(
-            indices=indices,
-            control=drive,
-            command_interface=delay,
-            clamping=clampings,
-            control_target_pos_attr="joint_target_pos",
-            control_target_vel_attr="joint_target_vel",
-        )
+        with without_mathdx_gemm():
+            actuator = Actuator(
+                indices=indices,
+                control=drive,
+                command_interface=delay,
+                clamping=clampings,
+                control_target_pos_attr="joint_target_pos",
+                control_target_vel_attr="joint_target_vel",
+            )
         actuators.append(actuator)
 
     return actuators

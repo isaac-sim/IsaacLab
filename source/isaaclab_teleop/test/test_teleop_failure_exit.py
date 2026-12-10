@@ -33,7 +33,6 @@ def entry_namespace(monkeypatch, runtime_namespace):
         "args_cli",
         "gym",
         "_resolve_cloudxr_env",
-        "has_kit",
         "create_teleop_device",
         "torch",
     ):
@@ -52,6 +51,7 @@ def test_live_entry_failure_closes_resources_and_reports_cause(
 
     failure = RuntimeError(f"{stage} failed")
     env = SimpleNamespace(
+        device="cpu",
         sim=SimpleNamespace(device="cpu", has_gui=False, visualizers=(), is_running=lambda: True),
         scene=SimpleNamespace(env_prim_paths=["/World/envs/env_0"]),
         reset=Mock(),
@@ -83,7 +83,6 @@ def test_live_entry_failure_closes_resources_and_reports_cause(
                 )
             ),
             "_resolve_cloudxr_env": lambda *_args: None,
-            "has_kit": lambda: False,
             "create_teleop_device": Mock(side_effect=failure if stage == "device" else None, return_value=interface),
             "torch": SimpleNamespace(inference_mode=contextlib.nullcontext),
         }

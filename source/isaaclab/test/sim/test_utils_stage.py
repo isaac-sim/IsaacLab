@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from pxr import Usd
+from pxr import Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
 
@@ -24,6 +24,9 @@ def test_create_new_stage():
     # Should return a valid stage
     assert stage is not None
     assert isinstance(stage, Usd.Stage)
+    assert UsdGeom.GetStageUpAxis(stage) == UsdGeom.Tokens.z
+    assert UsdGeom.GetStageMetersPerUnit(stage) == 1.0
+    assert UsdPhysics.GetStageKilogramsPerUnit(stage) == 1.0
 
     # Stage should be the current stage
     current_stage = sim_utils.get_current_stage()

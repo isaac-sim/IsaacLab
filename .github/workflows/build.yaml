@@ -611,7 +611,7 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        filter-pattern: "isaaclab_newton,isaaclab_neural,isaaclab_tasks/test/neural,scripts/neural"
+        filter-pattern: "isaaclab_newton,isaaclab_neural"
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
@@ -1353,14 +1353,16 @@ jobs:
         include-files: >-
           test_rendering_kitless_newton_ovrtx.py,
           test_rendering_kitless_ovphysx_ovrtx.py,
-          test_contrib_environments_kitless.py
+          test_contrib_environments_kitless.py,
+          test_cartpole_lidar.py,
+          test_ovrtx_lidar.py
         # Only the standalone OVRTX path compiles PSO blobs into the shader
         # cache directory. newton_warp exercises the Warp rasterizer, which
         # populates no shader cache tree. The nodes are pinned by exact ID
         # rather than a -k expression, so a parametrize-ID rename fails
         # collection here instead of quietly leaving the warmer with nothing to
         # run. Include task-specific shader variants from the contributed camera
-        # scenes migrated to standalone OVRTX.
+        # scenes migrated to standalone OVRTX, and the RTX lidar shaders (~6 min cold).
         test-node-ids-file: .github/test-subsets/postmerge-rendering.toml
         test-node-ids-key: ovrtx-cache-warm
         ovrtx-shader-cache: ${{ env.PUBLISHES_OVRTX_CACHE == 'true' && 'save' || 'restore' }}

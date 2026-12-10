@@ -252,8 +252,8 @@ class DirectRLEnv(gym.Env):
         # show deprecation message for rerender_on_reset
         if self.cfg.rerender_on_reset:
             msg = (
-                "\033[93m\033[1m[DEPRECATION WARNING] DirectRLEnvCfg.rerender_on_reset is deprecated. Use"
-                " DirectRLEnvCfg.num_rerenders_on_reset instead.\033[0m"
+                "[DEPRECATION WARNING] DirectRLEnvCfg.rerender_on_reset is deprecated. Use"
+                " DirectRLEnvCfg.num_rerenders_on_reset instead."
             )
             warnings.warn(
                 msg,

@@ -193,8 +193,6 @@ def main() -> None:
     env_cfg.commands.base_velocity.ranges.lin_vel_x = (0.0, 1.0)
     env_cfg.commands.base_velocity.heading_command = False
     env_cfg.commands.base_velocity.ranges.ang_vel_z = (-1.0, 1.0)
-    if args_cli.device is not None:
-        env_cfg.sim.device = args_cli.device
 
     # The physics preset is already selected above; forwarding --physics would replace the
     # task's tuned solver settings with backend defaults the policy was not trained on.

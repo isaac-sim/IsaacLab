@@ -492,6 +492,12 @@ backend-specific fragment silently drops the inherited properties.
    * - ``NewtonDeformableBodyPropertiesCfg``
      - None: the class has no fields. Set the matching deformable slot to an empty list,
        for example ``volume_deformable_props=[]``
+   * - ``PhysxFixedTendonPropertiesCfg``, ``FixedTendonPropertiesCfg``
+     - :class:`~isaaclab_ov.sim.schemas.PhysxTendonAxisRootCfg`, in the spawner's
+       ``fixed_tendons_props`` slot
+   * - ``PhysxSpatialTendonPropertiesCfg``, ``SpatialTendonPropertiesCfg``
+     - :class:`~isaaclab_ov.sim.schemas.PhysxTendonAttachmentRootCfg`, in the spawner's
+       ``spatial_tendons_props`` slot
 
 .. note::
 
@@ -3638,6 +3644,11 @@ The deprecated Kit XR API has been removed. Use the Isaac Teleop API shown above
   ``XrCameraFeedLayoutCfg``; OVXR panels are head-locked
 * ``XrCfg.near_plane``, ``XrCfg.anchor_rotation_custom_func`` and ``XrAnchorRotationMode.CUSTOM``
 * The ``--xr`` launcher option and the ``XR`` environment variable, which now logs a warning; use ``--ovxr``
+
+The teleoperation scripts and the project template generator also dropped options that only drove Kit:
+
+* The ``--max_stage_load_wait_s`` option of ``teleop_replay_agent.py``, which only bounded the Kit stage-load wait
+* The ``--include_ui_extension`` option of the project template generator, which added a Kit ``omni.ui`` extension
 
 
 Getting Help

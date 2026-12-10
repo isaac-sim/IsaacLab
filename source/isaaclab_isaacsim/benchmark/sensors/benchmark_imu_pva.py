@@ -72,7 +72,7 @@ class ImuPvaBenchmarkSceneCfg(InteractiveSceneCfg):
 def main() -> None:
     """Run the selected sensor benchmark and print latency statistics."""
     sim_dt = 1.0 / 120.0
-    sim_cfg = sim_utils.SimulationCfg(dt=sim_dt, device=args_cli.device, gravity=(0.0, 0.0, -9.81), physics=PhysxCfg())
+    sim_cfg = sim_utils.SimulationCfg(dt=sim_dt, gravity=(0.0, 0.0, -9.81), physics=PhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
 
