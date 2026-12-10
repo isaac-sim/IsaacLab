@@ -110,14 +110,9 @@ run_tests() {
   # Clean up any existing container
   docker rm -f "$container_name" 2>/dev/null || true
 
-  # Only the Isaac Sim images (Dockerfile.base and Dockerfile.curobo) need the Kit settings and
-  # writable Kit storage below; both declare ISAACSIM_ROOT_PATH.
-  local image_env isaac_sim_image=false
-  image_env="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image_tag" 2>/dev/null)"
-  if grep -q '^ISAACSIM_ROOT_PATH=' <<< "$image_env"; then
-    isaac_sim_image=true
-  fi
-  echo "Isaac Sim image: $isaac_sim_image"
+  # Kit setup applies only to the Isaac Sim images, which declare their Kit root.
+  local kit_root
+  kit_root="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image_tag" | sed -n 's/^ISAACSIM_ROOT_PATH=//p')"
 
   # Build Docker environment variables
   local -a docker_env_args=(
@@ -126,15 +121,13 @@ run_tests() {
     -e "GITHUB_ACTIONS=${GITHUB_ACTIONS:-}"
     -e "TEST_RESULT_FILE=$result_file"
   )
-  if [ "$isaac_sim_image" = "true" ]; then
-    docker_env_args+=(
-      -e "OMNI_KIT_ACCEPT_EULA=yes"
-      -e "ACCEPT_EULA=Y"
-      -e "OMNI_KIT_DISABLE_CUP=1"
-      -e "ISAAC_SIM_HEADLESS=1"
-      -e "ISAAC_SIM_LOW_MEMORY=1"
-    )
-  fi
+  [ -z "$kit_root" ] || docker_env_args+=(
+    -e "OMNI_KIT_ACCEPT_EULA=yes"
+    -e "ACCEPT_EULA=Y"
+    -e "OMNI_KIT_DISABLE_CUP=1"
+    -e "ISAAC_SIM_HEADLESS=1"
+    -e "ISAAC_SIM_LOW_MEMORY=1"
+  )
 
   if [ "$curobo_only" = "true" ]; then
     docker_env_args+=(-e "TEST_CUROBO_ONLY=true")
@@ -257,31 +250,13 @@ run_tests() {
       --tmpfs /workspace/isaaclab/.git
       -v "${docker_runtime_dir}/home:/tmp/isaaclab-ci-home:rw"
     )
-    # Kit also writes outside the home, under its install root. Mirror the
-    # compose/singularity mounts for the images that ship it.
-    if [ "$isaac_sim_image" = "true" ]; then
-      mkdir -p \
-        "${docker_runtime_dir}/home/Documents/Kit/shared" \
-        "${docker_runtime_dir}/isaac-sim/kit/cache" \
-        "${docker_runtime_dir}/isaac-sim/kit/data" \
-        "${docker_runtime_dir}/isaac-sim/kit/logs" \
-        "${docker_runtime_dir}/isaac-sim/cache" \
-        "${docker_runtime_dir}/isaac-sim/computecache" \
-        "${docker_runtime_dir}/isaac-sim/config" \
-        "${docker_runtime_dir}/isaac-sim/data" \
-        "${docker_runtime_dir}/isaac-sim/logs" \
-        "${docker_runtime_dir}/isaac-sim/pkg"
-      docker_volume_args+=(
-        -v "${docker_runtime_dir}/isaac-sim/kit/cache:/isaac-sim/kit/cache:rw"
-        -v "${docker_runtime_dir}/isaac-sim/kit/data:/isaac-sim/kit/data:rw"
-        -v "${docker_runtime_dir}/isaac-sim/kit/logs:/isaac-sim/kit/logs:rw"
-        -v "${docker_runtime_dir}/isaac-sim/cache:/isaac-sim/.cache:rw"
-        -v "${docker_runtime_dir}/isaac-sim/computecache:/isaac-sim/.nv/ComputeCache:rw"
-        -v "${docker_runtime_dir}/isaac-sim/config:/isaac-sim/.nvidia-omniverse/config:rw"
-        -v "${docker_runtime_dir}/isaac-sim/data:/isaac-sim/.local/share/ov/data:rw"
-        -v "${docker_runtime_dir}/isaac-sim/logs:/isaac-sim/.nvidia-omniverse/logs:rw"
-        -v "${docker_runtime_dir}/isaac-sim/pkg:/isaac-sim/.local/share/ov/pkg:rw"
-      )
+    # Kit also writes under its install root; mirror the compose/singularity mounts.
+    if [ -n "$kit_root" ]; then
+      for path in kit/cache kit/data kit/logs .cache .nv/ComputeCache .local/share/ov/data \
+        .local/share/ov/pkg .nvidia-omniverse/config .nvidia-omniverse/logs; do
+        mkdir -p "${docker_runtime_dir}/kit-root/${path}"
+        docker_volume_args+=(-v "${docker_runtime_dir}/kit-root/${path}:${kit_root}/${path}:rw")
+      done
     fi
     # gid 1000 is the image's isaaclab group, which owns the group-writable venv.
     docker_user_args=(--user "${host_uid}:${host_gid}" --group-add 1000)
@@ -384,10 +359,8 @@ run_tests() {
       shift 2
       cd /workspace/isaaclab
       mkdir -p tests
-      # Link Kit only in the images that ship it at /isaac-sim. In the kit-less image the link would
-      # read as a downloaded Isaac Sim, which uv run isaaclab refuses to combine with the image's VIRTUAL_ENV.
       rm -f _isaac_sim
-      if [ -x /isaac-sim/python.sh ]; then ln -s /isaac-sim _isaac_sim; fi
+      if [ -n \"\${ISAACSIM_ROOT_PATH:-}\" ]; then ln -s \"\$ISAACSIM_ROOT_PATH\" _isaac_sim; fi
       if [ -n \"\${WARP_CACHE_PATH:-}\" ]; then
         uv run --no-sync isaaclab -p tools/verify_warp_cache.py
       fi
