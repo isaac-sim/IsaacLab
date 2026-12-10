@@ -148,6 +148,7 @@ Guidelines for modifications:
 * Kousheek Chakraborty
 * Kris Wilson
 * Krishna Lakhi
+* Kunal Dabbe
 * Lin He
 * Lionel Gulich
 * Lior Ben Horin
@@ -217,6 +218,7 @@ Guidelines for modifications:
 * Sergey Grizan
 * Shafeef Omar
 * Shane Reetz
+* Shaofeng Qin
 * Shaoshu Su
 * Shaurya Dewan
 * Shreya Boyane

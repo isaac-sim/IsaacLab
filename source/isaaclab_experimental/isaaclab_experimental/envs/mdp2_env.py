@@ -276,16 +276,14 @@ class MDP2Env:
             raise ValueError(f"Expected actions of shape {tuple(self.actions.torch.shape)}, got {tuple(action.shape)}.")
         self.actions.torch.copy_(action)
 
-        captured = False
         if self._runs is None and self._capturable and self._stepped:
-            # The first step loaded every kernel module, so the capture records launches only. Capturing did the host
-            # work of the physics steps of this step.
-            self._runs, captured = self._capture_step(), True
+            # The first step loaded every kernel module, so capture records launches without advancing the clock.
+            self._runs = self._capture_step()
         if self._runs is not None:
             for run in self._runs:
                 run()
             # The graphs replayed the physics steps, but not their host work, such as counting them.
-            if not captured and self._physics_capturable:
+            if self._physics_capturable:
                 self.sim.after_replay(self.cfg.decimation // self._substeps)
         else:
             for _, work in self._work:

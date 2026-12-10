@@ -242,7 +242,7 @@ def test_uv_run_declares_no_extra_conflicts(source_checkout_root: Path):
     assert "conflicts" not in tool_uv
     assert "websockets>=17.3" in tool_uv["override-dependencies"]
     assert "fsspec>=2026.6.0" in tool_uv["override-dependencies"]
-    assert "packaging>=20,<27" in tool_uv["override-dependencies"]
+    assert "packaging>=26.3,<27" in tool_uv["override-dependencies"]
     assert "urllib3>=2.8.0" in tool_uv["override-dependencies"]
     assert "scipy>=1.18.0" in tool_uv["override-dependencies"]
 
@@ -252,8 +252,8 @@ def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: 
     optional = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
     aiohttp = next(Requirement(dependency) for dependency in optional["rl-games"] if dependency.startswith("aiohttp"))
 
-    assert Version("3.14.2") not in aiohttp.specifier
-    assert Version("3.14.3") in aiohttp.specifier
+    assert Version("3.14.4") not in aiohttp.specifier
+    assert Version("3.14.5") in aiohttp.specifier
 
 
 def test_uv_run_isaacsim_is_an_opt_in_extra(source_checkout_root: Path):

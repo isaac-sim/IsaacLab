@@ -39,7 +39,7 @@ from isaaclab_newton.assets import Articulation
 from isaaclab_newton.assets.articulation.actuator_control import NewtonActuatorControl
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg
 from newton import JointTargetMode, JointType, ModelBuilder
-from newton.actuators import CommandInterfaceDelay, DriveNeuralLSTM
+from newton.actuators import ActuatorControlNeuralLSTM, CommandInterfaceDelay
 from newton.solvers import SolverMuJoCo
 from newton_test_utils import NUM_ENVS, local_usd, newton_sim_cfg, spawn_assets
 
@@ -390,7 +390,7 @@ def _run(
                     actuator_info.append(
                         {
                             "group": group_name,
-                            "drive_type": type(act.drive).__name__,
+                            "drive_type": type(act.control).__name__,
                             "clamping_types": sorted(type(c).__name__ for c in (act.clamping or [])),
                             "has_delay": isinstance(act.command_interface, CommandInterfaceDelay),
                         }
@@ -439,10 +439,12 @@ def _record_native_masked_reset(articulation: Articulation) -> dict[str, list[to
         (actuator, state)
         for states in (adapter._states_a, adapter._states_b)
         for actuator, state in zip(adapter.actuators, states)
-        if isinstance(actuator.drive, DriveNeuralLSTM)
+        if isinstance(actuator.control, ActuatorControlNeuralLSTM)
     ]
     assert pairs, "expected the ONNX network to run as a Newton LSTM drive"
-    arrays = [wp.to_torch(array) for _, state in pairs for array in (state.drive_state.hidden, state.drive_state.cell)]
+    arrays = [
+        wp.to_torch(array) for _, state in pairs for array in (state.control_state.hidden, state.control_state.cell)
+    ]
     columns_env = [
         torch.as_tensor(actuator.indices.numpy().astype(np.int64), device=articulation.device) // adapter.num_joints
         for actuator, _ in pairs
@@ -966,10 +968,10 @@ def test_dc_motor_clamp_binds(lab_run: dict, newton_run: _Run) -> None:
 @pytest.mark.parametrize(
     "island, group_names, drive_type, clamping, has_delay",
     [
-        ("delayed", ("legs",), "DrivePD", None, True),
-        ("remotized", ("knees",), "DrivePD", "ClampingPositionBased", True),
-        ("neural", ("mlp_legs",), "DriveNeuralMLP", "ClampingDCMotor", False),
-        ("neural", ("lstm_legs",), "DriveNeuralLSTM", "ClampingDCMotor", False),
+        ("delayed", ("legs",), "ActuatorControlPD", None, True),
+        ("remotized", ("knees",), "ActuatorControlPD", "ClampingPositionBased", True),
+        ("neural", ("mlp_legs",), "ActuatorControlNeuralMLP", "ClampingEffortSpeed", False),
+        ("neural", ("lstm_legs",), "ActuatorControlNeuralLSTM", "ClampingEffortSpeed", False),
     ],
     ids=["delayed_pd", "remotized_pd", "mlp", "lstm"],
 )
@@ -1042,8 +1044,10 @@ def test_newton_native_actuator_gain_write_maps_public_joint_subset_to_backend(n
     def gather_stiffness() -> torch.Tensor:
         stiffness = torch.zeros((articulation.num_instances, articulation.num_joints), device=articulation.device)
         for actuator in articulation.newton_actuator_adapter.actuators:
-            if hasattr(actuator.drive, "kp"):
-                stiffness += wp.to_torch(articulation.root_view.get_actuator_parameter(actuator, actuator.drive, "kp"))
+            if hasattr(actuator.control, "kp"):
+                stiffness += wp.to_torch(
+                    articulation.root_view.get_actuator_parameter(actuator, actuator.control, "kp")
+                )
         return stiffness
 
     stiffness_before = gather_stiffness()

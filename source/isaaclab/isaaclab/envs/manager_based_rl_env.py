@@ -243,9 +243,10 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
 
         self.recorder_manager.record_post_step()
 
-        # Resolve automatic and visualizer-requested resets before capturing or changing state.
+        # External truncations belong to the transition, not the task outcomes used during reset.
+        truncated = self.reset_time_outs
         if self.sim.consume_reset_request():
-            self.reset_terminated |= ~self.reset_buf
+            truncated = truncated | ~self.reset_buf
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
         else:
             reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
@@ -270,7 +271,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # note: done after reset to get the correct observations for reset envs
         self.obs_buf = self.observation_manager.compute(update_history=True)
 
-        return self.obs_buf, self.reward_buf, self.reset_terminated, self.reset_time_outs, self.extras
+        return self.obs_buf, self.reward_buf, self.reset_terminated, truncated, self.extras
 
     def render(self, recompute: bool = False) -> np.ndarray | None:
         """Run rendering without stepping through the physics.

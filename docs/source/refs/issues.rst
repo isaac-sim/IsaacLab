@@ -104,50 +104,6 @@ message and continue with terminating the process. On Windows systems, please us
 Newton backends
 ---------------
 
-OpenUSD can crash while parsing collider-rich rigid bodies
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-**Affects:** Kitless Newton workflows using OpenUSD releases earlier than 26.05, and Isaac Sim
-releases earlier than 6.1. Isaac Sim 6.1 and later contain the upstream fix in their bundled
-OpenUSD runtime.
-
-Older OpenUSD releases have a thread-safety issue in
-``UsdPhysics.LoadUsdPhysicsFromRange`` when multiple colliders belong to the same rigid body.
-Newton uses this API while importing a USD stage, so affected processes can terminate during
-scene creation with a segmentation fault, access violation, heap-corruption message, or hang.
-The issue and upstream fix are described in `OpenUSD PR #4002`_.
-
-.. note::
-
-   For kitless workflows, Isaac Lab obtains the ``pxr`` modules from ``usd-exchange``.
-   ``usd-exchange`` and ``usd-core`` are alternative Python distributions of the same OpenUSD
-   runtime and should not be installed together because both provide ``pxr``. They use different
-   distribution version schemes: for example, ``usd-exchange==3.0.0`` provides OpenUSD 26.08.
-   Isaac Sim instead uses its own Kit-bundled OpenUSD runtime.
-
-As a workaround for an affected kitless or pre-6.1 Isaac Sim runtime, limit OpenUSD to one worker
-thread. Set ``PXR_WORK_THREAD_LIMIT`` before launching Python so the limit is present before any
-``pxr`` module initializes:
-
-.. tab-set::
-
-   .. tab-item:: Linux
-
-      .. code-block:: bash
-
-         PXR_WORK_THREAD_LIMIT=1 uv run isaaclab train --rl_library rsl_rl --task Isaac-Reach-Franka physics=newton_mjwarp
-
-   .. tab-item:: Windows
-
-      .. code-block:: batch
-
-         set PXR_WORK_THREAD_LIMIT=1
-         uv run isaaclab train --rl_library rsl_rl --task Isaac-Reach-Franka physics=newton_mjwarp
-
-This environment variable limits OpenUSD's process-wide worker pool to one thread and can reduce
-USD import performance. Use it only with affected runtimes, and remove it after upgrading to an
-OpenUSD provider that contains the fix or to Isaac Sim 6.1 or later.
-
 .. _known-issues-closed-loop-newton:
 
 Closed-loop articulations are not validated on Kamino (e.g. Agility Digit)
@@ -262,6 +218,37 @@ If RTX image quality is not required, the Newton Warp and Newton OptiX renderers
 (``renderer=newton_warp`` or ``renderer=newton_optix``) do not render through Vulkan and are not
 subject to this limit.
 
+.. _known-issues-ovrtx-shared-engine:
+
+OVRTX sensors that share one engine return wrong lidar scans and motion vectors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Affects:** ``renderer=ovrtx`` with two or more sensors (cameras or lidars) that have equal
+``renderer_cfg``. This issue will be fixed in Isaac Lab 3.2.
+
+Sensors with equal ``renderer_cfg`` share one OVRTX engine, and the engine has one clock. Each
+sensor advances that clock when it renders, so the clock advances more than once per simulation
+step. As a result:
+
+* Lidars return no points or stop updating. All OVRTX lidars with the default ``renderer_cfg``
+  share one engine.
+* Only the first camera rendered in a step returns correct ``motion_vectors``. The other cameras
+  return zero motion vectors.
+
+As a workaround, give each sensor its own engine by setting a different ``log_file_path`` in its
+``renderer_cfg``. Keep the sensor's other renderer settings, for example ``motion_bvh="auto"`` for
+lidars:
+
+.. code-block:: python
+
+    from isaaclab_ov.renderers import OVRTXRendererCfg
+
+    scene_cfg.front_lidar.renderer_cfg = OVRTXRendererCfg(motion_bvh="auto", log_file_path="ovrtx_front_lidar.log")
+    scene_cfg.rear_lidar.renderer_cfg = OVRTXRendererCfg(motion_bvh="auto", log_file_path="ovrtx_rear_lidar.log")
+
+Each engine keeps its own copy of the scene, so every extra engine uses more GPU memory and
+startup time.
+
 Using instanceable assets for markers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -279,7 +266,6 @@ are stored in the instanceable asset's USD file and not in its stage reference's
 .. _Isaac Lab issue #8121: https://github.com/isaac-sim/IsaacLab/issues/8121
 .. _Isaac Lab issue #8412: https://github.com/isaac-sim/IsaacLab/issues/8412
 .. _Omniverse Isaac Sim documentation: https://docs.isaacsim.omniverse.nvidia.com/latest/overview/known_issues.html#
-.. _OpenUSD PR #4002: https://github.com/PixarAnimationStudios/OpenUSD/pull/4002
 
 
 Asset import
