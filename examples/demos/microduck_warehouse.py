@@ -127,7 +127,7 @@ def main() -> None:
     with launch_simulation(cfg, args_cli):
         from pxr import UsdGeom
 
-        stage = sim_utils.create_new_stage()
+        stage = sim_utils.create_new_stage(set_current=True)
         stage.GetRootLayer().subLayerPaths = [retrieve_file_path(WAREHOUSE_USD)]
         source_camera = UsdGeom.Camera(stage.GetPrimAtPath(cfg.camera_path))
         if not source_camera:

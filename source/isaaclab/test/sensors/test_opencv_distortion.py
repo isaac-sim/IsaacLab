@@ -87,7 +87,7 @@ Authoring: spawn_camera with a distortion cfg.
 
 def _spawn_camera_on_new_stage(cfg, prim_path="/World/envs/env_0/Camera"):
     """Create a fresh in-memory stage and spawn a camera prim carrying ``cfg`` on it."""
-    stage = sim_utils.create_new_stage()
+    stage = sim_utils.create_new_stage(set_current=True)
     UsdGeom.Xform.Define(stage, "/World")
     UsdGeom.Xform.Define(stage, "/World/envs")
     UsdGeom.Xform.Define(stage, "/World/envs/env_0")

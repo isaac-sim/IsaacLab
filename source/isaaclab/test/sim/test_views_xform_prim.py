@@ -32,7 +32,7 @@ contract tests cover per device; the USD-only tests below run on the boot device
 
 @pytest.fixture(autouse=True)
 def test_setup_teardown():
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     yield
     sim_utils.clear_stage()
     sim_utils.SimulationContext.clear_instance()

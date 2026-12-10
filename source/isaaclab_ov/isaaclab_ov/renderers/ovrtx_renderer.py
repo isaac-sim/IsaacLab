@@ -64,7 +64,7 @@ from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers.rtx_renderer_cfg import SIMPLE_SHADING_MODES, resolve_rtx_render_mode
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors.camera.camera_data import CameraData
-from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, create_private_stage, use_stage
+from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, create_new_stage, use_stage
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp import ProxyArray
 
@@ -2405,7 +2405,7 @@ class OVRTXMesh:
         )
         populate = self.stage is None or appearance != self._appearance
         if self.stage is None:
-            self.stage = create_private_stage()
+            self.stage = create_new_stage()
             mesh = UsdGeom.Mesh.Define(self.stage, "/Mesh")
             self.stage.SetDefaultPrim(mesh.GetPrim())
             UsdGeom.PrimvarsAPI(mesh).CreatePrimvar("omni:scenePartition", Sdf.ValueTypeNames.Token).Set("viewer")
@@ -2536,7 +2536,7 @@ class OVRTXMarkers:
         self._source_count = -1
         self._layout = None
         self._transforms = self._selection = None
-        self._stage = create_private_stage()
+        self._stage = create_new_stage()
         root = UsdGeom.Xform.Define(self._stage, "/Markers")
         UsdGeom.PrimvarsAPI(root).CreatePrimvar("omni:scenePartition", Sdf.ValueTypeNames.Token).Set("viewer")
         root.GetVisibilityAttr().Set("inherited")

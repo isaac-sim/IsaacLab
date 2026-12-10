@@ -119,7 +119,7 @@ def _populate_scene():
 @pytest.fixture
 def create_dummy_sensor(request, device):
     # Create a new stage
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
 
     # Simulation time-step
     dt = 0.01

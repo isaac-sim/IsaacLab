@@ -197,7 +197,7 @@ def test_env_rendering_logic(env_type, render_interval, physics_callback, render
 
     try:
         # create a new stage
-        sim_utils.create_new_stage()
+        sim_utils.create_new_stage(set_current=True)
 
         # create environment
         if env_type == "manager_based_env":
@@ -335,7 +335,7 @@ def test_headless_offscreen_render_does_not_pump_kit_every_step():
     env = None
     original_render = None
     try:
-        sim_utils.create_new_stage()
+        sim_utils.create_new_stage(set_current=True)
 
         env = create_manager_based_env_no_visualizer(render_interval=1)
         # simulate ``--video`` with offscreen render active and rtx_sensors False
@@ -396,7 +396,7 @@ def test_env_render_false_with_resets(physics_callback, render_callback):
     viz = None
 
     try:
-        sim_utils.create_new_stage()
+        sim_utils.create_new_stage(set_current=True)
 
         # 3-step episode: resets will occur at steps 3, 6, 9, ...
         env = create_direct_rl_env(render_interval=1, episode_length_steps=3)

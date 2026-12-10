@@ -298,7 +298,7 @@ def _check_random_actions(
     """
     # create a new context stage, if stage in memory is not enabled
     if not create_stage_in_memory:
-        sim_utils.create_new_stage()
+        sim_utils.create_new_stage(set_current=True)
 
     # reset the rtx sensors setting to False
     get_settings_manager().set("/isaaclab/render/rtx_sensors", False)

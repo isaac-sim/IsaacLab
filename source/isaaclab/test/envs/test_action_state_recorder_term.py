@@ -77,7 +77,7 @@ def check_initial_state_recorder_term(env: ManagerBasedEnv):
 def test_action_state_recorder_terms(device, temp_dir):
     """Check action state recorder terms."""
     num_envs = 2
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
 
     dummy_dataset_filename = f"{uuid.uuid4()}.hdf5"
 

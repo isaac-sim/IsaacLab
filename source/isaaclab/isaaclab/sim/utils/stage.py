@@ -134,50 +134,42 @@ def resolve_paths(
 # ##############################################################################
 
 
-def create_new_stage() -> Usd.Stage:
+def create_new_stage(*, set_current: bool = False) -> Usd.Stage:
     """Create a new in-memory, Z-up USD stage in metres and kilograms.
 
-    Creates a new stage using pure USD (``Usd.Stage.CreateInMemory()``).
+    Creates a new stage using pure USD (``Usd.Stage.CreateInMemory()``). USD reads a stage without authored units as
+    centimeters, so :func:`~isaaclab.sim.utils.prims.add_usd_reference` refuses to reference a metre asset into a
+    stage from ``Usd.Stage.CreateInMemory()``; a stage from this function holds metres.
 
     If Kit is running and Kit extensions need to discover this stage (e.g.
     PhysX, ``isaacsim.core.experimental.prims.Articulation``), call
     :func:`attach_stage_to_usd_context` after scene setup.
 
+    Args:
+        set_current: Whether to make the stage the current stage and add it to the USD stage cache, as the
+            simulation's stage needs. Defaults to False, which leaves both unchanged, as a stage a component builds
+            for itself (such as marker prototypes handed to a renderer) needs.
+
     Returns:
-        Usd.Stage: The created USD stage.
+        The created USD stage.
 
     Example:
         >>> import isaaclab.sim as sim_utils
         >>>
-        >>> sim_utils.create_new_stage()
+        >>> sim_utils.create_new_stage(set_current=True)
         Usd.Stage.Open(rootLayer=Sdf.Find('anon:0x7fba6c04f840:World7.usd'),
                        sessionLayer=Sdf.Find('anon:0x7fba6c01c5c0:World7-session.usda'),
                        pathResolverContext=<invalid repr>)
     """
-    from pxr import UsdUtils  # noqa: PLC0415
-
-    stage = create_private_stage()
-    _context.stage = stage
-    UsdUtils.StageCache.Get().Insert(stage)
-    return stage
-
-
-def create_private_stage() -> Usd.Stage:
-    """Create an in-memory, Z-up USD stage in metres and kilograms that does not become the current stage.
-
-    Use it for a stage a component builds for itself, such as marker prototypes handed to a renderer. USD reads a
-    stage without authored units as centimeters, so :func:`~isaaclab.sim.utils.prims.add_usd_reference` refuses to
-    reference a metre asset into a stage from ``Usd.Stage.CreateInMemory()``.
-
-    Returns:
-        The created USD stage.
-    """
-    from pxr import Usd, UsdGeom, UsdPhysics  # noqa: PLC0415
+    from pxr import Usd, UsdGeom, UsdPhysics, UsdUtils  # noqa: PLC0415
 
     stage: Usd.Stage = Usd.Stage.CreateInMemory()
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     UsdPhysics.SetStageKilogramsPerUnit(stage, 1.0)
+    if set_current:
+        _context.stage = stage
+        UsdUtils.StageCache.Get().Insert(stage)
     return stage
 
 
@@ -234,7 +226,7 @@ def use_stage(stage: Usd.Stage) -> Generator[None, None, None]:
     Example:
         >>> import isaaclab.sim as sim_utils
         >>>
-        >>> stage_in_memory = sim_utils.create_private_stage()
+        >>> stage_in_memory = sim_utils.create_new_stage()
         >>> with sim_utils.use_stage(stage_in_memory):
         ...     # operate on the specified stage
         ...     pass

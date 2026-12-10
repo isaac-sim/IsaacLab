@@ -42,7 +42,7 @@ from ovrtx import Renderer, RendererConfig, TextureStreamingMode
 from pxr import Sdf, Usd, UsdGeom, UsdLux
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
-from isaaclab.sim import BackendCfg, create_private_stage, use_stage
+from isaaclab.sim import BackendCfg, create_new_stage, use_stage
 from isaaclab.utils import configclass
 
 from .ovxr_gpu_publication import parse_active_cuda_gpus
@@ -301,7 +301,7 @@ class _OvxrMarkers:
         self._source_count = -1
         self._layout = None
         self._transforms = self._selection = None
-        self._stage = create_private_stage()
+        self._stage = create_new_stage()
         root = UsdGeom.Xform.Define(self._stage, "/Markers")
         UsdGeom.PrimvarsAPI(root).CreatePrimvar("omni:scenePartition", Sdf.ValueTypeNames.Token).Set("viewer")
         root.GetVisibilityAttr().Set("inherited")

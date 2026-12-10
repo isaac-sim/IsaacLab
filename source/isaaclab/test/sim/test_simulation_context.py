@@ -32,7 +32,7 @@ def test_setup_teardown(monkeypatch):
     monkeypatch.setattr("isaaclab.sim.simulation_context.SimulationCfg", SimulationCfg)
     # Setup: Clear any existing simulation context and create a fresh stage
     SimulationContext.clear_instance()
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
 
     # Yield for the test
     yield

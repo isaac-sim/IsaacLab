@@ -113,7 +113,7 @@ def benchmark_frame_view(  # noqa: C901
         cleanup = lambda: ctx.__exit__(None, None, None)  # noqa: E731
 
     else:
-        sim_utils.create_new_stage()
+        sim_utils.create_new_stage(set_current=True)
         start_time = time.perf_counter()
         use_fabric = api == "isaaclab-fabric"
         sim = sim_utils.SimulationContext(sim_cfgs[api])

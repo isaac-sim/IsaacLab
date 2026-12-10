@@ -64,7 +64,7 @@ def _spawn_robot(tmp_path, prim_path: str, **cfg_kwargs):
 
     usd_path = os.path.join(tmp_path, "robot.usda")
     _author_robot_usd(usd_path)
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     cfg = UsdFileCfg(usd_path=usd_path, **cfg_kwargs)
     spawn_from_usd_file(prim_path, usd_path, cfg)
@@ -127,7 +127,7 @@ def test_fragment_and_legacy_paths_place_apis_identically_on_usd_asset(tmp_path)
 
     usd_path = os.path.join(tmp_path, "robot.usda")
     _author_robot_usd(usd_path)
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     legacy_cfg = UsdFileCfg(usd_path=usd_path, rigid_props=PhysxRigidBodyPropertiesCfg(max_depenetration_velocity=5.0))
     frag_cfg = UsdFileCfg(
@@ -221,7 +221,7 @@ def test_family_fragments_create_on_every_matched_prim(family):
     """Creation applies the carrier API to every matched prim lacking it; the expression is trusted."""
     writer, api, fragment, attr, value = _family_writer(family)
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     for path in ("/World/Grp", "/World/Grp/a", "/World/Grp/b"):
@@ -239,7 +239,7 @@ def test_family_fragments_pattern_narrows_targets(family):
     """An expression targets only the carriers it matches."""
     writer, api, fragment, attr, value = _family_writer(family)
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     for path in ("/World/Bot/armL", "/World/Bot/armR"):
@@ -258,7 +258,7 @@ def test_family_fragments_zero_targets_warn_and_return_false(family, caplog):
     """No carrier matched and no creation requested: warn, author nothing, report failure."""
     writer, api, fragment, _, _ = _family_writer(family)
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     UsdGeom.Xform.Define(stage, "/World/Bare")
@@ -278,7 +278,7 @@ def test_rigid_body_and_mass_fragments_modify_nested_bodies():
     """
     from isaaclab.sim.schemas import apply_mass_properties, apply_rigid_body_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     body_paths = ["/World/Robot/pelvis", "/World/Robot/pelvis/hip", "/World/Robot/pelvis/hip/knee"]
@@ -308,7 +308,7 @@ def test_rigid_body_fragments_skip_instanced_carriers(caplog):
     """
     from isaaclab.sim.schemas import apply_rigid_body_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     source = UsdGeom.Xform.Define(stage, "/World/Source").GetPrim()
@@ -335,7 +335,7 @@ def test_rigid_body_fragments_empty_list_authors_nothing():
     """An empty fragment list is a no-op: no anchor API is authored and the writer reports success."""
     from isaaclab.sim.schemas import apply_rigid_body_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     UsdGeom.Xform.Define(stage, "/World/Bare")
@@ -369,7 +369,7 @@ def test_empty_articulation_fragments_still_fix_the_root_link(tmp_path):
 
     usd_path = os.path.join(tmp_path, "child_root_robot.usda")
     _author_child_root_robot_usd(usd_path)
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     cfg = UsdFileCfg(usd_path=usd_path, articulation_props=[], fix_root_link=True)
     spawn_from_usd_file("/World/Robot", usd_path, cfg)
@@ -419,7 +419,7 @@ def _spawn_prop(tmp_path, prim_path: str, **cfg_kwargs):
 
     usd_path = os.path.join(tmp_path, "prop.usda")
     _author_prop_usd(usd_path)
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     cfg = UsdFileCfg(usd_path=usd_path, **cfg_kwargs)
     spawn_from_usd_file(prim_path, usd_path, cfg)

@@ -67,7 +67,7 @@ def _assert_quat_close(actual, expected, **kwargs):
 def setup_simulation():
     """Fixture to set up and tear down the simulation environment."""
     # Create a new stage
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     # Simulation time-step
     dt = 0.01
     sim_cfg = sim_utils.SimulationCfg(dt=dt, physics=OvPhysxCfg())

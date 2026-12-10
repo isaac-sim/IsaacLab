@@ -64,7 +64,7 @@ _DT = 0.01
 
 def _make_sim_and_ground():
     """Create a blank stage with a flat ground plane at z=0."""
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     sim = sim_utils.SimulationContext(
         sim_utils.SimulationCfg(dt=_DT, device=resolve_test_sim_device(), physics=OvPhysxCfg())
     )

@@ -14,7 +14,7 @@ from pxr import Gf, Tf, Usd, UsdGeom, UsdUtils
 from ..schemas import schemas
 from ..schemas.schemas_cfg import SchemaFragment
 from ..spawners.utils import apply_schema_props
-from ..utils import create_private_stage, delete_prim, enable_extension, export_prim_to_file
+from ..utils import create_new_stage, delete_prim, enable_extension, export_prim_to_file
 from .asset_converter_base import AssetConverterBase
 from .mesh_converter_cfg import MeshConverterCfg
 
@@ -99,7 +99,7 @@ class MeshConverter(AssetConverterBase):
             self._convert_mesh_to_usd(in_file=cfg.asset_path, out_file=self.usd_path)
         )
         # Create a new Z-up stage in metres and kilograms
-        temp_stage = create_private_stage()
+        temp_stage = create_new_stage()
         # Add mesh to stage
         base_prim = temp_stage.DefinePrim(f"/{mesh_file_basename}", "Xform")
         prim = temp_stage.DefinePrim(f"/{mesh_file_basename}/geometry", "Xform")

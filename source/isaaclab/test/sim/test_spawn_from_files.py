@@ -24,7 +24,7 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 def sim():
     """Create a blank new stage for each test."""
-    stage = sim_utils.create_new_stage()
+    stage = sim_utils.create_new_stage(set_current=True)
     yield SimpleNamespace(stage=stage)
 
 

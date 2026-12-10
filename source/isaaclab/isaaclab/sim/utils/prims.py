@@ -1048,8 +1048,8 @@ def add_usd_reference(
     if not math.isclose(length, 1.0, rel_tol=1e-6) and not UsdGeom.StageHasAuthoredMetersPerUnit(stage):
         raise ValueError(
             f"Cannot reference '{usd_path}' at '{prim_path}': the stage authors no metersPerUnit, which USD reads as"
-            f" centimeters, so the file would be scaled by {length:g}. Create the stage with create_new_stage() or"
-            " create_private_stage(), or author its units with UsdGeom.SetStageMetersPerUnit()."
+            f" centimeters, so the file would be scaled by {length:g}. Create the stage with create_new_stage(), or"
+            " author its units with UsdGeom.SetStageMetersPerUnit()."
         )
     prim = stage.GetPrimAtPath(prim_path)
     if not prim.IsValid():

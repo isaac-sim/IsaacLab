@@ -45,7 +45,7 @@ def test_apply_articulation_root_properties_composes_namespaces():
 
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/A3")
@@ -87,7 +87,7 @@ def test_apply_articulation_root_properties_tunes_existing_child_root():
 
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     top = _make_xform(stage, "/World/Asset")
@@ -117,7 +117,7 @@ def test_apply_articulation_root_properties_processes_siblings_and_aggregates_re
 
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     for path in ("/World/A", "/World/B"):
@@ -145,7 +145,7 @@ def test_apply_articulation_root_properties_warns_on_nested_roots(caplog):
 
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     outer = UsdGeom.Xform.Define(stage, "/World/Bot").GetPrim()
@@ -170,7 +170,7 @@ def test_apply_articulation_root_properties_does_not_duplicate_instance_proxy_ro
 
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     source = _make_xform(stage, "/World/Source")
@@ -204,7 +204,7 @@ def test_apply_articulation_root_properties_toggles_existing_fixed_joint():
 
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     # root prim with a rigid body and an articulation root
@@ -229,7 +229,7 @@ def test_apply_articulation_root_properties_enables_existing_joint_and_relocates
     """An existing joint is enabled, but PhysX root placement is still normalized through the manager."""
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     parent = _make_xform(stage, "/World/ExistingJointRobot")
@@ -256,7 +256,7 @@ def test_apply_articulation_root_properties_fix_root_link_requires_rigid_body():
 
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     root = _make_xform(stage, "/World/Robot2")
@@ -278,7 +278,7 @@ def test_apply_articulation_root_properties_fix_root_link_without_active_simulat
     from isaaclab.sim import SimulationContext as _SimCtx
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     root = _make_xform(stage, "/World/Robot3")
@@ -304,7 +304,7 @@ def test_physx_and_newton_fragments_fix_root_link_keeps_single_root():
 
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/Robot5")
@@ -348,7 +348,7 @@ def test_physx_fix_root_link_migrates_preauthored_newton_root_api():
 
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/UrdfBot")
@@ -378,7 +378,7 @@ def test_physx_fix_root_link_preserves_complete_authored_property_spec():
     """Relocation preserves sampled, metadata, and connection opinions rather than one default value."""
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/UsdBot")
@@ -421,7 +421,7 @@ def test_apply_articulation_root_properties_rejects_non_fragment_items():
 
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/BadList")
@@ -439,7 +439,7 @@ def test_apply_articulation_root_properties_topology_only_does_not_stamp_root():
     fragments. The topology flag is ignored with a warning instead."""
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     prim = _make_xform(stage, "/World/NoRoot")
@@ -457,7 +457,7 @@ def test_apply_articulation_root_properties_honors_explicit_stage():
 
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     current_stage = sim_utils.get_current_stage()
     current_root = _make_xform(current_stage, "/World/AltStageRoot")
@@ -496,7 +496,7 @@ def test_base_manager_fix_articulation_root_is_world_anchored_and_idempotent():
     """The neutral capability pins the current pose and enables rather than duplicates an existing joint."""
     from isaaclab.physics import PhysicsManager
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/BaseRobot")
@@ -523,7 +523,7 @@ def test_base_manager_fix_articulation_root_requires_rigid_body():
     """The capability raises NotImplementedError on a non-rigid-body root (cannot anchor the joint)."""
     from isaaclab.physics import PhysicsManager
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     root = _make_xform(stage, "/World/BaseNoRB")
@@ -539,7 +539,7 @@ def test_newton_legacy_cfg_matches_equivalent_fragment_composition():
 
     from isaaclab.sim.schemas import apply_articulation_root_properties, modify_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     legacy = _make_xform(stage, "/World/LegacyNewton")
@@ -588,7 +588,7 @@ def test_spawn_from_usd_file_topology_only_honors_fix_root_link(tmp_path, articu
     from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
     from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     usd_path = os.path.join(tmp_path, "articulation.usda")
     _author_articulation_usd(usd_path)
@@ -610,7 +610,7 @@ def test_spawn_from_usd_file_applies_composed_fragment_list(tmp_path):
     from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
     from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     usd_path = os.path.join(tmp_path, "fragment_articulation.usda")
     _author_articulation_usd(usd_path)
@@ -641,7 +641,7 @@ def test_apply_articulation_root_properties_creates_on_every_matched_prim():
 
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     UsdGeom.Xform.Define(stage, "/World/Rig")

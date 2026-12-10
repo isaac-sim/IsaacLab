@@ -22,7 +22,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 @pytest.fixture
 def stage():
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     SimulationContext(SimulationCfg(device="cpu", physics=OvPhysxCfg()))
     yield sim_utils.get_current_stage()
     SimulationContext.clear_instance()

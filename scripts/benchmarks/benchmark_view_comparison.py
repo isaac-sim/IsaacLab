@@ -88,7 +88,7 @@ def benchmark_usd_or_fabric(view_type: str, num_iterations: int) -> dict[str, fl
     timing_results = {}
 
     print("  Setting up scene")
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     start_time = time.perf_counter()
     sim = sim_utils.SimulationContext(sim_cfgs[view_type])
     stage = sim_utils.get_current_stage()
@@ -196,7 +196,7 @@ def benchmark_physx(num_iterations: int) -> dict[str, float]:
     timing_results = {}
 
     print("  Setting up scene")
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     start_time = time.perf_counter()
     sim = sim_utils.SimulationContext(sim_cfgs["physx"])
     stage = sim_utils.get_current_stage()

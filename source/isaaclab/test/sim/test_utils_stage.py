@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from pxr import Usd, UsdGeom, UsdPhysics
+from pxr import Usd, UsdGeom, UsdPhysics, UsdUtils
 
 import isaaclab.sim as sim_utils
 
@@ -19,7 +19,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
 
 def test_create_new_stage():
     """Test creating a new stage attached to USD context."""
-    stage = sim_utils.create_new_stage()
+    stage = sim_utils.create_new_stage(set_current=True)
 
     # Should return a valid stage
     assert stage is not None
@@ -28,32 +28,35 @@ def test_create_new_stage():
     assert UsdGeom.GetStageMetersPerUnit(stage) == 1.0
     assert UsdPhysics.GetStageKilogramsPerUnit(stage) == 1.0
 
-    # Stage should be the current stage
+    # Stage should be the current stage, in the stage cache
     current_stage = sim_utils.get_current_stage()
     assert stage == current_stage
+    assert UsdUtils.StageCache.Get().GetId(stage).IsValid()
 
     # Stage should have a root prim
     root_prim = stage.GetPseudoRoot()
     assert root_prim.IsValid()
 
 
-def test_create_private_stage():
-    """Test a private stage carries the Z-up, metre and kilogram conventions and leaves the current stage in place."""
-    current_stage = sim_utils.create_new_stage()
-    stage = sim_utils.create_private_stage()
+def test_create_new_stage_keeps_current_stage():
+    """Test a stage created without set_current carries the Z-up, metre and kilogram conventions and leaves the
+    current stage and the stage cache unchanged."""
+    current_stage = sim_utils.create_new_stage(set_current=True)
+    stage = sim_utils.create_new_stage()
 
     assert stage != current_stage
     assert UsdGeom.GetStageUpAxis(stage) == UsdGeom.Tokens.z
     assert UsdGeom.GetStageMetersPerUnit(stage) == 1.0
     assert UsdPhysics.GetStageKilogramsPerUnit(stage) == 1.0
     assert sim_utils.get_current_stage() == current_stage
+    assert not UsdUtils.StageCache.Get().GetId(stage).IsValid()
 
 
 def test_save_and_open_stage():
     """Test saving and opening a stage."""
     with tempfile.TemporaryDirectory() as temp_dir:
         # Create a stage with some content
-        stage = sim_utils.create_new_stage()
+        stage = sim_utils.create_new_stage(set_current=True)
         stage.DefinePrim("/World", "Xform")
         stage.DefinePrim("/World/TestCube", "Cube")
 
@@ -66,7 +69,7 @@ def test_save_and_open_stage():
         assert save_path.exists()
 
         # Switch to a different stage before opening
-        sim_utils.create_new_stage()
+        sim_utils.create_new_stage(set_current=True)
         sim_utils.get_current_stage().DefinePrim("/DifferentPrim", "Xform")
 
         # Open the saved stage; it becomes the current stage
@@ -97,7 +100,7 @@ def test_save_stage_with_reload():
     """Test saving stage with reload in place."""
     with tempfile.TemporaryDirectory() as temp_dir:
         # Create a stage with content
-        stage = sim_utils.create_new_stage()
+        stage = sim_utils.create_new_stage(set_current=True)
         stage.DefinePrim("/World", "Xform")
         stage.DefinePrim("/World/TestSphere", "Sphere")
 
@@ -116,7 +119,7 @@ def test_save_stage_with_reload():
 
 def test_save_stage_invalid_path():
     """Test saving stage with invalid path."""
-    _ = sim_utils.create_new_stage()
+    _ = sim_utils.create_new_stage(set_current=True)
 
     with pytest.raises(ValueError, match="not supported"):
         sim_utils.save_stage("/tmp/test.invalid")
@@ -136,7 +139,7 @@ def test_save_stage_preserves_uri_asset_paths(scheme, scheme_end):
     from pxr import UsdLux
 
     with tempfile.TemporaryDirectory() as temp_dir:
-        stage = sim_utils.create_new_stage()
+        stage = sim_utils.create_new_stage(set_current=True)
         dome_light = UsdLux.DomeLight.Define(stage, "/World/skyLight")
         ref = scheme + scheme_end
         dome_light.CreateTextureFileAttr().Set(ref)
@@ -154,7 +157,7 @@ def test_save_stage_preserves_uri_asset_paths(scheme, scheme_end):
 def test_close_stage():
     """Test closing the current stage."""
     # Create a stage
-    stage = sim_utils.create_new_stage()
+    stage = sim_utils.create_new_stage(set_current=True)
     assert stage is not None
 
     # Close it
@@ -168,7 +171,7 @@ def test_close_stage():
 def test_clear_stage():
     """Test clearing the stage deletes local prims and keeps protected ones."""
     # Create a new stage
-    stage = sim_utils.create_new_stage()
+    stage = sim_utils.create_new_stage(set_current=True)
 
     # Add some prims
     stage.DefinePrim("/World", "Xform")
@@ -190,7 +193,7 @@ def test_clear_stage():
 def test_get_current_stage_id():
     """Test getting the current stage ID."""
     # Create a new stage
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
 
     # Get stage ID
     stage_id = sim_utils.get_current_stage_id()
@@ -246,7 +249,7 @@ def test_resolve_paths_keeps_search_path_assets():
 def test_stage_context_tracking():
     """Test that stage context is properly tracked across operations."""
     # Create initial stage
-    stage1 = sim_utils.create_new_stage()
+    stage1 = sim_utils.create_new_stage(set_current=True)
     stage1.DefinePrim("/Stage1Marker", "Xform")
 
     # Verify it's the current stage
@@ -254,7 +257,7 @@ def test_stage_context_tracking():
     assert current.GetPrimAtPath("/Stage1Marker").IsValid()
 
     # Create another stage - should become current
-    stage2 = sim_utils.create_new_stage()
+    stage2 = sim_utils.create_new_stage(set_current=True)
     stage2.DefinePrim("/Stage2Marker", "Xform")
 
     current = sim_utils.get_current_stage()

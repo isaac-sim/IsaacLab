@@ -80,7 +80,7 @@ class StepRecorderTerm(RecorderTerm):
 def test_step_updates_observation_history(device, env_type, cfg_factory, monkeypatch):
     """Real steps advance history; recording preserves policy noise/RNG and captures before reset."""
     # create a new stage
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     # create environment with history length of 5
     cfg = cfg_factory(device=device, num_envs=3)
     cfg.sim.physics = OvPhysxCfg()

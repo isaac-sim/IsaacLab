@@ -101,7 +101,7 @@ def _obtain_transition_tuples(
     deterministic: bool = False,
 ) -> tuple[dict, torch.Tensor]:
     """Run random actions and obtain transition tuples after fixed number of steps."""
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     try:
         if physics_preset_name is None:
             env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs)

@@ -69,7 +69,7 @@ def setup_camera(device) -> tuple[sim_utils.SimulationContext, CameraCfg, float]
         ),
     )
     # Create a new stage
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     # Simulation time-step
     dt = 0.01
     sim_cfg = sim_utils.SimulationCfg(dt=dt, device=device, physics=OvPhysxCfg())

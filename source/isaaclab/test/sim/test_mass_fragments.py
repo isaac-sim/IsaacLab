@@ -21,7 +21,7 @@ def test_apply_mass_properties_creates_on_every_matched_prim():
     """Creation applies ``MassAPI`` to every matched prim lacking it, rigid body or not."""
     from isaaclab.sim.schemas import MassCfg, apply_mass_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     stage = sim_utils.get_current_stage()
     root = UsdGeom.Xform.Define(stage, "/World/Bot").GetPrim()
     body = UsdGeom.Xform.Define(stage, "/World/Bot/link").GetPrim()
@@ -42,7 +42,7 @@ def test_apply_mass_properties_creates_on_every_matched_prim():
 def test_spawn_shape_with_empty_mass_list_is_noop():
     from isaaclab.sim.schemas import UsdPhysicsRigidBodyCfg
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     cfg = sim_utils.CuboidCfg(
         size=(1, 1, 1),
         rigid_props={"": [UsdPhysicsRigidBodyCfg(rigid_body_enabled=True)]},

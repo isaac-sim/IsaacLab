@@ -25,7 +25,7 @@ def _make_xform(stage, path="/World/Body"):
 def test_mujoco_collision_fragment_writes_mjc_namespace():
     from isaaclab_newton.sim.schemas import MujocoCollisionCfg, apply_mujoco_collision
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     stage = sim_utils.get_current_stage()
     prim = _make_xform(stage, "/World/C_mjc")
     UsdPhysics.CollisionAPI.Apply(prim)
@@ -55,7 +55,7 @@ def test_mujoco_collision_fragment_writes_mjc_namespace():
 def test_mujoco_collision_fragment_writes_only_set_fields():
     from isaaclab_newton.sim.schemas import MujocoCollisionCfg, apply_mujoco_collision
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     stage = sim_utils.get_current_stage()
     prim = _make_xform(stage, "/World/C_mjc_none")
     UsdPhysics.CollisionAPI.Apply(prim)
@@ -78,7 +78,7 @@ def test_mujoco_collision_fragment_writes_only_set_fields():
 def test_mujoco_collision_fragment_rejects_invalid_values(cfg, message):
     from isaaclab_newton.sim.schemas import MujocoCollisionCfg, apply_mujoco_collision
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     stage = sim_utils.get_current_stage()
     prim = _make_xform(stage, "/World/C_mjc_invalid")
     UsdPhysics.CollisionAPI.Apply(prim)
@@ -97,7 +97,7 @@ def test_apply_collision_properties_composes_namespaces():
 
     from isaaclab.sim.schemas import UsdPhysicsCollisionCfg, apply_collision_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/C4")
     apply_collision_properties(
@@ -133,7 +133,7 @@ def test_mesh_collision_fragments_author_on_every_matched_collider():
     """Mesh-collision fragments author on all matched colliders; the expression is trusted."""
     from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_collision_properties
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     stage = sim_utils.get_current_stage()
     xform_collider = UsdGeom.Xform.Define(stage, "/World/Grp/agg").GetPrim()
     mesh_collider = UsdGeom.Cube.Define(stage, "/World/Grp/box").GetPrim()
@@ -160,7 +160,7 @@ def test_spawn_shape_with_collision_fragment_list():
 
     from isaaclab.sim.schemas import UsdPhysicsCollisionCfg
 
-    sim_utils.create_new_stage()
+    sim_utils.create_new_stage(set_current=True)
     cfg = sim_utils.CuboidCfg(
         size=(1, 1, 1),
         collision_props={"": [UsdPhysicsCollisionCfg(collision_enabled=True), PhysxCollisionCfg(contact_offset=0.03)]},
