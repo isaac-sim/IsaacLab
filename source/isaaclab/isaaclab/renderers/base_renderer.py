@@ -191,6 +191,17 @@ class BaseRenderer(ABC):
         """
         raise NotImplementedError(f"{type(self).__name__} does not support runtime camera calibration.")
 
+    def advance(self, physics_step_count: int) -> None:
+        """Record the simulated time that the next capture renders.
+
+        Called after each physics step. It must not render.
+        A renderer whose sensors share one clock steps it to this time on the next capture. The
+        default does nothing.
+
+        Args:
+            physics_step_count: Physics steps integrated since the simulation was created.
+        """
+
     @abstractmethod
     def render(self, render_data: str) -> None:
         """Submit a capture; :meth:`read_output` publishes its camera's available observation.
