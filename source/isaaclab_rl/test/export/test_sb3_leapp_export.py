@@ -67,7 +67,7 @@ def test_sb3_export_restores_distribution_validation_when_env_creation_fails(mon
     """Environment construction failures do not leak the process-wide Torch validation setting."""
     export_module = _load_export_module()
     monkeypatch.setitem(sys.modules, "leapp", SimpleNamespace(annotate=object()))
-    monkeypatch.setattr(export_module, "_resolve_checkpoint", lambda args_cli, env_cfg: "/tmp/model.zip")
+    monkeypatch.setattr(export_module, "_resolve_checkpoint", lambda args_cli, env_cfg, log_root_path: "/tmp/model.zip")
 
     def raise_env_creation_error(*args, **kwargs):
         raise RuntimeError("boom")
