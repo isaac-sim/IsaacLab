@@ -348,33 +348,13 @@ def test_joint_limit_avoidance_stays_in_position_nullspace():
     torch.testing.assert_close(residual, torch.zeros_like(residual), atol=1e-5, rtol=0.0)
 
 
-def test_joint_limit_avoidance_ignores_unbounded_joints():
-    """A joint with infinite limits, such as a continuous joint on PhysX, gets no centering term and does not turn the
-    other joints' targets into NaN; the result matches limits wide enough to keep the joint inactive."""
-    cfg = _make_cfg("adaptive_dls", joint_limit_avoidance_gain=2.0, joint_limit_avoidance_margin=0.3)
-    ee_pos, ee_quat, command, joint_pos = _pose_inputs()
-    jacobian = _well_conditioned_jacobian()
-    joint_pos[:, 0] = 0.95
-    lower = torch.full((_NUM_JOINTS,), -1.0)
-    upper = torch.full((_NUM_JOINTS,), 1.0)
-    lower[3], upper[3] = -math.inf, math.inf
-    wide_lower, wide_upper = lower.clone(), upper.clone()
-    wide_lower[3], wide_upper[3] = -1.0e9, 1.0e9
-
-    actual = _compute(cfg, ee_pos, ee_quat, jacobian, joint_pos, command, (lower, upper))
-    expected = _compute(cfg, ee_pos, ee_quat, jacobian, joint_pos, command, (wide_lower, wide_upper))
-
-    assert torch.isfinite(actual).all()
-    torch.testing.assert_close(actual, expected)
-
-
 def test_orientation_weight_and_joint_limit_avoidance_match_reference():
     """Orientation weighting combined with the null-space correction matches the reference."""
     cfg = _make_cfg("adaptive_dls", orientation_weight=(0.5, 0.25, 0.0), joint_limit_avoidance_gain=0.4)
     ee_pos, ee_quat, command, joint_pos = _pose_inputs()
     jacobian = _well_conditioned_jacobian()
-    joint_pos[:, 0] = 0.95
-    lower = torch.full((_NUM_JOINTS,), -1.0)
+    joint_pos[:, 0], joint_pos[:, 1] = 0.95, -1.55
+    lower = torch.full((_NUM_JOINTS,), -1.5)
     upper = torch.full((_NUM_JOINTS,), 1.0)
 
     actual = _compute(cfg, ee_pos, ee_quat, jacobian, joint_pos, command, (lower, upper))
@@ -408,6 +388,16 @@ def test_joint_limits_accept_float64_cpu_tensors_and_later_updates(device: str):
     controller.set_joint_pos_limits(lower - 0.5, upper + 0.5)
     away_from_limit = controller.compute(ee_pos, ee_quat, jacobian, joint_pos)
     assert not torch.allclose(near_limit, away_from_limit)
+    # Without two finite bounds there is no center to seek; restoring them reactivates avoidance.
+    for bounds, expected in (
+        ((-math.inf, math.inf), away_from_limit),
+        ((-math.inf, 1.0), away_from_limit),
+        ((-1.0, math.inf), away_from_limit),
+        ((-1.0, 1.0), near_limit),
+    ):
+        lower[0], upper[0] = bounds
+        controller.set_joint_pos_limits(lower, upper)
+        torch.testing.assert_close(controller.compute(ee_pos, ee_quat, jacobian, joint_pos), expected)
 
 
 ##

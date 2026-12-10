@@ -85,8 +85,8 @@ class DifferentialIKController:
             self._orientation_weight = torch.tensor(weight_tuple, device=self._device)
 
         # optional joint position limits for null-space joint-limit avoidance (set externally)
-        self._joint_pos_lower = None
-        self._joint_pos_upper = None
+        self._joint_pos_center = None
+        self._joint_pos_half_range = None
         # identity quaternion (x, y, z, w), the last-resort fallback for a degenerate command
         self._identity_quat = torch.tensor([0.0, 0.0, 0.0, 1.0], device=self._device).repeat(self.num_envs, 1)
 
@@ -186,8 +186,14 @@ class DifferentialIKController:
             lower: Lower joint-position limits [m or rad, depending on joint type] in shape (num_joints,).
             upper: Upper joint-position limits [m or rad, depending on joint type] in shape (num_joints,).
         """
-        self._joint_pos_lower = lower.to(self._device, torch.float32)
-        self._joint_pos_upper = upper.to(self._device, torch.float32)
+        lower = lower.to(self._device, torch.float32)
+        upper = upper.to(self._device, torch.float32)
+        bounded = torch.isfinite(lower) & torch.isfinite(upper)
+        # Center-seeking requires two finite bounds; an infinite range disables centering otherwise.
+        lower = torch.where(bounded, lower, 0.0)
+        upper = torch.where(bounded, upper, 0.0)
+        self._joint_pos_center = 0.5 * lower + 0.5 * upper
+        self._joint_pos_half_range = torch.where(bounded, 0.5 * upper - 0.5 * lower, torch.inf)
 
     def compute(
         self, ee_pos: torch.Tensor, ee_quat: torch.Tensor, jacobian: torch.Tensor, joint_pos: torch.Tensor
@@ -318,17 +324,12 @@ class DifferentialIKController:
         Returns:
             The joint-space correction in shape (N, num_joints).
         """
-        if self.cfg.joint_limit_avoidance_gain <= 0.0 or self._joint_pos_lower is None:
+        if self.cfg.joint_limit_avoidance_gain <= 0.0 or self._joint_pos_center is None:
             return torch.zeros_like(joint_pos)
-        lower, upper = self._joint_pos_lower, self._joint_pos_upper
-        q_mid = 0.5 * (lower + upper)
-        dist = torch.minimum(joint_pos - lower, upper - joint_pos)  # margin to nearest limit
+        offset = joint_pos - self._joint_pos_center
+        dist = self._joint_pos_half_range - offset.abs()  # margin to nearest limit
         activation = 1.0 - (dist / self.cfg.joint_limit_avoidance_margin).clamp(0.0, 1.0)  # 1 at the limit, 0 mid-range
-        dq_center = -self.cfg.joint_limit_avoidance_gain * activation * (joint_pos - q_mid)  # toward the joint center
-        # a joint without a finite range, such as a continuous joint whose PhysX limits give infinite soft limits,
-        # has no center to seek; its NaN midpoint would otherwise spread to every joint through the projector
-        bounded = torch.isfinite(lower) & torch.isfinite(upper)
-        dq_center = torch.where(bounded, dq_center, 0.0)
+        dq_center = -self.cfg.joint_limit_avoidance_gain * activation * offset  # toward the joint center
         j_pos = task_jacobian[:, :3, :]
         j_pos_pinv = torch.linalg.pinv(j_pos)
         num_joints = task_jacobian.shape[2]
