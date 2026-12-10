@@ -29,7 +29,7 @@ def test_spawn_physics_material_from_fragments_composes_namespaces():
     from isaaclab.sim.spawners.materials.physics_materials import spawn_physics_material_from_fragments
     from isaaclab.sim.spawners.materials.physics_materials_cfg import UsdPhysicsRigidBodyMaterialCfg
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     stage = sim_utils.get_current_stage()
     prim = spawn_physics_material_from_fragments(
         "/World/Mat",
@@ -63,7 +63,7 @@ def test_spawn_physics_material_from_fragments_accepts_single_fragment():
     from isaaclab.sim.spawners.materials.physics_materials import spawn_physics_material_from_fragments
     from isaaclab.sim.spawners.materials.physics_materials_cfg import UsdPhysicsRigidBodyMaterialCfg
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     stage = sim_utils.get_current_stage()
     prim = spawn_physics_material_from_fragments(
         "/World/Mat2", UsdPhysicsRigidBodyMaterialCfg(static_friction=0.3), stage
@@ -80,7 +80,7 @@ def test_spawn_rigid_body_material_from_fragments_alias_warns_and_forwards():
     from isaaclab.sim.spawners.materials import spawn_rigid_body_material_from_fragments
     from isaaclab.sim.spawners.materials.physics_materials_cfg import UsdPhysicsRigidBodyMaterialCfg
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     stage = sim_utils.get_current_stage()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -102,7 +102,7 @@ def test_spawn_physics_material_dispatches_fragments_and_legacy():
     from isaaclab.sim.spawners.materials.physics_materials import spawn_physics_material
     from isaaclab.sim.spawners.materials.physics_materials_cfg import UsdPhysicsRigidBodyMaterialCfg
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
 
     # tuple form is accepted by the low-level dispatcher alongside the list form used by cfg slots
     frag_prim = spawn_physics_material("/World/MaterialA", (UsdPhysicsRigidBodyMaterialCfg(static_friction=0.4),))
@@ -125,7 +125,7 @@ def test_spawn_physics_material_accepts_deformable_and_mixed_fragments():
         spawn_physics_material,
     )
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     stage = sim_utils.get_current_stage()
     # deformable-only list: NO MaterialAPI anchor
     prim = spawn_physics_material("/World/DefMat", [OmniPhysicsDeformableMaterialCfg(youngs_modulus=1e6)], stage)
@@ -153,7 +153,7 @@ def test_spawn_physics_material_rejects_non_current_stage_for_legacy():
 
     from isaaclab.sim.spawners.materials import spawn_physics_material
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     other = Usd.Stage.CreateInMemory()
     with pytest.raises(ValueError, match="current stage"):
         spawn_physics_material("/World/MatOther", PhysxRigidBodyMaterialCfg(), stage=other)
@@ -174,7 +174,7 @@ def test_fragment_writer_validates_inputs_before_authoring():
     )
     from isaaclab.sim.spawners.materials.physics_materials_cfg import UsdPhysicsRigidBodyMaterialCfg
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     stage = sim_utils.get_current_stage()
 
     with pytest.raises(ValueError):
@@ -225,7 +225,7 @@ def test_spawn_mesh_with_rigid_props_accepts_fragment_list_physics_material():
     from isaaclab.sim.spawners.materials.physics_materials_cfg import UsdPhysicsRigidBodyMaterialCfg
     from isaaclab.sim.spawners.meshes.meshes_cfg import MeshCuboidCfg
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     stage = sim_utils.get_current_stage()
     cfg = MeshCuboidCfg(
         size=(1.0, 1.0, 1.0),
@@ -254,7 +254,7 @@ def test_spawn_ground_plane_accepts_fragment_list_physics_material():
     from isaaclab.sim.spawners.from_files.from_files_cfg import GroundPlaneCfg
     from isaaclab.sim.spawners.materials.physics_materials_cfg import UsdPhysicsRigidBodyMaterialCfg
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     stage = sim_utils.get_current_stage()
     cfg = GroundPlaneCfg(physics_material=UsdPhysicsRigidBodyMaterialCfg(static_friction=0.42))
     prim = cfg.func("/World/groundPlane", cfg)
@@ -290,7 +290,7 @@ def test_spawn_mesh_with_rigid_props_accepts_legacy_physx_rigid_body_material():
 
     from isaaclab.sim.spawners.meshes.meshes_cfg import MeshCuboidCfg
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     stage = sim_utils.get_current_stage()
     cfg = MeshCuboidCfg(
         size=(1.0, 1.0, 1.0),
@@ -317,7 +317,7 @@ def test_spawn_mesh_with_rigid_props_accepts_legacy_newton_material():
 
     from isaaclab.sim.spawners.meshes.meshes_cfg import MeshCuboidCfg
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     stage = sim_utils.get_current_stage()
     cfg = MeshCuboidCfg(
         size=(1.0, 1.0, 1.0),
@@ -351,7 +351,7 @@ def test_create_prim_from_mesh_accepts_fragment_list():
     from isaaclab.sim.spawners.materials.physics_materials_cfg import UsdPhysicsRigidBodyMaterialCfg
     from isaaclab.terrains.utils import create_prim_from_mesh
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     mesh = trimesh.creation.box(extents=(1.0, 1.0, 0.2))
     create_prim_from_mesh(
         "/World/terrainFrag",
@@ -374,7 +374,7 @@ def test_legacy_base_cfg_authors_density():
     from isaaclab.sim.spawners.materials import spawn_rigid_body_material
     from isaaclab.sim.spawners.materials.physics_materials_cfg import RigidBodyMaterialBaseCfg
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     prim = spawn_rigid_body_material("/World/LegacyDensity", RigidBodyMaterialBaseCfg(density=800.0))
     assert prim.GetAttribute("physics:density").Get() == pytest.approx(800.0)
     # None default -> unauthored (backward compatible)

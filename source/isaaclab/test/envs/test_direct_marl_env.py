@@ -25,7 +25,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.ov]
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_initialization_and_close(device):
     """DirectMARLEnv initializes its spaces and releases its simulation context."""
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     cfg = make_empty_direct_marl_env_cfg(device=device)
     cfg.sim.physics = OvPhysxCfg()
     env = DirectMARLEnv(cfg=cfg)

@@ -61,7 +61,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment(task):
     env_cfg.sim.visualizer_cfgs = VisualizerCfg(headless=True)
     env_cfg.seed = 0
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     env = None
     try:
         env = gym.make(task, cfg=env_cfg)

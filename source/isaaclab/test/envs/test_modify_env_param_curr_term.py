@@ -132,7 +132,7 @@ def test_curriculum_modify_env_param(device):
     from isaaclab_ov.physics import OvPhysxCfg
 
     # new USD stage
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
 
     # configure the cartpole env
     env_cfg = CurriculumTestEnvCfg()

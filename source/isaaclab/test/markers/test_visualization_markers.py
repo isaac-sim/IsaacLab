@@ -52,7 +52,7 @@ def sim():
     # Simulation time-step
     dt = 0.01
     # Open a new stage
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     # Load simulation context
     sim_context = SimulationContext(SimulationCfg(dt=dt, physics=OvPhysxCfg()))
     yield sim_context

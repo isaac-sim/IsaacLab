@@ -50,7 +50,7 @@ _FIXED_ONLY_URDF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "urd
 # Create a fixture for setup and teardown
 @pytest.fixture
 def sim_config():
-    stage = sim_utils.create_new_stage(set_current=True)
+    stage = sim_utils.create_new_stage(True)
     # Spawning and inspecting prims needs a USD stage but no physics, so the plain stage
     # stands in for the simulation context.
     sim = SimpleNamespace(stage=stage)

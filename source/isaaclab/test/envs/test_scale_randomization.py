@@ -277,7 +277,7 @@ class CubeEnvCfg(ManagerBasedEnvCfg):
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_scale_randomization(device):
     """A single environment applies its prestartup USD scale to the simulated body."""
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     env_cfg = CubeEnvCfg()
     env_cfg.sim.device = device
     env_cfg.sim.physics = OvPhysxCfg()

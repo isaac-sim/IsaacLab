@@ -18,7 +18,7 @@ pytestmark = pytest.mark.integration
 @pytest.fixture(autouse=True)
 def sim():
     """Setup and teardown for each test."""
-    stage = sim_utils.create_new_stage(set_current=True)
+    stage = sim_utils.create_new_stage(True)
     yield SimpleNamespace(stage=stage)
 
 

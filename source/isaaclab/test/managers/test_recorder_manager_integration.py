@@ -67,7 +67,7 @@ def get_dataset_shapes(file_path: Path) -> dict[str, tuple[int, ...]]:
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_manager_based_env_close_exports_buffered_recorder_data(device: str, tmp_path: Path):
     """Environment stepping and close should record and export buffered episodes."""
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     env_cfg = make_empty_manager_based_env_cfg(device=device, num_envs=2)
     env_cfg.sim.physics = OvPhysxCfg()
     env_cfg.recorders = DummyRecorderManagerCfg(

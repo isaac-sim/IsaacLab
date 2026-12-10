@@ -412,7 +412,7 @@ def test_cable_callback_does_not_retain_asset():
 @pytest.mark.parametrize("periodic", [False, True])
 def test_authored_cable_topology_and_state(tmp_path, periodic):
     """Open and periodic USD cables retain all links through steps and indexed resets."""
-    stage = sim_utils.create_new_stage(set_current=True)
+    stage = sim_utils.create_new_stage(True)
     spawn_cfg = CableCfg(
         positions=((0.0, 0.0, 1.0), (0.2, 0.0, 1.0), (0.2, 0.2, 1.0), (0.0, 0.2, 1.0)),
         physics_material=CableMaterialCfg(thickness=0.02, density=500.0),

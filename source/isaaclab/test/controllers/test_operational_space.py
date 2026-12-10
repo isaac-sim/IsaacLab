@@ -60,7 +60,7 @@ from isaaclab_assets import FRANKA_PANDA_LEGACY_CFG, G1_29DOF_CFG  # isort:skip
 def sim():
     """Create a simulation context for testing."""
     # Wait for spawning
-    stage = sim_utils.create_new_stage(set_current=True)
+    stage = sim_utils.create_new_stage(True)
     # Constants
     num_envs = 16
     # Load physics helper

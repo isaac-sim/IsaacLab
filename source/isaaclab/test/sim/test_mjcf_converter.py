@@ -39,7 +39,7 @@ def test_setup_teardown():
     """Setup and teardown for each test."""
     # Spawning and inspecting prims needs a USD stage but no physics, so the plain stage
     # stands in for the simulation context.
-    sim = SimpleNamespace(stage=sim_utils.create_new_stage(set_current=True))
+    sim = SimpleNamespace(stage=sim_utils.create_new_stage(True))
 
     # Setup: Create MJCF config
     config = MjcfConverterCfg(

@@ -156,7 +156,7 @@ def create_new_stage(set_current: bool = False) -> Usd.Stage:
     Example:
         >>> import isaaclab.sim as sim_utils
         >>>
-        >>> sim_utils.create_new_stage(set_current=True)
+        >>> sim_utils.create_new_stage(True)
         Usd.Stage.Open(rootLayer=Sdf.Find('anon:0x7fba6c04f840:World7.usd'),
                        sessionLayer=Sdf.Find('anon:0x7fba6c01c5c0:World7-session.usda'),
                        pathResolverContext=<invalid repr>)

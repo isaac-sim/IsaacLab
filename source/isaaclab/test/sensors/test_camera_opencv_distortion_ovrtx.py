@@ -118,7 +118,7 @@ def _fisheye_distortion(apply_lens_distortion: bool) -> OpenCvFisheyeDistortionC
 
 def _render_grid(distortion: OpenCvDistortionCfg, device: str) -> tuple[np.ndarray, np.ndarray]:
     """Render the ground-plane grid through an OpenCV-calibrated OVRTX camera; return ``(rgb, K)``."""
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     sim = sim_utils.SimulationContext(
         SimulationCfg(dt=SIM_DT, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1), device=device)
     )

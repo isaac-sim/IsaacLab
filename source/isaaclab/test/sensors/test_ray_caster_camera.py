@@ -64,7 +64,7 @@ def setup() -> tuple[sim_utils.SimulationContext, RayCasterCameraCfg, float]:
         ],
     )
     # Create a new stage
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     # create xform because placement of camera directly under world is not supported
     sim_utils.create_prim("/World/Camera", "Xform")
     # Simulation time-step

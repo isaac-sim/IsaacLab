@@ -665,7 +665,7 @@ def fresh_synthetic_gaussian_interactive_scene(
     Yields:
         The constructed :class:`SimulationContext`.
     """
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     sim = sim_utils.SimulationContext(sim_cfg)
     scene_cfg = SyntheticGaussianSceneCfg(num_envs=num_envs)
     scene_cfg.gaussian.spawn = sim_utils.UsdFileCfg(usd_path=usd_path)

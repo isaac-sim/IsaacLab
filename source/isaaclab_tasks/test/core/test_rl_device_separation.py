@@ -68,7 +68,7 @@ def _create_env(sim_device: str):
     Returns:
         Initialized gym environment
     """
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
 
     try:
         env_cfg = parse_env_cfg(TEST_ENV, device=sim_device, num_envs=NUM_ENVS, overrides=["physics=ovphysx"])

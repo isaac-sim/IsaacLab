@@ -33,7 +33,7 @@ _GROUND_PATH = "/World/Ground"
 
 def _make_sim_and_ground():
     """Create a blank stage with a flat ground plane at z=0 and return the SimulationContext."""
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     dt = 0.01
     sim_cfg = sim_utils.SimulationCfg(dt=dt, physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)

@@ -35,7 +35,7 @@ def test_obs_space_follows_clip_constraint(device):
     """Ensure observation space bounds reflect the clip constraint on each term, and that non-concatenated
     groups contain all their terms (issue #3133)."""
     # new USD stage
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
 
     env_cfg, _ = resolve_task_config("IsaacContrib-Velocity-Rough-AnymalC", "", overrides=())
     env_cfg.scene.num_envs = 4  # keep num_envs small for testing

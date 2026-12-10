@@ -216,7 +216,7 @@ def export_task(env_cfg, task: str, path: str, read_live: Callable[[Any], Any]) 
         live.append(read_live(exporter.scene))
         return written
 
-    sim_utils.create_new_stage(set_current=True)
+    sim_utils.create_new_stage(True)
     env = None
     BaseUsdExporter.export = export_and_read_live
     try:
