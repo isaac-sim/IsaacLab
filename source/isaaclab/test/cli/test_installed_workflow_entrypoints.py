@@ -256,7 +256,7 @@ def test_program_catalog_names_are_unique(catalog):
     [
         (cli.demo, "demo", "zoo", ["--physics", "newton_mjwarp"]),
         (cli.example, "example", "cables", ["--physics", "newton_mjwarp"]),
-        (cli.demo, "demo", "pick-and-place", ["--physics", "isaacsim_physx", "--headless"]),
+        (cli.demo, "demo", "pick-and-place", ["--physics", "isaacsim_physx", "--viz", "none"]),
     ],
 )
 def test_program_command_dispatches_to_packaged_script(command, command_name, program_name, args):
