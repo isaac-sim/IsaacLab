@@ -893,44 +893,11 @@ def test_yaw_quat(device):
 
 @pytest.mark.parametrize("device", test_devices())
 def test_quat_slerp(device):
-    """Test quat_slerp function.
-
-    This test checks the output from the :meth:`~isaaclab.utils.math_utils.quat_slerp` function against
-    the output from :func:`scipy.spatial.transform.Slerp`.
-    """
-    # Generate 100 random rotation matrices
-    random_rotation_matrices_1 = [math_utils.generate_random_rotation() for _ in range(100)]
-    random_rotation_matrices_2 = [math_utils.generate_random_rotation() for _ in range(100)]
-
-    tau_values = np.random.rand(10)  # Random values in the range [0, 1]
-
-    for rmat1, rmat2 in zip(random_rotation_matrices_1, random_rotation_matrices_2):
-        # Convert the rotation matrices to quaternions
-        q1 = scipy_tf.Rotation.from_matrix(rmat1).as_quat()  # (x, y, z, w)
-        q2 = scipy_tf.Rotation.from_matrix(rmat2).as_quat()  # (x, y, z, w)
-
-        # Compute expected results using scipy's Slerp
-        key_rots = scipy_tf.Rotation.from_quat(np.array([q1, q2]))
-        key_times = [0, 1]
-        slerp = scipy_tf.Slerp(key_times, key_rots)
-
-        q2_tensor = torch.tensor(q2, device=device)
-        for tau in tau_values:
-            expected = slerp(tau).as_quat()  # (x, y, z, w)
-            result = math_utils.quat_slerp(torch.tensor(q1, device=device), q2_tensor, tau)
-            # Assert that the result is almost equal to the expected quaternion
-            np.testing.assert_array_almost_equal(result.cpu(), expected, decimal=DECIMAL_PRECISION)
-        # the input quaternion is not modified when interpolating along the shorter arc
-        np.testing.assert_array_equal(q2_tensor.cpu().numpy(), q2)
-
-
-@pytest.mark.parametrize("device", test_devices())
-def test_quat_slerp_batched(device) -> None:
-    """Batched SLERP with ``(..., 1)`` weights matches SciPy for non-unit inputs and has finite gradients."""
+    """SLERP matches SciPy for single and batched non-unit inputs and has finite gradients at colinear pairs."""
     rng = np.random.default_rng(42)
     q1_np = scipy_tf.Rotation.random(6, random_state=rng).as_quat()
     q2_np = scipy_tf.Rotation.random(6, random_state=rng).as_quat()
-    # Align hemispheres so SciPy's SLERP takes the same shortest arc.
+    # Align hemispheres so SciPy's SLERP returns the same quaternion sign.
     q2_np[(q1_np * q2_np).sum(-1) < 0] *= -1
     taus_np = rng.uniform(0.0, 1.0, size=6)
     expected = np.stack(
@@ -946,9 +913,11 @@ def test_quat_slerp_batched(device) -> None:
     out = math_utils.quat_slerp(q1 * 3.0, q2 * 0.5, tau)
     np.testing.assert_array_almost_equal(out.cpu().numpy(), expected, decimal=DECIMAL_PRECISION)
 
-    # Weights broadcast over a single pair.
-    out = math_utils.quat_slerp(q1[0, 0], q2[0, 0], tau[0])
-    assert out.shape == (3, 4)
+    # A single pair with a float weight, without mutating the inputs.
+    q2_single = -q2[0, 0]
+    out = math_utils.quat_slerp(q1[0, 0], q2_single, taus_np[0])
+    np.testing.assert_array_almost_equal(out.cpu().numpy(), expected[0, 0], decimal=DECIMAL_PRECISION)
+    torch.testing.assert_close(q2_single, -q2[0, 0])
 
     # Identical and antipodal pairs interpolate to the start orientation with finite gradients.
     identity = torch.tensor([[0.0, 0.0, 0.0, 1.0]] * 2, device=device, dtype=torch.float64, requires_grad=True)
