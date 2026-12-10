@@ -193,6 +193,16 @@ EXAMPLES = (
         "Move a sphere through sand with GPU sleeping and optional evaluation pages.",
     ),
     ProgramSpec(
+        "mpm-streaming",
+        "examples/mpm/newton_mpm_streaming.py",
+        "Drag a sphere through a sand pool that follows it, on a shared ground or a sand box per environment.",
+    ),
+    ProgramSpec(
+        "mpm-streaming-multiobject",
+        "examples/mpm/newton_mpm_streaming_multiobject.py",
+        "Write a word in sand with several spheres, each followed by its own sand pool.",
+    ),
+    ProgramSpec(
         "mpm-two-way-coupling",
         "examples/mpm/newton_mpm_twoway_coupling.py",
         "Couple MPM sand with rigid bodies.",
