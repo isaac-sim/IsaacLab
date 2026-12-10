@@ -21,6 +21,10 @@ Level markers (``unit`` / ``integration`` / ``benchmark``) are applied per file 
 and registered in the repo-root ``pyproject.toml``. Select them with the standard ``-m`` syntax,
 e.g. ``pytest -m unit source/isaaclab/test`` or ``pytest -m "not unit" source/isaaclab/test``.
 
+Also enforces ``pytest.mark.ov`` on ``source/`` tests outside ``source/isaaclab_ov/test``: tests that import an
+Omniverse runtime wheel (:data:`_OV_LIBRARIES`) must carry ``pytest.mark.ov``, and files whose ``ov`` mark comes
+from a shared helper must still contain the literal ``pytest.mark.ov`` token so CI file selection discovers them.
+
 Also loads ``tools/ovrtx_log.py``, which replays the OVRTX renderer log per test, so every suite that
 builds a renderer reports what it logged the same way, and ``tools/hang_dump.py``, which lets the CI
 runner ask this process for a stack dump before it kills it for hanging.
@@ -28,8 +32,15 @@ runner ask this process for a stack dump before it kills it for hanging.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import sys
+import types
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
 
 try:
     import warp as wp
@@ -49,6 +60,69 @@ CAPTURED_OUTPUT_ENV_VAR = "ISAACLAB_TEST_CAPTURED_OUTPUT"
 
 _MAX_LONGREPR_CHARS = 4000
 """Maximum characters of a failure representation stored on a single journal record."""
+
+_OV_LIBRARIES = ("ovphysx", "ovrtx", "ovstage", "ovstage_usd", "ovfoundation")
+"""Omniverse runtime wheels whose import requires ``pytest.mark.ov``."""
+
+_OV_MARKER = "ov"
+"""Pytest marker name for tests that import or run :data:`_OV_LIBRARIES`."""
+
+_OV_MARKER_TOKEN = "pytest.mark.ov"
+"""Source token CI test planners search for when selecting OV test files."""
+
+_OV_PACKAGE_TESTS = Path("source/isaaclab_ov/test")
+"""``isaaclab_ov`` test directory, whose files CI selects as a whole without per-file ``ov`` marks."""
+
+
+@dataclass
+class _OvMarkerState:
+    """Per-session state for :data:`_OV_MARKER` enforcement."""
+
+    collection_loads: dict[Path, set[str]] = field(default_factory=dict)
+    unmarked_collection_modules: dict[Path, set[str]] = field(default_factory=dict)
+    file_has_token: dict[Path, bool] = field(default_factory=dict)
+
+
+def _ov_state(config) -> _OvMarkerState:
+    """Return the per-config :class:`_OvMarkerState`, creating it on first access."""
+    state = getattr(config, "_isaaclab_ov_marker_state", None)
+    if state is None:
+        state = _OvMarkerState()
+        config._isaaclab_ov_marker_state = state
+    return state
+
+
+def _requires_ov_marker_guard(config, path: Path) -> bool:
+    """Return whether ``path`` is a ``source/`` test file outside ``source/isaaclab_ov/test``."""
+    try:
+        rel = path.resolve().relative_to(Path(config.rootpath).resolve())
+    except ValueError:
+        return False
+    return len(rel.parts) >= 2 and rel.parts[0] == "source" and not rel.is_relative_to(_OV_PACKAGE_TESTS)
+
+
+def _loaded_ov_libraries() -> set[str]:
+    """Return installed Omniverse runtime libraries currently loaded in ``sys.modules``.
+
+    Unit tests that stub ``sys.modules`` with ``MagicMock``, ``SimpleNamespace``, or loader-less
+    ``ModuleSpec`` doubles have no module loader and do not count as importing an OV wheel.
+    """
+    loaded: set[str] = set()
+    for name in _OV_LIBRARIES:
+        module = sys.modules.get(name)
+        spec = getattr(module, "__spec__", None) if isinstance(module, types.ModuleType) else None
+        if spec is not None and spec.loader is not None:
+            loaded.add(name)
+    return loaded
+
+
+def _file_mentions_ov_marker(state: _OvMarkerState, path: Path) -> bool:
+    """Return whether ``path`` names :data:`_OV_MARKER_TOKEN` in its source text."""
+    cached = state.file_has_token.get(path)
+    if cached is None:
+        cached = _OV_MARKER_TOKEN in path.read_text(encoding="utf-8")
+        state.file_has_token[path] = cached
+    return cached
 
 
 def _journal_write(record: dict) -> None:
@@ -88,6 +162,19 @@ def _registered_markers(config) -> set[str]:
     return {entry.split(":", 1)[0].strip() for entry in config.getini("markers")}
 
 
+@pytest.hookimpl(wrapper=True)
+def pytest_make_collect_report(collector):
+    """Record checked test modules whose top-level import loads an Omniverse runtime library."""
+    if not isinstance(collector, pytest.Module) or not _requires_ov_marker_guard(collector.config, collector.path):
+        return (yield)
+    before = _loaded_ov_libraries()
+    try:
+        return (yield)
+    finally:
+        if newly_loaded := (_loaded_ov_libraries() - before):
+            _ov_state(collector.config).collection_loads.setdefault(collector.path, set()).update(newly_loaded)
+
+
 def pytest_collection_modifyitems(config, items):
     """Record each collected test's registered markers for the JUnit report.
 
@@ -104,6 +191,13 @@ def pytest_collection_modifyitems(config, items):
     registered = _registered_markers(config)
     for item in items:
         item.user_properties.append(("markers", _marker_value(item, registered)))
+
+    state = _ov_state(config)
+    if state.collection_loads:
+        marked_paths = {item.path for item in items if item.get_closest_marker(_OV_MARKER) is not None}
+        for path, libraries in state.collection_loads.items():
+            if path not in marked_paths:
+                state.unmarked_collection_modules[path] = libraries
 
 
 def pytest_collection_finish(session):
@@ -181,3 +275,68 @@ def pytest_runtest_logfinish(nodeid, location):
     and must not be blamed on the last test that ran.
     """
     _journal_write({"event": "finish", "node_id": nodeid})
+
+
+def _fail_if_unmarked_ov_phase(item, before: set[str]) -> None:
+    """Fail ``item`` when the preceding test phase newly imported an OV wheel without ``pytest.mark.ov``."""
+    newly_loaded = _loaded_ov_libraries() - before
+    if not newly_loaded or item.get_closest_marker(_OV_MARKER) is not None:
+        return
+    libraries = ", ".join(sorted(newly_loaded))
+    pytest.fail(
+        f"{item.nodeid} imported OV library ({libraries}) without @{_OV_MARKER_TOKEN}. "
+        f"Mark the qualifying test, parameter, or module with {_OV_MARKER_TOKEN}.",
+        pytrace=False,
+    )
+
+
+@contextlib.contextmanager
+def _guard_ov_phase(item):
+    """Fail ``item`` if the wrapped test phase imports an OV wheel without ``pytest.mark.ov``."""
+    if not _requires_ov_marker_guard(item.config, item.path):
+        yield
+        return
+    before = _loaded_ov_libraries()
+    try:
+        yield
+    except pytest.skip.Exception:
+        _fail_if_unmarked_ov_phase(item, before)
+        raise
+    _fail_if_unmarked_ov_phase(item, before)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item):
+    """Enforce ``pytest.mark.ov`` on collection-time, helper-applied, and fixture-setup OV usage."""
+    if _requires_ov_marker_guard(item.config, item.path):
+        state = _ov_state(item.config)
+        if collection_loaded := state.unmarked_collection_modules.get(item.path):
+            libraries = ", ".join(sorted(collection_loaded))
+            pytest.fail(
+                f"{item.nodeid} comes from {item.path.name}, which imported OV library ({libraries}) during "
+                f"collection without {_OV_MARKER_TOKEN}. Mark the module or its OV tests with {_OV_MARKER_TOKEN}.",
+                pytrace=False,
+            )
+        if item.get_closest_marker(_OV_MARKER) is not None and not _file_mentions_ov_marker(state, item.path):
+            pytest.fail(
+                f"{item.nodeid} carries the '{_OV_MARKER}' marker from a helper, but {item.path.name} does not "
+                f"contain '{_OV_MARKER_TOKEN}'. Name {_OV_MARKER_TOKEN} in the test file so CI file selection "
+                "finds it.",
+                pytrace=False,
+            )
+    with _guard_ov_phase(item):
+        return (yield)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    """Enforce ``pytest.mark.ov`` on test-body OV library imports."""
+    with _guard_ov_phase(item):
+        return (yield)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item):
+    """Enforce ``pytest.mark.ov`` on fixture-teardown OV library imports."""
+    with _guard_ov_phase(item):
+        return (yield)

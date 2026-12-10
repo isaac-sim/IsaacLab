@@ -22,6 +22,7 @@ def test_layout_preserves_positional_constructor():
     assert layout.max_columns == 3
 
 
+@pytest.mark.ov
 def test_ovxr_feed_selection_preserves_order_shared_renderer_and_rate_limits():
     from isaaclab_teleop.ovxr_renderer import OvxrRendererCfg
 
