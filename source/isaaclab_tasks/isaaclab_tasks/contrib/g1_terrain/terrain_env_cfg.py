@@ -280,9 +280,6 @@ class G1PlatformsEnvCfg(ManagerBasedRLEnvCfg):
     warmup_height: float | None = 1.38
     duration: float = 7.76
     heading: float = math.pi
-    camera_eye: tuple[float, float, float] = (3.578, -0.844, 2.115)
-    camera_target: tuple[float, float, float] = (1.139, 3.321, 0.808)
-    camera_vfov: float = 45.571
     sim = sim_utils.SimulationCfg(
         dt=preset(default=0.005, physx=0.0025),
         render_interval=preset(default=4, physx=8),
@@ -318,9 +315,6 @@ class G1RampsEnvCfg(G1PlatformsEnvCfg):
     warmup_height = 1.364
     duration = 8.68
     heading = 0.0
-    camera_eye = (6.230, -3.910, 3.152)
-    camera_target = (2.774, -0.775, 1.357)
-    camera_vfov = 20.409
     scene: TerrainSceneCfg = G1PlatformsEnvCfg().scene
     scene.terrain.usd_path = f"{TERRAIN_ASSET_DIR}/ramps.usdc"
 
@@ -338,9 +332,6 @@ class G1GranularEnvCfg(G1PlatformsEnvCfg):
     warmup_height = None
     duration = 23.04
     heading = 0.0
-    camera_eye = (12.640, -1.995, 1.530)
-    camera_target = (6.526, 1.263, 0.530)
-    camera_vfov = 30.975
     seed = 42
     scene: GranularSceneCfg = GranularSceneCfg(num_envs=1, env_spacing=20.0)
     sim = G1PlatformsEnvCfg().sim

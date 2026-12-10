@@ -115,7 +115,7 @@ and moves the interactive viewer closer:
 uv run isaaclab play --rl_library rsl_rl \
   --task IsaacContrib-Franka-Pour \
   --checkpoint /path/to/model.pt \
-  --num_envs 1 --device cuda:0 --visualizer kit
+  --num_envs 1 --device cuda:0 --visualizer newton
 ```
 
 Use `--visualizer newton_gl` instead for the lightweight Newton viewer. No external callback or

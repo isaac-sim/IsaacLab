@@ -23,7 +23,6 @@ import torch
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
-from isaaclab_visualizers.kit import KitBackendCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
@@ -98,13 +97,13 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     """Add the simulation-launcher options to *parser*.
 
     The device, logging, reproducibility and visualizer options are defined here. The Kit launcher adds its own
-    options, such as ``--livestream`` and ``--kit_args``.
+    options, such as ``--kit_args``.
 
     * ``device`` (str): The device to run the simulation on: ``cpu``, ``cuda`` (device ID ``0``) or ``cuda:N``.
     * ``visualizer`` (list[str]): Visualizer backends to run; omit it to run none. A visualizer configured in
       :attr:`~isaaclab.sim.SimulationCfg.visualizer_cfgs` supplies the settings of its type when selected.
-      Valid options are ``rerun``, ``newton`` (``newton_gl`` is an alias), ``viser`` and ``kit``; several can be
-      given as a comma-delimited list, for example ``--viz rerun,newton,viser``.
+      Valid options are ``rerun``, ``newton`` (``newton_gl`` is an alias) and ``viser``; several can be given
+      as a comma-delimited list, for example ``--viz rerun,newton,viser``.
     * ``max_visible_envs`` (int): Caps how many environments the visualizers show. More partial visualization
       settings are in :class:`~isaaclab.visualizers.VisualizerCfg`.
 
@@ -318,10 +317,6 @@ def validate_launch(  # noqa: C901
     max_visible = launcher_args.get("max_visible_envs")
     if max_visible is not None and max_visible < 0:
         raise ValueError("--max_visible_envs must be non-negative.")
-    livestream = launcher_args.get("livestream", -1)
-    livestream = int(os.environ.get("LIVESTREAM", 0) if livestream is None or int(livestream) < 0 else livestream)
-    if livestream not in (0, 1, 2):
-        raise ValueError(f"Invalid livestream mode: {livestream}. Expected 0 (disabled), 1, or 2.")
     cfg = SimulationCfg() if cfg is None else cfg
     physics = None
     if launcher_args.get("physics"):
@@ -333,7 +328,6 @@ def validate_launch(  # noqa: C901
         }
         physics = physics_options[launcher_args["physics"]]()
     visualizer_types = {
-        "kit": KitBackendCfg,
         "newton": NewtonGLBackendCfg,
         "rerun": RerunBackendCfg,
         "viser": ViserBackendCfg,
@@ -350,8 +344,6 @@ def validate_launch(  # noqa: C901
             selection = []
         if any(name not in visualizer_types for name in selection):
             raise ValueError(f"Invalid visualizer selection: {selection}. Expected one of {tuple(visualizer_types)}.")
-        if livestream and not selection:
-            raise ValueError("Livestreaming requires the Kit visualizer; visualizer=none disables it.")
 
     configs = _walk_runtime_configs(cfg)
     configured = []
@@ -374,7 +366,6 @@ def validate_launch(  # noqa: C901
                 viewers.append(viewer)
         node.visualizer_cfgs = viewers
         configured.extend(node.visualizer_cfgs)
-        template = node.visualizer_cfgs[0] if node.visualizer_cfgs else VisualizerCfg()
         if selection is not None:
             viewers = []
             for name in selection:
@@ -392,9 +383,6 @@ def validate_launch(  # noqa: C901
                     if isinstance(viewer.backend, NewtonGLBackendCfg):
                         for option, value in alias_options.items():
                             setattr(viewer.backend, option, value)
-        if livestream:
-            if not any(isinstance(viewer.backend, KitBackendCfg) for viewer in node.visualizer_cfgs):
-                node.visualizer_cfgs.append(template.replace(backend=KitBackendCfg(), headless=False))
         node.visualizer_cfgs = [viewer for viewer in node.visualizer_cfgs if viewer.backend]
 
     viewers = [viewer for sim in simulations for viewer in sim.visualizer_cfgs]
@@ -419,7 +407,7 @@ def validate_launch(  # noqa: C901
             if name not in CAPTURE_VISUALIZER_TYPES:
                 raise ValueError(
                     f"Cannot record video source {recorder.source!r}: the {name!r} visualizer streams to a viewer and"
-                    " has no frame capture. Use 'viz:kit', 'viz:newton', or 'sensor:<name>'."
+                    " has no frame capture. Use 'viz:newton' or 'sensor:<name>'."
                 )
             recorder.source = f"viz:{name}:{channel}" if channel else f"viz:{name}"
             producer = next(
@@ -435,8 +423,6 @@ def validate_launch(  # noqa: C901
                 producer = template.replace(backend=visualizer_types[name]())
             if channel == "streaming_view":
                 producer.streaming_view = True
-            if name == "kit":
-                launcher_args["enable_cameras"] = True
         if not any(viewer is producer for viewer in viewers):
             producer = producer.replace(headless=True)
             simulations[0].visualizer_cfgs.append(producer)
@@ -462,17 +448,12 @@ def validate_launch(  # noqa: C901
     configs = tuple(replacements.get(id(node), node) for node in configs)
     # Decide whether the process needs Isaac Sim / Kit.
     kit_sources = []
-    launcher_args["kit_visualizer"] = False
     launcher_args.setdefault("enable_cameras", False)
     for node in configs:
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type == _KIT_LAUNCHER:
-            kit_sources.append("the Kit visualizer" if isinstance(node, VisualizerBackendCfg) else type(node).__name__)
-        elif isinstance(node, VisualizerCfg) and isinstance(node.backend, KitBackendCfg):
-            launcher_args["kit_visualizer"] |= not node.headless
-            launcher_args["enable_cameras"] |= node.streaming_view or node.headless
+            kit_sources.append(type(node).__name__)
     for enabled, source in (
         (launcher_args.get("experience"), "an explicit Kit experience"),
-        (livestream, "livestreaming"),
         (launcher_args.get("require_kit"), "the caller's explicit Kit requirement"),
     ):
         if enabled:
@@ -504,8 +485,6 @@ def validate_launch(  # noqa: C901
                 f"Invalid backend combination: {conflict} cannot be used together with Isaac Sim / Kit "
                 f"({', '.join(kit_sources)}). Remove the Kit requirements and use a kitless renderer/visualizer."
             )
-    launcher_args["livestream"] = livestream
-
     return configs, kit_sources
 
 
@@ -569,10 +548,7 @@ def launch_simulation(
     if sim_cfg is not None:
         launcher_args["device"] = launcher_args.get("device") or sim_cfg.device
 
-    livestream = launcher_args.get("livestream", -1)
-    livestream = int(os.environ.get("LIVESTREAM", 0) if livestream is None or int(livestream) < 0 else livestream)
-    if kit_sources and not livestream:
-        # Livestreaming needs Kit and has no replacement yet, so it does not warn.
+    if kit_sources:
         warnings.warn(
             f"Running on Isaac Sim (Kit) is deprecated in 3.1 and will be removed in 3.2 ({', '.join(kit_sources)}). "
             "Use Newton or OvPhysX physics, the OVRTX or Newton Warp renderer, and the Newton GL visualizer.",

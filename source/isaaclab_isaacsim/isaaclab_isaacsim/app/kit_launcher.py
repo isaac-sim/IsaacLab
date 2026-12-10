@@ -22,7 +22,6 @@ import os
 import re
 import signal
 import sys
-from typing import Literal
 
 try:
     import isaacsim  # noqa: F401
@@ -91,13 +90,6 @@ class KitLauncher(SimulationLauncher):
     from the corresponding environment variables. This provides flexibility to deal with different
     users' preferences.
 
-    .. note::
-        Explicitly defined arguments are only given priority when their value is set to something outside
-        their default configuration. For example, the ``livestream`` argument is -1 by default. It only
-        overrides the ``LIVESTREAM`` environment variable when ``livestream`` argument is set to a
-        value >-1. In other words, if ``livestream=-1``, then the value from the environment variable
-        ``LIVESTREAM`` is used.
-
     The ``ISAACLAB_FABRIC_USE_GPU_INTEROP`` environment variable optionally overrides the
     ``/physics/fabricUseGPUInterop`` Kit setting. Set it to ``1`` or ``0`` to enable or disable the setting.
     When unset, Kit's configured default is preserved.
@@ -115,7 +107,7 @@ class KitLauncher(SimulationLauncher):
         Raises:
             SystemExit: If the full Isaac Sim runtime is unavailable.
             ValueError: If incompatible or undefined values are assigned to relevant environment values,
-                such as ``HEADLESS``.
+                such as ``ISAACLAB_FABRIC_USE_GPU_INTEROP``.
 
         .. _SimulationApp: https://docs.isaacsim.omniverse.nvidia.com/latest/py/source/extensions/isaacsim.simulation_app/docs/index.html#isaacsim.simulation_app.SimulationApp
         """
@@ -134,8 +126,7 @@ class KitLauncher(SimulationLauncher):
         self._python_logging_level = resolve_python_logging_level(launcher_args)
 
         # Define config members that are read from env-vars or keyword args
-        self._headless: bool  # 0: GUI, 1: Headless
-        self._livestream: Literal[0, 1, 2]  # 0: Disabled, 1: WebRTC public, 2: WebRTC private
+        self._headless: bool  # always True: Isaac Lab opens no Kit window
         self._offscreen_render: bool  # 0: Disabled, 1: Enabled
         self._sim_experience_file: str  # Experience file to load
         self._video_enabled: bool  # Whether --video records from Kit rendering
@@ -181,28 +172,6 @@ class KitLauncher(SimulationLauncher):
         # packages still take priority over bundled copies.
         _deprioritize_prebundle_paths()
 
-        # Hide the stop button in the toolbar
-        self._set_toolbar_button_visible("_stop_button", False)
-
-        # Hide play button callback if the timeline is stopped
-        import omni.timeline
-
-        self._hide_play_button_callback = (
-            omni.timeline.get_timeline_interface()
-            .get_timeline_event_stream()
-            .create_subscription_to_pop_by_type(
-                int(omni.timeline.TimelineEventType.STOP),
-                lambda e: self._set_toolbar_button_visible("_play_button", False),
-            )
-        )
-        self._unhide_play_button_callback = (
-            omni.timeline.get_timeline_interface()
-            .get_timeline_event_stream()
-            .create_subscription_to_pop_by_type(
-                int(omni.timeline.TimelineEventType.PLAY),
-                lambda e: self._set_toolbar_button_visible("_play_button", True),
-            )
-        )
         # the CI runner greps this marker for hang detection; __stderr__ survives
         # stdout being redirected to /dev/null during app creation
         print("[ISAACLAB] KitLauncher initialization complete", file=sys.__stderr__, flush=True)
@@ -254,15 +223,6 @@ class KitLauncher(SimulationLauncher):
 
         Currently, it adds the following parameters to the argparser object:
 
-        * ``livestream`` (int): If one of {1, 2}, then livestreaming and headless mode is enabled. The values
-          map the same as that for the ``LIVESTREAM`` environment variable. If :obj:`-1`, then livestreaming is
-          determined by the ``LIVESTREAM`` environment variable.
-          Valid options are:
-
-          - ``0``: Disabled
-          - ``1``: `WebRTC`_ over public network
-          - ``2``: `WebRTC`_ over local/private network
-
         * ``experience`` (str): The experience file to load when launching the SimulationApp. If a relative path
           is provided, it is resolved relative to the ``apps`` folder in Isaac Sim and Isaac Lab (in that order).
 
@@ -280,8 +240,6 @@ class KitLauncher(SimulationLauncher):
         The device, logging, reproducibility and visualizer options are added by
         :func:`isaaclab.app.add_launcher_args`.
 
-        .. _`WebRTC`: https://docs.isaacsim.omniverse.nvidia.com/latest/installation/manual_livestream_clients.html#isaac-sim-short-webrtc-streaming-client
-
         Args:
             parser: An argument parser instance to be extended with the KitLauncher specific options.
         """
@@ -293,13 +251,6 @@ class KitLauncher(SimulationLauncher):
         arg_group = parser.add_argument_group(
             "Kit launcher arguments",
             description="Arguments for the KitLauncher. For more details, please check the documentation.",
-        )
-        arg_group.add_argument(
-            "--livestream",
-            type=int,
-            default=-1,
-            choices={0, 1, 2},
-            help="Force enable livestreaming. Mapping corresponds to that for the `LIVESTREAM` environment variable.",
         )
         arg_group.add_argument(
             "--experience",
@@ -357,11 +308,9 @@ class KitLauncher(SimulationLauncher):
         Args:
             launcher_args: A dictionary of all input arguments passed to the class object.
         """
-        self._kit_visualizer = launcher_args.get("kit_visualizer", "kit" in (launcher_args.get("visualizer") or ()))
         if os.environ.get("XR", "0") != "0":
             logger.warning("The XR environment variable is ignored: Kit XR was removed. Use --ovxr for teleoperation.")
-        self._resolve_livestream_settings(launcher_args)
-        self._resolve_headless_settings()
+        self._headless = True
         self._resolve_camera_settings(launcher_args)
         self._resolve_viewport_settings(launcher_args)
         self._resolve_device_settings(launcher_args)
@@ -374,45 +323,6 @@ class KitLauncher(SimulationLauncher):
         # Assign all the passed settings to a dictionary for the simulation app
         self._sim_app_config = {key: launcher_args[key] for key in _SIM_APP_CONFIG_KEYS & launcher_args.keys()}
         self._sim_app_config["headless"] = self._headless
-
-    def _resolve_livestream_settings(self, launcher_args: dict):
-        """Resolve livestream related settings."""
-        # the mode (CLI over ``LIVESTREAM``) is resolved and validated by ``launch_simulation``
-        self._livestream = int(launcher_args.get("livestream", 0))
-
-        # Process livestream here before launching kit because some of the extensions only work
-        # when launched with the kit file. Only one livestream extension can be enabled at a time.
-        self._livestream_args = []
-        if self._livestream == 1:
-            # WebRTC over a public network advertises the public IP address of a remote instance
-            public_ip = os.environ.get("PUBLIC_IP", "127.0.0.1")
-            self._livestream_args.append(f"--/exts/omni.kit.livestream.app/primaryStream/publicIp={public_ip}")
-        if self._livestream >= 1:
-            # Signal/stream ports and allowDynamicResize must be set explicitly; without
-            # them NVST cannot bind its server socket (NVST_R_INTERNAL_ERROR) and any
-            # subsequent window resize after a client connects triggers NVST_R_BUSY.
-            self._livestream_args += [
-                "--/exts/omni.kit.livestream.app/primaryStream/signalPort=49100",
-                "--/exts/omni.kit.livestream.app/primaryStream/streamPort=47998",
-                "--/exts/omni.kit.livestream.app/primaryStream/allowDynamicResize=true",
-                "--/exts/omni.kit.livestream.app/primaryStream/streamType=webrtc",
-                "--enable",
-                "omni.kit.livestream.app",
-            ]
-            sys.argv += self._livestream_args
-
-    def _resolve_headless_settings(self):
-        """Run the app windowed only for a selected Kit visualizer (``--viz kit``).
-
-        ``HEADLESS=1`` and livestreaming, which streams from the host, keep it headless; so does a Kit
-        visualizer that only records video, which ``--viz`` does not select.
-        """
-        headless_env = int(os.environ.get("HEADLESS", 0))
-        if headless_env not in {0, 1}:
-            raise ValueError(f"Invalid value for environment variable `HEADLESS`: {headless_env}. Expected: 0 or 1.")
-        self._headless = not self._kit_visualizer or self._livestream > 0 or bool(headless_env)
-        if not self._kit_visualizer:
-            logger.info("Running headless because '--viz kit' was not requested. Pass it to open a viewport.")
 
     def _resolve_camera_settings(self, launcher_args: dict):
         """Resolve camera related settings."""
@@ -433,21 +343,10 @@ class KitLauncher(SimulationLauncher):
                 'standalone uv environment with `uv pip install "moviepy>=1.0.3,<2.0.0.dev0"` '
                 "and retry."
             )
-        # Kit renders a recording only when the launch enabled camera rendering for it, i.e. a Kit visualizer or a
-        # Kit camera records; a video recorded from a Newton visualizer needs no Kit viewport.
+        # Kit renders a recording only when the launch enabled camera rendering for it, i.e. a Kit camera records;
+        # a video recorded from a Newton visualizer needs no Kit viewport.
         self._video_enabled = bool(launcher_args.get("video")) and self._enable_cameras
-        # Check if we can disable the viewport to improve performance
-        #   This should only happen if we are running headless and do not require livestreaming or video recording
-        #   This is different from offscreen_render because this only affects the default viewport and
-        #   not other render-products in the scene
-        self._render_viewport = True
-        if self._headless and not self._livestream and not self._video_enabled:
-            self._render_viewport = False
-
-        # hide_ui flag
-        launcher_args["hide_ui"] = False
-        if self._headless and not self._livestream:
-            launcher_args["hide_ui"] = True
+        launcher_args["hide_ui"] = True
 
     def _resolve_device_settings(self, launcher_args: dict):
         """Resolve simulation GPU device related settings."""
@@ -526,18 +425,12 @@ class KitLauncher(SimulationLauncher):
         isaaclab_app_exp_path = str(ISAACLAB_ROOT / "apps")
 
         if self._sim_experience_file == "":
-            # check if the headless flag is set
             if self._enable_cameras:
-                if self._headless and not self._livestream:
-                    self._sim_experience_file = os.path.join(
-                        isaaclab_app_exp_path, "isaaclab.python.headless.rendering.kit"
-                    )
-                else:
-                    self._sim_experience_file = os.path.join(isaaclab_app_exp_path, "isaaclab.python.rendering.kit")
-            elif self._headless and not self._livestream:
-                self._sim_experience_file = os.path.join(isaaclab_app_exp_path, "isaaclab.python.headless.kit")
+                self._sim_experience_file = os.path.join(
+                    isaaclab_app_exp_path, "isaaclab.python.headless.rendering.kit"
+                )
             else:
-                self._sim_experience_file = os.path.join(isaaclab_app_exp_path, "isaaclab.python.kit")
+                self._sim_experience_file = os.path.join(isaaclab_app_exp_path, "isaaclab.python.headless.kit")
         elif not os.path.isabs(self._sim_experience_file):
             option_1_app_exp_path = os.path.join(kit_app_exp_path, self._sim_experience_file)
             option_2_app_exp_path = os.path.join(isaaclab_app_exp_path, self._sim_experience_file)
@@ -560,16 +453,6 @@ class KitLauncher(SimulationLauncher):
 
         # Resolve the absolute path of the experience file
         self._sim_experience_file = os.path.abspath(self._sim_experience_file)
-        # Detect a known incompatibility between Isaac Lab and Isaac Sim full-app experiences.
-        if self._livestream in {1, 2}:
-            with open(self._sim_experience_file, encoding="utf-8") as file:
-                experience = file.read()
-            if re.search(r'^\s*["\']isaacsim\.exp\.full["\']\s*=', experience, re.MULTILINE):
-                raise ValueError(
-                    "The experience file depends on 'isaacsim.exp.full', which is known to hang or invalidate PhysX "
-                    "tensor views when launched through Isaac Lab with livestreaming enabled. Omit '--experience' so "
-                    "KitLauncher can select an Isaac Lab experience file, or remove the 'isaacsim.exp.full' dependency."
-                )
         self._deterministic_rendering = bool(deterministic_mode)
         logger.info("Loading experience file: %s", self._sim_experience_file)
 
@@ -612,7 +495,7 @@ class KitLauncher(SimulationLauncher):
 
         # RTX allocates spectator support during startup, so visual output intent (which needs an
         # unpartitioned all-environment view) must become a Kit argument before SimulationApp is created.
-        if self._kit_visualizer or self._render_viewport or self._video_enabled or self._livestream > 0:
+        if self._video_enabled:
             argument = f"--{ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING}=true"
             setting = argument.partition("=")[0]
             if not any(arg.partition("=")[0] == setting for arg in sys.argv + self._kit_args):
@@ -658,8 +541,6 @@ class KitLauncher(SimulationLauncher):
         # remove additional OV args from sys.argv
         if len(self._kit_args) > 0:
             sys.argv = [arg for arg in sys.argv if arg not in self._kit_args]
-        if len(self._livestream_args) > 0:
-            sys.argv = [arg for arg in sys.argv if arg not in self._livestream_args]
 
     def _load_extensions(self):
         """Load correct extensions based on KitLauncher's resolved config member variables."""
@@ -671,11 +552,9 @@ class KitLauncher(SimulationLauncher):
         ensure_console_handlers(self._python_logging_level, fallback=False)
         settings = get_settings_manager()
 
-        # Publish whether Kit has an interactive GUI (local window or livestream).
-        # SimulationContext and renderers consume this setting during their initialization.
-        settings.set("/isaaclab/has_gui", not self._headless or self._livestream >= 1)
+        # Kit has no interactive GUI. SimulationContext and renderers consume this setting during their initialization.
+        settings.set("/isaaclab/has_gui", False)
         settings.set("/isaaclab/render/offscreen", self._offscreen_render)
-        settings.set("/isaaclab/livestream", self._livestream)
         settings.set("/isaaclab/video/enabled", self._video_enabled)
 
         # publish the reproducible-rendering intent; rendering backends read this on initialization
@@ -688,31 +567,6 @@ class KitLauncher(SimulationLauncher):
             settings.set("/isaaclab/anim_recording/enabled", True)
             settings.set("/isaaclab/anim_recording/start_time", self._anim_recording[0])
             settings.set("/isaaclab/anim_recording/stop_time", self._anim_recording[1])
-
-    def _set_toolbar_button_visible(self, button_name: str, visible: bool):
-        """Show and enable, or hide and disable, a button of the toolbar's play button group.
-
-        Standalone runs hide the stop button for good, since stopping invalidates the whole simulation. They hide
-        the play button while a GUI action like "save as" has stopped the timeline, so the user cannot resume it.
-
-        Args:
-            button_name: Attribute of the play button group, ``"_stop_button"`` or ``"_play_button"``.
-            visible: Whether to show and enable the button.
-        """
-        # a truly headless app has no toolbar widget to import
-        if self._livestream < 1 and self._headless:
-            return
-        import omni.kit.widget.toolbar
-
-        play_button_group = omni.kit.widget.toolbar.get_instance()._builtin_tools._play_button_group  # type: ignore
-        if play_button_group is None:
-            return
-        button = getattr(play_button_group, button_name)
-        button.visible = visible
-        button.enabled = visible
-        if button_name == "_stop_button":
-            # detach the stop button so the group never shows it again
-            setattr(play_button_group, button_name, None)
 
 
 def _share_stage_context() -> None:
@@ -753,7 +607,7 @@ def _ensure_isaac_sim_available() -> None:
             f"\n[ERROR] Isaac Sim {installed_version} is installed, but its full runtime is unavailable.\n"
             "\n"
             "  This environment requires Isaac Sim and Omniverse Kit.\n"
-            "    PhysX backend and Kit visualizer require Isaac Sim.\n"
+            "    The Isaac Sim PhysX backend requires Isaac Sim.\n"
             "\n"
             "  The current Python environment does not expose the SimulationApp API.\n"
             f"{extra_hint}"
@@ -768,7 +622,7 @@ def _ensure_isaac_sim_available() -> None:
         "\n[ERROR] Isaac Sim is not installed or not found on PYTHONPATH.\n"
         "\n"
         "  This environment requires Isaac Sim and Omniverse Kit.\n"
-        "    PhysX backend and Kit visualizer currently requires Isaac Sim.\n"
+        "    The Isaac Sim PhysX backend requires Isaac Sim.\n"
         "\n"
         f"{extra_hint}"
         "  To fix this, ensure Isaac Sim is installed and available in the current environment.\n"

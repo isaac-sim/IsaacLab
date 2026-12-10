@@ -998,35 +998,6 @@ def test_teleop_launcher_preserves_the_resolved_physics_configuration(monkeypatc
     assert physics_cfg.solver_cfg.njmax == 1536
 
 
-@pytest.mark.parametrize("conflict", ["kit-visualizer", "kit-visualizer-list"])
-def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatch, conflict):
-    agent = _load_teleop_agent(
-        monkeypatch,
-        "--task",
-        "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0",
-        "--physics",
-        "ovphysx",
-        "--ovxr",
-        *(["--viz", "kit"] if conflict == "kit-visualizer" else []),
-    )
-    resolve = agent.resolve_task_config
-
-    def resolve_conflict(*args):
-        cfg, runner = resolve(*args)
-        if conflict == "kit-visualizer-list":
-            from isaaclab_visualizers.kit import KitBackendCfg
-
-            from isaaclab.visualizers import VisualizerCfg
-
-            cfg.sim.visualizer_cfgs = VisualizerCfg(backend=[KitBackendCfg()])
-        return cfg, runner
-
-    monkeypatch.setattr(agent, "resolve_task_config", resolve_conflict)
-    monkeypatch.setattr(agent, "validate_launch", lambda *_args: pytest.fail("generic launch validation reached"))
-    with pytest.raises(ValueError, match="deprecated Kit visualizer"):
-        agent._resolve_env_cfg()
-
-
 @pytest.mark.parametrize(
     "task_name,physics",
     [
@@ -1164,7 +1135,6 @@ def test_ovxr_presentation_closes_only_after_input_drain(drained, shutdown_fails
     [
         pytest.param((), ("renderer",), "kitless runtime components", id="kit-source"),
         pytest.param(("visualizer",), (), "not currently supported", id="local-visualizer"),
-        pytest.param(("kit",), ("visualizer",), "deprecated Kit visualizer", id="kit-visualizer"),
     ],
 )
 def test_ovxr_rejects_kit_runtimes_and_local_visualizers(configs, kit_sources, message):
@@ -1577,8 +1547,6 @@ def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
     """The shortened ``--ovxr`` command keeps the documented CloudXR profile, launch policy and visualizers."""
     from isaaclab.app.sim_launcher import validate_launch
     from isaaclab.sim import SimulationCfg
-
-    monkeypatch.delenv("LIVESTREAM", raising=False)
 
     def parse(*arguments):
         return _load_teleop_agent(monkeypatch, *arguments).args_cli

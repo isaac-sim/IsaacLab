@@ -407,13 +407,6 @@ def main() -> None:
 
         sim.reset()
 
-        # The tactile RGB path internally uses an RTX camera that may request only non-color render products.
-        # Isaac RTX can disable color rendering for that case, which makes the Kit viewport black even though
-        # the sensor images are produced correctly. Keep color rendering enabled when a Kit viewport is active.
-        if args_cli.use_tactile_rgb and any(cfg.backend.visualizer_type == "kit" for cfg in sim.cfg.visualizer_cfgs):
-            print("[INFO]: Keeping RTX color rendering enabled for Kit viewport visualization.")
-            sim.set_setting("/rtx/sdg/force/disableColorRender", False)
-
         print("[INFO]: Setup complete...")
 
         # Get initial render

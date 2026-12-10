@@ -18,7 +18,7 @@ BenchmarkBundle = RuntimeBundle | StartupBundle | TrainingBundle | PlayBundle
 _BenchmarkBundleT = TypeVar("BenchmarkBundleT", RuntimeBundle, StartupBundle, TrainingBundle, PlayBundle)
 BenchmarkFormatter = Literal["schema", "omniperf", "osmo", "json", "summary"]
 BenchmarkRlLibrary = Literal["rl_games", "rsl_rl", "sb3", "skrl"]
-BenchmarkVisualizer = Literal["kit", "newton", "rerun", "viser"]
+BenchmarkVisualizer = Literal["newton", "rerun", "viser"]
 
 
 @dataclass(frozen=True)
@@ -53,7 +53,6 @@ class BenchmarkLauncherConfig:
         animation_recording_start_time: Simulation time when animation recording starts [s].
         animation_recording_stop_time: Simulation time when animation recording stops [s].
         kit_args: Arguments forwarded directly to Omniverse Kit.
-        livestream: Livestream mode, where ``0`` disables and ``1`` or ``2`` enables WebRTC.
         verbose: Whether to enable verbose simulator logging.
         info: Whether to enable informational simulator logging.
     """
@@ -68,7 +67,6 @@ class BenchmarkLauncherConfig:
     animation_recording_start_time: float | None = None
     animation_recording_stop_time: float | None = None
     kit_args: str | None = None
-    livestream: Literal[0, 1, 2] | None = None
     verbose: bool = False
     info: bool = False
 

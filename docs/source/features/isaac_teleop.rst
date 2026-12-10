@@ -520,7 +520,7 @@ machine locally:
 * On startup they call :meth:`~isaaclab_teleop.IsaacTeleopDevice.request_start`, which transitions
   the teleop state machine to RUNNING (see :ref:`isaac-teleop-control-states`) -- so a headless
   session begins running immediately, with no headset UI.
-* When a Kit viewport window is present, they also bind keys for interactive control:
+* When a visualizer window is present, they also bind keys for interactive control:
 
   .. list-table::
      :header-rows: 1
@@ -734,7 +734,7 @@ The script calls :meth:`~isaaclab_teleop.IsaacTeleopDevice.request_start`
 automatically on startup, so the follower begins mirroring the leader immediately with no
 additional input required.
 
-When the Kit viewport is open you can also control the session with keyboard
+When a visualizer window is open you can also control the session with keyboard
 shortcuts:
 
 .. list-table::

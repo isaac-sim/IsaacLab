@@ -112,7 +112,6 @@ Select the following options for a small first project:
 * **Cartpole** initial content
 * A task family name, such as ``balance``
 * A robot/config name, such as ``cartpole``
-* **No** Isaac Sim UI extension for a headless task package
 * **Manager-based | single-agent** workflow
 * **rsl_rl** with **PPO**
 

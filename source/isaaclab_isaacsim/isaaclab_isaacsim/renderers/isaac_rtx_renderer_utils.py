@@ -251,7 +251,7 @@ def ensure_isaac_rtx_render_update(force: bool = False) -> None:
 
     No-op conditions:
         * Already called this step (dedup across camera instances).
-        * A visualizer already pumps ``app.update()`` (e.g. KitVisualizer).
+        * A visualizer already pumps ``app.update()``.
         * Rendering is not active and ``force`` is ``False``.
     """
     global _last_render_update_key
@@ -264,7 +264,7 @@ def ensure_isaac_rtx_render_update(force: bool = False) -> None:
     if _last_render_update_key == key:
         return  # Already pumped this step (by another camera or a visualizer)
 
-    # Prime annotators once; afterward the Kit visualizer owns its app updates.
+    # Prime annotators once; afterward a visualizer that pumps the app owns its updates.
     first_call_for_sim = _last_render_update_key[0] != id(sim)
     if not first_call_for_sim and any(viz.pumps_app_update() for viz in sim.visualizers):
         _last_render_update_key = key
