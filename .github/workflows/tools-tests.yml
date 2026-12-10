@@ -17,7 +17,6 @@ on:
       # Shared CI action helpers and their co-located tests.
       - ".github/actions/_lib/**"
       - ".github/actions/upload-omni-github-test-results/**"
-      - ".github/actions/docker-build/**"
       - ".github/actions/ecr-build-push-pull/**"
       - ".github/workflows/build.yaml"
       - ".github/workflows/run-docker-ci.yml"

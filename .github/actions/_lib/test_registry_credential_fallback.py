@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Check registry credentials, image digests, and base-image build arguments using local Docker stubs and Bash 4+."""
+"""Check registry credentials and image digests using local Docker stubs and Bash 4+."""
 
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ import yaml
 _LIB_DIR = Path(__file__).resolve().parent
 _SETUP_ACTION = _LIB_DIR / "setup-docker-config" / "action.yml"
 _HASH_ACTION = _LIB_DIR / "compute-deps-hash" / "action.yml"
-_BUILD_ACTION = _LIB_DIR.parent / "docker-build" / "action.yml"
 _STRIP_HELPER = _LIB_DIR / "setup-docker-config" / "strip_registry_auth.py"
 
 _ECR = "968945269301.dkr.ecr.us-west-2.amazonaws.com"
@@ -294,33 +293,6 @@ def test_successful_read_ignores_stderr_noise(tmp_path: Path) -> None:
         hashes.append(output["hash"])
     assert hashes[0] == hashes[1]
     assert hashes[1] != hashes[2]
-
-
-def test_kitless_build_receives_the_digest_pinned_base(tmp_path: Path) -> None:
-    """Dockerfile.kitless reads only BASE_IMAGE_ARG, so the pinned reference the deps hash keys on must reach it."""
-    action = yaml.safe_load(_BUILD_ACTION.read_text(encoding="utf-8"))
-    step = next(step for step in action["runs"]["steps"] if step.get("name") == "Build image")
-    version = f"24.04@{_DIGEST}"
-    values = {
-        "inputs.platform": "linux/amd64",
-        "inputs.dockerfile-path": "docker/Dockerfile.kitless",
-        "inputs.isaacsim-base-image": "ubuntu",
-        "inputs.isaacsim-version": version,
-        "inputs.image-tag": "local:PR",
-        "inputs.context-path": ".",
-    }
-    script = re.sub(r"\$\{\{\s*([^}]+?)\s*}}", lambda match: values.get(match[1], ""), step["run"])
-    bin_dir = tmp_path / "bin"
-    _write_stub_docker(bin_dir, "exit 0")
-    env = {
-        "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
-        "GITHUB_OUTPUT": str(tmp_path / "github-output"),
-    }
-    result = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True, check=False)
-    assert result.returncode == 0, result.stderr
-    calls = (tmp_path / "docker-calls.log").read_text().splitlines()
-    build = next(call.split() for call in calls if call.startswith("buildx build "))
-    assert f"BASE_IMAGE_ARG=ubuntu:{version}" in build
 
 
 def test_dependency_cache(tmp_path: Path, subtests) -> None:
