@@ -611,33 +611,41 @@ def test_native_group_parameters_route_through_the_collection_door(env_ids):
         read_group_parameter(plain, "plain", "drive", "kp")
 
 
-def test_native_group_parameters_index_shared_and_split_newton_actuators():
+@pytest.mark.parametrize("device", test_devices())
+def test_native_group_parameters_index_shared_and_split_newton_actuators(device):
     """Address the right storage entries when groups, environments and Newton actuators do not line up."""
     from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
 
     def actuator(dofs: list, kp: list[float], **kwargs) -> Actuator:
-        control = ActuatorControlPD(kp=wp.array(kp, dtype=wp.float32, device="cpu"), kd=wp.zeros(len(kp), device="cpu"))
-        return Actuator(control=control, indices=wp.array(dofs, dtype=wp.uint32, device="cpu"), **kwargs)
+        control = ActuatorControlPD(
+            kp=wp.array(kp, dtype=wp.float32, device=device), kd=wp.zeros(len(kp), device=device)
+        )
+        return Actuator(control=control, indices=wp.array(dofs, dtype=wp.uint32, device=device), **kwargs)
+
+    def expected(values: list) -> torch.Tensor:
+        return torch.tensor(values, device=device)
 
     # Model DOFs start at 4, stride 5 per environment, and are permuted against the public joint order.
     joint_dofs = torch.tensor([[6, 4, 5], [11, 9, 10]])
-    # Joints 2 and 0; the lookup table is shared although it holds one value per actuator.
-    table = (0.0, 1.0, 2.0, 3.0)
+    # Joints 2 and 0; the last of two entries for DOF 6 owns it, as in Newton's selection.
+    # The lookup table is shared although it holds one value per actuator.
+    table = (0.0, 1.0, 2.0, 3.0, 4.0)
     outer = actuator(
-        [5, 6, 10, 11],
-        [10.0, 11.0, 12.0, 13.0],
+        [5, 6, 10, 11, 6],
+        [10.0, 11.0, 12.0, 13.0, 14.0],
         clamping=[ClampingPositionBased(lookup_positions=table, lookup_efforts=table)],
     )
     # Joint 1 in environment 1 only, through a transmission whose second joint (DOF 8) owns no entry.
     middle = actuator(
         [[9], [8]],
         [20.0],
-        transmission=TransmissionFixed(gear=wp.ones((2, 1), dtype=wp.float32, device="cpu")),
-        actuator_indices=wp.array([0], dtype=wp.uint32, device="cpu"),
+        transmission=TransmissionFixed(gear=wp.ones((2, 1), dtype=wp.float32, device=device)),
+        actuator_indices=wp.array([0], dtype=wp.uint32, device=device),
     )
-    control = NativeFakeActuatorControl()
+    empty = actuator([], [])
+    control = NativeFakeActuatorControl(device=device)
     control.finalize_native_actuators = lambda collection: NewtonActuatorSelection(
-        actuators=[outer, middle], joint_dof_indices=joint_dofs
+        actuators=[outer, middle, empty], joint_dof_indices=joint_dofs
     )
     collection = ActuatorCollection(
         {
@@ -649,9 +657,9 @@ def test_native_group_parameters_index_shared_and_split_newton_actuators():
 
     assert collection["first"] is outer
     assert collection["span"] == (outer, middle)
-    torch.testing.assert_close(read_group_parameter(collection, "first", "drive", "kp"), torch.tensor([[11.0], [13.0]]))
+    torch.testing.assert_close(read_group_parameter(collection, "first", "drive", "kp"), expected([[14.0], [13.0]]))
     torch.testing.assert_close(
-        read_group_parameter(collection, "span", "drive", "kp"), torch.tensor([[0.0, 10.0], [20.0, 12.0]])
+        read_group_parameter(collection, "span", "drive", "kp"), expected([[0.0, 10.0], [20.0, 12.0]])
     )
 
     write_group_parameter(
@@ -659,19 +667,20 @@ def test_native_group_parameters_index_shared_and_split_newton_actuators():
         "span",
         "drive",
         "kp",
-        torch.tensor([[99.0]]),
-        env_ids=torch.tensor([1]),
-        joint_ids=torch.tensor([1]),
+        expected([[99.0]]),
+        env_ids=expected([1]),
+        joint_ids=expected([1]),
     )
-    torch.testing.assert_close(wp.to_torch(outer.control.kp), torch.tensor([10.0, 11.0, 99.0, 13.0]))
-    torch.testing.assert_close(wp.to_torch(middle.control.kp), torch.tensor([20.0]))
+    torch.testing.assert_close(wp.to_torch(outer.control.kp), expected([10.0, 11.0, 99.0, 13.0, 14.0]))
+    torch.testing.assert_close(wp.to_torch(middle.control.kp), expected([20.0]))
 
-    write_group_parameter(collection, "span", "drive", "kp", torch.tensor([[1.0, 2.0], [3.0, 4.0]]))
-    torch.testing.assert_close(wp.to_torch(outer.control.kp), torch.tensor([2.0, 11.0, 4.0, 13.0]))
-    torch.testing.assert_close(wp.to_torch(middle.control.kp), torch.tensor([3.0]))
+    write_group_parameter(collection, "span", "drive", "kp", expected([[1.0, 2.0], [3.0, 4.0]]))
+    write_group_parameter(collection, "first", "drive", "kp", expected([[7.0]]))
+    torch.testing.assert_close(wp.to_torch(outer.control.kp), expected([2.0, 11.0, 4.0, 7.0, 7.0]))
+    torch.testing.assert_close(wp.to_torch(middle.control.kp), expected([3.0]))
 
     with pytest.raises(ValueError, match="not stored per actuator DOF"):
-        write_group_parameter(collection, "first", "clamping", "lookup_efforts", torch.tensor([[99.0]]))
+        write_group_parameter(collection, "first", "clamping", "lookup_efforts", expected([[99.0]]))
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
