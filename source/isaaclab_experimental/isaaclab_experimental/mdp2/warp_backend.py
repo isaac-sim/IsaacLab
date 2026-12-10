@@ -202,13 +202,18 @@ def _apply_action_term(code: Fusion, op: TermOp, mdp: MDP) -> None:
         code.world(*_under(_active(code, op), _call(code, op, op.compute)), writes=writes)
         return
 
+    # Warp does not slice an empty range of columns, so a term of no columns gets an empty action of its own.
+    no_columns = None
+    if op.columns.start == op.columns.stop and not op.torch_hooks:
+        no_columns = wp.zeros((mdp.num_worlds, 0), dtype=wp.float32, device=mdp.device)
+
     def run(call: Call) -> None:
         # Torch hooks get Torch views, and hooks that launch kernels Warp ones.
         views = "torch" if op.torch_hooks else "warp"
         active = None if op.active_key is None else call.state.arrays[op.active_key]
         arguments = {
             **call.state.arguments[op.name],
-            "action": getattr(call.actions, views)[:, op.columns],
+            "action": getattr(call.actions, views)[:, op.columns] if no_columns is None else no_columns,
             "mask": None if active is None else getattr(active, views),
         }
         op.compute(**hook_arguments(op.compute, arguments))

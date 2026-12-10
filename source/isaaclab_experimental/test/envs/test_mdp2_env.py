@@ -683,6 +683,37 @@ def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs():
         env.close()
 
 
+@wp.kernel
+def _count_physics_steps(count: wp.array(dtype=wp.float32)):
+    wp.atomic_add(count, 0, 1.0)
+
+
+def test_warp_actions_of_no_columns_run_in_the_graphs():
+    """An action term of no columns that launches kernels, such as one that applies a wrench before every physics step,
+    gets an empty action and runs inside the graphs."""
+    count = wp.zeros(1, dtype=wp.float32, device="cuda:0")
+
+    def apply(action: wp.array, mask: wp.array | None) -> None:
+        assert action.shape == (NUM_ENVS, 0)
+        wp.launch(_count_physics_steps, dim=1, inputs=[count], device=count.device)
+
+    cfg = cartpole_cfg()
+    action = mdp2.Action(mdp2.Term(warp=apply, shape=("worlds", 0)))
+    cfg.task = replace(cfg.task, actions={**cfg.task.actions, "apply": action})
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        for _ in range(2):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        before = count.numpy()[0]
+        for _ in range(3):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.is_captured
+        assert count.numpy()[0] - before == 3 * cfg.decimation
+    finally:
+        env.close()
+
+
 def test_built_in_steps_must_run_once_in_order():
     """A step or reset step that reorders, repeats, or leaves out built-in work is refused before anything is built."""
     cfg = cartpole_cfg()
