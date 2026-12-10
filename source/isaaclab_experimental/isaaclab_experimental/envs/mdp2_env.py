@@ -848,6 +848,16 @@ class MDP2RLEnv(MDP2Env, gym.Env):
             events[path or "task"] = {name: rows[:, j] for j, name in enumerate(("world", "episode", "step"))}
         return events
 
+    def episode_log(self) -> dict[str, torch.Tensor]:
+        """Return the logs of the worlds' last finished episodes, in new tensors, as learners keep the logs of the
+        steps of a rollout."""
+        values = self._last_episodes.sum(dim=1)
+        if self._log_ratios is not None:
+            done, ran, logged = self._log_ratios
+            values[done] /= values[ran].clamp(min=1.0)
+            values = values[logged]
+        return dict(zip(self._log_names, values))
+
     def _init_episode_budget(self, budget: int) -> None:
         """Allocate the episode counters and the record buffer. The buffer has a spare last row, which the worlds
         that did not end write in the captured step."""
@@ -947,16 +957,6 @@ class MDP2RLEnv(MDP2Env, gym.Env):
 
     def step_buffers(self) -> dict[str, torch.Tensor]:
         return {"episode_rewards": self._episode_rewards, "last_episodes": self._last_episodes}
-
-    def episode_log(self) -> dict[str, torch.Tensor]:
-        """Return the logs of the worlds' last finished episodes, in new tensors, as learners keep the logs of the
-        steps of a rollout."""
-        values = self._last_episodes.sum(dim=1)
-        if self._log_ratios is not None:
-            done, ran, logged = self._log_ratios
-            values[done] /= values[ran].clamp(min=1.0)
-            values = values[logged]
-        return dict(zip(self._log_names, values))
 
 
 def _terminations(task: mdp2.TaskCfg) -> list[tuple[str, Any]]:

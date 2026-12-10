@@ -29,6 +29,9 @@ from .mdp2_env_cfg import MDP2RLEnvCfg
 NUM_STREAMS = 8
 """CUDA streams that the groups' graphs replay on, side by side: more did not step the groups faster."""
 
+RETURNED = ("observations", "rewards", "terminated", "truncated")
+"""The results of a group's steps that a step of the environment returns, as fields of its transition."""
+
 
 class MDP2SplitEnv:
     """Groups of worlds that step on their own: the subtasks of an :func:`~isaaclab_experimental.mdp2.split`, each
@@ -40,10 +43,11 @@ class MDP2SplitEnv:
     rate. A group steps as a whole: for worlds that step on their own, give each a group.
 
     The worlds are in the order of the subtasks, and observations, rewards and flags have a row per world, so the
-    groups must agree in the shapes of their actions and observations. The graphs of a group write its rows, so a step
-    copies no results: what it returns are views that the next step overwrites. :attr:`groups` holds the environment
-    of each group, for what applies to one, such as :meth:`MDP2Env.tune`, :meth:`MDP2Env.update_task` or
-    :meth:`MDP2RLEnv.episode_log`.
+    groups must agree in the shapes of their actions and observations; in what else their tasks hold, such as their
+    rewards, they may differ. The graphs of a group write its rows, so a step copies no results: what it returns are
+    views that the next step overwrites. ``groups`` holds the environment of each group by the name of its subtask,
+    for what applies to one, such as :meth:`MDP2Env.tune`, :meth:`MDP2Env.update_task` or
+    :meth:`MDP2RLEnv.episode_log`, and ``rows`` the worlds of each as a slice of the rows.
 
     Each group builds the config's scene with its share of the worlds, so the groups cost their simulations' build
     time and memory. Only Newton physics can run several simulations in a process, and only without a viewer.
@@ -63,12 +67,9 @@ class MDP2SplitEnv:
             raise ValueError(f"A split must give its subtasks {names} all of its {num_envs} worlds, got {shares}.")
 
         self.cfg, self.num_envs = cfg, num_envs
-        self.transition: mdp2.Transition | None = None
-        """The results of the last step of each group, a row per world, which the graphs of the groups write."""
         self.groups: dict[str, MDP2RLEnv] = {}
-        """The environment of each group, by the name of its subtask, which may be used on its own."""
         self.rows: dict[str, slice] = {}
-        """The worlds of each group, as rows of the actions, observations, rewards and flags."""
+        self._results: dict[str, Any] = {}  # What a step returns, a row per world, which the groups' graphs write
         start = 0
         try:
             for k, name in enumerate(names):
@@ -104,13 +105,13 @@ class MDP2SplitEnv:
         self.observation_space = gym.vector.utils.batch_space(self.single_observation_space, num_envs)
         self.action_space = gym.vector.utils.batch_space(self.single_action_space, num_envs)
         # A row per world, which a step overwrites in the groups it steps.
-        self.obs_buf: VecEnvObs = first._views(self.transition.observations)
-        # The stream that Torch copies the actions on, and those that the groups' graphs replay on.
+        self.obs_buf: VecEnvObs = first._views(self._results["observations"])
+        self._returned = tuple(self._results[name].torch for name in RETURNED[1:])
+        # The streams that the groups' graphs replay on.
         cuda = wp.get_device(self.device).is_cuda
-        self._stream = wp.stream_from_torch(torch.cuda.current_stream(self.device)) if cuda else None
         self._streams = [wp.Stream(self.device) for _ in range(min(len(names), NUM_STREAMS))] if cuda else []
+        # "stepped": the worlds that the last step stepped.
         self.extras: dict[str, Any] = {"stepped": torch.zeros(num_envs, dtype=torch.bool, device=self.device)}
-        """``"stepped"``: the worlds that the last step stepped."""
 
     def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[VecEnvObs, dict]:
         """Reset every world of every group and return their observations."""
@@ -130,59 +131,60 @@ class MDP2SplitEnv:
         names = list(self.groups if groups is None else groups)
         if len(set(names)) != len(names):
             raise ValueError(f"A step steps a group once, got {names}.")
-        for name in names:
-            self.groups[name]._begin_step(action[self.rows[name]])
-        # The groups' graphs replay side by side, each on a stream, after the actions that the caller's stream copied.
-        for stream in self._streams[: len(names)]:
-            stream.wait_stream(self._stream)
-        for k, name in enumerate(names):
-            self.groups[name]._run_step(self._streams[k % len(self._streams)] if self._streams else None)
-        for stream in self._streams[: len(names)]:
-            self._stream.wait_stream(stream)
-        for name in names:
-            self.groups[name]._end_step()
+        envs = [self.groups[name] for name in names]
+        for name, env in zip(names, envs):
+            env._begin_step(action[self.rows[name]])
+        # The groups' graphs replay side by side, each on a stream, after the actions that the caller's stream copied
+        # and before the caller reads their results.
+        streams = self._streams[: len(names)]
+        caller = wp.stream_from_torch(torch.cuda.current_stream(self.device)) if streams else None
+        for stream in streams:
+            stream.wait_stream(caller)
+        for k, env in enumerate(envs):
+            env._run_step(streams[k % len(streams)] if streams else None)
+        for stream in streams:
+            caller.wait_stream(stream)
+        for env in envs:
+            env._end_step()
         # The graphs wrote the results of each group into its rows.
         stepped = self.extras["stepped"]
         stepped.fill_(groups is None)
         if groups is not None:
             for name in names:
                 stepped[self.rows[name]] = True
-        transition = self.transition
-        return (
-            self.obs_buf,
-            transition.rewards.torch,
-            transition.terminated.torch,
-            transition.truncated.torch,
-            self.extras,
-        )
+        return self.obs_buf, *self._returned, self.extras
 
     def close(self) -> None:
         for env in self.groups.values():
             env.close()
 
     def _rows_of(self, name: str, own: mdp2.Transition) -> mdp2.Transition:
-        """Return a group's rows of the environment's results, for the buffers that its MDP would allocate. The first
-        group gives the results their layout, which those of the others must match."""
-        if self.transition is None:
-            self.transition = _map(
+        """Return a group's transition, which its MDP allocated, with the group's rows of what a step returns in
+        place of its own buffers. The first group gives these results their layout, which the others must match."""
+        returned = {field: getattr(own, field) for field in RETURNED}
+        if not self._results:
+            self._results = _map(
                 lambda buffer: ProxyArray(
                     wp.zeros((self.num_envs, *buffer.shape[1:]), dtype=buffer.dtype, device=buffer.device)
                 ),
-                own,
+                returned,
             )
-        if _map(_layout, own) != _map(_layout, self.transition):
+        if _map(_layout, returned) != _map(_layout, self._results):
             raise ValueError(
                 f"The group '{name}' differs from '{next(iter(self.rows))}' in what its steps return, such as the"
                 " shapes of its observations: the groups of an MDP2SplitEnv write the rows of the same tensors."
             )
         rows = self.rows[name]
-        return _map(lambda buffer: ProxyArray(buffer.warp[rows]), self.transition)
+        return dataclasses.replace(own, **_map(lambda buffer: ProxyArray(buffer.warp[rows]), self._results))
 
 
 class _GroupEnv(MDP2RLEnv):
-    """The environment of a group, which writes its results into the group's rows of the split environment's."""
+    """The environment of a group, which writes what its steps return into the group's rows of the split
+    environment's results."""
 
-    def __init__(self, split: MDP2SplitEnv, name: str, cfg: MDP2RLEnvCfg, render_mode: str | None, **kwargs: Any):
+    def __init__(
+        self, split: MDP2SplitEnv, name: str, cfg: MDP2RLEnvCfg, render_mode: str | None, **kwargs: Any
+    ) -> None:
         self._split, self._name = split, name
         super().__init__(cfg, render_mode, **kwargs)
 
@@ -190,16 +192,12 @@ class _GroupEnv(MDP2RLEnv):
         return self._split._rows_of(self._name, self.mdp.transition())
 
 
-def _map(fn: Callable[[ProxyArray], Any], transition: mdp2.Transition) -> mdp2.Transition:
-    """Return a transition with ``fn`` of each buffer of another."""
-
-    def apply(value: ProxyArray | dict[str, ProxyArray] | None) -> Any:
-        if isinstance(value, dict):
-            return {name: fn(buffer) for name, buffer in value.items()}
-        return None if value is None else fn(value)
-
-    fields = dataclasses.fields(transition)
-    return mdp2.Transition(**{field.name: apply(getattr(transition, field.name)) for field in fields})
+def _map(fn: Callable[[ProxyArray], Any], buffers: dict[str, Any]) -> dict[str, Any]:
+    """Return ``fn`` of each buffer of some fields of a transition, which are buffers or dictionaries of them."""
+    return {
+        name: {key: fn(buffer) for key, buffer in value.items()} if isinstance(value, dict) else fn(value)
+        for name, value in buffers.items()
+    }
 
 
 def _layout(buffer: ProxyArray) -> tuple:

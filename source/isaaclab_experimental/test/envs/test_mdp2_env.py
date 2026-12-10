@@ -402,7 +402,12 @@ def test_split_env_steps_groups_on_their_own():
     cfg = cartpole_cfg()
     cfg.seed = 3
     watched = mdp2.Quantity(mdp2.ExternalTerm(compute=watch, shape=("worlds",)), inputs={"joint_pos": robot.joint_pos})
-    rarely_task = replace(cfg.task, quantities={**cfg.task.quantities, "watched": replace(watched, record=True)})
+    # The groups may differ in what a step does not return, such as the rewards that their episodes log.
+    rarely_task = replace(
+        cfg.task,
+        quantities={**cfg.task.quantities, "watched": replace(watched, record=True)},
+        rewards={**cfg.task.rewards, "again": next(iter(cfg.task.rewards.values()))},
+    )
     cfg.task = mdp2.split(often=cfg.task, rarely=rarely_task)
     # The groups write the rows of the same results, so they must agree in what a row holds.
     policy = rarely_task.observations["policy"]
@@ -420,6 +425,9 @@ def test_split_env_steps_groups_on_their_own():
         often, rarely = env.rows["often"], env.rows["rarely"]
         assert (often, rarely) == (slice(0, 8), slice(8, 16))
         observations, _ = env.reset()
+        with pytest.raises(KeyError):  # Before any group takes its actions
+            env.step(actions[0], groups=["often", "never"])
+        assert not env.groups["often"].actions.torch.any()
         history = []
         for k, action in enumerate(actions):
             held = observations["policy"][rarely].clone()
