@@ -52,6 +52,7 @@ def test_live_entry_failure_closes_resources_and_reports_cause(
 
     failure = RuntimeError(f"{stage} failed")
     env = SimpleNamespace(
+        device="cpu",
         sim=SimpleNamespace(device="cpu", has_gui=False, visualizers=(), is_running=lambda: True),
         scene=SimpleNamespace(env_prim_paths=["/World/envs/env_0"]),
         reset=Mock(),

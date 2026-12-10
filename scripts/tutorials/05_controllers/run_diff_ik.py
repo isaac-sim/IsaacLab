@@ -206,7 +206,6 @@ def main():
     sim_cfg = sim_utils.SimulationCfg(
         physics=OvPhysxCfg(),
         dt=0.01,
-        device=args_cli.device,
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = TableTopSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
