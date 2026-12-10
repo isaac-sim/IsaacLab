@@ -27,3 +27,9 @@
   share the generated states evenly over the strata of outputs, such as a reset strategy and an object's mesh variant,
   and :class:`~isaaclab_experimental.mdp2.mdp.FromSources`, which concatenates the shared states of several sources,
   such as one generator task per reset strategy.
+* Added ``steps`` to :class:`~isaaclab_experimental.mdp2.mdp.FromTask`, control steps that its generator task
+  simulates after each reset, with zero actions, such as to let an object settle or a gripper close: a termination
+  at any step rejects the state.
+* Added :meth:`~isaaclab_experimental.envs.InteractiveSceneData.simulate`, which advances the simulation by one
+  control step, and :meth:`~isaaclab_experimental.envs.InteractiveSceneData.update`, which the environment's step and
+  reset state generators share.

@@ -97,27 +97,11 @@ class MDP2Env:
         # The cameras render once per control step, the other sensors refresh with every physics step.
         scene = self.scene
         self._all_cameras = {name: sensor for name, sensor in scene.sensors.items() if isinstance(sensor, Camera)}
-        sensors = [sensor for sensor in scene.sensors.values() if not isinstance(sensor, Camera)]
-        # Sensors that support it refresh together, as in the scene's update.
-        self._batched_sensors = [sensor for sensor in sensors if sensor.supports_batch_update]
-        self._sensors = [sensor for sensor in sensors if not sensor.supports_batch_update]
-        self._assets = [
-            asset
-            for assets in (
-                scene.articulations,
-                scene.rigid_objects,
-                scene.rigid_object_collections,
-                scene.deformable_objects,
-                scene.cable_objects,
-                scene.surface_grippers,
-            )
-            for asset in assets.values()
-        ]
-        self._update_scene(self.physics_dt)
-
         sim.backend_manager.set_decimation(cfg.decimation)
         # Newton-native actuators step all substeps in one call.
         self._substeps = cfg.decimation if sim.backend_manager.handles_decimation() else 1
+        self.scene_data = InteractiveSceneData(self.scene, sim, self.step_dt, cfg.decimation // self._substeps)
+        self.scene_data.update(self.physics_dt)
         # Newton actuators that it cannot capture, such as networks loaded from Torch checkpoints, run on the host:
         # the physics, which steps them, and the scene reset, which resets them, then run between the graphs.
         # OvPhysX synchronizes on scene writes, so they run between the graphs.
@@ -131,7 +115,6 @@ class MDP2Env:
             and all(isinstance(camera.cfg.renderer_cfg, NewtonWarpRendererCfg) for camera in self._all_cameras.values())
         )
 
-        self.scene_data = InteractiveSceneData(self.scene, sim, self.step_dt)
         self._all_envs = ProxyArray(wp.ones(self.num_envs, dtype=wp.bool, device=self.device))
         self.common_step_counter = 0
         self.extras: dict[str, Any] = {}
@@ -483,22 +466,7 @@ class MDP2Env:
         # Actions apply before every physics step, as in MDP1, so targets relative to the joint state follow it,
         # unless they apply once per control step.
         mdp2.process_actions(self.mdp, self.state, self.actions)
-        for _ in range(self.cfg.decimation // self._substeps):
-            mdp2.apply_actions(self.mdp, self.state, self.actions)
-            self.scene.write_data_to_sim()
-            self.sim.step(render=False)
-            self._update_scene(self.physics_dt * self._substeps)
-            self.scene_data.refresh()
-
-    def _update_scene(self, dt: float) -> None:
-        """Refresh the asset data and the sensors other than cameras after a physics step, as the scene would. The
-        renderers take the scene state when the cameras render, outside the captured physics."""
-        for asset in self._assets:
-            asset.update(dt)
-        if self._batched_sensors:
-            SensorBase.update_batch(self._batched_sensors, dt)
-        for sensor in self._sensors:
-            sensor.update(dt, force_recompute=True)
+        self.scene_data.simulate(functools.partial(mdp2.apply_actions, self.mdp, self.state, self.actions))
 
     def _render(self) -> None:
         """Render every camera in every world. Part of the captured step."""

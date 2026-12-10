@@ -17,7 +17,7 @@ from isaaclab_newton.physics import NewtonManager
 
 from isaaclab.actuators import ActuatorBase
 from isaaclab.scene import InteractiveScene
-from isaaclab.sensors import BaseContactSensor, BaseJointWrenchSensor, Camera
+from isaaclab.sensors import BaseContactSensor, BaseJointWrenchSensor, Camera, SensorBase
 from isaaclab.sensors.ray_caster import BaseRayCaster, BaseRayCasterCamera
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.warp import ProxyArray
@@ -75,9 +75,28 @@ class InteractiveSceneData:
     the first masked world. Derived and sensor fields are read-only.
     """
 
-    def __init__(self, scene: InteractiveScene, sim: SimulationContext, step_dt: float) -> None:
+    def __init__(self, scene: InteractiveScene, sim: SimulationContext, step_dt: float, physics_steps: int = 1) -> None:
         self.scene = scene
         self.sim = sim
+        self.step_dt = step_dt
+        self.physics_steps = physics_steps
+        # The cameras render when the environment renders them; the other sensors refresh with every physics step,
+        # together where they support it, as in the scene's update.
+        sensors = [sensor for sensor in scene.sensors.values() if not isinstance(sensor, Camera)]
+        self._batched_sensors = [sensor for sensor in sensors if sensor.supports_batch_update]
+        self._sensors = [sensor for sensor in sensors if not sensor.supports_batch_update]
+        self._updated_assets = [
+            asset
+            for assets in (
+                scene.articulations,
+                scene.rigid_objects,
+                scene.rigid_object_collections,
+                scene.deformable_objects,
+                scene.cable_objects,
+                scene.surface_grippers,
+            )
+            for asset in assets.values()
+        ]
         assets = {**scene.articulations, **scene.rigid_objects}
         entities: dict[str, EntitySchema] = {}
         self._views: dict[str, dict[str, ProxyArray]] = {}
@@ -309,6 +328,28 @@ class InteractiveSceneData:
             first = gravity.torch[selected.int().argmax()]
             gravity.torch.copy_(torch.where(selected.any(), first, gravity.torch))
         manager.set_gravity_mask(gravity.warp, mask)
+
+    def simulate(self, before_physics: Callable[[], None] | None = None) -> None:
+        """Advance the simulation by one control step of ``step_dt``: ``physics_steps`` times, run ``before_physics``,
+        such as applying actions, write the asset data to the simulation, step the physics, and refresh the assets,
+        the sensors other than cameras, and the bound views. Safe to capture where the physics is."""
+        for _ in range(self.physics_steps):
+            if before_physics is not None:
+                before_physics()
+            self.scene.write_data_to_sim()
+            self.sim.step(render=False)
+            self.update(self.step_dt / self.physics_steps)
+            self.refresh()
+
+    def update(self, dt: float) -> None:
+        """Refresh the asset data and the sensors other than cameras after a physics step of ``dt``, as the scene
+        would. Renderers take the scene state when the cameras render."""
+        for asset in self._updated_assets:
+            asset.update(dt)
+        if self._batched_sensors:
+            SensorBase.update_batch(self._batched_sensors, dt)
+        for sensor in self._sensors:
+            sensor.update(dt, force_recompute=True)
 
     def refresh(self) -> None:
         """Refresh the bound views of assets that read their data from the simulation when it is read, after the

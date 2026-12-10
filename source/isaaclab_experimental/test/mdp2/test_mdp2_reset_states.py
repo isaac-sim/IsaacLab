@@ -152,6 +152,30 @@ def test_generator_gives_each_world_valid_states():
     assert torch.equal(joint_pos(scene).cpu(), stored[torch.arange(8), slots])  # each world draws its own states
 
 
+class SteppedScene(Scene):
+    """A scene whose physics moves the joint by 0.1 in each of two physics steps of a control step, after the actions
+    apply."""
+
+    physics_steps = 2
+
+    def simulate(self, before_physics=None) -> None:
+        for _ in range(self.physics_steps):
+            if before_physics is not None:
+                before_physics()
+            self.data("robot", "joint_pos").torch.add_(0.1)
+
+
+def test_generators_that_step_reject_states_that_end_at_any_step():
+    """With steps, the harvested states are those after the steps, and a termination at any step rejects one: the
+    joint starts in [-1, 1], moves by 0.2 per step, and must stay within 0.5."""
+    scene = SteppedScene(num_worlds=64)
+    task_mdp, state = build(scene, source=mdp.FromTask(RESET_STATE_GENERATOR, num_states=32, steps=3))
+    stored = mdp.get_reset_states(state).states["joint_pos"].cpu()
+    # Started within [-0.5, -0.1], so that every step stayed within 0.5; a check of the last step only would also keep
+    # those that started below -0.5.
+    assert stored.min() >= 0.1 - 1e-5 and stored.max() <= 0.5 + 1e-5
+
+
 def test_shared_states_restore_poses_relative_to_each_world_origin():
     scene = Scene(num_worlds=4)
     poses = torch.tensor([[0.1, 0.2, 0.3, 0, 0, 0, 1], [-0.1, 0.0, 0.5, 0, 0, 0, 1]], device=DEVICE)

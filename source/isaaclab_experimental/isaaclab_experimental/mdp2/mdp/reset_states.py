@@ -41,7 +41,7 @@ from ..builder import MDPBuilder
 from ..compiled import MDPState
 from ..config import TaskCfg
 from ..eager import TermContext
-from ..runtime import evaluate, reset, startup
+from ..runtime import apply_actions, evaluate, process_actions, reset, startup
 from ..terms import Implementation, Term
 
 
@@ -126,10 +126,12 @@ class StateGenerator:
     """A reset state generator task bound to a scene, rolled to propose reset states.
 
     Each :meth:`roll` resets every world through the task's reset events, commits them to the scene, and evaluates
-    its terminations, which reject states. The scene then holds the proposals.
+    its terminations, which reject states. With ``steps``, it then steps the simulation as many control steps, with
+    zero actions, such as to let an object settle, and evaluates the terminations after each: a termination at any
+    step rejects the state. The scene then holds the proposals.
     """
 
-    def __init__(self, task: TaskCfg, scene_data: Any, device: str, seed: int = 0) -> None:
+    def __init__(self, task: TaskCfg, scene_data: Any, device: str, seed: int = 0, steps: int = 0) -> None:
         builder = MDPBuilder(scene_data.schema)
         builder.add_task(task)
         self.mdp = builder.finalize(device=device, backend="warp")
@@ -137,13 +139,23 @@ class StateGenerator:
         startup(self.mdp, self.state)
         self._mask = ProxyArray(wp.ones(self.mdp.num_worlds, dtype=wp.bool, device=device))
         self._commit = functools.partial(scene_data.commit, self._mask.warp)
+        self._scene_data, self._steps = scene_data, steps
+        actions = ProxyArray(wp.zeros((self.mdp.num_worlds, self.mdp.action_dim), dtype=wp.float32, device=device))
+        self._actions = actions
+        self._apply_actions = functools.partial(apply_actions, self.mdp, self.state, actions)
 
     def roll(self) -> torch.Tensor:
         """Propose a state in every world and return which ones no termination rejects, ``(num_worlds,)``."""
         reset(self.mdp, self.state, self._mask, self._commit)
         self._commit(self.mdp.final_reset_writes)
         evaluate(self.mdp, self.state, self.transition)
-        return ~self.transition.terminated.torch
+        rejected = self.transition.terminated.torch.clone()
+        for _ in range(self._steps):
+            process_actions(self.mdp, self.state, self._actions)
+            self._scene_data.simulate(self._apply_actions)
+            evaluate(self.mdp, self.state, self.transition)
+            rejected |= self.transition.terminated.torch
+        return ~rejected
 
     def field(self, selector: Any) -> torch.Tensor:
         """Return the proposed values of a field of the MDP, such as a command that the generator samples. A command
@@ -174,6 +186,7 @@ class FromTask:
     num_states: int
     oversample_factor: float = 2.0
     max_rolls: int = 2000
+    steps: int = 0
     strata: Mapping[str, int] | None = None
     max_attempts_per_stratum: int | None = None
 
@@ -183,7 +196,7 @@ class FromTask:
         num_groups = int(group.max()) + 1
         if self.num_states < 1 or self.oversample_factor < 1.0:
             raise ValueError("FromTask must harvest at least as many states as it keeps, and keep at least one.")
-        generator = StateGenerator(self.task, ctx.scene_data, str(device), seed=int(ctx.rng[0]))
+        generator = StateGenerator(self.task, ctx.scene_data, str(device), seed=int(ctx.rng[0]), steps=self.steps)
         descriptor = generator.transition.observations.get("descriptor")
         if self.strata is not None and (groups is not None or descriptor is not None):
             raise ValueError("FromTask stratifies shared reset states, without a descriptor.")
