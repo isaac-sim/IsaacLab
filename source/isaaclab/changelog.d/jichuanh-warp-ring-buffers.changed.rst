@@ -8,4 +8,4 @@
   by an environment mask passed to ``_reset_idx``: the step passes
   :attr:`~isaaclab.managers.TerminationManager.dones_wp`, and :meth:`~isaaclab.envs.ManagerBasedEnv.reset` and
   :meth:`~isaaclab.envs.ManagerBasedEnv.reset_to` convert their indices to a mask once. An override of
-  ``_reset_idx`` without an ``env_mask`` parameter is called with the indices alone, as before.
+  ``_reset_idx`` must accept the ``env_mask`` argument.

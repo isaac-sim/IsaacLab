@@ -211,7 +211,6 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         )
         env.reward_manager = SimpleNamespace(compute=lambda **kwargs: reward)
         env.command_manager = SimpleNamespace(compute=lambda **kwargs: None)
-        env._reset_idx_takes_mask = rendering
         env._ALL_ENV_MASK = wp.ones(2, dtype=wp.bool, device="cpu")
         env._reset_env_mask = wp.zeros(2, dtype=wp.bool, device="cpu")
     else:
@@ -244,7 +243,8 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     assert calls.count("write") == 1
     assert calls.count("reset") == calls.count("forward") == 1
     assert calls.count("render") == (3 if rendering else 0)  # one physics render, two configured reset renders
-    takes_mask = getattr(env, "_reset_idx_takes_mask", False)
+    # the manager-based environment resets by a mask; the direct ones keep resetting by indices
+    takes_mask = env_kind == "manager"
     assert masks[-1] is (env.termination_manager.dones_wp if takes_mask else None)
     # step 2 has no reset, so no terminal observation or image remains from step 1
     done[0] = False

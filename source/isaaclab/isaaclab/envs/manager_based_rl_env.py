@@ -257,10 +257,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
             if self.cfg.compute_final_obs:
                 self.extras["final_obs"] = self.observation_manager.compute()
             self.recorder_manager.record_pre_reset(reset_env_ids)
-            if self._reset_idx_takes_mask:
-                self._reset_idx(reset_env_ids, reset_env_mask)
-            else:
-                self._reset_idx(reset_env_ids)
+            self._reset_idx(reset_env_ids, reset_env_mask)
             self.sim.forward()
             if self.render_enabled and is_rendering and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):
@@ -380,7 +377,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
             env_mask: Boolean mask of the same environments, which the scene resets by. Shape is (num_envs,).
                 Defaults to None, in which case the scene resets by the indices. :meth:`step` passes the termination
                 mask (or every environment on a requested reset), :meth:`reset` and :meth:`reset_to` the mask they
-                convert the indices into once; an override without this parameter gets the indices alone.
+                convert the indices into once, so an override must accept this parameter.
         """
         # update the curriculum for environments that need a reset
         self.curriculum_manager.compute(env_ids=env_ids)
