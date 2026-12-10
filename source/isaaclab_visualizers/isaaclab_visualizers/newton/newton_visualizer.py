@@ -124,10 +124,10 @@ _VIEW_SECTION_TIPS = {
 
 _BUTTON_TINTS = {
     "pause": (0.26, 0.41, 0.6),
-    "resume": (0.7, 0.46, 0.22),
-    "reset": (0.84, 0.52, 0.4),
+    "resume": (0.77, 0.49, 0.31),
+    "reset": (0.77, 0.49, 0.31),
 }
-"""Soft tints for the workspace playback buttons: blue pause, orange resume, peach reset."""
+"""Soft tints for the workspace playback buttons: blue pause, and one warm orange for resume and reset."""
 
 _PLOT_SECTION_TITLES = {
     "episode": "Episode",
@@ -890,7 +890,16 @@ class NewtonViewerGL(ViewerGL):
                     for line in lines:
                         imgui.text_disabled(line)
         # Newton's articulation Selection API; the legacy sidebar drew it last, and the workspace has no copy.
-        self.gui._render_selection_panel()
+        # The panel draws its own plain header, so the card replaces it while the body draws.
+        with widgets.group("Selection API", default_open=False) as opened:
+            if opened:
+                draw_header, set_next_open = imgui.collapsing_header, imgui.set_next_item_open
+                imgui.collapsing_header = lambda *args, **kwargs: True
+                imgui.set_next_item_open = lambda *args, **kwargs: None
+                try:
+                    self.gui._render_selection_panel()
+                finally:
+                    imgui.collapsing_header, imgui.set_next_item_open = draw_header, set_next_open
 
     @staticmethod
     def _tinted_button(imgui, label: str, size: tuple, rgb: tuple[float, float, float] | None) -> bool:
