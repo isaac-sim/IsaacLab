@@ -622,6 +622,8 @@ class ArticulationData(BaseArticulationData):
         This quantity is the pose of the articulation root's actor frame relative to the world.
         The orientation is provided in (x, y, z, w) format.
         """
+        if self._root_uses_body_state:
+            self._backend_manager.forward()
         return self._root_link_pose_w_ta
 
     @property
@@ -641,7 +643,7 @@ class ArticulationData(BaseArticulationData):
                 wp.launch,
                 shared_kernels.get_root_link_vel_from_root_com_vel,
                 dim=self._num_instances,
-                inputs=[self.root_com_vel_w, self.root_link_pose_w, self._sim_bind_body_com_pos_b],
+                inputs=[self.root_com_vel_w, self.root_link_pose_w, self._root_com_pos_b],
                 outputs=[self._root_link_vel_w.data],
             )
             self._root_link_vel_w.timestamp = self._timestamp
@@ -665,7 +667,7 @@ class ArticulationData(BaseArticulationData):
                 wp.launch,
                 shared_kernels.get_root_com_pose_from_root_link_pose,
                 dim=self._num_instances,
-                inputs=[self.root_link_pose_w, self._sim_bind_body_com_pos_b],
+                inputs=[self.root_link_pose_w, self._root_com_pos_b],
                 outputs=[self._root_com_pose_w.data],
             )
             self._root_com_pose_w.timestamp = self._timestamp
@@ -681,6 +683,8 @@ class ArticulationData(BaseArticulationData):
         This quantity contains the linear and angular velocities of the articulation root's center of mass frame
         relative to the world.
         """
+        if self._root_uses_body_state:
+            self._backend_manager.forward()
         return self._root_com_vel_w_ta
 
     """
@@ -1570,19 +1574,27 @@ class ArticulationData(BaseArticulationData):
 
         backend = self._backend_manager.backend
         model, state, control = backend.model, backend.state_0, backend.control
-        # -- root properties
-        self._sim_bind_root_link_pose_w = self._root_view.get_root_transforms(state)[:, 0]
-        # Newton exposes root velocities only for floating bases.
-        root_vel_w = self._root_view.get_root_velocities(state)
-        self._sim_bind_root_com_vel_w = (
-            wp.zeros(self._num_instances, dtype=wp.spatial_vectorf, device=self.device)
-            if root_vel_w is None
-            else root_vel_w[:, 0]
-        )
-        # -- body properties
+        # -- body and root properties
         self._sim_bind_body_com_pos_b = self._root_view.get_attribute("body_com", model)[:, 0]
         self._sim_bind_body_link_pose_w = self._root_view.get_link_transforms(state)[:, 0]
         self._sim_bind_body_com_vel_w = self._root_view.get_link_velocities(state)[:, 0]
+
+        root_vel_w = self._root_view.get_root_velocities(state)
+        self._root_uses_body_state = root_vel_w is None
+        root_body_index = 0
+        if self._root_uses_body_state:
+            # Newton's view sorts links by model body ID, independently of joint order.
+            articulation_id = int(self._root_view.articulation_ids.numpy()[0, 0])
+            start = int(model.articulation_start.numpy()[articulation_id])
+            end = int(model.articulation_end.numpy()[articulation_id])
+            children = model.joint_child.numpy()[start:end]
+            root_body_index = int(np.searchsorted(np.unique(children), children[0]))
+            self._sim_bind_root_link_pose_w = self._sim_bind_body_link_pose_w[:, root_body_index]
+            self._sim_bind_root_com_vel_w = self._sim_bind_body_com_vel_w[:, root_body_index]
+        else:
+            self._sim_bind_root_link_pose_w = self._root_view.get_root_transforms(state)[:, 0]
+            self._sim_bind_root_com_vel_w = root_vel_w[:, 0]
+        self._root_com_pos_b = self._sim_bind_body_com_pos_b[:, root_body_index : root_body_index + 1]
         self._sim_bind_body_mass = self._root_view.get_attribute("body_mass", model)[:, 0]
         self._sim_bind_body_inv_mass = self._root_view.get_attribute("body_inv_mass", model)[:, 0]
         self._sim_bind_body_inv_inertia = self._root_view.get_attribute("body_inv_inertia", model)[:, 0]

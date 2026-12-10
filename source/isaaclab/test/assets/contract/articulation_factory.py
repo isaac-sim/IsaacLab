@@ -225,6 +225,9 @@ def _newton_articulation(N, J, B, FT, ST, device, is_fixed_base, joint_ordering,
     model.max_dofs_per_articulation = total_dofs
     model.joint_dof_count = N * total_dofs
     model.body_count = N * B
+    model.articulation_start = wp.array(np.arange(N) * B, dtype=wp.int32, device=device)
+    model.articulation_end = wp.array(np.arange(1, N + 1) * B, dtype=wp.int32, device=device)
+    model.joint_child = wp.array(np.arange(N * B), dtype=wp.int32, device=device)
 
     articulation = _shell(newton_assets.Articulation, joint_ordering, body_ordering)
     articulation._root_view = view
