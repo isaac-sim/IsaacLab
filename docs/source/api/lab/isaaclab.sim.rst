@@ -25,6 +25,7 @@ isaaclab.sim
   .. autosummary::
 
     simulation_context.build_simulation_context
+    simulation_context.use_simulation
 
 Simulation Context
 ------------------
@@ -49,6 +50,11 @@ Simulation Context Builder
 --------------------------
 
 .. automethod:: simulation_context.build_simulation_context
+
+Current Simulation
+------------------
+
+.. autofunction:: simulation_context.use_simulation
 
 Additional Public Classes
 -------------------------

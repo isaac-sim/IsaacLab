@@ -438,3 +438,36 @@ def test_deprecated_active_resolves_omitted_manager(monkeypatch):
     monkeypatch.setattr(SimulationContext, "instance", lambda: None)
     with pytest.raises(RuntimeError, match="requires backend_manager"):
         _TestManager._deprecated_active("Data()")
+
+
+def test_simulations_coexist_and_close_on_their_own():
+    """Simulations built with no other current each keep their stage, and one closes while another stays current."""
+    from pxr import UsdUtils
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.sim import SimulationContext
+
+    simulations = []
+    for _ in range(2):
+        with sim_utils.use_simulation(None):
+            sim_utils.create_new_stage()
+            simulations.append(SimulationContext(sim_utils.SimulationCfg(device="cpu")))
+    first, second = simulations
+    cache = UsdUtils.StageCache.Get()
+    try:
+        assert SimulationContext.instance() is None
+        assert first.stage is not second.stage
+        with sim_utils.use_simulation(second):
+            assert SimulationContext.instance() is second
+            assert sim_utils.get_current_stage() is second.stage
+            simulations.remove(first)
+            first.close()
+            # Closing another simulation leaves the current one, and its stage, as they are.
+            assert SimulationContext.instance() is second
+            assert sim_utils.get_current_stage() is second.stage
+        assert cache.Contains(second.stage) and not first.stage
+        assert SimulationContext.instance() is None
+    finally:
+        for sim in simulations:
+            sim.close()
+    assert not second.stage

@@ -161,7 +161,7 @@ class NewtonManager(PhysicsManager):
         self.views.clear()
         self._imu_sensors = []
         self.backend = None
-        SimulationContext.instance().close_backend(backend)
+        self._sim.close_backend(backend)
 
     def forward(self) -> None:
         """Update articulation kinematics without stepping physics; see :meth:`NewtonBackend.forward`."""
@@ -221,8 +221,14 @@ class NewtonManager(PhysicsManager):
 
     def close(self) -> None:
         """Clean up Newton physics resources."""
+        sim = self._sim
         super().close()
-        self.clear()
+        # The simulation that the base class just let go of holds the backend's registration.
+        self._sim = sim
+        try:
+            self.clear()
+        finally:
+            self._sim = None
         self.builder = None
 
     def get_scene_data_backend(self) -> SceneDataBackend | None:

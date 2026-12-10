@@ -855,9 +855,20 @@ class SimulationContext:
                 return
         raise KeyError(backend)
 
+    def close(self) -> None:
+        """Stop this simulation and clean up its resources, whichever simulation is current.
+
+        The current simulation, if it is another, stays current.
+        """
+        if type(self)._instance is self:
+            self.clear_instance()
+        else:
+            with use_simulation(self):
+                self.clear_instance()
+
     @classmethod
     def clear_instance(cls) -> None:
-        """Stop the simulation, clean up resources, and clear the singleton instance."""
+        """Stop the current simulation, clean up its resources, and leave no simulation current."""
         instance = cls._instance
         if instance is not None:
             teardown_errors: list[Exception] = []
@@ -933,6 +944,36 @@ class SimulationContext:
             return prim.GetPath().pathString != "/World" and prim.GetTypeName() != "PhysicsScene"
 
         sim_utils.clear_stage(predicate=_predicate)
+
+
+@contextmanager
+def use_simulation(sim: SimulationContext | None) -> Iterator[None]:
+    """Make a simulation and its stage the current ones for a block, and restore those before it after.
+
+    :meth:`SimulationContext.instance` and :func:`~isaaclab.sim.utils.stage.get_current_stage` return the current
+    simulation and stage, which scenes, assets and sensors bind to when they are constructed. A process can hold
+    several simulations by constructing each in a block with no current simulation:
+
+    .. code-block:: python
+
+        with sim_utils.use_simulation(None):
+            sim_utils.create_new_stage()
+            other = sim_utils.SimulationContext(cfg)
+            scene = InteractiveScene(scene_cfg)  # Binds to ``other``
+
+    The current simulation is process-wide and the current stage is local to the thread.
+
+    Args:
+        sim: The simulation to make current, or None for no current simulation and stage.
+    """
+    previous, previous_stage = SimulationContext._instance, getattr(stage_utils._context, "stage", None)
+    SimulationContext._instance = sim
+    stage_utils._context.stage = None if sim is None else sim.stage
+    try:
+        yield
+    finally:
+        SimulationContext._instance = previous
+        stage_utils._context.stage = previous_stage
 
 
 @contextmanager

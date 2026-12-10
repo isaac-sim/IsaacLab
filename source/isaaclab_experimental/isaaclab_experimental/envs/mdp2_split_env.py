@@ -17,9 +17,8 @@ import torch
 import warp as wp
 from isaaclab_newton.physics import NewtonCfg
 
+import isaaclab.sim as sim_utils
 from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
-from isaaclab.sim import SimulationContext
-from isaaclab.sim.utils import stage as stage_utils
 from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_experimental import mdp2
@@ -82,11 +81,11 @@ class MDP2SplitEnv:
                 )
                 if cfg.seed is not None and cfg.seed >= 0:
                     group_cfg.seed = cfg.seed + k  # Equal groups draw different values
-                # A simulation takes the current stage: each group gets a new one, and no simulation before it.
-                _activate(None)
-                stage_utils.create_new_stage()
                 self.rows[name] = slice(start, start + shares[name])
-                self.groups[name] = _GroupEnv(self, name, group_cfg, render_mode, **kwargs)
+                # Each group's simulation is built with no other current, on a stage of its own, and binds its scene.
+                with sim_utils.use_simulation(None):
+                    sim_utils.create_new_stage()
+                    self.groups[name] = _GroupEnv(self, name, group_cfg, render_mode, **kwargs)
                 start += shares[name]
             first = self.groups[names[0]]
             for name, env in self.groups.items():
@@ -134,22 +133,16 @@ class MDP2SplitEnv:
         if len(set(names)) != len(names):
             raise ValueError(f"A step steps a group once, got {names}.")
         for name in names:
-            env = self.groups[name]
-            _activate(env.sim)
-            env._begin_step(action[self.rows[name]])
+            self.groups[name]._begin_step(action[self.rows[name]])
         # The groups' graphs replay side by side, each on a stream, after the actions that the caller's stream copied.
         for stream in self._streams[: len(names)]:
             stream.wait_stream(self._stream)
         for k, name in enumerate(names):
-            env = self.groups[name]
-            _activate(env.sim)
-            env._run_step(self._streams[k % len(self._streams)] if self._streams else None)
+            self.groups[name]._run_step(self._streams[k % len(self._streams)] if self._streams else None)
         for stream in self._streams[: len(names)]:
             self._stream.wait_stream(stream)
         for name in names:
-            env = self.groups[name]
-            _activate(env.sim)
-            env._end_step()
+            self.groups[name]._end_step()
         # The graphs wrote the results of each group into its rows.
         stepped = self.extras["stepped"]
         stepped.fill_(groups is None)
@@ -168,7 +161,6 @@ class MDP2SplitEnv:
     def close(self) -> None:
         for env in self.groups.values():
             env.close()
-        _activate(None)
 
     def _rows_of(self, name: str, own: mdp2.Transition) -> mdp2.Transition:
         """Return a group's rows of the environment's results, for the buffers that its MDP would allocate. The first
@@ -190,8 +182,7 @@ class MDP2SplitEnv:
 
 
 class _GroupEnv(MDP2RLEnv):
-    """The environment of a group, which makes its simulation the current one before work that looks it up, and
-    writes its results into the group's rows of the split environment's."""
+    """The environment of a group, which writes its results into the group's rows of the split environment's."""
 
     def __init__(self, split: MDP2SplitEnv, name: str, cfg: MDP2RLEnvCfg, render_mode: str | None, **kwargs: Any):
         self._split, self._name = split, name
@@ -199,30 +190,6 @@ class _GroupEnv(MDP2RLEnv):
 
     def _transition(self) -> mdp2.Transition:
         return self._split._rows_of(self._name, self.mdp.transition())
-
-    def _build(self, task: mdp2.TaskCfg, previous: tuple[mdp2.MDP, mdp2.MDPState] | None = None) -> None:
-        _activate(self.sim)
-        super()._build(task, previous)
-
-    def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[VecEnvObs, dict]:
-        _activate(self.sim)
-        return super().reset(seed, options)
-
-    def step(self, action: torch.Tensor) -> VecEnvStepReturn:
-        _activate(self.sim)
-        return super().step(action)
-
-    def close(self) -> None:
-        if not self._is_closed:
-            _activate(self.sim)
-            super().close()
-
-
-def _activate(sim: SimulationContext | None) -> None:
-    """Make a group's simulation the current one, which its assets and sensors look up on the host; None for no
-    simulation, as a new one requires. Replayed CUDA graphs do not look it up."""
-    SimulationContext._instance = sim
-    stage_utils._context.stage = None if sim is None else sim.stage
 
 
 def _map(fn: Callable[[ProxyArray], Any], transition: mdp2.Transition) -> mdp2.Transition:

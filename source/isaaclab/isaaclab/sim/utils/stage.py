@@ -310,7 +310,7 @@ def close_stage() -> bool:
     from pxr import UsdUtils  # noqa: PLC0415
 
     stage = getattr(_context, "stage", None)
-    if stage is not None:
+    if stage:  # A stage that already closed is expired
         UsdUtils.StageCache.Get().Erase(stage)
     _context.stage = None
 

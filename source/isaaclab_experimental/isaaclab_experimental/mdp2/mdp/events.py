@@ -497,9 +497,8 @@ def _randomize_rigid_body_material(
     from newton import ModelFlags  # noqa: PLC0415
 
     from isaaclab.assets import Articulation  # noqa: PLC0415
-    from isaaclab.sim import SimulationContext  # noqa: PLC0415
 
-    manager = SimulationContext.instance().backend_manager
+    manager = asset._backend_manager
     if manager.shares_materials:
         raise ValueError("randomize_rigid_body_material does not support solvers that share materials across worlds.")
     env_ids = mask.nonzero().squeeze(-1)

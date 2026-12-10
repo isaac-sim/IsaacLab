@@ -74,7 +74,7 @@ class MDP2Env:
         try:
             self._init_sim()
         except Exception:
-            self.sim.clear_instance()
+            self.sim.close()
             raise
         self._is_closed = False
 
@@ -317,7 +317,7 @@ class MDP2Env:
             self.sim.stop()
             self.scene.close()
             del self.state, self.transition, self.scene_data, self.scene
-            self.sim.clear_instance()
+            self.sim.close()
             self._is_closed = True
 
     def _step_or_replay(self, action: torch.Tensor) -> None:

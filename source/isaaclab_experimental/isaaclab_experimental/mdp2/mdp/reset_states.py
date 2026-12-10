@@ -117,9 +117,7 @@ def _describe(groups: torch.Tensor | None) -> str:
 def prototype_groups(ctx: TermContext) -> torch.Tensor:
     """Group the worlds by the prototype combination that the scene cloned into them, such as the object each world
     spawned, as MDP1's lift reset does: worlds of a group share their reset states and their success statistics."""
-    from isaaclab.sim import SimulationContext
-
-    layout = SimulationContext.instance().get_clone_plan().topology.world_prototype_layout
+    layout = ctx.scene_data.sim.get_clone_plan().topology.world_prototype_layout
     return torch.as_tensor(layout, device=ctx.rng.device)
 
 

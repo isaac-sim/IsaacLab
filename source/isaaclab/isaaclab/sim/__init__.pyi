@@ -216,6 +216,7 @@ __all__ = [
     "resolve_paths",
     "create_new_stage",
     "open_stage",
+    "use_simulation",
     "use_stage",
     "save_stage",
     "close_stage",
@@ -318,7 +319,7 @@ from .schemas import (
     modify_spatial_tendon_properties,
 )
 from .simulation_cfg import BackendCfg, SimulationCfg
-from .simulation_context import SimulationContext, build_simulation_context
+from .simulation_context import SimulationContext, build_simulation_context, use_simulation
 
 # Forwarded to isaaclab_newton.sim.schemas via __getattr__ shim
 MujocoJointDrivePropertiesCfg = ...
