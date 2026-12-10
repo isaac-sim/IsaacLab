@@ -166,8 +166,8 @@ def create_private_stage() -> Usd.Stage:
     """Create an in-memory, Z-up USD stage in metres and kilograms that does not become the current stage.
 
     Use it for a stage a component builds for itself, such as marker prototypes handed to a renderer. USD reads a
-    stage without authored units as centimeters, so a stage from ``Usd.Stage.CreateInMemory()`` converts the
-    metre assets referenced into it by a factor of 100.
+    stage without authored units as centimeters, so :func:`~isaaclab.sim.utils.prims.add_usd_reference` refuses to
+    reference a metre asset into a stage from ``Usd.Stage.CreateInMemory()``.
 
     Returns:
         Usd.Stage: The created USD stage.
@@ -232,10 +232,9 @@ def use_stage(stage: Usd.Stage) -> Generator[None, None, None]:
         TypeError: If the stage is not a USD stage instance.
 
     Example:
-        >>> from pxr import Usd
         >>> import isaaclab.sim as sim_utils
         >>>
-        >>> stage_in_memory = Usd.Stage.CreateInMemory()
+        >>> stage_in_memory = sim_utils.create_private_stage()
         >>> with sim_utils.use_stage(stage_in_memory):
         ...     # operate on the specified stage
         ...     pass

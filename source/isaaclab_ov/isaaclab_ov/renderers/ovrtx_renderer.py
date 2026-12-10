@@ -2405,7 +2405,7 @@ class OVRTXMesh:
         )
         populate = self.stage is None or appearance != self._appearance
         if self.stage is None:
-            self.stage = Usd.Stage.CreateInMemory()
+            self.stage = create_private_stage()
             mesh = UsdGeom.Mesh.Define(self.stage, "/Mesh")
             self.stage.SetDefaultPrim(mesh.GetPrim())
             UsdGeom.PrimvarsAPI(mesh).CreatePrimvar("omni:scenePartition", Sdf.ValueTypeNames.Token).Set("viewer")
