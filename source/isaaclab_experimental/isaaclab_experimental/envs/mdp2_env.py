@@ -20,7 +20,7 @@ import numpy as np
 import torch
 import warp as wp
 from isaaclab_newton.physics import NewtonManager
-from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
+from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
 from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
 from isaaclab.scene import InteractiveScene
@@ -44,14 +44,14 @@ from .mdp2_verify import verify_capture
 class MDP2Env:
     """An interactive scene driven by an MDP2 task, like a :class:`~isaaclab.envs.ManagerBasedEnv` without managers.
 
-    A control step applies the actions, steps the physics ``decimation`` times, renders the cameras, evaluates the
-    MDP, resets the worlds whose episodes ended, and observes them, in the order of the config's ``step`` and
+    A control step applies the actions, steps the physics ``decimation`` times, evaluates the MDP, resets the worlds
+    whose episodes ended, renders the cameras, and observes every world, in the order of the config's ``step`` and
     ``reset_step``, with their :class:`~.mdp2_env_cfg.Stage` s. Resets are masks over the worlds, so every step after
     the first replays as CUDA graphs, physics and rendering included: one graph for a fully capturable step, and
-    otherwise one per run of capturable work, with the work that cannot be captured run between them. Newton only.
+    otherwise one per run of capturable work, with the work that cannot be captured run between them.
 
-    :attr:`observations` holds a tensor per concatenated group, and a dict of tensors, one per term with the term's
-    shape and type, per group that is not concatenated.
+    :attr:`observations` holds a tensor per concatenated group, flat or in the group's shape, and a dict of tensors,
+    one per term with the term's shape and type, per group that is not concatenated.
     """
 
     diagnostics: ClassVar[bool] = False  # Whether evaluate writes the reward and termination of every term
@@ -80,9 +80,6 @@ class MDP2Env:
     def _init_sim(self) -> None:
         """Build the scene and the MDP; on failure, the caller clears the simulation context."""
         cfg, sim = self.cfg, self.sim
-        if not isinstance(sim.backend_manager, NewtonManager):
-            raise ValueError(f"MDP2 runs on Newton only, got {type(sim.backend_manager).__name__}.")
-
         # Terms read sensor data in kernels, so sensors refresh every step rather than when their data is read. A
         # shallow copy keeps the entities that were added to the config as attributes, and the caller's config.
         scene_cfg = copy.copy(cfg.scene)
@@ -119,8 +116,16 @@ class MDP2Env:
         self._substeps = cfg.decimation if sim.backend_manager.handles_decimation() else 1
         # Newton actuators that it cannot capture, such as networks loaded from Torch checkpoints, run on the host:
         # the physics, which steps them, and the scene reset, which resets them, then run between the graphs.
-        actuators = sim.backend_manager.backend.actuators
+        # OvPhysX synchronizes on scene writes, so they run between the graphs.
+        self._scene_capturable = isinstance(sim.backend_manager, NewtonManager)
+        actuators = sim.backend_manager.backend.actuators if self._scene_capturable else None
         self._actuators_capturable = actuators is None or actuators.is_all_graphable
+        # The scene reset also resets the cameras, which only the Newton renderers do in a graph.
+        self._reset_capturable = (
+            self._actuators_capturable
+            and self._scene_capturable
+            and all(isinstance(camera.cfg.renderer_cfg, NewtonWarpRendererCfg) for camera in self._all_cameras.values())
+        )
 
         self.scene_data = InteractiveSceneData(self.scene, sim, self.step_dt)
         self._all_envs = ProxyArray(wp.ones(self.num_envs, dtype=wp.bool, device=self.device))
@@ -140,13 +145,16 @@ class MDP2Env:
             backend=self.cfg.backend,
             diagnostics=self.diagnostics,
             final_observations=self.final_observations,
+            episode_streams=self.cfg.episode_streams,
         )
-        # The cameras that some term reads render, once per control step.
-        read = {
-            selector.name if isinstance(selector, mdp2.Entity) else selector.entity
-            for op in mdp.term_ops
-            for selector in op.inputs.values()
-        }
+        # The cameras that some term reads render, once per control step, after the resets: only observations see them.
+        read = set()
+        for op in mdp.term_ops:
+            for selector in op.inputs.values():
+                name = selector.name if isinstance(selector, mdp2.Entity) else selector.entity
+                if name in self._all_cameras and op.phase is not mdp2.Phase.OBSERVATIONS:
+                    raise ValueError(f"{op.name} reads the camera '{name}': only observations may read cameras.")
+                read.add(name)
         cameras = [camera for name, camera in self._all_cameras.items() if name in read]
         if cameras and Step.RENDER not in self.cfg.step:
             raise ValueError("The task reads cameras, so MDP2EnvCfg.step must hold Step.RENDER, or they never render.")
@@ -155,10 +163,9 @@ class MDP2Env:
             mdp2.migrate(*previous, mdp, state)
         # The environment takes the new MDP only once it is valid, so that a rejected task leaves it as it was.
         self.mdp, self.state, self._cameras = mdp, state, cameras
-        # OptiX refits its acceleration structures on the host, which a CUDA graph cannot record: such cameras render
-        # between the graphs of a step.
-        self._render_capturable = not any(
-            isinstance(camera.cfg.renderer_cfg, NewtonOptixRendererCfg) for camera in self._cameras
+        # OptiX, a subclass of the Newton Warp renderer, refits on the host, so it renders between the graphs.
+        self._render_capturable = self._scene_capturable and all(
+            type(camera.cfg.renderer_cfg) is NewtonWarpRendererCfg for camera in self._cameras
         )
         if previous is None:
             mdp2.startup(self.mdp, self.state)
@@ -210,13 +217,28 @@ class MDP2Env:
         return self._observations
 
     def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[VecEnvObs, dict]:
-        """Reset every world and return their observations. A seed also reseeds the MDP's random streams."""
+        """Reset every world and return their observations. A seed also reseeds the MDP's random streams.
+
+        With :attr:`~MDP2EnvCfg.episode_streams`, a seed also numbers the episodes from 0 again, and
+        ``options={"episode_number": k}`` numbers them from ``k``, so that the worlds rerun episodes ``k``, ``k + 1``,
+        ... of a run with the same seed.
+        """
+        number = (options or {}).get("episode_number")
+        if number is not None and not self.mdp.episode_streams:
+            raise ValueError("Resetting to an episode number needs MDP2EnvCfg.episode_streams.")
         if seed is not None:
             seed = configure_seed(seed)
             # In place: captured graphs hold the buffer's address.
             self.state.rng.torch.copy_(rng.streams(seed, self.mdp.streams, self.num_envs, self.device))
-        for _, work in self._reset_work(self._all_envs, render=True):
+            if self.mdp.episode_streams:
+                self.state.arrays["rng_keys"].torch.copy_(rng.keys(seed, self.mdp.streams, self.device))
+                self.state.next_episode_number.torch.zero_()
+        if number is not None:
+            self.state.next_episode_number.torch.fill_(number)
+        for _, work in self._reset_work(self._all_envs):
             work()
+        self._render()
+        mdp2.observe(self.mdp, self.state, self.transition.observations, self._all_envs)
         return self.observations, self.extras
 
     def step(self, action: torch.Tensor) -> tuple[VecEnvObs, dict]:
@@ -260,6 +282,17 @@ class MDP2Env:
         keep replaying. See :func:`~isaaclab_experimental.mdp2.tune`."""
         mdp2.tune(self.mdp, self.state, path, value, worlds, at)
 
+    def checkpoint(self) -> dict[str, torch.Tensor]:
+        """Return what a resumed training run continues from, such as the curricula's progress, by name. See
+        :func:`~isaaclab_experimental.mdp2.checkpoint`."""
+        return mdp2.checkpoint(self.mdp, self.state)
+
+    def restore(self, saved: dict[str, torch.Tensor]) -> None:
+        """Continue from a :meth:`checkpoint`, such as when training resumes. See
+        :func:`~isaaclab_experimental.mdp2.restore`."""
+        mdp2.restore(self.mdp, self.state, saved)
+        self.common_step_counter = int(self.state.arrays[mdp2.steps].torch[0])
+
     def close(self) -> None:
         if not self._is_closed:
             # The captured steps reference scene buffers and solver hooks.
@@ -276,16 +309,14 @@ class MDP2Env:
             raise ValueError(f"Expected actions of shape {tuple(self.actions.torch.shape)}, got {tuple(action.shape)}.")
         self.actions.torch.copy_(action)
 
-        captured = False
         if self._runs is None and self._capturable and self._stepped:
-            # The first step loaded every kernel module, so the capture records launches only. Capturing did the host
-            # work of the physics steps of this step.
-            self._runs, captured = self._capture_step(), True
+            # The first step loaded every kernel module, so capture records launches without advancing the clock.
+            self._runs = self._capture_step()
         if self._runs is not None:
             for run in self._runs:
                 run()
             # The graphs replayed the physics steps, but not their host work, such as counting them.
-            if not captured and self._physics_capturable:
+            if self._physics_capturable:
                 self.sim.after_replay(self.cfg.decimation // self._substeps)
         else:
             for _, work in self._work:
@@ -304,47 +335,41 @@ class MDP2Env:
     def _step_work(self) -> list[tuple[bool, Callable[[], None]]]:
         """Return the work of a control step, in the order of the config's ``step``, each with whether a CUDA graph
         can capture it."""
-        transition = self.transition
+        transition, launches = self.transition, self.mdp.launches
         evaluate = Call(self.state, transition=transition, observations=transition.observations)
+        # The new episodes fill their observation histories.
+        observe = Call(self.state, mask=self._resets, observations=transition.observations)
+        rendering = [(self._render_capturable, self._render)] if self._cameras else []
         work = []
         for item in self.cfg.step:
             if item is Step.PHYSICS:
                 work.append((self._physics_capturable, self._simulate))
-            elif item is Step.RENDER:
-                work += [(self._render_capturable, self._render)] if self._cameras else []
             elif item is Step.EVALUATE:
-                work += [
-                    (launch.capturable, functools.partial(launch, evaluate)) for launch in self.mdp.launches.evaluate
-                ]
+                # The final observations see the cameras before the resets, which costs a second render.
+                work += rendering if self.final_observations else []
+                work += [(launch.capturable, functools.partial(launch, evaluate)) for launch in launches.evaluate]
                 work.append((True, self._after_evaluate))
             elif item is Step.RESET:
                 work += self._reset_work(self._resets)
+            elif item is Step.RENDER:
+                work += rendering
+            elif item is Step.OBSERVE:
+                work += [(launch.capturable, functools.partial(launch, observe)) for launch in launches.observe]
             else:
                 work.append(self._stage_work(item))
         return work
 
-    def _reset_work(self, mask: ProxyArray, render: bool = False) -> list[tuple[bool, Callable[[], None]]]:
-        """Return the work of resetting the masked worlds, in the order of the config's ``reset_step``. With
-        ``render``, the cameras render before the observations also without ``ResetStep.RENDER``."""
-        launches = self.mdp.launches
+    def _reset_work(self, mask: ProxyArray) -> list[tuple[bool, Callable[[], None]]]:
+        """Return the work of resetting the masked worlds, in the order of the config's ``reset_step``."""
         commit = functools.partial(self.scene_data.commit, mask.warp, self.mdp.reset_writes)
         reset = Call(self.state, mask=mask, commit=commit)
-        observe = Call(self.state, mask=mask, observations=self.transition.observations)
-        rendering = [(self._render_capturable, self._render)] if self._cameras else []
-        render = render and ResetStep.RENDER not in self.cfg.reset_step
         work = []
         for item in self.cfg.reset_step:
-            if item is ResetStep.OBSERVE and render:
-                work += rendering
             if item is ResetStep.EVENTS:
-                work.append((self._actuators_capturable, functools.partial(self._reset_scene, mask)))
-                work += [(launch.capturable, functools.partial(launch, reset)) for launch in launches.reset]
+                work.append((self._reset_capturable, functools.partial(self._reset_scene, mask)))
+                work += [(launch.capturable, functools.partial(launch, reset)) for launch in self.mdp.launches.reset]
             elif item is ResetStep.COMMIT:
-                work.append((True, functools.partial(self._commit, mask)))
-            elif item is ResetStep.RENDER:
-                work += rendering
-            elif item is ResetStep.OBSERVE:
-                work += [(launch.capturable, functools.partial(launch, observe)) for launch in launches.observe]
+                work.append((self._scene_capturable, functools.partial(self._commit, mask)))
             else:
                 work.append(self._stage_work(item))
         return work
@@ -401,10 +426,11 @@ class MDP2Env:
             self.scene.write_data_to_sim()
             self.sim.step(render=False)
             self._update_scene(self.physics_dt * self._substeps)
+            self.scene_data.refresh()
 
     def _update_scene(self, dt: float) -> None:
-        """Refresh the asset data and the sensors other than cameras after a physics step, as the scene would."""
-        self.sim.render_context.update_scene_state(self.sim.get_physics_step_count())
+        """Refresh the asset data and the sensors other than cameras after a physics step, as the scene would. The
+        renderers take the scene state when the cameras render, outside the captured physics."""
         for asset in self._assets:
             asset.update(dt)
         if self._batched_sensors:
@@ -423,14 +449,15 @@ class MDP2Env:
             camera.update(self.step_dt, force_recompute=True)
 
     def _views(self, buffers: dict[str, ProxyArray]) -> VecEnvObs:
-        """Return Torch views of observation buffers, grouped: a tensor per group, or a dict of term tensors."""
+        """Return Torch views of observation buffers, grouped: a tensor per group, in its shape, or a dict of term
+        tensors."""
         observations: VecEnvObs = {}
         for buffer, values in buffers.items():
+            shape = self.mdp.observation_layouts[buffer][0]
             if "/" not in buffer:
-                observations[buffer] = values.torch
+                observations[buffer] = values.torch.view(self.num_envs, *shape)
                 continue
             group, term = buffer.split("/")
-            shape = self.mdp.observation_layouts[buffer][0]
             observations.setdefault(group, {})[term] = values.torch.view(self.num_envs, *shape)
         return observations
 
@@ -470,9 +497,6 @@ def _without_renderer_graphs(scene_cfg: Any) -> dict[str, CameraCfg]:
     }
 
 
-_OPTIONAL_STEPS = (Step.RENDER, ResetStep.RENDER)  # Built-in work that a step may leave out
-
-
 def _check_step(cfg: MDP2EnvCfg) -> None:
     """Raise if the config's step or reset step leaves out, repeats, or reorders its built-in work. Rendering may be
     left out."""
@@ -481,25 +505,24 @@ def _check_step(cfg: MDP2EnvCfg) -> None:
             "step",
             cfg.step,
             list(Step),
-            "evaluation reads the state that the physics reached, and the reset restarts the worlds that it ended",
+            "evaluation reads the state that the physics reached, the reset restarts the worlds that it ended, and the"
+            " observations see the new episodes",
         ),
         (
             "reset_step",
             cfg.reset_step,
             list(ResetStep),
-            "the commit passes the writes of the reset events to the"
-            " simulation, and the observations of the reset worlds read them",
+            "the commit passes the writes of the reset events to the simulation",
         ),
     )
     for name, items, order, reason in orders:
         builtin = [item for item in items if not isinstance(item, Stage)]
-        required = [item for item in order if item not in _OPTIONAL_STEPS]
+        required = [item for item in order if item is not Step.RENDER]
         if builtin != [item for item in order if item in builtin] or not set(required) <= set(builtin):
-            optional = [str(item) for item in order if item in _OPTIONAL_STEPS]
+            optional = " and Step.RENDER optional" if name == "step" else ""
             raise ValueError(
                 f"MDP2EnvCfg.{name} must hold {', '.join(map(str, order))} once each, in this order, with stages"
-                f" anywhere between them and {', '.join(optional)} optional, got {[str(item) for item in builtin]}:"
-                f" {reason}."
+                f" anywhere between them{optional}, got {[str(item) for item in builtin]}: {reason}."
             )
 
 
@@ -670,6 +693,25 @@ class MDP2RLEnv(MDP2Env, gym.Env):
                 *(f"    {last}[{k}, world] = {column}" for k, column in enumerate(columns)),
                 *restarted,
             )
+        if self.cfg.episode_budget is not None and self._events is not None and self._event_paths:
+            ended = argument(self._ended, wp.array(dtype=wp.bool))
+            active = argument(self._active, wp.array(dtype=wp.bool))
+            episode = argument(self._episode_index, wp.array(dtype=wp.float32))
+            length = argument(self.state.episode_length, wp.array(dtype=self.state.episode_length.warp.dtype))
+            events = argument(self._events, wp.array3d(dtype=wp.int32))
+            totals = argument(self._num_events, wp.array(dtype=wp.int32))
+            lines = []
+            for k, path in enumerate(self._event_paths):
+                occurred = argument(self.state.arrays[mdp2.progress_field(path, "occurred")], wp.array(dtype=wp.bool))
+                lines += [
+                    f"if ({ended}[world] or {active}[world]) and {occurred}[world]:",
+                    f"    row{k} = wp.atomic_add({totals}, {k}, 1)",
+                    f"    {events}[{k}, row{k}, 0] = world",
+                    # The budget counted the episodes that ended this step already.
+                    f"    {events}[{k}, row{k}, 1] = int({episode}[world]) - wp.where({ended}[world], 1, 0)",
+                    f"    {events}[{k}, row{k}, 2] = int({length}[world])",
+                ]
+            code.world(*lines)
         self._log_kernels = code.steps()
         self.extras["log"] = self._episode_log()
 
@@ -734,12 +776,30 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         ``terminated`` and ``truncated``, the value at the end of each recorded quantity, whether each termination
         ended it, as ``termination/<name>``, and, for each task with a completion, the episode step at which it was
         done (-1 if it was not) as ``progress/<path>``, the task's score as ``progress/score``, how often each task that
-        repeats was done as ``progress/<path>/count``, and, for a task with tunable values, the tunings its world had
-        applied as ``revision``. Rows of episodes that ended in the same
-        step are ordered by world. Waits for the device.
+        repeats was done as ``progress/<path>/count``, for a task with tunable values, the tunings its world had
+        applied as ``revision``, and, with episode streams, the episode's number in the order episodes started, which
+        its random values follow, as ``episode_number``: rows of runs with any number of worlds join on it. Rows of
+        episodes that ended in the same step are ordered by world. Waits for the device.
         """
         rows = self._records[: self.episodes_completed]
         return {name: rows[:, k] for k, name in enumerate(self._record_columns)}
+
+    def episode_events(self) -> dict[str, dict[str, torch.Tensor]]:
+        """Return, for each task that repeats, a row per time it was done in an episode of the budget, as columns by
+        name: ``world``, ``episode`` and ``step``. Rows of completed episodes join their rows of :meth:`episode_records`
+        on ``world`` and ``episode``; episodes that still run have rows but no record yet. Rows are ordered by world,
+        episode, then step. Needs ``record_episode_events``. Waits for the device.
+        """
+        if self._events is None:
+            raise RuntimeError("Set 'record_episode_events' to record the times that repeating tasks are done.")
+        events = {}
+        for k, path in enumerate(self._event_paths):
+            rows = self._events[k, : int(self._num_events[k])].long()
+            # The rows of one step land in any order.
+            key = (rows[:, 0] * (self._budget + 1) + rows[:, 1]) * (self._events.shape[1] + 1) + rows[:, 2]
+            rows = rows[key.argsort()]
+            events[path or "task"] = {name: rows[:, j] for j, name in enumerate(("world", "episode", "step"))}
+        return events
 
     def _init_episode_budget(self, budget: int) -> None:
         """Allocate the episode counters and the record buffer. The buffer has a spare last row, which the worlds
@@ -760,16 +820,29 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         completes = list(dict.fromkeys(path for tree in self.mdp.tasks for path in sorted(tree.completes)))
         self._recorded += [self.state.arrays[mdp2.progress_field(path, "done_at")].torch for path in completes]
         self._record_columns += [f"progress/{path or 'task'}" for path in completes]
-        if completes:
+        if "" in completes:  # Not for a task whose only completions are tracked
             self._recorded.append(self.state.arrays[mdp2.progress_field("", "score")].torch)
             self._record_columns.append("progress/score")
         repeats = list(dict.fromkeys(node.path for tree in self.mdp.tasks for node in tree.nodes if node.repeat))
         self._recorded += [self.state.arrays[mdp2.progress_field(path, "count")].torch for path in repeats]
         self._record_columns += [f"progress/{path or 'task'}/count" for path in repeats]
+        # A task that repeats is done at most once per step, so its rows fit the steps of the budget.
+        self._event_paths = repeats
+        self._events = self._num_events = None
+        if self.cfg.record_episode_events:
+            if not math.isfinite(self.max_episode_length):
+                raise ValueError("'record_episode_events' needs a time limit, which bounds the rows.")
+            capacity = budget * int(self.max_episode_length)
+            self._events = torch.empty(len(repeats), capacity, 3, dtype=torch.int32, device=device)
+            self._num_events = torch.zeros(len(repeats), dtype=torch.int32, device=device)
         if self.state.revision is not None:
             self._recorded.append(self.state.revision.torch)
             self._record_columns.append("revision")
-        self._records = torch.zeros(budget + 1, len(self._record_columns), device=device)
+        if self.state.episode_number is not None:  # Recorded before the reset renumbers the world
+            self._recorded.append(self.state.episode_number.torch)
+            self._record_columns.append("episode_number")
+        # Double precision holds episode numbers exactly, beyond the 2**24 that single precision does.
+        self._records = torch.zeros(budget + 1, len(self._record_columns), dtype=torch.float64, device=device)
         self._worlds = torch.arange(self.num_envs, device=device)
 
     def _restart_episode_budget(self) -> None:
@@ -777,6 +850,8 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         self._started.fill_(min(self._budget, self.num_envs))
         self._completed.zero_()
         self._episode_index.zero_()
+        if self._num_events is not None:
+            self._num_events.zero_()
         torch.lt(self._worlds, self._budget, out=self._active)
 
     def _spend_episode_budget(self) -> None:
@@ -793,16 +868,16 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         # Rows of the ended episodes, in world order after those of earlier steps; the others write the spare row.
         rows = torch.where(ended, self._completed + rank - 1, self._budget)
         values = [
-            self._worlds.float(),
+            self._worlds,
             self._episode_index,
-            self.state.episode_length.torch.float(),
-            transition.terminated.torch.float(),
-            transition.truncated.torch.float(),
+            self.state.episode_length.torch,
+            transition.terminated.torch,
+            transition.truncated.torch,
             *self._recorded[: self._num_quantities],
-            *transition.termination_terms.torch.float().unbind(1),
-            *(values.float() for values in self._recorded[self._num_quantities :]),
+            *transition.termination_terms.torch.unbind(1),
+            *self._recorded[self._num_quantities :],
         ]
-        self._records.index_copy_(0, rows, torch.stack(values, dim=1))
+        self._records.index_copy_(0, rows, torch.stack([value.double() for value in values], dim=1))
         self._completed.add_(rank[-1])
         self._episode_index.add_(ended.float())
 

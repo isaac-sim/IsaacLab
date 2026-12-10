@@ -8,14 +8,15 @@
 from __future__ import annotations
 
 import collections
+import difflib
 import graphlib
 import inspect
 import itertools
 import math
 import re
 import typing
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import MISSING, dataclass, field, replace
 from types import MappingProxyType
 
 import warp as wp
@@ -35,6 +36,7 @@ from .config import (
     EventMode,
     FieldSelector,
     Observation,
+    ObservationGroup,
     Phase,
     Quantity,
     Reward,
@@ -47,11 +49,13 @@ from .config import (
     Tunable,
     commands,
     episode_length,
+    group_settings,
     group_terms,
     last_action,
     progress_field,
     quantities,
     step_dt,
+    steps,
     term_state,
     terminated,
     time_out,
@@ -70,7 +74,7 @@ from .plan import (
     build_plan,
 )
 from .scene import SceneSchema
-from .terms import Implementation, hook_arguments
+from .terms import Implementation, Term, hook_arguments, keyword_names
 
 
 @dataclass(frozen=True)
@@ -79,11 +83,16 @@ class ScheduleEntry:
 
     path: tuple[str, ...]  # Location in the task, e.g. ("observations", "policy", "joint_pos")
     cfg: DirectAction | Action | Command | Quantity | Observation | Reward | Termination | TimeLimit | Event
-    concatenate: bool = True  # Observations: whether the use writes its group's buffer rather than its own
     # Name of its columns, which uses of the same name share: its name in its task, after the names of its subtasks
     # that run together with others; the last part of the path if empty
     name: str = ""
     stage: str | None = None  # The task of a sequence that the use belongs to, see TermOp.stage
+    group: ObservationGroup | None = None  # Observations: the settings of its group, see group_settings
+
+    @property
+    def concatenate(self) -> bool:
+        """Observations: whether the use writes its group's buffer rather than its own."""
+        return self.group is None or self.group.concatenate
 
     @property
     def buffer(self) -> str:
@@ -108,6 +117,8 @@ class ScheduleEntry:
         reads = [selector for selector in self.cfg.inputs.values() if isinstance(selector, FieldSelector)]
         if isinstance(self.cfg, Observation) and self.cfg.noise is not None and self.cfg.noise.scale is not None:
             reads.append(self.cfg.noise.scale)
+        if isinstance(self.cfg, Reward) and self.cfg.scale is not None:
+            reads.append(self.cfg.scale)
         return tuple(reads)
 
     @property
@@ -136,7 +147,8 @@ class ScheduleEntry:
         if not isinstance(self.cfg, TermCfg):
             return ()
         state = [term_state(str(self), name) for name in self.cfg.term.state]
-        tunables = [tunable(str(self), name) for name, value in self.cfg.params.items() if isinstance(value, Tunable)]
+        params = {**self.cfg.term.params, **self.cfg.params}
+        tunables = [tunable(str(self), name) for name, value in params.items() if isinstance(value, Tunable)]
         tunables += [self.when] if isinstance(self.cfg.when, Tunable) else []
         return (*(selector for selector in self.writes if not selector.scene), *state, *tunables)
 
@@ -162,6 +174,7 @@ class CompileContext:
         default_factory=lambda: {
             last_action: ArrayLayout(wp.float32, 2, {"actions": 0}, (0,)),
             episode_length: ArrayLayout(wp.int32, 1, {}),
+            steps: ArrayLayout(wp.int32, 1, {}),
             terminated: ArrayLayout(wp.bool, 1, {}),
             time_out: ArrayLayout(wp.bool, 1, {}),
         }
@@ -209,6 +222,9 @@ class MDPBuilder:
         The uses of a subtask get its dotted path as a prefix, as in ``rewards.grasp.lift``. A task that splits the
         worlds between subtasks replicates a builder with the rest of the task for each of them.
         """
+        missing = list(_missing_uses(task))
+        if missing:
+            raise ValueError(f"The task leaves {missing} MISSING: set them, or set them to None to leave them out.")
         configs = _expand(task, self.schema.num_worlds)
         if len(configs) == 1:
             self._add_task(configs[0][0], (), (), False, {})
@@ -252,7 +268,13 @@ class MDPBuilder:
         scope = {**scope, **_local_names(task, task_path, prefix)}
         self._tasks[task_path] = (replace(task, done=scope.get(task.done, task.done)), staged or restarts)
 
-        def add(kind: str, name: str, cfg: object, group: str | None = None, concatenate: bool = True) -> None:
+        def add(
+            kind: str,
+            name: str,
+            cfg: object,
+            group: str | None = None,
+            settings: ObservationGroup | None = None,
+        ) -> None:
             # A time limit ends episodes; a task of a sequence can end itself with a termination on its started_at.
             if isinstance(cfg, TimeLimit) and staged:
                 raise ValueError(f"Task '{task_path}': the tasks of a sequence cannot have a time limit.")
@@ -261,7 +283,8 @@ class MDPBuilder:
             full = f"{prefix}.{name}" if prefix else name
             entry_path = (kind, full) if group is None else (kind, group, full)
             slot = ".".join((*columns, name))
-            self._add(ScheduleEntry(entry_path, _scoped(cfg, scope), concatenate, slot, None if setup else stage))
+            entry = ScheduleEntry(entry_path, _scoped(cfg, scope), slot, None if setup else stage, settings)
+            self._add(_checked_observation(entry) if group is not None else entry)
 
         for kind in ("actions", "commands", "quantities"):
             for name, use in getattr(task, kind).items():
@@ -270,13 +293,13 @@ class MDPBuilder:
         for group, observations in task.observations.items():
             if "/" in group:
                 raise ValueError(f"Observation group names cannot contain '/': '{group}'.")
-            terms, concatenate = group_terms(observations)
+            settings = group_settings(observations)
             uses = [entry for entry in self._entries.values() if entry.path[:2] == ("observations", group)]
-            if uses and uses[0].concatenate != concatenate:
-                raise ValueError(f"The observations of group '{group}' must all be concatenated or all be separate.")
-            for name, observation in terms.items():
+            if uses and uses[0].group != settings:
+                raise ValueError(f"The observations of group '{group}' must all have the same group settings.")
+            for name, observation in group_terms(observations)[0].items():
                 if observation is not None:
-                    add("observations", name, observation, group, concatenate)
+                    add("observations", name, observation, group, settings)
         for kind in ("rewards", "terminations", "events"):
             for name, use in getattr(task, kind).items():
                 if use is not None:
@@ -301,15 +324,23 @@ class MDPBuilder:
         return self._add(ScheduleEntry(("events", name), event))
 
     def add_observation(
-        self, group: str, name: str, observation: Observation, concatenate: bool = True
+        self,
+        group: str,
+        name: str,
+        observation: Observation,
+        *,
+        settings: ObservationGroup | None = None,
     ) -> ScheduleEntry:
-        """Add an observation to a group, concatenated with the group's other terms or in a buffer of its own."""
+        """Add an observation to a group with ``settings``, an :class:`ObservationGroup` whose terms are not used: by
+        default, concatenated with the group's other terms."""
         if "/" in group or "/" in name:
             raise ValueError(f"Observation group and term names cannot contain '/': '{group}', '{name}'.")
+        settings = group_settings(settings or {})
         uses = [entry for entry in self._entries.values() if entry.path[:2] == ("observations", group)]
-        if uses and uses[0].concatenate != concatenate:
-            raise ValueError(f"The observations of group '{group}' must all be concatenated or all be in own buffers.")
-        return self._add(ScheduleEntry(("observations", group, name), observation, concatenate))
+        if uses and uses[0].group != settings:
+            raise ValueError(f"The observations of group '{group}' must all have the same group settings.")
+        entry = ScheduleEntry(("observations", group, name), observation, group=settings)
+        return self._add(_checked_observation(entry))
 
     def add_reward(self, name: str, reward: Reward) -> ScheduleEntry:
         return self._add(ScheduleEntry(("rewards", name), reward))
@@ -382,15 +413,20 @@ class MDPBuilder:
         backend: Backend | str = Backend.TORCH,
         diagnostics: bool = False,
         final_observations: bool = False,
+        episode_streams: bool = False,
     ) -> MDP:
         """Validate the schedule and compile it into an immutable MDP.
 
         Raises a single ``ValueError`` that lists every error found. Editing the builder afterwards does not change the
         returned MDP. With ``diagnostics``, :func:`evaluate` also writes the reward and termination flag of each term.
         With ``final_observations``, it also writes the observations of the worlds that ended, before their reset, to
-        :attr:`Transition.final_observations`, in the kernels that compute them.
+        :attr:`Transition.final_observations`, in the kernels that compute them. With ``episode_streams``, episodes
+        are numbered in the order they start, and a reset restarts the random streams of a world from the number of
+        the episode it starts, so that an episode draws the same samples in whichever world runs it, whatever the
+        number of worlds, see :attr:`MDPState.episode_number`.
         """
         mdp = self._compile(device, Backend(backend), diagnostics, final_observations)
+        mdp = replace(mdp, episode_streams=episode_streams)
         backend_module = warp_backend if mdp.backend is Backend.WARP else torch_backend
         return replace(mdp, launches=backend_module.compile_launches(mdp))
 
@@ -532,7 +568,7 @@ class MDPBuilder:
             device=device,
             backend=backend,
             ops=ops,
-            plan=build_plan(ops, self.schema, trees, slots, tuned),
+            plan=build_plan(ops, self.schema, trees, slots, tuned, final_observations),
             action_dim=action_dim,
             observation_dims=MappingProxyType(observation_dims),
             observation_layouts=MappingProxyType(observation_layouts),
@@ -666,7 +702,15 @@ class MDPBuilder:
             done_dtype = None if layout is None else layout.dtype
         if task.hold < 1:
             errors.append(f"{name}: hold must be at least 1, got {task.hold}.")
-        completes = [child for child, subtask in task.subtasks.items() if _has_completion(subtask)]
+        if task.tracked and not path:
+            errors.append(f"{name}: only a subtask can be tracked.")
+        tracked = [child for child, subtask in task.subtasks.items() if subtask.tracked]
+        if tracked and task.mode is not TaskMode.TOGETHER:
+            mode = task.mode.name.lower()
+            errors.append(f"{name}: only subtasks that run together can be tracked, not {tracked} of a {mode}.")
+        completes = [
+            child for child, subtask in task.subtasks.items() if _has_completion(subtask) and not subtask.tracked
+        ]
         if task.mode is TaskMode.SEQUENCE and len(completes) != len(children):
             missing = sorted(set(task.subtasks) - set(completes))
             errors.append(f"{name}: every task of a sequence needs a completion, {missing} have none.")
@@ -693,6 +737,7 @@ class MDPBuilder:
             require=task.require,
             staged=staged,
             repeat=task.repeat,
+            tracked=task.tracked,
             weights=weights,
         )
 
@@ -768,7 +813,7 @@ class MDPBuilder:
         command = {"command": entry.writes[0]} if isinstance(cfg, Command) else {}
         # An action gets its columns of the action as ``action``.
         action = ["action"] if isinstance(cfg, Action) else []
-        names = [*cfg.inputs, *outputs, *command, *action, *term.state, *cfg.params]
+        names = [*cfg.inputs, *outputs, *command, *action, *term.state, *{**term.params, **cfg.params}]
         names += ["rng"] if term.random else []
         if len(set(names)) != len(names):
             errors.append(f"{entry}: inputs, outputs, state, params, and rng must have distinct names, got {names}.")
@@ -821,6 +866,10 @@ class MDPBuilder:
             layout = self._resolve(entry, "noise scale", cfg.noise.scale, context)
             if layout is not None and (layout.ndim != 1 or layout.dtype is not wp.float32):
                 errors.append(f"{entry}: the noise scale '{cfg.noise.scale}' must be a float field of one per world.")
+        if isinstance(cfg, Reward) and cfg.scale is not None:
+            layout = self._resolve(entry, "scale", cfg.scale, context)
+            if layout is not None and (layout.ndim != 1 or layout.dtype is not wp.float32):
+                errors.append(f"{entry}: the scale '{cfg.scale}' must be a float field of one per world.")
 
         when, when_dtype = self._compile_when(entry, context)
         if len(errors) > num_errors:
@@ -834,11 +883,9 @@ class MDPBuilder:
             **{name: ArrayLayout(wp.float32, 1 + len(output_shape), {}) for name in command},
             **{name: ArrayLayout(wp.float32, 2, {}) for name in action},
         }
-        if term.init is not None:
-            try:
-                inspect.signature(term.init).bind(None, **dict.fromkeys(cfg.params))  # Tunables at their default
-            except TypeError as error:
-                errors.append(f"{entry}: init {term.init.__name__!r} is called with (ctx, **params): {error}.")
+        _check_arguments(entry, cfg, implementation, arguments, len(output_shape), errors)
+        if len(errors) > num_errors:
+            return
         # Python hooks may also take ``cache``, a dict the use keeps for host objects.
         if not isinstance(implementation.compute, wp.Function):
             arguments["cache"] = None
@@ -903,6 +950,7 @@ class MDPBuilder:
                 weights=(weight,) if isinstance(cfg, Reward) else (),
                 tunables=MappingProxyType(tunables),
                 tunable_weight=isinstance(cfg, Reward) and isinstance(cfg.weight, Tunable),
+                scale=cfg.scale if isinstance(cfg, Reward) else None,
                 time_out=cfg.time_out if isinstance(cfg, Termination) else False,
                 observation=observation,
                 timer=timer,
@@ -1062,13 +1110,33 @@ def _allocate_columns(
     cfg = entry.cfg
     if isinstance(cfg, Observation):
         # Columns are given once the world configs merge, by name, see _allocate_slots.
-        columns = slice(0, math.prod(output_shape) * max(cfg.history_length, 1))
-        output = ObservationOutput(entry.buffer, columns, cfg.noise, cfg.clip, cfg.scale, cfg.history_length)
-        return replace(output, slot=entry.name or entry.path[-1]), None
+        output = ObservationOutput(
+            entry.buffer, slice(0, math.prod(output_shape)), cfg.noise, cfg.clip, cfg.scale, cfg.history_length
+        )
+        group = entry.group
+        return replace(
+            output,
+            slot=entry.name or entry.path[-1],
+            newest_first=group.history_newest_first,
+            group_shape=group.shape,
+            by_step=group.history_by_step,
+        ), None
     if isinstance(cfg, Action):
         # Its columns of the action are given with those of every world config, by name.
         return None, slice(0, output_shape[0])
     return None, None
+
+
+def _checked_observation(entry: ScheduleEntry) -> ScheduleEntry:
+    """Return an observation's entry, or raise if its group's settings do not fit the group."""
+    shape = entry.group.shape
+    if shape is not None and not entry.concatenate:
+        raise ValueError(f"{entry}: only a concatenated group can have a shape; separate terms keep their own.")
+    if shape is not None and (not shape or any(not isinstance(dim, int) or dim < 1 for dim in shape)):
+        raise ValueError(f"{entry}: a group shape is a tuple of positive ints, got {shape}.")
+    if entry.group.history_by_step and not entry.concatenate:
+        raise ValueError(f"{entry}: only a concatenated group can hold its history by step.")
+    return entry
 
 
 def _check_event(entry: ScheduleEntry, errors: list[str]) -> None:
@@ -1114,8 +1182,9 @@ def _tunables(
     """Return the defaults of a use's tunable params, which are fields of the MDP of one value per world that its
     hooks read like inputs, its other params, and the default of a reward's weight."""
     cfg = entry.cfg
-    tunables = {name: value.default for name, value in cfg.params.items() if isinstance(value, Tunable)}
-    params = {name: value for name, value in cfg.params.items() if name not in tunables}
+    values = {**cfg.term.params, **cfg.params}  # The use's params over the term's defaults
+    tunables = {name: value.default for name, value in values.items() if isinstance(value, Tunable)}
+    params = {name: value for name, value in values.items() if name not in tunables}
     weight = cfg.weight if isinstance(cfg, Reward) else None
     if isinstance(weight, Tunable):
         weight = weight.default
@@ -1229,6 +1298,96 @@ def _check_hook(
             inspect.signature(hook).bind(**dict.fromkeys(names))
         except TypeError as error:
             errors.append(f"{entry}: {hook.__name__!r} is called with {names} of {sorted(arguments)}: {error}.")
+
+
+def _missing_uses(task: TaskCfg, prefix: str = "") -> Iterator[str]:
+    """Yield the paths of the uses that a task and its subtasks leave ``MISSING``."""
+    groups = [(f"observations.{group}", group_terms(uses)[0]) for group, uses in task.observations.items()]
+    kinds = [(kind, getattr(task, kind)) for kind in ("actions", "commands", "quantities", "rewards", "terminations")]
+    for kind, uses in (*kinds, ("events", task.events), *groups):
+        yield from (f"{kind}.{prefix}{name}" for name, use in uses.items() if use is MISSING)
+    for name, subtask in task.subtasks.items():
+        yield from _missing_uses(subtask, f"{prefix}{name}.")
+
+
+def _check_arguments(
+    entry: ScheduleEntry,
+    cfg: TermCfg,
+    implementation: Implementation,
+    arguments: Mapping[str, ArrayLayout | None],
+    indices: int,
+    errors: list[str],
+) -> None:
+    """Check that a use binds every argument its hooks and init need, and only arguments that one of them takes.
+
+    The ``compute`` of a ``wp.func`` takes the world, then, unless it writes its outputs in place, ``indices`` output
+    indices.
+    """
+    indices = 0 if isinstance(cfg, (Command, Event, Action)) else indices
+    # A command gets its value as ``command``, and an action its columns as ``action``.
+    passed = {"command"} if isinstance(cfg, Command) else {"action"} if isinstance(cfg, Action) else set()
+    accepted = _bindable(cfg.term, passed)
+    described = ", ".join(map(repr, sorted(accepted))) if accepted is not None else "any arguments"
+    outputs = cfg.outputs if isinstance(cfg, (Event, Action)) else {}
+    if accepted is not None:
+        # An init may read any input through its context.
+        checked = [("output", outputs), ("param", cfg.params)]
+        checked += [("input", cfg.inputs)] if cfg.term.init is None else []
+        for kind, bound in checked:
+            for name in bound:
+                if name not in accepted:
+                    close = difflib.get_close_matches(
+                        name, sorted(accepted - {*cfg.inputs, *outputs, *cfg.params}), n=1
+                    )
+                    hint = f"did you mean {close[0]!r}?" if close else f"it takes {described or 'no arguments'}."
+                    errors.append(f"{entry}: its term takes no {kind} {name!r}; {hint}")
+
+    if cfg.term.init is not None:
+        try:
+            # Tunables at their default
+            inspect.signature(cfg.term.init).bind(None, **dict.fromkeys({**cfg.term.params, **cfg.params}))
+        except TypeError as error:
+            errors.append(f"{entry}: init {cfg.term.init.__name__!r} is called with (ctx, **params): {error}.")
+
+    for hook in (implementation.compute, implementation.update, implementation.reset):
+        if isinstance(hook, wp.Function):
+            needed = list(hook.input_types)[1 + (indices if hook is implementation.compute else 0) :]
+        elif hook is not None:
+            kinds = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+            parameters = inspect.signature(hook).parameters.values()
+            needed = [p.name for p in parameters if p.kind in kinds and p.default is inspect.Parameter.empty]
+        else:
+            continue
+        for name in needed:
+            if name not in arguments and name not in ("mask", "out", "cache"):
+                errors.append(
+                    f"{entry}: its term needs {name!r}, which the use does not bind; it takes"
+                    f" {described or 'no arguments'}."
+                )
+
+
+def _bindable(term: Term, passed: set[str]) -> set[str] | None:
+    """Return the names that a use may bind for a term: those its hooks take, less those that the MDP passes, or None
+    if a hook takes ``**kwargs``. ``passed`` names the other arguments that the MDP passes to the use."""
+    takes = set()
+    passed = {*passed, "mask", "out", "cache", "rng", *term.state}
+    for hooks in (term.torch, term.warp):
+        for hook in vars(hooks).values() if hooks is not None else ():
+            if isinstance(hook, wp.Function):
+                takes.update(hook.input_types)
+                # The world, and the output indices of compute
+                passed.update(list(hook.input_types)[: len(term.shape) if hook is hooks.compute else 1])
+            elif hook is not None:
+                names = keyword_names(hook)
+                if names is None:
+                    return None
+                takes.update(names)
+    if term.init is not None:
+        names = keyword_names(term.init)
+        if names is None:
+            return None
+        takes.update(list(inspect.signature(term.init).parameters)[1:])  # After the context
+    return takes - passed
 
 
 def _resolve_shape(
@@ -1405,18 +1564,23 @@ def _scoped(cfg: object, scope: Mapping[FieldSelector, FieldSelector]) -> object
         changes["when"] = scope.get(cfg.when, cfg.when)
     if isinstance(cfg, Observation) and cfg.noise is not None and cfg.noise.scale is not None:
         changes["noise"] = replace(cfg.noise, scale=scope.get(cfg.noise.scale, cfg.noise.scale))
+    if isinstance(cfg, Reward) and cfg.scale is not None:
+        changes["scale"] = scope.get(cfg.scale, cfg.scale)
     return replace(cfg, **changes)
 
 
 def _has_completion(task: TaskCfg) -> bool:
-    return task.done is not None or any(_has_completion(subtask) for subtask in task.subtasks.values())
+    """Return whether a task has a completion: a done, or a subtask that has one and is not tracked."""
+    return task.done is not None or any(
+        _has_completion(subtask) and not subtask.tracked for subtask in task.subtasks.values()
+    )
 
 
 def _completes(nodes: tuple[TaskNode, ...]) -> set[str]:
-    """Return the paths of the tasks of a tree that have a completion."""
-    completes = set()
+    """Return the paths of the tasks of a tree that have a completion, of their own or from untracked subtasks."""
+    completes, tracked = set(), {node.path for node in nodes if node.tracked}
     for node in reversed(nodes):
-        if node.done is not None or any(child in completes for child in node.children):
+        if node.done is not None or any(child in completes and child not in tracked for child in node.children):
             completes.add(node.path)
     return completes
 
@@ -1477,32 +1641,64 @@ def _allocate_slots(
 
     placed, slots, dims, layouts = {}, [], {}, {}
     for buffer, named in buffers.items():
+        observations = [op.observation for slot_ops in named.values() for op in slot_ops]
+        settings = {(output.group_shape, output.by_step, output.newest_first) for output in observations}
+        if len(settings) > 1:
+            errors.append(f"The world configs give group '{buffer}' different settings: {sorted(map(str, settings))}.")
+        group_shape, by_step = observations[0].group_shape, observations[0].by_step
+        lengths = {output.history_length for output in observations}
+        if by_step and len(lengths) > 1:
+            errors.append(
+                f"Group '{buffer}' holds its history by step, so its observations must have the same history length,"
+                f" got {sorted(lengths)}."
+            )
+        steps = max(*lengths, 1)
+        # By step, the history is the first dimension of the group shape, and the terms concatenate along
+        # the next.
+        frame = group_shape[1:] if by_step and group_shape is not None else group_shape
+        if by_step and group_shape is not None and group_shape[0] != steps:
+            errors.append(f"Group '{buffer}' holds {steps} steps of history, which do not fit its shape {group_shape}.")
+        sizes = {name: max(math.prod(op.shape) for op in slot_ops) for name, slot_ops in named.items()}
         start = 0
         for name, slot_ops in named.items():
             histories = {op.observation.history_length for op in slot_ops}
             if len(histories) > 1:
                 errors.append(f"The observations named '{name}' of '{buffer}' must have the same history length.")
+            history = slot_ops[0].observation.history_length
             if "/" in buffer:
                 shapes = {(op.shape, op.dtype) for op in slot_ops}
                 if len(shapes) > 1:
                     errors.append(f"The observations '{buffer}' must have the same shape and type, got {shapes}.")
-                # Oldest first, as in a concatenated group.
-                history = slot_ops[0].observation.history_length
                 layouts[buffer] = ((history, *slot_ops[0].shape) if history else slot_ops[0].shape, slot_ops[0].dtype)
+            for op in slot_ops if frame is not None else ():
+                if op.shape[1:] != frame[1:]:
+                    errors.append(
+                        f"'{op.name}' of shape {op.shape} must share the shape {frame[1:]} after its first dimension"
+                        f" with its group '{buffer}' of shape {group_shape}."
+                    )
             for first, second in itertools.combinations(slot_ops, 2):
                 if not _exclusive(first, second, modes):
                     errors.append(
                         f"'{first.name}' and '{second.name}' share the columns of '{name}' in '{buffer}', so they must"
                         " run in different world configs or in different tasks of a sequence."
                     )
-            size = max(math.prod(op.shape) for op in slot_ops)
-            columns = slice(start, start + size * max(slot_ops[0].observation.history_length, 1))
-            start = columns.stop
+            # A step of history takes its slot's columns, after those of the slot's previous step term by term, and
+            # after those of every slot of the previous step step by step.
+            columns = slice(start, start + sizes[name])
+            stride = sum(sizes.values()) if by_step else sizes[name]
+            start = columns.stop if by_step else columns.start + stride * max(history, 1)
             for op in slot_ops:
-                placed[op.name] = replace(op, observation=replace(op.observation, columns=columns, size=size))
+                placed[op.name] = replace(op, observation=replace(op.observation, columns=columns, stride=stride))
             if any(op.entry_key is not None for op in slot_ops):
-                slots.append(ObservationSlot(buffer, columns, size, tuple(placed[op.name] for op in slot_ops)))
-        dims[buffer] = start
+                written = tuple(placed[op.name] for op in slot_ops)
+                slots.append(ObservationSlot(buffer, columns, stride, max(history, 1), written))
+        dims[buffer] = start * steps if by_step else start
+        if group_shape is not None:
+            if math.prod(group_shape) != dims[buffer]:
+                errors.append(
+                    f"Group '{buffer}' has {dims[buffer]} values per world, which do not fit its shape {group_shape}."
+                )
+            layouts[buffer] = (group_shape, wp.float32)
     return tuple(placed[op.name] for op in ops), tuple(slots), dims, layouts
 
 
@@ -1582,7 +1778,11 @@ def _share_across_stages(context: CompileContext) -> None:
                 ops[k] = replace(op, offset=_renamed_field(op.offset, renamed))
                 continue
             inputs = {arg: _renamed_field(selector, renamed) for arg, selector in op.inputs.items()}
-            changes = {"inputs": MappingProxyType(inputs), "when": _renamed_field(op.when, renamed)}
+            changes = {
+                "inputs": MappingProxyType(inputs),
+                "when": _renamed_field(op.when, renamed),
+                "scale": _renamed_field(op.scale, renamed),
+            }
             if op.observation is not None and op.observation.noise is not None:
                 noise = replace(op.observation.noise, scale=_renamed_field(op.observation.noise.scale, renamed))
                 changes["observation"] = replace(op.observation, noise=noise)

@@ -20,8 +20,7 @@ if TYPE_CHECKING:
     from .camera import Camera
 
 # Default values for the RTX-flavored fields kept on :class:`CameraCfg` for
-# backward compatibility. These mirror the defaults on
-# :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg`.
+# backward compatibility.
 _DEPRECATED_RENDERER_FIELD_DEFAULTS: dict = {
     "semantic_filter": "*:*",
     "colorize_semantic_segmentation": True,
@@ -36,7 +35,7 @@ _DEPRECATED_RENDERER_FIELD_DEFAULTS: dict = {
 class ExposureCfg:
     """Camera exposure.
 
-    Isaac RTX and OVRTX apply the exposure authored on the camera prim to every color output of the camera.
+    OVRTX applies the exposure authored on the camera prim to every color output of the camera.
     The Newton Warp renderer applies no exposure, so it ignores this setting.
     """
 
@@ -46,7 +45,7 @@ class ExposureCfg:
     - ``"default"``: keep the exposure authored on the camera prim, or the renderer's own default.
     - ``"neutral"``: disable automatic exposure and author unit exposure on the camera prims, so color outputs keep
       the scene's linear radiance. Image processors that apply their own exposure, such as PPISP, require it on
-      Isaac RTX and OVRTX.
+      OVRTX.
     """
 
 
@@ -99,9 +98,8 @@ class CameraCfg(SensorBaseCfg):
     - ``"none``: No clipping is applied. Values will be returned as ``inf``.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.depth_clipping_behavior`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     render_on_demand: bool = False
@@ -135,7 +133,9 @@ class CameraCfg(SensorBaseCfg):
 
     If True, the latest camera pose is updated in the camera's data which will slow down performance
     due to the use of :class:`FrameView`.
-    If False, the pose of the camera during initialization is returned.
+    If False, the pose is read at initialization and the first capture after a reset, including
+    changes made by reset events. Explicit pose setters take effect immediately and are preserved
+    at that capture. Parent motion between resets is not tracked in the camera data.
     """
 
     semantic_filter: str | list[str] = "*:*"
@@ -159,8 +159,7 @@ class CameraCfg(SensorBaseCfg):
     .. _Replicator Semantics Schema Editor: https://docs.omniverse.nvidia.com/extensions/latest/ext_replicator/semantics_schema_editor.html#semantics-filtering
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.semantic_filter` on
+        This field is RTX-specific. Set it on
         :attr:`renderer_cfg` instead.
     """
 
@@ -171,9 +170,8 @@ class CameraCfg(SensorBaseCfg):
     and returned as a ``uint8`` 4-channel array. If False, the output is returned as a ``int32`` array.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.colorize_semantic_segmentation`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     colorize_instance_id_segmentation: bool = True
@@ -183,9 +181,8 @@ class CameraCfg(SensorBaseCfg):
     and returned as a ``uint8`` 4-channel array. If False, the output is returned as a ``int32`` array.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.colorize_instance_id_segmentation`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     colorize_instance_segmentation: bool = True
@@ -195,9 +192,8 @@ class CameraCfg(SensorBaseCfg):
     and returned as a ``uint8`` 4-channel array. If False, the output is returned as a ``int32`` array.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.colorize_instance_segmentation`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     semantic_segmentation_mapping: dict = {}
@@ -217,9 +213,8 @@ class CameraCfg(SensorBaseCfg):
         }
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.semantic_segmentation_mapping`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     background_color: tuple[float, float, float] | None = None
@@ -262,11 +257,7 @@ class CameraCfg(SensorBaseCfg):
         :class:`DeprecationWarning` and is copied onto ``self.renderer_cfg``
         when that cfg defines the same-named field.
         """
-        renderer_type = getattr(self.renderer_cfg, "renderer_type", None)
-        if renderer_type == "auto_rtx":
-            # The launcher forwards these fields after choosing the concrete RTX runtime.
-            return
-        if renderer_type == "default":
+        if getattr(self.renderer_cfg, "renderer_type", None) == "default":
             from ...utils.backend_utils import get_default_renderer_cfg
 
             self.renderer_cfg = get_default_renderer_cfg()
@@ -288,7 +279,19 @@ class CameraCfg(SensorBaseCfg):
             setattr(self, field_name, default)
 
     def validate_config(self) -> None:
-        """Validate the processors and the requested data types against the selected renderer contract."""
+        """Validate the form of the render settings, and the processors and data types against the renderer contract."""
+        for name, setting in self.render_settings.items():
+            if not (isinstance(setting, (tuple, list)) and len(setting) == 2 and isinstance(setting[0], str)):
+                # a shell that strips the inner quotes of a command-line override leaves the pair as a string
+                hint = (
+                    " In a command-line override, quote the type name: \"...=['Int',100]\"."
+                    if isinstance(setting, str)
+                    else ""
+                )
+                raise ValueError(
+                    f"Camera render setting {name!r} must be a pair of a USD type name and a value, such as"
+                    f" ('Int', 100), not {setting!r}.{hint}"
+                )
         for processor_cfg in self.tensor_processors:
             # Import strings become callable lazily; any other string fails only at the first capture.
             if not callable(processor_cfg.func):
@@ -313,7 +316,7 @@ class CameraCfg(SensorBaseCfg):
                     " producer comes first, or select a renderer that supports the input."
                 )
             produced.update(processor_cfg.outputs)
-        unsupported = sorted(set(_render_data_types(self)) - supported)
+        unsupported = sorted(set(render_data_types(self)) - supported)
         if unsupported:
             raise ValueError(
                 f"Renderer {type(self.renderer_cfg).__name__} only supports data types {sorted(supported)}, "
@@ -322,7 +325,7 @@ class CameraCfg(SensorBaseCfg):
             )
 
 
-def _render_data_types(cfg: CameraCfg) -> list[str]:
+def render_data_types(cfg: CameraCfg) -> list[str]:
     """Return the data types that no processor produces and the inputs that no earlier processor produces."""
     produced, inputs = set(), []
     for processor_cfg in cfg.tensor_processors:

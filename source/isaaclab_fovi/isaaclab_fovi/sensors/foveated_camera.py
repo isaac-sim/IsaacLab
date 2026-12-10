@@ -24,6 +24,7 @@ from isaaclab.utils.math import convert_camera_frame_orientation_convention, qua
 from isaaclab.utils.warp import ProxyArray
 
 from .calibrated_geometry import camera_model_from_spawn, retinal_directions
+from .eyeball import ViewerEyeball
 from .gaze_controls import add_viewer_gaze_controls
 from .gaze_kernels import (
     CameraParams,
@@ -80,7 +81,7 @@ def _fixed_count_style(style: str) -> bool:
 def _runtime_cmf_a_limitation(camera: FoveatedCamera) -> str:
     """Why ``camera`` cannot change its CMF constant at runtime, for messages and the viewer panel."""
     if not camera._renders_switchable_rays:
-        return "OVRTX and Isaac RTX read the retina's lens textures once, when the renderer loads the stage"
+        return "OVRTX reads the retina's lens textures once, when the renderer loads the stage"
     if not _fixed_count_style(camera.cfg.foveated_style):
         return f"a {camera.cfg.foveated_style!r} retina's sample count depends on cmf_a"
     return "the retina can change its cmf_a at runtime"
@@ -94,19 +95,20 @@ class FoveatedCamera(Camera):
 
     * ``newton_warp`` and ``newton_optix``: :class:`~isaaclab_fovi.sensors.foveated_newton_camera.FoveatedNewtonCamera`,
       which injects the foveated rays into Newton's renderer.
-    * ``isaac_rtx`` and ``ovrtx``: :class:`~isaaclab_fovi.sensors.foveated_rtx_camera.FoveatedRTXCamera`, which
+    * ``ovrtx``: :class:`~isaaclab_fovi.sensors.foveated_rtx_camera.FoveatedRTXCamera`, which
       authors a lens lookup table on the camera prim.
 
     Both are subclasses of this class and are imported on first use, so selecting one renderer does not load the
     other's runtime.
 
     The gaze turns the retina relative to the optical axis of the physical camera it looks through. Newton and OVRTX
-    turn the rendered camera pose by the gaze in each pose update; Isaac RTX writes the turned pose into the camera
-    prims, which Replicator reads.
+    turn the rendered camera pose by the gaze in each pose update.
     """
 
     cfg: FoveatedCameraCfg
 
+    gaze_writes: int = 0
+    """How many times :meth:`set_gaze_angles` has been called, so a gaze action can tell another caller's writes."""
     _renders_switchable_rays: ClassVar[bool] = False
     """Whether the renderer traces rays the camera can replace while it runs, as :meth:`set_cmf_a` needs."""
 
@@ -126,13 +128,12 @@ class FoveatedCamera(Camera):
             from .foveated_newton_camera import FoveatedNewtonCamera
 
             return super().__new__(FoveatedNewtonCamera)
-        if renderer_type in ("isaac_rtx", "ovrtx"):
+        if renderer_type == "ovrtx":
             from .foveated_rtx_camera import FoveatedRTXCamera
 
             return super().__new__(FoveatedRTXCamera)
         raise ValueError(
-            f"Unsupported foveated renderer {renderer_type!r}; select 'newton_warp', 'newton_optix', 'isaac_rtx', or"
-            " 'ovrtx'."
+            f"Unsupported foveated renderer {renderer_type!r}; select 'newton_warp', 'newton_optix', or 'ovrtx'."
         )
 
     def __init__(self, cfg: FoveatedCameraCfg, *, turns_pose_by_gaze: bool = False):
@@ -164,6 +165,8 @@ class FoveatedCamera(Camera):
         """Retinas built for :meth:`set_cmf_a`, by CMF constant."""
         self.mount_turns = 0
         """How many times :meth:`set_world_poses` or :meth:`set_world_poses_from_view` has turned the camera's mount."""
+        self._eyeball: ViewerEyeball | None = None
+        """The eyeball the Newton viewer windows draw at the camera while it shows its debug visualization."""
         super().__init__(cfg)
         # Each Newton viewer window draws the controls while it shows this camera.
         add_viewer_gaze_controls(self)
@@ -226,14 +229,71 @@ class FoveatedCamera(Camera):
         """World orientation (x, y, z, w) of the physical camera before the gaze turns it, ROS convention, shape
         (num_envs,) of ``quatf``.
 
-        Refreshed by each pose update that turns the gaze, so it follows a mount that moves, for example a camera on
-        a robot's head. Only cameras whose pose update turns the gaze (Newton and OVRTX) record it.
+        It follows a mount that moves, for example a camera on a robot's head. Cameras whose pose update turns the
+        gaze (Newton and OVRTX) refresh it in each pose update; cameras that hold the gaze in their prims (Isaac RTX)
+        refresh it in :meth:`update_mount`.
         """
-        if not self._gaze_pose_reads_angles:
-            raise RuntimeError("Only cameras whose pose update turns the gaze (Newton, OVRTX) record their mount.")
         if self._gaze_angles is None:
             self._allocate_gaze()
         return self._mount_quat_ros
+
+    @property
+    def mount_pos_w(self) -> ProxyArray:
+        """World position [m] of the physical camera as of its last pose update, shape (num_envs,) of ``vec3f``.
+
+        Reading it captures no image, unlike ``data.pos_w``; :meth:`update_mount` refreshes it.
+        """
+        return self._data.pos_w
+
+    def update_mount(self) -> ProxyArray:
+        """Read the camera's pose now, without capturing an image, and return :attr:`mount_quat_w_ros`.
+
+        A lazily updated camera reads its pose only when its data is read, so its recorded mount and
+        :attr:`mount_pos_w` may be a step old.
+        """
+        mount = self.mount_quat_w_ros
+        self._update_poses()
+        if not self._gaze_pose_reads_angles:
+            # The prims hold the gaze, which the reported pose leaves out.
+            mount.torch.copy_(self.get_world_poses(convention="ros")[1])
+        return mount
+
+    @property
+    def shows_eyeball(self) -> bool:
+        """Whether the Newton viewer windows draw an eyeball at the camera, turned with its gaze: the camera's debug
+        visualization, which ``cfg.debug_vis`` and :meth:`set_debug_vis` switch."""
+        return self._is_visualizing
+
+    @property
+    def eyeball_available(self) -> bool:
+        """Whether the eyeball's asset, :data:`~isaaclab_fovi.sensors.eyeball.EYEBALL_USD`, exists. Without it the
+        camera has no debug visualization."""
+        return ViewerEyeball.available()
+
+    def set_debug_vis(self, debug_vis: bool) -> bool:
+        """Show or hide the eyeball that marks the camera in the Newton viewer windows.
+
+        Returns:
+            Whether the visualization was set; False, and the eyeball stays hidden, when its asset is not available.
+        """
+        if debug_vis and not self.eyeball_available:
+            return False
+        return super().set_debug_vis(debug_vis)
+
+    def _set_debug_vis_impl(self, debug_vis: bool) -> None:
+        """Create the eyeball that marks the camera in the Newton viewer windows, or hide it."""
+        if debug_vis and self._eyeball is None:
+            self._eyeball = ViewerEyeball(f"/isaaclab_fovi/eyeballs/{id(self)}")
+        elif not debug_vis and self._eyeball is not None:
+            self._eyeball.hide()
+
+    def _debug_vis_callback(self, event) -> None:
+        """Draw the eyeball at each environment's camera, turned with its gaze."""
+        if not self.is_initialized or self._eyeball is None:
+            return
+        mounts = self.update_mount().torch
+        frame = torch.tensor([[self.image_frame[i][j] for j in range(3)] for i in range(3)])
+        self._eyeball.draw(self.mount_pos_w.torch, mounts, self.gaze_angles.torch, frame)
 
     @property
     def supports_runtime_cmf_a(self) -> bool:
@@ -253,6 +313,7 @@ class FoveatedCamera(Camera):
         Raises:
             ValueError: The angles do not hold one row per camera.
         """
+        self.gaze_writes += 1
         stored = self._gaze_angles is not None and angles_deg is self._gaze_angles.torch
         if stored and self.turns_pose_by_gaze:
             # The next pose update reads the stored angles; nothing has to happen now.

@@ -23,7 +23,6 @@ def test_dynamic_external_anchor_commits_pose_before_input_and_preserves_reset(m
     from isaaclab_teleop.xr_cfg import XrAnchorRotationMode
     from scipy.spatial.transform import Rotation
 
-    monkeypatch.setattr(xr_anchor_manager, "XRCore", None)
     cfg = XrCfg(
         anchor_prim_path="/World/Robot",
         anchor_pos=(1.0, 2.0, -0.95),
@@ -74,19 +73,10 @@ def test_dynamic_external_anchor_commits_pose_before_input_and_preserves_reset(m
 
 
 def test_standalone_replay_without_kit_xr_preserves_anchor_fallback(monkeypatch):
-    monkeypatch.setattr(xr_anchor_manager, "XRCore", None)
     monkeypatch.setattr(xr_anchor_manager, "_xr_anchor_prim_exists", lambda _path: True)
     cfg = XrCfg(anchor_prim_path="/World/Robot", anchor_pos=(1.0, 2.0, 3.0))
     manager = xr_anchor_manager.XrAnchorManager(cfg)
     np.testing.assert_allclose(manager.get_world_matrix()[:3, 3], cfg.anchor_pos)
-
-
-def test_ovxr_session_does_not_borrow_an_available_kit_xr_core(monkeypatch):
-    core = MagicMock()
-    monkeypatch.setattr(xr_anchor_manager, "XRCore", core)
-    with use_stage(Usd.Stage.CreateInMemory()):
-        xr_anchor_manager.ExternalXrAnchor(XrCfg())
-    core.get_singleton.assert_not_called()
 
 
 @pytest.mark.parametrize("capability", ["none", "live-handles", "recorded-input-viewer"])
@@ -94,7 +84,6 @@ def test_public_device_exposes_dynamic_anchor_only_for_ovxr_session(monkeypatch,
     from isaaclab_teleop import isaac_teleop_device
     from isaaclab_teleop.isaac_teleop_cfg import IsaacTeleopCfg
 
-    monkeypatch.setattr(xr_anchor_manager, "XRCore", None)
     monkeypatch.setattr(isaac_teleop_device, "CommandHandler", MagicMock())
     lifecycle = MagicMock()
     monkeypatch.setattr(isaac_teleop_device, "TeleopSessionLifecycle", lifecycle)
@@ -102,7 +91,7 @@ def test_public_device_exposes_dynamic_anchor_only_for_ovxr_session(monkeypatch,
         pipeline_builder=lambda: None,
         xr_cfg=XrCfg(anchor_prim_path="/World/Robot"),
     )
-    kwargs = dict(use_kit_xr_bridge=False)
+    kwargs = dict()
     if capability == "live-handles":
         kwargs["external_oxr_handles_provider"] = lambda: None
     elif capability == "recorded-input-viewer":
@@ -120,7 +109,6 @@ def test_replay_reuses_real_stage_scoped_anchors_without_kit(monkeypatch, caplog
     """A second device must not recreate or overwrite the same USD anchor."""
     stage = Usd.Stage.CreateInMemory()
     cfg = XrCfg(anchor_pos=(1.0, 2.0, 3.0))
-    monkeypatch.setattr(xr_anchor_manager, "XRCore", None)
     with use_stage(stage):
         first = xr_anchor_manager.XrAnchorManager(cfg)
         first.cleanup()
@@ -141,7 +129,6 @@ def test_replay_refreshes_configured_static_anchor_on_the_same_stage(monkeypatch
     world = UsdGeom.Xform.Define(stage, "/World")
     world.AddTranslateOp().Set((2.0, -1.0, 0.5))
     world.AddRotateZOp().Set(90.0)
-    monkeypatch.setattr(xr_anchor_manager, "XRCore", None)
     first_cfg = XrCfg(anchor_pos=(1.0, 2.0, 3.0))
     next_cfg = XrCfg(anchor_pos=(-1.0, 0.5, 2.0), anchor_rot=(0.0, 0.0, 1.0, 0.0))
     with use_stage(stage):
@@ -162,7 +149,6 @@ def test_ovxr_session_rejects_an_unusable_stage_anchor(monkeypatch):
     """An invalid anchor must not silently misalign tracking and rendering."""
     stage = Usd.Stage.CreateInMemory()
     UsdGeom.Scope.Define(stage, "/World/XRAnchor")
-    monkeypatch.setattr(xr_anchor_manager, "XRCore", None)
     with use_stage(stage), pytest.raises(ValueError, match="is not transformable"):
         xr_anchor_manager.ExternalXrAnchor(XrCfg())
 
@@ -179,31 +165,3 @@ def test_static_external_anchor_keeps_its_configured_pose_across_reset():
     np.testing.assert_allclose(anchor.get_world_matrix(), expected, atol=1e-7)
     assert anchor.get_world_matrix().dtype == np.float32
     anchor.cleanup()
-
-
-def test_kit_anchor_clock_is_lazy_until_subsequent_smoothed_update(monkeypatch):
-    from isaaclab_teleop import xr_anchor_utils
-    from isaaclab_teleop.xr_cfg import XrAnchorRotationMode
-
-    cfg = XrCfg(anchor_prim_path=None)
-    core = MagicMock()
-    clock = MagicMock()
-    clock.instance.side_effect = AssertionError("unused simulation clock")
-    monkeypatch.setattr(xr_anchor_utils, "SimulationContext", clock)
-    stage = Usd.Stage.CreateInMemory()
-    UsdGeom.Xform.Define(stage, "/XRAnchor")
-    with use_stage(stage):
-        synchronizer = xr_anchor_utils.XrAnchorSynchronizer(core, cfg, "/XRAnchor")
-    synchronizer.sync_headset_to_anchor()
-    core.set_world_transform_matrix.assert_called_once()
-    clock.instance.assert_not_called()
-
-    cfg.anchor_rotation_mode = XrAnchorRotationMode.FOLLOW_PRIM_SMOOTHED
-    policy = xr_anchor_utils._XrAnchorPosePolicy(cfg)
-    dt = MagicMock(return_value=0.02)
-    policy.update(np.eye(4), dt)
-    dt.assert_not_called()
-    moved = np.eye(4)
-    moved[0, 3] = 2.0
-    policy.update(moved, dt)
-    dt.assert_called_once_with()

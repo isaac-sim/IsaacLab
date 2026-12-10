@@ -6,8 +6,8 @@
 name: Publish Docker Images
 
 on:
-  # Nightly build + publish from the default branch and release/3.0.0. No push
-  # triggers — workflow_dispatch also accepts any publishable branch.
+  # Build and publish the branches listed in CRON_BRANCHES nightly.
+  # workflow_dispatch also accepts any publishable branch.
   schedule:
     - cron: '0 2 * * *'  # 6pm PST / 7pm PDT
   workflow_dispatch:
@@ -20,12 +20,9 @@ on:
 permissions:
   contents: read
 
-# Branches the nightly cron publishes. Single source of truth — include only
-# active branches that receive new commits. Mirrors CRON_BRANCHES in
-# nightly-changelog.yml. Whitespace per entry is stripped.
 env:
   NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
-  CRON_BRANCHES: ${{ github.event.repository.default_branch }},release/3.0.0
+  CRON_BRANCHES: ${{ github.event.repository.default_branch }},release/3.0.0,release/3.1.0
 
 jobs:
   resolve-branches:
@@ -68,6 +65,8 @@ jobs:
           # Empty: follow whatever the Isaac Sim base image supports.
           platforms: ""
           build_args: --build-arg DOCKER_USER_HOME_ARG=/root
+          # Default-branch CI tests only the kit-less image.
+          branches: release/*
         - key: kitless
           # Same repository as the base image, distinguished by a tag suffix.
           tag_suffix: "-kitless"
@@ -77,6 +76,7 @@ jobs:
           # Ubuntu and the pinned build/runtime artifacts support both architectures.
           platforms: linux/amd64,linux/arm64
           build_args: --build-arg DOCKER_USER_HOME_ARG=/home/isaaclab
+          branches: "*"
     concurrency:
       group: publish-images-${{ matrix.branch }}-${{ matrix.image.key }}
       cancel-in-progress: true
@@ -151,10 +151,11 @@ jobs:
         DOCKERFILE="${{ matrix.image.dockerfile }}"
         SUFFIX="${{ matrix.image.tag_suffix }}"
 
-        # Not every publishable branch carries every Dockerfile. A branch cut
-        # before an image was introduced skips it instead of failing the run.
-        if [ ! -f "$DOCKERFILE" ]; then
-          echo "🟠 $DOCKERFILE does not exist on '$BRANCH_NAME'; nothing to publish."
+        # Not every publishable branch publishes every image: a branch outside the
+        # image's branches skips it, and so does a branch cut before the image was
+        # introduced, instead of failing the run.
+        if [[ "$BRANCH_NAME" != ${{ matrix.image.branches }} ]] || [ ! -f "$DOCKERFILE" ]; then
+          echo "🟠 '$BRANCH_NAME' does not publish $DOCKERFILE; nothing to publish."
           exit 0
         fi
 

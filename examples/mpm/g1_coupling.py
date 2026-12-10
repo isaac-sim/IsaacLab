@@ -197,8 +197,8 @@ def _kinematic_box(
     contact_margin: float,
 ) -> Any:
     """Create one visible kinematic collider."""
-    from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
     from isaaclab_newton.sim.schemas import NewtonCollisionCfg
+    from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import RigidObjectCfg
@@ -487,7 +487,6 @@ def main() -> None:
     logger.info("Configured G1 rigid/MPM environment; launching visualizer.")
     env_cfg.seed = args_cli.seed
     agent_cfg.seed = args_cli.seed
-    env_cfg.sim.device = args_cli.device
 
     with launch_simulation(env_cfg, args_cli):
         agent_cfg.device = env_cfg.sim.device

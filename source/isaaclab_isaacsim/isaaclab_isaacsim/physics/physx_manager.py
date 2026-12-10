@@ -443,23 +443,12 @@ class PhysxManager(PhysicsManager):
         omni.kit.app.get_app().update()
         sim.set_setting("/app/player/playSimulations", True)  # type: ignore[union-attr]
 
-        # Register the headless video pump as a render callback so it fires after each
-        # visualizer step without depending on the now-deleted recording_hooks module.
-        from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import (  # noqa: PLC0415
-            pump_kit_app_for_headless_video_render_if_needed,
-        )
-
-        _sim = self._sim
-        _sim.add_render_callback(
-            "physx_headless_video_pump", lambda _: pump_kit_app_for_headless_video_render_if_needed(_sim), order=-10
-        )
-
     @classmethod
     def fix_articulation_root(cls, articulation_prim: Any, stage: Any = None) -> Any:
         """Fix and normalize an articulation root for the PhysX parser."""
         root = super().fix_articulation_root(articulation_prim, stage)
         if root.HasAPI(UsdPhysics.RigidBodyAPI):
-            return cls._relocate_articulation_root(
+            return cls.relocate_articulation_root(
                 root,
                 companion_schema="PhysxArticulationAPI",
                 companion_namespace="physxArticulation",
@@ -530,16 +519,16 @@ class PhysxManager(PhysicsManager):
         """Kit/Replicator perspective video capture."""
         return "kit"
 
-    def step(self) -> None:
+    def step(self) -> int:
         """Step the physics simulation."""
         sim = self._sim
         if sim is None:
-            return
+            return 0
 
         if self._anim_recorder and self._anim_recorder.enabled and self._anim_recorder.update():
             logger.warning("Animation recording finished. Shutting down.")
             omni.kit.app.get_app().shutdown()
-            return
+            return 0
 
         physx_sim = omni.physx.get_physx_simulation_interface()
         physx_sim.simulate(sim.cfg.dt, 0.0)
@@ -552,6 +541,7 @@ class PhysxManager(PhysicsManager):
             torch.cuda.set_device(device)
 
         self.raise_callback_exception_if_any()
+        return 1
 
     def play(self) -> None:
         """Start or resume the timeline."""

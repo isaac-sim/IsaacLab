@@ -12,6 +12,8 @@ import json
 from pathlib import Path
 from types import ModuleType
 
+import jsonschema
+
 _MODULE_PATH = Path(__file__).with_name("junit_to_omni_github_results.py")
 _RESULT_PATH = "_testoutput/test_results.json"
 
@@ -82,6 +84,11 @@ def test_convert_junit_populates_github_metadata_and_failure_details(tmp_path: P
 
     assert passed["passed"] is True
     assert "message" not in passed
+
+    payload = json.loads((output_dir / _RESULT_PATH).read_text(encoding="utf-8"))
+    payload["tests"][0]["custom"] = {"benchmark": {"num_envs": 4096, "counts": [1, 2], "config": {"seed": 42}}}
+    schema = json.loads(_MODULE_PATH.with_name("result-json.schema.json").read_text(encoding="utf-8"))
+    jsonschema.validate(payload, schema)
 
 
 def test_convert_junit_marks_xfail_as_unreliable(tmp_path: Path) -> None:

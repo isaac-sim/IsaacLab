@@ -29,10 +29,10 @@ Run the packaged ``markers`` example:
 
       .. code-block:: bash
 
-          uv run --extra isaacsim isaaclab example markers
+          uv run --extra ov isaaclab example markers
 
-Pass ``--visualizer newton_gl`` (or another supported backend) to switch visualizers; defaults
-to ``kit``.
+The example opens the Newton visualizer with the RTX rendering toggle. To open it without the RTX toggle,
+pass ``--viz newton``.
 
 .. figure:: ../_static/demos/markers.jpg
    :width: 100%

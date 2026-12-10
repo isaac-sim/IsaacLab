@@ -72,8 +72,8 @@ if args_cli.backend == "newton_vbd":
         density=density,
     )
 else:
-    from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg
-    from isaaclab_isaacsim.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
+    from isaaclab_ov.sim.schemas import PhysxCollisionCfg
+    from isaaclab_ov.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
 
     collision_props = [PhysxCollisionCfg(rest_offset=0.0, contact_offset=0.001)]
     physics_material = PhysxDeformableBodyMaterialCfg(
@@ -178,7 +178,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
 
 def main():
     """Main function."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
     scene_cfg = DeformableSceneCfg(num_envs=4, env_spacing=0.5)
     with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli) as physics_cfg:
         if args_cli.backend == "newton_vbd":

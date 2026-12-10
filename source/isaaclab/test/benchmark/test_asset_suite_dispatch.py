@@ -59,7 +59,6 @@ def test_provider_lookup_rejects_unknown_selection(physics: str, component: str,
     ("variant", "family"),
     (
         ("physx", "physx"),
-        ("isaacsim_physx", "physx"),
         ("ovphysx", "ovphysx"),
         ("newton_mjwarp", "newton"),
         ("newton_kamino", "newton"),

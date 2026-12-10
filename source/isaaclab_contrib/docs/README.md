@@ -297,7 +297,7 @@ tactile_sensor_cfg = VisuoTactileSensorCfg(
 
 ```python
 from isaaclab.assets import ArticulationCfg
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxCollisionCfg, PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxCollisionCfg, PhysxRigidBodyCfg
 
 robot_cfg = ArticulationCfg(
     prim_path="{ENV_REGEX_NS}/Robot",

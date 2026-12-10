@@ -28,9 +28,9 @@ import warp as wp
 # the optional ovphysx wheel. Skip the OVPhysX tests gracefully in that case.
 pytest.importorskip("ovphysx.types", reason="ovphysx wheel not installed")
 
-from isaaclab_isaacsim.sim.schemas import PhysxJointCfg  # noqa: E402
 from isaaclab_ov import tensor_types as TT  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+from isaaclab_ov.sim.schemas import PhysxJointCfg  # noqa: E402
 from joint_wrench_contract import (  # noqa: E402, F401
     assert_sensors_reject_partial_environment_coverage,
     test_joint_wrench_body_ordering,
@@ -155,14 +155,25 @@ def test_data_before_init_is_none():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-def test_initialization_and_shapes(sim, device):
-    """Sensor initializes on sim reset and exposes correctly-shaped buffers."""
+@pytest.mark.parametrize("device,shared", [("cuda:0", True), ("cpu", False)])
+def test_initialization_and_shapes(sim, device, shared):
+    """Shared wrench state precedes public callbacks while owned priorities stay unchanged."""
     scene = InteractiveScene(_SingleJointSceneCfg(num_envs=2))
-    sim.reset()
-
     robot: Articulation = scene["robot"]
     sensor: JointWrenchSensor = scene["wrench"]
+    if shared:
+        from isaaclab_ov.stage import OvstageBackendCfg
+
+        sim.get_or_create_backend(OvstageBackendCfg(populate_physics=True, defer_render_copies=True))
+    ready = []
+    from isaaclab.physics import PhysicsEvent
+
+    sim.backend_manager.register_callback(
+        lambda _: ready.append(sensor.is_initialized), PhysicsEvent.PHYSICS_READY, order=-1000
+    )
+    sim.reset()
+    assert ready == [shared]
+    assert sensor.is_initialized
     sim.step()
     scene.update(sim.get_physics_dt())
 

@@ -291,11 +291,12 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
             continue
         shapes = {label: index for index, label in enumerate(source_builders[source].shape_label)}
         for path, (bodies, _) in imported["path_cable_map"].items():
-            if imported["path_cable_attrs"][path]["closed"]:
-                continue
             if len(UsdGeom.BasisCurves(stage.GetPrimAtPath(path)).GetCurveVertexCountsAttr().Get()) != 1:
                 continue
-            cables[path] = [shapes[f"{path}_edge_capsule_{segment}"] for segment in range(len(bodies))]
+            cables[path] = (
+                [shapes[f"{path}_edge_capsule_{segment}"] for segment in range(len(bodies))],
+                imported["path_cable_attrs"][path]["closed"],
+            )
     if newton_physics:
         for entry in entries:
             ancestors = reversed(Sdf.Path(entry.root_path).GetPrefixes())
@@ -305,14 +306,15 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
             color = resolve_display_color(stage, entry.vis_mesh_path)
             for source in owners:
                 add_deformable_from_usd(source, stage, entry, color)
-        global_sites, source_sites, root_sites = sim.backend_manager.inject_sites(builder, source_builders)
+        global_sites, source_sites = sim.backend_manager.inject_sites(builder, source_builders)
     else:
         add_visual_deformables_to_sources(source_builders, stage, entries)
         # Clear imported filters before merging into a fresh, compact final filter store.
         for imported in source_builders.values():
             imported.shape_collision_filter_pairs = []
             imported.shape_collision_group[:] = [0] * imported.shape_count
-        global_sites, source_sites, root_sites = {}, {}, {}
+            imported.joint_collision_filter_parent[:] = [False] * imported.joint_count
+        global_sites, source_sites = {}, {}
 
     particle_ranges, visual_ranges, cable_bindings = {}, {}, {}
     # The USD importer owns simulation ranges; MPM's spawner authors a separate visible point prim.
@@ -325,15 +327,18 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
     }
 
     def record_geometry(source: str, destination: str, shape_offset: int, particle_offset: int) -> None:
-        for path, shapes in source_cables[source].items():
-            cable_bindings[cloner_path.rebase(path, source, destination)] = [shape_offset + shape for shape in shapes]
+        for path, (shapes, closed) in source_cables[source].items():
+            cable_bindings[cloner_path.rebase(path, source, destination)] = (
+                [shape_offset + shape for shape in shapes],
+                closed,
+            )
         for path, (start, end) in import_results[source]["path_particle_map"].items():
             native_range = (particle_offset + start, end - start)
             particle_ranges[cloner_path.rebase(path, source, destination)] = native_range
             if path in particle_visual_paths:
                 visual_ranges[cloner_path.rebase(particle_visual_paths[path], source, destination)] = native_range
 
-    options = dict(env_ids=env_ids, source_site_indices=source_sites, env_root_sites=root_sites)
+    options = dict(env_ids=env_ids, source_site_indices=source_sites)
     options["per_world_builder_hooks"] = _PER_WORLD_BUILDER_HOOKS if newton_physics else ()
     has_geometry = any(source_cables.values()) or any(result["path_particle_map"] for result in import_results.values())
     options["source_builder_added"] = record_geometry if has_geometry else None
@@ -359,7 +364,9 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
             source_builders=retained_sources,
             particle_ranges=particle_ranges,
             cable_bindings=cable_bindings,
-            cable_scales={index: builder.shape_scale[index] for shapes in cable_bindings.values() for index in shapes},
+            cable_scales={
+                index: builder.shape_scale[index] for shapes, _ in cable_bindings.values() for index in shapes
+            },
             geometry_batches=batches,
             initial_body_variants=initial_body_variants,
         )

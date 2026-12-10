@@ -22,7 +22,7 @@ from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
 
-pytestmark = [pytest.mark.kitless, pytest.mark.rendering]
+pytestmark = pytest.mark.rendering
 
 
 @configclass

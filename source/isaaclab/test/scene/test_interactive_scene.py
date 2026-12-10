@@ -3,16 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
+import functools
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab import cloner
@@ -22,11 +19,23 @@ from isaaclab.cloner import CloneCfg
 from isaaclab.markers import SPHERE_MARKER_CFG, VisualizationMarkers
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
-from isaaclab.sim import build_simulation_context
+from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.utils import configclass, instantiate, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
+
+
+@pytest.fixture(autouse=True)
+def _default_ovphysx_cfg(monkeypatch):
+    """Default freshly constructed SimulationCfg instances inside build_simulation_context to OvPhysxCfg."""
+    monkeypatch.setattr(
+        "isaaclab.sim.simulation_context.SimulationCfg",
+        functools.partial(SimulationCfg, physics=OvPhysxCfg()),
+    )
 
 
 @configclass
@@ -282,47 +291,6 @@ def test_empty_scene_leaves_clone_lifecycle_to_caller():
             np.testing.assert_allclose(
                 sim_utils.resolve_prim_pose(scene.stage.GetPrimAtPath(env_template.format(env_id)))[0], position
             )
-
-
-@pytest.mark.parametrize("device", ["cuda:0"])
-def test_scene_registers_physx_replicator(device, setup_scene, monkeypatch):
-    """Scenes always register the PhysX replicator, and all environments simulate correctly."""
-    physx_replicate_module = pytest.importorskip("isaaclab_isaacsim.cloner.replicate")
-
-    register_calls: list = []
-    real_get_iface = physx_replicate_module.get_physx_replicator_interface
-
-    class SpyInterface:
-        def __init__(self, real):
-            self._real = real
-
-        def register_replicator(self, *args, **kwargs):
-            register_calls.append(args)
-            return self._real.register_replicator(*args, **kwargs)
-
-        def __getattr__(self, name):
-            return getattr(self._real, name)
-
-    monkeypatch.setattr(
-        physx_replicate_module, "get_physx_replicator_interface", lambda: SpyInterface(real_get_iface())
-    )
-
-    make_scene, sim = setup_scene
-    scene_cfg = make_scene(num_envs=3)
-    scene = InteractiveScene(scene_cfg)
-    if not scene.physics_backend.startswith("physx"):
-        pytest.skip("PhysX replicator registration is only meaningful on a PhysX backend.")
-    sim.reset()
-
-    assert len(register_calls) > 0
-    # all environments exist and simulate
-    assert scene["rigid_obj"].data.root_pos_w.torch.shape[0] == 3
-    assert scene["robot"].data.joint_pos.torch.shape[0] == 3
-    for _ in range(2):
-        sim.step()
-        scene.update(sim.get_physics_dt())
-    assert torch.isfinite(scene["rigid_obj"].data.root_pos_w.torch).all()
-    assert torch.isfinite(scene["robot"].data.joint_pos.torch).all()
 
 
 def test_collect_asset_cfgs_preserves_declarations_and_resolves_namespaces():

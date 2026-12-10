@@ -7,8 +7,9 @@ Streaming a camera view in a visualizer
 
 .. currentmodule:: isaaclab
 
-Display ground-truth camera frames from many environments in one live visualizer panel. For how the view works and which visualizers support it, see
-:ref:`visualization-streaming-camera-view`.
+This guide shows how to show ground-truth camera frames from many environments in one live
+panel of a visualizer, and how to add a view that follows a robot (see :ref:`how-to-visualizer-tracking-cameras`).
+For how the view works and which visualizers support it, see :ref:`visualization-streaming-camera-view`.
 
 
 Sharing a view with recording
@@ -125,6 +126,7 @@ for dual monitoring.
 The **Newton** visualizer has a **Camera Source** selector in the sidebar. Selecting a scene camera displays
 its tiled output in the main viewport instead of rendering a perspective view behind it.
 Selecting a perspective camera restores interactive scene rendering and picking.
+A tracking camera is listed as **Tracking Camera**; see :ref:`how-to-visualizer-tracking-cameras`.
 
 Without an explicit ``cameras`` list, Newton starts in perspective and offers scene cameras
 that provide every requested ``streaming_gt_types`` channel. An explicit
@@ -244,13 +246,57 @@ Unselected cameras are still allocated and may render if another consumer reads 
 scene uses eager sensor updates. ``streaming_envs`` selects displayed tiles, not capture work.
 
 
+.. _how-to-visualizer-tracking-cameras:
+
+Tracking cameras that follow a robot
+------------------------------------
+
+A ``TrackingCameraCfg`` frames an environment or follows an asset in it. Its ``eye`` and ``lookat`` are
+offsets [m] from the environment origin, or from the tracked asset, so it frames the robot wherever the scene puts
+it. In the OpenGL renderer the visualizer renders it from its own camera, so nothing is added to the scene and the view
+keeps the viewport's markers and shadows. In RTX the window follows it by moving the OVRTX viewer camera, which is a
+camera in the scene, and OpenGL shadows do not apply.
+
+.. code-block:: python
+
+   from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
+
+   env_cfg.sim.visualizer_cfgs = VisualizerCfg(
+       cameras=[
+           TrackingCameraCfg(
+               eye=(1.8, -3.0, 1.1),
+               lookat=(0.15, 0.0, 0.0),
+               track_path="robot",
+               follow_heading=True,
+               heading_smoothing_time_constant=0.2,
+           )
+       ],
+   )
+
+* ``env_index``: the environment to frame or follow; defaults to the middle one.
+* ``track_path``: a scene asset (``"robot"``) or one of its bodies (``"robot/base"``). Without it, the view stays
+  fixed in the environment.
+* ``follow_heading``: rotate the offsets with the asset's yaw, keeping the horizon level.
+  ``heading_smoothing_time_constant`` [s] damps rapid turns.
+
+A free view at the visualizer's own ``eye`` and ``lookat`` is added before the first tracking camera, so the
+interactive camera stays free.
+
+* **Newton:** **Camera Source** lists the tracking camera as **Tracking Camera** beside **Perspective**, and the
+  window follows it in both the OpenGL and RTX renderers. A **Tracking Camera** group edits its environment, asset,
+  body, eye, look-at, focal length and heading settings while it runs; **Reset to Task Default** restores the
+  declaration. Record it with ``--video viz:newton:tracking``, whichever view the window shows. Plain
+  ``--video viz:newton`` records whichever renderer the window shows.
+* **Kit**, **Viser** and **Rerun** ignore tracking cameras.
+
+
 Examples
 --------
 
 Running ``run_tiled_camera_visualizer.py`` demonstrates two ways to use the streaming camera
 view:
 
-- scene-declared cameras attached to AnymalD robot bases, shown in the Kit visualizer
+- scene-declared cameras attached to AnymalD robot bases, shown in the Newton visualizer with RTX
 - streaming from existing wrist-mounted robot cameras, shown in the Newton visualizer
 
 
@@ -280,16 +326,16 @@ The script adds a ``CameraCfg`` beneath each robot's base before constructing th
 Its offset defines the view relative to the base, so the camera follows the robot through the
 normal sensor lifecycle. Of the 256 environments, 12 are sampled for display.
 
+In the Newton sidebar, use **Camera Source** to switch between **Perspective** and
+**StreamingCamera (RGB sensor)**, which shows the tiled camera feed.
+
 .. raw:: html
 
-   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block;">
-     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_kit_anymal_interactive.mp4" type="video/mp4">
+   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block;"
+          aria-label="Newton RTX viewer switching from the AnymalD perspective view to 12 robot-mounted camera feeds">
+     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_newton_anymal.mp4" type="video/mp4">
    </video>
-   <p class="viz-cap">Kit visualizer: interactive viewport</p>
-   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block; margin-top:1em;">
-     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_kit_anymal_tiled.mp4" type="video/mp4">
-   </video>
-   <p class="viz-cap">Kit visualizer: streaming camera view</p>
+   <p class="viz-cap">Newton visualizer: switching from the perspective view to the tiled camera feed</p>
 
 
 Example 2: Streaming from Robot-Mounted Cameras
@@ -320,16 +366,10 @@ the right wrist camera at ``/World/envs/env_.*/Robot/right_arm_camera_sim_view_f
 edit the script's ``cameras=[SceneCameraCfg(...)]`` selection to show a different camera. Of the
 25 environments, 12 camera feeds are shown by default.
 
-.. raw:: html
-
-   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block;">
-     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_newton_galbot_interactive.mp4" type="video/mp4">
-   </video>
-   <p class="viz-cap">Newton visualizer: interactive viewport</p>
-   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block; margin-top:1em;">
-     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_newton_galbot_tiled.mp4" type="video/mp4">
-   </video>
-   <p class="viz-cap">Newton visualizer: streaming camera view</p>
+The Newton window opens on this camera, listed in **Camera Source** as
+**right_camera (RGB + depth sensor)**. Below it, the **Camera Sensor** controls select the
+**Channel** and the number of **Tiled Envs**; with one tile, **Environment** selects which
+environment's feed is shown.
 
 
 Configuration

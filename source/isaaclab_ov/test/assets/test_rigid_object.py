@@ -31,11 +31,11 @@ from pxr import UsdPhysics
 
 pytest.importorskip("ovphysx.types", reason="ovphysx wheel not installed")
 
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
-from isaaclab_isaacsim.sim.spawners.materials import PhysxRigidBodyMaterialCfg  # noqa: E402
 from isaaclab_ov import tensor_types as TT  # noqa: E402
 from isaaclab_ov.assets import RigidObject, RigidObjectCollection  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
+from isaaclab_ov.sim.spawners.materials import PhysxRigidBodyMaterialCfg  # noqa: E402
 
 import isaaclab.sim as sim_utils  # noqa: E402
 from isaaclab import cloner  # noqa: E402
@@ -390,6 +390,20 @@ def test_rigid_object_real_ovphysx_seams(scene: _RigidScene) -> None:
         assert not composer.active
         assert torch.count_nonzero(composer.composed_force.torch) == 0
         assert torch.count_nonzero(composer.composed_torque.torch) == 0
+
+    # A product of inertia makes OVPhysX re-derive the principal axes; the COM caches follow without a step.
+    rigid_object.data.body_com_quat_w  # primes the world-frame COM cache before the inertia write
+    inertias = rigid_object.data.body_inertia.torch.clone()
+    inertias[..., [1, 3]] = 0.25 * inertias[..., [0]]
+    rigid_object.set_inertias_index(inertias=wp.from_torch(inertias, dtype=wp.float32))
+    torch.testing.assert_close(
+        rigid_object.data.body_com_quat_b.torch[:, 0],
+        wp.to_torch(rigid_object.root_view.get_attribute(TT.RIGID_BODY_COM_POSE)).to(device)[:, 3:7],
+    )
+    torch.testing.assert_close(
+        rigid_object.data.body_com_quat_w.torch,
+        quat_mul(rigid_object.data.body_link_quat_w.torch, rigid_object.data.body_com_quat_b.torch),
+    )
 
 
 @pytest.mark.parametrize("scene", test_devices(), indirect=True)

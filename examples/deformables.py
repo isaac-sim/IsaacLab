@@ -23,7 +23,7 @@ parser = argparse.ArgumentParser(
 parser.add_argument(
     "--physics",
     default="newton_vbd",
-    choices=["isaacsim_physx", "newton_vbd", "ovphysx"],
+    choices=["newton_vbd", "ovphysx"],
     help="Physics backend.",
 )
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
@@ -62,11 +62,11 @@ if args_cli.physics == "newton_vbd":
     # Newton needs no deformable-body attributes; an empty slot still creates the deformable body
     DEFORMABLE_BODY_PROPS = []
 else:
-    from isaaclab_isaacsim.sim.schemas import PhysxDeformableBodyCfg
-    from isaaclab_isaacsim.sim.spawners.materials import (
+    from isaaclab_ov.sim.schemas import PhysxDeformableBodyCfg
+    from isaaclab_ov.sim.spawners.materials import (
         PhysxDeformableBodyMaterialCfg as VolumeDeformableMaterialCfg,
     )
-    from isaaclab_isaacsim.sim.spawners.materials import (
+    from isaaclab_ov.sim.spawners.materials import (
         PhysxSurfaceDeformableBodyMaterialCfg as SurfaceDeformableMaterialCfg,
     )
 
@@ -232,7 +232,7 @@ def run_simulator(sim: "sim_utils.SimulationContext", entities: dict[str, "Defor
 
 def main():
     """Main function."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
     with launch_simulation(sim_cfg, args_cli) as physics_cfg:
         # Tune the CLI-selected backend for this example.
         if args_cli.physics == "newton_vbd":

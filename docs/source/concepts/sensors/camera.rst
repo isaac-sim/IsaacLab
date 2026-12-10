@@ -28,25 +28,18 @@ when the renderer must be fixed:
 
 .. list-table::
    :header-rows: 1
-   :widths: 34 23 43
+   :widths: 40 60
 
    * - Renderer configuration
-     - Requires Isaac Sim
      - Characteristics
-   * - :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg`
-     - Yes
-     - Replicator and RTX rendering through Isaac Sim
    * - :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`
-     - No
      - Kit-less RTX rendering through ``isaaclab_ov``
    * - :class:`~isaaclab_newton.renderers.NewtonWarpRendererCfg`
-     - No
      - Kit-less Warp rasterization through Newton
 
 For an environment that exposes renderer presets, select the renderer at launch instead of editing
 the scene configuration. Pass ``physics=`` and ``renderer=`` together, since the renderer must match
-your setup path. The command below is for the kit-less Newton path; for Isaac Sim, use
-``physics=isaacsim_physx renderer=isaacsim_rtx`` with ``--extra isaacsim``. See
+your setup path. The command below is for the kit-less Newton path. See
 :doc:`/source/how-to/configure_rendering` for each pairing:
 
 .. tab-set::
@@ -202,19 +195,19 @@ by its :class:`~isaaclab.renderers.RenderBufferSpec`.
 non-colorized segmentation uses one ``int32`` ID channel. Label and prim-path mappings are stored in
 ``camera_data.info[output_name]``.
 
-.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/renderers/camera_renderer_isaac_rtx.webp
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/renderers/camera_renderer_ovrtx.webp
    :align: center
    :figwidth: 100%
    :alt: RGB camera output
 
-   Isaac RTX RGB output. The animation shows the six material spheres falling onto the table.
+   OVRTX RGB output. The animation shows the six material spheres falling onto the table.
 
-.. figure:: ../../_static/overview/sensors/camera-renderer-isaac-rtx-depth.png
+.. figure:: ../../_static/overview/sensors/camera-renderer-ovrtx-depth.png
    :align: center
    :figwidth: 100%
    :alt: Depth camera output
 
-   Isaac RTX depth output. Display colors encode optical-axis distance; the sensor returns metric
+   OVRTX depth output. Display colors encode optical-axis distance; the sensor returns metric
    values [m].
 
 .. _camera-supported-annotators:
@@ -227,42 +220,33 @@ Supported outputs vary by renderer. See the table below and the
 
 .. list-table::
    :header-rows: 1
-   :widths: 38 20 20 22
+   :widths: 40 30 30
 
    * - Output
-     - Isaac RTX
      - OVRTX
      - Newton Warp and OptiX
    * - ``rgb``, ``rgba``, ``rgb_hdr``
      - Yes
      - Yes
-     - Yes
    * - ``depth`` and both distance outputs
-     - Yes
      - Yes
      - Yes
    * - ``normals``
      - Yes
      - Yes
-     - Yes
    * - ``albedo``
-     - Isaac Sim 6.0+
      - Yes
      - Yes
    * - ``motion_vectors``
-     - Yes
      - Yes
      - No
    * - semantic and instance segmentation
      - Yes
      - Yes
-     - Yes
    * - ``instance_id_segmentation_fast``
-     - Yes
      - No
      - No
    * - ``simple_shading_*`` modes
-     - Isaac Sim 6.0+
      - Yes
      - No
 
@@ -270,27 +254,27 @@ Querying an unsupported output fails during camera initialization. Renderer conf
 semantic filters, segmentation colorization, and depth clipping where those options are
 backend-specific.
 
-.. figure:: ../../_static/overview/sensors/camera-renderer-isaac-rtx-normals.png
+.. figure:: ../../_static/overview/sensors/camera-renderer-ovrtx-normals.png
    :align: center
    :figwidth: 100%
    :alt: Camera surface-normal output
 
-   Isaac RTX normals output. Red, green, and blue encode the surface normal X, Y, and Z components.
+   OVRTX normals output. Red, green, and blue encode the surface normal X, Y, and Z components.
 
-.. figure:: ../../_static/overview/sensors/camera-renderer-isaac-rtx-semantic-segmentation.png
+.. figure:: ../../_static/overview/sensors/camera-renderer-ovrtx-semantic-segmentation.png
    :align: center
    :figwidth: 100%
    :alt: Semantic segmentation output
 
-   Isaac RTX semantic segmentation. One color represents each class: the six spheres share one
+   OVRTX semantic segmentation. One color represents each class: the six spheres share one
    class, while the table and backdrop use separate classes.
 
-.. figure:: ../../_static/overview/sensors/camera-renderer-isaac-rtx-instance-segmentation.png
+.. figure:: ../../_static/overview/sensors/camera-renderer-ovrtx-instance-segmentation.png
    :align: center
    :figwidth: 100%
    :alt: Instance segmentation output
 
-   Isaac RTX instance segmentation. Each sphere receives its own color, distinguishing objects
+   OVRTX instance segmentation. Each sphere receives its own color, distinguishing objects
    that share the same semantic class.
 
 Background color
@@ -396,7 +380,7 @@ discover ``ppisp:*`` attributes on a camera prim.
 camera anywhere on the stage. Discovery happens once during camera construction; if it finds no
 PPISP attributes, the camera logs a warning and runs without PPISP. It then keeps the renderer's
 color output, and ``CameraCfg.exposure`` still applies. ``CameraCfg.isp_cfg`` is deprecated and
-forwards its value to this processor; with Isaac RTX and OVRTX it also sets neutral exposure, and a
+forwards its value to this processor; with OVRTX it also sets neutral exposure, and a
 discovery mode that finds no PPISP attributes changes nothing.
 
 A static configuration is shared by all cloned views in one camera batch; controller weights may
@@ -405,7 +389,7 @@ configuration and discovered USD attributes are fixed for the camera lifetime.
 
 .. important::
 
-   PPISP applies its own exposure, so with Isaac RTX and OVRTX the camera needs
+   PPISP applies its own exposure, so with OVRTX the camera needs
    ``exposure=ExposureCfg(mode="neutral")``; otherwise camera construction raises an error rather than
    change the exposure. Neutral exposure disables RTX auto-exposure, authors unit ``exposure:*`` values,
    and applies the ``OmniRtxCameraAutoExposureAPI_1`` and ``OmniRtxCameraExposureAPI_1`` schemas on every
@@ -413,10 +397,9 @@ configuration and discovered USD attributes are fixed for the camera lifetime.
    of the camera. Do not combine PPISP with separately authored RTX tonemapping settings. The Newton Warp
    and OptiX renderers apply no exposure, so they do not need the setting.
 
-Run the ``ppisp-camera`` example for a complete PPISP workflow. It supports
-``--renderer newton_warp`` (Newton Warp, the default) and ``--renderer isaac_rtx`` (Isaac RTX).
-The example runs 0 warmup steps for Newton Warp and 32 for Isaac RTX before saving images; override
-this with ``--warmup_steps``.
+Run the ``ppisp-camera`` example for a complete PPISP workflow. It renders with
+``--renderer newton_warp`` (Newton Warp). The example runs 0 warmup steps before saving images;
+override this with ``--warmup_steps``.
 
 .. tab-set::
    :sync-group: os
@@ -430,7 +413,7 @@ this with ``--warmup_steps``.
              --renderer newton_warp --max_steps 60
 
          uv run --extra isaacsim isaaclab example ppisp-camera \
-             --input_scene /path/to/scene.usd --renderer isaac_rtx \
+             --input_scene /path/to/scene.usd --renderer newton_warp \
              --camera_prim_path /usd/path/to/camera --max_steps 60
 
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
@@ -442,7 +425,7 @@ this with ``--warmup_steps``.
              --renderer newton_warp --max_steps 60
 
          uv run --extra isaacsim isaaclab example ppisp-camera ^
-             --input_scene C:/path/to/scene.usd --renderer isaac_rtx ^
+             --input_scene C:/path/to/scene.usd --renderer newton_warp ^
              --camera_prim_path /usd/path/to/camera --max_steps 60
 
 ``--input_scene`` accepts a local path or URL to a USD or USDZ scene containing the Gaussian PPISP
@@ -452,7 +435,7 @@ sample from ``ISAAC_NUCLEUS_DIR``.
 ``--camera_prim_path`` is an optional absolute USD prim path in the input scene; in both commands
 above, replace ``/usd/path/to/camera`` with the path of a camera in your scene. The prim must exist,
 have type ``Camera``, and carry ``ppisp:*`` attributes. If omitted, the example selects the first
-camera with PPISP attributes. For both renderers, the input scene must have a ``defaultPrim`` and
+camera with PPISP attributes. The input scene must have a ``defaultPrim`` and
 the camera must be a descendant of it (for example, a camera at ``/World/Cameras/front_cam`` requires
 ``/World`` as the ``defaultPrim``).
 
@@ -478,7 +461,7 @@ A runnable camera example is available as ``camera``:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab example camera
+   uv run --extra ov isaaclab example camera
 
 For saving output to disk, see :doc:`/source/how-to/save_camera_output`. For renderer selection
 and customization, see :doc:`/source/how-to/configure_rendering`.

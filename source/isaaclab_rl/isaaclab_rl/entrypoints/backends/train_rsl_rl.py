@@ -134,7 +134,7 @@ def _run(args_cli: argparse.Namespace) -> None:
                 convert_marl_to_single_agent=isinstance(env_cfg, DirectMARLEnvCfg),
             )
             cleanup.callback(lambda: close_env(env))
-            env = wrap_sensor_capture(env, rank_dir, args_cli)
+            env = wrap_sensor_capture(env, rank_dir, args_cli, logger_images=True)
 
             screen.stage("Preparing agent")
             start_time = time.time()

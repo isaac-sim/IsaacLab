@@ -5,10 +5,13 @@
 
 """Tests for logging utilities."""
 
+import io
 import logging
 import os
 import re
+import sys
 import tempfile
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -16,7 +19,7 @@ import pytest
 import isaaclab.utils.logger as logger_module
 from isaaclab.utils.logger import ColoredFormatter, RateLimitFilter, configure_logging
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.windows_ci]
 
 
 # Fixtures
@@ -42,9 +45,9 @@ Tests for the ColoredFormatter class.
     [
         (logging.DEBUG, "\033[0m"),
         (logging.INFO, "\033[0m"),
-        (logging.WARNING, "\033[33m"),
-        (logging.ERROR, "\033[31m"),
-        (logging.CRITICAL, "\033[1;31m"),
+        (logging.WARNING, "\033[1;93m"),
+        (logging.ERROR, "\033[1;91m"),
+        (logging.CRITICAL, "\033[1;91m"),
     ],
 )
 def test_level_formatting(test_message, level, color):
@@ -203,8 +206,11 @@ Tests for the configure_logging function.
 """
 
 
-def test_configure_logging_basic():
+def test_configure_logging_basic(monkeypatch):
     """Test basic configure_logging functionality without file logging."""
+    # stdout is not a terminal, as in a pipe or a redirected log, and the environment does not force colors
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
     # Setup logger without file logging
     logger = configure_logging(logging_level="INFO", save_logs_to_file=False)
 
@@ -217,10 +223,10 @@ def test_configure_logging_basic():
     # Should have exactly one handler (stream handler)
     assert len(logger.handlers) == 1
 
-    # Stream handler should have ColoredFormatter
+    # Stream handler should print without color codes, because stdout is not a terminal
     stream_handler = logger.handlers[0]
     assert isinstance(stream_handler, logging.StreamHandler)
-    assert isinstance(stream_handler.formatter, ColoredFormatter)
+    assert not isinstance(stream_handler.formatter, ColoredFormatter)
     assert stream_handler.level == logging.INFO
 
     # Should have RateLimitFilter
@@ -230,8 +236,10 @@ def test_configure_logging_basic():
     assert rate_filter.interval == 5
 
 
-def test_configure_logging_with_file():
+def test_configure_logging_with_file(monkeypatch):
     """Test configure_logging with file logging in a custom (nested) directory and that reconfiguring releases it."""
+    fixed_time = datetime(2026, 1, 1, 12, 0, 0)
+    monkeypatch.setattr(logger_module, "datetime", SimpleNamespace(now=lambda: fixed_time))
     with tempfile.TemporaryDirectory() as temp_dir:
         custom_log_dir = os.path.join(temp_dir, "custom_logs")
         logger = configure_logging(logging_level="DEBUG", save_logs_to_file=True, log_dir=custom_log_dir)
@@ -247,7 +255,6 @@ def test_configure_logging_with_file():
             # Check stream handler
             stream_handler = logger.handlers[0]
             assert isinstance(stream_handler, logging.StreamHandler)
-            assert isinstance(stream_handler.formatter, ColoredFormatter)
             assert stream_handler.level == logging.DEBUG
             stream_format = stream_handler.formatter._fmt  # type: ignore
             assert "%(asctime)s" in stream_format
@@ -270,6 +277,14 @@ def test_configure_logging_with_file():
             # Check filename format: isaaclab_YYYY-MM-DD_HH-MM-SS.log
             pattern = r"isaaclab_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.log"
             assert re.match(pattern, log_files[0]), f"Log filename {log_files[0]} doesn't match expected pattern"
+            logger.info("before reconfigure")
+            logger = configure_logging(logging_level="DEBUG", log_dir=custom_log_dir)
+            assert file_handler.stream is None
+            file_handler = logger.handlers[1]
+            logger.debug("after reconfigure")
+            with open(file_handler.baseFilename, encoding="utf-8") as log_file:
+                log = log_file.read()
+            assert "before reconfigure" in log and "after reconfigure" in log
         finally:
             # Reconfiguring closes the replaced file handler, so the temporary directory can be removed
             # (an open file cannot be deleted on Windows). Running it in `finally` keeps a failed assertion

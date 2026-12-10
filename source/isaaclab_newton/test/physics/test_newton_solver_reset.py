@@ -5,9 +5,11 @@
 
 """Tests for the solver-internal reset performed when env-reset masks are consumed."""
 
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBackend, NewtonCfg
+
 from isaaclab.test.utils import launch_test_simulation
 
-launch_test_simulation()
+launch_test_simulation(cfg=NewtonCfg())
 
 from unittest.mock import patch
 
@@ -15,9 +17,8 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_isaacsim.sim.schemas import PhysxJointCfg
 from isaaclab_newton.assets import Articulation
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBackend, NewtonCfg
+from isaaclab_ov.sim.schemas import PhysxJointCfg
 from newton.solvers import SolverMuJoCo
 
 import isaaclab.sim as sim_utils

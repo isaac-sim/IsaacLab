@@ -19,6 +19,7 @@ import warp as wp
 from pxr import UsdShade
 
 import isaaclab.sim as sim_utils
+from isaaclab import cloner
 from isaaclab.assets.deformable_object.base_deformable_object import BaseDeformableObject
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.utils.warp import ProxyArray
@@ -26,7 +27,7 @@ from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_ids
 
 from isaaclab_ov import tensor_types as TT
 
-from ...sim.views.ovphysx_view import OvPhysxView, expand_env_pattern
+from ...sim.views.ovphysx_view import OvPhysxView
 from .deformable_object_data import DeformableObjectData
 from .kernels import (
     compute_nodal_state_w,
@@ -420,7 +421,7 @@ class DeformableObject(BaseDeformableObject):
         try:
             self._root_physx_view = OvPhysxDeformableBodyView(
                 physx_instance,
-                prim_paths=expand_env_pattern(root_pattern, plan),
+                prim_paths=cloner.path.expand_env_pattern(root_pattern, plan),
                 device=self._device,
                 tensor_types=body_tensor_types,
                 eager=True,
@@ -455,7 +456,7 @@ class DeformableObject(BaseDeformableObject):
             try:
                 self._material_physx_view = OvPhysxView(
                     physx_instance,
-                    prim_paths=expand_env_pattern(material_pattern, plan),
+                    prim_paths=cloner.path.expand_env_pattern(material_pattern, plan),
                     device="cpu",
                     tensor_types=material_tensor_types,
                     eager=True,

@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+import torch
 
 from isaaclab.utils import to_dict
 
@@ -18,6 +20,29 @@ if TYPE_CHECKING:
     from rsl_rl.runners import OnPolicyRunner
 
     from ...rsl_rl import RslRlBaseRunnerCfg
+
+
+@runtime_checkable
+class CheckpointedEnv(Protocol):
+    """An environment whose training progress, such as its curricula's, checkpoints keep, as
+    :class:`~isaaclab_experimental.envs.MDP2RLEnv` does."""
+
+    def checkpoint(self) -> dict[str, torch.Tensor]: ...
+
+    def restore(self, saved: dict[str, torch.Tensor]) -> None: ...
+
+
+class _EnvStateRunner:
+    """Runner mixin that keeps the environment's training progress in its checkpoints, as ``infos["env_state"]``."""
+
+    def save(self, path: str, infos: dict | None = None) -> None:
+        super().save(path, {**(infos or {}), "env_state": self.env.unwrapped.checkpoint()})
+
+    def load(self, path: str, *args: Any, **kwargs: Any) -> dict | None:
+        infos = super().load(path, *args, **kwargs)
+        if infos and "env_state" in infos:
+            self.env.unwrapped.restore(infos["env_state"])
+        return infos
 
 
 def configure_rsl_rl_env_cfg(env_cfg: Any, agent_cfg: RslRlBaseRunnerCfg, *, inference: bool = False) -> None:
@@ -54,7 +79,8 @@ def create_rsl_rl_runner(
     """Construct the configured runner using native RSL-RL callable resolution.
 
     A cosine learning-rate schedule without ``num_schedule_updates`` spans this run's
-    ``max_iterations`` times ``num_updates`` critic updates.
+    ``max_iterations`` times ``num_updates`` critic updates. For training, the checkpoints of a
+    :class:`CheckpointedEnv` keep its training progress, which loading one restores.
 
     Args:
         env: Wrapped RSL-RL vector environment.
@@ -73,7 +99,10 @@ def create_rsl_rl_runner(
         alg_cfg["use_cuda_graph"] = False
     if alg_cfg.get("learning_rate_schedule") == "cosine" and alg_cfg.get("num_schedule_updates") is None:
         alg_cfg["num_schedule_updates"] = cfg["max_iterations"] * alg_cfg["num_updates"]
-    return resolve_callable(agent_cfg.class_name)(env, cfg, log_dir=log_dir, device=agent_cfg.device)
+    runner_class = resolve_callable(agent_cfg.class_name)
+    if not inference and isinstance(env.unwrapped, CheckpointedEnv):
+        runner_class = type(runner_class.__name__, (_EnvStateRunner, runner_class), {})
+    return runner_class(env, cfg, log_dir=log_dir, device=agent_cfg.device)
 
 
 def rsl_rl_load_cfg(runner: OnPolicyRunner, resume_optimizer_state: bool) -> dict | None:

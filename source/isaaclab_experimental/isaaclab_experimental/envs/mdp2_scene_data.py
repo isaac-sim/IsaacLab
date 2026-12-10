@@ -16,6 +16,7 @@ import warp as wp
 from isaaclab.actuators import ActuatorBase
 from isaaclab.scene import InteractiveScene
 from isaaclab.sensors import BaseContactSensor, BaseJointWrenchSensor, Camera
+from isaaclab.sensors.ray_caster import BaseRayCaster, BaseRayCasterCamera
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.warp import ProxyArray
 
@@ -38,15 +39,20 @@ class InteractiveSceneData:
     Articulations provide ``body_com_vel_w`` (a world-frame ``wp.spatial_vectorf`` per world and body, linear [m/s]
     then angular [rad/s]). They also provide ``joint_pos``, ``joint_vel``, ``joint_acc`` [rad/s^2 or m/s^2],
     ``default_joint_pos``, ``default_joint_vel``, ``joint_pos_target``, ``joint_effort_target``,
-    ``applied_effort`` [N·m or N], ``soft_joint_vel_limits``, and ``soft_joint_pos_limits`` (``wp.vec2f``), per world
-    and joint. The ``scene`` entity provides ``env_origins`` [m] and ``gravity_w`` (``wp.vec3f``, with magnitude)
-    [m/s^2] per world.
+    ``applied_effort`` [N·m or N], ``joint_vel_limits`` (the solver's), ``soft_joint_vel_limits``, and
+    ``soft_joint_pos_limits`` (``wp.vec2f``), per world and joint. The ``scene`` entity provides ``env_origins`` [m]
+    and ``gravity_w`` (``wp.vec3f``, with magnitude) [m/s^2] per world. With a generated terrain, it also provides
+    ``level_origins`` [m] per world and terrain level: the origins of the world's terrain type at each level, which
+    events may move ``env_origins`` between.
 
     Contact sensors provide ``net_forces_w`` [N] and their histories ``net_forces_w_history`` and
     ``net_normal_forces_w_history`` (``wp.vec3f``, most recent first), and the air and contact times
     ``current_air_time``, ``last_air_time``, ``current_contact_time``, and ``last_contact_time``, per world and body.
     Sensors with filter objects also provide ``normal_force_matrix_w`` (``wp.vec3f``) [N] per world, body, and
     filter.
+
+    Ray casters provide their position ``pos_w`` [m] per world and their hit points ``ray_hits_w`` [m] (``wp.vec3f``,
+    infinite for misses) per world and ray, both in the world frame.
 
     Joint wrench sensors provide ``force`` [N] and ``torque`` [N·m] as ``wp.vec3f`` per world and body, in the
     incoming joint frame.
@@ -60,9 +66,9 @@ class InteractiveSceneData:
     are, a commit only tells the solver which worlds changed. Otherwise, as for the joint positions of Newton
     articulations with ball joints or on other physics backends, it passes the written worlds through the asset's
     ``write_*_to_sim_mask`` methods; joint velocities always go through them, since the asset keeps the previous ones
-    for joint accelerations. The
-    default state and the joint targets are plain buffers that need no commit. ``gravity_w`` is writable where it is
-    the physics model's own (Newton). Derived and sensor fields are read-only.
+    for joint accelerations. The default state, the joint targets, and ``env_origins`` are plain buffers that need no
+    commit. ``gravity_w`` is writable where it is the physics model's own (Newton). Derived and sensor fields are
+    read-only.
     """
 
     def __init__(self, scene: InteractiveScene, sim: SimulationContext, step_dt: float) -> None:
@@ -77,17 +83,15 @@ class InteractiveSceneData:
         self._solver_state: dict[FieldSelector, Any] = {}  # The asset whose kinematics a write invalidates
         self._model_changes: dict[FieldSelector, int] = {}  # Model properties that a write changes
         newton = _newton_backend(sim)
+        # Assets whose data refreshes from the simulation when it is read, as on OvPhysX, rather than being the
+        # solver's own state: terms read their views in kernels, so :meth:`refresh` reads them.
+        self._read_assets = (
+            [] if newton is not None else [(asset, name in scene.articulations) for name, asset in assets.items()]
+        )
 
         # Articulations and rigid objects.
         for name, asset in assets.items():
-            data = asset.data
-            views = {
-                "root_link_pose_w": data.root_link_pose_w,
-                "root_com_vel_w": data.root_com_vel_w,
-                "default_root_pose": data.default_root_pose,
-                "default_root_vel": data.default_root_vel,
-                "body_link_pose_w": data.body_link_pose_w,
-            }
+            views = _asset_views(asset, name in scene.articulations)
             fields = {
                 "root_link_pose_w": FieldSchema((), wp.transformf, writable=True),
                 "root_com_vel_w": FieldSchema((), wp.spatial_vectorf, writable=True),
@@ -125,21 +129,9 @@ class InteractiveSceneData:
                         f"MDP2 replays actuators inside CUDA graphs, so it supports capturable actuators only"
                         f" (ActuatorBase.capturable), but '{name}' has the actuator groups {unsupported}."
                     )
-                views |= {
-                    "body_com_vel_w": data.body_com_vel_w,
-                    "joint_pos": data.joint_pos,
-                    "joint_vel": data.joint_vel,
-                    "default_joint_pos": data.default_joint_pos,
-                    "default_joint_vel": data.default_joint_vel,
-                    "joint_acc": data.joint_acc,
-                    "joint_pos_target": asset.actuators.target_command.position,
-                    "joint_effort_target": asset.actuators.target_command.effort,
-                    "applied_effort": asset.actuators.applied_effort,
-                    "soft_joint_pos_limits": data.soft_joint_pos_limits,
-                    "soft_joint_vel_limits": data.soft_joint_vel_limits,
-                }
                 fields |= dict.fromkeys(
-                    ("joint_acc", "applied_effort", "soft_joint_vel_limits"), FieldSchema(("joints",))
+                    ("joint_acc", "applied_effort", "joint_vel_limits", "soft_joint_vel_limits"),
+                    FieldSchema(("joints",)),
                 )
                 fields |= dict.fromkeys(
                     (
@@ -226,6 +218,16 @@ class InteractiveSceneData:
             )
             self._views[name] = views
 
+        # Ray casters.
+        for name, sensor in scene.sensors.items():
+            if not isinstance(sensor, BaseRayCaster) or isinstance(sensor, BaseRayCasterCamera):
+                continue
+            self._views[name] = {"pos_w": sensor.data.pos_w, "ray_hits_w": sensor.data.ray_hits_w}
+            entities[name] = EntitySchema(
+                names={"rays": tuple(map(str, range(sensor.num_rays)))},
+                fields={"pos_w": FieldSchema((), wp.vec3f), "ray_hits_w": FieldSchema(("rays",), wp.vec3f)},
+            )
+
         # Cameras.
         for name, sensor in scene.sensors.items():
             if not isinstance(sensor, Camera):
@@ -252,16 +254,27 @@ class InteractiveSceneData:
         self._views["scene"] = {
             "env_origins": ProxyArray(wp.from_torch(scene.env_origins.contiguous(), dtype=wp.vec3f))
         }
-        scene_fields = {"env_origins": FieldSchema((), wp.vec3f)}
+        scene_fields = {"env_origins": FieldSchema((), wp.vec3f, writable=True)}
+        scene_names = {}
+        terrain = scene.terrain
+        if terrain is not None and terrain.terrain_origins is not None:
+            # The origin at each level of the world's terrain type, which terrain curricula move the world between.
+            levels = terrain.terrain_origins[:, terrain.terrain_types].transpose(0, 1).contiguous()
+            self._views["scene"]["level_origins"] = ProxyArray(wp.from_torch(levels, dtype=wp.vec3f))
+            scene_fields["level_origins"] = FieldSchema(("terrain_levels",), wp.vec3f)
+            scene_names["terrain_levels"] = tuple(map(str, range(levels.shape[1])))
         if assets:
             # The data of every asset holds the gravity of every world, which is the model's own on Newton.
             self._views["scene"]["gravity_w"] = next(iter(assets.values())).data.GRAVITY_VEC_W
             scene_fields["gravity_w"] = FieldSchema((), wp.vec3f, writable=newton is not None)
             if newton is not None:
                 self._model_changes[FieldSelector("scene", "gravity_w")] = newton.model_properties
-        entities["scene"] = EntitySchema(names={}, fields=scene_fields)
+        entities["scene"] = EntitySchema(names=scene_names, fields=scene_fields)
 
-        self.schema = SceneSchema(num_worlds=scene.num_envs, step_dt=step_dt, entities=entities)
+        # OvPhysX synchronizes on scene writes, so its commits run between the graphs.
+        self.schema = SceneSchema(
+            num_worlds=scene.num_envs, step_dt=step_dt, entities=entities, capturable_commit=newton is not None
+        )
 
     def data(self, entity: str, field: str) -> ProxyArray:
         """Return a live view of an entity field, of shape ``(num_envs, ...)``."""
@@ -288,6 +301,13 @@ class InteractiveSceneData:
             if selector in self._writers:
                 self._writers[selector](mask)
         self.sim.forward()
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Refresh the views of assets that read their data from the simulation when it is read, after the simulation
+        steps or the state is written, so that terms see the current state and events write over it."""
+        for asset, articulation in self._read_assets:
+            _asset_views(asset, articulation)
 
 
 class _NewtonBackend:
@@ -323,6 +343,35 @@ class _NewtonBackend:
         return None
 
 
+def _asset_views(asset: Any, articulation: bool) -> dict[str, ProxyArray]:
+    """Read the data fields of an articulation or rigid object, which refreshes them where the asset reads its data
+    from the simulation when it is read, as on OvPhysX."""
+    data = asset.data
+    views = {
+        "root_link_pose_w": data.root_link_pose_w,
+        "root_com_vel_w": data.root_com_vel_w,
+        "default_root_pose": data.default_root_pose,
+        "default_root_vel": data.default_root_vel,
+        "body_link_pose_w": data.body_link_pose_w,
+    }
+    if articulation:
+        views |= {
+            "body_com_vel_w": data.body_com_vel_w,
+            "joint_pos": data.joint_pos,
+            "joint_vel": data.joint_vel,
+            "default_joint_pos": data.default_joint_pos,
+            "default_joint_vel": data.default_joint_vel,
+            "joint_acc": data.joint_acc,
+            "joint_pos_target": asset.actuators.target_command.position,
+            "joint_effort_target": asset.actuators.target_command.effort,
+            "applied_effort": asset.actuators.applied_effort,
+            "soft_joint_pos_limits": data.soft_joint_pos_limits,
+            "joint_vel_limits": data.joint_vel_limits,
+            "soft_joint_vel_limits": data.soft_joint_vel_limits,
+        }
+    return views
+
+
 def _newton_backend(sim: SimulationContext) -> _NewtonBackend | None:
     """Return Newton's fast path if the simulation runs on Newton, without importing Newton otherwise."""
     if type(sim.backend_manager).__module__.split(".")[0] != "isaaclab_newton":
@@ -334,6 +383,6 @@ def _capturable(actuator: Any) -> bool:
     """Return whether a CUDA graph can replay an actuator: an Isaac Lab model that is capturable, or a backend-native
     actuator that is graphable, such as a delayed one that Newton runs."""
     if isinstance(actuator, ActuatorBase):
-        return type(actuator).capturable
+        return actuator.capturable
     # Newton runs and resets its own actuators; where it cannot capture them, the physics runs between the graphs.
     return True

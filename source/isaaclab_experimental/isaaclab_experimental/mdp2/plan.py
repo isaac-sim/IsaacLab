@@ -65,17 +65,24 @@ class ActionOp:
 
 @dataclass(frozen=True)
 class ObservationOutput:
-    """Where an observation op writes its output, and how the output is processed first."""
+    """Where an observation op writes its output, and how the output is processed first.
+
+    Each step of its history takes the columns of its slot, ``stride`` columns after those of the step before it in the
+    buffer: oldest first, or newest first.
+    """
 
     group: str  # Name of the observation group
-    columns: slice  # Columns of the group, for every step of the history
+    columns: slice  # Columns of the group of the first step of the history in the buffer, as wide as its slot
     noise: UniformNoise | None = None
     clip: tuple[float, float] | None = None
     scale: float | None = None
     history_length: int = 0  # Steps of history in the group, 0 for the latest value only
     noise_stream: int | None = None  # Row of MDPState.rng for the noise
     slot: str = ""  # Name of its slot of the buffer, which the ops of the same name share
-    size: int = 0  # Columns of one step of history: those of its slot, which may be wider than the op's output
+    stride: int = 0  # Columns from one step of the history to the next in the buffer
+    newest_first: bool = False  # Whether the buffer holds the history from the current step back
+    group_shape: tuple[int, ...] | None = None  # Shape per world of its concatenated group, None for flat
+    by_step: bool = False  # Whether its group holds the histories step by step, see ObservationGroup
 
 
 @dataclass(frozen=True)
@@ -99,6 +106,7 @@ class TermOp:
     # Default value of each tunable param, by name; the param is an input bound to the field mdp2.tunable(use, name)
     tunables: Mapping[str, Any] = MappingProxyType({})
     tunable_weight: bool = False  # Rewards: whether the weight is tunable
+    scale: FieldSelector | None = None  # Rewards: a float field of one per world that multiplies the reward
     time_out: bool = False  # Terminations: whether a true output truncates
     observation: ObservationOutput | None = None  # Observations only
     timer: tuple[float, float] | None = None  # Seconds between command resamples or interval events
@@ -202,6 +210,7 @@ class TaskNode:
     repeat: bool = False
     weights: tuple[float, ...] = ()  # Choice: the chance of each subtask
     stream: int | None = None  # Choice: row of MDPState.rng that draws the subtask
+    tracked: bool = False  # Kept out of its parent's completion and score
 
 
 @dataclass(frozen=True)
@@ -245,8 +254,9 @@ class TaskTree:
         return tuple(other for other in self.nodes if other.path.startswith(prefix) and other.path != node.path)
 
     def counted(self, node: TaskNode) -> tuple[TaskNode, ...]:
-        """Return the subtasks of a task that count towards its completion: those that have one."""
-        return tuple(self.node(child) for child in node.children if child in self.completes)
+        """Return the subtasks of a task that count towards its completion: those that have one and are not tracked."""
+        children = (self.node(child) for child in node.children if child in self.completes)
+        return tuple(child for child in children if not child.tracked)
 
 
 @dataclass(frozen=True)
@@ -270,8 +280,9 @@ class ObservationSlot:
     """Columns of an observation buffer that several ops write, or that an op writes only in some steps."""
 
     buffer: str
-    columns: slice  # For every step of the history
-    size: int  # Columns of one step of history
+    columns: slice  # Of the first step of the history in the buffer
+    stride: int  # Columns from one step of the history to the next
+    steps: int  # Steps of history in the buffer, at least one
     ops: tuple[TermOp, ...]  # Ops that write it, each in its own worlds and steps
 
 
@@ -282,13 +293,17 @@ class Step:
     kind: StepKind
     op: ActionOp | TermOp | tuple[TaskTree, ...] | ObservationSlot | tuple[TunedValue, ...] | tuple[TermOp, ...]
     entry: bool = False  # Whether it runs for the worlds whose task of the op just started, rather than for the mask
+    capturable_commit: bool = True  # Whether a CUDA graph can capture the scene's commit, for a COMMIT step
 
     @property
     def capturable(self) -> bool:
-        """Whether the step may run inside a CUDA graph. Only steps that call a non-capturable hook may not."""
+        """Whether the step may run inside a CUDA graph. Only steps that call a non-capturable hook may not: the op's,
+        or the scene's commit."""
+        if self.kind is StepKind.COMMIT:
+            return self.capturable_commit
         if not isinstance(self.op, TermOp) or self.op.capturable:
             return True
-        if self.kind in (StepKind.RESET_TIMER, StepKind.COMMIT):
+        if self.kind is StepKind.RESET_TIMER:
             return True
         return self.kind is StepKind.RESET_STATE and self.op.reset is None
 
@@ -309,14 +324,15 @@ def segments(steps: Sequence[Step]) -> tuple[Segment, ...]:
 
 @dataclass(frozen=True)
 class ExecutionPlan:
-    """Ordered steps of each runtime function. ``reset`` and ``observe`` only act on the masked worlds."""
+    """Ordered steps of each runtime function. ``reset`` and ``observe_new`` only act on the masked worlds."""
 
     startup: tuple[Step, ...]
     process_actions: tuple[Step, ...]  # Once per control step, before the physics steps
     apply_actions: tuple[Step, ...]  # Before every physics step
     evaluate: tuple[Step, ...]
     reset: tuple[Step, ...]
-    observe: tuple[Step, ...]
+    observe_new: tuple[Step, ...]  # Observing starts here, in the masked worlds, which start new episodes
+    observe: tuple[Step, ...]  # Then observes every world
 
 
 def build_plan(
@@ -325,16 +341,19 @@ def build_plan(
     trees: tuple[TaskTree, ...] = (),
     slots: tuple[ObservationSlot, ...] = (),
     tuned: tuple[TunedValue, ...] = (),
+    final_observations: bool = False,
 ) -> ExecutionPlan:
     """Order the steps of every runtime function from the ops of each phase. This defines the step contract.
 
     With task trees, ``evaluate`` counts the tasks' completions after the quantities, so that terminations and
     rewards see this step's progress, and starts the tasks that sequences advanced to after the events, so that the
-    successor observations see them. The terminations, rewards, commands, and events of the step run in the tasks that
-    ran when it started. Ops with ``when`` switch on or off at the same point, and in ``observe`` for new episodes;
-    ``reset`` prepares them in all the worlds of their task. ``reset`` runs the reset events, which see the progress of
-    the episode that ended, before the tasks restart, and then the start events of the tasks that run from the start.
-    With tunable values, it first applies the values tuned for it.
+    observations see them. Observations run in ``observe``, after the resets, so that they see the new episodes; with
+    ``final_observations``, ``evaluate`` also computes them for the worlds that ended. The terminations, rewards,
+    commands, and events of the step run in the tasks that ran when it started. Ops with ``when`` switch on or off at
+    the same point, and in ``observe`` for new episodes; ``reset`` prepares them in all the worlds of their task.
+    ``reset`` runs the reset events, which see the progress of the episode that ended, before the tasks restart, and
+    then the start events of the tasks that run from the start. With tunable values, it first applies the values tuned
+    for it.
     """
     timed = [op for op in ops[Phase.COMMANDS] + ops[Phase.INTERVAL_EVENTS] if op.timer is not None]
     observations = tuple(Step(StepKind.COMPUTE, op) for op in ops[Phase.OBSERVATIONS])
@@ -398,7 +417,7 @@ def build_plan(
     for kind, event_ops in (("reset", reset_events), ("start", start_events)):
         for op in event_ops:
             if op.commit or op.commit is None and pending and _reads_stale(op, pending, schema):
-                events[kind].append(Step(StepKind.COMMIT, op))
+                events[kind].append(Step(StepKind.COMMIT, op, capturable_commit=schema.capturable_commit))
                 pending.clear()
             events[kind].append(Step(StepKind.COMPUTE, op))
             pending.update(selector for selector in op.writes if selector.scene)
@@ -419,11 +438,8 @@ def build_plan(
             *(Step(StepKind.UPDATE_STATE, op) for op in ops[Phase.COMMANDS] if op.update is not None),
             *(Step(StepKind.COMPUTE_IF_DUE, op) for op in timed if op.phase is Phase.INTERVAL_EVENTS),
             *starts,
-            # Successor observations see the new commands, the events, and the tasks that started. Their state
-            # advances after all of them.
-            *observations,
-            *clears,
-            *(Step(StepKind.UPDATE_STATE, op) for op in ops[Phase.OBSERVATIONS] if op.update is not None),
+            # The final observations see the step before the resets.
+            *((*observations, *clears) if final_observations else ()),
         ),
         reset=(
             *([Step(StepKind.APPLY_TUNED, tuned)] if tuned else []),
@@ -437,7 +453,14 @@ def build_plan(
             # State restarts last, from the fields and commands of the new episode.
             *(Step(StepKind.RESET_STATE, unswitched.get(op.name, op)) for op in stateful),
         ),
-        observe=(*observed, *([Step(StepKind.SWITCH, switched)] if switched else []), *observations, *clears),
+        observe_new=(*observed, *([Step(StepKind.SWITCH, switched)] if switched else [])),
+        # Observations see the new commands, the events, the tasks that started, and the new episodes. Their state
+        # advances after all of them.
+        observe=(
+            *observations,
+            *clears,
+            *(Step(StepKind.UPDATE_STATE, op) for op in ops[Phase.OBSERVATIONS] if op.update is not None),
+        ),
     )
 
 

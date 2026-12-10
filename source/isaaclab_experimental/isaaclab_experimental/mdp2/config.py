@@ -9,10 +9,15 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 from .terms import Term
+
+MISSING: Any = dataclasses.MISSING
+"""Leaves a use or a config field for the tasks built on a task to set: :data:`dataclasses.MISSING`, typed so that type
+checkers accept it in a task's dicts of uses and in any field."""
 
 
 class Phase(enum.IntEnum):
@@ -118,6 +123,9 @@ last_action = FieldSelector("mdp", "last_action", scene=False)
 episode_length = FieldSelector("mdp", "episode_length", scene=False)
 """Control steps since the last reset, ``int32`` of shape ``(num_worlds,)``."""
 
+steps = FieldSelector("mdp", "steps", scene=False)
+"""Control steps since the MDP started, which resets keep, ``int32`` of shape ``(num_worlds,)``."""
+
 
 def term_state(use: str, name: str) -> FieldSelector:
     """Select the state ``name`` of another term use, as in ``term_state("rewards.success", "succeeded")``.
@@ -181,7 +189,8 @@ class TermCfg:
     phase: ClassVar[Phase]
 
     term: Term
-    inputs: dict[str, FieldSelector | SubsetSelector] = field(default_factory=dict)  # Passed by name, read-only
+    # Passed by name, read-only; Python hooks may also take scene entities
+    inputs: Mapping[str, FieldSelector | SubsetSelector | Entity] = field(default_factory=dict)
     # Constant keyword arguments, or Tunable values. The MDP keeps the values themselves, not copies: do not change
     # them after finalizing.
     params: dict[str, Any] = field(default_factory=dict)
@@ -232,10 +241,24 @@ class ObservationGroup:
     A concatenated group is one ``float32`` buffer of its terms in declaration order. Otherwise each term keeps its
     own buffer, shape, and type, and may output another type, such as a ``uint8`` image, when it has no noise, clip,
     scale, or history.
+
+    Histories are oldest first, or newest first with ``history_newest_first``. Each term in turn holds each step of its
+    history, or, with ``history_by_step`` in a concatenated group whose terms have the same history length, each step
+    in turn holds every term, so that the group reshapes to ``(history_length, columns)`` for a policy that reads a
+    sequence. These are MDP1's ``history_newest_first`` and ``history_order="time"``.
+
+    A concatenated group with a ``shape`` is observed in that shape, such as ``(channels, height, width)`` for a
+    convolutional policy. Its terms then share the shape after their first dimension, and concatenate along it in the
+    order of the history: one channel-first image term with a history of two gives both frames as one stack of
+    channels. By step, the history is the first dimension of the shape, such as ``(history_length, columns)``, and the
+    terms concatenate along the next. The buffer stays flat for :meth:`~isaaclab_experimental.mdp2.MDP.spec`.
     """
 
     terms: dict[str, Observation | None] = field(default_factory=dict)
     concatenate: bool = True  # Concatenate the terms into one buffer, or keep a buffer per term
+    shape: tuple[int, ...] | None = None  # Shape per world of a concatenated group, None for flat
+    history_by_step: bool = False  # Hold the histories step by step, every term in each, rather than term by term
+    history_newest_first: bool = False  # Order the histories from the current step back
 
 
 def group_terms(group: dict[str, Observation | None] | ObservationGroup) -> tuple[dict[str, Observation | None], bool]:
@@ -245,14 +268,25 @@ def group_terms(group: dict[str, Observation | None] | ObservationGroup) -> tupl
     return group, True
 
 
+def group_settings(group: dict[str, Observation | None] | ObservationGroup) -> ObservationGroup:
+    """Return the settings of an observation group of :attr:`TaskCfg.observations`: the group without its terms, a
+    dict of uses being a concatenated group."""
+    return dataclasses.replace(group, terms={}) if isinstance(group, ObservationGroup) else ObservationGroup()
+
+
 @dataclass
 class Reward(TermCfg):
-    """Configuration for a reward term, whose output adds ``weight * value * step_dt`` to the reward."""
+    """Configuration for a reward term, whose output adds ``weight * scale * value * step_dt`` to the reward.
+
+    The ``scale`` is a field that the MDP changes, such as a curriculum's ramp of a penalty, and the ``weight`` the
+    value that :func:`~.tune` changes.
+    """
 
     phase: ClassVar[Phase] = Phase.REWARDS
 
     # Initial weight, which MDPState.reward_weights holds per world; a Tunable weight can be tuned at resets
     weight: float | Tunable = 1.0
+    scale: FieldSelector | None = None  # A float field of shape (num_worlds,) that multiplies the reward, if given
 
 
 @dataclass
@@ -359,7 +393,8 @@ class TaskMode(enum.Enum):
 
 @dataclass
 class TaskCfg:
-    """Configuration of the MDP of a task. Setting a term use to ``None`` disables it.
+    """Configuration of the MDP of a task. Setting a term use to ``None`` disables it, and ``MISSING`` leaves it for
+    the tasks built on this one to set, which the builder checks.
 
     A task may also say when it is done, and hold named subtasks, which are tasks too. Its uses run whenever it runs;
     those of a subtask run when the subtask does, and their names get the subtask's name as a prefix, as in
@@ -393,6 +428,9 @@ class TaskCfg:
     require: int | None = None  # Together: the subtasks that must be done, None for all of those with a completion
     worlds: dict[str, int] | None = None  # Split: the worlds of each subtask, None for even shares
     weights: dict[str, float] | None = None  # Choice: the relative chance of each subtask, None for even chances
+    # Keep the task's progress out of its parent's completion and score, for an event to watch rather than a goal, such
+    # as drops of an object. Only a subtask of a task that runs its subtasks together can be tracked
+    tracked: bool = False
 
 
 @dataclass(init=False)
@@ -406,10 +444,11 @@ class Milestone(TaskCfg):
         score: float = 1.0,
         final: bool | None = None,
         repeat: bool = False,
+        tracked: bool = False,
         **fields: Any,
     ) -> None:
         # The other fields are those of a task, as ``dataclasses.replace`` passes them.
-        super().__init__(done=done, hold=hold, score=score, final=final, repeat=repeat, **fields)
+        super().__init__(done=done, hold=hold, score=score, final=final, repeat=repeat, tracked=tracked, **fields)
 
 
 PROGRESS_FIELDS = ("done", "holding", "active", "score", "done_at", "started_at", "stage", "count")
@@ -447,17 +486,19 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
 
     Unnamed tasks, such as those of a scene, an embodiment, and a task, merge into one: uses keep the order of the
     tasks, then their order within each task, and observation groups merge term by term. Two tasks may not both define
-    a use, unless the later one sets it to ``None``, which removes it, and only one may say when it is done or hold
-    subtasks. Named tasks become subtasks that run together, and the task is done once ``require`` of them are done
-    (None for all of them). Raises a single ``ValueError`` that lists every conflict.
+    a use, unless the later one sets it to ``None``, which removes it, or one leaves it ``MISSING``, and only one may
+    say when it is done or hold subtasks. Named tasks become subtasks that run together, and the task is done once
+    ``require`` of them are done (None for all of them). Raises a single ``ValueError`` that lists every conflict.
     """
     composed, errors = TaskCfg(), []
     owners: dict[tuple[str, ...], int] = {}  # Task that defines each use
-    concatenated: dict[str, bool] = {}  # Whether each observation group is concatenated
+    settings: dict[str, ObservationGroup] = {}  # The settings of each observation group, see group_settings
 
     def merge(path: tuple[str, ...], target: dict, uses: dict, index: int) -> None:
         for name, use in uses.items():
-            if use is not None and target.get(name) is not None:
+            if use is MISSING and name in target:  # A placeholder does not replace a use
+                continue
+            if use is not None and use is not MISSING and target.get(name, MISSING) not in (None, MISSING):
                 errors.append(f"Tasks {owners[(*path, name)]} and {index} both define '{'.'.join((*path, name))}'.")
                 continue
             owners[(*path, name)] = index
@@ -471,12 +512,11 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
         merge(("terminations",), composed.terminations, task.terminations, index)
         merge(("events",), composed.events, task.events, index)
         for group, observations in task.observations.items():
-            terms, concatenate = group_terms(observations)
-            if concatenated.setdefault(group, concatenate) != concatenate:
-                errors.append(f"Task {index} and an earlier task disagree on whether group '{group}' is concatenated.")
+            if settings.setdefault(group, group_settings(observations)) != group_settings(observations):
+                errors.append(f"Task {index} and an earlier task give group '{group}' different settings.")
                 continue
-            target = composed.observations.setdefault(group, ObservationGroup(concatenate=concatenate)).terms
-            merge(("observations", group), target, terms, index)
+            target = composed.observations.setdefault(group, group_settings(observations)).terms
+            merge(("observations", group), target, group_terms(observations)[0], index)
 
     # The completion and subtasks come from the one task that has them.
     cores = [task for task in tasks if task.done is not None or task.subtasks]
@@ -485,7 +525,7 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
     elif cores:
         core = cores[0]
         composed.done, composed.hold, composed.score, composed.final = core.done, core.hold, core.score, core.final
-        composed.repeat = core.repeat
+        composed.repeat, composed.tracked = core.repeat, core.tracked
         composed.subtasks, composed.mode = dict(core.subtasks), core.mode
         composed.require, composed.worlds, composed.weights = core.require, core.worlds, core.weights
     if subtasks:
@@ -525,10 +565,13 @@ def _renamed(value: Any, entities: dict[str, str]) -> Any:
     return value
 
 
-def sequence(**subtasks: TaskCfg) -> TaskCfg:
+def sequence(*, repeat: bool = False, tracked: bool = False, **subtasks: TaskCfg) -> TaskCfg:
     """Run subtasks one after another, in the same worlds. A subtask starts at the step after the previous one is
-    done, and the task is done once the last one is, which keeps running until the episode ends."""
-    return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SEQUENCE)
+    done, and the task is done once the last one is, which keeps running until the episode ends. ``repeat`` and
+    ``tracked`` are those of :class:`TaskCfg`, such as for an event of several steps to count beside the task."""
+    if not isinstance(repeat, bool) or not isinstance(tracked, bool):
+        raise TypeError("'repeat' and 'tracked' are flags of the sequence and cannot name its subtasks")
+    return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SEQUENCE, repeat=repeat, tracked=tracked)
 
 
 def choice(weights: dict[str, float] | None = None, **subtasks: TaskCfg) -> TaskCfg:

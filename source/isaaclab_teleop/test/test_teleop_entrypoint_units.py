@@ -88,8 +88,6 @@ def test_teleop_resolver_validates_the_launch_and_runs_the_task_preparation(monk
 @pytest.fixture
 def run_live_workflow(monkeypatch):
     """Run the imported live owner with finite input, renderer, and simulation endpoints."""
-    import contextlib
-
     # These adapter tests require the optional Capture OVXR session module.
     pytest.importorskip("isaaccapture.ovxr_session_manager")
     import isaaclab_teleop
@@ -103,7 +101,6 @@ def run_live_workflow(monkeypatch):
         conditioner=None,
         validator=None,
         step_hz=0.0,
-        refresh=lambda: None,
         started=True,
         require_hands=False,
     ):
@@ -138,11 +135,11 @@ def run_live_workflow(monkeypatch):
             def hand_tracking_presence(self):
                 return interface.hand_tracking_presence()
 
-        camera = SimpleNamespace(bind=lambda _env: contextlib.nullcontext(), refresh=refresh, close=lambda: None)
         session.external_oxr_handles = None
         vars(session).setdefault("start_render_worker", lambda *_args, **_kwargs: started)
         vars(session).setdefault("close", lambda: None)
         vars(env).setdefault("close", lambda: None)
+        vars(env).setdefault("device", "cpu")
         env.unwrapped = env
         env.scene = SimpleNamespace(env_prim_paths=["/World/envs/env_0"])
         env.sim.device = "cpu"
@@ -167,7 +164,6 @@ def run_live_workflow(monkeypatch):
         monkeypatch.setattr(agent.gym, "make", lambda *_args, **_kwargs: SimpleNamespace(unwrapped=env))
         monkeypatch.setattr(agent, "create_teleop_device", lambda *_args, **_kwargs: Device())
         monkeypatch.setattr(isaaclab_teleop, "create_haptic_feedback_driver", lambda *_args: None)
-        monkeypatch.setattr(isaaclab_teleop.XrCameraFeedSession, "prepare", lambda *_args, **_kwargs: camera)
         monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", lambda *_args, **_kwargs: session)
         agent.run_teleoperation(cfg, cfg.isaac_teleop, use_isaac_teleop=True)
 
@@ -212,7 +208,6 @@ def test_kitless_loop_respects_control_rate_and_processes_reset(
     advances = 0
     resets = []
     reset_notifications = []
-    refreshes = []
     publications = []
     applied = []
     seeded_from = []
@@ -280,7 +275,6 @@ def test_kitless_loop_respects_control_rate_and_processes_reset(
         conditioner=condition,
         validator=lambda value: None,
         step_hz=step_hz,
-        refresh=lambda: refreshes.append(clock),
     )
 
     assert advances == (5 if sequence else expected_polls)
@@ -290,7 +284,6 @@ def test_kitless_loop_respects_control_rate_and_processes_reset(
     assert len(applied) == (3 if sequence else advances if active else 0)
     assert len(resets) == 2  # Initial reset plus the public control event.
     assert reset_notifications == [2]  # Notify Capture after the environment reset.
-    assert len(refreshes) == 1
     assert sum(kwargs["force"] for _identity, kwargs in publications) == 2
     assert any(kwargs["force"] for _identity, kwargs in publications)
 
@@ -432,19 +425,11 @@ def test_live_prestart_signal_cancels_input_and_preserves_cleanup(run_live_workf
 @pytest.fixture
 def run_record_workflow(monkeypatch):
     """Run the imported recorder with ``--ovxr`` and finite input, renderer, and simulation endpoints."""
-    import contextlib
-
     pytest.importorskip("isaaccapture.ovxr_session_manager")
     import isaaclab_teleop
     from isaaclab_teleop.entrypoints import record_demos
 
     def run(env, session, events, *arguments, make=None, create_device=None, teleop_cfg=None, haptic_driver=None):
-        camera = SimpleNamespace(
-            bind=lambda _env: contextlib.nullcontext(),
-            refresh=lambda: None,
-            close=lambda: events.append("camera-close"),
-        )
-
         def prepare(*_args, **_kwargs):
             events.append("xr-prepare")
             return session
@@ -456,6 +441,7 @@ def run_record_workflow(monkeypatch):
         session.external_oxr_handles = lambda: None
         vars(session).setdefault("close", lambda: events.append("xr-close"))
         vars(session).setdefault("report_host_timing", lambda *_args: None)
+        vars(env).setdefault("device", "cpu")
         env.unwrapped = env
         monkeypatch.setattr(
             record_demos,
@@ -468,12 +454,10 @@ def run_record_workflow(monkeypatch):
         monkeypatch.setattr(record_demos.gym, "make", make or make_env)
         monkeypatch.setattr(record_demos, "create_teleop_device", create_device)
         monkeypatch.setattr(isaaclab_teleop, "create_haptic_feedback_driver", lambda *_args: haptic_driver)
-        monkeypatch.setattr(isaaclab_teleop.XrCameraFeedSession, "prepare", lambda *_args, **_kwargs: camera)
         monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
         teleop_cfg = isaaclab_teleop.IsaacTeleopCfg() if teleop_cfg is None else teleop_cfg
         cfg = SimpleNamespace(sim=object(), isaac_teleop=teleop_cfg)
-        with contextlib.ExitStack() as cleanup:
-            record_demos.record_demos(cfg, None, teleop_cfg, cleanup)
+        record_demos.record_demos(cfg, None, teleop_cfg)
 
     return run
 
@@ -604,12 +588,10 @@ def test_record_ovxr_loop_follows_live_presentation_and_shutdown_order(run_recor
         ("publish", (3, 3), True),
         "device-exit",
         "xr-close",
-        "camera-close",
         "env-close",
     ]
     assert frames == [("/World/Robot", 0), ("/World/Robot", 1), ("/World/Robot", 2), ("/World/Robot", 2)]
     assert device_options["cloudxr_env_file"] is None and device_options["auto_launch_cloudxr"] is False
-    assert device_options["use_kit_xr_bridge"] is False
     assert device_options["external_oxr_handles_provider"] is session.external_oxr_handles
     assert device_options["mcap_record_path"] == "session.mcap"
     assert {sig: signal.getsignal(sig) for sig in original} == original
@@ -658,14 +640,14 @@ def test_record_ovxr_startup_failure_drains_xr_before_releasing_the_environment(
         )
     if failure_at == "signal":
         session.start_render_worker.assert_not_called()
-        assert events == ["xr-prepare", "make", "device-enter", "xr-close", "camera-close", "env-close"]
+        assert events == ["xr-prepare", "make", "device-enter", "xr-close", "env-close"]
     else:
         assert caught.value is failure
         assert f"Failed to create {'environment' if failure_at == 'environment' else 'teleop device'}" in caplog.text
         if failure_at == "environment":
-            assert events == ["xr-prepare", "xr-close", "camera-close"]
+            assert events == ["xr-prepare", "xr-close"]
         else:
-            assert events == ["xr-prepare", "make", "xr-close", "camera-close", "env-close"]
+            assert events == ["xr-prepare", "make", "xr-close", "env-close"]
     assert {sig: signal.getsignal(sig) for sig in original} == original
 
 
@@ -784,7 +766,6 @@ def test_record_loop_applies_task_action_policy_like_live(run_record_workflow, c
         "env-reset",
         "device-reset",
         "xr-close",
-        "camera-close",
     ]
 
 
@@ -867,6 +848,7 @@ def test_require_hand_replay_data_option_is_off_by_default_and_documents_synchro
 def test_kitless_replay_without_ovxr_rejects_a_task_target_frame(monkeypatch, kitless, ovxr, rejected):
     """Only Kit or the OVXR session reads the task's target frame, so a headless kitless replay stops before launch."""
     import isaaclab_teleop
+    from isaaclab_isaacsim.physics import PhysxCfg
     from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
 
@@ -882,8 +864,7 @@ def test_kitless_replay_without_ovxr_rejects_a_task_target_frame(monkeypatch, ki
     monkeypatch.setattr(replay, "hydra_overrides", None, raising=False)
     replay._parse_args()
     cfg = SimpleNamespace(
-        # An unset physics selection runs Isaac Sim PhysX, which needs Kit.
-        sim=SimulationCfg(physics=OvPhysxCfg() if kitless else None),
+        sim=SimulationCfg(physics=OvPhysxCfg() if kitless else PhysxCfg()),
         scene=SimpleNamespace(num_envs=1),
         isaac_teleop=isaaclab_teleop.IsaacTeleopCfg(target_frame_prim_path="{ENV_REGEX_NS}/Robot/base"),
         terminations=SimpleNamespace(),
@@ -1010,7 +991,7 @@ def test_teleop_launcher_preserves_the_resolved_physics_configuration(monkeypatc
     physics_cfg.solver_cfg.nconmax = 4096
     physics_cfg.solver_cfg.njmax = 1536
     env_cfg = SimpleNamespace(
-        sim=SimpleNamespace(physics=physics_cfg),
+        sim=SimpleNamespace(physics=physics_cfg, device="cpu"),
         scene=SimpleNamespace(),
         terminations=SimpleNamespace(time_out=None),
         isaac_teleop=IsaacTeleopCfg(),
@@ -1025,10 +1006,8 @@ def test_teleop_launcher_preserves_the_resolved_physics_configuration(monkeypatc
     assert physics_cfg.solver_cfg.njmax == 1536
 
 
-@pytest.mark.parametrize("conflict", ["custom-anchor", "kit-visualizer", "kit-visualizer-list"])
+@pytest.mark.parametrize("conflict", ["kit-visualizer", "kit-visualizer-list"])
 def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatch, conflict):
-    from isaaclab_teleop.xr_cfg import XrAnchorRotationMode
-
     agent = _load_teleop_agent(
         monkeypatch,
         "--task",
@@ -1042,10 +1021,7 @@ def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatc
 
     def resolve_conflict(*args):
         cfg, runner = resolve(*args)
-        if conflict == "custom-anchor":
-            cfg.isaac_teleop.xr_cfg.anchor_prim_path = "/World/Robot"
-            cfg.isaac_teleop.xr_cfg.anchor_rotation_mode = XrAnchorRotationMode.CUSTOM
-        elif conflict == "kit-visualizer-list":
+        if conflict == "kit-visualizer-list":
             from isaaclab_visualizers.kit import KitBackendCfg
 
             from isaaclab.visualizers import VisualizerCfg
@@ -1055,15 +1031,13 @@ def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatc
 
     monkeypatch.setattr(agent, "resolve_task_config", resolve_conflict)
     monkeypatch.setattr(agent, "validate_launch", lambda *_args: pytest.fail("generic launch validation reached"))
-    message = "previous head pose" if conflict == "custom-anchor" else "deprecated Kit visualizer"
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError, match="deprecated Kit visualizer"):
         agent._resolve_env_cfg()
 
 
 @pytest.mark.parametrize(
     "task_name,physics",
     [
-        ("IsaacContrib-PickPlace-GR1T2-Abs", "isaacsim_physx"),
         ("IsaacContrib-PickPlace-GR1T2-Abs", "ovphysx"),
         ("IsaacContrib-PickPlace-GR1T2-Abs", "newton_mjwarp"),
         ("IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "ovphysx"),
@@ -1075,10 +1049,9 @@ def test_ovxr_rejects_task_conflicts_before_generic_launch_validation(monkeypatc
 def test_teleop_launcher_prepares_humanoid_backends(monkeypatch, task_name, physics):
     """The entrypoint runs the task's preparation hook for the selected standalone backend."""
     # Standalone backends run under --ovxr, which removes the task cameras before launch validation.
-    runtime_args = ("--renderer", "isaacsim_rtx") if physics == "isaacsim_physx" else ("--ovxr",)
-    agent = _load_teleop_agent(monkeypatch, "--task", task_name, "--physics", physics, *runtime_args)
+    agent = _load_teleop_agent(monkeypatch, "--task", task_name, "--physics", physics, "--ovxr")
     env_cfg, _teleop_cfg, _use_isaac_teleop, _selected_cameras = agent._resolve_env_cfg()
-    assert env_cfg._prepared_physics_backend == (None if physics == "isaacsim_physx" else physics)
+    assert env_cfg._prepared_physics_backend == physics
 
 
 def test_task_action_hook_validates_before_and_after_conditioning(monkeypatch):
@@ -1349,11 +1322,6 @@ def test_ovxr_mirror_cli_reaches_session_construction(monkeypatch, entrypoint, f
     monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
     if entrypoint == "live":
         monkeypatch.setattr(module, "has_kit", lambda: False)
-        monkeypatch.setattr(
-            isaaclab_teleop.XrCameraFeedSession,
-            "prepare",
-            lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None),
-        )
         with pytest.raises(PreparationReached):
             module.run_teleoperation(cfg, cfg.isaac_teleop, use_isaac_teleop=True)
     else:
@@ -1364,7 +1332,7 @@ def test_ovxr_mirror_cli_reaches_session_construction(monkeypatch, entrypoint, f
 
 
 @pytest.mark.parametrize(
-    "entrypoint, flags", [("live", ["--xr", "--ovxr_desktop_mirror"]), ("replay", ["--ovxr_desktop_mirror"])]
+    "entrypoint, flags", [("live", ["--ovxr_desktop_mirror"]), ("replay", ["--ovxr_desktop_mirror"])]
 )
 def test_desktop_mirror_requires_ovxr(monkeypatch, capsys, entrypoint, flags):
     """The mirror switch selects an OVXR feature, independently of ordinary visualizers."""
@@ -1450,11 +1418,6 @@ def _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, flags, calls
     arguments = ["--task", "Test", "--ovxr", "--cloudxr_env", "none", *pip, *flags]
     if entrypoint == "live":
         monkeypatch.setattr(module, "has_kit", lambda: False)
-        monkeypatch.setattr(
-            isaaclab_teleop.XrCameraFeedSession,
-            "prepare",
-            lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None),
-        )
     else:
         monkeypatch.setattr(module, "hydra_overrides", None, raising=False)
         arguments += ["--replay_file", "recording.mcap"]
@@ -1465,15 +1428,14 @@ def _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, flags, calls
 
 
 @pytest.mark.parametrize("entrypoint", ["live", "replay"])
-@pytest.mark.parametrize("placement", ["head_locked", "viewer_start", "world"])
-def test_ovxr_camera_feed_cli_reaches_session_construction(monkeypatch, entrypoint, placement):
+def test_ovxr_camera_feed_cli_reaches_session_construction(monkeypatch, entrypoint):
     """The camera feed and mirror options of both workflows reach the OVXR session configuration."""
     # These adapter tests require the optional Capture OVXR session module.
     pytest.importorskip("isaaccapture.ovxr_session_manager")
     from isaaclab_teleop import XrCameraFeedLayoutCfg
     from isaaclab_teleop.ovxr_renderer import OvxrRendererCfg
 
-    layout = XrCameraFeedLayoutCfg(placement=placement, world_position_m=(1.0, 0.0, 1.5))
+    layout = XrCameraFeedLayoutCfg()
     rates = ["--ovxr_camera_feed_fps", "15", "--ovxr_desktop_mirror_fps", "20"]
     calls = []
     config, prepared = _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, rates, calls)
@@ -1487,23 +1449,9 @@ def test_ovxr_camera_feed_cli_reaches_session_construction(monkeypatch, entrypoi
     assert camera.name == "head_cam" and camera.camera_cfg.prim_path == config.scene.head_cam.prim_path
     assert camera.camera_cfg.renderer_cfg == config.scene.head_cam.renderer_cfg
     assert camera.max_fps == 15.0
-    # OVXR shows the feed head-locked at the task's offset and distance, whatever the layout's placement.
+    # OVXR shows the feed head-locked at the task's offset and distance.
     assert camera.position == pytest.approx((0.1, -0.15, -0.8))
     assert isinstance(renderer_cfg, OvxrRendererCfg) and renderer_cfg == config.scene.head_cam.renderer_cfg
-    # Forcing head-locked placement leaves the task layout unchanged.
-    assert config.isaac_teleop.xr_camera_feed_layout.placement == placement
-
-
-@pytest.mark.parametrize("entrypoint", ["live", "replay"])
-def test_ovxr_camera_feed_rejects_world_layout_without_a_distance_before_launch(monkeypatch, entrypoint):
-    """A world layout leaves ``distance_m`` unused; one that OVXR cannot show head-locked fails before launch."""
-    from isaaclab_teleop import XrCameraFeedLayoutCfg
-
-    layout = XrCameraFeedLayoutCfg(placement="world", world_position_m=(1.0, 0.0, 1.5), distance_m=0.0)
-    calls = []
-    with pytest.raises(ValueError, match=r"xr_camera_feed_layout uses 'world' placement.*distance_m"):
-        _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, [], calls)
-    assert calls == []
 
 
 def test_ovxr_presentation_takes_one_renderer_configuration_source(monkeypatch):
@@ -1533,7 +1481,7 @@ def test_gpu_selection_cli_reaches_the_shared_xr_renderer(monkeypatch, pip_camer
     from isaaclab_teleop import XrCameraFeedLayoutCfg
 
     flags = ["--ovrtx_active_cuda_gpus", "1"]
-    layout = XrCameraFeedLayoutCfg(placement="head_locked")
+    layout = XrCameraFeedLayoutCfg()
     config, prepared = _run_ovxr_camera_feed_workflow(monkeypatch, "live", layout, flags, [], pip_camera=pip_camera)
 
     [(xr_cfg, renderer_cfg)] = prepared
@@ -1628,11 +1576,6 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
     arguments = ["--task", "Test", "--ovxr", "--cloudxr_env", "none"]
     if entrypoint == "live":
         monkeypatch.setattr(module, "has_kit", lambda: False)
-        monkeypatch.setattr(
-            isaaclab_teleop.XrCameraFeedSession,
-            "prepare",
-            lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None),
-        )
     else:
         monkeypatch.setattr(module, "hydra_overrides", None, raising=False)
         arguments += ["--replay_file", "recording.mcap"]
@@ -1641,35 +1584,6 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
     with pytest.raises(ContextReached):
         module.main()
     assert calls == ["prepare", "launch", "context"]
-
-
-_UNSET_PHYSICS_TASK = "IsaacContrib-PickPlace-GR1T2-Abs"
-_UNSET_PHYSICS_OVXR_ERROR = rf"task '{_UNSET_PHYSICS_TASK}' leaves sim.physics unset.*Run this task with --xr"
-
-
-def _unset_task_physics(monkeypatch, module):
-    """Resolve the real task configuration, then leave ``sim.physics`` at its default ``None``."""
-    real_resolve = module.resolve_task_config
-
-    def resolve(*args, **kwargs):
-        kwargs["overrides"] = [*(kwargs.get("overrides") or ()), "renderer=isaacsim_rtx"]
-        env_cfg, agent_cfg = real_resolve(*args, **kwargs)
-        env_cfg.sim.physics = None
-        return env_cfg, agent_cfg
-
-    monkeypatch.setattr(module, "resolve_task_config", resolve)
-
-
-def test_live_unset_task_physics_keeps_simulation_default(monkeypatch):
-    """``physics=None`` must reach SimulationContext's PhysxCfg default and launch Kit for it."""
-    from isaaclab.app.sim_launcher import validate_launch
-
-    agent = _load_teleop_agent(monkeypatch, "--task", _UNSET_PHYSICS_TASK, "--disable_external_cameras")
-    _unset_task_physics(monkeypatch, agent)
-    env_cfg = agent._resolve_env_cfg()[0]
-    assert env_cfg.sim.physics is None
-    _configs, kit_sources = validate_launch(env_cfg, vars(agent.args_cli).copy())
-    assert kit_sources
 
 
 def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
@@ -1693,39 +1607,6 @@ def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
     assert left_cfg.visualizer_cfgs == right_cfg.visualizer_cfgs == []
     assert parse("--ovxr", "--no-auto_launch_cloudxr").auto_launch_cloudxr is False
     assert parse("--ovxr", "--cloudxr_env", "none").cloudxr_env is None
-
-
-def test_live_ovxr_rejects_unset_task_physics_before_launch(monkeypatch):
-    agent = _load_teleop_agent(monkeypatch, "--task", _UNSET_PHYSICS_TASK, "--ovxr")
-    _unset_task_physics(monkeypatch, agent)
-    with pytest.raises(ValueError, match=_UNSET_PHYSICS_OVXR_ERROR):
-        agent._resolve_env_cfg()
-
-
-@pytest.mark.parametrize("ovxr", [False, True])
-def test_replay_unset_task_physics_keeps_simulation_default_or_rejects_ovxr(monkeypatch, ovxr):
-    from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
-
-    from isaaclab_tasks.utils import parse_cfg
-
-    argv = ["teleop_replay_agent.py", "--task", _UNSET_PHYSICS_TASK, "--replay_file", "recording.mcap"]
-    if ovxr:
-        argv.append("--ovxr")
-    monkeypatch.setattr(sys, "argv", argv)
-    monkeypatch.setattr(replay, "args_cli", None, raising=False)
-    monkeypatch.setattr(replay, "hydra_overrides", None, raising=False)
-    replay._parse_args()
-    _unset_task_physics(monkeypatch, parse_cfg)
-    if ovxr:
-        with pytest.raises(ValueError, match=_UNSET_PHYSICS_OVXR_ERROR):
-            replay._prepare_env_cfg(_UNSET_PHYSICS_TASK, 1, None, overrides=replay.hydra_overrides)
-        return
-    env_cfg, _success, _cameras = replay._prepare_env_cfg(
-        _UNSET_PHYSICS_TASK, 1, None, overrides=replay.hydra_overrides
-    )
-    # No physics selection defaults to Isaac Sim PhysX, which launches Kit without a forced requirement.
-    assert env_cfg.sim.physics is None
-    assert not getattr(replay.args_cli, "require_kit", False)
 
 
 def test_rejected_ovxr_frame_does_not_render_on_the_control_thread(monkeypatch, run_live_workflow):
@@ -1951,7 +1832,7 @@ def test_live_auto_reset_rebases_dynamic_anchor_before_next_input(monkeypatch, r
                 anchor_rotation_mode=XrAnchorRotationMode.FOLLOW_PRIM,
             )
         )
-    lifecycle = TeleopSessionLifecycle(IsaacTeleopCfg(), use_kit_xr_bridge=False)
+    lifecycle = TeleopSessionLifecycle(IsaacTeleopCfg())
     initial_pose = np.eye(4)
     initial_pose[:3, 3] = (1, 2, 3)
     reset_pose = np.eye(4)
@@ -1963,7 +1844,6 @@ def test_live_auto_reset_rebases_dynamic_anchor_before_next_input(monkeypatch, r
     reads = []
     seeds = []
     publications = []
-    refreshes = []
     rejected_reset = False
 
     def publish(identity, *, force):
@@ -2026,13 +1906,11 @@ def test_live_auto_reset_rebases_dynamic_anchor_before_next_input(monkeypatch, r
             wait_for_shutdown=lambda _: None,
         ),
         conditioner=condition,
-        refresh=lambda: refreshes.append("refresh"),
         require_hands=True,
     )
     assert reset_calls == ["env"]
     assert len(actions) == 2
     assert seeds == [None, None]
-    assert refreshes == ["refresh"]
     assert reads[1][0] == reads[0][0] + 1
     np.testing.assert_allclose(reads[1][1][:3, 3] - reads[0][1][:3, 3], (3, 3, 3), atol=1e-6)
     # FOLLOW_PRIM rebases the robot's new yaw at reset; it must not rotate the
