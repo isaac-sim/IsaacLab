@@ -635,7 +635,7 @@ class NewtonManager(PhysicsManager):
 
     def get_scene_data_provider(self) -> SceneDataProvider:
         """Return the active scene data provider."""
-        return SimulationContext.instance().get_scene_data_provider()
+        return self._sim.get_scene_data_provider()
 
     def activate_newton_actuator_path(self) -> None:
         """Run the model's Newton actuators inside the step; see :meth:`NewtonBackend.activate_actuators`."""

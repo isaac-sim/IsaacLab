@@ -908,7 +908,7 @@ class SimulationContext:
 
                 # Tear down the stage. We skip clear_stage() (prim-by-prim deletion) since
                 # close_stage() + app shutdown destroy the entire stage at once.
-                run_cleanup(stage_utils.close_stage)
+                run_cleanup(lambda: stage_utils.close_stage(instance.stage))
 
                 # Discard cached name-resolution data from destroyed assets.
                 run_cleanup(clear_resolve_matching_names_cache)
