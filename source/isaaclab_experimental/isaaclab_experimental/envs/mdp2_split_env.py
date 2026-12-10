@@ -31,8 +31,8 @@ NUM_STREAMS = 8
 
 
 class MDP2SplitEnv:
-    """Groups of worlds that step on their own: the subtasks of an :func:`~isaaclab_experimental.mdp2.split` with
-    ``separate=True``, each run by an :class:`MDP2RLEnv` with a simulation, a Newton model and CUDA graphs of its own.
+    """Groups of worlds that step on their own: the subtasks of an :func:`~isaaclab_experimental.mdp2.split`, each
+    run by an :class:`MDP2RLEnv` with a simulation, a Newton model and CUDA graphs of its own.
 
     :meth:`step` steps the groups it is given, and the worlds of the others stay exactly as they are: their physics,
     episodes, timers and random streams do not advance. Which groups step may change with every call, such as the
@@ -51,8 +51,8 @@ class MDP2SplitEnv:
 
     def __init__(self, cfg: MDP2RLEnvCfg, render_mode: str | None = None, **kwargs: Any) -> None:
         task, num_envs = cfg.task, cfg.scene.num_envs
-        if not (task.mode is mdp2.TaskMode.SPLIT and task.separate):
-            raise ValueError("MDP2SplitEnv runs a task that is an mdp2.split with separate=True.")
+        if task.mode is not mdp2.TaskMode.SPLIT:
+            raise ValueError("MDP2SplitEnv runs a task that is an mdp2.split: its subtasks are the groups.")
         if not (cfg.sim.physics is None or isinstance(cfg.sim.physics, NewtonCfg)):
             raise ValueError("MDP2SplitEnv needs Newton physics: only it runs several simulations in a process.")
         names = list(task.subtasks)
@@ -76,9 +76,7 @@ class MDP2SplitEnv:
                 group_cfg.scene = copy.copy(cfg.scene)
                 group_cfg.scene.num_envs = shares[name]
                 # The split with only this subtask, as a split runs in each share of the worlds of one simulation.
-                group_cfg.task = dataclasses.replace(
-                    task, subtasks={name: task.subtasks[name]}, worlds=None, separate=False
-                )
+                group_cfg.task = dataclasses.replace(task, subtasks={name: task.subtasks[name]}, worlds=None)
                 if cfg.seed is not None and cfg.seed >= 0:
                     group_cfg.seed = cfg.seed + k  # Equal groups draw different values
                 self.rows[name] = slice(start, start + shares[name])

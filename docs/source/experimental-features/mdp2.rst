@@ -387,14 +387,14 @@ Stepping some of the worlds
 ---------------------------
 
 A controller that decides per group of worlds, such as a language model per robot, has an action ready for some
-groups and not for others, and the groups differ from one decision to the next. A :func:`~isaaclab_experimental.mdp2.split`
-with ``separate=True`` gives each subtask a simulation of its own, and an
-:class:`~isaaclab_experimental.envs.MDP2SplitEnv` steps the groups it is asked to:
+groups and not for others, and the groups differ from one decision to the next. An
+:class:`~isaaclab_experimental.envs.MDP2SplitEnv` gives each subtask of a :func:`~isaaclab_experimental.mdp2.split` a
+simulation of its own, and steps the groups it is asked to:
 
 .. code-block:: python
 
    cfg.scene.num_envs = 96
-   cfg.task = mdp2.split(worlds={"arm_a": 64, "arm_b": 32}, separate=True, arm_a=task, arm_b=task)
+   cfg.task = mdp2.split(worlds={"arm_a": 64, "arm_b": 32}, arm_a=task, arm_b=task)
    env = MDP2SplitEnv(cfg)
 
    obs, _ = env.reset()
@@ -489,7 +489,7 @@ times as long as one simulation of the same worlds. A group takes about 0.14 s t
 take 9 minutes.
 
 An :class:`~isaaclab_experimental.mdp2.ExternalTerm` works in a group as in any environment: a group that waits for one
-runs between its graphs while the others replay theirs. ``verify_capture`` is not supported with separate groups yet.
+runs between its graphs while the others replay theirs. ``verify_capture`` is not supported in an ``MDP2SplitEnv`` yet.
 
 
 Changing a task while it trains

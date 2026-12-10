@@ -389,9 +389,10 @@ def test_captured_steps_match_eager_steps_and_the_torch_backend():
             assert torch.equal(value, eager_step[key])
 
 
-def test_separate_split_steps_groups_on_their_own():
-    """The groups of a separate split step when asked, as an environment of their task alone does, and otherwise stay
-    as they are. A group may wait for an external term, and be used on its own, while the others replay their graphs."""
+def test_split_env_steps_groups_on_their_own():
+    """The groups of a split environment step when asked, as an environment of their task alone does, and otherwise
+    stay as they are. A group may wait for an external term, and be used on its own, while the others replay their
+    graphs."""
     seen = []
 
     def watch(joint_pos):
@@ -402,14 +403,11 @@ def test_separate_split_steps_groups_on_their_own():
     cfg.seed = 3
     watched = mdp2.Quantity(mdp2.ExternalTerm(compute=watch, shape=("worlds",)), inputs={"joint_pos": robot.joint_pos})
     rarely_task = replace(cfg.task, quantities={**cfg.task.quantities, "watched": replace(watched, record=True)})
-    cfg.task = mdp2.split(separate=True, often=cfg.task, rarely=rarely_task)
-    # Only as the whole task of an MDP2SplitEnv: not in another environment, nor inside another task.
-    with pytest.raises(ValueError, match="MDP2SplitEnv"):
-        MDP2RLEnv(replace(cfg, task=mdp2.sequence(only=cfg.task)))
+    cfg.task = mdp2.split(often=cfg.task, rarely=rarely_task)
     # The groups write the rows of the same results, so they must agree in what a row holds.
     policy = rarely_task.observations["policy"]
     wider = {**rarely_task.observations, "policy": {**policy, "again": next(iter(policy.values()))}}
-    mismatched = mdp2.split(separate=True, often=rarely_task, rarely=replace(rarely_task, observations=wider))
+    mismatched = mdp2.split(often=rarely_task, rarely=replace(rarely_task, observations=wider))
     with pytest.raises(ValueError, match="'rarely' differs from 'often'"):
         MDP2SplitEnv(replace(cfg, task=mismatched))
 
