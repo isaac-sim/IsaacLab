@@ -17,13 +17,13 @@ import torch
 import warp as wp
 from newton._src.actuators.utils import load_checkpoint
 from newton.actuators import (
+    ActuatorControlNeuralMLP,
+    ActuatorControlPD,
     ActuatorParsed,
-    ClampingDCMotor,
+    ClampingEffortSpeed,
     ClampingMaxEffort,
     ClampingPositionBased,
     CommandInterfaceDelay,
-    DriveNeuralMLP,
-    DrivePD,
     parse_actuator_prim,
 )
 
@@ -273,7 +273,7 @@ def test_mlp_config_torque_scale_overrides_the_onnx_effort_scale(tmp_path):
         saturation_effort=10.0,
     )
     exported = schemas_actuators._exported_model_path(cfg, ["mlp"])["mlp"].path
-    assert DriveNeuralMLP(exported).effort_scale == 2.0
+    assert ActuatorControlNeuralMLP(exported).effort_scale == 2.0
     Path(exported).unlink()
 
 
@@ -296,7 +296,7 @@ def test_mlp_history_indices_reach_newton_as_isaac_lab_reads_them(tmp_path):
         saturation_effort=10.0,
     )
     exported = schemas_actuators._exported_model_path(cfg, ["mlp"])["mlp"].path
-    assert DriveNeuralMLP(exported).input_idx == [3, 0, 2, 3]
+    assert ActuatorControlNeuralMLP(exported).input_idx == [3, 0, 2, 3]
     Path(exported).unlink()
     cfg.input_idx = [max(input_idx), -max(input_idx) - 2]
     with pytest.raises(IndexError, match="must be at least"):
@@ -317,20 +317,20 @@ def test_from_usd_groups_by_structure_and_preserves_per_dof_values():
     assert len(actuators) == 4
 
     pd = next(actuator for actuator in actuators if [type(c) for c in actuator.clamping] == [ClampingMaxEffort])
-    assert type(pd.drive) is DrivePD
+    assert type(pd.control) is ActuatorControlPD
     np.testing.assert_array_equal(pd.indices.numpy(), [0, 1, 6, 7])
-    np.testing.assert_allclose(pd.drive.kp.numpy(), [11.0, 22.0, 11.0, 22.0])
-    np.testing.assert_allclose(pd.drive.kd.numpy(), [1.5, 2.5, 1.5, 2.5])
+    np.testing.assert_allclose(pd.control.kp.numpy(), [11.0, 22.0, 11.0, 22.0])
+    np.testing.assert_allclose(pd.control.kd.numpy(), [1.5, 2.5, 1.5, 2.5])
     np.testing.assert_allclose(pd.clamping[0].max_effort.numpy(), [21.0, 32.0, 21.0, 32.0])
     np.testing.assert_array_equal(pd.command_interface.delay_steps.numpy(), [2, 4, 2, 4])
     assert pd.command_interface.buf_depth == 4
 
-    dc = next(actuator for actuator in actuators if [type(c) for c in actuator.clamping] == [ClampingDCMotor])
-    assert type(dc.drive) is DrivePD
+    dc = next(actuator for actuator in actuators if [type(c) for c in actuator.clamping] == [ClampingEffortSpeed])
+    assert type(dc.control) is ActuatorControlPD
     assert dc.command_interface is None
     np.testing.assert_array_equal(dc.indices.numpy(), [2, 3, 8, 9])
-    np.testing.assert_allclose(dc.drive.kp.numpy(), [33.0, 44.0, 33.0, 44.0])
-    np.testing.assert_allclose(dc.drive.kd.numpy(), [3.5, 4.5, 3.5, 4.5])
+    np.testing.assert_allclose(dc.control.kp.numpy(), [33.0, 44.0, 33.0, 44.0])
+    np.testing.assert_allclose(dc.control.kd.numpy(), [3.5, 4.5, 3.5, 4.5])
     np.testing.assert_allclose(dc.clamping[0].saturation_effort.numpy(), [53.0, 64.0, 53.0, 64.0])
     np.testing.assert_allclose(dc.clamping[0].velocity_limit.numpy(), [7.0, 8.0, 7.0, 8.0])
     np.testing.assert_allclose(dc.clamping[0].max_motor_effort.numpy(), [43.0, 54.0, 43.0, 54.0])
@@ -471,8 +471,11 @@ def test_configuration_overrides_only_the_values_it_sets(tmp_path, caplog):
             {ClampingMaxEffort: {"max_effort": 81.0}, CommandInterfaceDelay: {"delay_steps": 4}},
         ),
         "dc_a": ({"kp": 33.0, "kd": 3.5}, {ClampingMaxEffort: {"max_effort": 82.0}}),
-        "dc_b": ({"kp": 1.0, "kd": 4.5}, {ClampingDCMotor: dc_b_curve}),
-        "remote_a": ({"kp": 55.0, "kd": 5.5}, {ClampingDCMotor: {"saturation_effort": 5.0, "max_motor_effort": 84.0}}),
+        "dc_b": ({"kp": 1.0, "kd": 4.5}, {ClampingEffortSpeed: dc_b_curve}),
+        "remote_a": (
+            {"kp": 55.0, "kd": 5.5},
+            {ClampingEffortSpeed: {"saturation_effort": 5.0, "max_motor_effort": 84.0}},
+        ),
         "remote_b": ({"kp": 55.0, "kd": 5.5}, {ClampingMaxEffort: {"max_effort": 85.0}}),
         "remote_keep": (
             {"kp": 99.0, "kd": 5.5},
@@ -483,12 +486,12 @@ def test_configuration_overrides_only_the_values_it_sets(tmp_path, caplog):
         ),
         "mlp": (
             {"model_path": str(checkpoint)},
-            {ClampingDCMotor: {"saturation_effort": 20.0, "max_motor_effort": 0.5}},
+            {ClampingEffortSpeed: {"saturation_effort": 20.0, "max_motor_effort": 0.5}},
         ),
     }
     for joint_name, (drive, components) in expected.items():
         actuator = _parsed_actuator(stage, joint_name)
-        assert (actuator.drive_kwargs, dict(actuator.component_specs)) == (drive, components), joint_name
+        assert (actuator.control_kwargs, dict(actuator.component_specs)) == (drive, components), joint_name
 
     # Re-adding the DC clamp must not resurrect values from before its removal.
     stage.GetPrimAtPath("/World/Robot/dc_a").GetAttribute("drive:angular:physics:maxForce").Block()
@@ -497,7 +500,7 @@ def test_configuration_overrides_only_the_values_it_sets(tmp_path, caplog):
         "/World/Robot",
         {"dc_a": DCMotorCfg(joint_names_expr=["dc_a"], stiffness=None, damping=None, saturation_effort=20.0)},
     )
-    assert _parsed_actuator(stage, "dc_a").component_specs == [(ClampingDCMotor, {"saturation_effort": 20.0})]
+    assert _parsed_actuator(stage, "dc_a").component_specs == [(ClampingEffortSpeed, {"saturation_effort": 20.0})]
     assert asset_layer.ExportToString() == asset_opinions
 
 
@@ -523,14 +526,14 @@ def test_actuators_without_a_matching_drive_are_replaced(tmp_path, caplog):
 
     for joint_name in ("pd_a", "pd_b", "dc_a"):
         actuator = _parsed_actuator(stage, joint_name)
-        assert actuator.drive_class is DrivePD
-        assert actuator.drive_kwargs == {"kp": 7.0, "kd": 0.0}
+        assert actuator.control_class is ActuatorControlPD
+        assert actuator.control_kwargs == {"kp": 7.0, "kd": 0.0}
         assert actuator.component_specs == []
     for path in ("pd_a_pd_a_actuator", "pd_b_pd_b_actuator", "pd_b_copy", "dc_a_dc_a_actuator"):
         assert not stage.GetPrimAtPath(f"/World/Robot/{path}").IsActive()
     assert all(f"joint '{name}'" in caplog.text for name in ("pd_a", "pd_b", "dc_a"))
     # Joints no config covers keep their USD actuators.
-    assert _parsed_actuator(stage, "dc_b").drive_kwargs == {"kp": 44.0, "kd": 4.5}
+    assert _parsed_actuator(stage, "dc_b").control_kwargs == {"kp": 44.0, "kd": 4.5}
 
 
 @pytest.mark.parametrize(

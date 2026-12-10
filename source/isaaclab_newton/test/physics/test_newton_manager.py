@@ -47,7 +47,7 @@ from isaaclab_newton.physics.newton_scene_data import NewtonSceneDataBackend
 from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
 from isaaclab_newton.test.fixtures.mock_newton import backend_stub
 from newton import ModelFlags
-from newton.actuators import DrivePID
+from newton.actuators import ActuatorControlPID
 from newton.sensors import SensorContact
 from newton.solvers import SolverBase, SolverImplicitMPM, SolverKamino, SolverMuJoCo, SolverVBD
 
@@ -1358,7 +1358,7 @@ def test_stateful_actuators_replay_like_eager_steps_across_decimation_changes(mo
             body = builder.add_link(mass=1.0)
             joint = builder.add_joint_prismatic(parent=-1, child=body, axis=(1.0, 0.0, 0.0))
             builder.add_articulation([joint])
-            builder.add_actuator(DrivePID, index=0, kp=1.0, kd=0.0, ki=0.5, delay_steps=2)
+            builder.add_actuator(ActuatorControlPID, index=0, kp=1.0, kd=0.0, ki=0.5, delay_steps=2)
             builder.end_world()
             sim.reset()
             manager = sim.backend_manager
