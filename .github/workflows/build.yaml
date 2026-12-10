@@ -730,7 +730,7 @@ jobs:
         include-files: >-
           test_contrib_environments_kitless.py,
           test_video_recording.py
-        extra-uv-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5"
+        extra-pip-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5"
         warp-cache: restore
         ovrtx-shader-cache: restore
         # Keep the shared GPU to one two-worker test file at a time.
