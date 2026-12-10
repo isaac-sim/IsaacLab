@@ -32,7 +32,6 @@ from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.utils import validate
 from isaaclab.utils.string import string_to_callable
 from isaaclab.utils.version import has_kit
 
@@ -246,10 +245,13 @@ def _resolve_env_cfg() -> tuple[
     selected_cameras = ()
     if args_cli.using_ovxr:
         if args_cli.ovxr_camera_feed is not None:
+            # Resolve the panels before launch preparation removes the other cameras, so that an
+            # invalid selection or task layout fails before launch.
             selected_cameras = resolve_ovxr_camera_feeds(
                 env_cfg, args_cli, ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus)
             )
         env_cfg = prepare_ovxr_launch(env_cfg, args_cli.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
+    # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
     configs, kit_sources = validate_launch(env_cfg, args_cli)
     if args_cli.using_ovxr:
         reject_ovxr_runtime_conflicts(configs, kit_sources)
@@ -284,7 +286,6 @@ def _resolve_env_cfg() -> tuple[
         raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
     if use_isaac_teleop and teleop_cfg.prepare_environment is not None:
         teleop_cfg.prepare_environment(env_cfg)
-    validate(env_cfg)
     return env_cfg, teleop_cfg, use_isaac_teleop, selected_cameras
 
 

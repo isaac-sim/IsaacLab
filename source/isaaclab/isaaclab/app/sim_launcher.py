@@ -302,9 +302,8 @@ def validate_launch(  # noqa: C901
     """Prepare configured consumers and reject incompatible runtimes without starting them.
 
     Applies launcher selections to the configurations in place. An omitted CLI device preserves the task's
-    device; programmatic device arguments are explicit unless ``device_explicit=False``. The resolved device
-    is written back for input devices and runtime launchers. Distributed ranks and the macOS CPU default
-    retain their platform-specific device selection.
+    device; programmatic device arguments are explicit unless ``device_explicit=False``, and macOS's CPU
+    default always applies. The resolved device is written back for input devices and runtime launchers.
     Task-run enumeration and :func:`launch_simulation` use this same preparation step.
 
     Args:
@@ -360,17 +359,10 @@ def validate_launch(  # noqa: C901
     configs = _walk_runtime_configs(cfg)
     configured = []
     simulations = [node for node in configs if isinstance(node, SimulationCfg)]
-    distributed = launcher_args.get("distributed", False)
-    if distributed:
-        local_rank = int(os.getenv("LOCAL_RANK", "0")) + int(os.getenv("JAX_LOCAL_RANK", "0"))
-        # A launcher may mask each rank to one GPU; otherwise use its local device index.
-        launcher_args["device"] = f"cuda:{local_rank}" if local_rank < torch.cuda.device_count() else "cuda:0"
     for node in simulations:
         if node.physics is None and physics is not None:
             node.physics = physics
-        if launcher_args.get("device") and (
-            launcher_args.get("device_explicit", True) or distributed or sys.platform == "darwin"
-        ):
+        if launcher_args.get("device") and (launcher_args.get("device_explicit", True) or sys.platform == "darwin"):
             node.device = launcher_args["device"]
         node.visualizer_cfgs = migrate_visualizer_cfgs(node.visualizer_cfgs, node.default_visualizer_cfg)
         node.default_visualizer_cfg = None
@@ -565,9 +557,14 @@ def launch_simulation(
     apply_python_logging_level(python_logging_level)
     ensure_console_handlers(python_logging_level)
 
+    # Resolve the device before any launcher or physics init: --device, else this rank's GPU, else the config's.
     if launcher_args.get("distributed", False):
+        local_rank = int(os.getenv("LOCAL_RANK", "0")) + int(os.getenv("JAX_LOCAL_RANK", "0"))
+        num_visible_gpus = torch.cuda.device_count()
+        # A launcher may mask each rank to one GPU; otherwise use its local device index.
+        launcher_args["device"] = f"cuda:{local_rank}" if local_rank < num_visible_gpus else "cuda:0"
         set_cuda_device(launcher_args["device"])
-        logger.info("Distributed device resolved to %s", launcher_args["device"])
+        logger.info("Distributed device resolved to %s (local_rank=%d)", launcher_args["device"], local_rank)
     if (
         sys.platform == "darwin"
         and launcher_args.get("device") == "cpu"

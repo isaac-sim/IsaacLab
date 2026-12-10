@@ -13,10 +13,9 @@ import sys
 import gymnasium as gym
 import torch
 
-from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
+from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
 from isaaclab.envs.utils._manual_success import _prepare_success_term
-from isaaclab.utils import validate
 from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
 from isaaclab.utils.string import string_to_callable
 
@@ -307,8 +306,6 @@ def main():
     # Replay applies recorded actions without automatic episode resets.
     env_cfg.recorders = {}
 
-    validate_launch(env_cfg, args_cli)
-    validate(env_cfg)
     with launch_simulation(env_cfg, args_cli):
         replay_dataset(env_cfg, dataset_file_handler, episode_count, episode_indices_to_replay, success_term)
 

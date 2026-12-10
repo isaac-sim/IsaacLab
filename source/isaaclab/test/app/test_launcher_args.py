@@ -86,24 +86,16 @@ def test_device_selection_preserves_task_defaults_and_explicit_overrides(monkeyp
         assert cfg.device == args["device"] == expected
 
 
-@pytest.mark.parametrize(
-    ("platform", "distributed", "visible_gpus", "expected"),
-    [("darwin", False, 0, "cpu"), ("linux", True, 4, "cuda:2"), ("linux", True, 1, "cuda:0")],
-)
-def test_platform_and_distributed_device_selection(monkeypatch, platform, distributed, visible_gpus, expected):
-    """Platform and distributed launch requirements still override the task's default device."""
-    monkeypatch.setattr(sim_launcher.sys, "platform", platform)
-    monkeypatch.setattr(sim_launcher.torch.cuda, "device_count", lambda: visible_gpus)
-    monkeypatch.setenv("LOCAL_RANK", "2")
-    monkeypatch.setenv("JAX_LOCAL_RANK", "0")
+def test_macos_cpu_default_overrides_the_task_device(monkeypatch):
+    """macOS has no CUDA, so its CPU default still replaces a task's GPU device."""
+    monkeypatch.setattr(sim_launcher.sys, "platform", "darwin")
     parser = argparse.ArgumentParser()
     add_launcher_args(parser)
     args = parser.parse_args([])
-    args.distributed = distributed
     cfg = SimulationCfg(physics=PhysicsCfg(), device="cuda:1")
 
     sim_launcher.validate_launch(cfg, args)
-    assert cfg.device == args.device == expected
+    assert cfg.device == args.device == "cpu"
 
 
 @pytest.mark.parametrize("deprecated_arg", ["--headless", "--enable_cameras", "--cpu"])

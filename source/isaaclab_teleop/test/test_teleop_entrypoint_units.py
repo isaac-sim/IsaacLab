@@ -44,7 +44,6 @@ def test_teleop_resolver_validates_the_launch_and_runs_the_task_preparation(monk
         sim=SimpleNamespace(device="cpu", physics=OvPhysxCfg(), visualizer_cfgs=[]),
         scene=SimpleNamespace(num_envs=1),
         terminations=SimpleNamespace(time_out=1),
-        validate=lambda: None,
         isaac_teleop=IsaacTeleopCfg(
             prepare_environment=(lambda selected: preparations.append(selected)) if with_preparation else None,
         ),
@@ -993,7 +992,6 @@ def test_teleop_launcher_preserves_the_resolved_physics_configuration(monkeypatc
         sim=SimpleNamespace(physics=physics_cfg),
         scene=SimpleNamespace(),
         terminations=SimpleNamespace(time_out=None),
-        validate=lambda: None,
         isaac_teleop=IsaacTeleopCfg(),
     )
     monkeypatch.setattr(agent, "ManagerBasedRLEnvCfg", SimpleNamespace)
@@ -1375,7 +1373,6 @@ def _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, flags, calls
         sim=SimpleNamespace(device="cpu", physics=OvPhysxCfg(), visualizer_cfgs=[]),
         scene=SimpleNamespace(num_envs=1, head_cam=CameraCfg(prim_path="/World/head_cam", width=640, height=480)),
         terminations=SimpleNamespace(success=None, time_out=None),
-        validate=lambda: None,
         isaac_teleop=isaaclab_teleop.IsaacTeleopCfg(
             xr_camera_feeds=[isaaclab_teleop.XrCameraFeedCfg(camera_name="head_cam", offset_m=(0.1, -0.15))],
             xr_camera_feed_layout=layout,
@@ -1535,7 +1532,6 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
         sim=SimulationCfg(physics=OvPhysxCfg()),
         scene=SimpleNamespace(num_envs=1),
         terminations=SimpleNamespace(success=None, time_out=None),
-        validate=lambda: None,
         isaac_teleop=isaaclab_teleop.IsaacTeleopCfg(prepare_environment=prepare_environment),
     )
 

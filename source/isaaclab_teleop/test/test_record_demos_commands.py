@@ -198,7 +198,7 @@ def test_recording_ovxr_checks_launch_before_preparing_and_owns_context_cleanup(
 
     monkeypatch.setattr(record_demos, "resolve_task_config", resolve_traced)
     monkeypatch.setattr(record_demos, "prepare_ovxr_launch", trace("ovxr-launch", record_demos.prepare_ovxr_launch))
-    monkeypatch.setattr(record_demos, "validate_launch", trace("validate_launch", isaaclab.app.validate_launch))
+    monkeypatch.setattr(isaaclab.app, "validate_launch", trace("validate_launch", isaaclab.app.validate_launch))
     reject = trace("ovxr-conflicts", record_demos.reject_ovxr_runtime_conflicts)
     monkeypatch.setattr(record_demos, "reject_ovxr_runtime_conflicts", reject)
     monkeypatch.setattr(record_demos, "launch_simulation", launch)

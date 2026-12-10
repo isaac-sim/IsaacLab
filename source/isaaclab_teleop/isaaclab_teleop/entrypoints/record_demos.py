@@ -46,14 +46,13 @@ import gymnasium as gym
 import torch
 from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 
-from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
+from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
 from isaaclab.envs import DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.envs.mdp.recorders.recorders_cfg import ActionStateRecorderManagerCfg
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.managers import CommandTermCfg, DatasetExportMode
-from isaaclab.utils import validate
 from isaaclab.utils.string import string_to_callable
 from isaaclab.utils.version import has_kit
 
@@ -367,9 +366,13 @@ def create_environment_config(
         logger.error(f"Failed to parse environment configuration: {e}")
         exit(1)
 
+    from isaaclab.app import validate_launch
+
     selected_cameras = ()
     if args_cli.using_ovxr:
         if args_cli.ovxr_camera_feed is not None:
+            # Resolve the panels before launch preparation removes the other cameras, so that an
+            # invalid selection or task layout fails before launch.
             selected_cameras = resolve_ovxr_camera_feeds(
                 env_cfg, args_cli, ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus)
             )
@@ -394,6 +397,7 @@ def create_environment_config(
     elif args_cli.using_ovxr:
         raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
 
+    # Preparation may select the task's action policy, which the recording loop applies.
     if isinstance(teleop_cfg, IsaacTeleopCfg) and teleop_cfg.prepare_environment is not None:
         teleop_cfg.prepare_environment(env_cfg)
 
@@ -434,7 +438,6 @@ def create_environment_config(
     env_cfg.recorders.dataset_filename = output_file_name
     env_cfg.recorders.dataset_export_mode = DatasetExportMode.EXPORT_SUCCEEDED_ONLY
 
-    validate(env_cfg)
     return env_cfg, success_term, teleop_cfg, selected_cameras
 
 
