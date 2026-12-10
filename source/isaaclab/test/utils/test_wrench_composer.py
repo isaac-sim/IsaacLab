@@ -11,8 +11,6 @@ quarter turn about +Z maps a world vector ``(x, y, z)`` to the body vector ``(y,
 ``test_wrench_composer_integration.py``.
 """
 
-import gc
-import weakref
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -40,14 +38,6 @@ _METHODS = [
 
 # ``(env, body)`` cell -> literal 3-vector or quaternion
 _Cells = dict[tuple[int, int], tuple[float, ...]]
-
-
-class _Asset(SimpleNamespace):
-    """Weak-referenceable stand-in for a physics asset.
-
-    ``types.SimpleNamespace`` itself does not support weak references, while a borrowing
-    :class:`WrenchComposer` holds its asset through :class:`weakref.proxy`.
-    """
 
 
 # ---------------------------------------------------------------------------
@@ -83,12 +73,8 @@ def _make_composer(
     com: _Cells | None = None, quat: _Cells | None = None, *, supports_world_at_com: bool = False
 ) -> WrenchComposer:
     """Create a two-environment, two-body CPU composer with literal body poses."""
-    asset = _Asset(num_instances=2, num_bodies=2, device="cpu", data=_AssetData(*_poses(com, quat)))
-    # Mirror production, where the asset owns the composer: the composer borrows the asset weakly.
-    # Keep the stand-in asset alive for the duration of the test.
-    composer = WrenchComposer(asset, supports_world_at_com=supports_world_at_com, borrow=True)
-    composer._asset_keepalive = asset
-    return composer
+    asset = SimpleNamespace(num_instances=2, num_bodies=2, device="cpu", data=_AssetData(*_poses(com, quat)))
+    return WrenchComposer(asset, supports_world_at_com=supports_world_at_com)
 
 
 def _grid(cells: _Cells, shape: tuple[int, int] = (2, 2)) -> torch.Tensor:
@@ -128,7 +114,7 @@ def _apply_to_cell(composer: WrenchComposer, method: str, cell: tuple[int, int],
 
 def _get_wrench_without_pose_reads(composer: WrenchComposer) -> tuple[wp.array, wp.array, bool]:
     """Read a fast-path wrench while rejecting the body-pose queries that composition needs."""
-    with patch.object(composer._asset, "data", None):
+    with patch.object(composer, "_data", None):
         return composer.get_forces_and_torques()
 
 
@@ -212,7 +198,7 @@ def test_global_force_at_position_uses_live_com_and_rotation(method: str) -> Non
     _assert_vectors(torque, _grid({(0, 0): (0.0, 0.0, -4.0), (1, 1): (0.0, 0.0, 10.0)}), atol=1.0e-3)
 
     # Without new input, the next read uses the live pose: the CoM moved onto the force line and the body half-turned.
-    composer._asset.data.set_pose(
+    composer._data.set_pose(
         *_poses(com={(0, 0): (1.0, 4.0, 3.0), (1, 1): (2000.0, 0.0, 1.0)}, quat={(0, 0): _HALF_TURN_Z})
     )
     force, torque, is_global = composer.get_forces_and_torques()
@@ -257,7 +243,7 @@ def test_index_and_mask_selection_change_only_selected_cells() -> None:
 @pytest.mark.parametrize("env_dtype, body_dtype", [(torch.int32, torch.int64), (torch.int64, torch.int32)])
 def test_index_dtypes_preserve_selected_wrench_cells(env_dtype: torch.dtype, body_dtype: torch.dtype) -> None:
     """Set, add, and reset selected cells with either index width."""
-    asset = _Asset(num_instances=3, num_bodies=3, device="cpu", data=_AssetData(*_poses(shape=(3, 3))))
+    asset = SimpleNamespace(num_instances=3, num_bodies=3, device="cpu", data=_AssetData(*_poses(shape=(3, 3))))
     composer = WrenchComposer(asset)
     env_ids = torch.tensor([2, 0], dtype=env_dtype)
     body_ids = torch.tensor([1, 2], dtype=body_dtype)
@@ -505,7 +491,9 @@ def test_empty_wrench_input_is_reported() -> None:
 def test_generated_writers_replay_changed_inputs_under_cuda_capture(device):
     """Real composer kernels replay all write variants without touching an unselected environment."""
     com, quat = _poses(shape=(3, 2))
-    asset = _Asset(num_instances=3, num_bodies=2, device=device, data=_AssetData(com.to(device), quat.to(device)))
+    asset = SimpleNamespace(
+        num_instances=3, num_bodies=2, device=device, data=_AssetData(com.to(device), quat.to(device))
+    )
     composer = WrenchComposer(asset)
     with wp.ScopedDevice(device):
         composer.local_force_b.fill_(wp.vec3f(7.0))
@@ -557,7 +545,9 @@ def test_generated_writers_replay_changed_inputs_under_cuda_capture(device):
 def test_recorded_wrench_work_applies_wrenches_written_after_capture(device):
     """Once used, a recorded merge, composition and reset no longer depend on host flags, as in a captured step."""
     com, quat = _poses(quat={(0, 0): _HALF_TURN_Z})
-    asset = _Asset(num_instances=2, num_bodies=2, device=device, data=_AssetData(com.to(device), quat.to(device)))
+    asset = SimpleNamespace(
+        num_instances=2, num_bodies=2, device=device, data=_AssetData(com.to(device), quat.to(device))
+    )
     first_uses = []
     instantaneous = WrenchComposer(asset, on_first_use=lambda: first_uses.append("instantaneous"))
     permanent = WrenchComposer(asset, on_first_use=lambda: first_uses.append("permanent"))
@@ -729,47 +719,3 @@ def test_wrench_ownership_and_exclusive_writes(source_checkout_root):
         isinstance(n, ast.FunctionDef) and ("wrench" in n.name or "_forces_to_dual_buffers_" in n.name)
         for n in generic.body
     )
-
-
-# ---------------------------------------------------------------------------
-# Asset lifetime
-# ---------------------------------------------------------------------------
-
-
-def test_borrowing_composer_does_not_keep_its_asset_alive() -> None:
-    """A borrowing composer must not keep its asset alive after the caller drops it.
-
-    Every asset owns two borrowing composers. Cyclic GC is disabled to show that reference counting
-    alone releases the asset.
-    """
-    was_enabled = gc.isenabled()
-    gc.disable()
-    try:
-        asset = _Asset(num_instances=2, num_bodies=2, device="cpu")
-        asset.wrench_composer = WrenchComposer(asset, borrow=True)
-        asset_ref = weakref.ref(asset)
-
-        del asset
-        assert asset_ref() is None
-    finally:
-        if was_enabled:
-            gc.enable()
-
-
-def test_owning_composer_keeps_its_asset_alive() -> None:
-    """A composer that does not borrow must keep its asset alive until the composer is dropped."""
-    was_enabled = gc.isenabled()
-    gc.disable()
-    try:
-        asset = _Asset(num_instances=2, num_bodies=2, device="cpu")
-        composer = WrenchComposer(asset)
-        asset_ref = weakref.ref(asset)
-
-        del asset
-        assert asset_ref() is not None
-
-        del composer
-        assert asset_ref() is None
-    finally:
-        if was_enabled:
-            gc.enable()

@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import warnings
+import weakref
 from collections.abc import Sequence
 
 import numpy as np
@@ -4061,8 +4062,8 @@ class Articulation(BaseArticulation):
         self._wrench_buf = wp.zeros((N, B, 9), dtype=wp.float32, device=device)
 
         # Wrench composers.
-        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
-        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
+        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
+        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
 
         # Pinned-host CPU staging for env ids/masks (PR #5329 pattern).
         self._cpu_env_ids_all = wp.zeros(N, dtype=wp.int32, device="cpu", pinned=True)
@@ -4266,7 +4267,8 @@ class Articulation(BaseArticulation):
 
     def _process_actuators_cfg(self) -> None:
         """Build actuator instances and delegate runtime ownership to the collection."""
-        self._actuator_control = OvPhysxActuatorControl(self)
+        # the articulation owns its control; a weak proxy keeps the pair out of a reference cycle
+        self._actuator_control = OvPhysxActuatorControl(weakref.proxy(self))
         self.actuators = ActuatorCollection(
             self.cfg.actuators,
             self._actuator_control,

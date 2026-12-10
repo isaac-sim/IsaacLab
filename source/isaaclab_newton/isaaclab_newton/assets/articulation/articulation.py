@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import warnings
+import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -3341,8 +3342,8 @@ class Articulation(BaseArticulation):
         # external wrench composer
         # a captured step records wrench work only once forces are written, so it is captured again then
         invalidate_graph = self._backend_manager.backend.invalidate_graph
-        self._instantaneous_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph, borrow=True)
-        self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph, borrow=True)
+        self._instantaneous_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
+        self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
 
         # asset named data
         self._resolve_and_install_ordering_maps()
@@ -3439,7 +3440,8 @@ class Articulation(BaseArticulation):
 
     def _process_actuators_cfg(self):
         """Process actuator configs through :class:`ActuatorCollection`."""
-        self._actuator_control = NewtonActuatorControl(self)
+        # the articulation owns its control; a weak proxy keeps the pair out of a reference cycle
+        self._actuator_control = NewtonActuatorControl(weakref.proxy(self))
         self.actuators = ActuatorCollection(
             self.cfg.actuators,
             self._actuator_control,

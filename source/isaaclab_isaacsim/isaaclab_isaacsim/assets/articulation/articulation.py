@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import warnings
+import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -3640,8 +3641,8 @@ class Articulation(BaseArticulation):
         self._cpu_env_ids_views: dict[int, wp.array] = {}
 
         # external wrench composer
-        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
-        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True, borrow=True)
+        self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
+        self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
 
         # asset named data
         self._joint_pos_target_backend: wp.array | None = None
@@ -3764,7 +3765,8 @@ class Articulation(BaseArticulation):
 
     def _process_actuators_cfg(self):
         """Process actuator configs through :class:`ActuatorCollection`."""
-        self._actuator_control = PhysxActuatorControl(self)
+        # the articulation owns its control; a weak proxy keeps the pair out of a reference cycle
+        self._actuator_control = PhysxActuatorControl(weakref.proxy(self))
         self.actuators = ActuatorCollection(
             self.cfg.actuators,
             self._actuator_control,

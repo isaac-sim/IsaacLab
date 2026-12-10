@@ -14,8 +14,10 @@ simulation. Pure bookkeeping and ordering run on CPU only; getters and writers a
 stage through CPU-pinned buffers there.
 """
 
+import gc
 import math
 import warnings
+import weakref
 from operator import attrgetter
 from unittest.mock import MagicMock, patch
 
@@ -1870,3 +1872,18 @@ def test_physx_validate_cfg_reports_velocity_limits_in_public_joint_order(monkey
 
     with pytest.raises(ValueError, match=r"'joint_0': 2\.000 not in \[-1\.000, 1\.000\]"):
         art._validate_cfg()
+
+
+# ---------------------------------------------------------------------------
+# Lifetime
+# ---------------------------------------------------------------------------
+
+
+def test_dropped_articulation_is_freed_without_cyclic_collection(monkeypatch, backend):
+    """An articulation is freed with its last reference, although its wrench composers and actuator control use it."""
+    gc.disable()
+    try:
+        art = weakref.ref(_articulation(backend, "cpu", monkeypatch)[0])
+        assert art() is None
+    finally:
+        gc.enable()
