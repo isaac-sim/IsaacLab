@@ -36,7 +36,7 @@ directory.
 
    .. literalinclude:: ../../../scripts/tutorials/03_envs/create_cartpole_base_env.py
       :language: python
-      :emphasize-lines: 52-56, 59-76, 79-113, 116-135, 141-147, 156, 162
+      :emphasize-lines: 52-56, 59-76, 79-113, 116-135, 141-146, 155, 161
       :linenos:
 
 The Code Explained

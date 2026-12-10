@@ -500,7 +500,6 @@ def _run(args: argparse.Namespace) -> int:
 
     cfg = GB300SharpaInsertionEnvCfg()
     cfg.seed = args.seed
-    cfg.sim.device = args.device
     if args.video:
         cfg.video_recorders = [
             VideoRecorderCfg(

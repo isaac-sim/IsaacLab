@@ -50,18 +50,12 @@ _MODULES_TO_STUB = [
     "isaacteleop.teleop_session_manager.teleop_state_manager_types",
     "isaacsim",
     "isaacsim.kit",
-    "isaacsim.kit.xr",
-    "isaacsim.kit.xr.teleop",
-    "isaacsim.kit.xr.teleop.bridge",
     "carb",
     "carb.settings",
     "carb.eventdispatcher",
     "omni",
     "omni.kit",
     "omni.kit.app",
-    "omni.kit.xr",
-    "omni.kit.xr.system",
-    "omni.kit.xr.system.openxr",
 ]
 
 _stubs_installed: dict[str, ModuleType | MagicMock] = {}

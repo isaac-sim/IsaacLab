@@ -45,7 +45,7 @@ from isaaclab_assets.robots.arl_robot_1 import ARL_ROBOT_1_CFG
 def main():
     """Main function to spawn arl_robot_1."""
     # ThrusterCfg is implemented in Isaac Lab and has no Newton-native execution path.
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01, device=args_cli.device, physics=PhysxCfg(), use_newton_actuators=False)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=PhysxCfg(), use_newton_actuators=False)
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
 

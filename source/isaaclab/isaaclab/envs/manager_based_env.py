@@ -457,8 +457,9 @@ class ManagerBasedEnv:
         """
         if env_ids is None:
             env_ids = slice(None)
-        # terminal observations belong to the step that captured them
+        # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         # trigger recorder terms for pre-reset calls
         self.recorder_manager.record_pre_reset(env_ids)
 
@@ -518,8 +519,9 @@ class ManagerBasedEnv:
         """
         if env_ids is None:
             env_ids = slice(None)
-        # terminal observations belong to the step that captured them
+        # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         # trigger recorder terms for pre-reset calls
         self.recorder_manager.record_pre_reset(env_ids)
 

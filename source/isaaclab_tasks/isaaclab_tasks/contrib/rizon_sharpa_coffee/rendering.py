@@ -53,8 +53,8 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
     def _update_geometry(self, renderer) -> None:
         if self.rendering is not None:
             import ovstage
+            from isaaclab_ov.ovstage_compat import usd_population
             from isaaclab_ov.stage import OVSTAGE_POINT_DTYPE
-            from ovrtx import DataAccess
 
             from pxr import Usd, UsdGeom, UsdShade
 
@@ -63,6 +63,10 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
             errors = renderer.drain_pending_renders()
             if errors:
                 raise ExceptionGroup("RTX renders failed before coffee geometry update", errors)
+            use_ovstage = renderer.backend.cfg.use_ovstage
+            if not use_ovstage:
+                from ovrtx import DataAccess
+
             root = f"/Coffee_{id(self)}"
             attributes = {f"{root}/Grains": {"points": self.rendering._points}}
             if self.rendering._water is not None or not queries:
@@ -96,10 +100,11 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
                     UsdShade.MaterialBindingAPI.Apply(water.GetPrim()).Bind(material)
                 usd = stage.GetRootLayer().ExportToString()
                 renderer.geometry_resources.callback(self._geometry_queries.pop, renderer, None)
-                if renderer.backend.cfg.use_ovstage:
-                    reference = ovstage.population.add_usd_reference_from_string(renderer.scene.stage, usd, root)
+                if use_ovstage:
+                    population = usd_population()
+                    reference = population.add_usd_reference_from_string(renderer.scene.stage, usd, root)
                     renderer.geometry_resources.callback(renderer._remove_usd_reference, reference)
-                    ovstage.population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
+                    population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
                     for path in attributes:
                         queries[path] = renderer.geometry_resources.enter_context(renderer.scene.query([path]))
                 else:
@@ -110,7 +115,7 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
             semantics = {"points": ovstage.AttributeSemantic.POINT, "normals": ovstage.AttributeSemantic.NORMAL}
             for path, values in attributes.items():
                 for name, array in values.items():
-                    if renderer.backend.cfg.use_ovstage:
+                    if use_ovstage:
                         renderer.scene.stage.write_attribute(
                             queries[path], name, ordinal=renderer.scene.ordinal,
                             tensors=[ovstage.make_dltensor(array, dtype=OVSTAGE_POINT_DTYPE)

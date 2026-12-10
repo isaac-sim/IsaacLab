@@ -61,6 +61,9 @@ class _FakePhysicsManager:
         self.step_calls += 1
         return 1
 
+    def check_step(self):
+        pass
+
     def wait_for_playing(self):
         self.wait_for_playing_calls += 1
 
@@ -805,7 +808,6 @@ def _make_context_with_settings(
     ctx.cfg = SimulationCfg(device="cpu", dt=0.01, physics=PhysicsCfg(), visualizer_cfgs=visualizer_cfgs or [])
     ctx._has_gui = has_gui
     ctx._has_offscreen_render = has_offscreen_render
-    ctx._xr_enabled = False
     ctx._pending_camera_view = None
     ctx._render_generation = 0
     ctx._visualizers = []
