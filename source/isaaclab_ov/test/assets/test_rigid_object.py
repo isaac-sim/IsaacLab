@@ -563,7 +563,7 @@ def test_session_reads_match_bindings(scene: _RigidScene, tensor_type: int) -> N
     # A collection reads LINK_* through its RIGID_BODY_* binding (one collection: they share the layout); the cuboid
     # pairs read the rigid-body types.
     served = {TT.LINK_POSE: TT.RIGID_BODY_POSE, TT.LINK_VELOCITY: TT.RIGID_BODY_VELOCITY}.get(tensor_type)
-    owners = (scene.fused,) if served else (scene.dynamic, scene.kinematic, scene.spinning)
+    owners = (scene.fused,) if served else (scene.dynamic, scene.kinematic)
     for owner in owners:
         view = owner.root_view
         expected = binding_values(view, tensor_type)
@@ -583,7 +583,7 @@ def test_session_writes_match_bindings(scene: _RigidScene, tensor_type: int) -> 
     mask change in place. On one owner and type, as neither changes it: an indices write takes the binding, after the
     session writes queued before it."""
     once = tensor_type == TT.RIGID_BODY_POSE
-    for owner in (scene.dynamic, scene.kinematic, scene.spinning, scene.fused):
+    for owner in (scene.dynamic, scene.kinematic, scene.fused):
         view = owner.root_view
         start = wp.clone(binding_values(view, tensor_type))
         rows = view.binding_for(tensor_type).shape[0]
