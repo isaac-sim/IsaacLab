@@ -10,8 +10,8 @@ The following configurations are available:
 * :obj:`FRANKA_PANDA_CFG`: Shared flat asset for maintained Franka tasks
 * :obj:`FRANKA_MINIMAL_CFG`: Shared asset with gripper-only colliders
 * :obj:`FRANKA_PANDA_HIGH_PD_CFG`: Flat asset with stiffer PD control
-* :obj:`FRANKA_PANDA_LEGACY_CFG`: Deprecated legacy asset and actuators
-* :obj:`FRANKA_PANDA_LEGACY_HIGH_PD_CFG`: Deprecated legacy high-PD configuration
+* :obj:`FRANKA_PANDA_LEGACY_CFG`: Deprecated legacy asset and actuators, removed in 3.2
+* :obj:`FRANKA_PANDA_LEGACY_HIGH_PD_CFG`: Deprecated legacy high-PD configuration, removed in 3.2
 * :obj:`FRANKA_PANDA_MENAGERIE_CFG`: Menagerie actuator configuration
 * :obj:`FRANKA_ROBOTIQ_GRIPPER_CFG`: Franka robot with a Robotiq 2F-85 gripper
 
@@ -20,8 +20,8 @@ Migrate ``FRANKA_PANDA_LEGACY_CFG`` to ``FRANKA_PANDA_CFG`` and
 ``FRANKA_PANDA_LEGACY_HIGH_PD_CFG`` to ``FRANKA_PANDA_HIGH_PD_CFG``.
 Choose the ``Physics`` and ``Colliders`` variants for your task, update actuator overrides from
 ``panda_shoulder`` and ``panda_forearm`` to ``panda_arm``, and account for the passive mimic
-finger. Revalidate controllers and saved policies against the flat asset. During the deprecation
-window, the legacy configurations retain their original USD and actuator settings. The former
+finger. Revalidate controllers and saved policies against the flat asset. Until their removal in 3.2,
+the legacy configurations retain their original USD and actuator settings. The former
 nested-instance ``franka_panda_nestedInstance.usda`` remains available as an explicit USD-path override.
 
 Reference: https://github.com/frankaemika/franka_ros
@@ -282,7 +282,8 @@ def __getattr__(name: str) -> ArticulationCfg:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     cfg, replacement = _DEPRECATED_CONFIGS[name]
     _warnings.warn(
-        f"{name} is deprecated. Use {replacement} and review the flat asset's physics, colliders, and actuator groups.",
+        f"{name} is deprecated and will be removed in 3.2. Use {replacement} and review the flat asset's physics,"
+        " colliders, and actuator groups.",
         DeprecationWarning,
         stacklevel=2,
         skip_file_prefixes=(_LAZY_LOADER_PREFIX,),
