@@ -366,16 +366,10 @@ the right wrist camera at ``/World/envs/env_.*/Robot/right_arm_camera_sim_view_f
 edit the script's ``cameras=[SceneCameraCfg(...)]`` selection to show a different camera. Of the
 25 environments, 12 camera feeds are shown by default.
 
-.. raw:: html
-
-   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block;">
-     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_newton_galbot_interactive.mp4" type="video/mp4">
-   </video>
-   <p class="viz-cap">Newton visualizer: interactive viewport</p>
-   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block; margin-top:1em;">
-     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_newton_galbot_tiled.mp4" type="video/mp4">
-   </video>
-   <p class="viz-cap">Newton visualizer: streaming camera view</p>
+The Newton window opens on this camera, listed in **Camera Source** as
+**right_camera (RGB + depth sensor)**. Below it, the **Camera Sensor** controls select the
+**Channel** and the number of **Tiled Envs**; with one tile, **Environment** selects which
+environment's feed is shown.
 
 
 Configuration
