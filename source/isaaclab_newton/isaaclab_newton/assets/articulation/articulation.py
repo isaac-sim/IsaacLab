@@ -53,6 +53,11 @@ if TYPE_CHECKING:
 # import logger
 logger = logging.getLogger(__name__)
 
+_NON_FLOATING_ROOT_VELOCITY_WARNING = (
+    "Root velocity writes are ignored for non-floating Newton articulations. "
+    "For a movable world joint, use write_joint_velocity_to_sim_index or write_joint_velocity_to_sim_mask."
+)
+
 
 def _target_mode_from_gains(stiffness: float, damping: float) -> JointTargetMode:
     """Infer the Newton target mode for an implicit actuator's effective gains."""
@@ -252,6 +257,11 @@ class Articulation(BaseArticulation):
     def is_fixed_base(self) -> bool:
         """Whether the articulation is a fixed-base or floating-base system."""
         return self.root_view.is_fixed_base
+
+    @property
+    def supports_root_velocity_write(self) -> bool:
+        """Whether this root has a floating velocity state that can be written directly."""
+        return self.root_view.is_floating_base
 
     @property
     def num_base_dofs(self) -> int:
@@ -962,7 +972,8 @@ class Articulation(BaseArticulation):
             May trigger per-environment FK recomputation and solver reset (Kamino) for the affected environments.
 
         .. note::
-            For non-floating roots, this is a no-op. Set the world joint's velocity through the joint API.
+            Non-floating roots ignore this write and emit a warning. For a movable world joint,
+            use the joint velocity API.
 
         .. tip::
             Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
@@ -975,12 +986,12 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        if not self.root_view.is_floating_base:
-            return
-
         # resolve all indices
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
+        if not self.supports_root_velocity_write:
+            warnings.warn(_NON_FLOATING_ROOT_VELOCITY_WARNING, UserWarning, stacklevel=2)
+            return
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
@@ -1014,7 +1025,8 @@ class Articulation(BaseArticulation):
             May trigger per-environment FK recomputation and solver reset (Kamino) for the affected environments.
 
         .. note::
-            For non-floating roots, this is a no-op. Set the world joint's velocity through the joint API.
+            Non-floating roots ignore this write and emit a warning. For a movable world joint,
+            use the joint velocity API.
 
         .. tip::
             Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
@@ -1027,11 +1039,11 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        if not self.root_view.is_floating_base:
-            return
-
         env_mask = self._resolve_mask(env_mask, self._ALL_ENV_MASK)
         self.assert_shape_and_dtype_mask(root_velocity, (env_mask,), wp.spatial_vectorf, "root_velocity")
+        if not self.supports_root_velocity_write:
+            warnings.warn(_NON_FLOATING_ROOT_VELOCITY_WARNING, UserWarning, stacklevel=2)
+            return
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_mask,
             dim=root_velocity.shape[0],
@@ -1065,7 +1077,8 @@ class Articulation(BaseArticulation):
             May trigger per-environment FK recomputation and solver reset (Kamino) for the affected environments.
 
         .. note::
-            For non-floating roots, this is a no-op. Set the world joint's velocity through the joint API.
+            Non-floating roots ignore this write and emit a warning. For a movable world joint,
+            use the joint velocity API.
 
         .. tip::
             Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
@@ -1078,12 +1091,12 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        if not self.root_view.is_floating_base:
-            return
-
         # resolve all indices
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
+        if not self.supports_root_velocity_write:
+            warnings.warn(_NON_FLOATING_ROOT_VELOCITY_WARNING, UserWarning, stacklevel=2)
+            return
         # Note: we are doing a single launch for faster performance. Prior versions would do multiple launches.
         wp.launch(
             shared_kernels.set_root_link_velocity_to_sim_index_kernel(env_ids),
@@ -1124,7 +1137,8 @@ class Articulation(BaseArticulation):
             May trigger per-environment FK recomputation and solver reset (Kamino) for the affected environments.
 
         .. note::
-            For non-floating roots, this is a no-op. Set the world joint's velocity through the joint API.
+            Non-floating roots ignore this write and emit a warning. For a movable world joint,
+            use the joint velocity API.
 
         .. tip::
             Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
@@ -1137,11 +1151,11 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        if not self.root_view.is_floating_base:
-            return
-
         env_mask = self._resolve_mask(env_mask, self._ALL_ENV_MASK)
         self.assert_shape_and_dtype_mask(root_velocity, (env_mask,), wp.spatial_vectorf, "root_velocity")
+        if not self.supports_root_velocity_write:
+            warnings.warn(_NON_FLOATING_ROOT_VELOCITY_WARNING, UserWarning, stacklevel=2)
+            return
         wp.launch(
             shared_kernels.set_root_link_velocity_to_sim_mask,
             dim=root_velocity.shape[0],

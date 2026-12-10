@@ -33,6 +33,7 @@ launch_test_simulation(SimulationCfg(physics=NewtonCfg()))
 
 import logging
 import sys
+import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -73,7 +74,11 @@ from isaaclab.assets import ArticulationCfg
 from isaaclab.assets.articulation.ordering_resolvers import get_articulation_name_ordering
 from isaaclab.controllers import OperationalSpaceController, OperationalSpaceControllerCfg
 from isaaclab.envs.mdp import randomize_physics_scene_gravity
-from isaaclab.envs.mdp.events import randomize_rigid_body_collider_offsets, randomize_rigid_body_material
+from isaaclab.envs.mdp.events import (
+    randomize_rigid_body_collider_offsets,
+    randomize_rigid_body_material,
+    reset_scene_to_default,
+)
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
 from isaaclab.sim import SimulationContext, build_simulation_context
 from isaaclab.test.utils.articulation_ordering import (
@@ -742,9 +747,30 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
             torch.testing.assert_close(data.body_com_pose_w.torch[:, root], target)
 
         written_velocity = torch.ones_like(expected_velocity)
-        robot.write_root_com_velocity_to_sim_index(root_velocity=written_velocity)
-        robot.write_root_link_velocity_to_sim_mask(root_velocity=written_velocity)
+        for writer in (robot.write_root_com_velocity_to_sim_index, robot.write_root_link_velocity_to_sim_mask):
+            with pytest.raises(AssertionError, match="Shape mismatch"):
+                writer(root_velocity=written_velocity[:, :3])
+            with pytest.warns(UserWarning, match="Root velocity writes are ignored"):
+                writer(root_velocity=written_velocity)
         torch.testing.assert_close(data.root_com_vel_w.torch, expected_velocity)
+
+        scene = SimpleNamespace(
+            articulations={"robot": robot},
+            env_origins=env_origins("cpu"),
+            rigid_objects={},
+            cable_objects={},
+            deformable_objects={},
+        )
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message="Root velocity writes are ignored", category=UserWarning)
+            reset_scene_to_default(SimpleNamespace(scene=scene), env_ids=torch.tensor([1]))
+        robot.write_data_to_sim()
+        sim.step()
+        robot.update(sim.cfg.dt)
+        expected_reset_pose = data.default_root_pose.torch.clone()
+        expected_reset_pose[:, :3] += scene.env_origins
+        torch.testing.assert_close(data.body_link_pose_w.torch[:, root], expected_reset_pose)
+        torch.testing.assert_close(data.joint_pos.torch[1], data.default_joint_pos.torch[1])
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))

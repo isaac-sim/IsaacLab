@@ -14,7 +14,7 @@ from isaaclab.assets.articulation.ordering_kernels import resolve_backend_index
 from isaaclab.utils.warp.index_kernel import IndexKernelDispatcher
 from isaaclab.utils.warp.math import scale_interval
 
-from isaaclab_newton.assets.kernels import get_com_pose_in_link_frame_func, pack_body_wrench_to_world
+from ..kernels import get_com_pose_in_link_frame_func, pack_body_wrench_to_world
 
 if TYPE_CHECKING:
     import torch

@@ -445,6 +445,11 @@ class BaseArticulation(AssetBase):
         return list(user_names), ordering
 
     @property
+    def supports_root_velocity_write(self) -> bool:
+        """Whether the backend accepts a direct root velocity write for this articulation."""
+        return True
+
+    @property
     def num_base_dofs(self) -> int:
         """Number of free DoFs of the floating base.
 
