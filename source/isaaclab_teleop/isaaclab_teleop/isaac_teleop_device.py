@@ -61,11 +61,9 @@ class IsaacTeleopDevice:
         frame.  When an application needs poses in a different frame (e.g.
         robot base link for IK), there are two options:
 
-        * **Config-driven** (recommended): set
-          :attr:`~IsaacTeleopCfg.target_frame_prim_path` to the USD prim
-          whose frame the output should be expressed in.  The device reads
-          the prim's world transform each frame and applies the rebase
-          automatically.
+        * **Target frame** (OVXR only): set
+          :attr:`~IsaacTeleopCfg.target_frame_prim_path`. The entrypoints read the prim's
+          pose through the OVXR session and pass its inverse to :meth:`advance`.
         * **Explicit**: pass a ``target_T_world`` matrix directly to
           :meth:`advance`.
 
@@ -91,13 +89,6 @@ class IsaacTeleopDevice:
             )
 
             # Poses in world frame (default)
-            with IsaacTeleopDevice(cfg, visualizers=env.sim.visualizers) as device:
-                while running:
-                    action = device.advance()
-                    env.step(action.repeat(num_envs, 1))
-
-            # Config-driven rebase into robot base frame
-            cfg.target_frame_prim_path = "/World/Robot/base_link"
             with IsaacTeleopDevice(cfg, visualizers=env.sim.visualizers) as device:
                 while running:
                     action = device.advance()

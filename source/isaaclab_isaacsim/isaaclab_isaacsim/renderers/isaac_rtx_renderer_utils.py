@@ -165,37 +165,6 @@ def _wait_for_streaming_complete() -> None:
     omni.kit.app.get_app().update()
 
 
-def _get_stage_loading_count() -> int:
-    """Return the number of USD stage assets still loading."""
-    usd_context = omni.usd.get_context()
-    if usd_context is None:
-        return 0
-    # get_stage_loading_status -> (message, count_loaded, count_loading)
-    return usd_context.get_stage_loading_status()[2]
-
-
-def wait_for_stage_load(timeout_s: float, settle_frames: int = 0) -> None:
-    """Pump ``app.update()`` until the USD stage has no assets pending, then ``settle_frames`` more.
-
-    The extra frames let the renderer finish shader compilation and material warm-up after
-    every referenced asset has been resolved.
-
-    Args:
-        timeout_s: Upper bound on the wait for pending assets [s]; a warning is logged when reached.
-        settle_frames: Number of additional app updates pumped after loading completes.
-    """
-    import omni.kit.app
-
-    elapsed = _pump_app_while(lambda: _get_stage_loading_count() > 0, timeout_s)
-    pending = _get_stage_loading_count()
-    if pending:
-        logger.warning("Stage still reports %d assets pending after %.1f s; proceeding anyway.", pending, elapsed)
-    else:
-        logger.info("Stage load completed in %.2f s.", elapsed)
-    for _ in range(settle_frames):
-        omni.kit.app.get_app().update()
-
-
 def ensure_rtx_hydra_engine_attached() -> None:
     """Attach the RTX Hydra engine to the USD context if not already attached.
 

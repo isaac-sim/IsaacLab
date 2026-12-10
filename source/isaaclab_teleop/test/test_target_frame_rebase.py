@@ -5,7 +5,7 @@
 
 # pyright: reportPrivateUsage=none
 
-"""Tests for the target-frame rebase logic, _to_numpy_4x4 helper, and config-driven auto-selection.
+"""Tests for the target-frame rebase logic, _to_numpy_4x4 helper, and target-frame forwarding.
 
 These tests need no Omniverse/Isaac Sim stack.
 """
@@ -143,7 +143,7 @@ class TestBuildExternalInputsRebase:
 
 
 # ---------------------------------------------------------------------------
-# Config-driven auto-selection in IsaacTeleopDevice.advance()
+# Target frame forwarding in IsaacTeleopDevice
 # ---------------------------------------------------------------------------
 
 _EXPLICIT = np.diag([2.0, 2.0, 2.0, 1.0]).astype(np.float32)

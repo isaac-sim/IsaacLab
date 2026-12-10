@@ -51,8 +51,8 @@ content:
      - Package structure, project-owned asset paths, task discovery, tests, and
        development tooling without example task or agent files.
 
-The selected authors are written to ``pyproject.toml``, the project extension
-metadata when selected, and the BSD-3-Clause ``LICENSE`` used by Isaac Lab. A
+The selected authors are written to ``pyproject.toml`` and the BSD-3-Clause
+``LICENSE`` used by Isaac Lab. A
 Blank project skips task family, robot, workflow, and RL prompts. Cartpole and
 Stubbed projects next ask for one or more task workflows. See :ref:`feature-workflows`
 for the complete comparison.

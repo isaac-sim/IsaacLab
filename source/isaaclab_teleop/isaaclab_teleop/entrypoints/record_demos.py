@@ -68,7 +68,7 @@ from .. import (
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
 from ..device_selection import create_teleop_device, select_teleop_cfg
-from ._instruction_display import InstructionDisplay
+from ._instruction_display import InstructionDisplay, show_subtask_instructions
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
@@ -489,7 +489,7 @@ def _reset_sim_buffer(env: gym.Env) -> bool:
 def handle_reset(
     env: gym.Env,
     success_step_count: int,
-    instruction_display: "InstructionDisplay",
+    instruction_display: InstructionDisplay,
     label_text: str,
     teleop_interface: object | None = None,
 ) -> int:
@@ -556,8 +556,8 @@ def run_simulation_loop(  # noqa: C901
 ) -> int:
     """Run the main simulation loop for collecting demonstrations.
 
-    Sets up callback functions for teleop device, initializes the UI,
-    and runs the main loop that processes user inputs and environment steps.
+    Sets up callback functions for the teleop device and runs the main loop that processes user inputs and
+    environment steps.
     Records demonstrations when success conditions are met.
 
     Args:
@@ -702,8 +702,6 @@ def run_simulation_loop(  # noqa: C901
 
         if use_isaac_teleop:
             from .. import poll_control_events
-
-        from ._instruction_display import show_subtask_instructions
 
         with contextlib.suppress(KeyboardInterrupt), torch.inference_mode():
             while env.sim.is_running() and not ovxr_shutdown_requested():

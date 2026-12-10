@@ -1527,7 +1527,8 @@ Key ``IsaacTeleopCfg`` fields:
 * ``plugins`` -- list of Isaac Capture plugin configurations (e.g. Manus).
 * ``sim_device`` -- torch device string (default ``"cuda:0"``).
 * ``retargeting_execution`` -- Isaac Capture retargeting execution settings.
-  Defaults to ``RetargetingExecutionConfig(mode="pipelined")`` with
+  Defaults to ``RetargetingExecutionConfig(mode="sync")`` for an MCAP replay, otherwise
+  ``RetargetingExecutionConfig(mode="pipelined")`` with
   ``DeadlinePacingConfig(safety_margin_s=0.025)`` so retargeting can run on
   the Isaac Capture worker instead of blocking the simulation loop.
   The 25 ms safety margin staggers Isaac Capture's Python work behind Isaac
