@@ -35,6 +35,16 @@ def test_viewer_cfg_custom_eye_warns(field_value):
         ViewerCfg(**field_value)
 
 
+def test_deprecated_viewer_camera_path_alone_is_not_forwarded():
+    """A camera-path-only override leaves the configured visualizer untouched."""
+    view = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="newton"))
+    original_view = view.copy()
+    viewer = ViewerCfg()
+    viewer.cam_prim_path = "/World/CustomCamera"
+    _apply_deprecated_viewer_cfg(SimpleNamespace(viewer=viewer, sim=SimpleNamespace(visualizer_cfgs=view)))
+    assert view == original_view
+
+
 @pytest.mark.parametrize("case", ["forwarded", "defaults", "configured"])
 def test_deprecated_viewer_forwards_only_to_unconfigured_views(case):
     """Common fields migrate once for all viewers."""

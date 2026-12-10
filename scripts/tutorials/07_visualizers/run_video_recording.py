@@ -208,7 +208,6 @@ def main():
     num_envs = args_cli.num_envs if args_cli.num_envs is not None else defaults[args_cli.example]
     visualizers = next((arg.split("=", 1)[1].split(",") for arg in hydra_args if arg.startswith("visualizer=")), None)
     env_cfg, task = _BUILDERS[args_cli.example](num_envs)
-    env_cfg.sim.device = args_cli.device if args_cli.device is not None else env_cfg.sim.device
 
     # The builders configure recording views after task resolution. Reapply the requested
     # visualizer selection, including newton_rtx and none, when launching those views.

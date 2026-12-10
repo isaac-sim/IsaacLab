@@ -117,12 +117,10 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     arg_group.add_argument(
         "--device",
         type=str,
-        action=StoreAndMarkExplicit,
-        # macOS has no CUDA
-        default="cpu" if sys.platform == "darwin" else "cuda:0",
+        default=None,
         help=(
             'The device to run the simulation on. Can be "cpu", "cuda", "cuda:N", where N is the device ID.'
-            ' Defaults to "cuda:0", or "cpu" on macOS.'
+            ' Defaults to the task\'s device, or "cpu" on macOS.'
         ),
     )
     arg_group.add_argument(
@@ -155,24 +153,6 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
         help="Caps how many environments the visualizers show.",
     )
     string_to_callable(_KIT_LAUNCHER).add_launcher_args(parser)
-
-
-class StoreAndMarkExplicit(argparse.Action):
-    """Store the value and set ``<dest>_explicit``, for options whose default must stay a real value.
-
-    ``--device`` defaults to ``"cuda:0"`` (``"cpu"`` on macOS) because scripts read ``args_cli.device`` before
-    launch, yet the macOS CPU fallback in :func:`~isaaclab.app.launch_simulation` needs to know whether it was passed.
-    """
-
-    def __call__(
-        self,
-        parser: argparse.ArgumentParser,
-        namespace: argparse.Namespace,
-        values: Any,
-        option_string: str | None = None,
-    ) -> None:
-        setattr(namespace, self.dest, values)
-        setattr(namespace, f"{self.dest}_explicit", True)
 
 
 def fuse_kit_args(argv: list[str]) -> list[str]:
@@ -538,13 +518,9 @@ def launch_simulation(
         launcher_args["device"] = f"cuda:{local_rank}" if local_rank < num_visible_gpus else "cuda:0"
         set_cuda_device(launcher_args["device"])
         logger.info("Distributed device resolved to %s (local_rank=%d)", launcher_args["device"], local_rank)
-    if (
-        sys.platform == "darwin"
-        and launcher_args.get("device") == "cpu"
-        and not launcher_args.get("device_explicit", False)
-    ):
-        # the --device default on macOS, which has no CUDA
+    if sys.platform == "darwin" and not launcher_args.get("device"):
         logger.warning("No --device given; using 'cpu' because macOS has no CUDA.")
+        launcher_args["device"] = "cpu"
     if sim_cfg is not None:
         launcher_args["device"] = launcher_args.get("device") or sim_cfg.device
 

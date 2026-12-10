@@ -225,7 +225,6 @@ def _resolve_env_cfg() -> tuple[
     """Resolve task configuration and teleop ownership before runtime launch."""
     # Resolve the task configuration through Hydra so CLI presets are applied.
     env_cfg, _ = resolve_task_config(args_cli.task, "")
-    env_cfg.sim.device = args_cli.device
     env_cfg.scene.num_envs = args_cli.num_envs
     env_cfg.env_name = args_cli.task
     if not isinstance(env_cfg, ManagerBasedRLEnvCfg):
@@ -248,20 +247,20 @@ def _resolve_env_cfg() -> tuple[
             "keyboard": se3_keyboard_teleop_cfg(
                 pos_sensitivity=0.05 * args_cli.sensitivity,
                 rot_sensitivity=0.05 * args_cli.sensitivity,
-                sim_device=args_cli.device,
+                sim_device=env_cfg.sim.device,
             ),
             "spacemouse": se3_spacemouse_teleop_cfg(
                 pos_sensitivity=0.05 * args_cli.sensitivity,
                 rot_sensitivity=0.05 * args_cli.sensitivity,
-                sim_device=args_cli.device,
+                sim_device=env_cfg.sim.device,
             ),
             "gamepad": se3_gamepad_teleop_cfg(
                 pos_sensitivity=0.1 * args_cli.sensitivity,
                 rot_sensitivity=0.1 * args_cli.sensitivity,
-                sim_device=args_cli.device,
+                sim_device=env_cfg.sim.device,
             ),
         },
-        args_cli.device,
+        env_cfg.sim.device,
     )
     if isinstance(teleop_cfg, IsaacTeleopCfg):
         env_cfg.isaac_teleop = teleop_cfg
@@ -419,7 +418,7 @@ def run_teleoperation(  # noqa: C901
             teleop_interface = create_teleop_device(
                 teleop_cfg,
                 env_prim_path=env.scene.env_prim_paths[0],
-                sim_device=args_cli.device,
+                sim_device=env.device,
                 callbacks=teleoperation_callbacks,
                 visualizers=env.sim.visualizers,
                 cloudxr_env_file=(None if args_cli.using_ovxr else args_cli.cloudxr_env),

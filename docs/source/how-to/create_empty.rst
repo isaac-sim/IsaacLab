@@ -23,7 +23,7 @@ The tutorial corresponds to the ``create_empty.py`` script in the ``scripts/tuto
 
    .. literalinclude:: ../../../scripts/tutorials/00_sim/create_empty.py
       :language: python
-      :emphasize-lines: 18-34, 38, 44-57, 60-61, 65-68
+      :emphasize-lines: 18-34, 38, 44-56, 59-60, 64-67
       :linenos:
 
 

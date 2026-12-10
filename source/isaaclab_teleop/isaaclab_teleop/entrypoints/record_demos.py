@@ -355,7 +355,6 @@ def create_environment_config(
     # Resolve the task configuration through Hydra so CLI presets are applied.
     try:
         env_cfg, _ = resolve_task_config(args_cli.task, "")
-        env_cfg.sim.device = args_cli.device
         env_cfg.scene.num_envs = 1
         env_cfg.env_name = args_cli.task.split(":")[-1]
     except Exception as e:
@@ -366,12 +365,14 @@ def create_environment_config(
         env_cfg,
         args_cli.teleop_device,
         {
-            "keyboard": se3_keyboard_teleop_cfg(pos_sensitivity=0.2, rot_sensitivity=0.5, sim_device=args_cli.device),
+            "keyboard": se3_keyboard_teleop_cfg(
+                pos_sensitivity=0.2, rot_sensitivity=0.5, sim_device=env_cfg.sim.device
+            ),
             "spacemouse": se3_spacemouse_teleop_cfg(
-                pos_sensitivity=0.2, rot_sensitivity=0.5, sim_device=args_cli.device
+                pos_sensitivity=0.2, rot_sensitivity=0.5, sim_device=env_cfg.sim.device
             ),
         },
-        args_cli.device,
+        env_cfg.sim.device,
     )
     if isinstance(teleop_cfg, IsaacTeleopCfg):
         env_cfg.isaac_teleop = teleop_cfg
@@ -617,7 +618,7 @@ def run_simulation_loop(  # noqa: C901
         teleop_interface = create_teleop_device(
             teleop_cfg,
             env_prim_path=env.scene.env_prim_paths[0],
-            sim_device=args_cli.device,
+            sim_device=env.device,
             callbacks=teleoperation_callbacks,
             visualizers=env.sim.visualizers,
             # The OVXR session owns CloudXR and lends its OpenXR handles to the input device.

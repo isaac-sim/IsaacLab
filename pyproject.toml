@@ -87,7 +87,7 @@ dependencies = [
     "rsl-rl-lib-extras==6.1.0.0",
     "gitpython>=3.2.1",  # used by RL training and experiment logging
     # ----- newton (default physics engine) -----
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@cdd7d297e9b185840c03b94002f4e235b8adf5f4",
+    "newton[sim] @ git+https://github.com/newton-physics/newton.git@ff283c1ce2279bbcb2a021974d0fe3867e014c97",
     # Import and mesh-processing packages used by Newton, including the ones that honoring
     # USD-authored ``physics:approximation`` requires. Keep these explicit instead of selecting
     # newton[importers], whose standalone USD dependency would overlap with usd-exchange.
@@ -101,7 +101,7 @@ dependencies = [
     "pycollada>=0.9",
     "resolve-robotics-uri-py>=0.4.0",
     "open3d>=0.19.0 ; python_version < '3.13' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
-    "newton-usd-schemas>=0.8.0",
+    "newton-usd-schemas>=0.9.0",
     "PyOpenGL-accelerate>=3.1.0",
     # ----- newton interactive viewer GUI (in base, no extra required) -----
     "imgui-bundle>=1.92.5",
@@ -446,10 +446,10 @@ override-dependencies = [
     # Isaac Sim 6.2 pins MuJoCo and MuJoCo Warp 3.12; align them with Newton 4.1.
     "mujoco~=4.1.0",
     "mujoco-warp~=4.1.0",
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@cdd7d297e9b185840c03b94002f4e235b8adf5f4 ; extra != 'optix'",
-    "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@cdd7d297e9b185840c03b94002f4e235b8adf5f4 ; extra == 'optix'",
+    "newton[sim] @ git+https://github.com/newton-physics/newton.git@ff283c1ce2279bbcb2a021974d0fe3867e014c97 ; extra != 'optix'",
+    "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@ff283c1ce2279bbcb2a021974d0fe3867e014c97 ; extra == 'optix'",
     # Force the Newton-matched schemas over isaacsim's ==0.2.0 pin.
-    "newton-usd-schemas>=0.8.0",
+    "newton-usd-schemas>=0.9.0",
     # isaacsim-asset-isolated and isaacsim-robot-schema 6.2 pin usd-exchange ==2.3.0.
     "usd-exchange==3.0.1",
     # usd-optimize must share usd-exchange's OpenUSD build (26.08); bump the two together.

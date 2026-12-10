@@ -350,7 +350,7 @@ class KitLauncher(SimulationLauncher):
 
     def _resolve_device_settings(self, launcher_args: dict):
         """Resolve simulation GPU device related settings."""
-        device = launcher_args.get("device", "cuda:0")
+        device = launcher_args.get("device") or "cuda:0"
         distributed = launcher_args.get("distributed", False)
 
         if "cuda" not in device and "cpu" not in device:
@@ -555,7 +555,6 @@ class KitLauncher(SimulationLauncher):
         # Kit has no interactive GUI. SimulationContext and renderers consume this setting during their initialization.
         settings.set("/isaaclab/has_gui", False)
         settings.set("/isaaclab/render/offscreen", self._offscreen_render)
-        settings.set("/isaaclab/video/enabled", self._video_enabled)
 
         # publish the reproducible-rendering intent; rendering backends read this on initialization
         settings.set("/isaaclab/render/deterministic", self._deterministic_rendering)

@@ -16,7 +16,7 @@ Examples and tasks
 ------------------
 
 These examples and demos introduce MPM construction and interaction. They
-default to the Newton visualizer for interactive viewing. The launcher uses ``cuda:0`` by
+default to the Newton visualizer for interactive viewing. The simulation runs on ``cuda:0`` by
 default. Pass ``--device cuda:N`` to select a different GPU.
 
 .. grid:: 1 1 2 2
