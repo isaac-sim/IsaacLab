@@ -261,18 +261,6 @@ class FakeActuatorControl(ActuatorControl):
             self.joint_stiffness.torch[:, joint_ids] = 0.0
             self.joint_damping.torch[:, joint_ids] = 0.0
 
-    def write_joint_gains_mask(
-        self,
-        stiffness: torch.Tensor | None,
-        damping: torch.Tensor | None,
-        joint_mask: wp.array,
-        env_mask: wp.array | None,
-    ) -> None:
-        rows = wp.to_torch(env_mask)[:, None] & wp.to_torch(joint_mask)
-        for gains, values in ((self.joint_stiffness.torch, stiffness), (self.joint_damping.torch, damping)):
-            if values is not None:
-                gains.copy_(torch.where(rows, values, gains))
-
     def stage_user_command(
         self,
         command_name: str,
@@ -889,43 +877,6 @@ def test_multi_group_explicit_outputs_match_pd_formula():
     torch.testing.assert_close(collection.applied_effort.torch, expected_applied, rtol=0.0, atol=0.0)
     torch.testing.assert_close(collection["hips"].computed_effort, expected_computed[:, [0, 2]], rtol=0.0, atol=0.0)
     torch.testing.assert_close(collection["knees"].applied_effort, expected_applied[:, [1, 3]], rtol=0.0, atol=0.0)
-
-
-def test_gains_reach_the_solver_for_implicit_groups_and_the_models_of_explicit_ones():
-    """Gains read from, and write to, where each group's torque comes from: the solver's joint gains for implicit
-    groups and the model's tensors for explicit ones, for the masked joints and worlds only."""
-    control = FakeActuatorControl(joint_names=[f"joint_{index}" for index in range(4)])
-    collection = ActuatorCollection(
-        {
-            "implicit": ImplicitActuatorCfg(joint_names_expr=["joint_0", "joint_1"], stiffness=5.0, damping=0.5),
-            "explicit": _ideal_cfg(["joint_2", "joint_3"], stiffness=12.0, damping=1.5, effort_limit=100.0),
-        },
-        control,
-    )
-    torch.testing.assert_close(collection.stiffness, torch.tensor([[5.0, 5.0, 12.0, 12.0]]).expand(2, 4))
-    torch.testing.assert_close(collection.damping, torch.tensor([[0.5, 0.5, 1.5, 1.5]]).expand(2, 4))
-
-    gains = torch.tensor([[1.0, 2.0, 3.0, 4.0]]).expand(2, 4)
-    collection.set_gains_mask(
-        stiffness=gains,
-        damping=gains / 10,
-        joint_mask=wp.array([True, False, True, False], dtype=wp.bool, device="cpu"),
-        env_mask=wp.array([False, True], dtype=wp.bool, device="cpu"),
-    )
-
-    expected = torch.tensor([[5.0, 5.0, 12.0, 12.0], [1.0, 5.0, 3.0, 12.0]])
-    torch.testing.assert_close(collection.stiffness, expected)
-    torch.testing.assert_close(control.joint_stiffness.torch[:, :2], expected[:, :2])
-    _assign_deterministic_inputs(collection, control)
-    collection.compute()
-    error = collection.target_command.position.torch - control.joint_pos.torch
-    expected_damping = torch.tensor([[1.5, 1.5], [0.3, 1.5]])
-    expected_effort = (
-        expected[:, 2:] * error[:, 2:]
-        + expected_damping * (collection.target_command.velocity.torch - control.joint_vel.torch)[:, 2:]
-        + collection.target_command.effort.torch[:, 2:]
-    )
-    torch.testing.assert_close(collection["explicit"].computed_effort, expected_effort)
 
 
 def test_disjoint_implicit_groups_share_one_execution_batch():

@@ -18,6 +18,9 @@ from typing import Any
 import torch
 import warp as wp
 
+from isaaclab.actuators import ActuatorBase, IdealPDActuator
+from isaaclab.assets import BaseArticulation
+from isaaclab.sim import SimulationContext
 from isaaclab.utils import math as math_utils
 
 from ..eager import TermContext
@@ -346,12 +349,32 @@ With ``diagonal_only``, only Ixx, Iyy, and Izz change.
 
 
 def _init_actuator_gains(ctx: TermContext, *, operation: str = "abs", distribution: str = "uniform", **params) -> None:
-    """Check the randomization and store the startup gains of the ``joint_ids`` joints."""
+    """Check the randomization, find the group of each of the ``joint_ids`` joints, and store their startup gains."""
     _check_randomization(operation, distribution)
-    actuators = ctx.entity("joint_ids").actuators
+    asset = ctx.entity("joint_ids")
+    collection = asset.actuators
     joint_ids = ctx.inputs["joint_ids"].long()
-    ctx.state["stiffness"].copy_(actuators.stiffness[:, joint_ids])
-    ctx.state["damping"].copy_(actuators.damping[:, joint_ids])
+    ctx.state["stiffness"].copy_(asset.data.joint_stiffness.torch[:, joint_ids])
+    ctx.state["damping"].copy_(asset.data.joint_damping.torch[:, joint_ids])
+    all_joints = torch.arange(asset.num_joints, device=joint_ids.device)
+    implicit = torch.zeros(asset.num_joints, dtype=torch.bool, device=joint_ids.device)
+    groups = []
+    for name, actuator in collection.items():
+        # The selected joints of the group: their columns in the group and their positions in ``joint_ids``.
+        group_joints = all_joints[collection._group_joint_indices[name]]
+        columns, positions = (group_joints[:, None] == joint_ids).nonzero(as_tuple=True)
+        if not len(columns):
+            continue
+        if isinstance(actuator, ActuatorBase) and actuator.is_implicit_model:
+            implicit[joint_ids[positions]] = True
+            continue
+        if isinstance(actuator, ActuatorBase) and not isinstance(actuator, IdealPDActuator):
+            raise ValueError(f"randomize_actuator_gains randomizes PD gains, which the group '{name}' does not have.")
+        groups.append((name, columns, positions))
+        for state, attr in (("stiffness", "kp"), ("damping", "kd")):
+            ctx.state[state][:, positions] = _group_gains(collection, name, attr)[:, columns]
+    ctx.cache["implicit"] = wp.from_torch(implicit) if implicit.any() else None
+    ctx.cache["groups"] = groups
 
 
 def _randomize_actuator_gains(
@@ -362,26 +385,64 @@ def _randomize_actuator_gains(
     stiffness: torch.Tensor,
     damping: torch.Tensor,
     *,
+    cache: dict[str, Any],
     stiffness_distribution_params: tuple[float, float] | None = None,
     damping_distribution_params: tuple[float, float] | None = None,
     operation: str = "abs",
     distribution: str = "uniform",
 ) -> None:
     joint_ids = joint_ids.long()
-    actuators = asset.actuators
+    env_mask = wp.from_torch(mask)
+    implicit = cache["implicit"]
     # Stiffness and damping draw from separate parts of the stream.
     num_joints = len(joint_ids)
-    gains = {}
     if stiffness_distribution_params is not None:
         samples = _samples(rng, stiffness_distribution_params, distribution, (num_joints,))
-        gains["stiffness"] = actuators.stiffness
-        gains["stiffness"][:, joint_ids] = _apply(stiffness, samples, operation)
+        values = _apply(stiffness, samples, operation)
+        if implicit is not None:
+            solver = asset.data.joint_stiffness.torch.clone()
+            solver[:, joint_ids] = values
+            asset.write_joint_stiffness_to_sim_mask(stiffness=solver, joint_mask=implicit, env_mask=env_mask)
+        _write_group_gains(asset.actuators, cache["groups"], mask, values, "kp")
     if damping_distribution_params is not None:
         samples = _samples(rng, damping_distribution_params, distribution, (num_joints,), offset=num_joints)
-        gains["damping"] = actuators.damping
-        gains["damping"][:, joint_ids] = _apply(damping, samples, operation)
-    joint_mask = _mask_of(joint_ids, actuators.num_joints)
-    actuators.set_gains_mask(**gains, joint_mask=joint_mask, env_mask=wp.from_torch(mask))
+        values = _apply(damping, samples, operation)
+        if implicit is not None:
+            solver = asset.data.joint_damping.torch.clone()
+            solver[:, joint_ids] = values
+            asset.write_joint_damping_to_sim_mask(damping=solver, joint_mask=implicit, env_mask=env_mask)
+        _write_group_gains(asset.actuators, cache["groups"], mask, values, "kd")
+
+
+def _group_gains(collection: Any, name: str, attr: str) -> torch.Tensor:
+    """Return the live ``"kp"`` or ``"kd"`` gains of an explicit PD group, or of a group that Newton executes, of shape
+    ``(num_worlds, group joints)``."""
+    actuator = collection[name]
+    if isinstance(actuator, ActuatorBase):
+        return actuator.stiffness if attr == "kp" else actuator.damping
+    from isaaclab.actuators.newton import read_group_parameter  # noqa: PLC0415
+
+    return read_group_parameter(collection, name, "drive", attr)
+
+
+def _write_group_gains(
+    collection: Any,
+    groups: list[tuple[str, torch.Tensor, torch.Tensor]],
+    mask: torch.Tensor,
+    values: torch.Tensor,
+    attr: str,
+) -> None:
+    """Write the ``"kp"`` or ``"kd"`` gains ``values`` of the ``joint_ids`` joints of the explicit and Newton-executed
+    groups in the masked worlds, where the actuators keep them."""
+    for name, columns, positions in groups:
+        gains = _group_gains(collection, name, attr)
+        updated = torch.where(mask[:, None], values[:, positions], gains[:, columns])
+        if isinstance(collection[name], ActuatorBase):
+            gains[:, columns] = updated
+        else:
+            from isaaclab.actuators.newton import write_group_parameter  # noqa: PLC0415
+
+            write_group_parameter(collection, name, "drive", attr, updated, joint_ids=columns)
 
 
 randomize_actuator_gains = Term(
@@ -396,8 +457,9 @@ randomize_actuator_gains = Term(
 )
 """Add to, scale, or set the startup stiffness and damping of the ``joint_ids`` joints, one sample per world and joint.
 
-The gains are those of the actuator groups, through :meth:`~isaaclab.actuators.ActuatorCollection.set_gains_mask`:
-the solver's joint gains for implicit actuators, and the models' or Newton controllers' gains for explicit ones.
+Each joint's gains are written where its actuator group keeps them: the solver's joint gains for implicit actuators,
+the model's tensors for explicit PD actuators, and the drive's ``kp`` and ``kd`` for actuators that Newton executes.
+Groups without PD gains, such as actuator networks, are not supported.
 """
 
 
@@ -492,26 +554,69 @@ randomize_rigid_body_com = Term(
 """
 
 
+def _init_rigid_body_material(ctx: TermContext, **params) -> None:
+    """Bind the friction and restitution of the collision shapes of the ``body_ids`` bodies, where the backend keeps
+    them: Newton's model on the device, or the PhysX material view on the host."""
+    asset = ctx.entity("body_ids")
+    body_ids = ctx.inputs["body_ids"].long().tolist()
+    manager = SimulationContext.instance().backend_manager
+    view = asset.root_view
+    if manager.backend_name != "newton":
+        if sorted(body_ids) != list(range(asset.num_bodies)):
+            raise NotImplementedError("randomize_rigid_body_material on PhysX sets the materials of all bodies only.")
+        ctx.cache["num_shapes"] = view.get_material_properties().shape[1]
+        return
+    if manager.shares_materials:
+        raise ValueError("The solver shares materials across worlds, so they cannot be randomized per world.")
+    model = manager.backend.model
+    bindings = [
+        view.get_attribute(attribute, model)[:, 0] for attribute in ("shape_material_mu", "shape_material_restitution")
+    ]
+    ctx.cache["bindings"] = [wp.to_torch(binding) for binding in bindings]
+    ctx.cache["num_shapes"] = bindings[0].shape[1]
+    # The model orders the shapes by world, not by body, and a rigid object's shapes all belong to its one body.
+    if isinstance(asset, BaseArticulation):
+        shapes = [shape for body_id in asset.map_body_ids_to_backend(body_ids) for shape in view.body_shapes[body_id]]
+    else:
+        shapes = list(range(bindings[0].shape[1]))
+    ctx.cache["shapes"] = torch.tensor(shapes, dtype=torch.long, device=ctx.inputs["body_ids"].device)
+
+
 def _randomize_rigid_body_material(
     mask: torch.Tensor,
     rng: torch.Tensor,
     asset: Any,
     body_ids: torch.Tensor,
     *,
+    cache: dict[str, Any],
     friction_range: tuple[float, float],
     restitution_range: tuple[float, float],
-    num_buckets: int | None,
+    num_buckets: int | None = None,
 ) -> None:
-    num_shapes = asset.num_shapes
+    num_shapes = cache["num_shapes"]
     friction = _material_samples(rng, friction_range, num_buckets, num_shapes, 0)
     restitution = _material_samples(rng, restitution_range, num_buckets, num_shapes, num_shapes)
-    asset.set_shape_materials_mask(
-        static_friction=friction,
-        dynamic_friction=friction,
-        restitution=restitution,
-        body_mask=_mask_of(body_ids, asset.num_bodies),
-        env_mask=wp.from_torch(mask),
-    )
+    if "bindings" in cache:
+        shapes = cache["shapes"]
+        for binding, values in zip(cache["bindings"], (friction, restitution)):
+            binding[:, shapes] = torch.where(mask[:, None], values[:, shapes], binding[:, shapes])
+        from newton import ModelFlags  # noqa: PLC0415
+
+        SimulationContext.instance().backend_manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
+        return
+    # PhysX keeps materials on the host: copy the masked worlds' only. Compliant contacts keep their stiffness, which
+    # PhysX stores as a negative restitution.
+    rows = mask.nonzero().squeeze(-1)
+    if not len(rows):
+        return
+    view = asset.root_view
+    materials = wp.to_torch(view.get_material_properties())
+    values = torch.stack((friction[rows], friction[rows], restitution[rows]), -1).cpu()
+    rows = rows.cpu()
+    stiffness = materials[rows, :, 2]
+    values[..., 2] = torch.where(stiffness < 0.0, stiffness, values[..., 2])
+    materials[rows] = values
+    view.set_material_properties(wp.from_torch(materials), indices=wp.from_torch(rows.int()))
 
 
 def _material_samples(
@@ -526,13 +631,13 @@ def _material_samples(
     return low + (high - low) * (bucket + 0.5) / num_buckets
 
 
-randomize_rigid_body_material = Term(torch=_randomize_rigid_body_material, random=True)
+randomize_rigid_body_material = Term(torch=_randomize_rigid_body_material, init=_init_rigid_body_material, random=True)
 """Draw the friction and restitution of each collision shape of the ``body_ids`` bodies uniformly, per world and
 shape, as MDP1 does. With ``num_buckets``, the values come from that many evenly spaced values of each range, so that
-PhysX, which holds at most 64000 materials, creates at most ``num_buckets`` squared; ``None`` draws them from the
-whole range, as MDP1 does on Newton, which has no such limit.
+PhysX, which holds at most 64000 materials, creates at most ``num_buckets`` squared; without, they come from the whole
+range, as MDP1 does on Newton, which has no such limit.
 
 Articulations and rigid objects. The friction is both the static and the dynamic friction, as Newton has one
-coefficient. On Newton, it runs inside CUDA graphs, also as a reset event. Solvers that share materials across worlds,
-like Kamino's own collision detection, are not supported.
+coefficient. On Newton, it runs inside CUDA graphs, also as a reset event; on PhysX, it sets the materials of all
+bodies only. Solvers that share materials across worlds, like Kamino's own collision detection, are not supported.
 """

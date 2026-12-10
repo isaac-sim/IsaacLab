@@ -520,21 +520,6 @@ def test_rigid_body_set_material_properties(scene: _Scene) -> None:
         np.testing.assert_array_equal(mu[shapes], original_mu[shapes])
         np.testing.assert_array_equal(restitution[shapes], original_restitution[shapes])
 
-    # The asset's setter writes the first cube's shapes only.
-    env_mask = torch.zeros(num_cubes, dtype=torch.bool, device=device)
-    env_mask[0] = True
-    values = torch.full((num_cubes, 1), 0.35, device=device)
-    cube_object.set_materials_mask(
-        static_friction=values, dynamic_friction=values, restitution=values / 7, env_mask=wp.from_torch(env_mask)
-    )
-    mu = model.shape_material_mu.numpy()
-    restitution = model.shape_material_restitution.numpy()
-    np.testing.assert_allclose(mu[cube_shapes[0]], 0.35)
-    np.testing.assert_allclose(restitution[cube_shapes[0]], 0.05, rtol=1e-6)
-    np.testing.assert_allclose(mu[cube_shapes[-1]], 0.55)
-    for shapes in cube_shapes[1:-1]:
-        np.testing.assert_array_equal(mu[shapes], original_mu[shapes])
-
 
 @pytest.mark.isaacsim_ci
 def test_rigid_body_set_mass(scene: _Scene) -> None:
@@ -653,15 +638,6 @@ def test_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
         cube_object.update(scene.sim.cfg.dt)
         expected = torch.nn.functional.normalize(new_gravity, dim=-1)
         torch.testing.assert_close(cube_object.data.projected_gravity_b.torch, expected, atol=1e-5, rtol=1e-5)
-
-        # The manager sets the masked worlds only.
-        assert scene.sim.backend_manager.per_world_gravity
-        mask = torch.zeros(num_cubes, dtype=torch.bool, device=device)
-        mask[0] = True
-        scene.sim.backend_manager.set_gravity_mask(wp.from_torch(-new_gravity, dtype=wp.vec3f), wp.from_torch(mask))
-        torch.testing.assert_close(
-            cube_object.data.GRAVITY_VEC_W.torch, torch.where(mask[:, None], -new_gravity, new_gravity)
-        )
 
 
 @pytest.mark.isaacsim_ci

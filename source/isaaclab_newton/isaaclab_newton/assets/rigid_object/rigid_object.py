@@ -48,20 +48,6 @@ def _body_variant_selection(
 _BODY_VARIANT_SELECTION = IndexKernelDispatcher(_body_variant_selection, ("selections", "worlds"))
 
 
-@wp.kernel(enable_backward=False)
-def _masked_body_variant_selection(
-    selections: wp.array(dtype=wp.int32),
-    env_mask: wp.array(dtype=wp.bool),
-    bodies_by_world: wp.array(dtype=wp.int32),
-    bodies: wp.array(dtype=wp.int32),
-    variants: wp.array(dtype=wp.int32),
-):
-    world = wp.tid()
-    bodies[world] = bodies_by_world[world]
-    # Newton leaves the bodies of out-of-range variants unchanged.
-    variants[world] = wp.where(env_mask[world], selections[world], -1)
-
-
 class RigidObject(BaseRigidObject):
     """A rigid object asset class.
 
@@ -215,47 +201,6 @@ class RigidObject(BaseRigidObject):
         self._backend_manager.add_model_change(flags)
         env_mask = shared_kernels.mask_from_ids(env_ids, self._ALL_INDICES, self._ALL_ENV_MASK, self._index_env_mask)
         self._backend_manager.invalidate_body_state(env_mask, consume_mask=env_mask is self._index_env_mask)
-        self.data._reset_body_com_pose_b_dependents()
-
-    def write_mesh_variant_to_sim_mask(
-        self,
-        variant_ids: torch.Tensor | wp.array,
-        env_mask: wp.array | None = None,
-    ) -> None:
-        """Select native geometry and inertial properties for the masked environments.
-
-        Like :meth:`write_mesh_variant_to_sim`, but over a mask, so that a CUDA graph can capture it.
-
-        .. note::
-            This method expects full data: the variants of every environment, of which the masked ones are selected.
-
-        Args:
-            variant_ids: Variant ID per environment, int32, in the spawner's list order. Shape is (num_instances,).
-            env_mask: Environment mask. If None, every environment is selected. Shape is (num_instances,).
-        """
-        if not self.is_initialized:
-            raise RuntimeError("Mesh variant selection requires an initialized rigid object.")
-        if self._variant_body_indices is None:
-            raise NotImplementedError(
-                "Reset-time mesh variant selection is unavailable for this spawner and Newton backend configuration."
-            )
-        if env_mask is None:
-            env_mask = self._ALL_ENV_MASK
-        if isinstance(variant_ids, torch.Tensor):
-            variant_ids = wp.from_torch(variant_ids.to(torch.int32), dtype=wp.int32)
-        if variant_ids.shape != (self.num_instances,):
-            raise ValueError("Mesh variants require one selection per environment.")
-        bodies, variants = self._variant_selection_bodies, self._variant_selection_ids
-        wp.launch(
-            _masked_body_variant_selection,
-            dim=self.num_instances,
-            inputs=[variant_ids, env_mask, self._variant_body_indices],
-            outputs=[bodies, variants],
-            device=self.device,
-        )
-        flags = self._backend_manager.backend.model.select_body_variants(variants, bodies=bodies)
-        self._backend_manager.add_model_change(flags)
-        self._backend_manager.invalidate_body_state(env_mask)
         self.data._reset_body_com_pose_b_dependents()
 
     def write_data_to_sim(self) -> None:
@@ -1120,98 +1065,6 @@ class RigidObject(BaseRigidObject):
         # tell the physics engine that some of the body properties have been updated
         self._backend_manager.add_model_change(ModelFlags.BODY_INERTIAL_PROPERTIES)
 
-    def set_materials_mask(
-        self,
-        *,
-        static_friction: torch.Tensor | wp.array,
-        dynamic_friction: torch.Tensor | wp.array,
-        restitution: torch.Tensor | wp.array,
-        body_mask: wp.array | None = None,
-        env_mask: wp.array | None = None,
-    ) -> None:
-        """Set the friction and restitution of the collision shapes of all bodies using masks.
-
-        Newton has one friction coefficient, the static friction, so ``dynamic_friction`` is unused. The write runs
-        on the device, so graphed pipelines can capture it.
-
-        .. note::
-            This method expects full data.
-
-        Args:
-            static_friction: Static friction coefficients of all bodies. Shape is (num_instances, num_bodies).
-            dynamic_friction: Unused. Shape is (num_instances, num_bodies).
-            restitution: Restitution coefficients of all bodies. Shape is (num_instances, num_bodies).
-            body_mask: Body mask. If None, then all bodies are used. Shape is (num_bodies,).
-            env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
-
-        Raises:
-            ValueError: If the solver shares materials across worlds, like Kamino with its own collision detection.
-        """
-        if self._backend_manager.shares_materials:
-            raise ValueError("The solver shares materials across worlds, so they cannot be set per world.")
-        if env_mask is None:
-            env_mask = self._ALL_ENV_MASK
-        if body_mask is None:
-            body_mask = self._ALL_BODY_MASK
-        self.assert_shape_and_dtype_mask(static_friction, (env_mask, body_mask), wp.float32, "static_friction")
-        self.assert_shape_and_dtype_mask(restitution, (env_mask, body_mask), wp.float32, "restitution")
-        wp.launch(
-            shared_kernels.write_body_materials_to_shapes_mask,
-            dim=self._shape_friction.shape,
-            inputs=[static_friction, restitution, env_mask, body_mask, self._shape_body],
-            outputs=[self._shape_friction, self._shape_restitution],
-            device=self.device,
-        )
-        self._backend_manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
-
-    @property
-    def num_shapes(self) -> int:
-        """Number of collision shapes of each instance, over all its bodies, in the order of the Newton model."""
-        return self._shape_friction.shape[1]
-
-    def set_shape_materials_mask(
-        self,
-        *,
-        static_friction: torch.Tensor | wp.array,
-        dynamic_friction: torch.Tensor | wp.array,
-        restitution: torch.Tensor | wp.array,
-        body_mask: wp.array | None = None,
-        env_mask: wp.array | None = None,
-    ) -> None:
-        """Set the friction and restitution of each collision shape of the masked bodies using masks.
-
-        Newton has one friction coefficient, the static friction, so ``dynamic_friction`` is unused. Shapes follow the
-        order of the Newton model. The write runs on the device, so graphed pipelines can capture it.
-
-        .. note::
-            This method expects full data.
-
-        Args:
-            static_friction: Static friction coefficients of all shapes. Shape is (num_instances, num_shapes).
-            dynamic_friction: Unused. Shape is (num_instances, num_shapes).
-            restitution: Restitution coefficients of all shapes. Shape is (num_instances, num_shapes).
-            body_mask: Mask of the bodies whose shapes are updated. If None, then all bodies are used.
-                Shape is (num_bodies,).
-            env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
-
-        Raises:
-            ValueError: If the solver shares materials across worlds, like Kamino with its own collision detection.
-        """
-        if self._backend_manager.shares_materials:
-            raise ValueError("The solver shares materials across worlds, so they cannot be set per world.")
-        env_mask = self._ALL_ENV_MASK if env_mask is None else env_mask
-        body_mask = self._ALL_BODY_MASK if body_mask is None else body_mask
-        for name, values in (("static_friction", static_friction), ("restitution", restitution)):
-            self.assert_shape_and_dtype(values, (self.num_instances, self.num_shapes), wp.float32, name)
-        wp.launch(
-            shared_kernels.write_shape_materials_mask,
-            dim=self._shape_friction.shape,
-            inputs=[static_friction, restitution, env_mask, body_mask, self._shape_body],
-            outputs=[self._shape_friction, self._shape_restitution],
-            device=self.device,
-        )
-        self._backend_manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
-
     """
     Internal helper.
     """
@@ -1240,15 +1093,6 @@ class RigidObject(BaseRigidObject):
         # Let the rigid object data know that it is fully instantiated and ready to use.
         self.data.is_primed = True
 
-    def _shape_material_bindings(self) -> tuple[wp.array, wp.array]:
-        """Return the friction and restitution of the asset's shapes in the Newton model, per world and shape."""
-        if not self._root_view.shape_count:
-            empty = wp.zeros((self.num_instances, 0), dtype=wp.float32, device=self.device)
-            return empty, empty
-        model = self._backend_manager.backend.model
-        attributes = ("shape_material_mu", "shape_material_restitution")
-        return tuple(self._root_view.get_attribute(attribute, model)[:, 0] for attribute in attributes)
-
     def _create_buffers(self):
         """Create buffers for storing data."""
         # constants
@@ -1266,10 +1110,6 @@ class RigidObject(BaseRigidObject):
         invalidate_graph = self._backend_manager.backend.invalidate_graph
         self._instantaneous_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
         self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
-
-        # shape materials; every shape belongs to the one body
-        self._shape_friction, self._shape_restitution = self._shape_material_bindings()
-        self._shape_body = wp.zeros(self._shape_friction.shape[1], dtype=wp.int32, device=self.device)
 
         # set information about rigid body into data
         self._data.body_names = self.body_names

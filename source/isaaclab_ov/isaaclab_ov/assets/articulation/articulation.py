@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import functools
 import logging
 import re
 import warnings
@@ -2721,94 +2720,6 @@ class Articulation(BaseArticulation):
         reset_timestamps([self._data._body_com_pose_b, self._data._body_com_pose_b_backend])
         self._data._reset_body_com_pose_b_dependents()
         self._data._body_inertia.timestamp = self._data._sim_timestamp
-
-    def set_materials_mask(
-        self,
-        *,
-        static_friction: torch.Tensor | wp.array,
-        dynamic_friction: torch.Tensor | wp.array,
-        restitution: torch.Tensor | wp.array,
-        body_mask: wp.array | None = None,
-        env_mask: wp.array | None = None,
-    ) -> None:
-        """Set the friction and restitution of the collision shapes of all bodies using masks.
-
-        This is a CPU-only write, as the shape material binding is CPU-only. Shapes with compliant contacts keep
-        their stiffness, which PhysX stores as a negative restitution.
-
-        .. note::
-            This method expects full data.
-
-        Args:
-            static_friction: Static friction coefficients of all bodies. Shape is (num_instances, num_bodies).
-            dynamic_friction: Dynamic friction coefficients of all bodies. Shape is (num_instances, num_bodies).
-            restitution: Restitution coefficients of all bodies. Shape is (num_instances, num_bodies).
-            body_mask: Body mask. If None, all bodies are updated. Shape is (num_bodies,).
-            env_mask: Environment mask. If None, all instances are updated. Shape is (num_instances,).
-        """
-        materials = (static_friction, dynamic_friction, restitution)
-        for name, values in zip(("static_friction", "dynamic_friction", "restitution"), materials):
-            self.assert_shape_and_dtype(values, (self._num_instances, self._num_bodies), wp.float32, name)
-        shared_kernels.write_body_materials(self._root_view, self._shape_bodies, materials, body_mask, env_mask)
-
-    @property
-    def num_shapes(self) -> int:
-        """Number of collision shapes of each instance, over all its bodies, in the order of the material binding."""
-        return len(self._shape_bodies)
-
-    def set_shape_materials_mask(
-        self,
-        *,
-        static_friction: torch.Tensor | wp.array,
-        dynamic_friction: torch.Tensor | wp.array,
-        restitution: torch.Tensor | wp.array,
-        body_mask: wp.array | None = None,
-        env_mask: wp.array | None = None,
-    ) -> None:
-        """Set the friction and restitution of each collision shape of the masked bodies using masks.
-
-        This is a CPU-only write, as the shape materials are on the CPU. Shapes follow the order of the material
-        binding. Shapes with compliant contacts keep their stiffness, which PhysX stores as a negative restitution.
-
-        .. note::
-            This method expects full data.
-
-        Args:
-            static_friction: Static friction coefficients of all shapes. Shape is (num_instances, num_shapes).
-            dynamic_friction: Dynamic friction coefficients of all shapes. Shape is (num_instances, num_shapes).
-            restitution: Restitution coefficients of all shapes. Shape is (num_instances, num_shapes).
-            body_mask: Mask of the bodies whose shapes are updated. If None, then all bodies are used.
-                Shape is (num_bodies,).
-            env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
-        """
-        materials = (static_friction, dynamic_friction, restitution)
-        num_shapes = self.num_shapes
-        for name, values in zip(("static_friction", "dynamic_friction", "restitution"), materials):
-            self.assert_shape_and_dtype(values, (self._num_instances, num_shapes), wp.float32, name)
-        shape_bodies = self._shape_bodies
-        shared_kernels.write_shape_materials(self._root_view, shape_bodies, materials, body_mask, env_mask)
-
-    @functools.cached_property
-    def _shape_bodies(self) -> torch.Tensor:
-        """Public body of each shape of the material binding, which lists the shapes body by body in backend order."""
-        links = sim_utils.resolve_matching_prims_from_source(
-            self.cfg.prim_path, predicate=lambda prim: prim.HasAPI(UsdPhysics.RigidBodyAPI)
-        )
-        link_exprs = {prim.GetName(): expr for prim, expr in links}
-        plan = self._sim.get_clone_plan()
-        counts = []
-        for name in self.backend_body_names:
-            pattern = sim_utils.path_expr_to_glob(re.sub(r"\{ENV_REGEX_NS\}", "*", link_exprs[name]))
-            link = OvPhysxView(self._ovphysx, prim_paths=cloner.path.expand_env_pattern(pattern, plan)[:1])
-            counts.append(link.binding_for(TT.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION).shape[1])
-            link.close()
-        num_shapes = self._root_view.get_material_properties().shape[1]
-        if sum(counts) != num_shapes:
-            raise RuntimeError(f"The bodies of '{self.cfg.prim_path}' have {sum(counts)} shapes, not {num_shapes}.")
-        public_bodies = torch.empty(self._num_bodies, dtype=torch.long)
-        backend_bodies = self.map_body_ids_to_backend(list(range(self._num_bodies)))
-        public_bodies[torch.tensor(backend_bodies, dtype=torch.long)] = torch.arange(self._num_bodies)
-        return public_bodies.repeat_interleave(torch.tensor(counts))
 
     """
     Operations - Tendons.

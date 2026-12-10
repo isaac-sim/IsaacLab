@@ -1132,23 +1132,6 @@ def test_randomize_actuator_gains_reaches_newton_controllers(newton_run: _Run) -
         for other in groups:
             torch.testing.assert_close(gains(other), expected[other])
 
-    # The collection reads the controllers' gains and writes the masked joints and environments only.
-    collection = legs.actuators
-    torch.testing.assert_close(torch.stack([collection.stiffness, collection.damping]), gains("legs"))
-    expected = gains("legs").clone()
-    expected[:, 1, 0] = torch.tensor([60.0, 9.0], device=legs.device)
-    joint_mask = torch.zeros(legs.num_joints, dtype=torch.bool, device=legs.device)
-    joint_mask[0] = True
-    env_mask = torch.zeros(NUM_ENVS, dtype=torch.bool, device=legs.device)
-    env_mask[1] = True
-    collection.set_gains_mask(
-        stiffness=torch.full_like(collection.stiffness, 60.0),
-        damping=torch.full_like(collection.damping, 9.0),
-        joint_mask=wp.from_torch(joint_mask),
-        env_mask=wp.from_torch(env_mask),
-    )
-    torch.testing.assert_close(gains("legs"), expected)
-
 
 # ---------------------------------------------------------------------------
 # Per-env reset: actuator state isolation

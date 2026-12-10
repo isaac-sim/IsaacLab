@@ -169,16 +169,20 @@ def test_materials_are_drawn_per_shape_from_the_whole_range_without_buckets_on_n
     try:
         env.reset(seed=0)
         asset = env.unwrapped.scene["robot"]
-        friction = wp.to_torch(asset._shape_friction)
-        shape_body = wp.to_torch(asset._shape_body).long()
-        links = torch.tensor([name.startswith("panda_link") for name in asset.body_names], device=friction.device)
-        drawn = links[shape_body] & (shape_body >= 0)
-        values = friction[:, drawn]
+        view = asset.root_view
+        friction = wp.to_torch(
+            view.get_attribute("shape_material_mu", env.unwrapped.sim.backend_manager.backend.model)[:, 0]
+        )
+
+        def shapes(pattern: str) -> list[int]:
+            body_ids = asset.map_body_ids_to_backend(asset.find_bodies(pattern)[0])
+            return [shape for body_id in body_ids for shape in view.body_shapes[body_id]]
+
+        values = friction[:, shapes("panda_link[0-7]")]
         assert ((values >= 0.5) & (values <= 1.0)).all()
         # Continuous draws: no two shapes of a world share a value, also not those of one body.
         assert all(len(row.unique()) == row.numel() for row in values)
-        hand = asset.body_names.index("panda_hand")
-        assert len(friction[:, shape_body == hand].unique()) == 1
+        assert len(friction[:, shapes("panda_hand")].unique()) == 1
     finally:
         env.close()
 

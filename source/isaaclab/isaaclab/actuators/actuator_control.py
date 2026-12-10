@@ -317,23 +317,6 @@ class ActuatorControl(ABC):
                 ``env_ids``. Defaults to None.
         """
 
-    def write_joint_gains_mask(
-        self,
-        stiffness: torch.Tensor | None,
-        damping: torch.Tensor | None,
-        joint_mask: wp.array,
-        env_mask: wp.array | None,
-    ) -> None:
-        """Write the solver's joint stiffness and damping of the masked joints and instances.
-
-        Args:
-            stiffness: Joint stiffness of all joints, or None to keep it. Shape is (num_instances, num_joints).
-            damping: Joint damping of all joints, or None to keep it. Shape is (num_instances, num_joints).
-            joint_mask: Joints to write. Shape is (num_joints,).
-            env_mask: Instances to write, or None for all. Shape is (num_instances,).
-        """
-        raise NotImplementedError
-
 
 class ArticulationActuatorControl(ActuatorControl):
     """Shared control adapter for articulation-backed actuator collections.
@@ -445,21 +428,6 @@ class ArticulationActuatorControl(ActuatorControl):
             "joint_effort_limit": data.joint_effort_limits.torch[:, joint_ids].clone(),
             "joint_velocity_limit": data.joint_vel_limits.torch[:, joint_ids].clone(),
         }
-
-    def write_joint_gains_mask(
-        self,
-        stiffness: torch.Tensor | None,
-        damping: torch.Tensor | None,
-        joint_mask: wp.array,
-        env_mask: wp.array | None,
-    ) -> None:
-        articulation = self._articulation
-        if stiffness is not None:
-            articulation.write_joint_stiffness_to_sim_mask(
-                stiffness=stiffness, joint_mask=joint_mask, env_mask=env_mask
-            )
-        if damping is not None:
-            articulation.write_joint_damping_to_sim_mask(damping=damping, joint_mask=joint_mask, env_mask=env_mask)
 
     def write_resolved_joint_properties(
         self,

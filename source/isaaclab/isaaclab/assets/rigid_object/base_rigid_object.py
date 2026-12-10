@@ -73,12 +73,6 @@ class BaseRigidObject(AssetBase):
         raise NotImplementedError()
 
     @property
-    def num_shapes(self) -> int:
-        """Number of collision shapes of each instance, over all its bodies, which
-        :meth:`set_shape_materials_mask` takes values of."""
-        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not count the shapes of an asset.")
-
-    @property
     @abstractmethod
     def body_names(self) -> list[str]:
         """Ordered names of bodies in the rigid object."""
@@ -210,25 +204,6 @@ class BaseRigidObject(AssetBase):
         Args:
             variant_ids: One signed int32/int64 variant ID per selected environment, on the asset's device.
             env_ids: Environment indices on the asset's device. If ``None``, select every environment.
-        """
-        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not support reset-time mesh selection.")
-
-    def write_mesh_variant_to_sim_mask(
-        self,
-        variant_ids: torch.Tensor | wp.array,
-        env_mask: wp.array | None = None,
-    ) -> None:
-        """Select the configured shape and inertial variant of the masked environments.
-
-        Like :meth:`write_mesh_variant_to_sim`, but over a mask, so that a CUDA graph can capture it on backends that
-        support reset-time selection.
-
-        .. note::
-            This method expects full data: the variants of every environment, of which the masked ones are selected.
-
-        Args:
-            variant_ids: Variant ID per environment, int32, in the spawner's list order. Shape is (num_instances,).
-            env_mask: Environment mask. If None, every environment is selected. Shape is (num_instances,).
         """
         raise NotImplementedError(f"Backend {self.__backend_name__!r} does not support reset-time mesh selection.")
 
@@ -588,10 +563,9 @@ class BaseRigidObject(AssetBase):
         """
         raise NotImplementedError()
 
-    @abstractmethod
     def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
-        """Invalidate what the asset derives from the root state of the masked worlds: its cached data, and the
-        kinematics, which the next forward recomputes.
+        """Invalidate what the asset derives from the root state of the masked worlds: its cached data,
+        and the kinematics, which the next forward recomputes.
 
         This is the work that a state write skips with ``skip_forward``: after several such writes, one call does it
         once for all of them.
@@ -599,7 +573,7 @@ class BaseRigidObject(AssetBase):
         Args:
             env_mask: Environment mask. If None, then all the instances are invalidated. Shape is (num_instances,).
         """
-        raise NotImplementedError()
+        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not invalidate its state over a mask.")
 
     """
     Operations - Setters.
@@ -750,62 +724,6 @@ class BaseRigidObject(AssetBase):
             env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
         """
         raise NotImplementedError()
-
-    @abstractmethod
-    def set_materials_mask(
-        self,
-        *,
-        static_friction: torch.Tensor | wp.array,
-        dynamic_friction: torch.Tensor | wp.array,
-        restitution: torch.Tensor | wp.array,
-        body_mask: wp.array | None = None,
-        env_mask: wp.array | None = None,
-    ) -> None:
-        """Set the friction and restitution of the collision shapes of all bodies, the same for every shape of a body.
-
-        Newton has one friction coefficient, the static friction. PhysX creates a material per distinct value triple
-        and holds at most 64000, and shapes with compliant contacts keep their contact stiffness, which PhysX stores
-        as a negative restitution.
-
-        .. note::
-            This method expects full data.
-
-        Args:
-            static_friction: Static friction coefficients of all bodies. Shape is (num_instances, num_bodies).
-            dynamic_friction: Dynamic friction coefficients of all bodies. Shape is (num_instances, num_bodies).
-            restitution: Restitution coefficients of all bodies. Shape is (num_instances, num_bodies).
-            body_mask: Body mask. If None, then all the bodies are updated. Shape is (num_bodies,).
-            env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
-        """
-        raise NotImplementedError()
-
-    def set_shape_materials_mask(
-        self,
-        *,
-        static_friction: torch.Tensor | wp.array,
-        dynamic_friction: torch.Tensor | wp.array,
-        restitution: torch.Tensor | wp.array,
-        body_mask: wp.array | None = None,
-        env_mask: wp.array | None = None,
-    ) -> None:
-        """Set the friction and restitution of each collision shape of the masked bodies, as
-        :meth:`set_materials_mask` does for whole bodies.
-
-        Shapes follow the backend's order, so that a randomization can draw a value per shape, as MDP1's does, without
-        knowing which body each shape belongs to.
-
-        .. note::
-            This method expects full data.
-
-        Args:
-            static_friction: Static friction coefficients of all shapes. Shape is (num_instances, num_shapes).
-            dynamic_friction: Dynamic friction coefficients of all shapes. Shape is (num_instances, num_shapes).
-            restitution: Restitution coefficients of all shapes. Shape is (num_instances, num_shapes).
-            body_mask: Mask of the bodies whose shapes are updated. If None, then all the bodies are updated.
-                Shape is (num_bodies,).
-            env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
-        """
-        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not set the materials of shapes.")
 
     """
     Internal helper.

@@ -34,7 +34,13 @@ from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.actuators import DelayedPDActuatorCfg, ImplicitActuatorCfg, RemotizedPDActuatorCfg
+from isaaclab.actuators import (
+    DelayedPDActuatorCfg,
+    IdealPDActuatorCfg,
+    ImplicitActuatorCfg,
+    RemotizedPDActuatorCfg,
+)
+from isaaclab.actuators.newton import read_group_parameter
 from isaaclab.assets import ArticulationCfg, RigidObjectCfg
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
@@ -1120,6 +1126,15 @@ def test_reset_events_change_the_properties_of_the_mesh_variants_they_select():
         asset = env.scene["cube"]
         assert (asset.mesh_variant_ids.torch == 1).all()
         torch.testing.assert_close(asset.data.body_mass.torch[:, 0], torch.full((NUM_ENVS,), 16.0, device=env.device))
+
+        # A commit selects the variants of the masked worlds only.
+        env.scene_data.data("cube", "mesh_variant_ids").torch.fill_(0)
+        mask = torch.zeros(NUM_ENVS, dtype=torch.bool, device=env.device)
+        mask[0] = True
+        env.scene_data.commit(wp.from_torch(mask), [cube.mesh_variant_ids])
+        expected = torch.full((NUM_ENVS,), 16.0, device=env.device)
+        expected[0] = 1.0
+        torch.testing.assert_close(asset.data.body_mass.torch[:, 0], expected)
     finally:
         env.close()
 
@@ -1342,6 +1357,47 @@ def test_delayed_actuators_run_in_captured_steps():
             env.close()
     torch.testing.assert_close(torch.stack(velocities[:6]), torch.stack(velocities[6:]))
     assert torch.stack(velocities).abs().amax() > 0.0
+
+
+@pytest.mark.parametrize("newton_actuators", [True, False], ids=["newton", "isaaclab"])
+def test_reset_gains_reach_where_each_group_keeps_them_in_the_worlds_that_reset(newton_actuators):
+    """Reset gains reach the solver's joint gains of the implicit pole, and the explicit cart's own gains, in Newton's
+    drive or in the Isaac Lab model, in the worlds that reset only."""
+    cfg = cartpole_cfg()
+    cfg.sim.use_newton_actuators = newton_actuators
+    cfg.scene.robot.actuators["cart"] = IdealPDActuatorCfg(
+        joint_names_expr=["slider_to_cart"], joint_effort_limit=400.0, stiffness=0.0, damping=10.0
+    )
+    cfg.task.events["gains"] = mdp2.Event(
+        mdp.randomize_actuator_gains,
+        mode=mdp2.EventMode.RESET,
+        inputs={"asset": robot, "joint_ids": joints},
+        params={"stiffness_distribution_params": (2.0, 3.0), "damping_distribution_params": (4.0, 5.0)},
+    )
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset(seed=0)
+        asset = env.scene["robot"]
+
+        def gains() -> torch.Tensor:
+            if newton_actuators:
+                cart = [read_group_parameter(asset.actuators, "cart", "drive", attr)[:, 0] for attr in ("kp", "kd")]
+            else:
+                cart = [asset.actuators["cart"].stiffness[:, 0], asset.actuators["cart"].damping[:, 0]]
+            pole = [asset.data.joint_stiffness.torch[:, 1], asset.data.joint_damping.torch[:, 1]]
+            return torch.stack(cart + pole, -1).clone()
+
+        before = gains()
+        assert ((before[:, ::2] >= 2.0) & (before[:, ::2] <= 3.0)).all()
+        assert ((before[:, 1::2] >= 4.0) & (before[:, 1::2] <= 5.0)).all()
+        joint_pos = asset.data.joint_pos.torch.clone()
+        joint_pos[0, 0] = 2.0
+        asset.write_joint_position_to_sim_index(position=joint_pos[:1], env_ids=[0])
+        env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        changed = gains() != before
+        assert changed[0].all() and not changed[1:].any()
+    finally:
+        env.close()
 
 
 def test_physics_that_cannot_capture_its_step_steps_between_the_graphs(monkeypatch):

@@ -20,8 +20,6 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from ..sim.utils.stage import get_current_stage
 
 if TYPE_CHECKING:
-    import warp as wp
-
     from ..cloner import ClonePlan, ReplicateContext
     from ..managers import ActionManager
     from ..scene import InteractiveScene
@@ -193,9 +191,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
 
     backend_name: ClassVar[str]
     """Backend implementation key used by asset and sensor factories."""
-
-    per_world_gravity: ClassVar[bool] = False
-    """Whether each world has its own gravity. Otherwise the scene has one, shared by every world."""
 
     def __init__(self, cfg: PhysicsCfg):
         """Store the physics configuration this manager runs.
@@ -710,31 +705,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
     def get_simulation_time(self) -> float:
         """Get the current simulation time [s]: the physics steps integrated times the physics time step."""
         return self._sim.get_physics_step_count() * self._sim.cfg.dt if self._sim else 0.0
-
-    def set_gravity(self, gravity: tuple[float, float, float]) -> None:
-        """Set the gravity of every world.
-
-        Args:
-            gravity: World-frame gravity vector [m/s^2].
-
-        Raises:
-            NotImplementedError: If the backend does not set gravity.
-        """
-        raise NotImplementedError(f"{type(self).__name__} does not set the gravity of every world.")
-
-    def set_gravity_mask(self, gravity: wp.array, env_mask: wp.array) -> None:
-        """Set the gravity of the masked worlds.
-
-        Without :attr:`per_world_gravity`, the scene's one gravity becomes that of the first masked world, which this
-        finds on the host. Backends with :attr:`per_world_gravity` override it.
-
-        Args:
-            gravity: World-frame gravity of each world [m/s^2]. Shape is (num_envs,), dtype wp.vec3f.
-            env_mask: Worlds to set. Shape is (num_envs,), dtype wp.bool.
-        """
-        worlds = env_mask.numpy().nonzero()[0]
-        if len(worlds):
-            self.set_gravity(tuple(gravity.numpy()[worlds[0]].tolist()))
 
     def get_physics_sim_view(self) -> Any:
         """Get the physics simulation view. Override in subclasses."""

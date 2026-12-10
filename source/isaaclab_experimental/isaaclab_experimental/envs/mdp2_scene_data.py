@@ -126,16 +126,15 @@ class InteractiveSceneData:
         # Newton's asset data is the solver's own state, and its writes are kernels. Other backends, such as OvPhysX,
         # read asset data from the simulation when it is read and write it with synchronizing calls: terms read their
         # views in kernels, so :meth:`refresh` reads those that :meth:`data` binds, and commits run between the graphs.
-        capturable = isinstance(sim.backend_manager, NewtonManager)
-        self._reads: dict[tuple[str, str], Callable[[], ProxyArray]] = {}
+        self._reads: dict[str, dict[str, Callable[[Any], ProxyArray]]] = {}
         self._refreshes: dict[tuple[str, str], Callable[[], ProxyArray]] = {}
 
         # Articulations and rigid objects.
         for name, asset in assets.items():
             reads = _ARTICULATION_READS if name in scene.articulations else _ROOT_READS
             views = {field: read(asset) for field, read in reads.items()}
-            if not capturable:
-                self._reads |= {(name, field): functools.partial(read, asset) for field, read in reads.items()}
+            if not self.writes_capturable:
+                self._reads[name] = reads
             fields = {
                 "root_link_pose_w": FieldSchema((), wp.transformf, writable=True),
                 "root_com_vel_w": FieldSchema((), wp.spatial_vectorf, writable=True),
@@ -200,11 +199,16 @@ class InteractiveSceneData:
                     ),
                 }
 
-            if name in scene.rigid_objects and asset.num_mesh_variants > 1 and capturable:
+            if name in scene.rigid_objects and asset.num_mesh_variants > 1 and self.writes_capturable:
                 views["mesh_variant_ids"] = asset.mesh_variant_ids
                 fields["mesh_variant_ids"] = FieldSchema((), wp.int32, writable=True)
-                state["mesh_variant_ids"] = lambda mask, a=asset, v=views["mesh_variant_ids"]: (
-                    a.write_mesh_variant_to_sim_mask(variant_ids=v.warp, env_mask=mask)
+                # Every world selects, those outside the mask variant -1, which Newton leaves unchanged.
+                unchanged = torch.full((scene.num_envs,), -1, dtype=torch.int32, device=scene.device)
+                selection = torch.empty_like(unchanged)
+                state["mesh_variant_ids"] = lambda mask, a=asset, v=views[
+                    "mesh_variant_ids"
+                ], u=unchanged, s=selection: (
+                    a.write_mesh_variant_to_sim(variant_ids=torch.where(wp.to_torch(mask), v.torch, u, out=s))
                 )
 
             self._writers |= {FieldSelector(name, field): writer for field, writer in state.items()}
@@ -306,20 +310,25 @@ class InteractiveSceneData:
             scene_names["terrain_levels"] = tuple(map(str, range(levels.shape[1])))
         if assets:
             scene_fields["gravity_w"] = FieldSchema((), wp.vec3f, writable=True)
-            gravity = wp.array([sim.cfg.gravity] * scene.num_envs, dtype=wp.vec3f, device=scene.device)
-            self._views["scene"]["gravity_w"] = ProxyArray(gravity)
+            if self.writes_capturable:
+                # The asset data holds Newton's own gravity of every world.
+                gravity = next(iter(assets.values())).data.GRAVITY_VEC_W
+            else:
+                gravity = ProxyArray(wp.array([sim.cfg.gravity] * scene.num_envs, dtype=wp.vec3f, device=scene.device))
+            self._views["scene"]["gravity_w"] = gravity
             self._writers[FieldSelector("scene", "gravity_w")] = self._write_gravity
         entities["scene"] = EntitySchema(names=scene_names, fields=scene_fields)
 
         self.schema = SceneSchema(
-            num_worlds=scene.num_envs, step_dt=step_dt, entities=entities, capturable_commit=capturable
+            num_worlds=scene.num_envs, step_dt=step_dt, entities=entities, capturable_commit=self.writes_capturable
         )
 
     def data(self, entity: str, field: str) -> ProxyArray:
         """Return a live view of an entity field, of shape ``(num_envs, ...)``, which :meth:`refresh` then keeps
         current."""
-        if (entity, field) in self._reads:
-            self._refreshes[entity, field] = self._reads[entity, field]
+        read = self._reads.get(entity, {}).get(field)
+        if read is not None:
+            self._refreshes[entity, field] = functools.partial(read, self._assets[entity])
         return self._views[entity][field]
 
     def entity(self, name: str) -> Any:
@@ -368,15 +377,19 @@ class InteractiveSceneData:
         self.refresh()
 
     def _write_gravity(self, mask: wp.array) -> None:
-        """Set the gravity of the masked worlds. Where the scene has one gravity, as on OvPhysX, it becomes that of
-        the first masked world, which every world's view then holds."""
-        gravity = self._views["scene"]["gravity_w"]
+        """Set the gravity of the masked worlds, which Newton's view already holds. Where the scene has one gravity,
+        as on OvPhysX, it becomes that of the first masked world, which every world's view then holds."""
         manager = self.sim.backend_manager
-        if not manager.per_world_gravity:
-            selected = wp.to_torch(mask)
-            first = gravity.torch[selected.int().argmax()]
-            gravity.torch.copy_(torch.where(selected.any(), first, gravity.torch))
-        manager.set_gravity_mask(gravity.warp, mask)
+        if self.schema.capturable_commit:
+            from newton import ModelFlags  # noqa: PLC0415
+
+            manager.add_model_change(ModelFlags.MODEL_PROPERTIES)
+            return
+        gravity = self._views["scene"]["gravity_w"].torch
+        worlds = wp.to_torch(mask).nonzero()
+        if len(worlds):
+            gravity.copy_(gravity[worlds[0, 0]].expand_as(gravity).clone())
+            manager.set_gravity(tuple(gravity[0].tolist()))
 
     def reset(self, mask: wp.array) -> None:
         """Reset the assets and sensors of the masked worlds, such as actuator delays and external wrenches, before

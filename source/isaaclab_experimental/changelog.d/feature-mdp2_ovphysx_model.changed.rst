@@ -1,21 +1,20 @@
 * **Breaking:** Removed ``MDP2RLEnv.episode_log``: a group of an :class:`~isaaclab_experimental.envs.MDP2SplitEnv` logs
   as any environment does, read with :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs`.
 * Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_material` to draw one value per world and
-  shape, as MDP1 does, from ``num_buckets`` evenly spaced values of each range, a required parameter as in MDP1, so
-  that PhysX, which holds at most 64000 materials, can create them all; ``None`` draws them from the whole range, as
-  MDP1 does on Newton. It sets the materials through the assets' ``set_shape_materials_mask``, so it randomizes any
-  bodies on OvPhysX and runs inside CUDA graphs on Newton. The friction sets both the static and the dynamic friction.
+  shape, as MDP1 does, optionally from ``num_buckets`` evenly spaced values of each range, so that PhysX, which holds
+  at most 64000 materials, can create them all. It writes Newton's shape materials on the device, inside CUDA graphs,
+  and the PhysX material view of the reset worlds only. The friction sets both the static and the dynamic friction.
 * Changed the MDP builder to run hooks that take scene entities between the CUDA graphs on scenes whose commit cannot
   be captured, such as OvPhysX's, whose asset writes synchronize with the host.
 * Changed :class:`~isaaclab_experimental.envs.InteractiveSceneData` to commit the joint and root state on every
-  backend through the assets' ``write_*_to_sim_mask`` methods, and ``gravity_w`` through
-  :meth:`~isaaclab.physics.PhysicsManager.set_gravity_mask`, instead of writing Newton's solver state itself.
+  backend through the assets' ``write_*_to_sim_mask`` methods, instead of writing Newton's solver state itself.
 * Changed :meth:`~isaaclab_experimental.envs.InteractiveSceneData.commit` to write each field with
   ``skip_forward`` and invalidate each written asset once, through ``invalidate_state_mask``.
 * Changed :meth:`~isaaclab_experimental.envs.InteractiveSceneData.refresh` to read only the asset fields that terms
   bind, on backends that read asset data from the simulation when it is read, such as OvPhysX.
 * Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_actuator_gains` to randomize the gains of explicit and
-  Newton-executed actuator groups too, through :meth:`~isaaclab.actuators.ActuatorCollection.set_gains_mask`.
+  Newton-executed actuator groups too, writing each group's gains where it keeps them: the solver's for implicit
+  groups, the model's tensors for explicit ones, and the drive's ``kp`` and ``kd`` for Newton-executed ones.
 * Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_mass`,
   :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_inertia` and
   :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_com` to write through the assets' masked setters, so
