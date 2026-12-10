@@ -11,44 +11,22 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.metadata
 import logging
 from collections.abc import Iterator, Sequence
 from functools import cache
-from types import SimpleNamespace
 
 import numpy as np
 import ovstage
 import warp as wp
-from packaging.version import Version
 
 from pxr import Sdf, Usd, UsdRender, UsdUtils
 
 from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
+from . import ovstage_compat as _ovstage_compat
+
 logger = logging.getLogger(__name__)
-
-# OVStage 1.0 moves USD population into the ovstage-usd wheel and drops ``usd`` from its names.
-# Expose it under the pinned ``ovstage.population`` names so callers keep one API.
-if Version(importlib.metadata.version("ovstage")).major >= 1:
-    import ovstage_usd
-
-    usd_population = SimpleNamespace(
-        PopulationDomain=ovstage_usd.population.Domain,
-        Desc=ovstage_usd.population.Desc,
-        Selector=ovstage_usd.population.Selector,
-        PrimPredicate=ovstage_usd.PrimPredicate,
-        PropertyPredicate=ovstage_usd.PropertyPredicate,
-        DEFAULT_TIME=ovstage_usd.population.DEFAULT_TIME,
-        open_usd_from_string=ovstage_usd.population.open_from_string,
-        open_usd_from_string_with_desc=ovstage_usd.population.open_from_string_with_desc,
-        add_usd_reference_from_string=ovstage_usd.population.add_reference_from_string,
-        remove_usd=ovstage_usd.population.remove_reference,
-        apply_usd_changes=ovstage_usd.population.apply_changes,
-    )
-else:
-    usd_population = ovstage.population
 
 # DLDataType for a 4x4 double matrix (``omni:xform`` column). ovstage stores omni:xform as one
 # 16-lane float64 element per prim; wp.mat44d maps to the same layout via __dlpack__.
@@ -60,7 +38,7 @@ OVSTAGE_POINT_DTYPE = ovstage.DLDataType(code=ovstage.DLDataTypeCode.kDLFloat, b
 
 
 def populate_stage(stage: ovstage.Stage, usda: str, *, ordinal: int, domains: int, physics: bool = False) -> None:
-    """Populate rendering and optional physics data using the pinned OVStage and OvPhysX SDKs.
+    """Populate rendering and optional physics data using the installed OVStage and OvPhysX SDKs.
 
     Description-based population selects physics properties through the OvPhysX SDK
     alongside the requested domains. Custom USD properties outside those selections
@@ -74,15 +52,17 @@ def populate_stage(stage: ovstage.Stage, usda: str, *, ordinal: int, domains: in
         physics: Whether an OVPhysX consumer also needs physics data.
     """
     if physics:
-        usd_population.open_usd_from_string_with_desc(
+        _ovstage_compat.require_legacy_ovstage_for_ovphysx()
+        population = _ovstage_compat.usd_population()
+        population.open_usd_from_string_with_desc(
             stage,
             usda,
             ordinal=ordinal,
-            time=usd_population.DEFAULT_TIME,
-            descs=(usd_population.Desc(domains=domains), _physics_population_desc()),
+            time=population.DEFAULT_TIME,
+            descs=(population.Desc(domains=domains), _physics_population_desc()),
         )
         return
-    usd_population.open_usd_from_string(stage, usda, ordinal=ordinal, domains=domains)
+    _ovstage_compat.usd_population().open_usd_from_string(stage, usda, ordinal=ordinal, domains=domains)
 
 
 def create_ovstage(name: str) -> ovstage.Stage:
@@ -203,7 +183,7 @@ class OvstageBackendCfg(BackendCfg):
     class_type: type[OvstageBackend] | str = "{DIR}.stage:OvstageBackend"
     scene_key: BackendCfg | int | None = None
     """None selects the simulation scene; isolated consumers use their configuration or instance identity."""
-    population_domains: int = usd_population.PopulationDomain.RENDERING
+    population_domains: int = _ovstage_compat.rendering_domain()
     """Native USD domains to populate, independent of the physics population API."""
     populate_physics: bool = False
     """Include physics data for OVPhysX, using the OvPhysX population description."""

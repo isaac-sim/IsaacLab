@@ -2636,18 +2636,25 @@ def test_segmentation_outputs_share_metadata_and_clear_stale_labels(monkeypatch,
 
 
 @pytest.mark.parametrize(
-    "setting, value, error",
+    "rtx_version, setting, value, error",
     [
-        ("ISAAC_LAB_OVRTX_USE_OVSTAGE", "true", "Expected 0 or 1"),
-        ("ISAAC_LAB_SHARE_OVSTAGE", "1", "requires OVPhysX"),
+        ("0.7.0", "ISAAC_LAB_OVRTX_USE_OVSTAGE", "true", "Expected 0 or 1"),
+        ("0.7.0", "ISAAC_LAB_SHARE_OVSTAGE", "1", "requires OVPhysX"),
+        ("1.0.0.dev123", "ISAAC_LAB_OVRTX_USE_OVSTAGE", "0", "requires an independent OVStage"),
+        ("1.0.0.dev123", "ISAAC_LAB_SHARE_OVSTAGE", "1", "requires an independent OVStage"),
     ],
 )
-def test_ovrtx_clone_preparation_rejects_invalid_selection(monkeypatch, setting, value, error):
-    """Reject malformed flags and unsupported sharing before native allocation."""
+def test_ovrtx_clone_preparation_rejects_invalid_selection(
+    monkeypatch: pytest.MonkeyPatch, rtx_version: str, setting: str, value: str, error: str
+) -> None:
+    """Reject malformed flags and unsupported ownership before native allocation."""
     from isaaclab_ov.cloner import OvrtxReplicateContext
 
     sim = SimulationContext.instance()
     renderer = sim.get_or_create_backend(OVRTXRendererCfg())
+    monkeypatch.setattr(ovrtx_compat, "OVRTX_VERSION", Version(rtx_version))
+    monkeypatch.delenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", raising=False)
+    monkeypatch.delenv("ISAAC_LAB_SHARE_OVSTAGE", raising=False)
     monkeypatch.setenv(setting, value)
 
     with pytest.raises(ValueError, match=error):
