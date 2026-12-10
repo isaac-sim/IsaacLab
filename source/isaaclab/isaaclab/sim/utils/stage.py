@@ -170,7 +170,7 @@ def create_private_stage() -> Usd.Stage:
     reference a metre asset into a stage from ``Usd.Stage.CreateInMemory()``.
 
     Returns:
-        Usd.Stage: The created USD stage.
+        The created USD stage.
     """
     from pxr import Usd, UsdGeom, UsdPhysics  # noqa: PLC0415
 
