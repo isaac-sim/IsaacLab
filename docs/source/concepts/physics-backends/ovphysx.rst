@@ -423,9 +423,10 @@ some property tensors are CPU-only. :class:`~isaaclab_ov.sim.views.OvPhysxView`
 validates these requirements and can reinterpret supported flat scalar layouts
 as structured Warp values, but it does not move data between CPU and GPU.
 
-On a CUDA simulation, :class:`~isaaclab_ov.sim.views.OvPhysxView` replays OvPhysX
-session reads and writes captured into CUDA graphs instead of blocking
-``TensorBinding`` calls:
+On a CUDA simulation, an :class:`~isaaclab_ov.sim.views.OvPhysxView` built with
+``sessions=sim.backend_manager.get_captured_sessions()``, as the assets and sensors
+build theirs, replays OvPhysX session reads and writes captured into CUDA graphs
+instead of blocking ``TensorBinding`` calls:
 
 - **Reads** (``read_into``, ``get_attribute`` with ``out``): poses, velocities,
   accelerations, joint state, Jacobians, mass matrices and deformable nodes.

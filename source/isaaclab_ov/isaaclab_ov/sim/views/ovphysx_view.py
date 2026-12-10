@@ -256,6 +256,9 @@ class OvPhysxView:
             Used only when ``eager`` is set; defaults to every applicable type.
         eager: If ``True``, create bindings up front and raise if none could be created.
             Defaults to ``False`` (lazy: bindings are created on first access).
+        sessions: The captured session reads and writes of ``physx`` on a CUDA simulation, from
+            :meth:`~isaaclab_ov.physics.OvPhysxManager.get_captured_sessions`. ``None`` reads and writes every
+            type through its ``TensorBinding``.
     """
 
     # Keep views reachable until manager shutdown so cached TensorBinding
@@ -293,6 +296,7 @@ class OvPhysxView:
         key_aliases: dict[Any, Any] | None = None,
         tensor_types: list[Any] | None = None,
         eager: bool = False,
+        sessions: OvPhysxCapturedSessions | None = None,
     ) -> None:
         if (pattern is None) == (prim_paths is None):
             raise ValueError("Provide exactly one of 'pattern' or 'prim_paths'.")
@@ -303,6 +307,7 @@ class OvPhysxView:
         if tensor_types is not None and not eager:
             raise ValueError("'tensor_types' is only honored with eager=True; pass eager=True or omit it.")
         self._physx = physx
+        self._sessions = sessions
         self._pattern = pattern
         self._prim_paths = prim_paths
         # Canonicalize the device so a "cuda" alias compares equal to a buffer's "cuda:0"
@@ -365,10 +370,9 @@ class OvPhysxView:
             return
         self._closed = True
 
-        sessions = OvPhysxCapturedSessions.for_physx(self._physx)
-        if sessions is not None:
+        if self._sessions is not None:
             try:
-                sessions.release(self)
+                self._sessions.release(self)
             except Exception:
                 logger.warning(
                     "Failed to release OVPhysX captured session reads and writes during shutdown.", exc_info=True
@@ -464,9 +468,8 @@ class OvPhysxView:
         view = self._binding_view(dst, binding, "destination")
         # A collection key reads the type its binding was created as, in that binding's layout.
         key = self._key_aliases.get(tt, tt)
-        sessions = OvPhysxCapturedSessions.for_physx(self._physx)
-        if sessions is not None and key in READS:
-            sessions.read_into(self, key, binding, view)
+        if self._sessions is not None and key in READS:
+            self._sessions.read_into(self, key, binding, view)
             return
         binding.read(view)
 
@@ -521,7 +524,7 @@ class OvPhysxView:
         self._check_device(src, device, attr, "source")
         # As for reads, a collection key writes the type its binding was created as, in that binding's layout.
         key = self._key_aliases.get(tt, tt)
-        sessions = OvPhysxCapturedSessions.for_physx(self._physx)
+        sessions = self._sessions
         if sessions is not None and sessions.takes_write(self, key, binding, values, indices=indices, mask=mask):
             # A session write takes the caller's kept buffer, so its view is cached; a binding write's source may be a
             # temporary, as in get_attribute.

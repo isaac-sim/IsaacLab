@@ -428,6 +428,7 @@ class DeformableObject(BaseDeformableObject):
                 simulation_nodal_position_type=self._sim_nodal_position_type,
                 simulation_element_indices_type=self._sim_element_indices_type,
                 collision_element_indices_type=self._collision_element_indices_type,
+                sessions=self._backend_manager.get_captured_sessions(),
             )
         except Exception as error:
             raise RuntimeError(
@@ -460,6 +461,7 @@ class DeformableObject(BaseDeformableObject):
                     device="cpu",
                     tensor_types=material_tensor_types,
                     eager=True,
+                    sessions=self._backend_manager.get_captured_sessions(),
                 )
             except Exception as error:
                 self._root_physx_view = None

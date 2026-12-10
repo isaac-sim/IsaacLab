@@ -129,7 +129,9 @@ class Imu(BaseImu):
         # Translate the regex-style path expression to an ovphysx fnmatch glob.
         pattern = path_expr_to_glob(self._rigid_parent_expr)
 
-        self._root_view = OvPhysxView(physx_instance, pattern=pattern, device=self._device)
+        self._root_view = OvPhysxView(
+            physx_instance, pattern=pattern, device=self._device, sessions=self._backend_manager.get_captured_sessions()
+        )
         self._pose_binding = self._root_view.binding_for(TT.RIGID_BODY_POSE)
         self._vel_binding = self._root_view.binding_for(TT.RIGID_BODY_VELOCITY)
         self._com_binding = self._root_view.binding_for(TT.RIGID_BODY_COM_POSE)

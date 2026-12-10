@@ -569,7 +569,7 @@ def test_scene_data_binding_is_deferred_until_requested(manager):
         )
 
     runtime = SimpleNamespace(create_tensor_binding=bind, read_sync=read)
-    native = SimpleNamespace(physx=runtime, rigid_body_view=None)
+    native = SimpleNamespace(physx=runtime, rigid_body_view=None, captured_sessions=None)
     backend = OvPhysxSceneDataBackend(manager)
     backend._defer_setup(native, "cpu", ())
     assert calls == []
@@ -655,7 +655,7 @@ def test_geometry_publication_distinguishes_undeclared_and_empty_scenes(manager,
     from isaaclab_ov.physics.ovphysx_manager import OvPhysxSceneDataBackend
 
     backend = OvPhysxSceneDataBackend(manager)
-    native = SimpleNamespace(physx=None, rigid_body_view=SimpleNamespace(count=0))
+    native = SimpleNamespace(physx=None, rigid_body_view=SimpleNamespace(count=0), captured_sessions=None)
     backend.setup(native, "cpu", () if declared else None)
     if declared:
         assert backend.get_geometry_batches() == []
@@ -712,7 +712,7 @@ def test_deformable_only_setup_publishes_declared_geometry(manager, node_padding
             )
 
     backend = module.OvPhysxSceneDataBackend(manager)
-    native = SimpleNamespace(physx=NativePhysX(), rigid_body_view=SimpleNamespace(count=0))
+    native = SimpleNamespace(physx=NativePhysX(), rigid_body_view=SimpleNamespace(count=0), captured_sessions=None)
     if node_padding:
         with pytest.raises(RuntimeError, match="node counts"):
             backend.setup(native, "cpu", entries)

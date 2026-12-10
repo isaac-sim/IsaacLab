@@ -138,6 +138,7 @@ class randomize_rigid_body_material(ManagerTermBase):
                     asset._ovphysx,  # type: ignore[attr-defined]
                     prim_paths=selected_paths,
                     device=asset.device,
+                    sessions=env.sim.backend_manager.get_captured_sessions(),
                 )
                 selected_binding = self._material_view.binding_for(self._material_type)
                 resolved_paths = selected_binding.prim_paths

@@ -88,8 +88,13 @@ class UsdExporter(PhysxUsdExporter):
         # Bound as the assets bind them: OVPhysX matches globs, one path per environment in environment order.
         pattern = path_expr_to_glob(re.sub(r"\{ENV_REGEX_NS\}", "*", path_expr))
         paths = cloner.path.expand_env_pattern(pattern, self.scene.sim.get_clone_plan())
-        physx = self.scene.sim.backend_manager.get_physx_instance()
-        view = OvPhysxView(physx, prim_paths=paths, device=self.scene.sim.device)
+        manager = self.scene.sim.backend_manager
+        view = OvPhysxView(
+            manager.get_physx_instance(),
+            prim_paths=paths,
+            device=self.scene.sim.device,
+            sessions=manager.get_captured_sessions(),
+        )
         try:
             # The view reads its counts from a binding, which the asset data needs before it reads any.
             view.try_binding_for(TT.ROOT_POSE if articulation else TT.RIGID_BODY_POSE)

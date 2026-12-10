@@ -1123,7 +1123,10 @@ def test_session_deformable_reads_pad_shorter_bodies() -> None:
             paths.append(f"/World/Mixed_{index}/Object/simulation")
         _keep_first_tetrahedron(sim_utils.get_current_stage(), paths[1])
         sim.reset()
-        view = OvPhysxView(sim.backend_manager.get_physx_instance(), prim_paths=paths, device="cuda:0")
+        manager = sim.backend_manager
+        view = OvPhysxView(
+            manager.get_physx_instance(), prim_paths=paths, device="cuda:0", sessions=manager.get_captured_sessions()
+        )
         try:
             expected = binding_values(view, TT.DEFORMABLE_SIM_NODAL_POSITION)
             assert expected.shape[1] == 5, "the four-node body needs a padded row"

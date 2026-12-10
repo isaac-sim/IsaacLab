@@ -873,7 +873,10 @@ def test_session_reads_pad_shorter_articulations(device: str, tmp_path: Path) ->
         sim.reset()
         sim.step()
         roots = [scene[name].root_view.prim_paths[0] for name in ("short", "long", "mixed")]
-        view = OvPhysxView(sim.backend_manager.get_physx_instance(), prim_paths=roots, device=device)
+        manager = sim.backend_manager
+        view = OvPhysxView(
+            manager.get_physx_instance(), prim_paths=roots, device=device, sessions=manager.get_captured_sessions()
+        )
         try:
             # A distinct position per DOF, so a swapped axis or a scaled linear axis shows; padding stays zero.
             positions = np.zeros(tuple(view.binding_for(TT.DOF_POSITION).shape), dtype=np.float32)
@@ -1337,7 +1340,12 @@ def test_session_rigid_body_reads_of_links_match_bindings(scene: _ArticulationSc
         for env in range(articulation.num_instances)
         for body in BRANCHING_PHYSX_BODY_NAMES
     ]
-    view = OvPhysxView(articulation._ovphysx, prim_paths=paths, device=scene.device)
+    view = OvPhysxView(
+        articulation._ovphysx,
+        prim_paths=paths,
+        device=scene.device,
+        sessions=scene.sim.backend_manager.get_captured_sessions(),
+    )
     try:
         expected = binding_values(view, tensor_type)
         replayed = wp.zeros_like(expected)
@@ -1358,7 +1366,12 @@ def test_rigid_body_writes_to_links_take_the_binding(scene: _ArticulationScene, 
     articulation = scene.islands["floating"]
     base = BRANCHING_PHYSX_BODY_NAMES[0]
     paths = [f"/World/floating/Env_{env}/Robot/{base}" for env in range(articulation.num_instances)]
-    view = OvPhysxView(articulation._ovphysx, prim_paths=paths, device=scene.device)
+    view = OvPhysxView(
+        articulation._ovphysx,
+        prim_paths=paths,
+        device=scene.device,
+        sessions=scene.sim.backend_manager.get_captured_sessions(),
+    )
     try:
         start = wp.clone(binding_values(view, tensor_type))
         moved = wp.to_torch(start).clone()

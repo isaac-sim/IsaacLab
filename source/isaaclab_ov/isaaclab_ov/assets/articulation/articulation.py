@@ -3948,7 +3948,9 @@ class Articulation(BaseArticulation):
             TT.BODY_INERTIA,
         ]
         paths = cloner.path.expand_env_pattern(pattern, self._sim.get_clone_plan())
-        self._root_view = OvPhysxView(self._ovphysx, prim_paths=paths, device=self._device)
+        self._root_view = OvPhysxView(
+            self._ovphysx, prim_paths=paths, device=self._device, sessions=self._backend_manager.get_captured_sessions()
+        )
         # ``try_binding_for`` creates and caches each binding, returning ``None`` for tensor
         # types that do not apply to these prims (so a minimal articulation that lacks some
         # of these types is skipped rather than failing the whole init).

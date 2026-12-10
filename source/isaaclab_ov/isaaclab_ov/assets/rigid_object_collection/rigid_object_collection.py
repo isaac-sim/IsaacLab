@@ -1040,7 +1040,11 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             TT.BODY_INERTIA: TT.RIGID_BODY_INERTIA,
         }
         self._root_view = OvPhysxView(
-            self._ovphysx, prim_paths=self._prim_paths, device=self._device, key_aliases=key_aliases
+            self._ovphysx,
+            prim_paths=self._prim_paths,
+            device=self._device,
+            key_aliases=key_aliases,
+            sessions=self._backend_manager.get_captured_sessions(),
         )
         for store_key in key_aliases:
             try:

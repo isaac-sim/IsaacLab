@@ -18,7 +18,7 @@ import contextlib
 import math
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any
 
 import numpy as np
 import ovstage
@@ -116,16 +116,15 @@ _DEGREE_ATTRIBUTES = frozenset(("jointPosition", "jointVelocity", "jointPosition
 
 
 class OvPhysxCapturedSessions:
-    """Captured ovphysx session reads and writes of one CUDA ``PhysX`` instance, owned by its :class:`OvPhysxBackend`.
+    """Captured ovphysx session reads and writes of one CUDA ``PhysX`` instance, owned by its :class:`OvPhysxBackend`
+    and handed to each :class:`OvPhysxView` of that instance.
 
     Each (view, tensor type, buffer) read and each (view, tensor type, buffer, mask) write captures one graph on its
     first call. Every graph replays on one stream: the caller's current Warp stream at the first replay.
     """
 
-    _by_physx: ClassVar[dict[int, OvPhysxCapturedSessions]] = {}
-
     def __init__(self, physx: Any, stage: Any, device: str, usd_stage: Usd.Stage) -> None:
-        """Create the session reads and writes of ``physx`` and register them for :meth:`for_physx`.
+        """Create the session reads and writes of ``physx``.
 
         Args:
             physx: The ovphysx ``PhysX`` instance.
@@ -145,23 +144,10 @@ class OvPhysxCapturedSessions:
         self._stream: wp.Stream | None = None
         self._kinematics_query: Any = None
         self._usd_stage = usd_stage
-        OvPhysxCapturedSessions._by_physx[id(physx)] = self
 
     """
     Operations.
     """
-
-    @classmethod
-    def for_physx(cls, physx: Any) -> OvPhysxCapturedSessions | None:
-        """Look up the session reads and writes of an ovphysx instance.
-
-        Args:
-            physx: The ovphysx ``PhysX`` instance.
-
-        Returns:
-            Its session reads and writes, or ``None`` on a CPU scene, which reads and writes its bindings.
-        """
-        return cls._by_physx.get(id(physx))
 
     def takes_write(
         self, view: Any, tensor_type: TensorType, binding: Any, values: Any, *, indices: Any, mask: Any = None
@@ -310,13 +296,6 @@ class OvPhysxCapturedSessions:
         finally:
             if query is not None:
                 query.close().wait()
-
-    def close(self) -> None:
-        """Release every capture before the stage detaches; the registry drops this instance even if a release fails."""
-        try:
-            self.invalidate()
-        finally:
-            OvPhysxCapturedSessions._by_physx.pop(id(self._physx), None)
 
     """
     Replay.

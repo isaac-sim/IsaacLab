@@ -186,6 +186,7 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
                     device=device,
                     tensor_types=[TensorType.RIGID_BODY_POSE],
                     eager=True,
+                    sessions=backend.captured_sessions,
                 )
             self.setup(backend, device, entries)
             self._pending_setup = None
@@ -228,9 +229,11 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
             )
 
         if entries is not None:
-            self._setup_deformable_bindings(backend.physx, entries, device)
+            self._setup_deformable_bindings(backend, entries, device)
 
-    def _setup_deformable_bindings(self, physx, entries: Sequence[DeformableStageEntry], device: str) -> None:
+    def _setup_deformable_bindings(
+        self, backend: OvPhysxBackend, entries: Sequence[DeformableStageEntry], device: str
+    ) -> None:
         """Bind exact planned deformables directly into one flat publication buffer."""
         from isaaclab_ov import tensor_types as TT
 
@@ -244,11 +247,12 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
                 TT.DEFORMABLE_SIM_NODAL_POSITION if deformable_type == "volume" else TT.SURFACE_DEFORMABLE_SIM_POSITION
             )
             view = OvPhysxView(
-                physx,
+                backend.physx,
                 prim_paths=[entry.root_path for entry in entries],
                 device=device,
                 tensor_types=[tensor_type],
                 eager=True,
+                sessions=backend.captured_sessions,
             )
             if tuple(view.binding_for(tensor_type).shape) != (len(entries), count, 3):
                 raise RuntimeError("OVPhysX deformable node counts disagree with the clone plan.")
@@ -438,7 +442,7 @@ class OvPhysxBackend:
         """Release the captured reads and writes after their views and before the stage detaches."""
         if self.captured_sessions is not None:
             try:
-                self.captured_sessions.close()
+                self.captured_sessions.invalidate()
             finally:
                 self.captured_sessions = None
 
@@ -679,6 +683,14 @@ class OvPhysxManager(PhysicsManager):
     def get_physx_instance(self) -> Any:
         """Return the underlying ovphysx.PhysX instance (or None if not yet created)."""
         return None if self.backend is None else self.backend.physx
+
+    def get_captured_sessions(self) -> OvPhysxCapturedSessions | None:
+        """Return the captured session reads and writes to hand to each :class:`OvPhysxView` of the instance.
+
+        Returns:
+            The backend's captured sessions, or ``None`` before a stage attaches or on a CPU simulation.
+        """
+        return None if self.backend is None else self.backend.captured_sessions
 
     def get_gravity(self) -> tuple[float, float, float]:
         """Return the last successfully applied world-frame gravity vector [m/s^2].
