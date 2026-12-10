@@ -279,9 +279,9 @@ class FakeActuatorControl(ActuatorControl):
 class _FakeNewtonActuator:
     """Newton-actuator stand-in."""
 
-    def __init__(self, drive, indices):
-        self.drive = drive
-        self.delay = None
+    def __init__(self, control, indices):
+        self.control = control
+        self.command_interface = None
         self.clamping = []
         self.indices = indices
 
@@ -621,8 +621,8 @@ def test_native_group_parameters_index_shared_and_split_newton_actuators():
     from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
 
     def actuator(dofs: list[int], kp: list[float]) -> _FakeNewtonActuator:
-        drive = SimpleNamespace(kp=wp.array(kp, dtype=wp.float32, device="cpu"))
-        return _FakeNewtonActuator(drive=drive, indices=wp.array(dofs, dtype=wp.uint32, device="cpu"))
+        control = SimpleNamespace(kp=wp.array(kp, dtype=wp.float32, device="cpu"))
+        return _FakeNewtonActuator(control=control, indices=wp.array(dofs, dtype=wp.uint32, device="cpu"))
 
     # Model DOFs start at 4, stride 5 per environment, and are permuted against the public joint order.
     joint_dofs = torch.tensor([[6, 4, 5], [11, 9, 10]])
@@ -656,12 +656,12 @@ def test_native_group_parameters_index_shared_and_split_newton_actuators():
         env_ids=torch.tensor([1]),
         joint_ids=torch.tensor([1]),
     )
-    torch.testing.assert_close(wp.to_torch(outer.drive.kp), torch.tensor([10.0, 11.0, 99.0, 13.0]))
-    torch.testing.assert_close(wp.to_torch(middle.drive.kp), torch.tensor([20.0, 21.0]))
+    torch.testing.assert_close(wp.to_torch(outer.control.kp), torch.tensor([10.0, 11.0, 99.0, 13.0]))
+    torch.testing.assert_close(wp.to_torch(middle.control.kp), torch.tensor([20.0, 21.0]))
 
     write_group_parameter(collection, "span", "drive", "kp", torch.tensor([[1.0, 2.0], [3.0, 4.0]]))
-    torch.testing.assert_close(wp.to_torch(outer.drive.kp), torch.tensor([2.0, 11.0, 4.0, 13.0]))
-    torch.testing.assert_close(wp.to_torch(middle.drive.kp), torch.tensor([3.0, 1.0]))
+    torch.testing.assert_close(wp.to_torch(outer.control.kp), torch.tensor([2.0, 11.0, 4.0, 13.0]))
+    torch.testing.assert_close(wp.to_torch(middle.control.kp), torch.tensor([3.0, 1.0]))
 
 
 def test_overlapping_groups_are_rejected():
