@@ -70,10 +70,6 @@ class MDP2SplitEnv:
         """The environment of each group, by the name of its subtask, which may be used on its own."""
         self.rows: dict[str, slice] = {}
         """The worlds of each group, as rows of the actions, observations, rewards and flags."""
-        from pxr import Usd  # noqa: PLC0415
-
-        # A simulation that closes clears the cache that keeps the stages alive, also those of the other groups.
-        self._stages = Usd.StageCache()
         start = 0
         try:
             for k, name in enumerate(names):
@@ -91,7 +87,6 @@ class MDP2SplitEnv:
                 stage_utils.create_new_stage()
                 self.rows[name] = slice(start, start + shares[name])
                 self.groups[name] = _GroupEnv(self, name, group_cfg, render_mode, **kwargs)
-                self._stages.Insert(self.groups[name].sim.stage)
                 start += shares[name]
             first = self.groups[names[0]]
             for name, env in self.groups.items():
@@ -174,7 +169,6 @@ class MDP2SplitEnv:
         for env in self.groups.values():
             env.close()
         _activate(None)
-        self._stages.Clear()
 
     def _rows_of(self, name: str, own: mdp2.Transition) -> mdp2.Transition:
         """Return a group's rows of the environment's results, for the buffers that its MDP would allocate. The first

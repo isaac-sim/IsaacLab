@@ -889,7 +889,7 @@ class SimulationContext:
 
                 instance.clone_contexts.clear()
                 # Newest first: the Kit USD-context backend, registered first, closes last but
-                # before close_stage() clears the stage cache.
+                # before close_stage() releases the stage.
                 for cfg, resource in reversed(instance._backend_registry):
                     if isinstance(cfg, BackendCfg) and not isinstance(cfg, RendererCfg):
                         run_cleanup(lambda resource=resource: resource.close())
