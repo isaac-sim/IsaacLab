@@ -501,16 +501,7 @@ class MDP2Env:
 
     def _reset_scene(self, mask: ProxyArray) -> None:
         """Reset the assets and sensors of the masked worlds, before the MDP's reset events."""
-        assets = [
-            *self.scene.articulations.values(),
-            *self.scene.rigid_objects.values(),
-            *self.scene.surface_grippers.values(),
-        ]
-        for asset in assets:
-            asset.reset(env_mask=mask.warp)
-        # Clear sensor histories, so that a new episode does not see the contacts that ended the last one.
-        for sensor in self.scene.sensors.values():
-            sensor.reset(env_mask=mask.warp)
+        self.scene_data.reset(mask.warp)
 
 
 def _recorded_cameras(recorders: Sequence[Any]) -> list[str]:

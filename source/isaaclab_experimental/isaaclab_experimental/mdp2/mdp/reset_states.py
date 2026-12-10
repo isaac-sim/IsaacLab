@@ -126,10 +126,10 @@ def prototype_groups(ctx: TermContext) -> torch.Tensor:
 class StateGenerator:
     """A reset state generator task bound to a scene, rolled to propose reset states.
 
-    Each :meth:`roll` resets every world through the task's reset events, commits them to the scene, and evaluates
-    its terminations, which reject states. With ``steps``, it then steps the simulation as many control steps, with
-    zero actions, such as to let an object settle, and evaluates the terminations after each: a termination at any
-    step rejects the state. The scene then holds the proposals.
+    Each :meth:`roll` resets the scene's assets and sensors, then every world through the task's reset events,
+    commits them to the scene, and evaluates its terminations, which reject states. With ``steps``, it then steps the
+    simulation as many control steps, with zero actions, such as to let an object settle, and evaluates the
+    terminations after each: a termination at any step rejects the state. The scene then holds the proposals.
     """
 
     def __init__(self, task: TaskCfg, scene_data: Any, device: str, seed: int = 0, steps: int = 0) -> None:
@@ -147,6 +147,7 @@ class StateGenerator:
 
     def roll(self) -> torch.Tensor:
         """Propose a state in every world and return which ones no termination rejects, ``(num_worlds,)``."""
+        self._scene_data.reset(self._mask.warp)
         reset(self.mdp, self.state, self._mask, self._commit)
         self._commit(self.mdp.final_reset_writes)
         evaluate(self.mdp, self.state, self.transition)

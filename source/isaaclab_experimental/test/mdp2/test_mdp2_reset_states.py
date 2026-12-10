@@ -58,6 +58,9 @@ class Scene:
     def commit(self, mask: wp.array, fields: Collection[mdp2.FieldSelector]) -> None:
         """Nothing to commit: the fields are the simulation state."""
 
+    def reset(self, mask: wp.array) -> None:
+        """Nothing to reset: the scene keeps no state beyond its fields."""
+
 
 @wp.func
 def _draw(world: int, joint_pos: wp.array2d(dtype=float), object_pose_w: wp.array(dtype=wp.transformf), rng: wp.int32):

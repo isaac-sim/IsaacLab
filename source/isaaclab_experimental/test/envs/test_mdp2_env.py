@@ -1099,6 +1099,65 @@ def test_reset_events_change_the_properties_of_the_mesh_variants_they_select():
         env.close()
 
 
+@wp.func
+def _raise_cube(
+    world: int,
+    env_origins: wp.array(dtype=wp.vec3f),
+    root_link_pose_w: wp.array(dtype=wp.transformf),
+    root_com_vel_w: wp.array(dtype=wp.spatial_vectorf),
+):
+    root_link_pose_w[world] = wp.transformf(env_origins[world] + wp.vec3f(1.5, 0.0, 2.0), wp.quat_identity())
+    root_com_vel_w[world] = wp.spatial_vectorf()
+
+
+def test_reset_state_generators_step_the_physics_and_the_env_still_captures_its_step():
+    """A generator that steps the physics after its reset harvests the states after the steps, such as a cube that
+    falls for 0.1 s, and the environment then captures its step as before."""
+    cfg = cartpole_cfg()
+    cfg.scene.cube = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.1, 0.1, 0.1),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(1.5, 0.0, 2.0)),
+    )
+    cube, scene = mdp2.Entity("cube"), mdp2.Entity("scene")
+    outputs = {"pose": cube.root_link_pose_w, "vel": cube.root_com_vel_w}
+    raise_cube = mdp2.Event(
+        mdp2.Term(warp=_raise_cube),
+        inputs={"env_origins": scene.env_origins},
+        outputs={"root_link_pose_w": cube.root_link_pose_w, "root_com_vel_w": cube.root_com_vel_w},
+    )
+    steps = 6  # 0.1 s
+    source = mdp.FromTask(mdp2.TaskCfg(events={"raise": raise_cube}), num_states=4, steps=steps)
+    reset = mdp2.Event(
+        mdp.reset_to_states,
+        inputs={"terminated": mdp2.terminated, "time_out": mdp2.time_out, "env_origins": scene.env_origins},
+        outputs=outputs,
+        params={"source": source, "shared": True},
+    )
+    cfg.task.events = {**cfg.task.events, "cube": reset}
+    env = MDP2RLEnv(cfg)
+    try:
+        states = mdp.get_reset_states(env.state, "events.cube").states
+        fall = steps * env.step_dt
+        expected = torch.tensor([1.5, 0.0, 2.0 - 0.5 * 9.81 * fall**2], device=env.device)
+        torch.testing.assert_close(states["pose"][:, :3], expected.expand(4, 3), atol=5e-3, rtol=0)
+        torch.testing.assert_close(
+            states["vel"][:, 2], torch.full((4,), -9.81 * fall, device=env.device), atol=0.02, rtol=0
+        )
+
+        env.reset()
+        for _ in range(3):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.is_captured and env.num_graphs == 1
+    finally:
+        env.close()
+
+
 @pytest.mark.skipif(importlib.util.find_spec("optix") is None, reason="needs the optix extra")
 def test_optix_cameras_render_between_the_graphs_of_a_step():
     """OptiX refits its acceleration structures on the host, so its cameras render between two graphs, and every
