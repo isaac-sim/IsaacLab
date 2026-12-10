@@ -103,11 +103,7 @@ def _build_g1_inspire_pickplace_pipeline():
     # -------------------------------------------------------------------------
     # DexHand Retargeters (left and right hands)
     # -------------------------------------------------------------------------
-    # Resolve dex-retargeting YAML config paths from the Unitree inspire retargeter data directory
-    import isaaclab.devices.openxr.retargeters.humanoid.unitree.inspire.g1_dex_retargeting_utils as _dex_utils
-
-    _data_dir = os.path.abspath(os.path.join(os.path.dirname(_dex_utils.__file__), "data"))
-    _config_dir = os.path.join(_data_dir, "configs", "dex-retargeting")
+    _config_dir = os.path.join(os.path.dirname(__file__), "data")
     left_yaml_path = os.path.join(_config_dir, "unitree_hand_left_dexpilot.yml")
     right_yaml_path = os.path.join(_config_dir, "unitree_hand_right_dexpilot.yml")
 

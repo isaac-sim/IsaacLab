@@ -3,6 +3,34 @@ Changelog
 
 .. towncrier release notes start
 
+5.6.0 (2026-12-09)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :func:`~isaaclab_rl.utils.pretrained_checkpoint.get_pretrained_checkpoint_agent_entry_point` and
+  :func:`~isaaclab_rl.utils.pretrained_checkpoint.get_pretrained_checkpoint_agent_variant` to name published checkpoints.
+* Added the ``logger`` format to ``--capture_env_sensors_format``, which sends captured sensor frame grids to the
+  RSL-RL run's own logger (TensorBoard or W&B) through the ``"images"`` step info.
+* Added environment training progress to RSL-RL training checkpoints: for an environment with ``checkpoint`` and
+  ``restore`` methods, such as :class:`~isaaclab_experimental.envs.MDP2RLEnv`, the runner saves its progress, such as
+  its curricula's, with each checkpoint and restores it when training resumes.
+
+Changed
+^^^^^^^
+
+* Bumped the RSL-RL dependency to ``rsl-rl-lib-extras`` 6.1.0.0. Resumed runs now continue at the
+  iteration after the loaded checkpoint instead of repeating it, and the RND ``weight_schedule.final_value``
+  is scaled by the environment step ``dt`` like ``weight``.
+
+Fixed
+^^^^^
+
+* Fixed ``--checkpoint pretrained`` loading the published checkpoint for another ``--agent`` configuration, such as
+  RSL-RL SAC or skrl IPPO. Those configurations now fetch their own checkpoint name and report when none is published.
+
+
 5.5.3 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~
 

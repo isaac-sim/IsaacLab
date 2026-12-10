@@ -120,11 +120,10 @@ def main() -> None:
     sim_dt = 1.0 / 120.0
     sim_cfg = sim_utils.SimulationCfg(
         dt=sim_dt,
-        device=args_cli.device,
         physics=create_microbenchmark_physics_cfg(args_cli.physics_variant),
         gravity=(0.0, 0.0, 0.0),
     )
-    with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
+    with sim_utils.build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = RayCasterBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
             env_spacing=_ENV_SPACING,

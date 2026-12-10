@@ -379,10 +379,10 @@ class CouplerSolver(NewtonSolver):
                 return
         solver.reset(state, world_mask=world_mask, flags=0)
 
-    def check_step(self, captured: bool, debug: bool) -> None:
+    def check_step(self, debug: bool) -> None:
         """Raise asynchronous failures, and log diagnostics, of every entry's solver."""
         for entry in self.entries.values():
-            entry.check_step(captured, debug)
+            entry.check_step(debug)
 
 
 def _coupled_entry(

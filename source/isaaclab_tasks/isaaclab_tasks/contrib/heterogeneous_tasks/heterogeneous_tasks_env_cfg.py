@@ -253,10 +253,6 @@ OBJECT_COLLISION_CFG = [
 """Native SDF collision with 0.75 mm voxels, preserving receiver cavities."""
 
 
-# The 6.3 asset tree does not contain these two serving trays. Keep using their 6.2 URLs.
-_SIMREADY_62_ROOT = "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/SimReady"
-
-
 ASSET_CATALOG = {
     asset_name: sim_utils.UsdFileCfg(
         usd_path=usd_path,
@@ -326,7 +322,8 @@ ASSET_CATALOG = {
         ),
         (
             "Tray_A01",
-            f"{_SIMREADY_62_ROOT}/Residential/Kitchen/Cooking_Gear/Tray_A01/sm_kitchenware_tray_a01_01.usd",
+            f"{_SIMREADY_ROOT}/Hospital/Sterile_Containers/Kitchenware_Tray_A01/2026.10.09/"
+            "sm_kitchenware_tray_a01_01.usd",
             "tray",
         ),
         (
@@ -367,7 +364,8 @@ ASSET_CATALOG = {
         ),
         (
             "Plastic_Tray_A01",
-            f"{_SIMREADY_62_ROOT}/Residential/Kitchen/Dishware/Plastic_Tray_A01/sm_dishware_plastic_tray_a01_01.usd",
+            f"{_SIMREADY_ROOT}/Hospital/Sterile_Containers/Dishware_Plastic_Tray_A01/2026.10.09/"
+            "sm_dishware_plastic_tray_a01_01.usd",
             "tray",
         ),
         (

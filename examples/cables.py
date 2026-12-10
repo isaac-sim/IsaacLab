@@ -134,7 +134,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene, max
 
 def main() -> None:
     """Launch and run the cable pile example."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
     scene_cfg = CablesSceneCfg(num_envs=1, env_spacing=0.0)
     with launch_simulation(sim_cfg, args_cli) as physics_cfg:
         physics_cfg.solver_cfg.iterations = 20
