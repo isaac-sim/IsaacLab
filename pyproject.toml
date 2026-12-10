@@ -45,7 +45,7 @@ dependencies = [
     "gymnasium>=1.2.0",
     "trimesh>=4.6.8",  # lower bound inherited from newton[importers]
     "pyglet>=2.1.6,<3",
-    "transformers==5.10.4",
+    "transformers==5.17.0",
     "einops",
     "warp-lang==1.20.0",
     "warp-nn>=0.5.0",

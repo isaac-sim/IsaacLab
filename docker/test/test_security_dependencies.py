@@ -23,6 +23,7 @@ class TestSecurityDependencies(unittest.TestCase):
         self.assertIn("gitpython>=3.2.1", project["dependencies"])
         self.assertIn("hydra-core>=1.4.0rc3", project["dependencies"])
         self.assertIn("pillow>=13.0.0", project["dependencies"])
+        self.assertIn("transformers==5.17.0", project["dependencies"])
         self.assertIn("urllib3>=2.8.0", project["dependencies"])
         self.assertIn("pyarrow==23.0.1", project["optional-dependencies"]["rerun"])
         self.assertIn("PyJWT[crypto]>=2.15.1,<3", project["optional-dependencies"]["isaacsim"])
@@ -48,6 +49,7 @@ class TestSecurityDependencies(unittest.TestCase):
             self.assertIn("gitpython>=3.2.1", project["dependencies"])
             self.assertIn("hydra-core>=1.4.0rc3", project["dependencies"])
             self.assertIn("pillow>=13.0.0", project["dependencies"])
+            self.assertIn("transformers==5.17.0", project["dependencies"])
             self.assertIn("urllib3>=2.8.0", project["dependencies"])
             self.assertIn("pyarrow==23.0.1", project["optional-dependencies"]["all"])
             self.assertIn("PyJWT[crypto]>=2.15.1,<3", project["optional-dependencies"]["isaacsim"])
@@ -66,6 +68,8 @@ class TestSecurityDependencies(unittest.TestCase):
             "pyarrow": "23.0.1",
             "pyjwt": "2.15.1",
             "soupsieve": "4.1.3",
+            "tokenizers": "0.23.3",
+            "transformers": "5.17.0",
             "urllib3": "2.8.0",
             "virtualenv": "21.17.0",
         }.items():
