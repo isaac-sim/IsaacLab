@@ -447,6 +447,25 @@ def test_http_assets_are_retrieved(isolated_cache, asset_server):
         assets_utils.retrieve_file_path(f"{root}/missing.usda")
 
 
+def test_localized_usd_preserves_conditional_sublayer(isolated_cache, asset_server):
+    """Keep a disabled sublayer expression evaluable when localizing a remote USD."""
+    from pxr import Sdf, Usd
+
+    served, root = asset_server.directory, asset_server.url
+    expression = '`if(${ROS}, "./Payloads/Ros/ros.usd")`'
+    layer = Sdf.Layer.CreateNew(str(served / "robot.usda"))
+    layer.expressionVariables = {"ROS": False}
+    layer.subLayerPaths = ["./base.usda", expression]
+    layer.Save()
+    (served / "base.usda").write_text('#usda 1.0\ndef Xform "Base" {}\n', encoding="utf-8")
+
+    localized = assets_utils.retrieve_file_path(f"{root}/robot.usda")
+    stage = Usd.Stage.Open(localized)
+    assert not stage.GetCompositionErrors()
+    assert stage.GetPrimAtPath("/Base").IsValid()
+    assert expression in stage.GetRootLayer().subLayerPaths
+
+
 @pytest.mark.parametrize("validator", ["strong", "weak", "none"])
 def test_retrievals_are_checked_against_the_server(isolated_cache, asset_server, tmp_path, monkeypatch, validator):
     """Checked files are reused while the server holds them; others are downloaded again. No staging file is left."""
