@@ -1308,6 +1308,23 @@ def _two_solver_configs() -> list[tuple[NewtonCfg, int]]:
     ]
 
 
+@pytest.mark.parametrize("device", test_devices())
+def test_outer_capture_replaces_the_graph_a_backend_captured_of_its_own_step(device):
+    """A backend that captured its own step releases that graph once an outer capture records the step, and the
+    outer graph steps it as its own did."""
+    cfg, decimation = _two_solver_configs()[0]
+    backend, alone = _pendulums(cfg, decimation, device, captured=True), _pendulums(cfg, decimation, device)
+    backend.step()
+    alone.step()
+    assert backend.graphs
+    outer = newton_backend.capture_graph(device, backend.step)
+    assert not backend.graphs
+    for _ in range(3):
+        wp.capture_launch(outer)
+        alone.step()
+    np.testing.assert_allclose(backend.state_0.joint_q.numpy(), alone.state_0.joint_q.numpy(), atol=1e-5)
+
+
 @pytest.mark.parametrize(
     ("device", "execution"),
     [
