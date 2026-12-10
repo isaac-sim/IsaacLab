@@ -142,8 +142,11 @@ def _run_rl_cli(workflow: str, argv: list[str] | None) -> int:
             return 0
         print(f"\n{workflow}: error: the following argument is required: --rl_library", file=sys.stderr)
         return 2
+    from isaaclab.utils.seed import preserve_torch_determinism
+
     module = importlib.import_module(backends[selected.rl_library])
-    module.run(backend_argv)
+    with preserve_torch_determinism():
+        module.run(backend_argv)
     return 0
 
 
