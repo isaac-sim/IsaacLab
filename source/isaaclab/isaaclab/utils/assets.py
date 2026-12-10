@@ -487,6 +487,14 @@ def _localize(path: str, lease: Callable[[], AssetLease], download_dir: str | No
     root = root.replace(os.sep, "/") if _is_remote_path(root) else os.path.abspath(root)
     copy_dir = ""
     localized = {}
+    copies = {}
+
+    def copy_path(source: str) -> str:
+        # the directory of rewritten copies is chosen only once a layer needs one
+        nonlocal copy_dir
+        if not copy_dir:
+            copy_dir = os.path.join(download_dir or lease().directory, f"isaaclab_usd_{uuid.uuid4().hex}")
+        return os.path.join(copy_dir, copies[source])
 
     def lent(url: str) -> str:
         # a file the lease already lends is used without asking the server again, unless forced
@@ -502,9 +510,8 @@ def _localize(path: str, lease: Callable[[], AssetLease], download_dir: str | No
         return _save(source, download_dir, force_download)
 
     def localize(source: str) -> str:
-        nonlocal copy_dir
         if source in localized:
-            return localized[source]
+            return copy_path(source) if source in copies else localized[source]
         remote = _is_remote_path(source)
         local_path = local_file(source)
         localized[source] = local_path
@@ -512,11 +519,8 @@ def _localize(path: str, lease: Callable[[], AssetLease], download_dir: str | No
             return local_path
         layer = Sdf.Layer.OpenAsAnonymous(local_path)
 
-        if not copy_dir:
-            copy_dir = os.path.join(download_dir or lease().directory, f"isaaclab_usd_{uuid.uuid4().hex}")
         # Reserve before descending so shared children and cycles have one destination.
-        output = os.path.join(copy_dir, str(len(localized)), os.path.basename(local_path))
-        localized[source] = output
+        copies[source] = os.path.join(str(len(localized)), os.path.basename(local_path))
         anchor = Ar.ResolvedPath(local_path)
         changed = False
 
@@ -547,17 +551,18 @@ def _localize(path: str, lease: Callable[[], AssetLease], download_dir: str | No
             return resolved
 
         UsdUtils.ModifyAssetPaths(layer, rewrite)
-        if changed:
-            os.makedirs(os.path.dirname(output))
-            if not layer.Export(output):
-                raise RuntimeError(f"Unable to save resolved USD layer: {output}")
-            if download_dir is None:
-                lease().register(output, source)
-            else:
-                _ASSET_SOURCES[os.path.abspath(output)] = (source, download_dir)
+        if not changed:
+            del copies[source]
+            return local_path
+        output = copy_path(source)
+        os.makedirs(os.path.dirname(output))
+        if not layer.Export(output):
+            raise RuntimeError(f"Unable to save resolved USD layer: {output}")
+        if download_dir is None:
+            lease().register(output, source)
         else:
-            localized[source] = local_path
-        return localized[source]
+            _ASSET_SOURCES[os.path.abspath(output)] = (source, download_dir)
+        return output
 
     from ..app.loading_screen import report_activity
 

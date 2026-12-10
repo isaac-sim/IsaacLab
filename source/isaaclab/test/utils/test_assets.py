@@ -391,6 +391,19 @@ def test_local_usd_preserves_search_paths_and_relative_sublayers(isolated_cache,
         assert not resolved_stage.GetCompositionErrors()
 
 
+def test_a_local_usd_that_needs_no_copy_is_returned_without_a_usable_cache(isolated_cache, tmp_path, monkeypatch):
+    """A local USD whose dependencies are all local is returned in place, even where the cache cannot be created."""
+    (tmp_path / "not_a_directory").write_text("")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "not_a_directory" / "cache"))
+    (tmp_path / "base.usda").write_text('#usda 1.0\ndef Xform "Base" {}\n')
+    scene = tmp_path / "scene.usda"
+    scene.write_text("#usda 1.0\n(subLayers = [@./base.usda@])\n")
+
+    assert assets_utils.retrieve_file_path(str(scene)) == str(scene)
+    with assets_utils.lease_file_path(str(scene)) as lease:
+        assert lease.path == str(scene)
+
+
 @pytest.mark.parametrize("failure", ["transfer", "missing"])
 def test_retrieve_file_path_retries_incomplete_tree(isolated_cache, asset_server, failure):
     """A failed download raises, a missing dependency keeps its anchor, and a later retrieval completes the tree."""
