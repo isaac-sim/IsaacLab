@@ -16,6 +16,7 @@ import torch
 import warp as wp
 from isaaclab_newton.physics import NewtonManager
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
+from newton import ModelFlags
 
 from isaaclab.actuators import ActuatorBase
 from isaaclab.scene import InteractiveScene
@@ -381,8 +382,6 @@ class InteractiveSceneData:
         as on OvPhysX, it becomes that of the first masked world, which every world's view then holds."""
         manager = self.sim.backend_manager
         if self.schema.capturable_commit:
-            from newton import ModelFlags  # noqa: PLC0415
-
             manager.add_model_change(ModelFlags.MODEL_PROPERTIES)
             return
         gravity = self._views["scene"]["gravity_w"].torch
