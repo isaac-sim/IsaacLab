@@ -50,7 +50,7 @@ CASES = build_cases(SELECTED_SPECS)
 VISUALIZER = os.environ.get("ISAACLAB_STANDALONE_VISUALIZER")
 if VISUALIZER:
     selected_visualizer = None if VISUALIZER == "default" else VISUALIZER
-    if selected_visualizer not in (*script_cases.VISUALIZERS, "none") or selected_visualizer == "kit":
+    if selected_visualizer not in (*script_cases.VISUALIZERS, "none"):
         raise ValueError(f"unsupported ISAACLAB_STANDALONE_VISUALIZER: {VISUALIZER!r}")
     CASES = [case for case in CASES if case.visualizer == selected_visualizer]
 MULTI_MESH_RAYCASTER_CASES = [
@@ -419,8 +419,8 @@ def test_demo_browser_documents_options_for_each_demo():
         assert documented_physics == {backend for _, backend in spec.physics_backends} - {"isaacsim_physx"}, (
             f"{demo_name} documents incorrect physics options"
         )
-        # the demo browser offers the visualizer types; omitting --viz and the Kit visualizer are not menu entries
-        assert set(entry["visualizers"].split(",")) == set(spec.visualizers) - {None, "kit"}, (
+        # the demo browser offers the visualizer types; omitting --viz is not a menu entry
+        assert set(entry["visualizers"].split(",")) == set(spec.visualizers) - {None}, (
             f"{demo_name} documents incorrect visualizer options"
         )
 
@@ -479,13 +479,13 @@ def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo):
 
 
 def test_build_cases_excludes_kit_and_keeps_standalone_converters():
-    """The launch matrix must contain no Kit cases yet keep a headless Newton launch of each asset converter.
+    """The launch matrix must contain no Kit PhysX cases yet keep a headless Newton launch of each asset converter.
 
     The converters declare no ``--physics`` choices, so without a standalone backend they would be labeled
     Kit PhysX and drop out. The ``all`` scope keeps this independent of the environment-selected slice.
     """
     cases = build_cases(select_script_scope(SPECS, "all"))
-    assert not [case.id for case in cases if case.physics_backend == "isaacsim_physx" or case.visualizer == "kit"]
+    assert not [case.id for case in cases if case.physics_backend == "isaacsim_physx"]
     headless_converters = {
         case.spec.path: case.physics_backend
         for case in cases
@@ -512,14 +512,14 @@ def test_ast_discovery_recognizes_main_guards_and_literal_choices():
 import argparse
 parser = argparse.ArgumentParser()
 parser.add_argument('--physics', choices=['physx', 'newton_mjwarp'])
-parser.add_argument('--viz', choices=('kit',))
+parser.add_argument('--viz', choices=('newton',))
 parser.add_argument('positional')
 if __name__ == '__main__':
     pass
 """
     )
     assert script_cases._has_main_guard(tree)
-    assert script_cases._literal_cli_options(tree) == {"--physics": ("physx", "newton_mjwarp"), "--viz": ("kit",)}
+    assert script_cases._literal_cli_options(tree) == {"--physics": ("physx", "newton_mjwarp"), "--viz": ("newton",)}
     assert not script_cases._has_main_guard(ast.parse("print('library module')"))
 
 

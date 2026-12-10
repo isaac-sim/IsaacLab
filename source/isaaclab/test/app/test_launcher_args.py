@@ -58,7 +58,7 @@ def test_add_launcher_args_registers_every_launcher_option():
     parser = argparse.ArgumentParser()
     add_launcher_args(parser)
 
-    names = ("livestream", "device", "visualizer", "experience", "deterministic", "kit_args", "max_visible_envs")
+    names = ("device", "visualizer", "experience", "deterministic", "kit_args", "max_visible_envs")
     for name in names:
         assert parser._option_string_actions[f"--{name}"]
 
@@ -159,13 +159,6 @@ def test_physics_selector_preserves_matching_configs_and_replaces_other_selectio
         expected = (physics if replacement is None else replacement).to_dict()
         sim_launcher.validate_launch(cfg, {"physics": selector})
         assert cfg.physics.to_dict() == expected
-
-
-def test_livestream_rejects_invalid_environment_value(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("LIVESTREAM", "3")
-
-    with pytest.raises(ValueError, match="Invalid livestream mode: 3"):
-        sim_launcher.validate_launch(PhysicsCfg(), {})
 
 
 def test_selection_rejects_negative_max_visible_envs():

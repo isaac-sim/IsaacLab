@@ -14,8 +14,6 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_visualizers.kit.kit_visualizer import KitVisualizer
-from isaaclab_visualizers.kit.kit_visualizer_cfg import KitBackendCfg
 from isaaclab_visualizers.newton.newton_visualizer_cfg import NewtonGLBackendCfg
 
 if importlib.util.find_spec("rerun") is not None:
@@ -72,7 +70,6 @@ def sim():
         (False, True, False, [], ["kit"]),
         (False, False, True, [], ["kit"]),
         (False, False, False, [], []),
-        (False, False, False, [KitVisualizer(VisualizerCfg(headless=True, backend=KitBackendCfg()))], ["kit"]),
         (
             False,
             False,

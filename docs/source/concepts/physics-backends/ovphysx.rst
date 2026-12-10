@@ -3,15 +3,6 @@
 OvPhysX
 ========
 
-.. warning::
-
-    Do not combine OvPhysX with the Kit visualizer. Commands such as
-    ``physics=ovphysx --visualizer kit`` are unsupported because ovphysx
-    loads USD-dependent PhysX plugins from its own package, while Kit already
-    owns a separate USD/plugin stack in the same process. Use
-    ``--visualizer newton_gl``, ``--visualizer rerun``, ``--visualizer viser``,
-    or omit ``--visualizer`` for headless execution.
-
 OvPhysX runs PhysX without Omniverse Kit. It reads scene-level solver settings
 from the USD ``PhysicsScene`` prim. :class:`~isaaclab_ov.physics.OvPhysxCfg` holds
 GPU buffer settings that USD does not represent.
