@@ -202,7 +202,7 @@ _COLOR_STOPS = np.array(
     [[0.00, 0.00, 0.02], [0.26, 0.04, 0.41], [0.73, 0.22, 0.33], [0.98, 0.55, 0.04], [0.99, 1.00, 0.64]],
     dtype=np.float32,
 )
-_OFF_SKIN_RGB = np.array([0.16, 0.16, 0.16], dtype=np.float32)
+_OFF_PAD_RGB = np.array([0.16, 0.16, 0.16], dtype=np.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -929,7 +929,7 @@ def _colorize_tactile_map(deform_m: np.ndarray, valid_map: np.ndarray, full_scal
     x = np.clip(deform_m / full_scale_m, 0.0, 1.0) * (len(_COLOR_STOPS) - 1)
     low = np.minimum(x.astype(np.int32), len(_COLOR_STOPS) - 2)
     t = (x - low.astype(np.float32))[..., None]
-    rgb = np.where(valid_map[..., None], _COLOR_STOPS[low] * (1.0 - t) + _COLOR_STOPS[low + 1] * t, _OFF_SKIN_RGB)
+    rgb = np.where(valid_map[..., None], _COLOR_STOPS[low] * (1.0 - t) + _COLOR_STOPS[low + 1] * t, _OFF_PAD_RGB)
     return Image.fromarray(np.clip(rgb * 255.0, 0.0, 255.0).astype(np.uint8))
 
 
@@ -954,8 +954,8 @@ def _load_font(size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | Ima
 
 
 def _build_colorbar_panel(height: int, full_scale_mm: float, width: int = 164) -> Image.Image:
-    """Render a vertical Inferno depth colorbar panel matching :data:`_COLOR_STOPS` and :data:`_OFF_SKIN_RGB`."""
-    bg = tuple(int(round(c * 255.0)) for c in _OFF_SKIN_RGB)
+    """Render a vertical Inferno depth colorbar panel matching :data:`_COLOR_STOPS` and :data:`_OFF_PAD_RGB`."""
+    bg = tuple(int(round(c * 255.0)) for c in _OFF_PAD_RGB)
     panel = Image.new("RGB", (width, height), bg)
     draw = ImageDraw.Draw(panel)
     font_hdr, font_tick = _load_font(20, bold=True), _load_font(20)
