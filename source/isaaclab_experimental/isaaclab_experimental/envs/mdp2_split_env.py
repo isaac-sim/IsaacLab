@@ -104,7 +104,7 @@ class MDP2SplitEnv:
         self.action_space = gym.vector.utils.batch_space(self.single_action_space, num_envs)
         # A row per world, which a step overwrites in the groups it steps.
         self.obs_buf: VecEnvObs = first._views(self._results["observations"])
-        self._returned = tuple(self._results[name].torch for name in ("rewards", "terminated", "truncated"))
+        self._returned = tuple(result.torch for name, result in self._results.items() if name != "observations")
         # The streams that the groups' graphs replay on.
         cuda = wp.get_device(self.device).is_cuda
         self._streams = [wp.Stream(self.device) for _ in range(min(len(names), NUM_STREAMS))] if cuda else []
