@@ -61,6 +61,7 @@ __all__ = [
     "Transition",
     "WorldConfig",
     "actions",
+    "actions_capturable",
     "apply_actions",
     "checkpoint",
     "choice",
@@ -146,6 +147,7 @@ from .eager import TermContext
 from .plan import ExecutionPlan, ObservationSlot, Segment, Step, StepKind, TaskNode, TaskTree, TunedValue
 from .rng import uniform
 from .runtime import (
+    actions_capturable,
     apply_actions,
     checkpoint,
     evaluate,

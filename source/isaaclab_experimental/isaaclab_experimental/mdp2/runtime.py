@@ -55,6 +55,13 @@ def process_actions(mdp: MDP, state: MDPState, actions: ProxyArray) -> None:
         launch(call)
 
 
+def actions_capturable(mdp: MDP) -> bool:
+    """Return whether a CUDA graph can capture :func:`process_actions` and :func:`apply_actions`, which run with the
+    physics: whether no action term runs on the host."""
+    launches = mdp.launches
+    return all(launch.capturable for launch in (*launches.process_actions, *launches.apply_actions))
+
+
 def apply_actions(mdp: MDP, state: MDPState, actions: ProxyArray) -> None:
     """Write the actions that apply before every physics step to their target fields; call it before each."""
     call = Call(state, actions=actions)

@@ -652,6 +652,31 @@ def test_stages_run_where_they_are_in_the_step_inside_and_between_graphs():
         env.close()
 
 
+def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs():
+    """The actions apply before every physics step, inside it: one that runs on the host keeps the physics between the
+    graphs, so that it runs every time rather than only at capture."""
+    calls = []
+
+    def count(action: torch.Tensor, mask: torch.Tensor | None) -> None:
+        calls.append(1)
+
+    cfg = cartpole_cfg()
+    action = mdp2.Action(mdp2.Term(torch=count, shape=("worlds", 0), capturable=False))
+    cfg.task = replace(cfg.task, actions={**cfg.task.actions, "count": action})
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        for _ in range(2):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        before = len(calls)
+        for _ in range(3):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.is_captured and env.num_graphs == 1
+        assert len(calls) - before == 3 * cfg.decimation
+    finally:
+        env.close()
+
+
 def test_built_in_steps_must_run_once_in_order():
     """A step or reset step that reorders, repeats, or leaves out built-in work is refused before anything is built."""
     cfg = cartpole_cfg()

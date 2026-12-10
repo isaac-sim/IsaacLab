@@ -351,7 +351,7 @@ class MDP2Env:
     def _end_step(self) -> None:
         """Count a control step, and render after it if rendering is on."""
         # The graphs replayed the physics steps, but not their host work, such as counting them.
-        if self._runs is not None and self._physics_capturable:
+        if self._runs is not None and self._simulate_capturable:
             self.sim.after_replay(self.cfg.decimation // self._substeps)
         self._stepped = True
         self.common_step_counter += 1
@@ -381,7 +381,7 @@ class MDP2Env:
         work = []
         for item in self.cfg.step:
             if item is Step.PHYSICS:
-                work.append((self._physics_capturable, self._simulate))
+                work.append((self._simulate_capturable, self._simulate))
             elif item is Step.EVALUATE:
                 # The final observations see the cameras before the resets, which costs a second render.
                 work += rendering if self.final_observations else []
@@ -396,6 +396,11 @@ class MDP2Env:
             else:
                 work.append(self._stage_work(item))
         return work
+
+    @property
+    def _simulate_capturable(self) -> bool:
+        """Whether a graph can capture :meth:`_simulate`: the physics, and the actions applied before it."""
+        return self._physics_capturable and mdp2.actions_capturable(self.mdp)
 
     def _reset_work(self, mask: ProxyArray) -> list[tuple[bool, Callable[[], None]]]:
         """Return the work of resetting the masked worlds, in the order of the config's ``reset_step``."""

@@ -5,3 +5,6 @@
 * Fixed the commit after the reset events, which committed every field that the reset events write again, so that
   it undid model changes of events after an inferred commit, such as masses that an event randomizes after
   another selects mesh variants.
+* Fixed :class:`~isaaclab_experimental.envs.MDP2Env` capturing the physics with action terms that cannot be captured,
+  which apply before every physics step: their host work then ran only at capture. The physics now runs between the
+  graphs with such actions, as :func:`~isaaclab_experimental.mdp2.actions_capturable` tells.
