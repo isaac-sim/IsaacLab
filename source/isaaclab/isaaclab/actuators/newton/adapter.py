@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeAlias
 
@@ -44,9 +43,11 @@ if TYPE_CHECKING:
     from .. import ActuatorCollection
 
 
-def native_actuator_kernel_config() -> AbstractContextManager[None]:
-    """Keep Warp-NN kernels reusable across different numbers of actuator instances."""
-    return kernel_config(adaptive=False, tile_2d=(32, 16), block_dim=128)
+NATIVE_ACTUATOR_KERNEL_CONFIG = {"adaptive": False, "tile_2d": (32, 16), "block_dim": 128}
+"""Warp-NN kernel configuration for native actuators.
+
+Warp-NN otherwise adapts its tiles to the actuator count, so every environment count compiles its own kernels.
+"""
 
 
 # ---------------------------------------------------------------------------
@@ -713,7 +714,7 @@ def _create_actuators_from_usd(
                 )
             )
 
-        with native_actuator_kernel_config():
+        with kernel_config(**NATIVE_ACTUATOR_KERNEL_CONFIG):
             actuator = Actuator(
                 indices=indices,
                 control=drive,
