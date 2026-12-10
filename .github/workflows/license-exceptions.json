@@ -1288,5 +1288,13 @@
     "interaction": "same_process_dynamic",
     "linkage": "dynamic",
     "comment": "NVIDIA component imported into the Isaac Lab Python process"
+  },
+  {
+    "package": "my-test-package",
+    "package_type": "Python",
+    "license": "UNKNOWN",
+    "usage": "metadata_only",
+    "interaction": "not_loaded",
+    "comment": "setuptools test fixture egg under pkg_resources/tests/data; it is never installed, imported, or loaded"
   }
 ]
