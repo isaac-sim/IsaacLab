@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""RSL-RL configuration of the Franka lift task, MDP1's."""
+"""RSL-RL configuration of the Franka lift task."""
 
 from isaaclab.utils import configclass
 
@@ -13,10 +13,10 @@ from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPp
 @configclass
 class FrankaLiftPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 32
-    max_iterations = 15000
+    max_iterations = 2000
     save_interval = 250
     experiment_name = "lift_franka"
-    obs_groups = {"actor": ["policy", "proprio", "perception"], "critic": ["policy", "proprio", "perception"]}
+    obs_groups = {"actor": ["policy", "proprio"], "critic": ["policy", "proprio"]}
     actor = RslRlMLPModelCfg(
         hidden_dims=[512, 256, 128],
         activation="elu",
