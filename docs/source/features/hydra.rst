@@ -293,13 +293,14 @@ The Cartpole task's definition is a maintained example:
 The ``newton_mjwarp`` and ``newton_kamino`` entries both select the Newton physics backend because
 both entries are :class:`~isaaclab_newton.physics.NewtonCfg` objects. The difference
 is the solver configuration: ``newton_mjwarp`` uses
-:class:`~isaaclab_newton.physics.MJWarpSolverCfg`, while ``newton_kamino`` uses
-:class:`~isaaclab_newton.physics.KaminoPADMMSolverCfg`.
+:class:`~isaaclab_newton.physics.MJWarpSolverCfg`, while Cartpole's ``newton_kamino``
+preset uses :class:`~isaaclab_newton.physics.KaminoSCCSolverCfg`.
 
 Kamino is therefore a solver preset, not a separate Isaac Lab backend. The same
 Newton assets, sensors, renderers, and visualizers are used after the preset is
-resolved. It is a Proximal Alternating Direction Method of Multipliers (P-ADMM)
-based solver for constrained rigid multi-body dynamics.
+resolved. Kamino supports both Split Constraint Coupling (SCC) and the Proximal
+Alternating Direction Method of Multipliers (P-ADMM) for constrained rigid
+multi-body dynamics. The task preset selects the solver configuration.
 
 .. note::
 
