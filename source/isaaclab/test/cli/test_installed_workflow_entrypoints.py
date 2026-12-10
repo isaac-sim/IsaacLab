@@ -144,11 +144,6 @@ def test_demo_catalog_lists_packaged_demos(capsys):
     assert "bin-packing" not in output
 
 
-def test_program_uvx_command_selects_cuda_torch_backend():
-    """A base-package uvx command must select CUDA PyTorch without wheel URLs."""
-    assert programs.DEMOS[0].uvx_command("demo") == "uvx --torch-backend cu130 isaaclab demo zoo"
-
-
 def test_example_catalog_lists_packaged_examples(capsys):
     """The example command must distinguish focused programs from showcases."""
     cli.example(["list"])
@@ -157,8 +152,9 @@ def test_example_catalog_lists_packaged_examples(capsys):
     assert "bin-packing" in output
     assert "newton-dominoes" in output
     assert "mpm-two-way-coupling" in output
-    assert "uvx --torch-backend cu130 --from 'isaaclab[isaacsim,rsl-rl]' isaaclab example mpm-g1-coupling" in output
-    assert "uvx --torch-backend cu130 --from 'isaaclab[ov]' isaaclab example camera" in output
+    lines = dict(line.split(maxsplit=1) for line in output.splitlines())
+    assert lines["mpm-g1-coupling"].endswith("[extras: isaacsim, rsl-rl]")
+    assert lines["camera"].endswith("[extras: ov]")
     assert "teapot-fill" not in output
 
 
@@ -256,17 +252,24 @@ def test_program_catalog_names_are_unique(catalog):
 
 
 @pytest.mark.parametrize(
-    ("command", "command_name", "program_name"),
-    [(cli.demo, "demo", "zoo"), (cli.example, "example", "cables")],
+    ("command", "command_name", "program_name", "args"),
+    [
+        (cli.demo, "demo", "zoo", ["--physics", "newton_mjwarp"]),
+        (cli.example, "example", "cables", ["--physics", "newton_mjwarp"]),
+        (cli.demo, "demo", "pick-and-place", ["--physics", "isaacsim_physx", "--headless"]),
+    ],
 )
-def test_program_command_dispatches_to_packaged_script(command, command_name, program_name):
+def test_program_command_dispatches_to_packaged_script(command, command_name, program_name, args):
     """Program commands must forward all remaining arguments to the selected script."""
-    with mock.patch.object(programs, "run_program") as run_program:
-        command([program_name, "--physics", "newton_mjwarp"])
+    with (
+        mock.patch.object(programs, "find_spec", side_effect=lambda name: object() if name == "isaacsim" else None),
+        mock.patch.object(programs, "run_program") as run_program,
+    ):
+        command([program_name, *args])
 
     catalog = programs.DEMOS if command_name == "demo" else programs.EXAMPLES
     selected = next(program for program in catalog if program.name == program_name)
-    run_program.assert_called_once_with(command_name, selected, ["--physics", "newton_mjwarp"])
+    run_program.assert_called_once_with(command_name, selected, args)
 
 
 def test_program_command_forwards_help_to_selected_module():
@@ -298,13 +301,11 @@ def test_program_command_rejects_unknown_name(command):
 
 
 def test_program_command_reports_missing_optional_dependencies(capsys):
-    """A program with missing extras must print its complete uvx installation command."""
+    """A program with missing modules must name every extra it needs."""
     with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
         cli.demo(["pick-and-place"])
 
-    assert (
-        "uvx --torch-backend cu130 --from 'isaaclab[isaacsim]' isaaclab demo pick-and-place" in capsys.readouterr().err
-    )
+    assert "Install the extras: isaacsim, teleop." in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("command_name", "args"), [("demo", ["zoo", "--headless"]), ("example", ["cables"])])
