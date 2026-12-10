@@ -53,8 +53,6 @@ def run_benchmark_request(request: BenchmarkRequest) -> BenchmarkResult:
     Raises:
         ValueError: If the workflow rejects the typed request.
     """
-    from isaaclab.utils.seed import preserve_torch_determinism
-
     module_name = _workflow_module(request.workflow, getattr(request, "backend", None))
     module = importlib.import_module(module_name)
     original_argv = sys.argv
@@ -62,8 +60,7 @@ def run_benchmark_request(request: BenchmarkRequest) -> BenchmarkResult:
     sys.argv = [original_argv[0], *request_argv]
     try:
         try:
-            with preserve_torch_determinism():
-                result = module.run(request_argv)
+            result = module.run(request_argv)
         except SystemExit as exc:
             raise ValueError(f"Benchmark workflow {module_name!r} rejected the benchmark request") from exc
     finally:

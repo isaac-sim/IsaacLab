@@ -280,6 +280,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
             cleanup.callback(_close_rl_games_writer, observer)
             runner = Runner(observer)
             if args_cli.deterministic:
+                cleanup.enter_context(common.preserve_torch_determinism())
                 configure_seed(env_cfg.seed, torch_deterministic=True)
             runner.load(agent_cfg)
             env.seed(agent_cfg["params"]["seed"])

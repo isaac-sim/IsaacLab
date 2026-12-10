@@ -76,6 +76,24 @@ def preserve_attribute(target: object, name: str) -> Iterator[None]:
 
 
 @contextmanager
+def preserve_torch_determinism() -> Iterator[None]:
+    """Restore the PyTorch determinism settings that :func:`~isaaclab.utils.seed.configure_seed` enables.
+
+    Covers the deterministic-algorithm mode, including its warn-only flag, and the cuDNN determinism flags.
+    """
+    deterministic = torch.are_deterministic_algorithms_enabled()
+    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
+    with (
+        preserve_attribute(torch.backends.cudnn, "deterministic"),
+        preserve_attribute(torch.backends.cudnn, "benchmark"),
+    ):
+        try:
+            yield
+        finally:
+            torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
+
+
+@contextmanager
 def scoped_torch_backend_flags(
     *,
     cuda_matmul_allow_tf32: bool,

@@ -248,6 +248,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
 
             runner = create_rsl_rl_runner(env, agent_cfg, log_dir=log_dir)
             if args_cli.deterministic:
+                cleanup.enter_context(common.preserve_torch_determinism())
                 configure_seed(env_cfg.seed, torch_deterministic=True)
             _disable_code_state_capture(runner)
             if resume_path is not None:
