@@ -46,7 +46,7 @@ class SandGround:
         self._tile = float(pool.tile_size)
         # The live surface of a pool and the surface of the sand at rest meet on a line through the middle of
         # the pool's kinematic ring. Both hold the ring's sand on either side of it, so they agree there.
-        self._cut_half_size = wp.vec2f(*(0.5 * size + 0.5 * pool.margin for size in pool.window_size))
+        self._cut_half_size = wp.vec2f(*(0.5 * size + 0.5 * pool.patch_margin for size in pool.patch_size))
         self._blend_width = min(self._tile, blend_width)
         device = pool.model.device
         level = pool.untouched_sand_height
@@ -154,7 +154,7 @@ class SandGround:
         wp.launch(
             cut_surface_at_pools,
             dim=indices.shape[0] // 3,
-            inputs=[vertices, self._pool.window_centers, self._cut_half_size, world, int(keep_inside)],
+            inputs=[vertices, self._pool.patch_centers, self._cut_half_size, world, int(keep_inside)],
             outputs=[indices],
             device=vertices.device,
         )

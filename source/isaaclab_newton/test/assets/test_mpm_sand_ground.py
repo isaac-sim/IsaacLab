@@ -36,9 +36,9 @@ def ground():
     pool = SimpleNamespace(
         model=SimpleNamespace(device=wp.get_device("cpu")),
         tile_size=TILE,
-        window_size=(1.0, 1.0),
-        margin=0.5,
-        window_centers=wp.array([[(1.0, 1.0), (1.0e20, 1.0e20)]], dtype=wp.vec2f, device="cpu"),
+        patch_size=(1.0, 1.0),
+        patch_margin=0.5,
+        patch_centers=wp.array([[(1.0, 1.0), (1.0e20, 1.0e20)]], dtype=wp.vec2f, device="cpu"),
         untouched_sand_height=LEVEL,
         origins=wp.array([(1.5, 1.0, 0.0)], dtype=wp.vec3, device="cpu"),
         surface_ids=wp.array([mesh.id], dtype=wp.uint64, device="cpu"),
