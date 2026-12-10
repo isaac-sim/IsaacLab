@@ -14,12 +14,11 @@ apply the same level without constructing Kit.
 from __future__ import annotations
 
 import logging
-import os
 import sys
 from contextlib import contextmanager
-from typing import IO, Literal, TextIO
+from typing import Literal, TextIO
 
-from ..utils.logger import ColoredFormatter
+from ..utils.logger import ColoredFormatter, _supports_color
 
 _INFO_HANDLER_NAME = "isaaclab_info_stream"
 _FALLBACK_HANDLER_NAME = "isaaclab_fallback_stream"
@@ -167,17 +166,3 @@ class StdStreamHandler(logging.StreamHandler):
     @stream.setter
     def stream(self, stream: TextIO) -> None:
         self._stream = stream
-
-
-def _supports_color(stream: IO[str]) -> bool:
-    """Return whether text written to a stream can use ANSI colors.
-
-    ``NO_COLOR`` turns the colors off. ``FORCE_COLOR`` turns them on for output that is not a terminal but shows
-    colors, such as CI logs. Otherwise, only a terminal other than ``TERM=dumb`` gets colors, so that files and
-    pipes get no escape codes.
-    """
-    if os.environ.get("NO_COLOR"):
-        return False
-    if os.environ.get("FORCE_COLOR"):
-        return True
-    return os.environ.get("TERM") != "dumb" and hasattr(stream, "isatty") and stream.isatty()

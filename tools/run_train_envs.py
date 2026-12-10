@@ -20,9 +20,7 @@ Example usage:
 """
 
 import argparse
-import os
 import subprocess
-import sys
 
 from test_settings import ISAACLAB_PATH, TEST_RL_ENVS
 
@@ -54,15 +52,7 @@ def main(args: argparse.Namespace):
 
     # train on each environment
     for env_name in TEST_RL_ENVS:
-        # print a colored output to catch the attention of the user, in color only on a terminal
-        # this should be a multi-line print statement
-        colored = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
-        red, reset = ("\033[91m", "\033[0m") if colored else ("", "")
-        print(f"{red}=============================================={reset}")
-        print(f"{red}=============================================={reset}")
-        print(f"{red}Training on {env_name} with {args.lib_name}...{reset}")
-        print(f"{red}=============================================={reset}")
-        print(f"{red}=============================================={reset}")
+        print(f"\nTraining on {env_name} with {args.lib_name}...\n")
 
         # run the training script
         subprocess.run(
