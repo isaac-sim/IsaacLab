@@ -76,24 +76,6 @@ def preserve_attribute(target: object, name: str) -> Iterator[None]:
 
 
 @contextmanager
-def preserve_torch_determinism() -> Iterator[None]:
-    """Restore the PyTorch determinism settings that :func:`~isaaclab.utils.seed.configure_seed` enables.
-
-    Covers the deterministic-algorithm mode, including its warn-only flag, and the cuDNN determinism flags.
-    """
-    deterministic = torch.are_deterministic_algorithms_enabled()
-    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
-    with (
-        preserve_attribute(torch.backends.cudnn, "deterministic"),
-        preserve_attribute(torch.backends.cudnn, "benchmark"),
-    ):
-        try:
-            yield
-        finally:
-            torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
-
-
-@contextmanager
 def scoped_torch_backend_flags(
     *,
     cuda_matmul_allow_tf32: bool,
@@ -102,9 +84,6 @@ def scoped_torch_backend_flags(
     cudnn_benchmark: bool,
 ) -> Iterator[None]:
     """Temporarily configure Torch backend flags.
-
-    The deterministic-algorithm mode is restored as well, so a run inside the scope may enable determinism through
-    :func:`~isaaclab.utils.seed.configure_seed` without leaking it to the caller.
 
     Args:
         cuda_matmul_allow_tf32: Whether CUDA matrix multiplication may use TF32.
@@ -119,7 +98,6 @@ def scoped_torch_backend_flags(
         (torch.backends.cudnn, "benchmark", cudnn_benchmark),
     )
     with ExitStack() as cleanup:
-        cleanup.enter_context(preserve_torch_determinism())
         for target, name, value in settings:
             cleanup.enter_context(preserve_attribute(target, name))
             setattr(target, name, value)

@@ -863,8 +863,6 @@ def test_scoped_backend_state_restores_values_after_exception() -> None:
     from isaaclab_rl.entrypoints.common import preserve_attribute, scoped_torch_backend_flags
 
     original = _torch_backend_state()
-    deterministic = torch.are_deterministic_algorithms_enabled()
-    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
     holder = types.SimpleNamespace(value="original")
 
     with pytest.raises(RuntimeError, match="failed"):
@@ -878,13 +876,10 @@ def test_scoped_backend_state_restores_values_after_exception() -> None:
             preserve_attribute(holder, "value"),
         ):
             holder.value = "temporary"
-            torch.use_deterministic_algorithms(not deterministic, warn_only=not warn_only)
             assert _torch_backend_state() == (False, True, True, False)
             raise RuntimeError("failed")
 
     assert _torch_backend_state() == original
-    assert torch.are_deterministic_algorithms_enabled() == deterministic
-    assert torch.is_deterministic_algorithms_warn_only_enabled() == warn_only
     assert holder.value == "original"
 
 

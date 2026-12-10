@@ -5,6 +5,8 @@
 
 import os
 import random
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import numpy as np
 import torch
@@ -41,3 +43,15 @@ def configure_seed(seed: int | None, torch_deterministic: bool = False) -> int:
         torch.use_deterministic_algorithms(True)
 
     return seed
+
+
+@contextmanager
+def preserve_torch_determinism() -> Iterator[None]:
+    """Restore the PyTorch settings that :func:`configure_seed` enables, for a run inside the caller's process."""
+    cudnn, warn_only = torch.backends.cudnn, torch.is_deterministic_algorithms_warn_only_enabled()
+    state = torch.are_deterministic_algorithms_enabled(), cudnn.benchmark, cudnn.deterministic
+    try:
+        yield
+    finally:
+        torch.use_deterministic_algorithms(state[0], warn_only=warn_only)
+        cudnn.benchmark, cudnn.deterministic = state[1:]

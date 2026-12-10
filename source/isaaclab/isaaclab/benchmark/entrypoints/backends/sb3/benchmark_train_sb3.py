@@ -238,7 +238,6 @@ def run(argv: list[str]) -> BenchmarkResult:
 
     with launch_simulation(env_cfg, args_cli):
         with contextlib.ExitStack() as cleanup:
-            cleanup.enter_context(common.preserve_torch_determinism())
             app_t1 = time.perf_counter_ns()
 
             apply_env_overrides(args_cli, env_cfg)
