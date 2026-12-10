@@ -5,10 +5,6 @@
 
 """Tests for USD cloner utilities (no PhysX dependency)."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 from unittest.mock import patch
 
 import numpy as np
@@ -20,11 +16,14 @@ import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.cloner import UsdReplicateContext, grid_transforms, make_clone_plan, usd_replicate
-from isaaclab.sim import SpawnerCfg, build_simulation_context
+from isaaclab.sim import SimulationCfg, SpawnerCfg, build_simulation_context
 from isaaclab.sim.utils import queries
 from isaaclab.test.utils import resolve_test_sim_device
 
-pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @pytest.fixture
@@ -33,7 +32,8 @@ def sim():
 
     The cloner utilities author USD and plan bookkeeping only, with no device branch, so one device suffices.
     """
-    with build_simulation_context(device=resolve_test_sim_device(), dt=0.01, add_lighting=False) as sim:
+    sim_cfg = SimulationCfg(dt=0.01, physics=OvPhysxCfg())
+    with build_simulation_context(sim_cfg=sim_cfg, device=resolve_test_sim_device(), add_lighting=False) as sim:
         yield sim
 
 
@@ -244,44 +244,100 @@ def test_clone_decorator_wildcard_patterns(
 @pytest.mark.parametrize("with_clone_plan", [True, False])
 def test_resolve_matching_prims_from_source(sim, with_clone_plan):
     """Discovery returns unique source prims, preserving order and multi-instance expressions."""
+    env_template = "/Lab/Cells/Cell{}" if with_clone_plan else "/World/envs/env_{}"
     stage = sim_utils.get_current_stage()
     for path in (
-        "/World/envs/env_0/Robot/foo",
-        "/World/envs/env_0/Robot/foo/bar",
-        "/World/envs/env_0/Robot/other",
-        "/World/envs/env_0/Robot/other/bar",
-        "/World/envs/env_1/Robot/clone_only",
+        env_template.format(0) + "/Robot/foo",
+        env_template.format(0) + "/Robot/foo/bar",
+        env_template.format(0) + "/Robot/other",
+        env_template.format(0) + "/Robot/other/bar",
+        env_template.format(1) + "/Robot/clone_only",
     ):
         stage.DefinePrim(path, "Xform")
     if with_clone_plan:
-        assets = (AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Robot"),)
-        cloner.clone_plan_from_env_0(cloner.CloneCfg(), assets, 2, 0.0)
+        assets = (AssetBaseCfg(prim_path=env_template.format("[^/]+") + "/Robot"),)
+        cloner.clone_plan_from_env_0(cloner.CloneCfg(clone_template=env_template), assets, 2, 0.0)
 
-    matches = queries.resolve_matching_prims_from_source(r"/World/envs/env_[^/]+/Robot/[^A]+")
+    matches = queries.resolve_matching_prims_from_source(env_template.format("[^/]+") + r"/Robot/[^A]+")
 
     # the clone-only prim under env_1 would match the expression if cloned destinations were traversed
     assert [prim.GetPath().pathString for prim, _ in matches] == [
-        "/World/envs/env_0/Robot/foo",
-        "/World/envs/env_0/Robot/foo/bar",
-        "/World/envs/env_0/Robot/other",
-        "/World/envs/env_0/Robot/other/bar",
+        env_template.format(0) + "/Robot/foo",
+        env_template.format(0) + "/Robot/foo/bar",
+        env_template.format(0) + "/Robot/other",
+        env_template.format(0) + "/Robot/other/bar",
     ]
     assert [path_expr for _, path_expr in matches] == [
-        "/World/envs/env_[^/]+/Robot/foo",
-        "/World/envs/env_[^/]+/Robot/foo/bar",
-        "/World/envs/env_[^/]+/Robot/other",
-        "/World/envs/env_[^/]+/Robot/other/bar",
+        env_template.format("[^/]+") + "/Robot/foo",
+        env_template.format("[^/]+") + "/Robot/foo/bar",
+        env_template.format("[^/]+") + "/Robot/other",
+        env_template.format("[^/]+") + "/Robot/other/bar",
     ]
 
     # Each bar is reachable through two matching roots; distinct paths with the same name remain distinct.
     matches = queries.resolve_matching_prims_from_source(
-        r"/World/envs/env_[^/]+/Robot/.*", predicate=lambda prim: prim.GetName() == "bar", expected_num_matches=2
+        env_template.format("[^/]+") + r"/Robot/.*",
+        predicate=lambda prim: prim.GetName() == "bar",
+        expected_num_matches=2,
     )
     assert [prim.GetPath().pathString for prim, _ in matches] == [
-        "/World/envs/env_0/Robot/foo/bar",
-        "/World/envs/env_0/Robot/other/bar",
+        env_template.format(0) + "/Robot/foo/bar",
+        env_template.format(0) + "/Robot/other/bar",
     ]
     assert [path_expr for _, path_expr in matches] == [
-        "/World/envs/env_[^/]+/Robot/foo/bar",
-        "/World/envs/env_[^/]+/Robot/other/bar",
+        env_template.format("[^/]+") + "/Robot/foo/bar",
+        env_template.format("[^/]+") + "/Robot/other/bar",
     ]
+
+    # Literal environment selectors must not broaden to every planned environment.
+    matches = queries.resolve_matching_prims_from_source(env_template.format(0) + "/Robot/foo")
+    assert [expr for _, expr in matches] == [env_template.format(0) + "/Robot/foo"]
+
+
+@pytest.mark.parametrize(
+    "source, suffix, expected",
+    [
+        ("Robot/(Geometry/.*/)?Mount", "", ["Robot/Mount", "Robot/Geometry/link/Mount"]),
+        ("Robot/(foo|other)", "/bar", ["Robot/foo/bar", "Robot/other/bar"]),
+        ("Robot/foo.bar", "", ["Robot/foo/bar", "Robot/foo_bar"]),
+        (r"Robot/(foo|other)", r"/\1", ["Robot/foo/foo", "Robot/other/other"]),
+        ("Robot/[^A]+", "/bar", ["Robot/foo/bar", "Robot/other/bar"]),
+    ],
+)
+def test_regex_clone_sources_preserve_all_matches_and_occurrences(sim, source, suffix, expected):
+    """Regex source declarations preserve Python matching and concrete names in each clone occurrence."""
+    stage = sim.stage
+    for path in (
+        "Robot/Mount",
+        "Robot/Geometry/link/Mount",
+        "Robot/foo/bar",
+        "Robot/other/bar",
+        "Robot/foo/foo",
+        "Robot/other/other",
+        "Robot/foo_bar",
+        "Robot/ignored",
+    ):
+        stage.DefinePrim("/World/envs/env_0/" + path, "Xform")
+    stage.DefinePrim("/World/envs/env_1/Robot/Geometry/clone_only/Mount", "Xform")
+    expression = "/World/envs/env_[^/]+/" + source
+    plan = make_clone_plan((AssetBaseCfg(prim_path=expression),), ((0, 0),), 2)
+    sim.set_clone_plan(plan)
+    matches = queries.resolve_matching_prims_from_source(expression + "_1" + suffix)
+    assert [prim.GetPath().pathString for prim, _ in matches] == ["/World/envs/env_0/" + path for path in expected]
+    assert [destination for _, destination in matches] == [
+        "/World/envs/env_[^/]+/" + (path.rsplit("/", 1)[0] + "_1/" + path.rsplit("/", 1)[1] if suffix else path + "_1")
+        for path in expected
+    ]
+
+
+def test_usd_replicate_regex_sources_without_a_declared_parent(sim):
+    """Explicit USD routing resolves every camera source, even when no owning robot is cloned."""
+    for path in ("Mount", "Geometry/link/Mount"):
+        sim.stage.DefinePrim("/World/envs/env_0/Robot/" + path, "Camera")
+    asset = AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Robot/(Geometry/.*/)?Mount")
+    plan = make_clone_plan((asset,), ((0, 0),), 2)
+    UsdReplicateContext(sim).replicate(plan, (0,))
+    for world in range(2):
+        for path in ("Mount", "Geometry/link/Mount"):
+            for occurrence in ("", "_1"):
+                assert sim.stage.GetPrimAtPath(f"/World/envs/env_{world}/Robot/{path}{occurrence}").IsA(UsdGeom.Camera)

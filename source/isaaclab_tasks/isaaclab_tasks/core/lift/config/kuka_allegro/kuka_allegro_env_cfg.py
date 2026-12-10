@@ -107,14 +107,14 @@ class KukaAllegroPhysicsCfg(lift.PhysicsCfg):
     """Lift physics presets with the Kuka-Allegro asset's friction migration profile."""
 
     ovphysx = replace(lift.PhysicsCfg().ovphysx, legacy_joint_friction_replacements=KUKA_ALLEGRO_FRICTION_REPLACEMENTS)
-    physx = replace(lift.PhysicsCfg().physx, ovphysx=ovphysx)
+    physx = ovphysx
 
 
 @configclass
 class KukaAllegroMixinCfg:
     """Kuka-Allegro specific scene, observation, action and reward terms, mixed into the task configurations."""
 
-    scene: KukaAllegroSceneCfg = KukaAllegroSceneCfg(num_envs=4096, env_spacing=3, replicate_physics=True)
+    scene: KukaAllegroSceneCfg = KukaAllegroSceneCfg(num_envs=4096, env_spacing=3)
     rewards: KukaAllegroReorientRewardCfg = KukaAllegroReorientRewardCfg()
     observations: StateObservationCfg = StateObservationCfg()
     actions: KukaAllegroRelJointPosActionCfg = KukaAllegroRelJointPosActionCfg()

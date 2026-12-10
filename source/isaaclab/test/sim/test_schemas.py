@@ -3,16 +3,12 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import inspect
 import math
 import warnings
 
 import pytest
-from isaaclab_physx.sim.schemas import (
+from isaaclab_ov.sim.schemas import (
     PhysxArticulationRootPropertiesCfg,
     PhysxCollisionCfg,
     PhysxCollisionPropertiesCfg,
@@ -20,7 +16,7 @@ from isaaclab_physx.sim.schemas import (
     PhysxJointDrivePropertiesCfg,
     PhysxRigidBodyPropertiesCfg,
 )
-from isaaclab_physx.sim.spawners.materials import (
+from isaaclab_ov.sim.spawners.materials import (
     PhysxRigidBodyMaterialCfg,
     PhysxSurfaceDeformableBodyMaterialCfg,
 )
@@ -34,7 +30,10 @@ from isaaclab.sim.spawners.materials import RigidBodyMaterialBaseCfg, spawn_rigi
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab.utils.string import to_camel_case
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @pytest.fixture
@@ -44,8 +43,7 @@ def setup_simulation():
     sim_utils.create_new_stage()
     # Simulation time-step
     dt = 0.1
-    # Load kit helper
-    sim = SimulationContext(SimulationCfg(dt=dt))
+    sim = SimulationContext(SimulationCfg(dt=dt, physics=OvPhysxCfg()))
     # Set some default values for test
     arti_cfg = schemas.ArticulationRootPropertiesCfg(
         enabled_self_collisions=False,
@@ -412,6 +410,71 @@ def test_modify_articulation_root_fix_root_link_uses_given_stage(setup_simulatio
     assert joint.GetJointEnabledAttr().Get() is False
 
 
+@pytest.mark.parametrize("legacy_writer", [False, True], ids=["fragments", "legacy"])
+def test_fix_root_link_preserves_fixed_world_joint_root(setup_simulation, caplog, legacy_writer):
+    """Enable the existing joint with True; warn and preserve it with False."""
+    stage = sim_utils.get_current_stage()
+    sim_utils.create_prim("/World/Robot", prim_type="Xform")
+    UsdPhysics.RigidBodyAPI.Apply(sim_utils.create_prim("/World/Robot/base", prim_type="Xform"))
+    joint = UsdPhysics.FixedJoint.Define(stage, "/World/Robot/root_joint")
+    joint.CreateBody0Rel().SetTargets(["/World/Robot"])
+    joint.CreateBody1Rel().SetTargets(["/World/Robot/base"])
+    joint.CreateJointEnabledAttr(False)
+    UsdPhysics.ArticulationRootAPI.Apply(joint.GetPrim())
+
+    for fix_root_link in (True, False):
+        # Exercise the legacy subtree lookup's empty-world-target case when disabling.
+        if not fix_root_link and legacy_writer:
+            joint.GetBody0Rel().SetTargets([])
+        with caplog.at_level("WARNING"):
+            if legacy_writer:
+                with pytest.warns(DeprecationWarning, match="modify_articulation_root_properties"):
+                    schemas.modify_articulation_root_properties(
+                        "/World/Robot/root_joint", schemas.ArticulationRootBaseCfg(fix_root_link=fix_root_link)
+                    )
+            else:
+                schemas.apply_articulation_root_properties("/World/Robot/root_joint", [], fix_root_link=fix_root_link)
+        assert joint.GetJointEnabledAttr().Get() is True
+
+    assert "fix_root_link=False is not supported for articulation '/World/Robot/root_joint'" in caplog.text
+    robot = stage.GetPrimAtPath("/World/Robot")
+    assert [prim.GetName() for prim in Usd.PrimRange(robot) if prim.IsA(UsdPhysics.Joint)] == ["root_joint"]
+    roots = [prim.GetName() for prim in Usd.PrimRange(robot) if prim.HasAPI(UsdPhysics.ArticulationRootAPI)]
+    assert roots == ["root_joint"]
+
+
+@pytest.mark.parametrize(
+    "body0, body1",
+    [
+        ("/World/Robot/base", "/World/Robot/link"),
+        ("/World/Robot/static_base", "/World/Robot/link"),
+        ("/World/Robot", "/World/Robot"),
+        ("/World/Robot", "/World/Robot/static_base"),
+    ],
+    ids=["rigid_base", "static_collider_base", "no_rigid_body", "world_static_collider"],
+)
+def test_fix_root_link_rejects_non_world_fixed_joint_root(setup_simulation, body0, body1):
+    """``fix_root_link=True`` still raises for a fixed joint root between two bodies, a body and a static collider,
+    or two prims that are not rigid bodies."""
+    stage = sim_utils.get_current_stage()
+    sim_utils.create_prim("/World/Robot", prim_type="Xform")
+    UsdPhysics.RigidBodyAPI.Apply(sim_utils.create_prim("/World/Robot/base", prim_type="Xform"))
+    UsdPhysics.CollisionAPI.Apply(sim_utils.create_prim("/World/Robot/static_base", prim_type="Cube"))
+    UsdPhysics.RigidBodyAPI.Apply(sim_utils.create_prim("/World/Robot/link", prim_type="Xform"))
+    joint = UsdPhysics.FixedJoint.Define(stage, "/World/Robot/joint")
+    joint.CreateBody0Rel().SetTargets([body0])
+    joint.CreateBody1Rel().SetTargets([body1])
+    UsdPhysics.ArticulationRootAPI.Apply(joint.GetPrim())
+
+    with pytest.raises(NotImplementedError):
+        schemas.apply_articulation_root_properties("/World/Robot/joint", [], fix_root_link=True)
+    with pytest.warns(DeprecationWarning, match="modify_articulation_root_properties"):
+        with pytest.raises(NotImplementedError):
+            schemas.modify_articulation_root_properties(
+                "/World/Robot/joint", schemas.ArticulationRootBaseCfg(fix_root_link=True)
+            )
+
+
 @pytest.mark.isaacsim_ci
 def test_physx_articulation_root_writes_self_collisions(setup_simulation):
     """Setting ``enabled_self_collisions`` on ``PhysxArticulationRootPropertiesCfg`` must author
@@ -489,7 +552,7 @@ def test_physx_convex_hull_writes_tuning_attrs(setup_simulation):
     """Setting tuning fields on ``PhysxConvexHullPropertiesCfg`` authors the
     ``physxConvexHullCollision:*`` namespaced attributes AND applies
     ``PhysxConvexHullCollisionAPI``."""
-    from isaaclab_physx.sim.schemas import PhysxConvexHullPropertiesCfg
+    from isaaclab_ov.sim.schemas import PhysxConvexHullPropertiesCfg
 
     from pxr import UsdGeom
 
@@ -513,7 +576,7 @@ def test_physx_convex_hull_no_physx_schema_when_no_tuning_fields_set(setup_simul
     """Regression: ``PhysxConvexHullPropertiesCfg()`` with all tuning fields None must NOT
     apply ``PhysxConvexHullCollisionAPI``. The approximation token is still authored on the
     standard ``UsdPhysics.MeshCollisionAPI``."""
-    from isaaclab_physx.sim.schemas import PhysxConvexHullPropertiesCfg
+    from isaaclab_ov.sim.schemas import PhysxConvexHullPropertiesCfg
 
     from pxr import UsdGeom
 
@@ -543,7 +606,7 @@ def test_bounding_cube_default_token(setup_simulation):
 def test_usd_api_physx_api_attrs_deprecated(setup_simulation):
     """Reading ``cfg.usd_api`` and ``cfg.physx_api`` on the new mesh cfgs emits a
     DeprecationWarning and returns the legacy-mapped string value."""
-    from isaaclab_physx.sim.schemas import PhysxConvexHullPropertiesCfg
+    from isaaclab_ov.sim.schemas import PhysxConvexHullPropertiesCfg
 
     cfg = PhysxConvexHullPropertiesCfg()
 
@@ -994,51 +1057,3 @@ def _validate_joint_drive_properties_on_prim(prim_path: str, joint_cfg, verbose:
                     )
             elif verbose:
                 print(f"Skipping prim {joint_prim.GetPrimPath()} as it is not a joint drive api.")
-
-
-@pytest.mark.isaacsim_ci
-@pytest.mark.parametrize("kind", ["volume", "surface"])
-def test_physx_deformable_fragments(setup_simulation, kind):
-    """Create OmniPhysics rest/bind poses and compose PhysX body and material fragments."""
-    from isaaclab_physx.physics import PhysxManager
-    from isaaclab_physx.sim.schemas import PhysxDeformableBodyCfg, PhysxSurfaceDeformableBodyCfg
-    from isaaclab_physx.sim.spawners.materials import PhysxDeformableMaterialCfg, PhysxSurfaceDeformableMaterialCfg
-
-    from pxr import Usd, UsdGeom
-
-    from isaaclab.sim.spawners.materials import spawn_physics_material_from_fragments
-
-    stage = Usd.Stage.CreateInMemory()
-    body = UsdGeom.Xform.Define(stage, "/Body").GetPrim()
-    visual = UsdGeom.Mesh.Define(stage, "/Body/visual")
-    visual.CreatePointsAttr([(0, 0, 0), (1, 0, 0), (0, 1, 0)])
-    mesh = UsdGeom.TetMesh.Define(stage, "/Body/sim") if kind == "volume" else UsdGeom.Mesh.Define(stage, "/Body/sim")
-    mesh.CreatePointsAttr([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)])
-    if kind == "volume":
-        mesh.CreateTetVertexIndicesAttr([(0, 1, 2, 3)])
-    else:
-        mesh.CreateFaceVertexIndicesAttr([0, 1, 2])
-        mesh.CreateFaceVertexCountsAttr([3])
-    PhysxManager.setup_deformable_body(body, kind, mesh.GetPrim(), visual.GetPrim())
-    assert body.HasAPI("OmniPhysicsDeformableBodyAPI")
-    assert mesh.GetPrim().HasAPI(f"OmniPhysics{kind.title()}DeformableSimAPI")
-    assert mesh.GetPrim().GetAttribute("omniphysics:restShapePoints").Get() == mesh.GetPointsAttr().Get()
-    rest_indices = "restTetVtxIndices" if kind == "volume" else "restTriVtxIndices"
-    assert len(mesh.GetPrim().GetAttribute("omniphysics:" + rest_indices).Get()) == 1
-    assert (
-        visual.GetPrim().GetAttribute("deformablePose:default:omniphysics:points").Get() == visual.GetPointsAttr().Get()
-    )
-    body_cfg = PhysxDeformableBodyCfg(solver_position_iteration_count=32, linear_damping=0.1)
-    assert body_cfg.func(body_cfg, "/Body", stage)
-    assert body.GetAttribute("physxDeformableBody:solverPositionIterationCount").Get() == 32
-    assert body.GetAttribute("physxDeformableBody:linearDamping").Get() == pytest.approx(0.1)
-    materials = [PhysxDeformableMaterialCfg(elasticity_damping=0.005)]
-    if kind == "surface":
-        surface_cfg = PhysxSurfaceDeformableBodyCfg(collision_pair_update_frequency=2)
-        assert surface_cfg.func(surface_cfg, "/Body", stage)
-        assert body.GetAttribute("physxDeformableBody:collisionPairUpdateFrequency").Get() == 2
-        materials.append(PhysxSurfaceDeformableMaterialCfg(bend_damping=0.1))
-    material = spawn_physics_material_from_fragments("/Material", materials, stage)
-    assert material.GetAttribute("physxDeformableMaterial:elasticityDamping").Get() == pytest.approx(0.005)
-    if kind == "surface":
-        assert material.GetAttribute("physxDeformableMaterial:bendDamping").Get() == pytest.approx(0.1)

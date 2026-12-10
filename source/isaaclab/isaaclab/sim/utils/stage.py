@@ -135,7 +135,7 @@ def resolve_paths(
 
 
 def create_new_stage() -> Usd.Stage:
-    """Create a new in-memory USD stage.
+    """Create a new in-memory, Z-up USD stage in metres and kilograms.
 
     Creates a new stage using pure USD (``Usd.Stage.CreateInMemory()``).
 
@@ -154,9 +154,12 @@ def create_new_stage() -> Usd.Stage:
                        sessionLayer=Sdf.Find('anon:0x7fba6c01c5c0:World7-session.usda'),
                        pathResolverContext=<invalid repr>)
     """
-    from pxr import Usd, UsdUtils  # noqa: PLC0415
+    from pxr import Usd, UsdGeom, UsdPhysics, UsdUtils  # noqa: PLC0415
 
     stage: Usd.Stage = Usd.Stage.CreateInMemory()
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    UsdPhysics.SetStageKilogramsPerUnit(stage, 1.0)
     _context.stage = stage
     UsdUtils.StageCache.Get().Insert(stage)
     return stage
@@ -210,7 +213,7 @@ def use_stage(stage: Usd.Stage) -> Generator[None, None, None]:
         A context manager that sets the stage in the context.
 
     Raises:
-        AssertionError: If the stage is not a USD stage instance.
+        TypeError: If the stage is not a USD stage instance.
 
     Example:
         >>> from pxr import Usd
@@ -337,7 +340,7 @@ def clear_stage(predicate: Callable[[Usd.Prim], bool] | None = None) -> None:
 
     The function will delete all prims in the stage that satisfy the predicate. If the predicate
     is None, a default predicate will be used that deletes all prims. The default predicate deletes
-    all prims that are not the root prim, are not under the /Render namespace, have the ``no_delete``
+    all prims that are not the root prim, are not under the /Render namespace, do not have the ``no_delete``
     metadata, are not ancestral to any other prim, and are not hidden in the stage window.
 
     Args:

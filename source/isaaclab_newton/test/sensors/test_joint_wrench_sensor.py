@@ -7,6 +7,7 @@
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -18,7 +19,7 @@ import pytest
 import torch
 import warp as wp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
-from isaaclab_physx.sim.schemas import PhysxJointCfg
+from isaaclab_ov.sim.schemas import PhysxJointCfg
 from joint_wrench_contract import test_joint_wrench_body_ordering, test_joint_wrench_frame  # noqa: F401
 
 from pxr import Usd, UsdPhysics
@@ -320,6 +321,7 @@ def test_fixed_joint_selection(sim, monkeypatch, root_type):
     """Select tree welds independently of control joints, with world roots and loops excluded."""
     from isaaclab_newton.sensors.joint_wrench import joint_wrench_sensor as sensor_module
     from newton.selection import ArticulationView
+    from newton.solvers import SolverBase, SolverFeatherstone
 
     # Another articulation precedes the sensor's target in each world. The target has no
     # movable internal joints; base, mount, and tool form a tree with an additional loop weld.
@@ -341,7 +343,6 @@ def test_fixed_joint_selection(sim, monkeypatch, root_type):
     world.add_joint_fixed(tool, base, label="loop_weld")
 
     builder = newton.ModelBuilder()
-    builder.request_state_attributes("body_parent_f")
     for env in range(2):
         # Distinct anchors catch accidental broadcasting of the first world's joint frames.
         world.joint_X_c[wrist_joint] = wp.transform(wp.vec3(0.1 * (env + 1), 0.0, 0.0), wp.quat_identity())
@@ -352,14 +353,19 @@ def test_fixed_joint_selection(sim, monkeypatch, root_type):
     views = {}
     view_factory = Mock(wraps=ArticulationView)
     monkeypatch.setattr(sensor_module, "ArticulationView", view_factory)
-    monkeypatch.setattr(sensor_module.NewtonManager, "views", views)
-    monkeypatch.setattr(sensor_module.NewtonManager, "get_model", lambda: model)
-    monkeypatch.setattr(sensor_module.NewtonManager, "get_state_0", lambda: state)
+    monkeypatch.setattr(sim.backend_manager, "views", views)
+    observables = SolverFeatherstone(model).observables({SolverBase.ObservableKind.BODY_PARENT_F})
+    backend = SimpleNamespace(
+        model=model, state_0=state, solver=None, solver_observables=observables, solver_init_callbacks=[]
+    )
+    monkeypatch.setattr(sim.backend_manager, "backend", backend)
     monkeypatch.setattr(sensor_module.BaseJointWrenchSensor, "_initialize_impl", lambda self: None)
     monkeypatch.setattr(sensor_module, "resolve_matching_prims_from_source", lambda *a, **kw: [(None, root_expr)])
     sensor = sensor_module.JointWrenchSensor(JointWrenchSensorCfg(prim_path=root_expr))
     sensor._device, sensor._num_envs = "cpu", 2
     sensor._initialize_impl()
+    for callback in backend.solver_init_callbacks:
+        callback()
 
     expected_names = ["base", "mount", "tool"] if root_type == newton.JointType.REVOLUTE else ["mount", "tool"]
     assert sensor.body_names == expected_names
@@ -370,9 +376,9 @@ def test_fixed_joint_selection(sim, monkeypatch, root_type):
         sensor._joint_child.numpy(), [0, 2, 1] if root_type == newton.JointType.REVOLUTE else [2, 1]
     )
     # Sensing must not create a second view or include welds in the control-joint selection.
-    view = views[sensor_module.NewtonManager, root_expr]
+    view = views[root_expr]
     assert sensor._root_view is view
     assert view_factory.call_count == 1
     assert view.joint_count == int(root_type == newton.JointType.REVOLUTE)
     assert len(views) == 1
-    assert sensor._sim_bind_body_parent_f.ptr == view.get_attribute("body_parent_f", state).ptr
+    assert sensor._sim_bind_body_parent_f.ptr == view.get_attribute("body_parent_f", observables).ptr

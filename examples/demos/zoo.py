@@ -19,13 +19,11 @@ from typing import TYPE_CHECKING
 from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="Showcase several robot families in one scene.")
-parser.add_argument(
-    "--physics", default="newton_mjwarp", choices=["isaacsim_physx", "newton_mjwarp"], help="Physics backend."
-)
+parser.add_argument("--physics", default="newton_mjwarp", choices=["newton_mjwarp"], help="Physics backend.")
 parser.add_argument("--num_envs", type=int, default=1, help="Number of zoo environments to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_gl"])
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")
@@ -36,7 +34,6 @@ import torch
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg, RigidObjectCollectionCfg
-from isaaclab.physics import PhysicsCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.utils import configclass, instantiate, replace
 
@@ -46,7 +43,6 @@ from isaaclab_assets.robots.quadcopter import CRAZYFLIE_CFG  # isort: skip
 from isaaclab_assets.robots.shadow_hand import (  # isort: skip
     JOINT_NAMES as SHADOW_HAND_JOINT_NAMES,
     SHADOW_HAND_NEWTON_CFG,
-    SHADOW_HAND_PHYSX_CFG,
 )
 from isaaclab_assets.robots.unitree import G1_CFG  # isort: skip
 from isaaclab_assets.robots.universal_robots import UR10e_CFG  # isort: skip
@@ -61,7 +57,7 @@ _RIGID_PROPS = {
     "mass_props": sim_utils.MassCfg(mass=0.5),
     "collision_props": sim_utils.UsdPhysicsCollisionCfg(),
 }
-_HAND_CFG = SHADOW_HAND_NEWTON_CFG if args_cli.physics == "newton_mjwarp" else SHADOW_HAND_PHYSX_CFG
+_HAND_CFG = SHADOW_HAND_NEWTON_CFG
 
 
 @configclass
@@ -204,7 +200,8 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene) -> 
 def main() -> None:
     """Launch the robot zoo showcase."""
     torch.manual_seed(42)
-    with launch_simulation(cfg=PhysicsCfg(), launcher_args=args_cli) as physics_cfg:
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005)
+    with launch_simulation(sim_cfg, args_cli) as physics_cfg:
         if isinstance(physics_cfg, NewtonCfg) and isinstance(physics_cfg.solver_cfg, MJWarpSolverCfg):
             physics_cfg.solver_cfg.integrator = "implicitfast"
             physics_cfg.solver_cfg.njmax = 300
@@ -212,18 +209,14 @@ def main() -> None:
             physics_cfg.solver_cfg.ls_iterations = 40
             physics_cfg.solver_cfg.cone = "elliptic"
             physics_cfg.solver_cfg.impratio = 10.0
-            physics_cfg.solver_cfg.ls_parallel = False
-            physics_cfg.solver_cfg.update_data_interval = 2
             physics_cfg.solver_cfg.ccd_iterations = 50
             physics_cfg.num_substeps = 2
             physics_cfg.debug_mode = False
 
-        sim = sim_utils.SimulationContext(
-            sim_utils.SimulationCfg(dt=0.005, device=args_cli.device, physics=physics_cfg)
-        )
+        sim = sim_utils.SimulationContext(sim_cfg)
         camera_scale = math.ceil(math.sqrt(args_cli.num_envs))
         sim.set_camera_view(eye=(6.0 * camera_scale, -7.5 * camera_scale, 4.5 * camera_scale), target=(0.0, 0.0, 0.7))
-        scene_cfg = ZooSceneCfg(num_envs=args_cli.num_envs, env_spacing=6.0, replicate_physics=True)
+        scene_cfg = ZooSceneCfg(num_envs=args_cli.num_envs, env_spacing=6.0)
         scene = instantiate(scene_cfg)
         sim.reset()
         print("[INFO]: Robot zoo ready.")

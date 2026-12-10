@@ -14,16 +14,16 @@ import numpy as np
 import warp as wp
 from newton import JointType
 from newton.selection import ArticulationView
+from newton.solvers import SolverBase
 
 from pxr import UsdPhysics
 
 from isaaclab.sensors.joint_wrench import BaseJointWrenchSensor
 from isaaclab.sim.utils.queries import resolve_matching_prims_from_source
-
-from isaaclab_newton.physics import NewtonManager
+from isaaclab.utils.warp import memory as memory_kernels
 
 from .joint_wrench_sensor_data import JointWrenchSensorData
-from .kernels import joint_wrench_reset_kernel, joint_wrench_to_incoming_joint_frame_kernel
+from .kernels import joint_wrench_to_incoming_joint_frame_kernel
 
 if TYPE_CHECKING:
     from isaaclab.sensors.joint_wrench import JointWrenchSensorCfg
@@ -55,8 +55,8 @@ class JointWrenchSensor(BaseJointWrenchSensor):
     def __init__(self, cfg: JointWrenchSensorCfg):
         """Initialize the Newton joint-wrench sensor.
 
-        Requests the ``body_parent_f`` extended state attribute from :class:`NewtonManager` so the
-        model builder allocates it during simulation startup.
+        Requests the ``body_parent_f`` solver observable from :class:`NewtonManager` so the
+        solver allocates it during simulation startup.
 
         Args:
             cfg: The configuration parameters.
@@ -72,7 +72,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         self._joint_child: wp.array | None = None
         self._num_joints: int = 0
 
-        NewtonManager.request_extended_state_attribute("body_parent_f")
+        self._backend_manager.request_solver_observables(SolverBase.ObservableKind.BODY_PARENT_F, owner=self)
 
     def __str__(self) -> str:
         """String representation of the sensor instance."""
@@ -113,7 +113,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         env_mask = self._resolve_indices_and_mask(env_ids, env_mask)
         super().reset(None, env_mask)
         wp.launch(
-            joint_wrench_reset_kernel,
+            memory_kernels.make_clear_pair(wp.vec3f, 2),
             dim=(self._num_envs, self._num_joints),
             inputs=[env_mask, self._data._force, self._data._torque],
             device=self._device,
@@ -127,16 +127,16 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         """PHYSICS_READY callback: builds the articulation view and binds model / state arrays."""
         super()._initialize_impl()
 
-        model, state_0 = NewtonManager.get_model(), NewtonManager.get_state_0()
+        model, state_0 = self._backend_manager.backend.model, self._backend_manager.backend.state_0
 
         def has_articulation_root_api(prim) -> bool:
             return bool(prim.HasAPI(UsdPhysics.ArticulationRootAPI))
 
         resolve_kwargs = {"predicate": has_articulation_root_api, "expected_num_matches": 1}
         _, root_prim_path_expr = resolve_matching_prims_from_source(self.cfg.prim_path, **resolve_kwargs)[0]
-        self._root_view = NewtonManager.views.get((NewtonManager, root_prim_path_expr))
+        self._root_view = self._backend_manager.views.get(root_prim_path_expr)
         if self._root_view is None:
-            self._root_view = NewtonManager.views[NewtonManager, root_prim_path_expr] = ArticulationView(
+            self._root_view = self._backend_manager.views[root_prim_path_expr] = ArticulationView(
                 model,
                 re.compile(root_prim_path_expr),
                 verbose=False,
@@ -159,16 +159,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
                 f" Check the articulation at '{root_prim_path_expr}'."
             )
 
-        try:
-            body_parent_f = self._root_view.get_attribute("body_parent_f", state_0)
-        except AttributeError as err:
-            raise RuntimeError(
-                f"Joint wrench sensor '{self.cfg.prim_path}': Newton state does not expose"
-                " 'body_parent_f'. Construct the sensor before sim startup so the extended-state"
-                " request is forwarded to the model builder."
-            ) from err
-
-        self._sim_bind_body_parent_f = body_parent_f[:, 0]
+        self._backend_manager.register_solver_init_callback(self._bind_solver)
         self._sim_bind_body_q = self._root_view.get_link_transforms(state_0)[:, 0]
         self._sim_bind_body_com = self._root_view.get_attribute("body_com", model)[:, 0]
         self._sim_bind_joint_X_c = wp.array(
@@ -187,6 +178,12 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         self._data.create_buffers(num_envs=self._num_envs, num_joints=self._num_joints, device=self._device)
 
         logger.info(f"Joint wrench sensor initialized: {self._num_envs} envs, {self._num_joints} joints")
+
+    def _bind_solver(self) -> None:
+        """Bind the wrench output after the solver allocates its observables."""
+        self._sim_bind_body_parent_f = self._root_view.get_attribute(
+            "body_parent_f", self._backend_manager.get_solver_observables()
+        )[:, 0]
 
     def _update_buffers_impl(self, env_mask: wp.array) -> None:
         """Convert Newton's body_parent_f into INCOMING_JOINT_FRAME force and torque buffers.
@@ -209,14 +206,13 @@ class JointWrenchSensor(BaseJointWrenchSensor):
                 self._sim_bind_body_com,
                 self._sim_bind_joint_X_c,
                 self._joint_child,
-                self._timestamp,
             ],
             outputs=[self._data._force, self._data._torque],
             device=self._device,
         )
 
     def _invalidate_initialize_callback(self, event) -> None:
-        """Drop view, cached sizes, and buffers; re-register the extended-state request.
+        """Drop view, cached sizes, and buffers; the solver observable request survives hard resets.
 
         Args:
             event: An invalidate event.
@@ -234,4 +230,3 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         self._data._body_names = []
         self._data._force_ta = None
         self._data._torque_ta = None
-        NewtonManager.request_extended_state_attribute("body_parent_f")

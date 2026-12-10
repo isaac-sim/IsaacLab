@@ -5,7 +5,7 @@
 import os
 import tempfile
 
-from isaaclab_physx.physics import PhysxCfg
+from isaaclab_isaacsim.physics import PhysxCfg
 
 import isaaclab.envs.mdp as base_mdp
 import isaaclab.sim as sim_utils
@@ -103,11 +103,7 @@ def _build_g1_inspire_pickplace_pipeline():
     # -------------------------------------------------------------------------
     # DexHand Retargeters (left and right hands)
     # -------------------------------------------------------------------------
-    # Resolve dex-retargeting YAML config paths from the Unitree inspire retargeter data directory
-    import isaaclab.devices.openxr.retargeters.humanoid.unitree.inspire.g1_dex_retargeting_utils as _dex_utils
-
-    _data_dir = os.path.abspath(os.path.join(os.path.dirname(_dex_utils.__file__), "data"))
-    _config_dir = os.path.join(_data_dir, "configs", "dex-retargeting")
+    _config_dir = os.path.join(os.path.dirname(__file__), "data")
     left_yaml_path = os.path.join(_config_dir, "unitree_hand_left_dexpilot.yml")
     right_yaml_path = os.path.join(_config_dir, "unitree_hand_right_dexpilot.yml")
 
@@ -510,10 +506,10 @@ class EventCfg:
 
 @configclass
 class PickPlaceG1InspireFTPEnvCfg(ManagerBasedRLEnvCfg):
-    """Configuration for the GR1T2 environment."""
+    """Configuration for the Unitree G1 Inspire Hand pick-place environment."""
 
     # Scene settings
-    scene: ObjectTableSceneCfg = ObjectTableSceneCfg(num_envs=1, env_spacing=2.5, replicate_physics=True)
+    scene: ObjectTableSceneCfg = ObjectTableSceneCfg(num_envs=1, env_spacing=2.5)
     # Basic settings
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()

@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 import gymnasium as gym
 import numpy as np
 import torch
+from torch.utils._pytree import tree_map
 
 from ..managers import EventManager
 from ..sim import SimulationContext
@@ -92,7 +93,7 @@ class DirectMARLEnv(gym.Env):
             logger.warning("Seed not set for the environment. The environment creation may not be deterministic.")
 
         # Backwards-compat: if the deprecated viewer field has non-default eye/lookat, apply
-        # them to sim.default_visualizer_cfg so the scene camera still matches user intent.
+        # them to sim.visualizer_cfgs so the scene camera still matches user intent.
         _apply_deprecated_viewer_cfg(self.cfg)
 
         # create a simulation context to control the simulator
@@ -175,8 +176,11 @@ class DirectMARLEnv(gym.Env):
 
         # let the physics backend know about the env decimation so it can
         # fold the full loop into a single step() when possible
-        self.sim.physics_manager.set_decimation(self.cfg.decimation)
-        self._physics_handles_decimation = self.sim.physics_manager.handles_decimation()
+        self.sim.backend_manager.set_decimation(self.cfg.decimation)
+        self._physics_handles_decimation = self.sim.backend_manager.handles_decimation()
+        # export after asset initialization, before startup events
+        if self.cfg.scene.export_usd_path is not None:
+            self.scene.export_to_usd(self.cfg.scene.export_usd_path)
 
         # check if debug visualization is has been implemented by the environment
         source_code = inspect.getsource(self._set_debug_vis_impl)
@@ -344,6 +348,9 @@ class DirectMARLEnv(gym.Env):
         Returns:
             A tuple containing the observations and extras (keyed by the agent ID).
         """
+        # terminal observations belong to the step that captured them
+        for agent in self.cfg.possible_agents:
+            self.extras[agent].pop("final_obs", None)
         # set the seed
         if seed is not None:
             self.seed(seed)
@@ -351,6 +358,10 @@ class DirectMARLEnv(gym.Env):
         # reset state of scene
         indices = torch.arange(self.num_envs, dtype=torch.int64, device=self.device)
         self._reset_idx(indices)
+        self.sim.forward()
+        if self.has_rtx_sensors:
+            for _ in range(self.cfg.num_rerenders_on_reset):
+                self.sim.render()
 
         # update observations and the list of current agents (sorted as in possible_agents)
         self.obs_dict = self._compute_observations()
@@ -365,8 +376,8 @@ class DirectMARLEnv(gym.Env):
         The environment steps forward at a fixed time-step, while the physics simulation is decimated at a
         lower time-step. This is to ensure that the simulation is stable. These two time-steps can be configured
         independently using the :attr:`DirectMARLEnvCfg.decimation` (number of simulation steps per environment step)
-        and the :attr:`DirectMARLEnvCfg.sim.physics_dt` (physics time-step). Based on these parameters, the environment
-        time-step is computed as the product of the two.
+        and the :attr:`~isaaclab.sim.SimulationCfg.dt` of :attr:`~isaaclab.envs.DirectMARLEnvCfg.sim` (physics
+        time-step). Based on these parameters, the environment time-step is computed as the product of the two.
 
         This function performs the following steps:
 
@@ -396,6 +407,9 @@ class DirectMARLEnv(gym.Env):
             A tuple containing the observations, rewards, resets (terminated and truncated) and
             extras (keyed by the agent ID). Shape of individual tensors is (num_envs, ...).
         """
+        # terminal observations belong to the step that captured them
+        for agent in self.cfg.possible_agents:
+            self.extras[agent].pop("final_obs", None)
         actions = {agent: action.to(self.device) for agent, action in actions.items()}
 
         # add action noise
@@ -431,28 +445,28 @@ class DirectMARLEnv(gym.Env):
         self.reset_buf[:] = math.prod(self.terminated_dict.values()) | math.prod(self.time_out_dict.values())
         self.reward_dict = self._get_rewards()
 
-        # -- reset envs that terminated/timed-out and log the episode information
-        reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1)
+        # External truncations belong to the transition, not the task outcomes used during reset.
+        truncated = self.time_out_dict
+        if self.sim.consume_reset_request():
+            manual_reset_mask = ~self.reset_buf
+            truncated = {agent: time_out | manual_reset_mask for agent, time_out in truncated.items()}
+            reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int64)
+        else:
+            reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1)
         if len(reset_env_ids) > 0:
             # capture the per-agent terminal observation before reset and expose it for Same-Step
             # autoreset. apply the same observation noise as the returned obs so the bootstrapped
             # terminal value matches the distribution the policy is trained on.
             if self.cfg.compute_final_obs:
-                terminal_obs = self._compute_observations()
+                # copy, since resetting may update the task buffers that observations borrow
+                terminal_obs = tree_map(torch.clone, self._compute_observations())
                 for agent, obs in terminal_obs.items():
                     self.extras[agent]["final_obs"] = obs
             self._reset_idx(reset_env_ids)
-
-        # -- handle episode reset requested from visualizer UI controls
-        if self.sim.consume_reset_request():
-            not_yet_reset = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
-            if len(reset_env_ids) > 0:
-                index_fill_(not_yet_reset, reset_env_ids, False)
-            manual_reset_ids = not_yet_reset.nonzero(as_tuple=False).squeeze(-1)
-            if len(manual_reset_ids) > 0:
-                for agent in self.terminated_dict:
-                    index_fill_(self.terminated_dict[agent], manual_reset_ids, True)
-                self._reset_idx(manual_reset_ids)
+            self.sim.forward()
+            if self.render_enabled and is_rendering and self.has_rtx_sensors:
+                for _ in range(self.cfg.num_rerenders_on_reset):
+                    self.sim.render()
 
         # post-step: step interval event
         if self.cfg.events:
@@ -467,7 +481,7 @@ class DirectMARLEnv(gym.Env):
         self.obs_dict = self._compute_observations()
         self.agents = [agent for agent in self.possible_agents if agent in self.obs_dict]
 
-        return self.obs_dict, self.reward_dict, self.terminated_dict, self.time_out_dict, self.extras
+        return self.obs_dict, self.reward_dict, self.terminated_dict, truncated, self.extras
 
     def state(self) -> StateType | None:
         """Returns the state for the environment.
@@ -523,9 +537,6 @@ class DirectMARLEnv(gym.Env):
             None.
 
         Raises:
-            RuntimeError: If mode is set to "rgb_data" and simulation render mode does not support it.
-                In this case, the simulation render mode must be set to ``RenderMode.PARTIAL_RENDERING``
-                or ``RenderMode.FULL_RENDERING``.
             NotImplementedError: If an unsupported rendering mode is specified.
         """
         # run a rendering step of the simulator
@@ -553,8 +564,9 @@ class DirectMARLEnv(gym.Env):
     def close(self):
         """Cleanup for the environment."""
         if not self._is_closed:
-            # Stop simulation first to allow physics to clean up properly
+            # Deliver stop callbacks before detaching scene-owned grippers.
             self.sim.stop()
+            self.scene.close()
 
             # Drop cached observation/state tensors so they don't survive close via
             # gymnasium's wrapper chain.

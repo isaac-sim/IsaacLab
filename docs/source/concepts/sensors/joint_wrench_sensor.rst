@@ -6,9 +6,9 @@
 Joint Wrench Sensor
 ===================
 
-A :class:`~sensors.JointWrenchSensor` reports the incoming reaction wrench at each selected
-articulation body's parent joint. It exposes force [N] and torque [N·m] separately, with entries
-ordered by :attr:`~sensors.JointWrenchSensor.body_names`.
+A :class:`~sensors.JointWrenchSensor` measures reaction forces and torques at
+articulation bodies' parent joints. Forces use newtons and torques use newton-meters;
+entries follow :attr:`~sensors.JointWrenchSensor.body_names`.
 
 Wrench convention
 -----------------
@@ -30,8 +30,8 @@ articulation's existing body map, so indices from ``robot.find_bodies()`` select
 in the wrench and other articulation data. No separate sensor is required.
 
 Set ``robot_cfg.enable_joint_wrench = True`` before constructing the articulation when using
-Newton. This requests the extended solver state; it is opt-in because wrench computation adds
-solver work and is incompatible with MJWarp's sensor-disabled deterministic mode. PhysX and
+Newton. This requests a solver observable; it is opt-in because wrench computation adds
+solver work. PhysX and
 OVPhysX provide the data on demand without this flag.
 
 .. code-block:: python

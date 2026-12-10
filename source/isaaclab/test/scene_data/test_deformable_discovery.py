@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from pxr import Gf, Sdf, Usd, UsdGeom
 
@@ -117,11 +118,12 @@ def test_deformable_entry_surface_without_sim_api_uses_first_mesh():
     assert entry.vis_vertex_count == 3
 
 
-def test_backend_geometry_nested_owners_partial_rows_and_shared_roots():
+@pytest.mark.parametrize("source_x", [0.0, 10.0])
+def test_backend_geometry_nested_owners_partial_rows_and_shared_roots(source_x, capfd):
     """Import declared prototypes once; bind exact paths without retaining geometry on the plan."""
     stage = Usd.Stage.CreateInMemory()
     parent = UsdGeom.Xform.Define(stage, "/Lab/Cell3")
-    parent.AddTranslateOp().Set((10.0, 0.0, 0.0))
+    parent.AddTranslateOp().Set((source_x, 0.0, 0.0))
     parent.AddRotateZOp().Set(30.0)
     for path, schema in (
         ("/Lab/Cell3/Cloth", "OmniPhysicsDeformableBodyAPI"),
@@ -149,10 +151,14 @@ def test_backend_geometry_nested_owners_partial_rows_and_shared_roots():
         AssetBaseCfg(prim_path=template.format("[^/]+"), spawn=SpawnerCfg(spawn_path=source))
         for source, template in zip((*sources, *shared), (*destinations, *shared), strict=True)
     )
-    plan = make_clone_plan(assets, ((0, 1), (0,), (1,)), 3, shared_assets=(2, 3, 4), env_template="/Lab/Cell{}")
+    for path in ("/Lab/Cell0/Camera", "/Lab/Cell0/Geometry/link/Camera"):
+        UsdGeom.Camera.Define(stage, path)
+    assets += (AssetBaseCfg(prim_path="/Lab/Cell[^/]+/(Geometry/.*/)?Camera"),)
+    plan = make_clone_plan(assets, ((0, 1, 5), (0,), (1,)), 3, shared_assets=(2, 3, 4), env_template="/Lab/Cell{}")
     excluded = ("/Missing", "/Lab/Cell3/Dormant")
     prototypes = deformable_prototypes(stage, plan, exclude_paths=excluded)
     nested = deformable_prototypes(stage, plan, exclude_paths=(*sources[:1], *excluded))
+    assert "Ill-formed SdfPath" not in capfd.readouterr().err
     assert len(prototypes) == 3
     assert {entry.root_path for entry in prototypes} == {"/Lab/Cell3/Cloth", "/Lab/Cell3/Nested/Cloth", "/Shared/Cloth"}
     assert {entry.root_path for entry in nested} == {"/Lab/Cell3/Nested/Cloth", "/Shared/Cloth"}

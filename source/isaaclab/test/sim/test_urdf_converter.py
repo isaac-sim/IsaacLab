@@ -3,41 +3,34 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Run the converter from the standalone importer wheel when installed; otherwise launch the default runtime."""
+"""Run the URDF converter from the standalone importer wheel."""
 
-from isaaclab.test.utils import launch_test_simulation
+import pytest
+
 from isaaclab.utils.version import standalone_importers_available
 
-# The standalone importers need no runtime; without them the default runtime provides the importer.
-_USE_RUNTIME = not standalone_importers_available()
-if _USE_RUNTIME:
-    try:
-        launch_test_simulation()
-    except SystemExit:
-        # the launcher exits when its runtime is not installed; without either importer there is nothing to test
-        import pytest
-
-        pytest.skip(
-            "Needs the URDF importer: install isaacsim-asset-isolated or the Isaac Sim runtime.",
-            allow_module_level=True,
-        )
+if not standalone_importers_available():
+    pytest.skip(
+        "Needs the standalone URDF importer (isaacsim-asset-isolated without Isaac Sim).",
+        allow_module_level=True,
+    )
 
 import json
 import math
 import os
 import shutil
+import subprocess
+import sys
 import warnings
+from importlib import metadata
 from types import SimpleNamespace
-
-import pytest
 
 import isaaclab
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.sim.converters import UrdfConverter, UrdfConverterCfg
 
 # The Kit-less container mounts the checkout read-only, so ``usd_dir`` goes under ``tmp_path``.
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 
 # Portable Franka URDF with 7 revolute + 2 prismatic joints, readable by either importer.
@@ -49,8 +42,8 @@ _REPO_FRANKA_URDF = os.path.join(
 # Kept beside the tests so they are hermetic and run on either importer backend.
 _MERGE_JOINTS_URDF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "urdfs", "test_merge_joints.urdf")
 
-# Fixed-joint-only fixture: the importer writes no PhysX data for it, so its "Physics" variant set
-# offers no "physx" variant, so requesting it must fail.
+# Fixed-joint-only fixture used to verify that the importer authors a PhysX variant even when the
+# asset has no movable joints.
 _FIXED_ONLY_URDF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "urdfs", "test_fixed_only.urdf")
 
 
@@ -58,12 +51,9 @@ _FIXED_ONLY_URDF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "urd
 @pytest.fixture
 def sim_config():
     stage = sim_utils.create_new_stage()
-    if _USE_RUNTIME:
-        sim = SimulationContext(SimulationCfg(dt=0.01))
-    else:
-        # Spawning and inspecting prims needs a USD stage but no physics, so the plain stage
-        # stands in for the simulation context.
-        sim = SimpleNamespace(stage=stage)
+    # Spawning and inspecting prims needs a USD stage but no physics, so the plain stage
+    # stands in for the simulation context.
+    sim = SimpleNamespace(stage=stage)
     # default configuration
     config = UrdfConverterCfg(
         asset_path=_REPO_FRANKA_URDF,
@@ -73,11 +63,6 @@ def sim_config():
         ),
     )
     yield sim, config
-    # Teardown
-    if _USE_RUNTIME:
-        sim._disable_app_control_on_stop_handle = True  # prevent timeout
-        sim.stop()
-        sim.clear_instance()
 
 
 @pytest.mark.isaacsim_ci
@@ -621,6 +606,25 @@ def test_physics_variant_override(sim_config, tmp_path):
 
 
 @pytest.mark.isaacsim_ci
+def test_fixed_only_urdf_supports_physx_variant(tmp_path):
+    """Verify that a fixed-joint-only URDF exposes and selects the ``"physx"`` variant."""
+    output_dir = os.path.join(str(tmp_path), "urdf_fixed_only_physx_variant")
+    os.makedirs(output_dir, exist_ok=True)
+
+    config = UrdfConverterCfg(
+        asset_path=_FIXED_ONLY_URDF,
+        fix_base=True,
+        usd_dir=output_dir,
+        physics_variant="physx",
+    )
+    urdf_converter = UrdfConverter(config)
+
+    selection, variants = _physics_variant(urdf_converter.usd_path)
+    assert "physx" in variants
+    assert selection == "physx"
+
+
+@pytest.mark.isaacsim_ci
 def test_physics_variant_raises_again_on_retry(tmp_path):
     """Verify that a conversion which failed on the variant does not count as cached.
 
@@ -631,12 +635,40 @@ def test_physics_variant_raises_again_on_retry(tmp_path):
     os.makedirs(output_dir, exist_ok=True)
 
     config = UrdfConverterCfg(
-        asset_path=_FIXED_ONLY_URDF,
+        asset_path=_REPO_FRANKA_URDF,
         fix_base=True,
         usd_dir=output_dir,
-        physics_variant="physx",
+        physics_variant="not_a_variant",
     )
 
     for _ in range(2):
-        with pytest.raises(ValueError, match="no 'physx' physics variant"):
+        with pytest.raises(ValueError, match="no 'not_a_variant' physics variant"):
             UrdfConverter(config)
+        assert not os.path.exists(os.path.join(output_dir, ".asset_hash"))
+
+
+def _plugin_search_path(env: dict[str, str]) -> str:
+    """Return the OpenUSD plugin search path that importing Isaac Lab sets up in a fresh process."""
+    code = "import os, isaaclab; print(os.environ.get('PXR_PLUGINPATH_NAME', ''))"
+    return subprocess.run([sys.executable, "-c", code], env=env, check=True, capture_output=True, text=True).stdout
+
+
+def test_physx_schemas_are_exposed_only_without_isaac_sim(tmp_path) -> None:
+    """Verify that Isaac Lab exposes the importer's PhysX schemas only where Kit does not register its own.
+
+    Kit reports a second ``physxSchema`` plugin as a duplicate, so the PhysX plugin paths must stay off
+    the search path under the Isaac Sim runtime, whose regular ``isaacsim`` package shadows the
+    standalone importers.
+    """
+    try:
+        metadata.distribution("physx-usd-schemas")
+    except metadata.PackageNotFoundError:
+        pytest.skip("Needs physx-usd-schemas, which the standalone importers prefer.")
+    env = {k: v for k, v in os.environ.items() if k not in ("PXR_PLUGINPATH_NAME", "ISAAC_PATH")}
+    assert "physx_usd_schemas" in _plugin_search_path(env)
+    assert "physx_usd_schemas" not in _plugin_search_path({**env, "ISAAC_PATH": str(tmp_path)})
+
+    (tmp_path / "isaacsim").mkdir()
+    (tmp_path / "isaacsim" / "__init__.py").touch()
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(tmp_path), env.get("PYTHONPATH"))))
+    assert "physx_usd_schemas" not in _plugin_search_path(env)

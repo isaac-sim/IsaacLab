@@ -6,18 +6,18 @@
 """Run SONIC over gravel and sand using Newton MPM or PhysX PBD.
 
 Usage:
-    uv sync --extra isaacsim --extra video
+    uv sync --extra ov --extra video
     uv pip install "huggingface-hub>=0.34" "onnxruntime-gpu>=1.22"
-    uv run --extra isaacsim --extra video isaaclab demo sonic
-    uv run isaaclab demo sonic --viz newton_gl
-    uv run --extra video isaaclab demo sonic --viz newton_gl --video
+    uv run --extra ov --extra video isaaclab demo sonic
+    uv run isaaclab demo sonic --viz newton
+    uv run --extra video isaaclab demo sonic --viz newton --video
 
 The released planner and tracker are downloaded from nvidia/GEAR-SONIC on Hugging
 Face under their upstream model license. The robot USD is downloaded from the
-public Isaac asset server. Newton runs offscreen and records with Kit/RTX by default,
+public Isaac asset server. Newton runs offscreen and records its RTX viewport by default,
 saving logs/sonic/sonic_0000.mp4. The full MPM scene can run much slower than real time.
 Pass ``--viz`` to select a visualizer; recording then requires ``--video``. PhysX opens
-Kit by default and also requires ``--video`` to record.
+the Newton visualizer by default and also requires ``--video`` to record.
 """
 
 from __future__ import annotations
@@ -31,16 +31,13 @@ import gymnasium as gym
 import numpy as np
 import torch
 import warp as wp
-from isaaclab_physx.physics import PhysxCfg
 
 wp.config.enable_backward = False
 
-from isaaclab_visualizers.kit import KitVisualizerCfg
-from isaaclab_visualizers.newton import NewtonGLVisualizerCfg
+from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
-from isaaclab.visualizers import VisualizerCfg, WindowCfg
 
 from isaaclab_tasks.contrib.g1_terrain.agents.sonic_policy import SonicPolicy
 from isaaclab_tasks.utils.hydra import resolve_task_config, setup_preset_cli
@@ -64,7 +61,7 @@ def main() -> None:
     parser.add_argument(
         "--physics",
         dest="physics_preset",
-        choices=("newton_mjwarp", "isaacsim_physx"),
+        choices=("newton_mjwarp",),
         help="Physics backend (default: newton_mjwarp)",
     )
     parser.add_argument(
@@ -78,6 +75,10 @@ def main() -> None:
     add_launcher_args(parser)
     parser.set_defaults(device=None, visualizer=None)
     args, overrides = setup_preset_cli(parser)
+    use_default_visualizer = not any(
+        arg.partition("=")[0] in ("visualizer", "env.sim.visualizer_cfgs", "env.sim.visualizer_cfgs.backend")
+        for arg in overrides
+    )
     if args.seconds is not None and (not math.isfinite(args.seconds) or args.seconds <= 0):
         parser.error("--seconds must be finite and positive")
     if args.max_steps is not None and args.max_steps <= 0:
@@ -89,10 +90,9 @@ def main() -> None:
     task = "IsaacContrib-G1-Terrain"
     overrides.insert(0, "presets=granular")
     cfg, _ = resolve_task_config(task, None, overrides=overrides)
-    is_physx = isinstance(cfg.sim.physics, PhysxCfg)
-    offline_default = not is_physx and args.visualizer is None
-    if args.visualizer is None:
-        args.visualizer = ["kit"] if is_physx else []
+    if not isinstance(cfg.sim.visualizer_cfgs, list):
+        cfg.sim.visualizer_cfgs = [cfg.sim.visualizer_cfgs]
+    offline_default = use_default_visualizer and not any(viewer.backend for viewer in cfg.sim.visualizer_cfgs)
     args.video = args.video or offline_default
     duration = args.seconds or cfg.duration
     step_dt = cfg.sim.dt * cfg.decimation
@@ -102,7 +102,7 @@ def main() -> None:
     if args.video:
         cfg.video_recorders = [
             VideoRecorderCfg(
-                source="viz:kit" if is_physx or offline_default else "viz",
+                source="viz:newton" if offline_default else "viz",
                 output_dir=str(args.output),
                 output_filename_prefix="sonic",
                 video_length=num_steps,
@@ -111,7 +111,7 @@ def main() -> None:
         ]
     if offline_default:
         print(
-            f"Running SONIC offscreen with Kit/RTX; recording to {args.output.resolve() / 'sonic_0000.mp4'}.\n"
+            f"Running SONIC offscreen with Newton RTX; recording to {args.output.resolve() / 'sonic_0000.mp4'}.\n"
             "No simulation window will open. MPM can run much slower than real time; watch the terminal for progress.",
             flush=True,
         )
@@ -130,21 +130,14 @@ def main() -> None:
         ],
     )
     aperture = 20.955 * args.height / args.width
-    cfg.sim.default_visualizer_cfg = VisualizerCfg(
-        window=WindowCfg(size=(args.width, args.height)),
-        eye=cfg.camera_eye,
-        lookat=cfg.camera_target,
-        focal_length=aperture / (2 * math.tan(math.radians(cfg.camera_vfov) / 2)),
-        enable_markers=False,
-        enable_live_plots=False,
-    )
-    cfg.sim.visualizer_cfgs = [
-        NewtonGLVisualizerCfg(show_particles=True, window=WindowCfg(size=(args.width, args.height))),
-        KitVisualizerCfg(
-            window=WindowCfg(size=(args.width, args.height)),
-            streaming_view=False,
-        ),
-    ]
+    for viewer in cfg.sim.visualizer_cfgs:
+        viewer.window.size = (args.width, args.height)
+        viewer.eye, viewer.lookat = cfg.camera_eye, cfg.camera_target
+        viewer.focal_length = aperture / (2 * math.tan(math.radians(cfg.camera_vfov) / 2))
+        viewer.enable_markers = viewer.enable_live_plots = viewer.streaming_view = False
+        if offline_default:
+            viewer.headless = True
+            viewer.backend = NewtonGLBackendCfg(initial_renderer="rtx")
     torch.set_num_threads(1)
     with launch_simulation(cfg, args):
         env = gym.make(task, cfg=cfg).unwrapped
@@ -152,7 +145,8 @@ def main() -> None:
             env.reset()
             robot = env.scene["robot"]
             kit_visualizer = next(
-                (visualizer for visualizer in env.sim.visualizers if visualizer.cfg.visualizer_type == "kit"), None
+                (visualizer for visualizer in env.sim.visualizers if visualizer.cfg.backend.visualizer_type == "kit"),
+                None,
             )
             env.prepare_view(kit_visualizer)
             policy_ids = [robot.joint_names.index(name) for name in SonicPolicy.joint_names]

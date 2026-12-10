@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import builtins
+import logging
 import os
 import random
 import re
@@ -15,13 +17,19 @@ import sys
 import tempfile
 import threading
 import time
+import warnings
+from collections.abc import Callable
+from functools import wraps
 from typing import IO, Any
 
 from rich.cells import cell_len, chop_cells, set_cell_size
+from rich.color import ColorSystem
 from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.constrain import Constrain
 from rich.live import Live
 from rich.text import Text
+
+from ._remote_greetings import RemoteGreetings
 
 _LABEL_WIDTH = 14
 _STAGE_WIDTH = 22
@@ -205,7 +213,18 @@ def _join_columns(left: str, right: str, gap: int = _COLUMN_GAP) -> str:
     Returns:
         The combined block, without a trailing newline.
     """
-    left_lines, right_lines = left.splitlines(), right.splitlines()
+    left_lines = left.splitlines()
+    # Preserve colors that continue across artwork rows, while isolating each
+    # row from the summary inserted before the next row.
+    right_lines = [
+        "\x1b[0m"
+        + "".join(
+            segment.style.render(segment.text, color_system=ColorSystem.TRUECOLOR) if segment.style else segment.text
+            for segment in line.render(_WRAP_CONSOLE)
+        )
+        + "\x1b[0m"
+        for line in Text.from_ansi(right).split("\n", allow_blank=True)
+    ]
     width = _block_width(left)
     rows = range(max(len(left_lines), len(right_lines)))
     return "\n".join(
@@ -276,9 +295,14 @@ class LoadingScreen:
     capture Python-level output. Alongside the bar the screen
     shows the step currently running, as reported by :func:`report_activity`,
     and a clock that keeps ticking through long silent steps. The spool is
-    replayed when startup fails and dropped when it succeeds. Closing the screen
+    replayed when startup fails and dropped when it succeeds, except for deprecation
+    warnings, which are printed once the screen closes. Closing the screen
     hands the console back, so whatever runs next (typically an RL library's
     training log) prints undisturbed.
+
+    While active, the context replaces :func:`builtins.input` process-wide.
+    An interactive prompt restores normal output and replays captured context
+    before waiting for input. Later stages and summaries use plain console output.
 
     The screen degrades to plain stage lines, with no redirection, when it is
     disabled -- for a non-interactive console or a verbose run -- so nothing is
@@ -321,6 +345,7 @@ class LoadingScreen:
         """
         self._num_stages = num_stages
         self._logos = random.choice(_LOGO_PAIRS) if logo else ()
+        self._remote_greetings: RemoteGreetings | None = None
         self._enabled = _console_is_interactive() if enabled is None else enabled
         self._console: IO[str] = sys.stdout
         self._ascii_only = not _supports_box_drawing(self._console)
@@ -331,6 +356,12 @@ class LoadingScreen:
         self._spool: IO[str] | None = None
         self._saved_fds: tuple[int, int] | None = None
         self._saved_streams: tuple[IO[str], IO[str]] | None = None
+        self._spooled_streams: tuple[IO[str], IO[str]] | None = None
+        self._deprecations: list[tuple[str, type[Warning], str, int]] = []
+        self._showwarning: Callable[..., None] | None = None
+        self._original_showwarning: Callable[..., None] | None = None
+        self._original_input: Callable[..., str] | None = None
+        self._input_wrapper: Callable[..., str] | None = None
         self._started = 0.0
         self._index = 0
         self._stage = ""
@@ -342,12 +373,16 @@ class LoadingScreen:
         self._summary_fields: dict[str, str] = {}
 
     def __enter__(self) -> LoadingScreen:
-        """Take over the console and start spooling startup output."""
+        """Take over the console and replace :func:`builtins.input` until a prompt or shutdown."""
         global _active_screen
         self._started = time.monotonic()
         if self._enabled:
             self._redirect()
             if self._enabled:
+                if self._logos and not self._ascii_only:
+                    self._remote_greetings = RemoteGreetings(
+                        encoding=getattr(self._console, "encoding", None) or "utf-8"
+                    )
                 self._rich_console = Console(
                     file=self._console,
                     color_system="truecolor",
@@ -363,6 +398,18 @@ class LoadingScreen:
                     redirect_stderr=False,
                 )
                 self._live.start(refresh=True)
+                original_input = builtins.input
+
+                @wraps(original_input)
+                def input_with_console(*args: Any, **kwargs: Any) -> str:
+                    # Interactive questions need both the captured context and
+                    # their prompt visible before they wait for an answer.
+                    self._shut_down(replay=True)
+                    return original_input(*args, **kwargs)
+
+                self._original_input = original_input
+                self._input_wrapper = input_with_console
+                builtins.input = input_with_console
         _active_screen = self
         return self
 
@@ -389,7 +436,7 @@ class LoadingScreen:
             self._refresh()
             return
         terminal_width = shutil.get_terminal_size(fallback=(_STANDARD_WIDTH, 24)).columns
-        summary, _ = _format_header(title, fields, self._logos, terminal_width, ascii_only=self._ascii_only)
+        summary, _ = _format_header(title, fields, self._greeting_logos, terminal_width, ascii_only=self._ascii_only)
         self._write(f"\n{summary}\n\n")
 
     def stage(self, name: str) -> None:
@@ -437,6 +484,10 @@ class LoadingScreen:
         global _active_screen
         if _active_screen is self:
             _active_screen = None
+        if self._original_input is not None and builtins.input is self._input_wrapper:
+            builtins.input = self._original_input
+            self._original_input = None
+            self._input_wrapper = None
         live: Live | None
         final_header = ""
         with self._render_lock:
@@ -448,12 +499,13 @@ class LoadingScreen:
                 final_header, _ = _format_header(
                     self._summary_title,
                     self._summary_fields,
-                    self._logos,
+                    self._greeting_logos,
                     self._rich_console.width,
                     ascii_only=self._ascii_only,
                 )
             self._live = None
             self._rich_console = None
+            self._enabled = False
         try:
             if live is not None:
                 live.stop()
@@ -466,7 +518,13 @@ class LoadingScreen:
                 try:
                     if replay:
                         self._write(hidden)
+                        self._deprecations.clear()
                     else:
+                        # the spool is dropped on success, but a deprecation must not go unseen; the restored
+                        # warning hook shows it as usual, with its category and location
+                        for message, category, filename, lineno in self._deprecations:
+                            warnings.showwarning(message, category, filename, lineno)
+                        self._deprecations.clear()
                         elapsed = time.monotonic() - self._started
                         lines = hidden.count("\n")
                         self._write(
@@ -496,6 +554,15 @@ class LoadingScreen:
         if live is not None:
             live.refresh()
 
+    @property
+    def _greeting_logos(self) -> tuple[str, ...]:
+        """Keep bundled defaults until a validated seasonal pair is available."""
+        if self._remote_greetings is not None:
+            logos = self._remote_greetings.logos
+            if logos:
+                return logos
+        return self._logos
+
     def _render(self, terminal_width: int) -> RenderableType:
         """Render the current header and progress state for a terminal width."""
         display_width = _display_width(terminal_width)
@@ -504,7 +571,7 @@ class LoadingScreen:
             header, _ = _format_header(
                 self._summary_title,
                 self._summary_fields,
-                self._logos,
+                self._greeting_logos,
                 terminal_width,
                 ascii_only=self._ascii_only,
             )
@@ -527,8 +594,9 @@ class LoadingScreen:
         return Constrain(Group(*renderables) if renderables else Text(""), display_width)
 
     def _write(self, text: str) -> None:
-        """Write *text* straight to the console, bypassing the spool."""
-        self._console.write(text)
+        """Write text and artwork with one console encoding policy, bypassing the spool."""
+        encoding = self._console.encoding
+        self._console.write(text.encode(encoding, errors="replace").decode(encoding) if encoding else text)
         self._console.flush()
 
     def _redirect(self) -> None:
@@ -550,16 +618,53 @@ class LoadingScreen:
         self._saved_fds = (os.dup(1), os.dup(2))
         os.dup2(self._spool.fileno(), 1)
         os.dup2(self._spool.fileno(), 2)
+        self._capture_deprecations()
 
     def _redirect_streams(self) -> None:
         """Spool Python output without replacing platform-specific console descriptors."""
         self._spool = tempfile.TemporaryFile(mode="w+", errors="replace")  # noqa: SIM115
         self._saved_streams = (sys.stdout, sys.stderr)
-        sys.stdout = self._spool
-        sys.stderr = self._spool
+        # a distinct stderr object lets _restore tell handlers bound to stderr from those bound to stdout
+        self._spooled_streams = (self._spool, _StreamAlias(self._spool))
+        sys.stdout, sys.stderr = self._spooled_streams
+        self._capture_deprecations()
+
+    def _capture_deprecations(self) -> None:
+        """Remember deprecation warnings raised while output is spooled, so a successful start can still show them."""
+        if self._showwarning is not None:
+            return
+        original = warnings.showwarning
+
+        def showwarning(
+            message: Warning | str,
+            category: type[Warning],
+            filename: str,
+            lineno: int,
+            file: IO[str] | None = None,
+            line: str | None = None,
+        ) -> None:
+            # once the screen is closed a hook that could not be unhooked only passes warnings through
+            if (
+                self._showwarning is showwarning
+                and file is None
+                and issubclass(category, (FutureWarning, DeprecationWarning))
+            ):
+                record = (str(message), category, filename, lineno)
+                if record not in self._deprecations:
+                    self._deprecations.append(record)
+            original(message, category, filename, lineno, file, line)
+
+        self._original_showwarning = original
+        self._showwarning = showwarning
+        warnings.showwarning = showwarning
 
     def _restore(self) -> str:
         """Restore redirected output and return the spooled text."""
+        if self._showwarning is not None:
+            # leave a hook that something else installed on top of ours; it stops recording once unset below
+            if warnings.showwarning is self._showwarning:
+                warnings.showwarning = self._original_showwarning
+            self._showwarning = self._original_showwarning = None
         if self._saved_fds is not None:
             sys.stdout.flush()
             sys.stderr.flush()
@@ -573,7 +678,10 @@ class LoadingScreen:
             sys.stdout.flush()
             sys.stderr.flush()
             sys.stdout, sys.stderr = self._saved_streams
+            # log handlers created during startup captured the spool, which is about to close
+            _rebind_log_handlers(self._spooled_streams, self._saved_streams)
             self._saved_streams = None
+            self._spooled_streams = None
         else:
             raise RuntimeError("Loading screen output was not redirected.")
         self._spool.seek(0)
@@ -581,6 +689,26 @@ class LoadingScreen:
         self._spool.close()
         self._spool = None
         return spooled
+
+
+def _rebind_log_handlers(spooled: tuple[IO[str], IO[str]], saved: tuple[IO[str], IO[str]]) -> None:
+    """Move log handlers off the closing spool onto the console streams they were created for.
+
+    ``logging.StreamHandler`` binds ``sys.stdout``/``sys.stderr`` at construction, so a handler made
+    while the loading screen is up keeps writing to the spool after :meth:`LoadingScreen._restore`
+    closes it. Only handlers attached to the root logger or a registered named logger are reached.
+    """
+    loggers = [logging.getLogger(), *logging.Logger.manager.loggerDict.values()]
+    for logger in loggers:
+        if not isinstance(logger, logging.Logger):
+            continue  # a PlaceHolder for a dotted name's missing parent holds no handlers
+        for handler in logger.handlers:
+            if not isinstance(handler, logging.StreamHandler):
+                continue
+            for spooled_stream, saved_stream in zip(spooled, saved):
+                if handler.stream is spooled_stream:
+                    handler.setStream(saved_stream)
+                    break
 
 
 def _console_is_interactive() -> bool:
@@ -598,3 +726,13 @@ def _supports_box_drawing(stream: IO[str]) -> bool:
     except (LookupError, UnicodeEncodeError):
         return False
     return True
+
+
+class _StreamAlias:
+    """Forward every attribute to *target* while being a distinct object from it."""
+
+    def __init__(self, target: IO[str]) -> None:
+        self._target = target
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._target, name)

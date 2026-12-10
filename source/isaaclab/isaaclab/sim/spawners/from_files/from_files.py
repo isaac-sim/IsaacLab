@@ -14,8 +14,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 from filelock import FileLock
 
-from isaaclab.utils.version import has_kit
-
 from ... import converters, schemas
 from ...utils import (
     add_labels,
@@ -28,6 +26,7 @@ from ...utils import (
     get_first_matching_child_prim,
     has_deformable_body_api,
     make_uninstanceable,
+    move_rigid_body_to_root,
     select_usd_variants,
     set_prim_visibility,
 )
@@ -43,11 +42,10 @@ from ..utils import (
     resolve_deformable_slot,
     subtree_carries_api,
 )
+from . import from_files_cfg
 
 if TYPE_CHECKING:
     from pxr import Gf, Sdf, Usd, UsdGeom  # noqa: F401
-
-    from . import from_files_cfg
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +80,6 @@ def spawn_from_usd(
             case the translation specified in the USD file is used.
         orientation: The orientation in (x, y, z, w) to apply to the prim w.r.t. its parent prim. Defaults to None,
             in which case the orientation specified in the USD file is used.
-        **kwargs: Additional keyword arguments, like ``clone_in_fabric``.
 
     Returns:
         The prim of the spawned asset.
@@ -124,7 +121,6 @@ def spawn_from_urdf(
             case the translation specified in the generated USD file is used.
         orientation: The orientation in (x, y, z, w) to apply to the prim w.r.t. its parent prim. Defaults to None,
             in which case the orientation specified in the generated USD file is used.
-        **kwargs: Additional keyword arguments, like ``clone_in_fabric``.
 
     Returns:
         The prim of the spawned asset.
@@ -215,8 +211,6 @@ def spawn_from_mesh(
     Raises:
         ValueError: If the in-memory mesh data does not have the expected shapes.
     """
-    from . import from_files_cfg  # noqa: PLC0415
-
     if isinstance(cfg.mesh, str):
         mesh_converter = converters.MeshConverter(
             converters.MeshConverterCfg(
@@ -264,7 +258,6 @@ def spawn_ground_plane(
             case the translation specified in the USD file is used.
         orientation: The orientation in (x, y, z, w) to apply to the prim w.r.t. its parent prim. Defaults to None,
             in which case the orientation specified in the USD file is used.
-        **kwargs: Additional keyword arguments, like ``clone_in_fabric``.
 
     Returns:
         The prim of the spawned asset.
@@ -293,8 +286,6 @@ def spawn_ground_plane(
 
         # The default asset maps its texture through ``primvars:st`` alone, so rescale the UVs with the
         # plane to keep the 2 m tile -- and therefore the 1 m checks -- metric in every renderer.
-        from . import from_files_cfg  # noqa: PLC0415
-
         if cfg.usd_path == from_files_cfg._DEFAULT_GROUND_PLANE_USD:
             from pxr import Gf, UsdGeom  # noqa: PLC0415
 
@@ -534,8 +525,6 @@ def _apply_articulation_schema_properties(prim_path: str, cfg: from_files_cfg.Fi
 
 def _triangle_mesh_arrays(mesh_source) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
     """Return the vertices, triangle faces, and RGBA vertex colors in ``[0, 1]`` of an in-memory mesh source."""
-    from . import from_files_cfg  # noqa: PLC0415
-
     if isinstance(mesh_source, from_files_cfg.MeshFileCfg.TrimeshObjectCfg):
         mesh = mesh_source.mesh
         vertices, faces, colors = mesh.vertices, mesh.faces, mesh.visual.vertex_colors
@@ -668,7 +657,6 @@ def spawn_from_usd_file(
             case the translation specified in the generated USD file is used.
         orientation: The orientation in (x, y, z, w) to apply to the prim w.r.t. its parent prim. Defaults to None,
             in which case the orientation specified in the generated USD file is used.
-        **kwargs: Additional keyword arguments, like ``clone_in_fabric``.
 
     Returns:
         The prim of the spawned asset.
@@ -681,6 +669,8 @@ def spawn_from_usd_file(
     deformable_values = (cfg.deformable_props, cfg.volume_deformable_props, cfg.surface_deformable_props)
     if cfg.mesh_collision_props is not None and any(value is not None for value in deformable_values):
         raise ValueError("Deformable bodies collide through their simulation mesh and take no 'mesh_collision_props'.")
+    is_usd_file = isinstance(cfg, from_files_cfg.UsdFileCfg)
+    variants = cfg.variants if is_usd_file else None
     # In distributed training, serialize asset download and USD stage composition
     # across ranks to prevent file I/O races. Concurrent mmap reads/writes on
     # the same cached USD files cause segfaults in Sdf_CrateFile::_MmapStream::Read.
@@ -696,6 +686,7 @@ def spawn_from_usd_file(
             create_prim(
                 prim_path,
                 usd_path=usd_path,
+                variants=variants,
                 translation=translation,
                 orientation=orientation,
                 scale=cfg.scale,
@@ -703,17 +694,14 @@ def spawn_from_usd_file(
             )
         else:
             logger.warning(f"A prim already exists at prim path: '{prim_path}'.")
-
-    from . import from_files_cfg  # noqa: PLC0415
-
-    # variant selection and instancing overrides only exist on USD file spawners
-    if isinstance(cfg, from_files_cfg.UsdFileCfg):
-        # modify variants
-        if cfg.variants is not None:
-            select_usd_variants(prim_path, cfg.variants)
-        # make instance proxies editable before any override tries to author properties on them
-        if cfg.make_uninstanceable:
-            make_uninstanceable(prim_path, stage=stage)
+            if variants:
+                select_usd_variants(prim_path, variants, stage=stage)
+    # make instance proxies editable before any override tries to author properties on them
+    if cfg.make_uninstanceable:
+        make_uninstanceable(prim_path, stage=stage)
+    # TODO: Consider a generic asset reorganization mechanism for ill-formed assets in place of this option.
+    if is_usd_file and cfg.move_rigid_body_to_root:
+        move_rigid_body_to_root(prim_path, stage=stage)
 
     # author the deformable dict slot first so any collision_props keyed to the created sim mesh
     # (e.g. {"/sim_mesh": [...]}) can match it in _apply_body_schema_properties below
@@ -760,7 +748,7 @@ def spawn_from_usd_file(
                     shader, _, _ = UsdShade.Material(prim).ComputeSurfaceSource(context)
                     if shader:
                         _author_material_inputs(shader.GetPrim(), cfg.visual_material)
-        elif has_kit():
+        else:
             material_path = (
                 cfg.visual_material_path
                 if cfg.visual_material_path.startswith("/")
@@ -768,8 +756,6 @@ def spawn_from_usd_file(
             )
             cfg.visual_material.func(material_path, cfg.visual_material)
             bind_visual_material(prim_path, material_path, stage=stage)
-        else:
-            logger.warning("Skipping visual material application for '%s' in kitless mode.", prim_path)
 
     for part_path, material_path in cfg.visual_material_bindings.items():
         from pxr import UsdShade  # noqa: PLC0415
@@ -817,7 +803,6 @@ def spawn_from_usd_with_compliant_contact_material(
             case the translation specified in the USD file is used.
         orientation: The orientation in (x, y, z, w) to apply to the prim w.r.t. its parent prim. Defaults to None,
             in which case the orientation specified in the USD file is used.
-        **kwargs: Additional keyword arguments, like ``clone_in_fabric``.
 
     Returns:
         The prim of the spawned asset with the physics material applied to the specified prims.
@@ -838,7 +823,7 @@ def spawn_from_usd_with_compliant_contact_material(
         prim_paths = cfg.physics_material_prim_path
 
     if stiff is not None or damp is not None:
-        from isaaclab_physx.sim.spawners.materials import PhysxRigidBodyMaterialCfg  # noqa: PLC0415
+        from isaaclab_ov.sim.spawners.materials import PhysxRigidBodyMaterialCfg  # noqa: PLC0415
 
         material_kwargs = {}
         if stiff is not None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
+import math
 import re
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, ParamSpec, overload
@@ -55,6 +56,7 @@ def create_prim(
     semantic_type: str = "class",
     attributes: dict | None = None,
     stage: Usd.Stage | None = None,
+    variants: object | dict[str, str] | None = None,
 ) -> Usd.Prim:
     """Creates a prim in the provided USD stage.
 
@@ -68,6 +70,9 @@ def create_prim(
     * If ``translation`` is provided, it is assumed the orientation is provided in the local frame as well.
 
     The scale is always applied in the local frame.
+
+    A referenced file in other units is converted to the stage's units by :func:`add_usd_reference`. The
+    transform given here is in the stage's units, and a given ``scale`` applies on top of the conversion.
 
     The function handles various sequence types (list, tuple, numpy array, torch tensor)
     and converts them to properly-typed tuples for operations on the prim.
@@ -95,7 +100,7 @@ def create_prim(
             it is applied directly as local orientation. Defaults to None.
         scale:
             Scaling factor in x, y, z. Applied in local space. Defaults to None,
-            in which case a uniform scale of 1.0 is applied.
+            in which case the referenced asset's scale is preserved.
         usd_path:
             Path to the USD file that this prim will reference. Defaults to None.
         semantic_label:
@@ -106,6 +111,8 @@ def create_prim(
             Key-value pairs of prim attributes to set. Defaults to None, in which case no attributes are set.
         stage:
             The stage to create the prim in. Defaults to None, in which case the current stage is used.
+        variants:
+            Variant selections on the referenced asset, made before its units are converted. Defaults to None.
 
     Returns:
         The created USD prim.
@@ -147,7 +154,7 @@ def create_prim(
     if usd_path is None:
         prim = stage.DefinePrim(prim_path, prim_type)
     else:
-        prim = add_usd_reference(prim_path=prim_path, usd_path=usd_path, prim_type=prim_type, stage=stage)
+        prim = add_usd_reference(prim_path, usd_path, prim_type, stage, variants)
     if not prim.IsValid():
         raise ValueError(f"Failed to create prim at path: '{prim_path}' of type: '{prim_type}'.")
     if attributes is not None:
@@ -262,6 +269,119 @@ def make_uninstanceable(prim_path: str | Sdf.Path, stage: Usd.Stage | None = Non
             child_prim.SetInstanceable(False)
         # add children to list
         all_prims += child_prim.GetFilteredChildren(Usd.TraverseInstanceProxies())
+
+
+def make_ancestors_uninstanceable(prim_path: str | Sdf.Path, stage: Usd.Stage | None = None) -> None:
+    """Disable instancing on every instance that encloses a prim, so the prim is no longer an instance proxy.
+
+    This is the upward counterpart of :func:`make_uninstanceable`, which disables instancing on a prim and its
+    descendants. Here only the enclosing instances change, outermost first, and the opinions are authored in the
+    stage's current edit target.
+
+    Args:
+        prim_path: The prim path to make editable.
+        stage: The stage where the prim exists. Defaults to None, in which case the current stage is used.
+
+    Raises:
+        ValueError: If the prim path is not valid.
+        RuntimeError: If a stronger opinion keeps an enclosing instance instanceable.
+    """
+    from pxr import Sdf  # noqa: PLC0415
+
+    if stage is None:
+        stage = get_current_stage()
+    prim_path = Sdf.Path(str(prim_path))
+    if not stage.GetPrimAtPath(prim_path).IsValid():
+        raise ValueError(f"Prim at path '{prim_path}' is not valid.")
+    for prefix in prim_path.GetPrefixes()[:-1]:
+        ancestor = stage.GetPrimAtPath(prefix)
+        if ancestor.IsInstance():
+            ancestor.SetInstanceable(False)
+            if ancestor.IsInstance():
+                raise RuntimeError(f"Stronger source opinion keeps '{prefix}' instanceable.")
+
+
+def move_rigid_body_to_root(prim_path: str | Sdf.Path, stage: Usd.Stage | None = None) -> None:
+    """Move the single rigid body below a prim onto the prim itself.
+
+    Asset files often nest their rigid body under a file-specific path, such as ``/Root/Geometry/<name>``.
+    Heterogeneous cloning resolves the body path from one asset and applies it to every environment, so
+    files whose body paths differ cannot share one physics view. Moving the body onto the spawned prim
+    gives every file the same body path. The rigid-body schemas and their authored values move with it,
+    and so does a mass schema authored on the body itself. Colliders and their mass properties stay
+    where they are.
+
+    When the body is offset from the prim, the prim's frame becomes the body frame: the geometry keeps its
+    place, the body pose is read at the prim, and a center of mass or principal axes authored on the moved
+    mass schema are re-expressed in the prim's frame.
+
+    The function does nothing if the prim already is the rigid body.
+
+    Args:
+        prim_path: The path of the spawned prim.
+        stage: The stage where the prim exists. Defaults to None, in which case the current stage is used.
+
+    Raises:
+        ValueError: If the prim path is not global (i.e: does not start with '/').
+        ValueError: If the prim does not hold exactly one rigid body, if the body is inside an instance, or if a
+            collider below the prim is outside the body.
+    """
+    from pxr import Gf, Usd, UsdGeom, UsdPhysics  # noqa: PLC0415
+
+    if stage is None:
+        stage = get_current_stage()
+    prim_path = str(prim_path)
+    if not prim_path.startswith("/"):
+        raise ValueError(f"Prim path '{prim_path}' is not global. It must start with '/'.")
+    prim = stage.GetPrimAtPath(prim_path)
+    if not prim.IsValid():
+        raise ValueError(f"Prim at path '{prim_path}' is not valid.")
+
+    prims = list(Usd.PrimRange(prim, Usd.TraverseInstanceProxies()))
+    bodies = [p for p in prims if p.HasAPI(UsdPhysics.RigidBodyAPI)]
+    if bodies == [prim]:
+        return
+    if len(bodies) != 1:
+        raise ValueError(f"Expected one rigid body at or below '{prim_path}', found {len(bodies)}.")
+    body = bodies[0]
+    if body.IsInstanceProxy():
+        raise ValueError(f"Rigid body '{body.GetPath()}' is inside an instance. Make the prim uninstanceable first.")
+    # a collider outside the body has no body above it and is static; below the moved body it would join the body
+    static = [
+        str(p.GetPath())
+        for p in prims
+        if p.HasAPI(UsdPhysics.CollisionAPI) and not p.GetPath().HasPrefix(body.GetPath())
+    ]
+    if static:
+        raise ValueError(f"Colliders {static} are outside the rigid body '{body.GetPath()}' and would join it.")
+    # the prim's frame becomes the body frame; values authored in the old body frame are re-expressed in it
+    offset, _ = UsdGeom.XformCache().ComputeRelativeTransform(body, prim)
+    rotation = Gf.Quatf(Gf.Transform(offset).GetRotation().GetQuat())
+    to_prim_frame = {
+        "physics:centerOfMass": lambda com: Gf.Vec3f(offset.Transform(Gf.Vec3d(com))) if math.isfinite(com[0]) else com,
+        "physics:principalAxes": lambda axes: rotation * axes,
+    }
+
+    applied = body.GetAppliedSchemas()
+    moved = [schema for schema in ("PhysicsRigidBodyAPI", "PhysxRigidBodyAPI", "PhysicsMassAPI") if schema in applied]
+    # a mass schema on a collider describes that collider, so it stays with the collider
+    if body.HasAPI(UsdPhysics.CollisionAPI) and "PhysicsMassAPI" in moved:
+        moved.remove("PhysicsMassAPI")
+    # the PhysX schema is registered only with Kit, so its properties are matched by their namespace
+    definitions = [Usd.SchemaRegistry().FindAppliedAPIPrimDefinition(schema) for schema in moved]
+    names = {name for definition in definitions if definition for name in definition.GetPropertyNames()}
+    for prop in body.GetAuthoredProperties():
+        name = prop.GetName()
+        if name not in names and not name.startswith("physxRigidBody:"):
+            continue
+        if isinstance(prop, Usd.Relationship):
+            prim.CreateRelationship(name).SetTargets(prop.GetTargets())
+        else:
+            value = prop.Get()
+            prim.CreateAttribute(name, prop.GetTypeName()).Set(to_prim_frame.get(name, lambda v: v)(value))
+    for schema in moved:
+        prim.AddAppliedSchema(schema)
+        body.RemoveAppliedSchema(schema)
 
 
 def set_prim_visibility(prim: Usd.Prim, visible: bool) -> None:
@@ -867,7 +987,11 @@ USD References and Variants.
 
 
 def add_usd_reference(
-    prim_path: str, usd_path: str, prim_type: str = "Xform", stage: Usd.Stage | None = None
+    prim_path: str,
+    usd_path: str,
+    prim_type: str = "Xform",
+    stage: Usd.Stage | None = None,
+    variants: object | dict[str, str] | None = None,
 ) -> Usd.Prim:
     """Adds a USD reference at the specified prim path on the provided stage.
 
@@ -876,11 +1000,27 @@ def add_usd_reference(
 
     The file is localized in the stage's resolver context before any prim is authored.
 
+    USD does not convert units across a reference: the stage that assembles assets corrects them. When the file's
+    ``metersPerUnit`` or ``kilogramsPerUnit`` differs from the stage's, the prim is converted to the stage's units
+    with opinions on the stage, after the variants are selected. The file itself is unchanged.
+
+    * A ``xformOp:scale:unitsResolve`` op, the correction the Omniverse Metrics Assembler authors, scales every
+      spatial value of the prim's contents, such as geometry, joint frames and centers of mass.
+    * The standard USD physics values that transforms do not scale are converted: mass, density, inertia,
+      prismatic and distance joint limits, world-anchored joint frames, linear drive targets, and drive gains,
+      force limits and break forces.
+    * Backend-specific physics values, physics values inside instances, and the up axis are not converted.
+      A warning names them.
+
+    A file without authored units is in the stage's units.
+
     Args:
         prim_path: The prim path where the reference will be attached.
         usd_path: The path to USD file to reference.
         prim_type: The type of prim to create if it doesn't exist. Defaults to "Xform".
         stage: The stage to add the reference to. Defaults to None, in which case the current stage is used.
+        variants: Variant selections on the referenced asset, made before its units are converted.
+            Defaults to None.
 
     Returns:
         The USD prim at the specified prim path.
@@ -889,7 +1029,7 @@ def add_usd_reference(
         FileNotFoundError: When the input USD file is not found at the specified path.
         RuntimeError: When retrieving the file or adding the USD reference fails.
     """
-    from pxr import Ar  # noqa: PLC0415
+    from pxr import Ar, Gf, Sdf, Usd, UsdGeom, UsdPhysics  # noqa: PLC0415
 
     stage = get_current_stage() if stage is None else stage
     with Ar.ResolverContextBinder(stage.GetPathResolverContext()):
@@ -902,6 +1042,76 @@ def add_usd_reference(
         raise RuntimeError(
             f"Unable to add USD reference to the prim at path: {prim_path} from the USD file at path: {usd_path}"
         )
+    if variants:
+        select_usd_variants(prim_path, variants, stage=stage)
+
+    layer = Sdf.Layer.FindOrOpen(usd_path)
+    if layer is None:
+        return prim
+    metadata = layer.pseudoRoot
+    up_axis = metadata.GetInfo(UsdGeom.Tokens.upAxis)
+    if metadata.HasInfo(UsdGeom.Tokens.upAxis) and up_axis != UsdGeom.GetStageUpAxis(stage):
+        logger.warning(f"'{usd_path}' is {up_axis}-up, unlike the stage; its up axis is not converted.")
+    # stage units per file unit, which convert the file's values
+    length = (
+        metadata.GetInfo(UsdGeom.Tokens.metersPerUnit) / UsdGeom.GetStageMetersPerUnit(stage)
+        if metadata.HasInfo(UsdGeom.Tokens.metersPerUnit)
+        else 1.0
+    )
+    mass = (
+        metadata.GetInfo(UsdPhysics.Tokens.kilogramsPerUnit) / UsdPhysics.GetStageKilogramsPerUnit(stage)
+        if metadata.HasInfo(UsdPhysics.Tokens.kilogramsPerUnit)
+        else 1.0
+    )
+    # units authored in single precision differ from the stage's beyond the seventh digit
+    if math.isclose(length, 1.0, rel_tol=1e-6) and math.isclose(mass, 1.0, rel_tol=1e-6):
+        return prim
+
+    def from_file(attr: Usd.Attribute) -> bool:
+        """Whether the strongest opinion of the attribute comes from the file rather than from the stage."""
+        specs = attr.GetPropertyStack()
+        return bool(specs) and specs[0].layer not in stage.GetLayerStack()
+
+    if not math.isclose(length, 1.0, rel_tol=1e-6):
+        if prim.IsA(UsdGeom.Xformable):
+            xformable = UsdGeom.Xformable(prim)
+            ops = {op.GetName(): op for op in xformable.GetOrderedXformOps()}
+            # the file's own root transform places the prim in its parent, outside the correction below
+            for op in ops.values():
+                value = op.Get()
+                if value is None or not from_file(op.GetAttr()):
+                    continue
+                if op.GetOpType() == UsdGeom.XformOp.TypeTranslate:
+                    op.Set(value * length)
+                elif op.GetOpType() == UsdGeom.XformOp.TypeTransform:
+                    op.Set(value.SetTranslateOnly(value.ExtractTranslation() * length))
+            correction = ops.get("xformOp:scale:unitsResolve")
+            if correction is None:
+                xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble, "unitsResolve").Set(Gf.Vec3d(length))
+            else:
+                correction.Set(correction.Get() * length)
+        else:
+            logger.warning(f"'{prim_path}' is not Xformable; the lengths of '{usd_path}' are not converted.")
+    unconverted = set()
+    for descendant in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()):
+        for attr in descendant.GetAuthoredAttributes():
+            name = attr.GetName()
+            if name.startswith(("physx", "newton", "mjc")):
+                unconverted.add(attr.GetNamespace())
+                continue
+            mass_power, length_power = _physics_unit_powers(descendant, name)
+            if not (mass_power or length_power) or not from_file(attr):
+                continue
+            value = attr.Get()
+            if value is None:
+                continue
+            # instance proxies cannot take opinions
+            if descendant.IsInstanceProxy():
+                unconverted.add(f"{name} in instances")
+            else:
+                attr.Set(value * mass**mass_power * length**length_power)
+    if unconverted:
+        logger.warning(f"Physics values of '{usd_path}' not converted to the stage's units: {sorted(unconverted)}.")
     return prim
 
 
@@ -1064,3 +1274,46 @@ def _to_tuple(value: Any) -> tuple[float, ...]:
     if value.ndim != 1:
         raise ValueError(f"Input value is not one dimensional: {value.shape}")
     return tuple(value.tolist())
+
+
+def _physics_unit_powers(prim: Usd.Prim, name: str) -> tuple[int, int]:
+    """Return the mass and length powers in the unit of a standard USD physics value that transforms do not scale.
+
+    Spatial values, such as joint frames and centers of mass, follow the prim's transform. They return
+    ``(0, 0)``, as do angles, dimensionless values and the attributes of other schemas.
+
+    Args:
+        prim: The prim that has the attribute.
+        name: The name of the attribute.
+
+    Returns:
+        The powers of the mass unit and the length unit.
+    """
+    from pxr import UsdPhysics  # noqa: PLC0415
+
+    kind, *parts = name.split(":")
+    if kind in ("limit", "drive") and len(parts) == 3 and parts[1] == "physics":
+        axis, _, field = parts
+        linear = axis in ("linear", "transX", "transY", "transZ", "distance")
+        if kind == "limit" or field in ("targetPosition", "targetVelocity"):
+            return 0, int(linear)
+        if field == "maxForce":
+            return 1, 1 if linear else 2
+        if field in ("stiffness", "damping") and UsdPhysics.DriveAPI(prim, axis).GetTypeAttr().Get() != "acceleration":
+            return 1, 0 if linear else 2
+        return 0, 0
+    if name in ("physics:lowerLimit", "physics:upperLimit"):
+        return (0, 1) if prim.IsA(UsdPhysics.PrismaticJoint) else (0, 0)
+    if name in ("physics:localPos0", "physics:localPos1"):
+        # a joint side without a body is anchored in world space, which the prim's transform does not reach
+        body = prim.GetRelationship(f"physics:body{name[-1]}")
+        return (0, 0) if body and body.GetTargets() else (0, 1)
+    return {
+        "physics:mass": (1, 0),
+        "physics:density": (1, -3),
+        "physics:diagonalInertia": (1, 2),
+        "physics:breakForce": (1, 1),
+        "physics:breakTorque": (1, 2),
+        "physics:minDistance": (0, 1),
+        "physics:maxDistance": (0, 1),
+    }.get(name, (0, 0))

@@ -8,15 +8,13 @@
 import torch
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_physx.physics import PhysxCfg
-from isaaclab_physx.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
 from isaaclab.assets.articulation import ArticulationCfg
 from isaaclab.envs import DirectMARLEnvCfg
 from isaaclab.markers import VisualizationMarkersCfg
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import RigidBodyMaterialBaseCfg, SimulationCfg
 from isaaclab.utils import configclass, replace
@@ -34,7 +32,7 @@ from isaaclab_assets.robots.shadow_hand import (
     TENDON_POSITION_LIMITS,
 )
 
-from .handover_common import GOAL_MARKER_CFG, GOAL_POSITION_OFFSET, OBJECT_RADIUS, VISUALIZER_CFG
+from .handover_common import GOAL_MARKER_CFG, HOLD_POSITION_OFFSET, OBJECT_RADIUS, VISUALIZER_CFG
 
 
 def _hand_cfg(
@@ -80,9 +78,8 @@ class RightHandCfg(PresetCfg):
     """The right hand on every engine; only the asset's physics variant differs."""
 
     newton_mjwarp = _hand_cfg(SHADOW_HAND_NEWTON_CFG, *_RIGHT_POSE)
-    isaacsim_physx = _hand_cfg(SHADOW_HAND_PHYSX_CFG, *_RIGHT_POSE)
-    physx = isaacsim_physx
-    ovphysx = isaacsim_physx
+    ovphysx = _hand_cfg(SHADOW_HAND_PHYSX_CFG, *_RIGHT_POSE)
+    physx = ovphysx
     default = newton_mjwarp
 
 
@@ -91,9 +88,8 @@ class LeftHandCfg(PresetCfg):
     """The left hand on every engine; only the asset's physics variant differs."""
 
     newton_mjwarp = _hand_cfg(SHADOW_HAND_NEWTON_CFG, *_LEFT_POSE)
-    isaacsim_physx = _hand_cfg(SHADOW_HAND_PHYSX_CFG, *_LEFT_POSE)
-    physx = isaacsim_physx
-    ovphysx = isaacsim_physx
+    ovphysx = _hand_cfg(SHADOW_HAND_PHYSX_CFG, *_LEFT_POSE)
+    physx = ovphysx
     default = newton_mjwarp
 
 
@@ -129,14 +125,9 @@ class PhysicsCfg(PresetCfg):
 
     Newton mirrors the single-agent Shadow Hand Newton port: an elliptic friction
     cone with ``impratio=10``, which weights normal contacts over friction, 100
-    solver iterations and 2 substeps.
+    solver iterations, and 4 substeps (the single-agent port uses 2) for sustained ball-palm contact.
     """
 
-    isaacsim_physx = PhysxCfg(
-        bounce_threshold_velocity=0.2,
-        gpu_max_rigid_contact_count=2**23,
-        gpu_max_rigid_patch_count=2**23,
-    )
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             solver="newton",
@@ -145,7 +136,6 @@ class PhysicsCfg(PresetCfg):
             nconmax=70,
             impratio=10.0,
             cone="elliptic",
-            update_data_interval=4,
             ccd_iterations=50,  # bumped from default 35 for multi-finger contact geometry
         ),
         # 4 substeps (vs reorient's 2): sustained ball-palm contact drives a small fraction of
@@ -156,7 +146,7 @@ class PhysicsCfg(PresetCfg):
     ovphysx = OvPhysxCfg(
         legacy_joint_friction_replacements=SHADOW_HAND_FRICTION_REPLACEMENTS,
     )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx = ovphysx
     default = newton_mjwarp
 
 
@@ -192,7 +182,7 @@ class HandoverEnvCfg(DirectMARLEnvCfg):
         render_interval=decimation,
         physics_material=RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0),
         physics=PhysicsCfg(),
-        default_visualizer_cfg=VISUALIZER_CFG,
+        visualizer_cfgs=VISUALIZER_CFG,
     )
 
     actuated_joint_names = JOINT_NAMES
@@ -201,7 +191,7 @@ class HandoverEnvCfg(DirectMARLEnvCfg):
     fingertip_body_names = FINGERTIP_NAMES
 
     # scene
-    scene: HandoverSceneCfg = HandoverSceneCfg(num_envs=2048, env_spacing=1.5, replicate_physics=True)
+    scene: HandoverSceneCfg = HandoverSceneCfg(num_envs=2048, env_spacing=1.5)
 
     # reset
     reset_position_noise = 0.01  # range of position at reset
@@ -216,7 +206,12 @@ class HandoverEnvCfg(DirectMARLEnvCfg):
     """Object-to-goal distance below which the handover is considered successful [m]."""
     success_steps_required: int = 20
     """Cumulative steps inside the success distance required to switch goals; must be positive."""
-    goal_position_offset: tuple[float, float, float] = GOAL_POSITION_OFFSET
-    """Shared goal offset in each hand's local root frame [m], resolved once at initialization."""
+    hold_position_offset: tuple[float, float, float] = HOLD_POSITION_OFFSET
+    """Object hold position in each hand's local root frame [m]: the goal at the receiving hand and the start at the
+    holding hand. Resolved once at initialization."""
+    randomize_start_hand: bool = True
+    """Start each episode with the object in a random hand, the first goal at the other; else always right to left."""
     # reward-related scales
     dist_reward_scale = 20.0
+    action_rate_penalty_scale: float = 0.0
+    """Per-hand penalty on the squared change of its actions between policy steps; 0 disables it."""

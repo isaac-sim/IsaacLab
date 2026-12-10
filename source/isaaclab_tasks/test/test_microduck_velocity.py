@@ -49,7 +49,6 @@ def _make_env(task: str, device: str, num_envs: int, overrides: tuple[str, ...] 
 
 
 @pytest.mark.integration
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_microduck_deploy_interface_and_friction_reset(device):
     """The deployed policy's 61/76 inputs and joint order hold, resets redraw BAM friction, and steps stay finite.
@@ -127,7 +126,6 @@ def test_microduck_foot_height_on_steps():
 
 
 @pytest.mark.integration
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_microduck_rough_terrain_contact_and_foot_rays(device):
     """The terrain carries upstream's contact response, and foot rays see the ground under each foot."""
@@ -157,7 +155,6 @@ def test_microduck_rough_terrain_contact_and_foot_rays(device):
 
 
 @pytest.mark.integration
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_microduck_backlash_preset_reads_output_side_encoders(device):
     """With ``presets=backlash``, encoders, servo feedback and head rewards see servo plus play; play stays undriven.
@@ -198,9 +195,9 @@ def test_microduck_backlash_preset_reads_output_side_encoders(device):
         # One physics step, not a decimated env step, keeps the first-step effort analytic.
         robot.actuators.target_command.set_position_index(value=robot.data.default_joint_pos.torch)
         robot.write_data_to_sim()
-        env.sim.physics_manager.set_decimation(1)
+        env.sim.backend_manager.set_decimation(1)
         env.sim.step(render=False)
-        env.sim.physics_manager.set_decimation(env.cfg.decimation)
+        env.sim.backend_manager.set_decimation(env.cfg.decimation)
         robot.update(env.physics_dt)
         servos = robot.cfg.actuators["servos"]
         vin = read_group_parameter(robot.actuators, "servos", "drive", "vin")[:, :1]

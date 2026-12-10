@@ -3,6 +3,320 @@ Changelog
 
 .. towncrier release notes start
 
+4.3.4 (2026-12-10)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* The Kit visualizer no longer reads the removed ``/isaaclab/xr/enabled`` setting.
+
+
+4.3.3 (2026-12-09)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Read OVRTX scene ownership from the native backend configuration when controlling viewer appearance.
+
+
+4.3.2 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Kept the configured Kit, Newton, and Viser camera pose instead of moving it to frame every environment origin.
+
+Fixed
+^^^^^
+
+* Fixed the Newton visualizer missing its Isaac Lab sidebar (Model Overlays, renderer and camera controls, markers, and ghosts) after the Newton bump moved ``ViewerGL`` to a docked workspace. The window is created with ``legacy_gui=True`` until those controls are ported to the new workspace.
+
+
+4.3.1 (2026-12-06)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the Rerun deprecation versions. The Rerun visualizer is deprecated in Isaac Lab 3.1 and will be removed in Isaac Lab 3.2, matching the Kit visualizer. The warning, docstrings and docs previously said 3.2 and 3.3.
+
+
+4.3.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added a "Show Only This Env" option to the Newton visualizer's Tracking Camera controls. It draws only the camera's
+  environment, follows it when the camera changes environment, and greys out the Scene > Visible Envs slider while on.
+* Added tracking camera support to the Newton GL visualizer. **Camera Source** lists it as "Tracking Camera" beside the
+  free "Perspective" view, and a Tracking Camera group edits its environment, asset, body, eye, look-at, focal length
+  and heading settings, with a reset to the task's declaration.
+  "Reset to Task Default" also works while RTX is selected, and the window remembers the free Perspective camera's pose
+  and focal length while another camera source is shown.
+  The Tracking Camera's environment is always drawn, taking the last place of the Visible Envs count when it would
+  otherwise be hidden, and "Show Only This Env" still draws only that environment.
+
+Fixed
+^^^^^
+
+* Fixed the paused RTX view of the Newton visualizer not re-rendering after a change that left its data marked clean,
+  and a Newton window with ``rtx_camera=False`` adopting the viewer camera of another window.
+
+
+4.2.1 (2026-12-04)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Resolved RTX viewer controls through the camera capture path after the first frame.
+
+
+4.2.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``register_sensor_ui_callback`` to the Newton visualizer, which lets a scene sensor draw its own controls in
+  the Camera Sensor section, below the Camera Source selector, while it is the window's camera source. Foveated
+  cameras use it for their gaze and foveation controls.
+* The Newton GL Camera Source list now reads Perspective, then the scene cameras by their own names
+  (for example "Camera (RGB sensor)"). A scene camera with one image per environment tiles up to ``streaming_envs``
+  random environments (32 by default); "Tiled Envs" sets how many are shown, and "Environment" picks the one shown when
+  it is 1.
+* Added a Lighting & Appearance section to the Newton GL Camera Source, with RTX options instead of the OpenGL ones
+  while the Renderer is RTX. It changes the OVRTX view's lights while
+  running: the scene's own lights (on by default) with an intensity scale and a color tint, a dome light with an
+  intensity, a color, and a sky texture chosen from the HDR skies tasks already use or a file, and a distant light with
+  an intensity, a color, an angle, an elevation, and an azimuth. The dome and distant lights are off by default. The
+  OpenGL options (sky, shadows, wireframe, colors) do not affect the OVRTX image.
+* Added :attr:`~isaaclab_visualizers.newton.NewtonGLBackendCfg.rtx_camera` and a Renderer toggle (OpenGL or RTX)
+  in the Newton GL HUD's Rendering Options section. The toggle keeps the camera pose, and the OVRTX camera renders only
+  while it is selected.
+* Added right-click picking, visualization markers, and a window-filling image to the OVRTX view of the Newton GL
+  window, so switching renderers no longer leaves thin black bars.
+* Added Visible Envs support to the OVRTX view of the Newton GL window.
+* The OVRTX view keeps updating while the simulation is paused, so the drag arrow and camera moves show in it, and the
+  drag arrow appears without a visual overlay being enabled.
+* The window remembers the free Perspective camera's pose and focal length while another camera source is shown.
+* Added joint, contact, spring, center-of-mass, and inertia-box overlays to the Newton visualizer's RTX view. Newton's
+  line and arrow overlays are republished as thin meshes in the OVRTX scene. Collision shapes, visual meshes, edges,
+  and the gap and margin wireframes remain OpenGL only.
+* Added a Channel selector to the Camera Sensor controls of the Newton visualizer: a scene camera can show its color
+  image, depth, normals, or segmentation, or all of them side by side, with a depth range for the color scale. Every
+  scene camera with a displayable output now appears in Camera Source, named by its outputs, such as
+  ``Camera (depth sensor)``, so depth-only and segmentation-only sensors can be viewed.
+  The Renderer selector is greyed out while a scene camera is selected, since the sensor is rendered by its own
+  renderer.
+  A multi-environment scene camera tiles up to ``streaming_envs`` random environments (32 by default), and "Tiled Envs"
+  sets how many are shown side by side (1 shows the single environment chosen with "Environment").
+* Forwarded Newton body-variant model changes to OpenGL and Viser viewers so both refresh their
+  native shape batches after reset-time catalog selection.
+
+Changed
+^^^^^^^
+
+* Batch Newton marker prototypes with shared primitive geometry and pass instance tensors directly to Warp, avoiding repeated host transfers and transform construction. Keep separate draw batches for Rerun prototype colors and skip unsupported prototypes safely.
+* Changed the Newton visualizer to draw the drag of a picked body as a larger arrow, from the picked point to the cursor
+  target, instead of a thin line.
+* Changed the Newton GL HUD to show a "Switching to RTX" message before the first RTX frame, to keep each Perspective's
+  pose and focal length across renderer switches, and to say that RTX lighting and visible environments also affect RTX
+  sensor cameras.
+* Drew every visualized environment's finite lidar hits every tenth step in Newton GL, Viser, and
+  Kit. The camera backs up until those environments fit in view. The hits stay out of the scene
+  the lidar scans.
+* Replaced the every-tenth-step lidar hit upload with an opt-in overlay. Newton GL and Viser expose a
+  checkbox. ``NewtonGLBackendCfg.show_lidar_hits`` and ``ViserBackendCfg.show_lidar_hits`` enable it
+  at launch.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated :class:`~isaaclab_visualizers.kit.KitVisualizer` and
+  :class:`~isaaclab_visualizers.kit.KitBackendCfg` for removal in 3.2. Creating the visualizer, including
+  through ``--viz kit`` and ``viz:kit``, emits a :class:`FutureWarning`. Use the Newton GL visualizer
+  (``--viz newton_gl``) for the interactive window, tracking cameras and RTX rendering, and the OVRTX
+  renderer for Kit-free RTX rendering of sensor cameras. Livestreaming and XR still start Kit and do not warn, because
+  they have no replacement yet; the launcher publishes them in the ``/isaaclab/livestream`` and
+  ``/isaaclab/xr/enabled`` settings, which the visualizer reads.
+
+Removed
+^^^^^^^
+
+* Removed lidar hit drawing from :class:`~isaaclab_visualizers.kit.KitVisualizer` because OvRTX lidars cannot run
+  with Kit. View lidar hits in the Newton GL or Viser visualizer.
+* **Breaking:** Removed ``NewtonRTXVisualizer``, ``NewtonRTXBackendCfg`` and ``NewtonRTXVisualizerCfg``. The Newton
+  visualizer now renders with OpenGL or RTX: use :class:`~isaaclab_visualizers.newton.NewtonGLBackendCfg` and set
+  :attr:`~isaaclab_visualizers.newton.NewtonGLBackendCfg.initial_renderer` to ``"rtx"`` to start in RTX. Move
+  ``renderer_cfg`` and ``render_settings`` to ``rtx_renderer_cfg`` and ``rtx_render_settings``.
+* Added :attr:`~isaaclab_visualizers.newton.NewtonGLBackendCfg.initial_renderer` to open the Newton window in the
+  OpenGL view (default) or the RTX view.
+
+Fixed
+^^^^^
+
+* Fixed a pyglet focus-loss assertion when the Newton viewer shuts down on Windows.
+
+
+4.1.5 (2026-11-19)
+~~~~~~~~~~~~~~~~~~
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated the Rerun visualizer (``--viz rerun``, :class:`~isaaclab_visualizers.rerun.RerunBackendCfg`, and
+  :class:`~isaaclab_visualizers.rerun.RerunVisualizer`) in Isaac Lab 3.2; it will be removed in Isaac Lab 3.3.
+  Creating a Rerun visualizer emits a :class:`FutureWarning`. Use the Viser visualizer (``--viz viser``) instead.
+
+
+4.1.4 (2026-11-07)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the Newton visualizer to read picking support from ``NewtonBackend.solver_ops``.
+
+
+4.1.3 (2026-10-31)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Newton viewer object dragging after a hard reset by registering the picking forces with the new backend.
+
+
+4.1.2 (2026-10-28)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the Newton visualizer to ask the solver configuration's ``class_type`` whether the solver accepts applied body forces.
+
+
+4.1.1 (2026-10-27)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the Newton visualizer and the particle surface renderer to read Newton contacts, model and state from the
+  physics manager's :class:`~isaaclab_newton.physics.NewtonBackend`.
+
+
+4.1.0 (2026-10-25)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``key_event_source`` to :class:`~isaaclab_visualizers.kit.KitVisualizer`, which reports
+  physical keys, and to :class:`~isaaclab_visualizers.newton.NewtonGLVisualizer` and
+  :class:`~isaaclab_visualizers.newton.NewtonRTXVisualizer`, which report layout-mapped keys and
+  withhold presses typed into their UI. Headless runs and the Viser and Rerun visualizers return
+  ``None``.
+* Added ``set_camera_keys_enabled`` to the Newton GL and RTX visualizers, which turns their WASD/QE
+  and arrow-key camera movement off and on.
+
+Changed
+^^^^^^^
+
+* Bound Kit and Newton keyboard input once when their windows initialized and disconnected it on
+  close, removing the separate first-listener and last-listener lifecycle.
+* Reused pyglet's native handler registration and required its declared key constants instead of
+  silently omitting missing keys.
+
+Fixed
+^^^^^
+
+* Fixed Kit visualizer initialization failing when the optional window-input module was unavailable.
+* Fixed Kit viewport visibility, camera partition selection, and marker partitioning
+  for custom clone namespaces.
+
+
+4.0.1 (2026-10-24)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Invalidated RTX camera observations explicitly after marker and runtime mesh edits,
+  allowing zero-time visualizer refreshes without advancing sensor sampling clocks.
+
+
+4.0.0 (2026-10-21)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Separated backend options into ``KitBackendCfg``, ``NewtonGLBackendCfg``, ``NewtonRTXBackendCfg``,
+  ``RerunBackendCfg``, and ``ViserBackendCfg``. Constructors received shared ``VisualizerCfg``
+  declarations and read implementation options from ``cfg.backend``. Kept the previous
+  ``*VisualizerCfg`` names as deprecated configuration-only adapters; move shared camera/window
+  settings to ``VisualizerCfg`` and backend-specific options to its ``backend``.
+* Enabled Newton GL particle display by default. Set ``NewtonGLBackendCfg(show_particles=False)``
+  to hide particles; hidden MPM particles no longer updated their display buffers.
+
+
+3.4.0 (2026-10-19)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Declared runtime-launch requirements on concrete visualizer configurations.
+
+Changed
+^^^^^^^
+
+* Changed the Newton visualizer to read contacts and register callbacks through ``sim.backend_manager``.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated constructing :class:`~isaaclab_visualizers.newton.ParticleSurfaceRenderer` without
+  ``backend_manager``; the active simulation's Newton manager is used with a :class:`DeprecationWarning`.
+
+
+3.3.0 (2026-10-17)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added particle surface reconstruction to the Kit visualizer using the same Newton surface
+  extractor as the GL and RTX visualizers.
+* Added a protected native RTX viewer implementation override for task-specific
+  geometry publication. The visualizer retains ownership of the borrowed scene,
+  shared image views and native frame lifecycle.
+
+Changed
+^^^^^^^
+
+* Changed ``newton_rtx`` to display scene-camera output in a Newton GL window, eliminating its separate renderer and stage. Preserved fixed-resolution capture, camera selection, markers, and runtime surface meshes. **Breaking:** replaced automatic scene-camera discovery and ``streaming_sensor_prim_path`` selection with explicit ``cameras=[SceneCameraCfg(...)]`` or ``view=ImageViewCfg(source="name")``; the default selects one perspective camera.
+* Added ``NewtonRTXVisualizerCfg.renderer_cfg`` for generated perspective camera declarations. Match camera sensors' ``OVRTXRendererCfg`` to share their renderer; default configurations share automatically. Standalone scripts without a scene configuration must declare assets through ``ReplicateSession``, call ``instantiate(camera_cfg)``, and select the camera with ``SceneCameraCfg``.
+
+Fixed
+^^^^^
+
+* Fixed headless Kit camera poses being masked by existing session-layer transforms.
+* Fixed Newton GL frame capture with the keyword-only output argument in current Newton viewers.
+* Fixed Newton RTX particle and deformable geometry remaining at its initial position on a borrowed USD stage.
+* Fixed stale or corrupted dynamic meshes when alternating between Newton GL viewers by selecting each viewer's
+  OpenGL context before frame updates and native viewer teardown.
+* Delegated Newton RTX frame capture to the native viewer so asynchronous recordings captured the latest submitted frame, and passed capture buffers through Newton's keyword-only API.
+* Waited for the Newton RTX frame's CUDA producer before copying its mapped
+  output into the visualizer's owned image buffer.
+
+
 3.2.0 (2026-10-14)
 ~~~~~~~~~~~~~~~~~~
 

@@ -14,6 +14,7 @@ from isaaclab_newton.controllers.ik.newton_ik_objectives_cfg import (
 from isaaclab_newton.controllers.ik.newton_ik_solver_cfg import NewtonIKSolverCfg
 from isaaclab_newton.envs.mdp.actions.newton_ik_actions_cfg import NewtonInverseKinematicsActionCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonShapeCfg, VBDSolverCfg
+from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg
 from isaaclab_newton.sim.schemas import NewtonCollisionCfg
 
 import isaaclab.envs.mdp as base_mdp
@@ -25,8 +26,6 @@ from isaaclab.managers import EventTermCfg, ObservationGroupCfg, ObservationTerm
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.utils import configclass
 from isaaclab.visualizers import VisualizerCfg
-
-from isaaclab_contrib.coupling import CouplerEntryCfg, CouplerProxyCfg
 
 from . import mdp
 from .assets import (
@@ -186,26 +185,24 @@ class GB300SharpaInsertionEnvCfg(ManagerBasedEnvCfg):
                 entries=[
                     CouplerEntryCfg(
                         name="rigid",
-                        bodies=[r"/World/envs/env_.*/Robot", r"/World/envs/env_.*/Fixtures"],
+                        bodies=[r"{ENV_REGEX_NS}/Robot", r"{ENV_REGEX_NS}/Fixtures"],
                         substeps=1,
                         solver_cfg=MJWarpSolverCfg(
                             cone="elliptic",
                             ls_iterations=50,
                             integrator="implicitfast",
                             use_mujoco_contacts=False,
-                            update_data_interval=4,
                             nconmax=2048,
                             njmax=2048,
                         ),
                     ),
                     CouplerEntryCfg(
                         name="cable",
-                        bodies=[r"/World/envs/env_.*/Cable"],
+                        bodies=[r"{ENV_REGEX_NS}/Cable"],
                         substeps=1,
                         include_static_shapes=True,
                         solver_cfg=VBDSolverCfg(
                             iterations=4,
-                            rigid_compliant_alm=True,
                             rigid_joint_angular_ke=10.0,
                             rigid_body_contact_buffer_size=1024,
                         ),
@@ -215,9 +212,7 @@ class GB300SharpaInsertionEnvCfg(ManagerBasedEnvCfg):
         )
         configure_hydroelastic_physics(self.sim.physics)
         self.sim.physics.collision_cfg.contact_matching = "latest"
-        self.sim.default_visualizer_cfg = VisualizerCfg(
-            eye=(0.92, -0.02, 2.22), lookat=(0.52, 0.30, 2.075), focal_length=22.0
-        )
+        self.sim.visualizer_cfgs = VisualizerCfg(eye=(0.92, -0.02, 2.22), lookat=(0.52, 0.30, 2.075), focal_length=22.0)
         # Millimeter-scale grasps do not need the default 10 mm search halo.
         self.scene.robot.spawn.collision_props = {
             "/.*": [NewtonCollisionCfg(contact_gap=0.001)],

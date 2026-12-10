@@ -54,7 +54,6 @@ class BenchmarkLauncherConfig:
         animation_recording_stop_time: Simulation time when animation recording stops [s].
         kit_args: Arguments forwarded directly to Omniverse Kit.
         livestream: Livestream mode, where ``0`` disables and ``1`` or ``2`` enables WebRTC.
-        xr: Whether to enable XR mode.
         verbose: Whether to enable verbose simulator logging.
         info: Whether to enable informational simulator logging.
     """
@@ -70,7 +69,6 @@ class BenchmarkLauncherConfig:
     animation_recording_stop_time: float | None = None
     kit_args: str | None = None
     livestream: Literal[0, 1, 2] | None = None
-    xr: bool = False
     verbose: bool = False
     info: bool = False
 

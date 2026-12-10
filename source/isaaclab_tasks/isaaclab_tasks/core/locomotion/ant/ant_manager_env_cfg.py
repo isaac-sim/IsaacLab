@@ -25,6 +25,7 @@ from .ant_common import (
     FEET_BODY_NAMES,
     JOINT_GEARS,
     TERRAIN_CFG,
+    VISUALIZER_CFG,
     WALK_TARGET_POS,
     AntPhysicsCfg,
 )
@@ -168,7 +169,7 @@ class AntEnvCfg(ManagerBasedRLEnvCfg):
     """Configuration for the manager-based Ant walking environment."""
 
     # Scene settings
-    scene: AntSceneCfg = AntSceneCfg(num_envs=4096, env_spacing=5.0, clone_in_fabric=True)
+    scene: AntSceneCfg = AntSceneCfg(num_envs=4096, env_spacing=5.0)
     # Basic settings
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
@@ -186,6 +187,7 @@ class AntEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.dt = 1 / 120
         self.sim.render_interval = self.decimation
         self.sim.physics = AntPhysicsCfg()
+        self.sim.visualizer_cfgs = VISUALIZER_CFG.copy()
         self.sim.physics_material.static_friction = 1.0
         self.sim.physics_material.dynamic_friction = 1.0
         self.sim.physics_material.restitution = 0.0

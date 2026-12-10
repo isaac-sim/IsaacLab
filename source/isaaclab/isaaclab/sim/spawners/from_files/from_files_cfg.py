@@ -45,6 +45,18 @@ class FileCfg(RigidObjectSpawnerCfg, DeformableObjectSpawnerCfg):
     scale: tuple[float, float, float] | None = None
     """Scale of the asset. Defaults to None, in which case the scale is not modified."""
 
+    make_uninstanceable: bool = False
+    """Whether to disable USD instancing below the spawned prim before applying overrides. Defaults to False.
+
+    Descendants of an instanceable prim are instance proxies, which cannot be edited. Enable this option
+    when a recursive override, such as :attr:`collision_props`, :attr:`physics_material` or authored
+    :attr:`visual_material` inputs, has to author properties on those descendants, for example on the mesh
+    colliders that the URDF and MJCF importers author inside instances. Disabling instancing makes them
+    editable at the cost of stage memory, so leave this option disabled unless an override requires it.
+
+    Please check the :meth:`~isaaclab.sim.utils.make_uninstanceable` function for more information.
+    """
+
     articulation_props: (
         dict[str, list[schemas.ArticulationRootFragment]]
         | schemas.ArticulationRootFragment
@@ -107,7 +119,7 @@ class FileCfg(RigidObjectSpawnerCfg, DeformableObjectSpawnerCfg):
 
     Accepts either a mapping from target pattern to a list of
     :class:`~isaaclab.sim.schemas.FixedTendonFragment` fragments or the legacy
-    :class:`~isaaclab_physx.sim.schemas.PhysxFixedTendonPropertiesCfg`.
+    :class:`~isaaclab_ov.sim.schemas.PhysxFixedTendonPropertiesCfg`.
 
     Keys are regular-expression suffixes appended to the spawn prim, so a key carries its own leading ``/`` when it
     targets descendants (``""`` the anchor itself, ``"/[^/]+"`` its direct children, ``"/.*"`` everything beneath it).
@@ -127,7 +139,7 @@ class FileCfg(RigidObjectSpawnerCfg, DeformableObjectSpawnerCfg):
 
     Accepts either a mapping from target pattern to a list of
     :class:`~isaaclab.sim.schemas.SpatialTendonFragment` fragments or the legacy
-    :class:`~isaaclab_physx.sim.schemas.PhysxSpatialTendonPropertiesCfg`.
+    :class:`~isaaclab_ov.sim.schemas.PhysxSpatialTendonPropertiesCfg`.
 
     Keys are regular-expression suffixes appended to the spawn prim, so a key carries its own leading ``/`` when it
     targets descendants (``""`` the anchor itself, ``"/[^/]+"`` its direct children, ``"/.*"`` everything beneath it).
@@ -192,8 +204,8 @@ class FileCfg(RigidObjectSpawnerCfg, DeformableObjectSpawnerCfg):
     Relative paths are resolved below the spawned prim. None applies non-None inputs from
     :attr:`visual_material` to connected surface shaders with or without Kit, preserving textures and
     bindings. Preview configs use the universal surface output; MDL configs use the MDL output.
-    The config must match the authored shader. Enable :attr:`UsdFileCfg.make_uninstanceable` for
-    materials inside instances. Named paths create and bind a replacement material only with Kit.
+    The config must match the authored shader. Enable :attr:`make_uninstanceable` for
+    materials inside instances. Named paths create and bind a replacement material with or without Kit.
     Ignored when :attr:`visual_material` is None.
     """
 
@@ -217,7 +229,7 @@ class FileCfg(RigidObjectSpawnerCfg, DeformableObjectSpawnerCfg):
     """Path to the physics material to use for the prim. Defaults to "material".
 
     If the path is relative, then it will be relative to the prim's path.
-    This parameter is ignored if `physics_material` is not None.
+    This parameter is ignored if `physics_material` is None.
     """
 
     physics_material: (
@@ -255,6 +267,11 @@ class UsdFileCfg(FileCfg):
     - **Modifying existing properties**: This is done by specifying the respective properties in the configuration
       class. For instance, to modify the scale of the imported prim, set the :attr:`scale` parameter.
 
+    Isaac Lab stages use meters and kilograms. A file declaring other units through ``metersPerUnit`` or
+    ``kilogramsPerUnit`` is converted when referenced, preserving its physical size and standard USD physics values.
+    The :attr:`scale` applies on top of unit conversion, for intentional resizing. See
+    :func:`~isaaclab.sim.utils.prims.add_usd_reference` for what is converted.
+
     See :meth:`spawn_from_usd` for more information.
 
     .. note::
@@ -278,15 +295,15 @@ class UsdFileCfg(FileCfg):
     :meth:`~isaaclab.sim.utils.select_usd_variants` function for more information.
     """
 
-    make_uninstanceable: bool = False
-    """Whether to disable USD instancing below the spawned prim before applying overrides. Defaults to False.
+    move_rigid_body_to_root: bool = False
+    """Whether to move the file's single rigid body onto the spawned prim. Defaults to False.
 
-    Descendants of an instanceable prim are instance proxies, which cannot be edited. Enable this option
-    when a recursive override, such as :attr:`physics_material` or authored :attr:`visual_material`
-    inputs, has to author properties on those descendants. Disabling instancing makes them editable
-    at the cost of stage memory, so leave this option disabled unless an override requires it.
+    Enable this option when the file nests its rigid body at a file-specific path and is spawned
+    with other files through :class:`~isaaclab.sim.spawners.wrappers.MultiAssetSpawnerCfg`, which
+    needs every file to hold its body at the same path. The move happens before the rigid-body,
+    mass, and collision overrides are applied.
 
-    Please check the :meth:`~isaaclab.sim.utils.make_uninstanceable` function for more information.
+    Please check the :func:`~isaaclab.sim.utils.move_rigid_body_to_root` function for more information.
     """
 
 

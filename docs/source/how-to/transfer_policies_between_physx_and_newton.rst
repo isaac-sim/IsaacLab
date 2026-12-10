@@ -3,7 +3,7 @@
 Transfer Policies Between PhysX and Newton
 ===========================================
 
-.. seealso::
+.. Maintenance notes
 
    This guide is the source of truth for the
    ``isaaclab-transferring-policies-sim-to-sim`` agent skill
@@ -11,12 +11,6 @@ Transfer Policies Between PhysX and Newton
    <../../../skills/user/isaaclab-transferring-policies-sim-to-sim/SKILL.md>`__).
    When you change this page, update the skill so agent guidance stays in sync. See
    :doc:`/source/developer-tools/agent_skills`.
-
-   First make every robot and object MJWarp-clean by following
-   :doc:`/source/how-to/prepare_asset_for_newton`
-   and the ``isaaclab-preparing-assets-for-newton``
-   `skill
-   <https://github.com/isaac-sim/IsaacLab/blob/develop/skills/user/prepare-assets-for-newton/SKILL.md>`__.
 
 Sim-to-sim transfer evaluates one policy checkpoint in a physics backend different from the one
 used for training. This guide covers both PhysX-trained policies deployed in Newton and
@@ -32,14 +26,16 @@ Task readiness and checkpoint compatibility
 -------------------------------------------
 
 The same registered task should describe the same Markov decision process (MDP) in both physics
-engines. Selecting ``physics=isaacsim_physx`` or ``physics=newton_mjwarp`` resolves a backend alternative
+engines. Selecting ``physics=ovphysx`` or ``physics=newton_mjwarp`` resolves a backend alternative
 through :class:`~isaaclab_tasks.utils.PresetCfg`. Use that mechanism for intentional
 backend-specific physics, asset, and control configuration. A physics preset should not silently
 change policy-facing action, observation, reward, termination, command, or reset terms. If a
 ``PresetCfg`` used by an MDP term does select different behavior, treat the resolved configurations
-as different tasks: restore one checkpoint contract or retrain for the new contract.
+as different tasks: restore the original policy interface or retrain for the new configuration.
 
-Before attempting transfer, ensure that the same task can be trained successfully in both engines.
+Before attempting transfer, prepare the assets using
+:doc:`/source/how-to/prepare_asset_for_newton` and ensure that the same task can be
+trained successfully in both engines.
 Then resolve each backend configuration and audit the policy interface. The following values must
 match exactly:
 
@@ -47,7 +43,7 @@ match exactly:
    :header-rows: 1
    :widths: 24 76
 
-   * - Contract
+   * - Policy interface
      - Required equality
    * - Actions
      - Term order, ordered joint or body names, width, target type, scale, offset, and clipping.
@@ -222,7 +218,7 @@ The exact entry point can vary by RL library. With the unified Isaac Lab entry p
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task TRAIN_TASK physics=isaacsim_physx \
+   uv run isaaclab train --rl_library rsl_rl --task TRAIN_TASK physics=ovphysx \
        env.scene.robot.joint_ordering=physx env.scene.robot.body_ordering=physx
 
 **PP: reproduce source baseline in PhysX**
@@ -230,7 +226,7 @@ The exact entry point can vary by RL library. With the unified Isaac Lab entry p
 .. code-block:: bash
 
    uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
-       --checkpoint logs/rsl_rl/EXPERIMENT_DIRECTORY/RUN_DIRECTORY/model_ITERATION.pt physics=isaacsim_physx \
+       --checkpoint logs/rsl_rl/EXPERIMENT_DIRECTORY/RUN_DIRECTORY/model_ITERATION.pt physics=ovphysx \
        env.scene.robot.joint_ordering=physx env.scene.robot.body_ordering=physx
 
 **PN: deploy PhysX checkpoint in Newton**
@@ -259,7 +255,7 @@ The exact entry point can vary by RL library. With the unified Isaac Lab entry p
 .. code-block:: bash
 
    uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
-       --checkpoint logs/rsl_rl/EXPERIMENT_DIRECTORY/RUN_DIRECTORY/model_ITERATION.pt physics=isaacsim_physx \
+       --checkpoint logs/rsl_rl/EXPERIMENT_DIRECTORY/RUN_DIRECTORY/model_ITERATION.pt physics=ovphysx \
        env.scene.robot.joint_ordering=mjwarp env.scene.robot.body_ordering=mjwarp
 
 Drop the two ordering overrides when the task's joint and body order already agrees across
@@ -292,7 +288,7 @@ generic commands above.
      - No ordering override needed; joint and body order is identical in both backends. The
        ``play`` entry point applies ``play_mode`` overrides automatically.
    * - ``Isaac-Velocity-Rough-G1``
-     - ``g1_rough``
+     - ``g1_rough_teacher``
      - Branched topology: set the ordering overrides shown in the generic commands above.
    * - ``Isaac-Velocity-Rough-AnymalD``
      - ``anymal_d_rough``
@@ -310,13 +306,13 @@ They do not represent full PP/PN/NN/NP validation. The backends are shown side b
 
 .. raw:: html
 
-   <img src="https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/sim2sim_anymal_d_transfer.gif" alt="" style="width:100%; max-width:960px; margin-bottom:1.5em;">
+   <img src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/policy_deployment/sim2sim/sim2sim_anymal_d_transfer.gif" alt="" style="width:100%; max-width:960px; margin-bottom:1.5em;">
 
 **Allegro hand cube reorientation** (``Isaac-Reorient-Cube-Allegro``, PhysX-to-Newton direction only)
 
 .. raw:: html
 
-   <img src="https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/sim2sim_allegro_transfer.gif" alt="" style="width:100%; max-width:960px; margin-bottom:1.5em;">
+   <img src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/policy_deployment/sim2sim/sim2sim_allegro_transfer.gif" alt="" style="width:100%; max-width:960px; margin-bottom:1.5em;">
 
 .. tip::
 

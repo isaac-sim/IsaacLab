@@ -3,35 +3,49 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-from isaaclab.utils import clone, instantiate
 
-launch_test_simulation()
-
+import importlib.util
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import isaaclab_visualizers.newton.newton_visualization_markers as newton_markers
 import isaaclab_visualizers.newton.newton_visualizer as newton_visualizer
-import isaaclab_visualizers.rerun.rerun_visualizer as rerun_visualizer
-import isaaclab_visualizers.viser.viser_visualizer as viser_visualizer
 import numpy as np
 import pytest
 import torch
 import warp as wp
 from isaaclab_visualizers.kit.kit_visualizer import KitVisualizer
-from isaaclab_visualizers.kit.kit_visualizer_cfg import KitVisualizerCfg
-from isaaclab_visualizers.newton.newton_visualizer_cfg import NewtonGLVisualizerCfg
-from isaaclab_visualizers.rerun.rerun_visualizer_cfg import RerunVisualizerCfg
-from isaaclab_visualizers.viser.viser_visualizer_cfg import ViserVisualizerCfg
+from isaaclab_visualizers.kit.kit_visualizer_cfg import KitBackendCfg
+from isaaclab_visualizers.newton.newton_visualizer_cfg import NewtonGLBackendCfg
+
+if importlib.util.find_spec("rerun") is not None:
+    import isaaclab_visualizers.rerun.rerun_visualizer as rerun_visualizer
+    from isaaclab_visualizers.rerun.rerun_visualizer_cfg import RerunBackendCfg
+else:
+    rerun_visualizer = None
+    RerunBackendCfg = None
+
+if importlib.util.find_spec("viser") is not None:
+    import isaaclab_visualizers.viser.viser_visualizer as viser_visualizer
+    from isaaclab_visualizers.viser.viser_visualizer_cfg import ViserBackendCfg
+else:
+    viser_visualizer = None
+    ViserBackendCfg = None
 
 import isaaclab.sim as sim_utils
+from isaaclab.cloner import make_clone_plan
 from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
 from isaaclab.markers.config import FRAME_MARKER_CFG, POSITION_GOAL_MARKER_CFG
+from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.utils import clone
 from isaaclab.utils.math import random_orientation
-from isaaclab.visualizers import ImageView, ImageViewCfg, PerspectiveCameraCfg
+from isaaclab.visualizers import ImageView, ImageViewCfg, PerspectiveCameraCfg, VisualizerCfg
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @pytest.fixture
@@ -41,8 +55,8 @@ def sim():
     dt = 0.01
     # Open a new stage
     sim_utils.create_new_stage()
-    # Load kit helper
-    sim_context = SimulationContext(SimulationCfg(dt=dt))
+    # Load simulation context
+    sim_context = SimulationContext(SimulationCfg(dt=dt, physics=OvPhysxCfg()))
     yield sim_context
     # Cleanup
     sim_context._disable_app_control_on_stop_handle = True  # prevent timeout
@@ -51,59 +65,63 @@ def sim():
     sim_utils.close_stage()
 
 
-class _FakeMarkerVisualizer:
-    def __init__(self, *, enable_markers: bool = True, pumps_app_update: bool = False):
-        self.cfg = type("Cfg", (), {"enable_markers": enable_markers})()
-        self._pumps_app_update = pumps_app_update
-
-    def supports_markers(self):
-        return True
-
-    def pumps_app_update(self):
-        return self._pumps_app_update
-
-    def stop(self):
-        pass
-
-    def close(self):
-        pass
-
-
 @pytest.mark.parametrize(
-    ("has_gui", "rtx_sensors", "xr_enabled", "has_offscreen_render", "visualizers", "expected_backends"),
+    ("has_gui", "rtx_sensors", "has_offscreen_render", "visualizers", "expected_backends"),
     [
-        (True, False, False, False, [], ["kit"]),
-        (False, True, False, False, [], ["kit"]),
-        (False, False, True, False, [], ["kit"]),
-        (False, False, False, True, [], ["kit"]),
-        (False, False, False, False, [], []),
-        (False, False, False, False, [KitVisualizer(KitVisualizerCfg())], ["kit"]),
-        (False, False, False, False, [newton_visualizer.NewtonGLVisualizer(NewtonGLVisualizerCfg())], ["newton"]),
-        (False, False, False, False, [rerun_visualizer.RerunVisualizer(RerunVisualizerCfg())], ["newton"]),
-        (False, False, False, False, [viser_visualizer.ViserVisualizer(ViserVisualizerCfg())], ["newton"]),
+        (True, False, False, [], ["kit"]),
+        (False, True, False, [], ["kit"]),
+        (False, False, True, [], ["kit"]),
+        (False, False, False, [], []),
+        (False, False, False, [KitVisualizer(VisualizerCfg(headless=True, backend=KitBackendCfg()))], ["kit"]),
+        (
+            False,
+            False,
+            False,
+            [newton_visualizer.NewtonGLVisualizer(VisualizerCfg(backend=NewtonGLBackendCfg()))],
+            ["newton"],
+        ),
+        pytest.param(
+            False,
+            False,
+            False,
+            [rerun_visualizer.RerunVisualizer(VisualizerCfg(backend=RerunBackendCfg()))]
+            if rerun_visualizer is not None
+            else [],
+            ["newton"],
+            marks=pytest.mark.skipif(rerun_visualizer is None, reason="requires rerun"),
+        ),
+        pytest.param(
+            False,
+            False,
+            False,
+            [viser_visualizer.ViserVisualizer(VisualizerCfg(backend=ViserBackendCfg()))]
+            if viser_visualizer is not None
+            else [],
+            ["newton"],
+            marks=pytest.mark.skipif(viser_visualizer is None, reason="requires viser"),
+        ),
     ],
 )
 def test_marker_backend_selection(
     monkeypatch,
     has_gui: bool,
     rtx_sensors: bool,
-    xr_enabled: bool,
     has_offscreen_render: bool,
     visualizers: list,
     expected_backends: list[str],
 ):
     """Marker backend selection follows rendering state and active visualizer type.
 
-    Regression coverage for a bug where a non-Kit-pumping visualizer (e.g. ``newton_gl``) alone
+    Regression coverage for a bug where a non-Kit-pumping visualizer (e.g. ``newton``) alone
     would still spin up the Kit/USD marker backend (because it also makes ``sim.is_rendering``
     true), leaving raw USD marker writes undigested by Fabric. That desynced the point-instancer
-    prototype table and crashed the next PhysX GPU step. The ``newton_gl``-only case below
-    (``rtx_sensors``/``xr_enabled``/``has_gui``/``has_offscreen_render`` all False) must select
+    prototype table and crashed the next PhysX GPU step. The ``newton``-only case below
+    (``rtx_sensors``/``has_gui``/``has_offscreen_render`` all False) must select
     only the ``newton`` backend, never ``kit``.
     """
     marker = object.__new__(VisualizationMarkers)
     marker._backends = []
-    settings = {"/isaaclab/render/rtx_sensors": rtx_sensors, "/isaaclab/xr/enabled": xr_enabled}
+    settings = {"/isaaclab/render/rtx_sensors": rtx_sensors}
     fake_sim = type(
         "FakeSim",
         (),
@@ -111,12 +129,15 @@ def test_marker_backend_selection(
             "has_gui": has_gui,
             "has_offscreen_render": has_offscreen_render,
             "visualizers": visualizers,
+            "vis_marker_registry": VisMarkerRegistry(),
             "get_setting": lambda self, key: settings.get(key, False),
         },
     )()
 
     monkeypatch.setattr(sim_utils.SimulationContext, "instance", staticmethod(lambda: fake_sim))
-    monkeypatch.setattr(VisualizationMarkers, "_ensure_kit_backend", lambda self: self._backends.append("kit"))
+    monkeypatch.setattr(
+        VisualizationMarkers, "_ensure_kit_backend", lambda self, sim=None: self._backends.append("kit")
+    )
     monkeypatch.setattr(VisualizationMarkers, "_ensure_newton_backend", lambda self: self._backends.append("newton"))
 
     marker._ensure_backends_initialized()
@@ -172,10 +193,6 @@ def test_environment_ids_author_scene_partitions_and_rebuild_only_on_change(sim,
 
     sim._has_offscreen_render = True
     stage = sim_utils.get_current_stage()
-    for env_id in range(2):
-        env_prim = stage.DefinePrim(f"/World/envs/env_{env_id}", "Xform")
-        env_prim.CreateAttribute("primvars:omni:scenePartition", Sdf.ValueTypeNames.Token).Set(f"env_{env_id}")
-
     config = VisualizationMarkersCfg(
         prim_path="/World/Visuals/cached_partition_marker",
         markers={"test": sim_utils.SphereCfg(radius=0.1)},
@@ -183,6 +200,14 @@ def test_environment_ids_author_scene_partitions_and_rebuild_only_on_change(sim,
     test_marker = VisualizationMarkers(config)
     translations = torch.tensor([[0.0, 0.0, 0.0], [0.2, 0.0, 0.0]], device=sim.device)
     environment_ids = torch.tensor([1, 0], device=sim.device)
+    test_marker.visualize(translations=translations, environment_ids=environment_ids)
+    primvar = UsdGeom.PrimvarsAPI(stage.GetPrimAtPath(test_marker.prim_path)).GetPrimvar("omni:scenePartition")
+    assert not primvar or not primvar.GetAttr().HasAuthoredValueOpinion()
+    plan = make_clone_plan((), ((),), 2, env_template="/Lab/Cells/Cell{}")
+    sim.set_clone_plan(plan)
+    for env_id in range(2):
+        env_prim = stage.DefinePrim(plan.env_template.format(env_id), "Xform")
+        env_prim.CreateAttribute("primvars:omni:scenePartition", Sdf.ValueTypeNames.Token).Set(f"env_{env_id}")
     test_marker.visualize(translations=translations, environment_ids=environment_ids)
 
     primvar = UsdGeom.PrimvarsAPI(stage.GetPrimAtPath(test_marker.prim_path)).GetPrimvar("omni:scenePartition")
@@ -330,7 +355,7 @@ def test_visualization_skips_updates_when_invisible(sim):
 
 def test_newton_marker_backend_registers_and_updates_state_without_frame_capture(sim):
     """Newton marker backend state should be registered and ready for Newton-family viewers."""
-    sim._visualizers.append(_FakeMarkerVisualizer(pumps_app_update=False))
+    sim._visualizers.append(newton_visualizer.NewtonGLVisualizer(VisualizerCfg(backend=NewtonGLBackendCfg())))
     config = clone(POSITION_GOAL_MARKER_CFG)
     config.prim_path = "/World/Visuals/newton_marker_state"
     test_marker = VisualizationMarkers(config)
@@ -355,9 +380,19 @@ def test_newton_marker_backend_registers_and_updates_state_without_frame_capture
 @pytest.mark.parametrize(
     "module, cfg_type, marker_error",
     [
-        (newton_visualizer, NewtonGLVisualizerCfg, False),
-        (viser_visualizer, ViserVisualizerCfg, True),
-        (rerun_visualizer, RerunVisualizerCfg, True),
+        (newton_visualizer, NewtonGLBackendCfg, False),
+        pytest.param(
+            viser_visualizer,
+            ViserBackendCfg,
+            True,
+            marks=pytest.mark.skipif(viser_visualizer is None, reason="requires viser"),
+        ),
+        pytest.param(
+            rerun_visualizer,
+            RerunBackendCfg,
+            True,
+            marks=pytest.mark.skipif(rerun_visualizer is None, reason="requires rerun"),
+        ),
     ],
     ids=["newton", "viser", "rerun"],
 )
@@ -365,10 +400,17 @@ def test_visualizer_step_renders_markers_and_closes_frame(monkeypatch, caplog, m
     """Markers use the current native state; overlay failures still close the frame."""
     calls, marker_calls = [], []
     state = SimpleNamespace(body_q=None)
-    backend = SimpleNamespace(model=SimpleNamespace(num_envs=4, body_count=0), state_0=state, geometry_offsets={})
+    backend = SimpleNamespace(
+        model=SimpleNamespace(num_envs=4, world_count=4, body_count=0),
+        state_0=state,
+        geometry_offsets={},
+        geometry_change_version=0,
+        contacts=None,
+    )
 
     class Viewer:
         show_contacts = False
+        show_lidar_hits = False
         _server = SimpleNamespace(get_clients=lambda: {0: object()})
 
         def is_paused(self):
@@ -396,18 +438,22 @@ def test_visualizer_step_renders_markers_and_closes_frame(monkeypatch, caplog, m
 
     provider = SimpleNamespace(
         get_transforms=lambda output, **kwargs: False,
-        get_camera_transforms=lambda: {},
         get_contact_sensors=lambda: {},
     )
     monkeypatch.setattr(module, "render_newton_visualization_markers", render_markers)
-    monkeypatch.setattr(newton_visualizer.NewtonManager, "get_contacts", lambda: None)
-    cfg = cfg_type()
-    visualizer = instantiate(cfg)
+    cfg = VisualizerCfg(backend=cfg_type())
+    visualizer = cfg.backend.class_type(cfg)
     visualizer.backend = backend
     visualizer._is_initialized = True
+    visualizer._geometry_change_version = backend.geometry_change_version
     visualizer._viewer = viewer = Viewer()
     visualizer.current_image_view = ImageView(ImageViewCfg(source=PerspectiveCameraCfg()))
-    visualizer._sim = SimpleNamespace(get_scene_data_provider=lambda: provider, get_physics_step_count=lambda: 1)
+    visualizer._sim = SimpleNamespace(
+        get_scene_data_provider=lambda: provider,
+        get_physics_step_count=lambda: 1,
+        backend_manager=SimpleNamespace(backend_name="newton", backend=backend),
+    )
+    visualizer._backend_manager = visualizer._sim.backend_manager
     visualizer._transform_mapping = None
     visualizer._env_ids = [1, 3]
 
@@ -444,7 +490,6 @@ def test_newton_marker_mesh_registration_is_per_viewer(monkeypatch: pytest.Monke
             self.meshes.append((name, vertices, indices, kwargs))
 
     monkeypatch.setattr(newton_markers, "_create_mesh", lambda cfg: _FakeMesh())
-    monkeypatch.setattr(newton_markers.wp, "array", lambda value, dtype=None, device=None: value)
 
     spec = newton_markers._NewtonMarkerSpec(renderer="mesh", mesh_type="box", mesh_params={"size": (1.0, 1.0, 1.0)})
     viewer_a = _FakeViewer()
@@ -494,10 +539,10 @@ class _FakeNewtonMarkerViewer:
             {
                 "batch_name": batch_name,
                 "mesh_name": mesh_name,
-                "xforms": xforms,
-                "scales": scales,
-                "colors": colors,
-                "materials": materials,
+                "xforms": xforms.numpy() if xforms is not None else None,
+                "scales": scales.numpy() if scales is not None else None,
+                "colors": colors.numpy() if colors is not None else None,
+                "materials": materials.numpy() if materials is not None else None,
                 "hidden": hidden,
             }
         )
@@ -506,9 +551,9 @@ class _FakeNewtonMarkerViewer:
         self.lines.append(
             {
                 "batch_name": batch_name,
-                "starts": starts,
-                "ends": ends,
-                "colors": colors,
+                "starts": starts.numpy() if starts is not None else None,
+                "ends": ends.numpy() if ends is not None else None,
+                "colors": colors.numpy() if colors is not None else None,
                 "width": width,
                 "hidden": hidden,
             }
@@ -522,19 +567,20 @@ def _make_newton_marker_for_render(
     marker_indices: torch.Tensor | None = None,
     visible: bool = True,
 ):
-    marker = object.__new__(newton_markers.NewtonVisualizationMarkers)
-    marker_cfg_type = type("MarkerCfg", (), {"visual_material": None})
-    marker.cfg = type("Cfg", (), {"markers": {name: marker_cfg_type() for name in marker_names}})()
-    marker.group_id = "/Visuals/marker::test"
-    marker.visible = visible
-    marker.translations = translations
-    marker.orientations = torch.tensor([[0.0, 0.0, 0.0, 1.0]], dtype=torch.float32).repeat(translations.shape[0], 1)
-    marker.scales = torch.ones((translations.shape[0], 3), dtype=torch.float32)
-    marker.marker_indices = marker_indices
-    marker.count = translations.shape[0]
-    marker._registered_meshes = set()
-    marker._warned_unsupported = set()
-    marker._marker_specs = {name: _NEWTON_MARKER_SPECS[name] for name in marker_names}
+    cfg = VisualizationMarkersCfg(
+        prim_path="/Visuals/marker",
+        markers={name: SimpleNamespace(visual_material=None) for name in marker_names},
+    )
+    with patch.object(
+        newton_markers, "_infer_newton_marker_cfg", side_effect=[_NEWTON_MARKER_SPECS[name] for name in marker_names]
+    ):
+        marker = newton_markers.NewtonVisualizationMarkers(cfg, visible=visible)
+    marker.visualize(
+        translations,
+        torch.tensor([[0.0, 0.0, 0.0, 1.0]], dtype=torch.float32).repeat(translations.shape[0], 1),
+        torch.ones((translations.shape[0], 3), dtype=torch.float32),
+        marker_indices,
+    )
     return marker
 
 
@@ -546,7 +592,6 @@ def _patch_newton_marker_render_deps(
     warp_world_offsets = wp.array(world_offsets, dtype=wp.vec3, device=world_offsets_device)
 
     monkeypatch.setattr(newton_markers, "_create_mesh", lambda cfg: _FakeNewtonMarkerMesh())
-    monkeypatch.setattr(newton_markers.wp, "array", lambda value, dtype=None, device=None: value)
     return warp_world_offsets
 
 
@@ -580,11 +625,12 @@ def test_newton_marker_render_uses_viewer_device(monkeypatch: pytest.MonkeyPatch
     marker.orientations = marker.orientations.to("cuda:0")
     marker.scales = marker.scales.to("cuda:0")
     viewer = _FakeNewtonMarkerViewer(world_offsets)
+    captured = []
+    viewer.log_instances = lambda *args, **kwargs: captured.append(args)
 
     marker.render(viewer, visible_env_ids=None, num_envs=4)
 
-    call = viewer.instances[0]
-    assert all(call[key].device == viewer.device for key in ("xforms", "scales", "colors", "materials"))
+    assert all(value.device == viewer.device for value in captured[0][2:6])
     assert all(viewer.meshes[0][index].device == viewer.device for index in (1, 2))
 
 
@@ -713,8 +759,8 @@ def test_newton_marker_render_defaults_to_first_prototype(monkeypatch: pytest.Mo
     marker.render(viewer, visible_env_ids=None, num_envs=4)
 
     assert [call["batch_name"] for call in viewer.instances] == [
-        "/Visuals/marker::test/arrow",
-        "/Visuals/marker::test/sphere",
+        f"{marker.group_id}/arrow",
+        f"{marker.group_id}/sphere",
     ]
     assert [call["hidden"] for call in viewer.instances] == [False, False]
     for call in viewer.instances:
@@ -785,9 +831,9 @@ def test_newton_marker_render_zero_scales_unselected_prototypes(monkeypatch: pyt
     marker.render(viewer, visible_env_ids=None, num_envs=3)
 
     sphere = viewer.instances[1]
-    assert (sphere["batch_name"], sphere["hidden"]) == ("/Visuals/marker::test/sphere", False)
+    assert (sphere["batch_name"], sphere["hidden"]) == (f"{marker.group_id}/sphere", False)
     assert sphere["scales"].tolist() == [[0.0, 0.0, 0.0]] * 3
     [frame] = viewer.lines
-    assert (frame["batch_name"], frame["hidden"]) == ("/Visuals/marker::test/frame", False)
+    assert (frame["batch_name"], frame["hidden"]) == (f"{marker.group_id}/frame", False)
     assert frame["starts"].shape[0] == 9
     np.testing.assert_array_equal(frame["starts"], frame["ends"])

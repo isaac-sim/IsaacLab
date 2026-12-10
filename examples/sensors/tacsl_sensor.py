@@ -19,7 +19,7 @@ tactile sensing with the GelSight finger setup.
         --num_envs 16 \
         --contact_object_type nut \
         --save_viz \
-        --viz kit
+        --viz newton
 
 """
 
@@ -32,12 +32,6 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="TacSL tactile sensor example.")
 parser.add_argument("--num_envs", type=int, default=2, help="Number of environments to spawn.")
-parser.add_argument(
-    "--physics",
-    default="isaacsim_physx",
-    choices=["isaacsim_physx"],
-    help="Physics backend.",
-)
 parser.add_argument("--normal_contact_stiffness", type=float, default=1.0, help="Tactile normal stiffness.")
 parser.add_argument("--tangential_stiffness", type=float, default=0.1, help="Tactile tangential stiffness.")
 parser.add_argument("--friction_coefficient", type=float, default=2.0, help="Tactile friction coefficient.")
@@ -70,6 +64,7 @@ parser.add_argument(
 )
 
 add_launcher_args(parser)
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")
@@ -84,10 +79,10 @@ if args_cli.use_tactile_rgb:
 import cv2
 import numpy as np
 import torch
+from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
-from isaaclab_physx.physics import PhysxCfg
-from isaaclab_physx.sim.schemas import PhysxArticulationCfg, PhysxCollisionCfg, PhysxRigidBodyCfg
-from isaaclab_physx.sim.spawners.materials import PhysxRigidBodyMaterialCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxCollisionCfg, PhysxRigidBodyCfg
+from isaaclab_ov.sim.spawners.materials import PhysxRigidBodyMaterialCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
@@ -381,7 +376,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
 
 def main() -> None:
     """Run the tactile-sensor example."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, device=args_cli.device, physics=PhysxCfg())
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=PhysxCfg())
     with launch_simulation(sim_cfg, args_cli) as physics_cfg:
         # Note: We set the gpu_collision_stack_size to prevent buffer overflow in contact-rich environments.
         physics_cfg.gpu_collision_stack_size = 2**30
@@ -415,10 +410,7 @@ def main() -> None:
         # The tactile RGB path internally uses an RTX camera that may request only non-color render products.
         # Isaac RTX can disable color rendering for that case, which makes the Kit viewport black even though
         # the sensor images are produced correctly. Keep color rendering enabled when a Kit viewport is active.
-        visualizers = args_cli.visualizer
-        if isinstance(visualizers, str):
-            visualizers = [token.strip() for token in visualizers.split(",")]
-        if args_cli.use_tactile_rgb and "kit" in visualizers:
+        if args_cli.use_tactile_rgb and any(cfg.backend.visualizer_type == "kit" for cfg in sim.cfg.visualizer_cfgs):
             print("[INFO]: Keeping RTX color rendering enabled for Kit viewport visualization.")
             sim.set_setting("/rtx/sdg/force/disableColorRender", False)
 

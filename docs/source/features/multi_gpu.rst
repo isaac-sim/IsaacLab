@@ -8,6 +8,10 @@ several nodes with ``train_multigpu``. Isaac Lab starts one training process per
 GPU, gives each process its own simulation environments, and synchronizes policy
 updates across the processes.
 
+RLinf uses Ray to schedule workers and has a separate launch path through
+``isaaclab train --rl_library rlinf``; see :ref:`rlinf-multi-gpu`.
+It is not a backend for ``train_multigpu``.
+
 The same launcher model is used in three multi-GPU benchmarks for measuring startup,
 simulation, and end-to-end training performance.
 
@@ -36,9 +40,8 @@ Then run the same task on every visible GPU:
 
    uv run isaaclab train_multigpu --task Isaac-Cartpole
 
-That is the complete transition from a single-GPU run. ``train_multigpu`` adds
-``--distributed`` and selects the distributed launcher automatically. All other
-arguments are the same arguments accepted by ``train``:
+``train_multigpu`` adds ``--distributed`` and chooses the launcher. Other arguments
+work as they do with ``train``:
 
 .. code-block:: bash
 
@@ -86,7 +89,7 @@ available and have enough free memory.
 Choose an RL library
 ~~~~~~~~~~~~~~~~~~~~
 
-Multi-GPU training supports RSL-RL, RL-Games, and skrl. RSL-RL is the default
+The ``train_multigpu`` command supports RSL-RL, RL-Games, and skrl. RSL-RL is the default
 for most core tasks.
 
 .. list-table::
@@ -119,6 +122,14 @@ coordinator:
       --rl_library skrl --ml_framework jax --num_gpus 4 \
       --coordinator_address localhost:5000 \
       --task Isaac-Cartpole
+
+RLinf with Ray
+~~~~~~~~~~~~~~~
+
+RLinf uses Ray for actor, rollout and environment workers and FSDP for actor
+updates. Launch it through ``isaaclab train --rl_library rlinf``; it does not use
+``train_multigpu`` or ``torchrun``. See :ref:`rlinf-multi-gpu` for the complete launch
+command, physical-GPU placement requirements, batch sizing and multi-node configuration.
 
 Measure scaling with the three multi-GPU benchmarks
 ---------------------------------------------------

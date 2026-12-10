@@ -7,9 +7,8 @@
 
 from dataclasses import MISSING
 
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, SteelSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_physx.physics import PhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
@@ -22,16 +21,15 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.markers.config import FRAME_MARKER_CFG
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import FrameTransformerCfg
 from isaaclab.sensors.frame_transformer import OffsetCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import clone, configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
-from isaaclab.visualizers import VisualizerCfg
+from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 from . import mdp
 
@@ -97,40 +95,35 @@ LIGHT_CFG = AssetBaseCfg(
 
 
 @configclass
-class CabinetSimCfg(PresetCfg):
-    """Simulation configuration presets for the cabinet environment.
+class CabinetPhysicsCfg(PresetCfg):
+    """Physics backend presets for the cabinet environment."""
 
-    Wraps the full :class:`~isaaclab.sim.SimulationCfg` so that Newton can run at a
-    finer physics timestep (1/600 s) while PhysX keeps its default (1/60 s).
-    """
+    ovphysx: OvPhysxCfg = OvPhysxCfg()
+    physx: OvPhysxCfg = ovphysx
+    newton_mjwarp: NewtonCfg = NewtonCfg(
+        solver_cfg=MJWarpSolverCfg(njmax=90, nconmax=100, cone="pyramidal", integrator="implicitfast", impratio=1),
+        num_substeps=1,
+        debug_mode=False,
+    )
+    newton_steel: NewtonCfg = NewtonCfg(
+        solver_cfg=SteelSolverCfg(
+            enable_joint_limits=True, articulation_constraint_max=256, free_body_constraint_max=32
+        )
+    )
+    default: NewtonCfg = newton_mjwarp
 
-    isaacsim_physx: SimulationCfg = SimulationCfg(
-        dt=1 / 60,
-        render_interval=1,
-        physics=PhysxCfg(bounce_threshold_velocity=0.01, friction_correlation_distance=0.00625),
-        default_visualizer_cfg=VisualizerCfg(eye=(-2.0, 2.0, 2.0), lookat=(0.8, 0.0, 0.5)),
-    )
-    ovphysx: SimulationCfg = replace(isaacsim_physx, physics=OvPhysxCfg())
-    physx: SimulationCfg = replace(
-        isaacsim_physx, physics=PhysxAutoCfg(isaacsim_physx=isaacsim_physx.physics, ovphysx=ovphysx.physics)
-    )
-    newton_mjwarp: SimulationCfg = SimulationCfg(
-        dt=1 / 600,
-        render_interval=1,
-        default_visualizer_cfg=VisualizerCfg(eye=(-2.0, 2.0, 2.0), lookat=(0.8, 0.0, 0.5)),
-        physics=NewtonCfg(
-            solver_cfg=MJWarpSolverCfg(
-                njmax=90,
-                nconmax=100,
-                cone="pyramidal",
-                integrator="implicitfast",
-                impratio=1,
-            ),
-            num_substeps=1,
-            debug_mode=False,
-        ),
-    )
-    default: SimulationCfg = newton_mjwarp
+
+CABINET_SIM_CFG = SimulationCfg(
+    dt=preset(default=1 / 600, ovphysx=1 / 60, physx=1 / 60, newton_steel=1 / 60),
+    render_interval=1,
+    visualizer_cfgs=VisualizerCfg(
+        eye=(-2.0, 2.0, 2.0),
+        lookat=(0.8, 0.0, 0.5),
+        cameras=[TrackingCameraCfg(eye=(-1.8, 2.0, 1.6), lookat=(0.55, 0.0, 0.5), focal_length=28.0)],
+    ),
+    physics=CabinetPhysicsCfg(),
+)
+"""Shared simulation configuration for manager-based and direct cabinet tasks."""
 
 
 @configclass
@@ -141,10 +134,10 @@ class CabinetDecimationCfg(PresetCfg):
     different rates.
     """
 
-    isaacsim_physx: int = 1
-    ovphysx: int = isaacsim_physx
-    physx: int = isaacsim_physx
+    ovphysx: int = 1
+    physx: int = ovphysx
     newton_mjwarp: int = 10
+    newton_steel: int = 1
     default: int = newton_mjwarp
 
 
@@ -334,7 +327,7 @@ class CabinetEnvCfg(ManagerBasedRLEnvCfg):
     """Configuration for the cabinet environment."""
 
     # Simulation settings: the time step and physics vary per backend
-    sim: CabinetSimCfg = CabinetSimCfg()
+    sim: SimulationCfg = CABINET_SIM_CFG
     decimation: int = CabinetDecimationCfg()
     # Scene settings
     scene: CabinetSceneCfg = CabinetSceneCfg(num_envs=4096, env_spacing=2.0)

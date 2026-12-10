@@ -5,16 +5,29 @@
 
 """Configurations shared by the direct and manager-based Ant environments."""
 
-from isaaclab_newton.physics import KaminoPADMMSolverCfg, MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.physics import KaminoPADMMSolverCfg, MJWarpSolverCfg, NewtonCfg, SteelSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_physx.physics import PhysxCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass
+from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
 from isaaclab_tasks.utils import PresetCfg
+
+VISUALIZER_CFG = VisualizerCfg(
+    cameras=[
+        TrackingCameraCfg(
+            eye=(3.5, -1.0, 2.8),
+            lookat=(0.0, 0.0, 0.0),
+            focal_length=26.0,
+            track_path="robot",
+            follow_heading=True,
+            heading_smoothing_time_constant=0.5,
+        ),
+    ],
+)
+"""Recording view following the Ant with smoothed heading."""
 
 TERRAIN_CFG = TerrainImporterCfg(
     prim_path="/World/ground",
@@ -45,9 +58,8 @@ WALK_TARGET_POS: tuple[float, float, float] = (1000.0, 0.0, 0.0)
 class AntPhysicsCfg(PresetCfg):
     """Physics backend presets for the Ant environments."""
 
-    isaacsim_physx: PhysxCfg = PhysxCfg(bounce_threshold_velocity=0.2)
     ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx: OvPhysxCfg = ovphysx
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=45,
@@ -58,6 +70,11 @@ class AntPhysicsCfg(PresetCfg):
         ),
         num_substeps=1,
         debug_mode=False,
+    )
+    newton_steel: NewtonCfg = NewtonCfg(
+        solver_cfg=SteelSolverCfg(
+            enable_joint_limits=True, articulation_constraint_max=64, free_body_constraint_max=512
+        ),
     )
     newton_kamino: NewtonCfg = NewtonCfg(
         solver_cfg=KaminoPADMMSolverCfg(sparse_jacobian=True),

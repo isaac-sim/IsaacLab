@@ -16,7 +16,7 @@ import warp as wp
 from newton import JointType, Model
 from newton.actuators import Actuator
 
-from isaaclab.actuators import ActuatorCollection
+from isaaclab.actuators import ActuatorCollection, ImplicitActuator
 from isaaclab.actuators.actuator_bam_cfg import BamActuatorCfg
 from isaaclab.actuators.actuator_base_cfg import _is_implicit_actuator_cfg
 from isaaclab.actuators.actuator_control import ArticulationActuatorControl
@@ -28,7 +28,6 @@ from isaaclab.sim.schemas.schemas_actuators import validate_newton_native_actuat
 
 from isaaclab_newton.actuators.bam import DriveBam
 from isaaclab_newton.assets.articulation.joint_coordinates import scatter_joint_coordinates
-from isaaclab_newton.physics import NewtonManager as SimulationManager
 from isaaclab_newton.physics.mjwarp_actuator_bridge import MjWarpActuatorBridge
 
 if TYPE_CHECKING:
@@ -71,26 +70,37 @@ class NewtonActuatorControl(ArticulationActuatorControl):
         articulation._has_newton_actuators = True
         # BAM shares supply sag and command delay over an environment's DOFs. The first articulation to
         # activate the path creates every drive's state, so the stride is set for all BAM drives here.
-        model_actuators = SimulationManager.backend.model.actuators if SimulationManager.backend is not None else []
+        model_actuators = (
+            self._articulation._backend_manager.backend.model.actuators
+            if self._articulation._backend_manager.backend is not None
+            else []
+        )
         for actuator in model_actuators:
-            if isinstance(actuator.drive, DriveBam):
-                actuator.drive.env_dof_stride = len(actuator.indices) // self.num_instances
-        SimulationManager.activate_newton_actuator_path()
+            if isinstance(actuator.control, DriveBam):
+                actuator.control.env_dof_stride = len(actuator.indices) // self.num_instances
+        self._articulation._backend_manager.activate_newton_actuator_path()
 
         return native_group_names
 
     def finalize_native_actuators(self, collection: ActuatorCollection) -> NewtonActuatorSelection | None:
         if not self._native_actuator_path_active:
+            # Native execution can be activated by another articulation. Keep the environment's
+            # physics loop in Python whenever a Lab model needs compute() on every physics step.
+            if any(type(actuator) is not ImplicitActuator for actuator in collection.values()):
+                self._articulation._backend_manager.backend.lab_actuators_active = True
             return None
 
         articulation = self._articulation
         # BAM's viscous friction is constant, so it lives in the joint model and survives property resyncs.
+        # A fit that leaves it unset keeps the joint's own coefficient.
         for name, cfg in self._bam_cfgs.items():
+            if cfg.motor.friction_viscous is None:
+                continue
             articulation.write_joint_viscous_friction_coefficient_to_sim_index(
                 joint_viscous_friction_coeff=cfg.motor.friction_viscous,
                 joint_ids=collection._group_joint_indices[name],
             )
-        adapter = SimulationManager._adapter
+        adapter = self._articulation._backend_manager.backend.actuators
         if adapter is not None:
             arti_start = self._joint_dof_offset()
             binding = adapter.bind_articulation(
@@ -142,7 +152,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
                 device=self.device,
             )
 
-        SimulationManager.register_post_actuator_callback(_post_actuator)
+        self._articulation._backend_manager.register_post_actuator_callback(_post_actuator)
         if self._bam_cfgs:
             # Each group's model DOFs within one environment pair the Newton actuators with their groups.
             first_dof = self._joint_dof_offset()
@@ -154,7 +164,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
                 self._bam_group_dofs[name] = {first_dof + j for j in articulation.map_joint_ids_to_backend(ids)}
             self._sample_bam_startup_parameters()
             # The MJWarp binding needs the solver, which does not exist yet.
-            SimulationManager.register_solver_init_callback(self._bind_bam_actuators)
+            self._articulation._backend_manager.register_solver_init_callback(self._bind_bam_actuators)
 
         if adapter is None:
             return None
@@ -229,9 +239,9 @@ class NewtonActuatorControl(ArticulationActuatorControl):
                 articulation._ALL_ENV_MASK,
             )
 
-    def reset_native_actuators(self, env_ids: Sequence[int] | slice) -> None:
-        if self._native_actuator_path_active and SimulationManager._adapter is not None:
-            SimulationManager._adapter.reset(env_ids)
+    def reset_native_actuators(self, env_ids: Sequence[int] | slice, env_mask: wp.array | None = None) -> None:
+        if self._native_actuator_path_active and self._articulation._backend_manager.backend.actuators is not None:
+            self._articulation._backend_manager.backend.actuators.reset(env_ids, env_mask)
 
     def _bam_actuators(self) -> list[tuple[Actuator, list[str]]]:
         """Return the Newton BAM actuators that drive this articulation, each with the BAM groups it drives.
@@ -239,12 +249,12 @@ class NewtonActuatorControl(ArticulationActuatorControl):
         Newton merges structurally identical actuators across groups and articulations, so an
         actuator belongs here when any of its DOFs belongs to one of this articulation's BAM groups.
         """
-        adapter = SimulationManager._adapter
+        adapter = self._articulation._backend_manager.backend.actuators
         if adapter is None:
             return []
         owned = []
         for actuator in adapter.actuators:
-            if not isinstance(actuator.drive, DriveBam):
+            if not isinstance(actuator.control, DriveBam):
                 continue
             local_dofs = set((actuator.indices.numpy() % adapter.num_joints).tolist())
             names = [name for name, dofs in self._bam_group_dofs.items() if dofs & local_dofs]
@@ -262,7 +272,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
                 that Newton does not use to group actuators.
         """
         for actuator, names in self._bam_actuators():
-            drive = actuator.drive
+            drive = actuator.control
             cfgs = [self._bam_cfgs[name] for name in names]
             settings = {
                 (c.vin_range, c.vin_drop_gain_range, c.stiff_frictionloss, c.backlash_joint_template) for c in cfgs
@@ -295,7 +305,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
         Raises:
             ValueError: If a servo or its play-hinge sibling is missing or not revolute.
         """
-        model = SimulationManager.backend.model
+        model = self._articulation._backend_manager.backend.model
         q_start = model.joint_q_start.numpy()
         qd_start = model.joint_qd_start.numpy()
         joint_types = model.joint_type.numpy()
@@ -313,7 +323,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             if twin is None or joint_types[twin] != JointType.REVOLUTE:
                 raise ValueError(f"BAM backlash requires a revolute sibling play hinge: {twin_label}")
             indices.append(int(q_start[twin]))
-        actuator.drive.backlash_pos_indices = wp.array(indices, dtype=wp.uint32, device=self.device)
+        actuator.control.backlash_pos_indices = wp.array(indices, dtype=wp.uint32, device=self.device)
 
     def _bind_bam_actuators(self) -> None:
         """Bind this articulation's BAM actuators to the MJWarp solver, once per Newton actuator.
@@ -324,28 +334,33 @@ class NewtonActuatorControl(ArticulationActuatorControl):
         Raises:
             ValueError: If the active solver is not MJWarp or runs CPU MuJoCo (``use_mujoco_cpu=True``).
         """
-        solver = SimulationManager._solver
+        solver = self._articulation._backend_manager.backend.solver
         if not MjWarpActuatorBridge.is_available(solver):
             raise ValueError(
                 "BAM actuators require Newton's MJWarp solver (MJWarpSolverCfg with use_mujoco_cpu=False)."
             )
-        model = SimulationManager.backend.model
+        model = self._articulation._backend_manager.backend.model
         for actuator, names in self._bam_actuators():
-            drive = actuator.drive
+            drive = actuator.control
             if drive.external_torque is not None:
                 continue
             # Start-up sampling already checked that the groups sharing this actuator agree.
             cfg = self._bam_cfgs[names[0]]
             if drive.has_backlash:
+                if cfg.backlash_joint_template is None:
+                    raise ValueError(
+                        f"BAM groups {names} drive USD actuators that model gearbox backlash; set"
+                        " 'backlash_joint_template' to the name of each servo's play hinge."
+                    )
                 self._bind_bam_backlash(actuator, cfg.backlash_joint_template)
             bridge = MjWarpActuatorBridge(solver, model, actuator.indices, self.device)
             drive.external_torque = wp.zeros(actuator.num_actuators, dtype=wp.float32, device=self.device)
             if cfg.stiff_frictionloss:
                 bridge.stiffen_friction_constraint()
-            SimulationManager.register_pre_actuator_callback(
+            self._articulation._backend_manager.register_pre_actuator_callback(
                 lambda bridge=bridge, out=drive.external_torque: bridge.gather_external_torque(out)
             )
-            SimulationManager.register_post_actuator_callback(
+            self._articulation._backend_manager.register_post_actuator_callback(
                 lambda bridge=bridge, drive=drive: bridge.publish_dof_friction(drive.friction_budget)
             )
 

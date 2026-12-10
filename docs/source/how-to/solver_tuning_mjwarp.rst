@@ -27,9 +27,9 @@ invalid asset or controller.
 
 Use maintained task configurations as evidence for a similar workload, not as
 defaults to copy. For example, compare the small
-`Cartpole configuration <https://github.com/isaac-sim/IsaacLab/blob/develop/source/isaaclab_tasks/isaaclab_tasks/core/cartpole/cartpole_direct_env_cfg.py>`__
+:isaaclab-source:`Cartpole configuration <source/isaaclab_tasks/isaaclab_tasks/core/cartpole/cartpole_direct_env_cfg.py>`
 with the contact-rich
-`Allegro Hand configuration <https://github.com/isaac-sim/IsaacLab/blob/develop/source/isaaclab_tasks/isaaclab_tasks/core/reorient/config/allegro_hand/allegro_hand_common.py>`__.
+:isaaclab-source:`Allegro Hand configuration <source/isaaclab_tasks/isaaclab_tasks/core/reorient/config/allegro_hand/allegro_hand_common.py>`.
 Their values only apply after validating the new task's reset and contact
 distribution.
 
@@ -67,6 +67,16 @@ rows per environment; contacts can consume multiple rows, and joint limits,
 drives, equality constraints, and mimic constraints also consume rows. Do not
 derive ``njmax`` directly from ``nconmax``.
 
+With ``NewtonCfg.debug_mode=True`` and the GPU MJWarp backend
+(``MJWarpSolverCfg.use_mujoco_cpu=False``), the MJWarp driver reports capacity
+overflow and names the exhausted buffer: ``nconmax``, ``njmax`` / ``njmax_nnz``,
+the collision pipeline's ``rigid_contact_max``, and MuJoCo Warp's broadphase,
+narrowphase, CCD, height-field, and related buffers. Each buffer is reported
+once per solver instance. Overflow flags accumulate across all solver substeps on
+the device and are checked on the host after a completed step or outer CUDA graph
+replay. This adds a device-to-host synchronization in debug mode. MJWarp entries
+inside coupled solvers are not covered.
+
 Increase the relevant capacity when diagnostics show an overflow, contacts
 disappear in dense states, or behavior changes with object count. Measure the
 worst case across resets and randomized scenes, add task-specific headroom, and
@@ -102,9 +112,13 @@ drive stiffness.
 Tune friction and contact behavior
 ----------------------------------
 
-Try the :ref:`interactive friction demo <interactive-demo-rigid-friction>` to
-adjust a box's friction on an incline and compare its sliding motion with two
-fixed references.
+Adjust a box's friction on an incline and compare its sliding motion with two
+fixed references in this compact MJWarp scene.
+
+.. isaaclab-demos:: rigid_friction
+   :title: Explore sliding friction
+   :physics: rigid
+   :activity: tuning
 
 Validate colliders, contact locations, normal force, material friction, and
 ``condim`` before changing global friction settings. ``cone`` selects the
@@ -141,16 +155,21 @@ Optimize only after validation
 
 After the task is stable over its full distribution, measure the cost of each
 change and retain only work that improves the recorded outcome. Reduce excess
-capacity, line-search work, collision refresh, substeps, and state
-synchronization frequency one at a time.
+capacity, line-search work, collision refresh, and substeps one at a time.
 
 ``ccd_iterations`` is a GJK/EPA collision-convergence cap, not a PhysX-style
 continuous-collision-detection switch. Increase it only for a warning or a
-reproducible complex-geometry collision failure. Keep
-``update_data_interval=1`` until resets, Newton-side state writes, contact
-reporting, and sensors are verified; a larger interval reduces synchronization
-work but can expose stale data. ``save_to_mjcf``, ``use_mujoco_cpu``, and
+reproducible complex-geometry collision failure. ``save_to_mjcf``, ``use_mujoco_cpu``, and
 ``disable_contacts`` are diagnostic tools, not production tuning targets.
+
+Newton synchronizes state into MuJoCo on every solver step; ``update_data_interval``
+has been removed from ``MJWarpSolverCfg``. The ignored ``ls_parallel`` option has
+also been removed; use ``ls_iterations`` to tune iterative line search. World separation
+is inferred from the model. The native MuJoCo CPU backend requires a single-world model.
+State writes through Isaac Lab's asset APIs flag affected worlds for forward kinematics
+and clear their solver history at the next ``forward()`` or physics-step boundary.
+Raw Newton state writes must also flag the manager's reset masks through
+``sim.backend_manager.invalidate_fk()``.
 
 The diagnose-first order is: validate the model and fixed reproduction; choose
 timestep and substeps; size capacities; validate convergence; tune contact

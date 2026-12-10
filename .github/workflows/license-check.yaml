@@ -53,7 +53,10 @@ jobs:
       uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
       with:
         python-version: '3.12'
-        enable-cache: true
+        # This workflow runs only on pull requests, so a saved uv cache (~2 GB) is scoped to one pull request
+        # and no other pull request can restore it. Each copy evicts the shared Warp and OVRTX caches from
+        # the repository's 10 GB cache budget, and a restored copy does not shorten the install.
+        enable-cache: false
 
     - name: Install dependencies with uv
       env:
@@ -62,7 +65,7 @@ jobs:
         ISAACSIM_ACCEPT_EULA: YES
       run: |
         bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" \
-          uv sync --extra all --extra isaacsim --extra dev --extra rlinf --extra mimic
+          uv sync --extra all --extra isaacsim --extra dev --extra rlinf --extra mimic --extra newton-neural
         # ``[tool.uv.pip] prerelease = "allow"`` lets unpinned tools float onto
         # prereleases. pip-licenses 6.0.0a1 reports an empty License where 5.x reports
         # ``UNKNOWN``, which license-exceptions.json keys on, and joins multi-license
@@ -181,12 +184,21 @@ jobs:
           echo "::error::Missing Isaac Sim image configuration in $config"
           exit 1
         fi
-        image_tag="isaac-lab-ci:pr-${{ github.event.pull_request.number }}-${{ github.sha }}"
+        # build.yaml pushes its CI image under the unsuffixed tag in the same ECR repository.
+        image_tag="isaac-lab-ci:pr-${{ github.event.pull_request.number }}-${{ github.sha }}-base"
         echo "base_image=${base_image}:${base_tag}" >> "$GITHUB_OUTPUT"
         echo "base_image_name=${base_image}" >> "$GITHUB_OUTPUT"
         echo "base_image_tag=${base_tag}" >> "$GITHUB_OUTPUT"
         echo "image_tag=${image_tag}" >> "$GITHUB_OUTPUT"
 
+    - name: Set up uv
+      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      with:
+        # As above, a pull request's uv cache cannot serve any other pull request.
+        enable-cache: false
+
+    # The only x86 build of the base image, so it checks for bundled files that break Isaac Sim
+    # imports (nvbugs 6343978).
     - name: Build or fetch Isaac Lab image
       uses: ./.github/actions/ecr-build-push-pull
       with:
@@ -195,6 +207,7 @@ jobs:
         isaacsim-version: ${{ steps.config.outputs.base_image_tag }}
         dockerfile-path: docker/Dockerfile.base
         cache-tag: cache-base
+        verify-test-path: docker/test/test_image_invariants.py
 
     - name: Log in to NGC for the base image
       uses: ./.github/actions/_lib/setup-docker-config
@@ -227,12 +240,28 @@ jobs:
       shell: bash
       run: docker pull "${{ steps.config.outputs.base_image }}"
 
+    # setup-trivy downloads through get.trivy.dev, which these runners cannot resolve.
+    - name: Install Trivy from GitHub release
+      shell: bash
+      run: |
+        set -euo pipefail
+        trivy_dir="$(mktemp -d "${RUNNER_TEMP}/trivy.XXXXXX")"
+        archive="${trivy_dir}/trivy.tar.gz"
+        curl --fail --show-error --location --retry 3 --connect-timeout 30 --max-time 180 \
+          https://github.com/aquasecurity/trivy/releases/download/v0.70.0/trivy_0.70.0_Linux-64bit.tar.gz \
+          --output "$archive"
+        echo "8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9  $archive" | sha256sum --check
+        tar -xzf "$archive" -C "$trivy_dir" trivy
+        "${trivy_dir}/trivy" --version
+        echo "$trivy_dir" >> "$GITHUB_PATH"
+
     - name: Scan Isaac Sim base dependency licenses
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
       env:
         TRIVY_PKG_TYPES: os,library
         TRIVY_SKIP_VERSION_CHECK: true
       with:
+        skip-setup-trivy: true
         scan-type: image
         image-ref: ${{ steps.config.outputs.base_image }}
         scanners: license
@@ -248,6 +277,7 @@ jobs:
         TRIVY_PKG_TYPES: os,library
         TRIVY_SKIP_VERSION_CHECK: true
       with:
+        skip-setup-trivy: true
         scan-type: image
         image-ref: ${{ steps.config.outputs.image_tag }}
         scanners: license
@@ -256,7 +286,6 @@ jobs:
         exit-code: '0'
         severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
         timeout: 30m
-        skip-setup-trivy: true
 
     - name: Verify standalone FFmpeg is not distributed
       shell: bash
@@ -310,6 +339,7 @@ jobs:
           "apache-2.0"
           "apache-2.0 and cnri-python"
           "apache-2.0 and mit"
+          "apache-2.0 or bsd-2-clause"
           "apache-2.0 with llvm-exception"
           "bsd-0-clause"
           "bsd-1-clause"

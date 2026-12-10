@@ -38,8 +38,8 @@ import warp as wp
 from isaaclab_newton.assets import Articulation
 from isaaclab_newton.assets.articulation.actuator_control import NewtonActuatorControl
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg
-from isaaclab_newton.physics import NewtonManager as SimulationManager
 from newton import JointTargetMode, JointType, ModelBuilder
+from newton.actuators import ActuatorControlNeuralLSTM, CommandInterfaceDelay
 from newton.solvers import SolverMuJoCo
 from newton_test_utils import NUM_ENVS, local_usd, newton_sim_cfg, spawn_assets
 
@@ -47,6 +47,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.actuators import (
     ActuatorBaseCfg,
     DCMotorCfg,
+    DelayedImplicitActuatorCfg,
     DelayedPDActuatorCfg,
     IdealPDActuatorCfg,
     ImplicitActuator,
@@ -54,7 +55,7 @@ from isaaclab.actuators import (
 )
 from isaaclab.actuators.actuator_net_cfg import ActuatorNetLSTMCfg, ActuatorNetMLPCfg
 from isaaclab.actuators.actuator_pd_cfg import RemotizedPDActuatorCfg
-from isaaclab.actuators.newton import read_group_parameter
+from isaaclab.actuators.newton import read_group_parameter, write_group_parameter
 from isaaclab.actuators.newton.kernels import sync_torque_telemetry
 from isaaclab.assets import ArticulationCfg
 from isaaclab.sim import SimulationContext, build_simulation_context
@@ -69,13 +70,14 @@ from isaaclab.test.utils.actuator_equivalence import (
     build_dr_term,
     make_dummy_lstm_checkpoint,
     make_dummy_mlp_checkpoint,
+    make_newton_lstm_checkpoint,
 )
 from isaaclab.test.utils.articulation_ordering import assert_articulation_ordering_trace_matches
 from isaaclab.utils import replace
 
 from isaaclab_assets.robots.spot import joint_parameter_lookup as SPOT_KNEE_LOOKUP
 
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -203,6 +205,19 @@ class _Island:
 def _islands(mlp_path: str | None = None, lstm_path: str | None = None) -> dict[str, _Island]:
     """Return the actuator islands, with the neural island when the network checkpoints are given."""
     islands = {
+        "delayed_implicit": _Island(
+            {
+                "all": DelayedImplicitActuatorCfg(
+                    joint_names_expr=[".*"],
+                    stiffness=40.0,
+                    damping=5.0,
+                    min_delay=2,
+                    max_delay=2,
+                )
+            },
+            usd="fixed_cartpole.usda",
+            newton_only=True,
+        ),
         "ideal": _Island(IDEAL_PD_ACTUATORS),
         "ideal_reordered": _Island(IDEAL_PD_ACTUATORS, joint_ordering=_LEG_REORDERED_JOINT_NAMES),
         "cartpole": _Island(CARTPOLE_EXPLICIT_ACTUATORS, usd="fixed_cartpole.usda"),
@@ -283,12 +298,12 @@ def _run(
         articulation.reset()
 
     if use_newton_actuators and decimation > 1:
-        SimulationManager.set_decimation(decimation)
+        sim.backend_manager.set_decimation(decimation)
     handles_dec = (
         use_newton_actuators
         and decimation > 1
-        and SimulationManager._is_all_graphable()
-        and SimulationManager._decimation > 1
+        and sim.backend_manager.handles_decimation()
+        and sim.backend_manager._decimation > 1
     )
 
     results = {}
@@ -375,9 +390,9 @@ def _run(
                     actuator_info.append(
                         {
                             "group": group_name,
-                            "drive_type": type(act.drive).__name__,
+                            "drive_type": type(act.control).__name__,
                             "clamping_types": sorted(type(c).__name__ for c in (act.clamping or [])),
-                            "has_delay": act.delay is not None,
+                            "has_delay": isinstance(act.command_interface, CommandInterfaceDelay),
                         }
                     )
         results[name]["actuator_info"] = actuator_info
@@ -411,6 +426,64 @@ def _record_lab_state_reset(run: _Run) -> dict[str, tuple[torch.Tensor, torch.Te
         )
         recorded[name] = (actuator.computed_effort.clone(), demand)
     return recorded
+
+
+def _record_native_masked_reset(articulation: Articulation) -> dict[str, list[torch.Tensor]]:
+    """Reset the Newton LSTM state of environment 0 through the actuator collection, eagerly and from a CUDA graph.
+
+    Every reset starts from the rolled-out state. The graph is replayed with the recorded mask, then again after the
+    mask moves to environment 1. Each state array is recorded with the environment of each of its actuator columns.
+    """
+    adapter = articulation.newton_actuator_adapter
+    pairs = [
+        (actuator, state)
+        for states in (adapter._states_a, adapter._states_b)
+        for actuator, state in zip(adapter.actuators, states)
+        if isinstance(actuator.control, ActuatorControlNeuralLSTM)
+    ]
+    assert pairs, "expected the ONNX network to run as a Newton LSTM drive"
+    arrays = [
+        wp.to_torch(array) for _, state in pairs for array in (state.control_state.hidden, state.control_state.cell)
+    ]
+    columns_env = [
+        torch.as_tensor(actuator.indices.numpy().astype(np.int64), device=articulation.device) // adapter.num_joints
+        for actuator, _ in pairs
+        for _ in range(2)
+    ]
+
+    def snapshot() -> list[torch.Tensor]:
+        wp.synchronize()
+        return [array.clone() for array in arrays]
+
+    def restore(saved: list[torch.Tensor]) -> None:
+        for array, value in zip(arrays, saved):
+            array.copy_(value)
+        wp.synchronize()
+
+    env_mask = torch.arange(NUM_ENVS, device=articulation.device) == 0
+    mask = wp.from_torch(env_mask, dtype=wp.bool)
+    before = snapshot()
+    articulation.actuators.reset(env_mask=mask)
+    eager = snapshot()
+    restore(before)
+    with wp.ScopedCapture(device=articulation.device) as capture:
+        articulation.actuators.reset(env_mask=mask)
+    recorded = snapshot()
+    wp.capture_launch(capture.graph)
+    replayed = snapshot()
+    restore(before)
+    env_mask.copy_(torch.arange(NUM_ENVS, device=articulation.device) == 1)
+    wp.synchronize()
+    wp.capture_launch(capture.graph)
+    moved = snapshot()
+    return {
+        "columns_env": columns_env,
+        "before": before,
+        "eager": eager,
+        "recorded": recorded,
+        "replayed": replayed,
+        "moved": moved,
+    }
 
 
 @pytest.fixture(scope="module", params=test_devices(DeviceScope.CUDA))
@@ -450,7 +523,51 @@ def decimated_runs(device: str) -> dict[str, dict]:
 
 
 @pytest.fixture(scope="module")
-def newton_run(device: str, lab_run: dict, decimated_runs: dict) -> Iterator[_Run]:
+def decimated_onnx_runs(device: str, tmp_path_factory) -> dict:
+    """Roll out an ONNX LSTM in Newton's layout with decimation 3 and CUDA-graph capture on both execution paths, then
+    record a masked reset of the Newton path's actuator state."""
+    runs = {}
+    # each failure is raised by the tests that read it, so the tests of the fixtures depending on this one still run
+    try:
+        onnx_path = make_newton_lstm_checkpoint(str(tmp_path_factory.mktemp("onnx_lstm")))
+        actuators = {
+            "lstm_legs": ActuatorNetLSTMCfg(
+                joint_names_expr=[".*HFE"],
+                network_file=onnx_path,
+                saturation_effort=120.0,
+                actuator_effort_limit=80.0,
+                actuator_velocity_limit=7.5,
+            ),
+            "pd_legs": IdealPDActuatorCfg(
+                joint_names_expr=[".*HAA", ".*KFE"], stiffness=40.0, damping=5.0, actuator_effort_limit=80.0
+            ),
+        }
+        for use_newton_actuators in (False, True):
+            sim_cfg = newton_sim_cfg(
+                device,
+                dt=1.0 / 100.0,
+                use_newton_actuators=use_newton_actuators,
+                solver_cfg=_solver_cfg(),
+                num_substeps=2,
+                use_cuda_graph=True,
+            )
+            with build_simulation_context(sim_cfg=sim_cfg) as sim:
+                islands = {"onnx_lstm": _Island(actuators, ramp_targets=True)}
+                run = _run(sim, islands, use_newton_actuators, dt=1.0 / 100.0, num_steps=5, decimation=3)
+                runs["newton" if use_newton_actuators else "lab"] = run.results["onnx_lstm"]
+                if use_newton_actuators:
+                    runs["graphs"] = sorted(map(str, sim.backend_manager.backend.graphs))
+                    try:
+                        runs["masked_reset"] = _record_native_masked_reset(run.articulations["onnx_lstm"])
+                    except Exception as error:
+                        runs["masked_reset"] = error
+    except Exception as error:
+        runs["error"] = error
+    return runs
+
+
+@pytest.fixture(scope="module")
+def newton_run(device: str, lab_run: dict, decimated_runs: dict, decimated_onnx_runs: dict) -> Iterator[_Run]:
     """Roll out every island on the Newton actuator path and keep the scene alive.
 
     Depends on the Lab-path and decimated runs so their scenes are built and closed first.
@@ -504,6 +621,7 @@ def _make_target_mode_builder(
     sim._backend_registry = []
     monkeypatch.setattr(sim_utils.SimulationContext, "instance", lambda: sim)
     builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=sim.cfg.physics))
+    sim.backend_manager = SimpleNamespace(builder=builder)
     inertia = wp.mat33(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
     parent = -1
     joint_ids = []
@@ -549,8 +667,10 @@ def test_prepare_native_actuators_activates_only_explicit_groups(monkeypatch, ac
         find_joints=lambda _: ([0], ["joint"]),
         write_joint_stiffness_to_sim_index=lambda **_: gain_writes.append("stiffness"),
         write_joint_damping_to_sim_index=lambda **_: gain_writes.append("damping"),
+        _backend_manager=SimpleNamespace(
+            backend=None, activate_newton_actuator_path=lambda: activation_calls.append(True)
+        ),
     )
-    monkeypatch.setattr(SimulationManager, "activate_newton_actuator_path", lambda: activation_calls.append(True))
 
     control = NewtonActuatorControl(articulation)
     group_name = "explicit" if expected_native_groups else "implicit"
@@ -781,6 +901,61 @@ def test_decimated_remotized_pd_matches_lab_actuators(decimated_runs: dict) -> N
     _assert_equivalent(decimated_runs["lab"], decimated_runs["newton"])
 
 
+def test_decimated_onnx_lstm_runs_in_newton_step_graph_like_the_lab_actuator(decimated_onnx_runs: dict) -> None:
+    """An ONNX LSTM in Newton's layout runs inside Newton's step graph (decimation 3, recorded and replayed), and Isaac
+    Lab's actuator reading the same file reproduces its trajectories and torques."""
+    if "error" in decimated_onnx_runs:
+        raise decimated_onnx_runs["error"]
+    assert decimated_onnx_runs["graphs"] == ["('simulate', 3)"]
+    _assert_equivalent(decimated_onnx_runs["lab"], decimated_onnx_runs["newton"])
+
+
+def test_onnx_lstm_masked_reset_replays_from_a_cuda_graph_like_the_eager_reset(decimated_onnx_runs: dict) -> None:
+    """On the Newton path, the actuator collection's masked reset records into a CUDA graph without running. Each
+    replay zeroes the LSTM state of the environments the mask selects at replay time, as the eager reset does, and
+    keeps the other environments' state."""
+    if "error" in decimated_onnx_runs:
+        raise decimated_onnx_runs["error"]
+    reset = decimated_onnx_runs["masked_reset"]
+    if isinstance(reset, Exception):
+        raise reset
+    for i, columns_env in enumerate(reset["columns_env"]):
+        before = reset["before"][i]
+        env_0, env_1 = columns_env == 0, columns_env == 1
+        assert before[:, env_0].abs().sum() > 0 and before[:, env_1].abs().sum() > 0
+        torch.testing.assert_close(reset["recorded"][i], before, rtol=0, atol=0)
+        torch.testing.assert_close(reset["replayed"][i], reset["eager"][i], rtol=0, atol=0)
+        for state, reset_envs, kept_envs in ((reset["replayed"][i], env_0, env_1), (reset["moved"][i], env_1, env_0)):
+            assert torch.all(state[:, reset_envs] == 0)
+            torch.testing.assert_close(state[:, kept_envs], before[:, kept_envs], rtol=0, atol=0)
+
+
+def test_delayed_implicit_keeps_physics_step_delay_beside_native_articulation(newton_run: _Run) -> None:
+    delayed = newton_run.articulations["delayed_implicit"]
+    delayed.reset()
+    manager = newton_run.sim.backend_manager
+    previous_decimation = manager._decimation
+    manager.set_decimation(4)
+    steps_per_call = 4 if manager.handles_decimation() else 1
+    samples = []
+    try:
+        for policy_step in range(4):
+            delayed.actuators.target_command.set_position_index(
+                value=torch.full_like(delayed.data.joint_pos.torch, float(policy_step))
+            )
+            for _ in range(4 // steps_per_call):
+                for articulation in newton_run.articulations.values():
+                    articulation.write_data_to_sim()
+                samples.append(delayed.actuators.output_command.position.torch[0, 0].clone())
+                newton_run.sim.step()
+                for articulation in newton_run.articulations.values():
+                    articulation.update(DT * steps_per_call)
+    finally:
+        manager.set_decimation(previous_decimation)
+    expected = torch.tensor([0.0] * 6 + [1.0] * 4 + [2.0] * 4 + [3.0] * 2, device=delayed.device)
+    torch.testing.assert_close(torch.stack(samples), expected)
+
+
 def test_dc_motor_clamp_binds(lab_run: dict, newton_run: _Run) -> None:
     """The saturating DC motor clamps on both paths, so the equivalence can detect missing clamping."""
     for result in (lab_run["results"]["dc_motor"], newton_run.results["dc_motor"]):
@@ -793,10 +968,10 @@ def test_dc_motor_clamp_binds(lab_run: dict, newton_run: _Run) -> None:
 @pytest.mark.parametrize(
     "island, group_names, drive_type, clamping, has_delay",
     [
-        ("delayed", ("legs",), "DrivePD", None, True),
-        ("remotized", ("knees",), "DrivePD", "ClampingPositionBased", True),
-        ("neural", ("mlp_legs",), "DriveNeuralMLP", "ClampingDCMotor", False),
-        ("neural", ("lstm_legs",), "DriveNeuralLSTM", "ClampingDCMotor", False),
+        ("delayed", ("legs",), "ActuatorControlPD", None, True),
+        ("remotized", ("knees",), "ActuatorControlPD", "ClampingPositionBased", True),
+        ("neural", ("mlp_legs",), "ActuatorControlNeuralMLP", "ClampingEffortSpeed", False),
+        ("neural", ("lstm_legs",), "ActuatorControlNeuralLSTM", "ClampingEffortSpeed", False),
     ],
     ids=["delayed_pd", "remotized_pd", "mlp", "lstm"],
 )
@@ -861,7 +1036,7 @@ def test_write_data_to_sim_writes_joint_targets_in_backend_order(newton_run: _Ru
 
 
 def test_newton_native_actuator_gain_write_maps_public_joint_subset_to_backend(newton_run: _Run) -> None:
-    """Map selected public joint IDs to Newton-controller columns."""
+    """Map selected group-local joint IDs to Newton drive columns under a permuted public joint order."""
     articulation = newton_run.articulations["ideal_reordered"]
     assert articulation.joint_ordering is not None
     assert articulation.newton_actuator_adapter is not None
@@ -869,8 +1044,10 @@ def test_newton_native_actuator_gain_write_maps_public_joint_subset_to_backend(n
     def gather_stiffness() -> torch.Tensor:
         stiffness = torch.zeros((articulation.num_instances, articulation.num_joints), device=articulation.device)
         for actuator in articulation.newton_actuator_adapter.actuators:
-            if hasattr(actuator.drive, "kp"):
-                stiffness += wp.to_torch(articulation.root_view.get_actuator_parameter(actuator, actuator.drive, "kp"))
+            if hasattr(actuator.control, "kp"):
+                stiffness += wp.to_torch(
+                    articulation.root_view.get_actuator_parameter(actuator, actuator.control, "kp")
+                )
         return stiffness
 
     stiffness_before = gather_stiffness()
@@ -878,8 +1055,9 @@ def test_newton_native_actuator_gain_write_maps_public_joint_subset_to_backend(n
     joint_ids = torch.tensor([1, 3, 4], device=articulation.device, dtype=torch.long)
     stiffness = torch.tensor([[101.0, 103.0, 104.0]], device=articulation.device)
 
-    with pytest.warns(DeprecationWarning, match="write_actuator_stiffness_to_sim"):
-        articulation.write_actuator_stiffness_to_sim(stiffness=stiffness, env_ids=env_ids, joint_ids=joint_ids)
+    write_group_parameter(
+        articulation.actuators, "legs", "drive", "kp", stiffness, env_ids=env_ids, joint_ids=joint_ids
+    )
 
     backend_joint_ids = torch.tensor(
         articulation.joint_ordering.user_to_backend_indices, device=articulation.device, dtype=torch.long
@@ -906,7 +1084,7 @@ def test_randomize_actuator_gains_reaches_newton_controllers(newton_run: _Run) -
         "cartpole": (newton_run.articulations["cartpole"], "all_joints"),
     }
     legs = groups["legs"][0]
-    assert SimulationManager._adapter is not None
+    assert newton_run.sim.backend_manager.backend.actuators is not None
 
     def gains(name: str) -> torch.Tensor:
         """Return the ``(kp, kd)`` gains of one articulation's actuator group, shape ``(2, num_envs, num_joints)``."""
@@ -949,21 +1127,23 @@ def test_newton_state_reset_isolated_to_reset_env(newton_run: _Run) -> None:
     islands' actuators share its state buffers; their state is not part of this articulation's contract.
     """
     articulation = newton_run.articulations["delayed"]
-    adapter = SimulationManager._adapter
+    adapter = newton_run.sim.backend_manager.backend.actuators
     assert adapter is not None
     own_actuators = []
     for group_name in articulation.actuators._native_group_names:
         group_actuators = articulation.actuators[group_name]
         own_actuators.extend(group_actuators if isinstance(group_actuators, tuple) else (group_actuators,))
-    stateful_pairs = [
-        (act, st)
+    delay_states = [
+        (act, st.command_interface_state)
         for act, st in zip(adapter.actuators, adapter._states_a)
-        if any(act is own for own in own_actuators) and st is not None and st.delay_state is not None
+        if any(act is own for own in own_actuators)
+        and st is not None
+        and isinstance(st.command_interface_state, CommandInterfaceDelay.State)
     ]
-    assert len(stateful_pairs) > 0, "expected at least one DelayedPD actuator with delay_state"
+    assert delay_states, "expected at least one DelayedPD actuator with delay state"
 
-    for act, state in stateful_pairs:
-        pushes_before = state.delay_state.num_pushes.numpy()
+    for act, delay_state in delay_states:
+        pushes_before = delay_state.num_pushes.numpy()
         assert (pushes_before > 0).all(), "expected non-zero num_pushes for all DOFs after warmup"
 
     articulation.reset(env_ids=torch.tensor([0], device=articulation.device, dtype=torch.long))
@@ -971,8 +1151,8 @@ def test_newton_state_reset_isolated_to_reset_env(newton_run: _Run) -> None:
     # Map each entry of ``act.indices`` to its env via the adapter's per-env DOF count. The adapter is
     # model-wide (includes free-joint DOFs on floating-base articulations), so ``adapter.num_joints`` is the
     # stride.
-    for act, state in stateful_pairs:
-        pushes_after = state.delay_state.num_pushes.numpy()
+    for act, delay_state in delay_states:
+        pushes_after = delay_state.num_pushes.numpy()
         indices_np = act.indices.numpy()
         for i, global_dof in enumerate(indices_np):
             env = int(global_dof) // adapter.num_joints

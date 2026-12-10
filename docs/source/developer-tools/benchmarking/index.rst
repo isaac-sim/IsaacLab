@@ -8,8 +8,7 @@
 Benchmarking
 ============
 
-Measure Isaac Lab workloads, compare changes, and catch performance
-regressions with the benchmark CLI and Python API.
+Measure workload performance and compare changes with the benchmark CLI or Python API.
 
 Run a benchmark
 ---------------
@@ -25,8 +24,7 @@ after 50 warm-up steps and prints a summary:
        --warmup_steps 50 \
        --num_steps 1000 \
        --benchmark_formatter summary \
-       --output_path ./benchmark_results \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results
 
 Choose a workflow
 -----------------
@@ -68,8 +66,10 @@ Use the same workload, hardware, software revision, and measurement mode on
 both sides of a comparison. The detailed guides define each timing boundary
 and the provenance required for a valid result.
 
-Guides
-------
+.. _guides:
+
+Where to go next
+----------------
 
 .. grid:: 1 1 3 3
    :gutter: 2

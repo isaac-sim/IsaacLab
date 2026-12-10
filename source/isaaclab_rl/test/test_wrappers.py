@@ -45,7 +45,7 @@ def _wrap_env(library: str, env: Any, device: str | None = None) -> Any:
 
 
 @pytest.fixture
-def raw_env(task: str, finite_horizon: bool, compute_final_obs: bool) -> Iterator[Any]:
+def raw_env(library: str, task: str, finite_horizon: bool, compute_final_obs: bool) -> Iterator[Any]:
     import gymnasium as gym
     from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 
@@ -60,6 +60,13 @@ def raw_env(task: str, finite_horizon: bool, compute_final_obs: bool) -> Iterato
     cfg.seed = 42
     cfg.is_finite_horizon = finite_horizon
     cfg.compute_final_obs = compute_final_obs
+    if library in ("rsl_rl", "rl_games", "sb3") and task == "Isaac-Cartpole" and not finite_horizon:
+        from isaaclab.managers import TerminationTermCfg
+
+        def simultaneous_failure(env: Any) -> torch.Tensor:
+            return (env.episode_length_buf >= _EPISODE_STEPS) & (torch.arange(env.num_envs, device=env.device) == 0)
+
+        cfg.terminations.simultaneous_failure = TerminationTermCfg(func=simultaneous_failure)
     with launch_simulation(cfg):
         env = gym.make(task, cfg=cfg)
         try:
@@ -74,9 +81,10 @@ def raw_env(task: str, finite_horizon: bool, compute_final_obs: bool) -> Iterato
     ("library", "finite_horizon", "task", "wrapper_device", "compute_final_obs"),
     [
         ("rsl_rl", False, "Isaac-Cartpole", None, False),
-        ("rsl_rl", True, "Isaac-Cartpole-Direct", None, False),
+        ("rsl_rl", True, "Isaac-Cartpole-Direct", None, True),
         ("rl_games", False, "Isaac-Cartpole", None, False),
         ("sb3", False, "Isaac-Cartpole", None, False),
+        ("sb3", True, "Isaac-Cartpole-Direct", None, False),
         ("skrl", False, "Isaac-Cartpole-Direct", None, False),
         ("torchrl", False, "Isaac-Cartpole", None, True),
         ("torchrl", True, "Isaac-Cartpole-Direct", "cpu", True),
@@ -84,12 +92,13 @@ def raw_env(task: str, finite_horizon: bool, compute_final_obs: bool) -> Iterato
     ],
 )
 def test_wrapper_reset_step_and_timeout(
-    library: str, finite_horizon: bool, wrapper_device: str | None, compute_final_obs: bool, raw_env: Any
+    library: str, finite_horizon: bool, task: str, wrapper_device: str | None, compute_final_obs: bool, raw_env: Any
 ) -> None:
     if library == "sb3":
         assert not raw_env.unwrapped.single_action_space.is_bounded("both")
     env = _wrap_env(library, raw_env, device=wrapper_device)
     if library == "sb3":
+        env.fast_variant = not finite_horizon
         # SB3 sees normalized bounds without modifying the underlying environment.
         np.testing.assert_array_equal(env.action_space.low, -1.0)
         np.testing.assert_array_equal(env.action_space.high, 1.0)
@@ -121,7 +130,7 @@ def test_wrapper_reset_step_and_timeout(
         _assert_observation_buffer(env)
     saw_done = False
     with torch.inference_mode():
-        for _ in range(_EPISODE_STEPS + 1):
+        for step in range(_EPISODE_STEPS + 1):
             actions = torch.zeros((_NUM_ENVS, 1), device=raw_env.unwrapped.device)
             transition = env.step(actions.cpu().numpy() if library == "sb3" else actions)
             _assert_finite(transition)
@@ -132,12 +141,17 @@ def test_wrapper_reset_step_and_timeout(
             saw_done |= bool(dones.any())
             if library == "rsl_rl":
                 _assert_observation_buffer(env)
+                if compute_final_obs and bool(dones.any()):
+                    assert isinstance(extras[0]["final_obs"], TensorDict)
+                    assert extras[0]["final_obs"].batch_size == torch.Size([_NUM_ENVS])
+            if library in ("rsl_rl", "rl_games"):
                 assert ("time_outs" in extras[0]) is not finite_horizon
                 if not finite_horizon:
-                    torch.testing.assert_close(extras[0]["time_outs"], raw_env.unwrapped.reset_time_outs)
+                    assert extras[0]["time_outs"].tolist() == [False, step == _EPISODE_STEPS - 1]
             elif library == "sb3" and bool(dones.any()):
                 for index in np.flatnonzero(dones):
                     assert extras[0][index]["terminal_observation"] is not None
+                    assert extras[0][index]["TimeLimit.truncated"] is (False, not finite_horizon)[index]
     assert saw_done, "The short episode must exercise automatic reset"
 
 

@@ -19,11 +19,11 @@ parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this m
 parser.add_argument(
     "--physics",
     default="newton_mjwarp",
-    choices=["isaacsim_physx", "newton_mjwarp"],
+    choices=["newton_mjwarp"],
     help="Physics backend.",
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_gl"])
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.log_interval < 1:
     parser.error("--log_interval must be at least 1.")
@@ -32,7 +32,6 @@ if args_cli.max_steps == 0 or args_cli.max_steps < -1:
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
-from isaaclab.physics import PhysicsCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim.spawners.materials import UsdPhysicsRigidBodyMaterialCfg
@@ -79,7 +78,7 @@ class ContactSensorSceneCfg(InteractiveSceneCfg):
         history_length=6,
         debug_vis=True,
         filter_prim_paths_expr=["{ENV_REGEX_NS}/Cube"],
-        track_friction_forces=args_cli.physics == "newton_mjwarp",
+        track_friction_forces=True,
     )
 
     contact_forces_RF = ContactSensorCfg(
@@ -88,7 +87,7 @@ class ContactSensorSceneCfg(InteractiveSceneCfg):
         history_length=6,
         debug_vis=True,
         filter_prim_paths_expr=["{ENV_REGEX_NS}/Cube"],
-        track_friction_forces=args_cli.physics == "newton_mjwarp",
+        track_friction_forces=True,
     )
 
     contact_forces_H = ContactSensorCfg(
@@ -96,7 +95,7 @@ class ContactSensorSceneCfg(InteractiveSceneCfg):
         update_period=0.0,
         history_length=6,
         debug_vis=True,
-        track_friction_forces=args_cli.physics == "newton_mjwarp",
+        track_friction_forces=True,
     )
 
 
@@ -140,8 +139,8 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
 
 def main() -> None:
     """Run the contact-sensor example."""
-    with launch_simulation(cfg=PhysicsCfg(), launcher_args=args_cli) as physics_cfg:
-        sim_cfg = sim_utils.SimulationCfg(dt=0.005, device=args_cli.device, physics=physics_cfg)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005)
+    with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=(3.5, 3.5, 3.5), target=(0.0, 0.0, 0.0))
         scene_cfg = ContactSensorSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)

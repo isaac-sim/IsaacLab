@@ -10,10 +10,14 @@ Internal to those views; nothing here is part of the public :mod:`isaaclab.sim.v
 
 from __future__ import annotations
 
+import collections
+import hashlib
 import itertools
 import logging
 
 import warp as wp
+
+from pxr import UsdGeom
 
 from ...utils.warp import fabric as fabric_utils
 
@@ -32,17 +36,20 @@ class FabricXformSelection:
     """Tagged Fabric selections over a set of prims and their parents, shared by the backend views.
 
     Three selections -- child read-only, child read-write, and parent world -- live for the
-    instance's lifetime, keyed on a per-instance index attribute so their size follows the view
+    instance's lifetime, keyed on a path-derived index attribute so their size follows the view
     rather than the stage. Accessors rebuild the view-index to Fabric-slot mapping from live Fabric
     data, so a bucket reorder can never leave it stale.
+
+    This selection owns matrix initialization. Seed modern Fabric matrices directly; views must not
+    add another USD seed pass or use legacy transform compatibility attributes.
     """
 
     _WORLD_MATRIX_NAME = "omni:fabric:worldMatrix"
     _LOCAL_MATRIX_NAME = "omni:fabric:localMatrix"
 
-    # Uid source for the attribute names; monotonic (not ``id(self)``) so a dead instance's leftover
-    # attributes can never satisfy a live one's selection.
-    _uid_counter = itertools.count()
+    # Live instances per (stage id, path digest); instances over the same prims share their index
+    # attributes, which the last one to close removes.
+    _tag_refs: collections.Counter[tuple[int, str]] = collections.Counter()
 
     def __init__(
         self,
@@ -50,7 +57,6 @@ class FabricXformSelection:
         device: str,
         *,
         owner: str,
-        seed_from_usd: bool,
         skip_missing_prims: bool = False,
     ):
         """Tag the prims, build the selections, and allocate the mapping buffers.
@@ -59,9 +65,6 @@ class FabricXformSelection:
             prim_paths: Prim paths to select, in the owner's view order.
             device: Warp device for the index and slot buffers.
             owner: Owning class name, used in error messages and the attribute namespace.
-            seed_from_usd: Whether to seed both matrices on every prim from USD, for an owner whose
-                source of truth is Fabric. ``False`` seeds only absent attributes, leaving a
-                transform another system drives neither reset nor overwritten.
             skip_missing_prims: Whether prims absent from the Fabric stage are dropped instead of
                 raising, as reported by :attr:`kept_indices`.
 
@@ -76,13 +79,16 @@ class FabricXformSelection:
         except ImportError:
             hierarchy = None
 
-        from ..utils import get_current_stage_id
+        from ..utils import get_current_stage, get_current_stage_id
 
         self._device = device
         self._owner = owner
         self.read_write = False
         self._tagged_prims: list[tuple[str, list]] = []
+        self._tag_key: tuple[int, str] | None = None
 
+        usd_stage = get_current_stage()
+        usd_xforms = UsdGeom.XformCache()
         self.stage = usdrt.Usd.Stage.Attach(get_current_stage_id())
         fabric_id = self.stage.GetFabricId()
         self.fabric_hierarchy = (
@@ -90,10 +96,6 @@ class FabricXformSelection:
             if hierarchy is not None
             else None
         )
-
-        uid = next(FabricXformSelection._uid_counter)
-        self.child_index_attr = f"isaaclab:fabricXform:{uid}:index"
-        self._parent_index_attr = f"isaaclab:fabricXform:{uid}:parentIndex"
 
         if skip_missing_prims:
             self.kept_indices = [i for i, path in enumerate(prim_paths) if self.stage.GetPrimAtPath(path).IsValid()]
@@ -103,17 +105,25 @@ class FabricXformSelection:
             self._prim_paths = list(prim_paths)
         self.count = len(self._prim_paths)
 
+        # Name the index attributes after the ordered prim paths, never after the instance: Fabric
+        # files each distinct set of attributes on a prim as a new bucket type, and fresh names on
+        # every rebuild of a view grow those types until the Fabric hierarchy update faults. Equal
+        # ordered paths get equal tag values, so instances over them can share the attributes.
+        digest = hashlib.sha256("\0".join(self._prim_paths).encode()).hexdigest()[:16]
+        self.child_index_attr = f"isaaclab:fabricXform:{digest}:index"
+        self._parent_index_attr = f"isaaclab:fabricXform:{digest}:parentIndex"
+
         # A zero-prim selection is legal: the owning views allow a pattern that matches nothing, and
         # everything below degenerates to empty selections, buffers, and launches.
         child_parent_paths = [_parent_path(path) for path in self._prim_paths]
-        self.unique_parent_paths = list(dict.fromkeys(child_parent_paths))
-        parent_ordinal = {path: i for i, path in enumerate(self.unique_parent_paths)}
+        unique_parent_paths = list(dict.fromkeys(child_parent_paths))
+        parent_ordinal = {path: i for i, path in enumerate(unique_parent_paths)}
 
         # Tag children and parents with their ordinal and author the matrices the accessors hand
         # out. The tag doubles as the selection filter, so a prim in both groups gets both tags.
-        for paths, index_attr, is_child in (
-            (self._prim_paths, self.child_index_attr, True),
-            (self.unique_parent_paths, self._parent_index_attr, False),
+        for paths, index_attr in (
+            (unique_parent_paths, self._parent_index_attr),
+            (self._prim_paths, self.child_index_attr),
         ):
             group_prims: list = []
             for i, path in enumerate(paths):
@@ -121,22 +131,22 @@ class FabricXformSelection:
                 if not rt_prim.IsValid():
                     raise RuntimeError(f"{owner}: prim '{path}' does not exist in the Fabric stage.")
                 rt_xformable = Rt.Xformable(rt_prim)
-                if seed_from_usd:
-                    rt_xformable.CreateFabricHierarchyWorldMatrixAttr()
-                    rt_xformable.CreateFabricHierarchyLocalMatrixAttr()
-                    rt_xformable.SetLocalXformFromUsd()
-                    rt_xformable.SetWorldXformFromUsd()
-                else:
-                    if not rt_prim.HasAttribute(self._WORLD_MATRIX_NAME):
-                        rt_xformable.CreateFabricHierarchyWorldMatrixAttr()
-                        rt_xformable.SetWorldXformFromUsd()
-                    if is_child and not rt_prim.HasAttribute(self._LOCAL_MATRIX_NAME):
-                        rt_xformable.CreateFabricHierarchyLocalMatrixAttr()
-                        rt_xformable.SetLocalXformFromUsd()
+                if not rt_prim.HasAttribute(self._WORLD_MATRIX_NAME):
+                    matrix = usd_xforms.GetLocalToWorldTransform(usd_stage.GetPrimAtPath(path))
+                    rt_xformable.CreateFabricHierarchyWorldMatrixAttr().Set(
+                        usdrt.Gf.Matrix4d(*itertools.chain.from_iterable(matrix))
+                    )
+                if not rt_prim.HasAttribute(self._LOCAL_MATRIX_NAME):
+                    matrix, _ = usd_xforms.GetLocalTransformation(usd_stage.GetPrimAtPath(path))
+                    rt_xformable.CreateFabricHierarchyLocalMatrixAttr().Set(
+                        usdrt.Gf.Matrix4d(*itertools.chain.from_iterable(matrix))
+                    )
                 rt_prim.CreateAttribute(index_attr, usdrt.Sdf.ValueTypeNames.UInt, custom=True)
                 rt_prim.GetAttribute(index_attr).Set(i)
                 group_prims.append(rt_prim)
             self._tagged_prims.append((index_attr, group_prims))
+        self._tag_key = (get_current_stage_id(), digest)
+        FabricXformSelection._tag_refs[self._tag_key] += 1
 
         matrix = usdrt.Sdf.ValueTypeNames.Matrix4d
         uint_type = usdrt.Sdf.ValueTypeNames.UInt
@@ -155,12 +165,11 @@ class FabricXformSelection:
         # View-side indices are uint32 to match the Fabric ``UInt`` tags; slot buffers must be
         # int32, the only index dtype ``wp.indexedfabricarray`` accepts.
         self.view_indices = wp.array(list(range(self.count)), dtype=wp.uint32, device=device)
-        self.parent_view_indices = wp.array(list(range(len(self.unique_parent_paths))), dtype=wp.uint32, device=device)
         self._child_parent_map = wp.array(
             [parent_ordinal[path] for path in child_parent_paths], dtype=wp.uint32, device=device
         )
         self._child_slots_buf = wp.empty((self.count,), dtype=wp.int32, device=device)
-        self._parent_slots_buf = wp.empty((len(self.unique_parent_paths),), dtype=wp.int32, device=device)
+        self._parent_slots_buf = wp.empty((len(unique_parent_paths),), dtype=wp.int32, device=device)
         self._parent_slot_of_child_buf = wp.empty((self.count,), dtype=wp.int32, device=device)
 
     def world_ifa(self) -> wp.indexedfabricarray:
@@ -194,29 +203,6 @@ class FabricXformSelection:
             fa=wp.fabricarray(self.sel_parent, self._WORLD_MATRIX_NAME), indices=self._parent_slot_of_child_buf
         )
 
-    def parent_world_rw_ifa(self) -> wp.indexedfabricarray:
-        """Return writable parent world matrices, via a one-off selection so :attr:`sel_parent` stays read-only."""
-        import usdrt
-
-        selection = self.stage.SelectPrims(
-            require_attrs=[
-                (usdrt.Sdf.ValueTypeNames.UInt, self._parent_index_attr, usdrt.Usd.Access.Read),
-                (usdrt.Sdf.ValueTypeNames.Matrix4d, self._WORLD_MATRIX_NAME, usdrt.Usd.Access.ReadWrite),
-            ],
-            device=self._device,
-        )
-        num_parents = len(self.unique_parent_paths)
-        self.check_count(selection.GetCount(), num_parents, self._parent_index_attr)
-        wp.launch(
-            kernel=fabric_utils.map_view_indices_to_fabric_slots,
-            dim=num_parents,
-            inputs=[wp.fabricarray(selection, self._parent_index_attr), self._parent_slots_buf],
-            device=self._device,
-        )
-        return wp.indexedfabricarray(
-            fa=wp.fabricarray(selection, self._WORLD_MATRIX_NAME), indices=self._parent_slots_buf
-        )
-
     def check_count(self, found: int, expected: int, index_attr: str) -> None:
         """Raise if a selection stopped matching exactly the prims this instance tagged."""
         if found != expected:
@@ -227,7 +213,15 @@ class FabricXformSelection:
             )
 
     def close(self) -> None:
-        """Remove the index attributes authored by this instance. Safe to call more than once."""
+        """Remove the index attributes unless a live instance shares them. Safe to call more than once."""
+        if self._tag_key is None:
+            return
+        key, self._tag_key = self._tag_key, None
+        refs = FabricXformSelection._tag_refs
+        refs[key] -= 1
+        if refs[key] > 0:
+            return
+        del refs[key]
         failed = total = 0
         for attr, prims in self._tagged_prims:
             total += len(prims)

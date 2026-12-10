@@ -9,37 +9,36 @@ import gc
 import logging
 import re
 import traceback
-from collections.abc import Callable, Iterator
+import warnings
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from copy import deepcopy
-from dataclasses import fields
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import torch
 import warp as wp
-from isaaclab_physx.physics import PhysxCfg
-from isaaclab_visualizers.kit import KitVisualizerCfg
+from isaaclab_newton.physics import NewtonCfg
 
+from .. import cloner
 from .. import sim as sim_utils
 from ..app.settings_manager import get_settings_manager
 from ..cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE, expand_env_regex_ns
 from ..markers.vis_marker_registry import VisMarkerRegistry
 from ..physics import PhysicsCfg, PhysicsEvent, PhysicsManager
-from ..physics.physics_manager_cfg import _resolve_physx_auto_cfg
 from ..renderers.render_context import RenderContext
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataProvider
 from ..utils import instantiate
 from ..utils.device import reserve_cuda_graph_memory
-from ..utils.images import sensor_key_for_gt_type
+from ..utils.images import resolve_display_channels, sensor_key_for_gt_type
 from ..utils.string import clear_resolve_matching_names_cache, string_to_callable
 from ..utils.version import has_kit
 from ..visualizers.base_visualizer import BaseVisualizer
 from ..visualizers.image_view import ImageView
 from ..visualizers.visualizer_cfg import (
-    VISUALIZER_TYPES,
     PerspectiveCameraCfg,
     SceneCameraCfg,
+    TrackingCameraCfg,
+    migrate_visualizer_cfgs,
 )
 from .utils import create_new_stage
 from .utils import stage as stage_utils
@@ -55,14 +54,25 @@ from .spawners import DomeLightCfg, GroundPlaneCfg
 logger = logging.getLogger(__name__)
 
 
-def _resolve_physics_cfg(physics_cfg: PhysicsCfg | None, use_isaac_sim: bool) -> PhysicsCfg:
-    """Resolve a simulation physics config to a concrete backend."""
-    if physics_cfg is None:
-        physics_cfg = PhysxCfg()
-    elif not isinstance(physics_cfg, PhysicsCfg):
-        raise TypeError(f"SimulationCfg.physics must be a concrete PhysicsCfg, got {type(physics_cfg).__name__}.")
+def _with_free_view(
+    cameras: list[PerspectiveCameraCfg | SceneCameraCfg],
+    eye: tuple[float, float, float],
+    lookat: tuple[float, float, float],
+    focal_length: float,
+) -> list[PerspectiveCameraCfg | SceneCameraCfg]:
+    """Return *cameras* with a free perspective view added when it has tracking cameras but no free view of its own.
 
-    return _resolve_physx_auto_cfg(physics_cfg, use_isaac_sim=use_isaac_sim)
+    A tracking camera follows a robot or frames an environment, so the interactive view that a user moves stays
+    available beside it, at the visualizer's own ``eye``, ``lookat`` and ``focal_length``. The free view goes
+    right before the first tracking camera, so scene cameras declared ahead of it stay first. This camera policy is
+    temporary here: the visualizers should resolve their own camera lists from ``VisualizerCfg.cameras``.
+    """
+    perspective = [camera for camera in cameras if isinstance(camera, PerspectiveCameraCfg)]
+    if perspective and all(isinstance(camera, TrackingCameraCfg) for camera in perspective):
+        free = PerspectiveCameraCfg(eye=eye, lookat=lookat, focal_length=focal_length)
+        first_tracking = next(i for i, camera in enumerate(cameras) if isinstance(camera, PerspectiveCameraCfg))
+        return [*cameras[:first_tracking], free, *cameras[first_tracking:]]
+    return cameras
 
 
 class SimulationContext:
@@ -130,12 +140,17 @@ class SimulationContext:
         # Store config
         self.cfg = SimulationCfg() if cfg is None else cfg
         self._backend_registry: list[tuple[Any, Any]] = []
-        self.clone_contexts: dict[type, Any] = {}
+        self.clone_contexts: dict[type[cloner.ReplicateContext], cloner.ReplicateContext] = {}
         """Clone-context instances registered by type before plan dispatch; not native resource owners."""
 
         use_isaac_sim = has_kit()
-        self._physics = _resolve_physics_cfg(self.cfg.physics, use_isaac_sim=use_isaac_sim)
-        self.cfg.physics = self._physics
+        if self.cfg.physics is None:
+            self.cfg.physics = NewtonCfg()
+        elif not isinstance(self.cfg.physics, PhysicsCfg):
+            raise TypeError(
+                f"SimulationCfg.physics must be a concrete PhysicsCfg, got {type(self.cfg.physics).__name__}."
+            )
+        self._physics = self.cfg.physics
         self._physics.class_type._prepare_stage_creation()
 
         # Get or create stage based on config
@@ -161,29 +176,20 @@ class SimulationContext:
         stage_utils._context.stage = self.stage
 
         if use_isaac_sim:
-            from isaaclab_physx.app.kit_stage import KitStageBackendCfg  # noqa: PLC0415
+            from isaaclab_isaacsim.app.kit_stage import KitStageBackendCfg  # noqa: PLC0415
 
             # Kit extensions (PhysX views, articulations, the viewport) find the stage through Kit's USD context
             self.get_or_create_backend(KitStageBackendCfg(stage=self.stage))
 
         # Acquire settings interface (SettingsManager: standalone dict or Omniverse when available)
         self.settings = get_settings_manager()
-        # Bare-physics launches defer their CLI selection until this SimulationCfg exists.
-        if not isinstance(self.cfg.visualizer_cfgs, list):
-            self.cfg.visualizer_cfgs = [] if self.cfg.visualizer_cfgs is None else [self.cfg.visualizer_cfgs]
-        pending_visualizers = self.get_setting("/isaaclab/visualizer/types")
-        if pending_visualizers:
-            names = pending_visualizers.split(",")
-            self.cfg.visualizer_cfgs = [cfg for cfg in self.cfg.visualizer_cfgs if cfg.visualizer_type in names]
-            for name in names:
-                if not any(cfg.visualizer_type == name for cfg in self.cfg.visualizer_cfgs):
-                    self.cfg.visualizer_cfgs.append(
-                        string_to_callable(f"isaaclab_visualizers.{VISUALIZER_TYPES[name]}")()
-                    )
-        max_visible_envs = self.get_setting("/isaaclab/visualizer/max_visible_envs")
-        if max_visible_envs is not None and max_visible_envs >= 0:
-            for visualizer in self.cfg.visualizer_cfgs:
-                visualizer.max_visible_envs = int(max_visible_envs)
+        self.cfg.visualizer_cfgs = migrate_visualizer_cfgs(self.cfg.visualizer_cfgs, self.cfg.default_visualizer_cfg)
+        self.cfg.default_visualizer_cfg = None
+        self.cfg.visualizer_cfgs = [
+            cfg.replace(backend=backend) if isinstance(cfg.backend, list) else cfg
+            for cfg in self.cfg.visualizer_cfgs
+            for backend in (cfg.backend if isinstance(cfg.backend, list) else [cfg.backend])
+        ]
 
         # Initialize USD physics scene and physics manager
         self._init_usd_physics_scene()
@@ -204,14 +210,15 @@ class SimulationContext:
         # TODO: Remove this workaround once the CUDA driver bug in isaac-sim/IsaacLab#8342 is fixed.
         reserve_cuda_graph_memory(self.cfg.device)
 
-        self.physics_manager: type[PhysicsManager] = self._physics.class_type
-        # Must be set before physics_manager.initialize() so that any render callbacks
+        self.backend_manager: PhysicsManager = instantiate(self._physics)
+        """Physics backend manager selected by ``cfg.physics``, owned by this context."""
+        # Must be set before backend_manager.initialize() so that any render callbacks
         # registered during initialize() (e.g. PhysxManager's headless video pump) succeed.
         self._render_callbacks: dict[str, tuple[int, Callable[[Any], None]]] = {}
-        self.physics_manager.initialize(self)
+        self.backend_manager.initialize(self)
 
         # Construct visualizers before cloning; initialize their runtime bindings after physics is ready.
-        self._scene_data_provider = SceneDataProvider(self.physics_manager.get_scene_data_backend())
+        self._scene_data_provider = SceneDataProvider(self.backend_manager.get_scene_data_backend())
         self._visualizers: list[BaseVisualizer] = []
         self._pending_visualizers: list[BaseVisualizer] = []
         self._visualizers_started = False
@@ -228,7 +235,6 @@ class SimulationContext:
         # Cache commonly-used settings (these don't change during runtime)
         self._has_gui = bool(self.get_setting("/isaaclab/has_gui"))
         self._has_offscreen_render = bool(self.get_setting("/isaaclab/render/offscreen"))
-        self._xr_enabled = bool(self.get_setting("/isaaclab/xr/enabled"))
         # Note: has_rtx_sensors is NOT cached because it changes when Camera sensors are created.
         # It is a global setting flipped to True by RTX Camera creation (see Camera._initialize_impl)
         # and is never flipped back. Reset it here so a fresh SimulationContext reflects its own
@@ -247,7 +253,7 @@ class SimulationContext:
         self._is_playing = False
         self._is_stopped = True
 
-        # Monotonic physics-step counter used by camera sensors for data freshness checks.
+        # Physics steps integrated; the simulation time and the freshness checks of camera sensors derive from it.
         self._physics_step_count: int = 0
         # Monotonic render-generation counter. This increments whenever render()
         # is executed and lets downstream camera freshness logic distinguish
@@ -258,12 +264,12 @@ class SimulationContext:
         self._render_context = RenderContext(self._backend_registry)
 
         # Run renderer post-physics setup.
-        self.physics_manager.register_callback(
+        self.backend_manager.register_callback(
             lambda _payload: self._render_context.ensure_initialize(),
             PhysicsEvent.PHYSICS_READY,
             order=5,
         )
-        self.physics_manager.register_callback(
+        self.backend_manager.register_callback(
             lambda _payload: self._render_context.close(), PhysicsEvent.STOP, order=100
         )
 
@@ -310,19 +316,29 @@ class SimulationContext:
             physics_scene.CreateGravityMagnitudeAttr(gravity_magnitude)
 
     @property
+    def physics_manager(self) -> PhysicsManager:
+        """Deprecated alias of :attr:`backend_manager`."""
+        warnings.warn(
+            "SimulationContext.physics_manager is deprecated; use SimulationContext.backend_manager.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.backend_manager
+
+    @property
     def physics_sim_view(self):
         """Returns the physics simulation view."""
-        return self.physics_manager.get_physics_sim_view()
+        return self.backend_manager.get_physics_sim_view()
 
     @property
     def device(self) -> str:
         """Returns the device on which the simulation is running."""
-        return self.physics_manager.get_device()
+        return self.backend_manager.get_device()
 
     @property
     def backend(self) -> str:
         """Returns the tensor backend being used ("numpy" or "torch")."""
-        return self.physics_manager.get_backend()
+        return self.backend_manager.get_backend()
 
     @property
     def has_gui(self) -> bool:
@@ -358,16 +374,11 @@ class SimulationContext:
 
     def can_render_rgb_array(self) -> bool:
         """Return whether rgb-array rendering is currently available, including from a headless visualizer."""
-        return bool(
-            self.has_gui
-            or self.has_offscreen_render
-            or self.cfg.visualizer_cfgs
-            or self.get_setting("/isaaclab/video/auto_start_kit")
-        )
+        return bool(self.has_gui or self.has_offscreen_render or any(cfg.backend for cfg in self.cfg.visualizer_cfgs))
 
     @property
     def is_rendering(self) -> bool:
-        """Returns whether *continuous* rendering is active (GUI, RTX sensors, visualizers, or XR).
+        """Returns whether *continuous* rendering is active (GUI, RTX sensors, or visualizers).
 
         This drives the per-step render/Kit-pump loop, so it deliberately excludes headless
         offscreen rendering (``--video`` / ``rgb_array``). Offscreen frames are produced on
@@ -377,8 +388,7 @@ class SimulationContext:
         return (
             self._has_gui
             or self.get_setting("/isaaclab/render/rtx_sensors")
-            or any(cfg.visualizer_type and not cfg.headless for cfg in self.cfg.visualizer_cfgs)
-            or self._xr_enabled
+            or any(not cfg.headless for cfg in self.cfg.visualizer_cfgs)
         )
 
     def get_physics_dt(self) -> float:
@@ -386,7 +396,7 @@ class SimulationContext:
         return self.cfg.dt
 
     def get_physics_step_count(self) -> int:
-        """Return the monotonic physics step counter (incremented each :meth:`step`)."""
+        """Return the physics steps integrated, counted after each :meth:`step` and :meth:`after_replay`."""
         return self._physics_step_count
 
     @property
@@ -399,50 +409,17 @@ class SimulationContext:
         """Returns a monotonic counter for render() executions."""
         return self._render_generation
 
-    def _apply_default_visualizer_cfg(self, cfg: Any) -> None:
-        """Apply shared default visualizer settings to a backend-specific config.
-
-        Only propagates fields that were **explicitly set** in ``default_visualizer_cfg``
-        (i.e. differ from its own class defaults) and are still at the target cfg's
-        class defaults. Backend-specific defaults, such as the streaming renderer,
-        do not transfer between visualizer types.
-        """
-        default_cfg = self.cfg.default_visualizer_cfg
-        if default_cfg is None:
-            return
-        for source, target in ((default_cfg, cfg), (default_cfg.window, cfg.window)):
-            source_defaults, target_defaults = type(source)(), type(target)()
-            for field in fields(source):
-                if field.name in ("class_type", "visualizer_type", "window") or not hasattr(target, field.name):
-                    continue
-                default_val = getattr(source, field.name)
-                if default_val == getattr(source_defaults, field.name):
-                    continue
-                if getattr(target, field.name) == getattr(target_defaults, field.name):
-                    setattr(target, field.name, deepcopy(default_val))
-
     def _create_visualizers(self) -> None:
         """Construct cfg-owned consumers and publish their requirements before scene cloning."""
-        resolved = list(self.cfg.visualizer_cfgs)
-        for cfg in resolved:
-            self._apply_default_visualizer_cfg(cfg)
-
-        # XR auto-start needs a Kit visualizer to publish SDP transforms before pumping the app.
-        if (
-            self._xr_enabled
-            and self.get_setting("/isaaclab/xr/auto_start")
-            and not any(cfg.visualizer_type == "kit" for cfg in resolved)
-        ):
-            resolved.append(KitVisualizerCfg())
-            logger.info("[SimulationContext] Auto-injecting KitVisualizer for XR app-update pumping.")
+        resolved = self.cfg.visualizer_cfgs.copy()
 
         for cfg in resolved:
-            if cfg.visualizer_type is not None:
-                requires_stage, requires_model = REQUIRES_STAGE_AND_MODEL[cfg.visualizer_type]
+            if cfg.backend.visualizer_type is not None:
+                requires_stage, requires_model = REQUIRES_STAGE_AND_MODEL[cfg.backend.visualizer_type]
                 self.requires_usd_stage |= requires_stage
                 self.requires_newton_model |= requires_model
-            self._render_context.clone_contexts.update(cfg.cloning_contexts)
-            self._pending_visualizers.append(instantiate(cfg))
+            self._render_context.clone_contexts.update(cfg.backend.cloning_contexts)
+            self._pending_visualizers.append(cfg.backend.class_type(cfg))
 
     def initialize_visualizers(self, config_filter: Callable[[Any], bool] | None = None) -> None:
         """Initialize the constructed visualizers after their shared scene has been cloned.
@@ -461,29 +438,28 @@ class SimulationContext:
                         eye=visualizer.cfg.eye, lookat=visualizer.cfg.lookat, focal_length=visualizer.cfg.focal_length
                     )
                 ])  # fmt: skip
+            cameras = _with_free_view(cameras, visualizer.cfg.eye, visualizer.cfg.lookat, visualizer.cfg.focal_length)
             if visualizer.cfg.view is None and visualizer.cfg.streaming_view:
                 sensors = self._scene_data_provider.get_camera_sensors()
                 env_template = self._clone_plan.env_template if self._clone_plan is not None else DEFAULT_ENV_TEMPLATE
                 for gt_type in visualizer.cfg.streaming_gt_types:
                     sensor_key_for_gt_type(gt_type)
-                if visualizer.cfg.cameras is None:
+                # tracking cameras only add to the scene cameras the visualizer would find on its own
+                discovered = visualizer.cfg.cameras is None or visualizer.cfg.tracking_cameras_only()
+                if discovered:
                     if visualizer.cfg.streaming_sensor_prim_path is not None:
                         cameras.insert(0, SceneCameraCfg(prim_path=visualizer.cfg.streaming_sensor_prim_path))
                     else:
                         for camera in sensors.values():
-                            available = frozenset(camera.cfg.data_types)
-                            has_requested_channels = all(
-                                sensor_key_for_gt_type(gt, available, required=False) is not None
-                                for gt in visualizer.cfg.streaming_gt_types
-                            )
-                            if has_requested_channels:
+                            # A sensor without the requested channels still shows its own, such as depth only.
+                            if resolve_display_channels(visualizer.cfg.streaming_gt_types, camera.cfg.data_types):
                                 cameras.append(camera)
                 for index, source in enumerate(cameras):
                     if not isinstance(source, SceneCameraCfg):
                         continue
                     path = expand_env_regex_ns(source.prim_path, env_template)
                     pattern = path.replace("%d", "[^/]+").replace("{}", "[^/]+")
-                    pattern = pattern.replace("/World/envs/*", "/World/envs/env_[^/]+")
+                    pattern = re.sub(r"(?<=/)\*(?=/|$)", "[^/]+", pattern)
                     for camera in sensors.values():
                         if camera.cfg.prim_path == path:
                             break
@@ -543,9 +519,15 @@ class SimulationContext:
                 return float(viz_dt)
         return self._viz_dt
 
-    def set_camera_view(self, eye: tuple, target: tuple) -> None:
-        """Set camera view on all visualizers that support it."""
-        self._pending_camera_view = (tuple(eye), tuple(target))
+    def set_camera_view(self, eye: Sequence[float], target: Sequence[float]) -> None:
+        """Set camera view on all visualizers that support it.
+
+        Args:
+            eye: Camera eye position in the world frame [m], as a three-element sequence.
+            target: Camera target position in the world frame [m], as a three-element sequence.
+        """
+        eye, target = tuple(eye), tuple(target)
+        self._pending_camera_view = (eye, target)
         for viz in self._visualizers:
             viz.set_camera_view(eye, target)
 
@@ -569,7 +551,7 @@ class SimulationContext:
 
     def forward(self) -> None:
         """Update kinematics without stepping physics."""
-        self.physics_manager.forward()
+        self.backend_manager.forward()
 
     def _prepare_newton_visualizer_for_capture(self, _payload=None) -> None:
         """Initialize or rebind the Newton viewer before solver graph capture."""
@@ -582,7 +564,7 @@ class SimulationContext:
     @staticmethod
     def _requires_pre_capture_newton_init(cfg: Any) -> bool:
         """Return whether a config contributes Newton picking inputs to capture."""
-        return cfg.visualizer_type == "newton_gl" and cfg.enable_picking and not cfg.headless
+        return cfg.backend.visualizer_type == "newton" and cfg.backend.enable_picking and not cfg.headless
 
     def reset(self, soft: bool = False) -> None:
         """Reset the simulation.
@@ -590,7 +572,15 @@ class SimulationContext:
         Args:
             soft: If True, skip full reinitialization.
         """
-        self.physics_manager.reset(soft)
+        # Standalone cameras may register after scene construction but before the first reset.
+        routing = {
+            string_to_callable(context) if isinstance(context, str) else context: set()
+            for context in self._render_context.clone_contexts
+        }
+        for context in tuple(routing):
+            if context in routing:
+                context.prepare(self, routing)
+        self.backend_manager.reset(soft)
         for _, resource in self._backend_registry:
             if isinstance(resource, ImageView):
                 resource.invalidate()
@@ -600,7 +590,7 @@ class SimulationContext:
         self.initialize_visualizers()
         self._render_context.finalize_consumers(self._visualizers, rebuild=not soft)
         # Start the timeline so the play button is pressed
-        self.physics_manager.play()
+        self.backend_manager.play()
         self._is_playing = True
         self._is_stopped = False
         for callback in tuple(self._reset_callbacks.values()):
@@ -617,7 +607,15 @@ class SimulationContext:
         """
         # Block while the GUI timeline is paused so the entire training loop freezes.
         # See: https://github.com/isaac-sim/IsaacLab/issues/4279
-        self.physics_manager.wait_for_playing()
+        self._wait_while_paused()
+        self._physics_step_count += self.backend_manager.step()
+        self.backend_manager.check_step()
+        if render and self.is_rendering:
+            self.render()
+
+    def _wait_while_paused(self) -> None:
+        """Block while the timeline or a visualizer is paused, keeping the visualizers responsive."""
+        self.backend_manager.wait_for_playing()
         visualizers_to_remove = []
         for viz in self._visualizers:
             try:
@@ -627,10 +625,20 @@ class SimulationContext:
                 logger.error("Error stepping visualizer '%s': %s", type(viz).__name__, exc)
                 visualizers_to_remove.append(viz)
         self._remove_visualizers(visualizers_to_remove)
-        self._physics_step_count += 1
-        self.physics_manager.step()
-        if render and self.is_rendering:
-            self.render()
+
+    def after_replay(self, num_steps: int) -> None:
+        """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed.
+
+        A replayed graph runs the physics steps it recorded, but not their host work: this blocks while the timeline
+        or a visualizer is paused, lets the physics backend account for the steps, and counts the physics steps they
+        integrated.
+
+        Args:
+            num_steps: Calls of :meth:`step` that the graph recorded.
+        """
+        self._wait_while_paused()
+        self._physics_step_count += self.backend_manager.after_replay(num_steps)
+        self.backend_manager.check_step()
 
     def render(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
         """Update visualizers and render the scene.
@@ -655,9 +663,9 @@ class SimulationContext:
                 updates while still stepping standalone visualizers (Newton, Rerun, Viser).
                 Used by environment ``step()`` when ``render_enabled`` is False.
         """
-        self.physics_manager.pre_render()
+        self.backend_manager.pre_render()
         self.update_visualizers(self.get_rendering_dt(), skip_app_pumping=skip_app_pumping)
-        self.physics_manager.after_visualizers_render()
+        self.backend_manager.after_visualizers_render()
         for _, callback in sorted(self._render_callbacks.values(), key=lambda x: x[0]):
             callback(None)
         self._render_generation += 1
@@ -679,7 +687,7 @@ class SimulationContext:
             viz.flush_startup_messages()
 
         if any(viz.requires_forward_before_step() for viz in self._visualizers):
-            self.physics_manager.forward()
+            self.backend_manager.forward()
 
         # Marker callbacks update VisualizationMarkers state; visualizer step()
         # consumes that state later in this method. Live-plot panels register in the same
@@ -730,7 +738,7 @@ class SimulationContext:
 
     def play(self) -> None:
         """Start or resume the simulation."""
-        self.physics_manager.play()
+        self.backend_manager.play()
         for viz in self._visualizers:
             viz.play()
         self._is_playing = True
@@ -738,14 +746,14 @@ class SimulationContext:
 
     def pause(self) -> None:
         """Pause the simulation (can be resumed with play)."""
-        self.physics_manager.pause()
+        self.backend_manager.pause()
         for viz in self._visualizers:
             viz.pause()
         self._is_playing = False
 
     def stop(self) -> None:
         """Stop the simulation completely."""
-        self.physics_manager.stop()
+        self.backend_manager.stop()
         for viz in self._visualizers:
             viz.stop()
         self._is_playing = False
@@ -790,6 +798,17 @@ class SimulationContext:
         """Get a setting value."""
         return self.settings.get(name)
 
+    def get_backends(self, cfg_type: type) -> tuple[Any, ...]:
+        """Return registered resources whose configurations have the requested type.
+
+        Args:
+            cfg_type: Configuration class, including its subclasses.
+
+        Returns:
+            A snapshot of matching resources in registration order.
+        """
+        return tuple(resource for cfg, resource in self._backend_registry if isinstance(cfg, cfg_type))
+
     def get_or_create_backend(self, cfg: Any, **kwargs: Any) -> Any:
         """Return the simulation-owned object for a construction configuration.
 
@@ -809,6 +828,7 @@ class SimulationContext:
                 return resource
         if isinstance(cfg, RendererCfg):
             self._render_context.validate_renderer_cfg(cfg)
+            kwargs["sim"] = self
         resource = instantiate(cfg, **kwargs)
         self._backend_registry.append((cfg, resource))
         if isinstance(cfg, RendererCfg):
@@ -854,7 +874,7 @@ class SimulationContext:
                 # Stop task producers and deliver STOP before releasing their resources.
                 run_cleanup(instance.stop)
                 # Detach PhysX before any stage-bound resource or prim is deleted.
-                run_cleanup(instance.physics_manager.close)
+                run_cleanup(instance.backend_manager.close)
 
                 # Close camera renderers after STOP invalidates camera-owned render data and
                 # before the stage is closed so stage-bound renderer resources remain valid.

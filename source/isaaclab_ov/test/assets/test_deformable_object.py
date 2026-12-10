@@ -26,8 +26,8 @@ from isaaclab_ov.assets.deformable_object.kernels import vec6f  # noqa: E402
 from isaaclab_ov.assets.deformable_object.views import OvPhysxDeformableBodyView  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg, OvPhysxManager  # noqa: E402
 from isaaclab_ov.physics.ovphysx_manager import OvPhysxSceneDataBackend  # noqa: E402
-from isaaclab_physx.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
-from isaaclab_physx.sim.spawners.materials import PhysxDeformableBodyMaterialCfg  # noqa: E402
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
+from isaaclab_ov.sim.spawners.materials import PhysxDeformableBodyMaterialCfg  # noqa: E402
 
 from pxr import Gf, Sdf, Usd, UsdGeom  # noqa: E402
 
@@ -36,6 +36,7 @@ import isaaclab.utils.math as math_utils  # noqa: E402
 from isaaclab.assets import DeformableObject, DeformableObjectCfg, RigidObjectCfg  # noqa: E402
 from isaaclab.cloner import path, query
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg  # noqa: E402
+from isaaclab.scene_data import SceneDataProvider
 from isaaclab.sim import SimulationCfg, build_simulation_context  # noqa: E402
 from isaaclab.utils import configclass  # noqa: E402
 
@@ -43,6 +44,8 @@ from ..deformable_utils import (  # noqa: E402
     pre_tetrahedralized_deformable_spawn_cfg,
     pretriangulated_surface_deformable_spawn_cfg,
 )
+
+pytestmark = pytest.mark.ov
 
 wp.init()
 
@@ -139,9 +142,8 @@ def _assert_rest_positions_match_authored(
 
 
 @pytest.fixture
-def host_shell(monkeypatch):
-    """Run an asset shell on CPU with a scene-data backend, without a simulation."""
-    monkeypatch.setattr(OvPhysxManager, "_scene_data_backend", OvPhysxSceneDataBackend())
+def host_shell():
+    """Run an asset shell on CPU without a simulation."""
     with wp.ScopedDevice("cpu"):
         yield
 
@@ -228,6 +230,8 @@ def _make_asset_shell(
     num_vertices: int = 4,
 ) -> OvPhysxDeformableObject:
     asset = object.__new__(OvPhysxDeformableObject)
+    asset._backend_manager = OvPhysxManager(OvPhysxCfg())
+    asset._backend_manager._scene_data_backend = OvPhysxSceneDataBackend(asset._backend_manager)
     asset._device = "cpu"
     asset._check_shapes = True
     asset._DTYPE_TO_TORCH_TRAILING_DIMS = {**asset._DTYPE_TO_TORCH_TRAILING_DIMS, vec6f: (6,)}
@@ -383,6 +387,33 @@ def test_indexed_partial_write_preserves_retained_aliased_slice(
     expected[env_ids].fill_(command_value)
     assert getattr(asset.data, property_name) is retained
     torch.testing.assert_close(retained.torch, expected)
+
+
+@pytest.mark.usefixtures("host_shell")
+def test_mask_writes_update_only_masked_rows():
+    """The mask writers take full-size data and write only the environments the mask selects."""
+    asset = _make_asset_shell(deformable_type="volume", num_instances=3, num_vertices=2)
+    zeros = torch.zeros((3, 2, 3), device=asset.device)
+    asset.root_view.positions = wp.from_torch(zeros.clone(), dtype=wp.float32)
+    asset.root_view.velocities = wp.from_torch(zeros.clone(), dtype=wp.float32)
+    asset.update(0.1)
+    env_mask = wp.array([False, True, False], dtype=wp.bool, device=asset.device)
+
+    state = torch.cat((torch.full((3, 2, 3), 5.0), torch.full((3, 2, 3), -5.0)), dim=-1).to(asset.device)
+    asset.write_nodal_state_to_sim_mask(state, env_mask=env_mask)
+    expected = torch.zeros((3, 2, 6), device=asset.device)
+    expected[1] = state[1]
+    torch.testing.assert_close(asset.data.nodal_state_w.torch, expected)
+    view = asset.root_view
+    assert view.last_indices.numpy().tolist() == [1]
+    assert (view.position_write_count, view.velocity_write_count) == (1, 1)
+
+    positions = torch.full((3, 2, 3), 9.0, device=asset.device)
+    asset.write_nodal_pos_to_sim_mask(positions, env_mask=env_mask)
+    expected[1, :, :3] = 9.0
+    torch.testing.assert_close(asset.data.nodal_pos_w.torch, expected[..., :3])
+    assert view.last_indices.numpy().tolist() == [1]
+    assert (view.position_write_count, view.velocity_write_count) == (2, 1)
 
 
 @pytest.mark.usefixtures("host_shell")
@@ -554,7 +585,7 @@ def test_initialization_with_shared_material():
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="OVPhysX deformables require CUDA")
 def test_mesh_spawner_deformable_fragment_slots(deformable_type: str):
     """The mesh spawner's deformable fragment slots author a deformable that OVPhysX simulates."""
-    from isaaclab_physx.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
+    from isaaclab_ov.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
 
     from isaaclab.sim.schemas import OmniPhysicsDeformableBodyCfg
 
@@ -722,13 +753,6 @@ def test_volume_deformable_reads_writes_targets_materials_and_steps():
         assert all(elements == expected_tetrahedra for elements in _canonical_connectivity(element_indices))
         assert all(elements == expected_tetrahedra for elements in _canonical_connectivity(collision_indices))
 
-        updated_pos = nodal_pos[1:2].clone()
-        updated_pos[..., 0] += 0.025
-        deformable.write_nodal_pos_to_sim_index(updated_pos, env_ids=torch.tensor([1], device=sim.device))
-        readback_pos = wp.to_torch(deformable.root_view.get_attribute(TT.DEFORMABLE_SIM_NODAL_POSITION))
-        torch.testing.assert_close(readback_pos[0], nodal_pos[0], rtol=1e-5, atol=1e-5)
-        torch.testing.assert_close(readback_pos[1], updated_pos[0], rtol=1e-5, atol=1e-5)
-
         updated_vel = nodal_vel[0:1].clone()
         updated_vel[..., 1] = 0.1
         deformable.write_nodal_velocity_to_sim_index(updated_vel, env_ids=torch.tensor([0]))
@@ -741,7 +765,7 @@ def test_volume_deformable_reads_writes_targets_materials_and_steps():
         assert targets.torch.shape == (2, 5, 4)
         torch.testing.assert_close(targets.torch[..., 3], torch.ones_like(targets.torch[..., 3]))
         updated_targets = targets.torch[1:2].clone()
-        updated_targets[..., :3] = readback_pos[1:2] + torch.tensor([0.0, 0.0, 0.03], device=sim.device)
+        updated_targets[..., :3] = nodal_pos[1:2] + torch.tensor([0.0, 0.0, 0.03], device=sim.device)
         updated_targets[..., 3] = 0.0
         deformable.write_nodal_kinematic_target_to_sim_index(
             updated_targets, env_ids=torch.tensor([1], device=sim.device)
@@ -785,7 +809,7 @@ def test_volume_deformable_reads_writes_targets_materials_and_steps():
         # A forced re-warm replaces the attached stage, so the deformable bindings are rebuilt.
         original_view = deformable.root_view
         original_binding = original_view.binding_for(TT.DEFORMABLE_SIM_NODAL_POSITION)
-        OvPhysxManager._warmup_done = False
+        sim.backend_manager._warmup_done = False
         sim.reset()
 
         assert deformable.is_initialized
@@ -903,22 +927,21 @@ def test_surface_deformable_reads_writes_materials_and_steps():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="OVPhysX deformables require CUDA")
 def test_heterogeneous_mixed_deformable_rigid_scene_materializes_missing_targets():
-    """Materialize missing rigid targets beside full-stage deformable clones without duplicates."""
+    """Materialize mixed clones and preserve environment identity in state, materials, and geometry."""
     with _ovphysx_sim_context(device="cuda:0") as sim:
-        num_envs = 4
-        scene = InteractiveScene(
-            HeterogeneousMixedDeformableRigidSceneCfg(num_envs=num_envs, env_spacing=1.0, lazy_sensor_update=False)
-        )
+        num_envs = 12
+        cfg = HeterogeneousMixedDeformableRigidSceneCfg(num_envs=num_envs, env_spacing=1.0, lazy_sensor_update=False)
+        scene = InteractiveScene(cfg)
         plan = sim.get_clone_plan()
         source_paths = path.get_asset_prototype_paths(plan)
         shape_ids = path.get_asset_prototypes(plan, scene.cfg.shape.prim_path)
         worlds, starts = query.get_asset_prototype_unique_world_index(plan.topology, shape_ids)
-        assert (starts[:, -1] - starts[:, 0]).tolist() == [2, 2]
+        assert (starts[:, -1] - starts[:, 0]).tolist() == [6, 6]
         assert sorted(worlds) == list(range(num_envs))
 
         expected_paths = {f"/World/envs/env_{index}/Shape" for index in range(num_envs)}
         shape_paths = {source_paths[index] for index in shape_ids}
-        assert shape_paths == {"/World/envs/env_0/Shape", "/World/envs/env_2/Shape"}
+        assert shape_paths == {"/World/envs/env_0/Shape", "/World/envs/env_6/Shape"}
         stage = sim_utils.get_current_stage()
         ancestor_path = "/World/envs/env_1/Shape"
         camera_path = f"{ancestor_path}/Camera"
@@ -947,14 +970,44 @@ def test_heterogeneous_mixed_deformable_rigid_scene_materializes_missing_targets
         runtime_paths = shape.root_view.prim_paths
         assert set(runtime_paths) == expected_paths
         assert len(runtime_paths) == len(set(runtime_paths)) == num_envs
-        assert OvPhysxManager._stage_usda is not None
+        assert sim.backend_manager._stage_usda is not None
         layer = Sdf.Layer.CreateAnonymous("materialized.usda")
-        assert layer.ImportFromString(OvPhysxManager._stage_usda)
+        assert layer.ImportFromString(sim.backend_manager._stage_usda)
         materialized_stage = Usd.Stage.Open(layer)
         assert materialized_stage.GetPrimAtPath(camera_path).IsValid()
         assert all(materialized_stage.GetPrimAtPath(path).IsValid() for path in authored_deformable_paths)
+
+        # Observe asset-indexed writes through exact native paths, independently of the asset view.
+        before = deformable.data.nodal_pos_w.torch.clone()
+        target = before[2:3].clone()
+        target[..., 2] += 0.1
+        deformable.write_nodal_pos_to_sim_index(target, env_ids=torch.tensor([2], device=sim.device))
+        friction_type = TT.DEFORMABLE_MATERIAL_DYNAMIC_FRICTION
+        friction = torch.arange(num_envs, dtype=torch.float32) / num_envs
+        deformable.material_physx_view.set_attribute(friction_type, wp.from_torch(friction))
+        physx = sim.backend_manager.get_physx_instance()
+        for index in range(num_envs):
+            with physx.create_tensor_binding(
+                prim_paths=[f"/World/envs/env_{index}/Object/simulation"], tensor_type=TT.DEFORMABLE_SIM_NODAL_POSITION
+            ) as binding:
+                actual = torch.empty(binding.shape, device=sim.device)
+                binding.read(actual)
+                expected = target if index == 2 else before[index : index + 1]
+                torch.testing.assert_close(actual, expected)
+            with physx.create_tensor_binding(
+                prim_paths=[f"/World/envs/env_{index}/Object/simulation/material"], tensor_type=friction_type
+            ) as binding:
+                actual = torch.empty(binding.shape)
+                binding.read(actual)
+                torch.testing.assert_close(actual, friction[index : index + 1])
 
         sim.step()
         scene.update(sim.cfg.dt)
         _assert_finite_deformable_state(deformable)
         assert torch.isfinite(shape.data.root_pos_w.torch).all()
+        geometry = SceneDataProvider(sim.backend_manager.get_scene_data_backend()).get_geometry_points()
+        for index in range(num_envs):
+            torch.testing.assert_close(
+                wp.to_torch(geometry[f"/World/envs/env_{index}/Object/simulation"]),
+                deformable.data.nodal_pos_w.torch[index],
+            )

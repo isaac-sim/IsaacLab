@@ -15,7 +15,9 @@ from typing import Any
 import torch
 import warp as wp
 
+from .. import cloner
 from ..sensors.camera.camera_data import CameraData
+from ..utils.string import string_to_callable
 from .base_renderer import BaseRenderer, VisualMaterialBatch
 from .renderer_cfg import RendererCfg
 
@@ -79,7 +81,7 @@ class RenderContext:
     )
 
     def __init__(self, backend_registry: list[tuple[Any, Any]]) -> None:
-        self.clone_contexts: set[type | str] = set()
+        self.clone_contexts: set[type[cloner.ReplicateContext] | str] = set()
         """Scene representations declared by camera renderers and visualizers before cloning."""
         self._backend_registry = backend_registry
         self._physics_initialized: bool = False  # Set to True after the first PHYSICS_READY callback fires.
@@ -104,25 +106,21 @@ class RenderContext:
         return tuple(cfg.renderer_type for cfg, _renderer in self._renderer_entries)
 
     def validate_renderer_cfg(self, cfg: RendererCfg) -> None:
-        """Reject late registration and conflicting global settings before renderer construction."""
+        """Reject late registration before renderer construction."""
         if self._consumers_finalized and self._visual_material_batches:
             raise RuntimeError("Renderers must be registered before rendering consumers are finalized.")
-        if cfg.renderer_type != "isaac_rtx":
-            return
-        for stored_cfg, _renderer in self._renderer_entries:
-            if stored_cfg.renderer_type != "isaac_rtx":
-                continue
-            if stored_cfg.global_settings != cfg.global_settings:
-                raise ValueError(
-                    "Isaac RTX global settings differ across camera renderer configs. "
-                    "These settings are process-global; configure the same "
-                    "IsaacRtxRendererCfg.global_settings for every Isaac RTX camera."
-                )
 
     def register_renderer(self, cfg: RendererCfg, renderer: BaseRenderer) -> None:
         """Include a newly registry-owned renderer in cloning and post-physics initialization."""
         self.clone_contexts.update(cfg.cloning_contexts)
         if self._physics_initialized:
+            routing = {
+                string_to_callable(context) if isinstance(context, str) else context: set()
+                for context in cfg.cloning_contexts
+            }
+            for context in tuple(routing):
+                if context in routing:
+                    context.prepare(renderer._sim, routing)
             renderer.initialize()
 
     def ensure_initialize(self) -> None:
@@ -326,7 +324,7 @@ class RenderContext:
     def render_into_camera(
         self,
         renderer: BaseRenderer,
-        render_data: Any,
+        render_data: str,
         camera_data: CameraData,
         physics_step_count: int,
     ) -> None:
@@ -335,7 +333,7 @@ class RenderContext:
 
     def render_into_cameras(
         self,
-        requests: Sequence[tuple[BaseRenderer, Any, CameraData]],
+        requests: Sequence[tuple[BaseRenderer, str, CameraData]],
         physics_step_count: int,
     ) -> None:
         """Render prepared cameras in batches grouped by renderer instance.
@@ -344,7 +342,7 @@ class RenderContext:
         submission; the context does not retain cameras or manage sensor timing.
 
         Args:
-            requests: Tuples of renderer, renderer-specific render data, and output camera data.
+            requests: Tuples of renderer, capture data path, and output camera data.
                 An empty sequence performs no work.
             physics_step_count: Current physics step for shared scene synchronization.
         """
@@ -353,7 +351,7 @@ class RenderContext:
 
         self.update_scene_state(physics_step_count)
 
-        groups: dict[int, tuple[BaseRenderer, list[tuple[Any, CameraData]]]] = {}
+        groups: dict[int, tuple[BaseRenderer, list[tuple[str, CameraData]]]] = {}
         for renderer, render_data, camera_data in requests:
             groups.setdefault(id(renderer), (renderer, []))[1].append((render_data, camera_data))
 
@@ -368,7 +366,9 @@ class RenderContext:
         self._prepared_num_envs = None
 
     def close(self) -> None:
-        """Release material writers and lifecycle bookkeeping, not registry-owned renderers.
+        """Release material writers and physics bookkeeping, not registry-owned renderers.
+
+        Stage preparation remains valid for the renderer's lifetime across physics resets.
 
         Raises:
             RuntimeError: If a material writer failed to close.
@@ -381,8 +381,6 @@ class RenderContext:
                 logger.error("Error closing visual-material writer: %s", exc)
                 errors.append(exc)
         self.clone_contexts.clear()
-        self._prepared_renderer_ids.clear()
-        self._prepared_num_envs = None
         self._physics_initialized = False
         self._visual_materials.clear()
         self._visual_material_batches = ()

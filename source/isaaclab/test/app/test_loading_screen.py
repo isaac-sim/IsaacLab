@@ -5,12 +5,23 @@
 
 """Tests for the responsive console loading screen."""
 
-from io import StringIO
+import builtins
+import errno
+import logging
+import os
+import select
+import subprocess
+import sys
+import textwrap
+import time
+import warnings
+from io import BytesIO, StringIO, TextIOWrapper
 from unittest.mock import Mock
 
 import pytest
 from rich.cells import cell_len
 from rich.console import Console, RenderableType
+from rich.text import Text
 
 from isaaclab.app import loading_screen
 
@@ -18,10 +29,46 @@ _ALT_SCREEN_ON = "\x1b[?1049h"
 _ALT_SCREEN_OFF = "\x1b[?1049l"
 
 
-def _render(display: RenderableType, width: int) -> str:
+@pytest.fixture(autouse=True)
+def _local_greetings(monkeypatch):
+    # These tests own console behavior; network and cache contracts are tested separately.
+    greeting = Mock(logos=None)
+    monkeypatch.setattr(loading_screen, "RemoteGreetings", lambda **kwargs: greeting)
+    return greeting
+
+
+def _render(display: RenderableType, width: int, color_system=None) -> str:
     stream = StringIO()
-    Console(file=stream, width=width, color_system=None).print(display)
+    Console(
+        file=stream, width=width, color_system=color_system, force_terminal=color_system is not None, no_color=False
+    ).print(display)
     return stream.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("encoding", "columns", "drawn", "expected"),
+    [
+        ("cp932", 80, None, ("Isaac Lab ? train", "台車?")),
+        ("utf-8", 130, 0, ("Isaac Lab · train", "台車🙂", "██")),
+        ("cp1252", 100, -1, ("Isaac Lab · train", "???", "???????????????")),
+        ("cp1252", 130, 0, ("Isaac Lab · train", "???", "???????")),
+    ],
+)
+def test_redirected_summary_preserves_encodable_text(monkeypatch, encoding, columns, drawn, expected):
+    with TextIOWrapper(BytesIO(), encoding=encoding, errors="strict") as stream, monkeypatch.context() as patch:
+        patch.setattr(sys, "stdout", stream)
+        patch.setenv("COLUMNS", str(columns))
+        patch.setattr(loading_screen.random, "choice", lambda options: options[drawn])
+        screen = loading_screen.LoadingScreen(1, enabled=False, logo=drawn is not None)
+
+        screen.summary("Isaac Lab · train", {"Task": "Isaac-Cartpole", "Description": "台車🙂"})
+
+        output = Text.from_ansi(stream.buffer.getvalue().decode(encoding)).plain
+        for text in expected:
+            assert text in output
+        assert "Isaac-Cartpole" in output
+        assert stream.encoding == encoding
+        assert stream.errors == "strict"
 
 
 @pytest.mark.parametrize(
@@ -83,15 +130,28 @@ def _prepare_redirect(screen: loading_screen.LoadingScreen, monkeypatch: pytest.
     return output
 
 
-def test_live_lifecycle_restores_normal_screen(monkeypatch: pytest.MonkeyPatch):
+def test_live_lifecycle_restores_normal_screen(monkeypatch: pytest.MonkeyPatch, _local_greetings):
     screen = loading_screen.LoadingScreen(2, enabled=True)
+    screen._ascii_only = False
     output = _prepare_redirect(screen, monkeypatch)
+    original_input = builtins.input
 
     with screen:
         screen.summary("Run", {"Task": "Cartpole"})
         screen.stage("Loading task")
         assert screen._rich_console is not None
         assert screen._rich_console.color_system == "truecolor"
+        # A color continuing across artwork rows must not leak into the run summary.
+        _local_greetings.logos = tuple(
+            "\x1b[48;2;255;0;0m" + "\n".join([label.ljust(cols)] * 12) + "\x1b[0m"
+            for label, cols in (("NARROW HOLIDAY", 24), ("WIDE HOLIDAY", 74))
+        )
+        for width, label in ((80, "NARROW HOLIDAY"), (130, "WIDE HOLIDAY")):
+            text = Text.from_ansi(_render(screen._display, width, color_system="truecolor"))
+            assert label in text.plain
+            assert text.get_style_at_offset(Console(), text.plain.index("Task")).bgcolor is None
+            for offset in (text.plain.index(label), text.plain.rindex(label)):
+                assert text.get_style_at_offset(Console(), offset).bgcolor.get_truecolor() == (255, 0, 0)
         screen.close()
 
     rendered = output.getvalue()
@@ -101,39 +161,207 @@ def test_live_lifecycle_restores_normal_screen(monkeypatch: pytest.MonkeyPatch):
     assert "Loading task" in rendered[:normal_screen]
     assert "%" in rendered[:normal_screen]
     assert rendered.rindex("Run") > normal_screen
+    assert "NARROW HOLIDAY" in rendered[normal_screen:]
     assert "hidden diagnostic" not in rendered
     assert "Ready in" in rendered
+    assert builtins.input is original_input
+
+
+@pytest.mark.parametrize(("enabled", "logo"), [(True, False), (False, True)])
+def test_hidden_greetings_do_not_start_remote_loading(monkeypatch: pytest.MonkeyPatch, enabled, logo):
+    monkeypatch.setattr(
+        loading_screen, "RemoteGreetings", Mock(side_effect=AssertionError("A hidden greeting started remote loading"))
+    )
+    screen = loading_screen.LoadingScreen(1, enabled=enabled, logo=logo)
+    _prepare_redirect(screen, monkeypatch)
+    with screen:
+        screen.summary("Local run", {"Task": "Cartpole"})
+        screen.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Pseudo-terminals require POSIX.")
+def test_interactive_input_shows_captured_context_before_waiting_for_answer():
+    import pty
+
+    script = textwrap.dedent("""\
+        import builtins
+        from isaaclab.app.loading_screen import LoadingScreen
+
+        original_input = builtins.input
+        with LoadingScreen(1, logo=False) as screen:
+            screen.summary("Input QA", {"Task": "Terminal"})
+            screen.stage("Launching")
+            print("License context before the question.", flush=True)
+            with LoadingScreen(1, enabled=False):
+                answer = input("Accept terms? ")
+            assert builtins.input is original_input
+            print(f"Answer: {answer}", flush=True)
+            screen.stage("Loading policy after answer")
+            screen.summary("Post-prompt QA", {"Task": "Terminal"})
+            screen.close()
+        assert builtins.input is original_input
+        print("Normal output restored.", flush=True)
+        """)
+    master, slave = pty.openpty()
+    process = subprocess.Popen(
+        [sys.executable, "-u", "-c", script],
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        env={**os.environ, "TERM": "xterm-256color"},
+    )
+    os.close(slave)
+    output = bytearray()
+    try:
+        deadline = time.monotonic() + 10.0
+        while b"Accept terms? " not in output and process.poll() is None and time.monotonic() < deadline:
+            if select.select([master], [], [], 0.1)[0]:
+                try:
+                    chunk = os.read(master, 65536)
+                except OSError as error:
+                    if error.errno == errno.EIO:
+                        break
+                    raise
+                output.extend(chunk)
+        assert b"Accept terms? " in output, output[-1000:].decode(errors="replace")
+        assert output.index(b"License context before the question.") < output.index(b"Accept terms? ")
+
+        os.write(master, b"NO\n")
+        assert process.wait(timeout=10.0) == 0
+        while select.select([master], [], [], 0.1)[0]:
+            try:
+                chunk = os.read(master, 65536)
+            except OSError as error:
+                if error.errno == errno.EIO:
+                    break
+                raise
+            if not chunk:
+                break
+            output.extend(chunk)
+        assert b"Answer: NO" in output
+        assert output.index(b"Loading policy after answer") > output.index(b"Answer: NO")
+        assert output.index(b"Post-prompt QA") > output.index(b"Answer: NO")
+        assert b"Normal output restored." in output
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10.0)
+        os.close(master)
 
 
 def test_shutdown_restores_output_when_live_rendering_fails(monkeypatch: pytest.MonkeyPatch):
     screen = loading_screen.LoadingScreen(1, enabled=True)
-    screen._live = Mock()
-    screen._live.stop.side_effect = RuntimeError("render failed")
-    screen._saved_fds = (-1, -1)
-    screen._console = Mock()
-    restore = Mock(return_value="")
+    _prepare_redirect(screen, monkeypatch)
+    original_input = builtins.input
+    restore = Mock(wraps=screen._restore)
     monkeypatch.setattr(screen, "_restore", restore)
 
     with pytest.raises(RuntimeError, match="render failed"):
-        screen.close()
+        with screen:
+            stop = screen._live.stop
+
+            def fail_after_stop() -> None:
+                stop()
+                raise RuntimeError("render failed")
+
+            monkeypatch.setattr(screen._live, "stop", fail_after_stop)
+            screen.close()
 
     restore.assert_called_once_with()
+    assert builtins.input is original_input
 
 
-def test_redirect_uses_stream_swapping_on_platforms_without_descriptor_redirection(monkeypatch: pytest.MonkeyPatch):
+def test_redirect_uses_stream_swapping_on_platforms_without_descriptor_redirection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     original_stdout = _OpenStringIO()
     original_stderr = _OpenStringIO()
     monkeypatch.setattr(loading_screen.sys, "platform", "win32")
     monkeypatch.setattr(loading_screen.sys, "stdout", original_stdout)
     monkeypatch.setattr(loading_screen.sys, "stderr", original_stderr)
+    logger = logging.getLogger("isaaclab.test_loading_screen")
     screen = loading_screen.LoadingScreen(1, enabled=True)
 
     screen._redirect()
     print("hidden output")
+    # handlers created during startup bind the spool in place of the console streams
+    out_handler = logging.StreamHandler(loading_screen.sys.stdout)
+    err_handler = logging.StreamHandler(loading_screen.sys.stderr)
+    logger.addHandler(out_handler)
+    logger.addHandler(err_handler)
     assert screen._saved_fds is None
     assert screen._saved_streams == (original_stdout, original_stderr)
 
-    assert screen._restore() == "hidden output\n"
+    try:
+        assert screen._restore() == "hidden output\n"
+        logger.warning("after startup")
+    finally:
+        logger.removeHandler(out_handler)
+        logger.removeHandler(err_handler)
     assert screen._console is original_stdout
     assert loading_screen.sys.stdout is original_stdout
     assert loading_screen.sys.stderr is original_stderr
+    assert original_stdout.getvalue() == "after startup\n"
+    assert original_stderr.getvalue() == "after startup\n"
+
+
+def _write_warnings_to_stderr(message, category, filename, lineno, file=None, line=None) -> None:
+    """Stand in for the default hook, which pytest replaces with a recorder."""
+    sys.stderr.write(f"{filename}:{lineno}: {category.__name__}: {message}\n")
+
+
+def test_deprecation_warnings_survive_a_successful_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deprecation raised while startup output is spooled is shown through the restored hook on close."""
+    console, stderr = _OpenStringIO(), _OpenStringIO()
+    monkeypatch.setattr(loading_screen.sys, "stdout", console)
+    monkeypatch.setattr(loading_screen.sys, "stderr", stderr)
+    screen = loading_screen.LoadingScreen(1, enabled=True, logo=False)
+    monkeypatch.setattr(screen, "_redirect", screen._redirect_streams)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        warnings.showwarning = _write_warnings_to_stderr
+        hook = warnings.showwarning
+        with screen:
+            for _ in range(2):
+                warnings.warn("old thing is deprecated", FutureWarning)  # repeats from one place are shown once
+            warnings.warn("not a deprecation", UserWarning)
+            screen.close()
+        assert warnings.showwarning is hook  # restored before the block ends, which catch_warnings would mask
+
+    assert stderr.getvalue().count("FutureWarning: old thing is deprecated") == 1
+    assert "test_loading_screen.py" in stderr.getvalue()
+    assert "not a deprecation" not in stderr.getvalue()
+    assert "old thing is deprecated" not in console.getvalue()
+
+
+def test_deprecation_warnings_survive_on_the_descriptor_redirect_path(capfd: pytest.CaptureFixture[str]) -> None:
+    """The Linux path spools through file descriptors; the deprecation still reaches the console on close."""
+    screen = loading_screen.LoadingScreen(1, enabled=True, logo=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        warnings.showwarning = _write_warnings_to_stderr
+        screen._redirect()
+        warnings.warn("old thing is deprecated", FutureWarning)
+        screen._shut_down(replay=False)
+
+    assert "FutureWarning: old thing is deprecated" in capfd.readouterr().err
+
+
+def test_failed_startup_replays_the_spool_without_a_second_deprecation_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    console, stderr = _OpenStringIO(), _OpenStringIO()
+    monkeypatch.setattr(loading_screen.sys, "stdout", console)
+    monkeypatch.setattr(loading_screen.sys, "stderr", stderr)
+    screen = loading_screen.LoadingScreen(1, enabled=True, logo=False)
+    monkeypatch.setattr(screen, "_redirect", screen._redirect_streams)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        warnings.showwarning = _write_warnings_to_stderr
+        with pytest.raises(RuntimeError):
+            with screen:
+                warnings.warn("old thing is deprecated", FutureWarning)
+                raise RuntimeError("startup failed")
+
+    shown = console.getvalue() + stderr.getvalue()
+    assert shown.count("old thing is deprecated") == 1  # replayed from the spool only

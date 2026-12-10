@@ -65,11 +65,10 @@ class SO101CubeStackEnvCfg(StackEnvCfg):
         # post init of parent
         super().__post_init__()
         # Expand the USD-authored actuator defaults to every Newton articulation clone.
-        self.scene.replicate_physics = True
         self.sim.physics.newton_mjwarp.solver_cfg.nconmax = 600
         self.sim.physics = preset(
-            default=self.sim.physics.isaacsim_physx,
-            isaacsim_physx=self.sim.physics.isaacsim_physx,
+            default=self.sim.physics.ovphysx,
+            ovphysx=self.sim.physics.ovphysx,
             physx=self.sim.physics.physx,
             newton_mjwarp=self.sim.physics.newton_mjwarp,
         )
@@ -96,7 +95,7 @@ class SO101CubeStackEnvCfg(StackEnvCfg):
                 variants={
                     "Robot": "robot",
                     "Sensor": "sensors",
-                    "Physics": preset(default="physx", isaacsim_physx="physx", physx="physx", newton_mjwarp="physics"),
+                    "Physics": preset(default="physx", newton_mjwarp="physics"),
                 },
             ),
             init_state=ArticulationCfg.InitialStateCfg(

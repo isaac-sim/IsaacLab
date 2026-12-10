@@ -34,7 +34,7 @@ class RslRlRndCfg:
         """The type of weight schedule. Defaults to "linear"."""
 
         final_value: float = MISSING
-        """The final value of the weight parameter."""
+        """The final value of the weight parameter, scaled by the environment step ``dt``."""
 
         initial_step: int = MISSING
         """The initial step of the weight schedule.
@@ -65,13 +65,10 @@ class RslRlRndCfg:
         """
 
         final_value: float = MISSING
-        """The final value of the weight parameter."""
+        """The final value of the weight parameter, scaled by the environment step ``dt``."""
 
     weight: float = 0.0
-    """The weight for the RND reward (also known as intrinsic reward). Defaults to 0.0.
-
-    Similar to other reward terms, the RND reward is scaled by this weight.
-    """
+    """The weight for the RND (intrinsic) reward, scaled by the environment step ``dt``. Defaults to 0.0."""
 
     weight_schedule: WeightScheduleCfg | None = None
     """The weight schedule for the RND reward. Defaults to None, which means the weight is constant."""

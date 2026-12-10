@@ -3,16 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
+import functools
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
-from isaaclab_physx.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab import cloner
@@ -22,11 +19,23 @@ from isaaclab.cloner import CloneCfg
 from isaaclab.markers import SPHERE_MARKER_CFG, VisualizationMarkers
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
-from isaaclab.sim import build_simulation_context
+from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.utils import configclass, instantiate, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
+
+
+@pytest.fixture(autouse=True)
+def _default_ovphysx_cfg(monkeypatch):
+    """Default freshly constructed SimulationCfg instances inside build_simulation_context to OvPhysxCfg."""
+    monkeypatch.setattr(
+        "isaaclab.sim.simulation_context.SimulationCfg",
+        functools.partial(SimulationCfg, physics=OvPhysxCfg()),
+    )
 
 
 @configclass
@@ -190,8 +199,12 @@ def test_scene_publishes_plan_before_replicate(monkeypatch: pytest.MonkeyPatch):
 
     captured: list = []
 
-    def fake_replicate(plan, *, replicate_physics=True):
-        captured.append((plan, replicate_physics, sim_utils.SimulationContext.instance().get_clone_plan()))
+    def fake_replicate(plan):
+        sim = sim_utils.SimulationContext.instance()
+        captured.append((plan, sim.get_clone_plan()))
+        root = sim.stage.GetPrimAtPath(plan.env_template.format(0))
+        assert not root.GetAttribute("xformOpOrder")
+        assert all(not sim.stage.GetPrimAtPath(plan.env_template.format(i)) for i in range(1, 4))
 
     monkeypatch.setattr(replicate_session_module, "replicate", fake_replicate)
 
@@ -200,7 +213,7 @@ def test_scene_publishes_plan_before_replicate(monkeypatch: pytest.MonkeyPatch):
         InteractiveScene(MySceneCfg(num_envs=4, env_spacing=1.0))
 
     assert len(captured) == 1
-    plan, replicate_physics, published = captured[0]
+    plan, published = captured[0]
     assert published is plan
     sources = cloner.path.get_asset_prototype_paths(plan)
     templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
@@ -212,7 +225,6 @@ def test_scene_publishes_plan_before_replicate(monkeypatch: pytest.MonkeyPatch):
     )
     assert templates[starts[1] :] == ("/World/envs/env_{}/Robot", "/World/envs/env_{}/RigidObj")
     np.testing.assert_array_equal(worlds[world_starts[1] : world_starts[2]], np.arange(4))
-    assert replicate_physics is True
 
 
 def test_scene_constructs_authoring_only_assets():
@@ -255,15 +267,19 @@ def test_empty_scene_leaves_clone_lifecycle_to_caller():
         grid_positions = cloner.grid_transforms(4, 1.0)[0]
         torch.testing.assert_close(scene.env_origins, torch.from_numpy(grid_positions))
         env_0 = scene.stage.GetPrimAtPath(env_template.format(0))
-        np.testing.assert_allclose(sim_utils.resolve_prim_pose(env_0)[0], grid_positions[0])
+        assert env_0 and not env_0.GetAttribute("xformOpOrder").Get()
         assert all(not scene.stage.GetPrimAtPath(env_template.format(i)).IsValid() for i in range(1, 4))
+
+        # Direct tasks place the prototype before spawning assets with world-space joint anchors.
+        positions = grid_positions + np.asarray((0.25, 0.5, 0.75), dtype=np.float32)
+        assert sim_utils.standardize_xform_ops(env_0, translation=tuple(map(float, positions[0])))
+        np.testing.assert_allclose(sim_utils.resolve_prim_pose(env_0)[0], positions[0])
 
         cube_cfg = RigidObjectCfg(
             prim_path=f"{env_template.format('[^/]+')}/Cube",
             spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1)),
             cloning_contexts=(cloner.UsdReplicateContext,),
         )
-        positions = grid_positions + np.asarray((0.25, 0.5, 0.75), dtype=np.float32)
         plan = cloner.clone_plan_from_env_0(scene.cfg.clone_cfg, (cube_cfg,), 4, 1.0, positions=positions)
         instantiate(cube_cfg)
         cloner.replicate(plan)
@@ -275,56 +291,6 @@ def test_empty_scene_leaves_clone_lifecycle_to_caller():
             np.testing.assert_allclose(
                 sim_utils.resolve_prim_pose(scene.stage.GetPrimAtPath(env_template.format(env_id)))[0], position
             )
-
-
-@pytest.mark.parametrize("device", ["cuda:0"])
-@pytest.mark.parametrize("replicate_physics", [True, False])
-def test_replicate_physics_flag_controls_physx_replicator(device, replicate_physics, setup_scene, monkeypatch):
-    """replicate_physics=False must not register the PhysX replicator while envs still simulate.
-
-    The True case asserts the spy actually intercepts registration, so the False case
-    cannot pass vacuously.
-    """
-    physx_replicate_module = pytest.importorskip("isaaclab_physx.cloner.replicate")
-
-    register_calls: list = []
-    real_get_iface = physx_replicate_module.get_physx_replicator_interface
-
-    class SpyInterface:
-        def __init__(self, real):
-            self._real = real
-
-        def register_replicator(self, *args, **kwargs):
-            register_calls.append(args)
-            return self._real.register_replicator(*args, **kwargs)
-
-        def __getattr__(self, name):
-            return getattr(self._real, name)
-
-    monkeypatch.setattr(
-        physx_replicate_module, "get_physx_replicator_interface", lambda: SpyInterface(real_get_iface())
-    )
-
-    make_scene, sim = setup_scene
-    scene_cfg = make_scene(num_envs=3)
-    scene_cfg.replicate_physics = replicate_physics
-    scene = InteractiveScene(scene_cfg)
-    if not scene.physics_backend.startswith("physx"):
-        pytest.skip("PhysX replicator flag is only meaningful on a PhysX backend.")
-    sim.reset()
-
-    if replicate_physics:
-        assert len(register_calls) > 0
-    else:
-        assert register_calls == []
-    # all environments exist and simulate on both paths
-    assert scene["rigid_obj"].data.root_pos_w.torch.shape[0] == 3
-    assert scene["robot"].data.joint_pos.torch.shape[0] == 3
-    for _ in range(2):
-        sim.step()
-        scene.update(sim.get_physics_dt())
-    assert torch.isfinite(scene["rigid_obj"].data.root_pos_w.torch).all()
-    assert torch.isfinite(scene["robot"].data.joint_pos.torch).all()
 
 
 def test_collect_asset_cfgs_preserves_declarations_and_resolves_namespaces():

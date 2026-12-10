@@ -27,7 +27,7 @@ def _root_pyproject(source_checkout_root: Path) -> dict:
 def test_uv_run_extra_names_match_documented_workflow(source_checkout_root: Path):
     """Docs must only reference ``uv run --extra`` names that pyproject defines."""
     repo_root = source_checkout_root
-    docs = (repo_root / "docs/source/setup/installation/index.rst").read_text(encoding="utf-8")
+    docs = (repo_root / "docs/source/isaaclab/installation.rst").read_text(encoding="utf-8")
     documented_extras = set(re.findall(r"--extra\s+([A-Za-z0-9_-]+)", docs))
     optional_dependencies = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
 
@@ -37,7 +37,7 @@ def test_uv_run_extra_names_match_documented_workflow(source_checkout_root: Path
 
 def test_published_wheel_docs_cover_one_off_and_managed_uv_workflows(source_checkout_root: Path):
     """Published workflows must cover isolated execution and a persistent uv project."""
-    docs = (source_checkout_root / "docs/source/setup/installation/index.rst").read_text(encoding="utf-8")
+    docs = (source_checkout_root / "docs/source/isaaclab/installation.rst").read_text(encoding="utf-8")
     published_docs = docs.split("Installing the published wheel", maxsplit=1)[1].split("Optional extras", maxsplit=1)[0]
     project_docs = published_docs.split("uv project dependency", maxsplit=1)[1].split(
         "Standalone uv environment", maxsplit=1
@@ -45,14 +45,14 @@ def test_published_wheel_docs_cover_one_off_and_managed_uv_workflows(source_chec
     windows_docs = published_docs.split("Windows (x86_64)", maxsplit=1)[1].split("Linux (aarch64)", maxsplit=1)[0]
 
     assert "uvx --index https://pypi.nvidia.com" in published_docs
-    assert '--from "isaaclab==3.0.0rc1"' in published_docs
+    assert '--from "isaaclab==3.0.0"' in published_docs
     assert "--torch-backend cu130" in published_docs
     assert "uv init --python 3.12 my_isaaclab_project" in project_docs
     assert project_docs.count("--index-strategy unsafe-best-match") == 2
     assert "--index pytorch-cu130=https://download.pytorch.org/whl/cu130" in project_docs
     assert "torch==2.11.0 torchvision==0.26.0" in project_docs
     assert "--index nvidia=https://pypi.nvidia.com" in project_docs
-    assert "isaaclab==3.0.0rc1" in project_docs
+    assert "isaaclab==3.0.0" in {line.strip() for line in project_docs.splitlines()}
     assert "git+" not in published_docs
     assert "[tool.uv.sources]" not in published_docs
     assert "--torch-backend cu130" in windows_docs
@@ -119,8 +119,12 @@ def test_all_extra_aggregates_curated_ov_rl_and_visualizer_extras(source_checkou
         "importers",
         "mimic",
         "teleop",
+        "ovxr",
         "tetrahedralization",
         "video",
+        "optix",
+        "fovi",
+        "newton-neural",
         "leapp",
         "wandb",
         "test",
@@ -192,13 +196,21 @@ def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
     commit = newton["source"]["git"].rsplit("#", 1)[1]
     newton_spec = f"newton[sim] @ git+https://github.com/newton-physics/newton.git@{commit}"
     assert newton_spec in dependencies
-    assert newton_spec in overrides
+    assert f"{newton_spec} ; extra != 'optix'" in overrides
+    assert f"{newton_spec.replace('[sim]', '[sim,optix]')} ; extra == 'optix'" in overrides
 
-    # warp-lang is a core dependency whose table value may be an exact pin
-    # ("1.2.3" -> ``==``) or a range (">=1.2.3" -> mirrored verbatim).
-    warp_value = versions["warp"]
-    warp_spec = f"warp-lang=={warp_value}" if warp_value[0].isdigit() else f"warp-lang{warp_value}"
-    assert warp_spec in dependencies
+    # Newton owns the MuJoCo Warp dependency. One override reconciles Isaac Sim's older exact pin.
+    assert any(package["name"] == "mujoco-warp" for package in newton["optional-dependencies"]["sim"])
+    assert not any(requirement.startswith("mujoco-warp") for requirement in dependencies)
+    mjwarp_overrides = [requirement for requirement in overrides if requirement.startswith("mujoco-warp")]
+    assert mjwarp_overrides == ["mujoco-warp~=4.1.0"]
+
+    # Standard Warp wheels select the platform through the package index.
+    assert f"warp-lang=={versions['warp']}" in dependencies
+    assert not any(requirement.startswith("warp-lang") for requirement in overrides)
+    warp = next(package for package in lock["package"] if package["name"] == "warp-lang")
+    assert warp["version"] == versions["warp"]
+    assert "registry" in warp["source"]
 
 
 def test_public_ov_packages_use_public_pypi_index(source_checkout_root: Path):
@@ -212,7 +224,7 @@ def test_public_ov_packages_use_public_pypi_index(source_checkout_root: Path):
         "url": "https://pypi.org/simple",
         "explicit": True,
     }
-    for package in ("omniverseclient", "ovphysx", "ovrtx", "ovstage"):
+    for package in ("ovstorage", "ovphysx", "ovrtx", "ovstage"):
         assert sources[package] == {"index": "pypi-public"}
 
 
@@ -228,9 +240,11 @@ def test_uv_run_declares_no_extra_conflicts(source_checkout_root: Path):
     tool_uv = _root_pyproject(source_checkout_root)["tool"]["uv"]
 
     assert "conflicts" not in tool_uv
+    assert "websockets>=17.3" in tool_uv["override-dependencies"]
     assert "fsspec>=2026.6.0" in tool_uv["override-dependencies"]
-    assert "packaging>=20,<27" in tool_uv["override-dependencies"]
+    assert "packaging>=26.3,<27" in tool_uv["override-dependencies"]
     assert "urllib3>=2.8.0" in tool_uv["override-dependencies"]
+    assert "scipy>=1.18.0" in tool_uv["override-dependencies"]
 
 
 def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: Path):
@@ -238,8 +252,8 @@ def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: 
     optional = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
     aiohttp = next(Requirement(dependency) for dependency in optional["rl-games"] if dependency.startswith("aiohttp"))
 
-    assert Version("3.14.2") not in aiohttp.specifier
-    assert Version("3.14.3") in aiohttp.specifier
+    assert Version("3.14.4") not in aiohttp.specifier
+    assert Version("3.14.5") in aiohttp.specifier
 
 
 def test_uv_run_isaacsim_is_an_opt_in_extra(source_checkout_root: Path):
@@ -263,12 +277,7 @@ def test_uv_run_isaacsim_is_an_opt_in_extra(source_checkout_root: Path):
 
 
 def test_uv_run_teleop_extra_excludes_isaacsim(source_checkout_root: Path):
-    """``teleop`` carries the teleop stack only; Isaac Sim stays its own extra.
-
-    XR teleop needs the Kit XR runtime, but environments that already provide Kit (the
-    container images) must not install a second copy of it. Users who need the wheel run
-    ``--extra teleop,isaacsim``.
-    """
+    """``teleop`` carries the teleop stack only; Isaac Sim stays its own extra."""
     optional_dependencies = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
     teleop = optional_dependencies["teleop"]
 

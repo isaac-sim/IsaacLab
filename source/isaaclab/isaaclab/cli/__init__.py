@@ -5,6 +5,7 @@
 
 import argparse
 import importlib.metadata
+import logging
 import os
 import sys
 from pathlib import Path
@@ -24,9 +25,11 @@ from .utils import (
     DEFAULT_ISAAC_SIM_PATH,
     ISAACLAB_ROOT,
     is_isaac_sim_source_build,
-    runs_isaac_sim_python,
     run_python_command,
+    runs_isaac_sim_python,
 )
+
+logger = logging.getLogger(__name__)
 
 _TASK_ENTRY_POINT_GROUP = "isaaclab.tasks"
 
@@ -42,9 +45,16 @@ def load_external_tasks() -> None:
 
     Load the ``isaaclab.tasks`` entry points before looking up registered task IDs.
     Entry points should reference modules so repeated discovery uses Python's import cache.
+    A package that fails to import is reported with a warning, so one broken package cannot stop
+    every workflow.
     """
     for entry_point in importlib.metadata.entry_points(group=_TASK_ENTRY_POINT_GROUP):
-        entry_point.load()
+        try:
+            entry_point.load()
+        except Exception:
+            logger.warning(
+                f"The '{entry_point.name}' task entry point of {entry_point.dist.name} failed to load.", exc_info=True
+            )
 
 
 def train(args: list[str] | None = None) -> None:
@@ -139,19 +149,9 @@ def teleop(args: list[str] | None = None) -> None:
     Args:
         args: Command-line arguments. Uses ``sys.argv`` when omitted.
     """
-    workflow_scripts = {
-        "run": ISAACLAB_ROOT / "scripts" / "environments" / "teleoperation" / "teleop_se3_agent.py",
-        "record": ISAACLAB_ROOT / "scripts" / "tools" / "record_demos.py",
-        "replay": ISAACLAB_ROOT / "scripts" / "tools" / "replay_demos.py",
-    }
-    parser = argparse.ArgumentParser(description="Run an Isaac Lab teleoperation workflow.")
-    parser.add_argument("command", choices=tuple(workflow_scripts), help="Teleoperation workflow to run.")
-    if args is None:
-        args = sys.argv[1:]
-    if not args or args[0] in ("-h", "--help"):
-        parser.parse_args(args)
-    parsed_args = parser.parse_args(args[:1])
-    run_python_command(workflow_scripts[parsed_args.command], args[1:], check=True)
+    from isaaclab_teleop.entrypoints import run_cli
+
+    _exit_on_error(run_cli(args))
 
 
 def benchmark(args: list[str] | None = None) -> None:
@@ -313,7 +313,9 @@ def cli() -> None:
         or args.test is not None
         or args.isaacsim_source is not None
     ) and not (ISAACLAB_ROOT / "pyproject.toml").is_file():
-        parser.error("This command requires an Isaac Lab source checkout. Run it with uv run isaaclab from that checkout.")
+        parser.error(
+            "This command requires an Isaac Lab source checkout. Run it with uv run isaaclab from that checkout."
+        )
 
     if args.format is not None:
         command_format(args.format)

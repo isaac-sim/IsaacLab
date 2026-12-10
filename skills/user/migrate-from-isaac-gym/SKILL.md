@@ -42,7 +42,7 @@ Use this feedback loop:
 uv run --with pytest python -m pytest PATH_TO_MIGRATION_TEST
 ```
 
-For manual smoke testing, run the smallest random-action entry point before training. For generated external projects, run `uv sync` from the project root and use the generated `isaaclab.tasks` entry point for CLI discovery; see [External Template Projects](reference.md#external-template-projects). Standalone validation scripts must import the task registration module before Gym lookup. When matching Isaac Gym PhysX behavior, retain `--extra isaacsim` and the `physics=isaacsim_physx` preset on simulation commands.
+For manual smoke testing, run the smallest random-action entry point before training. For generated external projects, run `uv sync` from the project root and use the generated `isaaclab.tasks` entry point for CLI discovery; see [External Template Projects](reference.md#external-template-projects). Standalone validation scripts must import the task registration module before Gym lookup. When matching Isaac Gym PhysX behavior, retain `--extra ovphysx` and the `physics=ovphysx` preset on simulation commands.
 
 For policy validation, follow the policy-success loop in [Reference](reference.md#policy-success-validation-loop). The loop must import/register the migrated task, smoke-test reset and random steps, train to a useful budget, parse TensorBoard or equivalent scalars, evaluate the saved checkpoint in a bounded rollout, then adjust the migration and rerun the shortest affected gate until the policy succeeds or a concrete blocker is identified.
 
@@ -60,7 +60,7 @@ uv run --no-project python tools/skills/cli.py check
 
 ## Maintenance
 
-Keep this skill synchronized with the Isaac Gym section in `docs/source/migration/migrating_to_isaaclab_3-0.rst`, `docs/source/setup/installation/index.rst`, `docs/source/concepts/task_workflows.rst`, `docs/source/concepts/backends_and_presets.rst`, `docs/source/concepts/schema_cfgs.rst`, the direct environment tutorial, and direct task examples such as `source/isaaclab_tasks/isaaclab_tasks/core/locomotion/ant/`, `source/isaaclab_tasks/isaaclab_tasks/contrib/anymal_c_direct/`, and `source/isaaclab_tasks/isaaclab_tasks/core/velocity/config/anymal_d/`. If the migration requires documentation-level details, update `docs/source/` or the maintained examples first and keep this skill as a workflow router.
+Keep this skill synchronized with the Isaac Gym section in `docs/source/isaaclab/migrating.rst`, `docs/source/isaaclab/installation.rst`, `docs/source/concepts/task_workflows.rst`, `docs/source/concepts/backends_and_presets.rst`, `docs/source/concepts/schema_cfgs.rst`, the direct environment tutorial, and direct task examples such as `source/isaaclab_tasks/isaaclab_tasks/core/locomotion/ant/`, `source/isaaclab_tasks/isaaclab_tasks/contrib/anymal_c_direct/`, and `source/isaaclab_tasks/isaaclab_tasks/core/velocity/config/anymal_d/`. If the migration requires documentation-level details, update `docs/source/` or the maintained examples first and keep this skill as a workflow router.
 
 ## References
 
@@ -70,10 +70,10 @@ Keep this skill synchronized with the Isaac Gym section in `docs/source/migratio
 - [Initial Ant smoke validation](validation-ant-fresh-agent.md)
 - [Evaluations](evaluations.md)
 - [Direct to manager conversion skill](../convert-direct-to-manager/SKILL.md)
-- [Migration guide: Isaac Gym section](../../../docs/source/migration/migrating_to_isaaclab_3-0.rst#migration-from-isaac-gym-and-isaacgymenvs)
+- [Migration guide: Isaac Gym section](../../../docs/source/isaaclab/migrating.rst#migration-from-isaac-gym-and-isaacgymenvs)
 - [Task workflows](../../../docs/source/concepts/task_workflows.rst)
 - [Backends and presets](../../../docs/source/concepts/backends_and_presets.rst)
 - [Schema cfgs](../../../docs/source/concepts/schema_cfgs.rst)
-- [Environment browser](../../../docs/source/setup/environments.rst)
+- [Environment browser](../../../docs/source/isaaclab/environments.rst)
 - [Create direct workflow environment tutorial](../../../docs/source/how-to/create_direct_rl_env.rst)
 - [Create manager-based environment tutorial](../../../docs/source/how-to/create_manager_rl_env.rst)

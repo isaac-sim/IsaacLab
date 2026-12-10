@@ -3,7 +3,10 @@
 Augmented Imitation Learning
 ============================
 
-This section describes how to use Isaac Lab's imitation learning capabilities with the visual augmentation capabilities of `Cosmos <https://www.nvidia.com/en-us/ai/cosmos/>`_ models to generate demonstrations at scale to train visuomotor policies robust against visual variations.
+.. include:: /source/features/imitation-learning/_mimic_deprecation.include
+
+Use `Cosmos <https://www.nvidia.com/en-us/ai/cosmos/>`_ to add visual variation to
+Isaac Lab demonstrations, then train visuomotor policies on the augmented data.
 
 
 .. important::
@@ -12,12 +15,13 @@ This section describes how to use Isaac Lab's imitation learning capabilities wi
 Generating Demonstrations
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-We use the Isaac Lab Mimic feature that allows the generation of additional demonstrations automatically from a handful of annotated demonstrations.
+Isaac Lab Mimic generates additional demonstrations from a small annotated dataset.
 
 .. note::
     This section assumes you already have an annotated dataset of collected demonstrations. If you don't, you can follow the instructions in :ref:`teleoperation-imitation-learning` to collect and annotate your own demonstrations.
 
-In the following example, we will show you how to use Isaac Lab Mimic to generate additional demonstrations that can be used to train a visuomotor policy directly or can be augmented with visual variations using Cosmos (using the ``Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos-Mimic-v0`` environment).
+Generate data with ``Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos-Mimic-v0``.
+You can train on it directly or augment its appearance with Cosmos.
 
 .. note::
     The ``Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos-Mimic-v0`` environment is similar to the standard visuomotor environment (``Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-Mimic-v0``), but with the addition of segmentation masks, depth maps, and normal maps in the generated dataset. These additional modalities are required to get the best results from the visual augmentation done using Cosmos.
@@ -118,14 +122,14 @@ After converting the demonstrations to MP4 format, you can use a `Cosmos`_ model
 
 We use the RGB, depth and shaded segmentation videos from the previous step as input to the Cosmos model as seen below:
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/cosmos_inputs.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/augmented/cosmos_inputs.gif
    :width: 100%
    :align: center
    :alt: RGB, depth and segmentation control inputs to Cosmos
 
 We provide an example augmentation output from `Cosmos Transfer1 <https://github.com/nvidia-cosmos/cosmos-transfer1/tree/e4055e39ee9c53165e85275bdab84ed20909714a>`_ below:
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/cosmos_output.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/augmented/cosmos_output.gif
    :width: 100%
    :align: center
    :alt: Cosmos Transfer1 augmentation output
@@ -184,9 +188,13 @@ In case you want to create your own prompts, we suggest you refer to the followi
 
 2. Try to keep the augmentation instructions as realistic and coherent as possible. The more unrealistic or unconventional the prompt is, the worse the model does at retaining key features of the input control video(s).
 
-3. Keep the augmentation instructions in-sync for each aspect. What we mean by this is that the augmentation for all the objects/regions of interest should be coherent and conventional with respect to each other. For example, it is better to have a prompt such as "The table is of old dark wood with faded polish and food stains and the background consists of a suburban home" instead of something like "The table is of old dark wood with faded polish and food stains and the background consists of a spaceship hurtling through space".
+3. Keep object and background descriptions consistent. For example, an old wooden
+   table fits naturally in a suburban home; an unrelated spaceship background may
+   produce a less coherent scene.
 
-4. It is vital to include details on key aspects of the input control video(s) that should be retained or left unchanged. In our prompts, we very clearly mention that the cube colors should be left unchanged such that the bottom cube is blue, the middle is red and the top is green. Note that we not only mention what should be left unchanged but also give details on what form that aspect currently has.
+4. State which details must stay unchanged and describe them explicitly. For this
+   task, preserve the cube colors: blue at the bottom, red in the middle, and green
+   at the top.
 
 Example command to use the Cosmos Transfer1 model for this usecase:
 
@@ -425,7 +433,11 @@ Below is an explanation of the different settings used for evaluation:
 .. note::
     The evaluation results will help you understand if the visual augmentation has improved the policy's performance and robustness. Compare these results with evaluations on the original dataset to measure the impact of augmentation.
 
-Example usage for the cube stacking task:
+Evaluate policies using the same Isaac Lab version, observation conventions, and rendering
+configuration used to generate their training data.
+
+Example usage for the cube stacking task with a policy trained in the steps above.
+Replace ``RUN_TIMESTAMP`` with the timestamp directory of the training run to evaluate:
 
 .. tab-set::
 
@@ -435,53 +447,16 @@ Example usage for the cube stacking task:
 
           uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/robust_eval.py \
           --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos \
-          --input_dir logs/robomimic/IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos/bc_rnn_image_franka_stack_mimic_cosmos/*/models \
+          --input_dir logs/robomimic/IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos/bc_rnn_image_franka_stack_mimic_cosmos/RUN_TIMESTAMP/models \
           --log_dir robust_results/bc_rnn_image_franka_stack_mimic_cosmos \
           --log_file result \
           --seeds 0 \
           --num_rollouts 15
 
 .. tip::
-   Verify that the models directory is not empty. By default, the training script saves models every 20 epochs starting from epoch 100.
+   Set ``--input_dir`` to a single training run's ``models/`` directory containing checkpoint files.
+   The script does not search subdirectories. By default, the training script saves models every
+   20 epochs starting from epoch 100.
 
 .. note::
    This script can take over a day or even longer to run (depending on the hardware being used). This behavior is expected.
-
-We use the above script to compare models trained with 1000 Mimic-generated demonstrations, 2000 Mimic-generated demonstrations and 2000 Cosmos-Mimic-generated demonstrations (1000 original mimic + 1000 Cosmos augmented) respectively. We use the same seeds (0, 1000 and 5000) for all three models and provide the metrics (averaged across best checkpoints for each seed) below:
-
-.. rubric:: Model Comparison
-
-.. list-table::
-    :widths: 25 25 25 25
-    :header-rows: 0
-
-    * - **Evaluation Setting**
-      - **Mimic 1k Baseline**
-      - **Mimic 2k Baseline**
-      - **Cosmos-Mimic 2k**
-    * - ``Vanilla``
-      - 62%
-      - 96.6%
-      - 86.6%
-    * - ``Light Intensity``
-      - 11.1%
-      - 20%
-      - 62.2%
-    * - ``Light Color``
-      - 24.6%
-      - 30%
-      - 77.7%
-    * - ``Light Texture (Background)``
-      - 16.6%
-      - 20%
-      - 68.8%
-    * - ``Table Texture``
-      - 0%
-      - 0%
-      - 20%
-    * - ``Robot Arm Texture``
-      - 0%
-      - 0%
-      - 4.4%
-
-The above trained models' checkpoints can be accessed `here <https://huggingface.co/datasets/nvidia/PhysicalAI-Robotics-Manipulation-Augmented/tree/main/robomimic_bc_rnn_visuomotor_models>`_ in case you wish to use the models directly.

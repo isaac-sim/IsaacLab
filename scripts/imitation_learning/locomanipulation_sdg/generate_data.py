@@ -306,16 +306,6 @@ def sync_simulation_state(env: LocomanipulationSDGEnv):
     env.scene.update(dt=env.physics_dt)
 
 
-def _set_sensor_camera_view():
-    """Set the Sim GUI viewport to display the robot_pov_cam sensor view."""
-    import omni.kit.viewport.utility
-
-    viewport = omni.kit.viewport.utility.get_active_viewport()
-    if viewport is not None:
-        cam_prim_path = "/World/envs/env_0/Robot/torso_link/d435_link/camera"
-        viewport.set_active_camera(cam_prim_path)
-
-
 def project_robot_state_into_env(env: LocomanipulationSDGEnv, input_episode_data: EpisodeData) -> torch.Tensor:
     """Project the recorded robot pose and joint state into the current environment.
 
@@ -498,9 +488,8 @@ def setup_navigation_scene(
 
     def clear_nav_map_buffer(world_xy: torch.Tensor | np.ndarray):
         nav_fs = nav_map.freespace_mask()
-        pixel_xy = nav_map.world_to_pixel_numpy(np.asarray(world_xy)[None])[0].astype(int)
-        x_px, y_px = int(pixel_xy[0]), int(pixel_xy[1])
-        if not (0 <= y_px < nav_fs.shape[0] and 0 <= x_px < nav_fs.shape[1]) or nav_fs[y_px, x_px]:
+        x_px, y_px = nav_map.world_to_pixel_indices(np.asarray(world_xy)[None])[0]
+        if not nav_map.check_pixel_in_bounds(x_px, y_px) or nav_fs[y_px, x_px]:
             return
         clear_r = int(0.15 / nav_map.resolution)
         yy, xx = np.ogrid[: nav_map.data.shape[0], : nav_map.data.shape[1]]
@@ -919,7 +908,11 @@ def replay(
     env.recorder_manager.record_post_reset(env_ids=[0])
 
     if sensor_camera_view:
-        _set_sensor_camera_view()
+        import omni.kit.viewport.utility
+
+        viewport = omni.kit.viewport.utility.get_active_viewport()
+        if viewport is not None:
+            viewport.set_active_camera(str(env.scene["robot_pov_cam"]._view.prims[0].GetPath()))
 
     # Initialize state machine
     output_data = LocomanipulationSDGOutputData()

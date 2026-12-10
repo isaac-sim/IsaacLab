@@ -2,7 +2,7 @@
 
 ---
 
-# Isaac Lab 3.0.0
+# Isaac Lab 3.1.0
 
 [![IsaacSim](https://img.shields.io/badge/IsaacSim-6.2.0-silver.svg)](https://docs.isaacsim.omniverse.nvidia.com/latest/index.html)
 [![Python](https://img.shields.io/badge/python-3.12-blue.svg)](https://docs.python.org/3/whatsnew/3.12.html)
@@ -15,7 +15,7 @@
 
 
 For workflows that use Isaac Sim, this branch targets Isaac Sim 6.2. For installation instructions, see the
-[Isaac Lab documentation](https://isaac-sim.github.io/IsaacLab/develop/source/setup/installation/index.html).
+[Isaac Lab documentation](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/index.html).
 
 **Isaac Lab** is a GPU-accelerated, open-source framework designed to unify and simplify robotics research workflows,
 such as reinforcement learning, imitation learning, and post-training. It is a multi-backend framework supporting
@@ -44,14 +44,21 @@ Isaac Lab offers a comprehensive set of tools and environments designed to facil
 
 ### Documentation
 
-Our [documentation page](https://isaac-sim.github.io/IsaacLab/develop/) provides everything you need to get started, including
+Our [documentation page](https://isaac-sim.github.io/IsaacLab/main/) provides everything you need to get started, including
 detailed tutorials and step-by-step guides. Follow these links to learn more about:
 
-- [Installation steps](https://isaac-sim.github.io/IsaacLab/develop/source/setup/installation/index.html)
-- [Reinforcement learning](https://isaac-sim.github.io/IsaacLab/develop/source/concepts/reinforcement_learning.html)
-- [Getting started tutorial](https://isaac-sim.github.io/IsaacLab/develop/source/setup/tutorial.html)
-- [How-to guides](https://isaac-sim.github.io/IsaacLab/develop/source/how-to/index.html)
-- [Available environments](https://isaac-sim.github.io/IsaacLab/develop/source/setup/environments.html)
+- [Installation steps](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/index.html)
+- [Reinforcement learning](https://isaac-sim.github.io/IsaacLab/main/source/concepts/reinforcement_learning.html)
+- [Getting started tutorial](https://isaac-sim.github.io/IsaacLab/main/source/setup/tutorial.html)
+- [How-to guides](https://isaac-sim.github.io/IsaacLab/main/source/how-to/index.html)
+- [Available environments](https://isaac-sim.github.io/IsaacLab/main/source/setup/environments.html)
+
+### Notebooks
+
+Prefer to learn interactively? Run the Jupyter notebooks in [`notebooks/`](notebooks):
+
+- [Explore Isaac Lab](notebooks/explore.ipynb): build scenes, switch backends, and simulate robots and deformables.
+- [Train a walking policy](notebooks/training.ipynb): customize a locomotion task, train it with PPO, and compare checkpoints.
 
 
 ## Isaac Sim Compatibility
@@ -63,8 +70,7 @@ Isaac Sim versions.
 | Isaac Lab Version             | Isaac Sim Version         |
 | ----------------------------- | ------------------------- |
 | `release/3.0.0` branch        | Isaac Sim 6.2             |
-| `develop` branch              | Isaac Sim 6.2             |
-| `main` branch                 | Isaac Sim 4.5 / 5.0 / 5.1 |
+| `main` branch                 | Isaac Sim 6.2             |
 | `v3.0.0-EA` tag               | Isaac Sim 6.1             |
 | `v3.0.0-beta2` tag            | Isaac Sim 6.0             |
 | `v2.3.X`                      | Isaac Sim 4.5 / 5.0 / 5.1 |
@@ -76,7 +82,19 @@ Isaac Sim versions.
 
 We wholeheartedly welcome contributions from the community to make this framework mature and useful for everyone.
 These may happen as bug reports, feature requests, or code contributions. For details, please check our
-[contribution guidelines](https://isaac-sim.github.io/IsaacLab/develop/source/refs/contributing.html).
+[contribution guidelines](https://isaac-sim.github.io/IsaacLab/main/source/refs/contributing.html).
+
+## Community Projects
+
+This list includes only community projects based on Isaac Lab 3.0 or later.
+
+* [allegro-inhand-rolling](https://github.com/beyondlm/allegro-inhand-rolling): Allegro hand cylinder rolling with cached grasps and a pretrained policy.
+* [basic-locomotion-isaaclab](https://github.com/iit-DLSLab/basic-locomotion-isaaclab): Quadruped locomotion with sim-to-sim and sim-to-real transfer.
+* [IsaacSwim](https://github.com/danyichen/IsaacSwim): Underwater robotics: hydrodynamics, buoyancy, currents, thrusters and marine sensors for any articulation.
+* [robot_lab](https://github.com/fan-ziqi/robot_lab): Locomotion tasks for quadrupeds, wheeled-legged robots, and humanoids.
+
+See [Community Projects](docs/source/isaaclab/community_projects.rst)
+for how to add your project. Follow each project's documentation for its supported versions and setup.
 
 ## Show & Tell: Share Your Inspiration
 
@@ -93,7 +111,7 @@ innovation in robotics and simulation.
 
 ## Troubleshooting
 
-Please see the [troubleshooting](https://isaac-sim.github.io/IsaacLab/develop/source/refs/troubleshooting.html) section for
+Please see the [troubleshooting](https://isaac-sim.github.io/IsaacLab/main/source/refs/troubleshooting.html) section for
 common fixes or [submit an issue](https://github.com/isaac-sim/IsaacLab/issues).
 
 For issues related to Isaac Sim, we recommend checking its [documentation](https://docs.isaacsim.omniverse.nvidia.com/latest/index.html)

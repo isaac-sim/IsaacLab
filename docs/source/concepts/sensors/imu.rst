@@ -6,8 +6,7 @@
 Inertial Measurement Unit (IMU)
 ===============================
 
-A :class:`~sensors.Imu` models the two quantities produced by a conventional inertial measurement
-unit:
+An :class:`~sensors.Imu` measures:
 
 * :attr:`~sensors.ImuData.ang_vel_b`: angular velocity [rad/s] relative to the world, expressed in
   the IMU frame.
@@ -64,4 +63,4 @@ A complete runnable example is available as ``imu``:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab example imu
+   uv run --extra ov isaaclab example imu

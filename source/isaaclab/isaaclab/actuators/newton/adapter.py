@@ -17,9 +17,9 @@ to drive arrays.
 
 from __future__ import annotations
 
-import warnings
+import contextlib
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeAlias
 
@@ -28,7 +28,7 @@ import torch
 import warp as wp
 from newton import Model
 from newton._src.utils.selection import FrequencyLayout
-from newton.actuators import Actuator, ClampingBase, Delay, parse_actuator_prim
+from newton.actuators import Actuator, ClampingBase, CommandInterfaceDelay, parse_actuator_prim
 from newton.selection import ArticulationView
 
 from ...utils import index_fill_
@@ -41,6 +41,25 @@ from .kernels import (
 
 if TYPE_CHECKING:
     from .. import ActuatorCollection
+
+
+@contextlib.contextmanager
+def without_mathdx_gemm() -> Iterator[None]:
+    """Compile the Warp modules first loaded in the context without libmathdx (cuBLASDx) tile GEMMs.
+
+    Native neural actuators run their network once while they are constructed, which compiles its Warp-NN kernels.
+    Warp-NN adapts those kernels' tiles to the actuator count, so each new environment count can compile new ones.
+    libmathdx's link-time compilation adds seconds to each of them, while these small networks run about as fast with
+    Warp's built-in GEMM. Warp reads the option when a module first loads, so modules loaded earlier are unaffected.
+    """
+    # TODO: Remove once Warp-NN compiles its tile GEMMs without libmathdx by default (NVIDIA/warp-nn#19).
+    enabled = wp.config.enable_mathdx_gemm
+    wp.config.enable_mathdx_gemm = False
+    try:
+        yield
+    finally:
+        wp.config.enable_mathdx_gemm = enabled
+
 
 # ---------------------------------------------------------------------------
 # Abstract base — backend-independent logic
@@ -106,6 +125,11 @@ class NewtonActuatorAdapter:
 
         self._states_a = [act.state() for act in actuators]
         self._states_b = [act.state() for act in actuators]
+        # per-DOF reset masks of the stateful actuators, rewritten by every partial reset so a reset does not allocate
+        self._reset_dof_masks = [
+            None if state is None else wp.zeros(act.indices.shape[0], dtype=wp.bool, device=device)
+            for act, state in zip(actuators, self._states_a)
+        ]
 
         # Pre-clamp computed effort buffer. Each Newton actuator scatter-adds
         # its raw drive output to ``sim_control.joint_computed_f`` when
@@ -172,7 +196,9 @@ class NewtonActuatorAdapter:
         """Advance the actuator state ping-pong after an eager step or graph replay."""
         self._states_a, self._states_b = self._states_b, self._states_a
 
-    def reset(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
+    def reset(
+        self, env_ids: Sequence[int] | torch.Tensor | slice | None = None, env_mask: wp.array | None = None
+    ) -> None:
         """Reset actuator states for the given environments.
 
         Args:
@@ -180,6 +206,8 @@ class NewtonActuatorAdapter:
                 ``slice(None)``, which IsaacLab callers sometimes pass)
                 resets all environments. Otherwise expects a torch tensor
                 or sequence of int indices.
+            env_mask: Boolean environment mask. Shape is (num_envs,). Takes
+                precedence over ``env_ids`` and does not synchronize the device.
 
         Newton's :meth:`Actuator.State.reset` expects a per-DOF boolean
         mask of length ``num_actuators`` (= ``num_envs * dofs_per_actuator``),
@@ -188,6 +216,9 @@ class NewtonActuatorAdapter:
         etc.). We therefore build a per-actuator per-DOF mask from the
         env mask before delegating to each state.
         """
+        if env_mask is not None:
+            self._reset_states(env_mask)
+            return
         if env_ids is None or env_ids == slice(None):
             for sa, sb in zip(self._states_a, self._states_b):
                 if sa is not None:
@@ -210,19 +241,7 @@ class NewtonActuatorAdapter:
                 else wp.array(env_ids, dtype=wp.int32, device=self._device)
             )
             wp.launch(set_mask_kernel, dim=num_envs, inputs=[env_mask, indices], device=self._device)
-
-        for act, sa, sb in zip(self.actuators, self._states_a, self._states_b):
-            per_dof_mask = wp.zeros(act.indices.shape[0], dtype=wp.bool, device=self._device)
-            wp.launch(
-                build_per_dof_env_mask_kernel,
-                dim=act.indices.shape[0],
-                inputs=[act.indices, env_mask, self._dof_offset, self.num_joints, per_dof_mask],
-                device=self._device,
-            )
-            if sa is not None:
-                sa.reset(per_dof_mask)
-            if sb is not None:
-                sb.reset(per_dof_mask)
+        self._reset_states(env_mask)
 
     def bind_articulation(
         self,
@@ -318,6 +337,20 @@ class NewtonActuatorAdapter:
         )
         return cls(actuators, num_envs, num_joints, dof_offset=0, device=device)
 
+    def _reset_states(self, env_mask: wp.array) -> None:
+        """Reset the actuator states of the environments selected by a boolean mask of shape (num_envs,)."""
+        for act, sa, sb, per_dof_mask in zip(self.actuators, self._states_a, self._states_b, self._reset_dof_masks):
+            if per_dof_mask is None:
+                continue
+            wp.launch(
+                build_per_dof_env_mask_kernel,
+                dim=act.indices.shape[0],
+                inputs=[act.indices, env_mask, self._dof_offset, self.num_joints, per_dof_mask],
+                device=self._device,
+            )
+            sa.reset(per_dof_mask)
+            sb.reset(per_dof_mask)
+
 
 # ---------------------------------------------------------------------------
 # Component-addressed parameter access via Newton's selection API.
@@ -335,7 +368,6 @@ def read_group_parameter(collection: ActuatorCollection, name: str, component: s
         collection: The articulation's actuator collection.
         name: Actuator group name.
         component: Component kind: ``"drive"``, ``"delay"``, or ``"clamping"``.
-            ``"controller"`` is a deprecated alias for ``"drive"``.
         attr: Parameter name on that component (e.g. ``"kp"``, ``"max_effort"``).
 
     Returns:
@@ -376,7 +408,6 @@ def write_group_parameter(
         collection: The articulation's actuator collection.
         name: Actuator group name.
         component: Component kind: ``"drive"``, ``"delay"``, or ``"clamping"``.
-            ``"controller"`` is a deprecated alias for ``"drive"``.
         attr: Parameter name on that component (e.g. ``"kp"``, ``"max_effort"``).
         values: New values, shape ``(len(env_ids), len(joint_ids))``. Units
             follow the addressed parameter.
@@ -415,15 +446,6 @@ def _group_parameter_owners(
     collection: ActuatorCollection, name: str, component: str, attr: str
 ) -> list[tuple[Actuator, Any]]:
     """Resolve the component instances exposing ``attr`` for one native group."""
-    if component == "controller":
-        # stacklevel=3 points at the caller of read_group_parameter / write_group_parameter.
-        warnings.warn(
-            "The 'controller' actuator component is deprecated. Use 'drive' instead; "
-            "'controller' will be removed in 3.2.",
-            DeprecationWarning,
-            stacklevel=3,
-        )
-        component = "drive"
     if name not in collection._groups:
         raise KeyError(name)
     if collection._newton_selection is None or name not in collection._native_group_names:
@@ -453,11 +475,11 @@ def resolve_actuator_component(actuator: Actuator, component: str, attr: str) ->
     unknown component names or ambiguous clamping matches.
     """
     if component == "drive":
-        owner = actuator.drive
+        owner = actuator.control
     elif component == "delay":
-        owner = getattr(actuator, "delay", None)
+        owner = actuator.command_interface
     elif component == "clamping":
-        matches = [entry for entry in (getattr(actuator, "clamping", None) or []) if hasattr(entry, attr)]
+        matches = [entry for entry in actuator.clamping if hasattr(entry, attr)]
         if len(matches) > 1:
             names = ", ".join(type(entry).__name__ for entry in matches)
             raise ValueError(f"Ambiguous clamping parameter '{attr}': exposed by {names}.")
@@ -552,7 +574,7 @@ def _actuator_signature(
     clamping_key: list[tuple] = []
     has_delay = False
     for comp_cls, resolved in component_arguments:
-        if issubclass(comp_cls, Delay):
+        if issubclass(comp_cls, CommandInterfaceDelay):
             has_delay = True
         elif issubclass(comp_cls, ClampingBase):
             clamping_key.append((comp_cls, shared_key(comp_cls, resolved)))
@@ -560,21 +582,12 @@ def _actuator_signature(
     return (drive_class, has_delay, tuple(clamping_key), shared_key(drive_class, drive_arguments))
 
 
-def _tile_per_dof_arguments(
-    arguments: list[dict[str, Any]],
-    num_envs: int,
-    dtype: type,
-    device: wp.Device,
-) -> dict[str, wp.array]:
+def _tile_per_dof_arguments(arguments: list[dict[str, Any]], num_envs: int, device: wp.Device) -> dict[str, wp.array]:
     """Pack per-joint scalar arguments in environment-major order."""
-    if not arguments:
-        return {}
-
-    numpy_dtype = np.int32 if dtype == wp.int32 else np.float32
     return {
         name: wp.array(
-            np.tile(np.asarray([per_joint[name] for per_joint in arguments], dtype=numpy_dtype), num_envs),
-            dtype=dtype,
+            np.tile(np.asarray([per_joint[name] for per_joint in arguments], dtype=np.float32), num_envs),
+            dtype=wp.float32,
             device=device,
         )
         for name in arguments[0]
@@ -607,7 +620,7 @@ def _create_actuators_from_usd(
     as ``SHARED_PARAMS`` (e.g. ``model_path``, ``lookup_positions``) remain
     part of the grouping key and are passed through directly.
     """
-    from pxr import Usd  # noqa: PLC0415
+    from pxr import Sdf, Usd  # noqa: PLC0415
 
     wp_device = wp.get_device(device)
 
@@ -620,7 +633,17 @@ def _create_actuators_from_usd(
 
     parsed_per_joint: dict[int, Any] = {}
     for prim in Usd.PrimRange(root_prim):
-        parsed = parse_actuator_prim(prim)
+        allow_unsafe_torch_checkpoint = False
+        if prim.GetTypeName() == "NewtonActuator":
+            # Newton 1.9 gates legacy Torch checkpoint imports; opt in only for authored Torch model paths.
+            model_path_attr = prim.GetAttribute("newton:modelPath")
+            model_path = model_path_attr.Get() if model_path_attr else None
+            if isinstance(model_path, Sdf.AssetPath):
+                model_path = model_path.path
+            allow_unsafe_torch_checkpoint = isinstance(model_path, str) and model_path.lower().endswith(
+                (".pt", ".pth", ".pt2")
+            )
+        parsed = parse_actuator_prim(prim, allow_unsafe_torch_checkpoints=allow_unsafe_torch_checkpoint)
         if parsed is None:
             continue
         target_name = parsed.target_path.rsplit("/", 1)[-1]
@@ -632,12 +655,12 @@ def _create_actuators_from_usd(
 
     groups: dict[tuple, list[_ResolvedActuatorSpec]] = defaultdict(list)
     for local_idx, parsed in sorted(parsed_per_joint.items()):
-        drive_arguments = parsed.drive_class.resolve_arguments(dict(parsed.drive_kwargs))
+        drive_arguments = parsed.control_class.resolve_arguments(dict(parsed.control_kwargs))
         component_arguments = [
             (comp_cls, comp_cls.resolve_arguments(comp_kwargs)) for comp_cls, comp_kwargs in parsed.component_specs
         ]
-        sig = _actuator_signature(parsed.drive_class, drive_arguments, component_arguments)
-        groups[sig].append((local_idx, parsed.drive_class, drive_arguments, component_arguments))
+        sig = _actuator_signature(parsed.control_class, drive_arguments, component_arguments)
+        groups[sig].append((local_idx, parsed.control_class, drive_arguments, component_arguments))
 
     actuators = []
     for grouped_specs in groups.values():
@@ -659,7 +682,7 @@ def _create_actuators_from_usd(
         ]
         drive_shared = {key: value for key, value in resolved_drives[0].items() if key in shared_drive}
         drive = drive_class(
-            **_tile_per_dof_arguments(drive_arguments, num_envs, wp.float32, wp_device),
+            **_tile_per_dof_arguments(drive_arguments, num_envs, wp_device),
             **drive_shared,
         )
 
@@ -672,17 +695,19 @@ def _create_actuators_from_usd(
             resolved
             for components in resolved_components
             for comp_cls, resolved in components
-            if issubclass(comp_cls, Delay)
+            if issubclass(comp_cls, CommandInterfaceDelay)
         ]
 
         delay = None
         if delay_arguments:
-            max_delay = max(int(arguments["delay_steps"]) for arguments in delay_arguments)
-            if max_delay > 0:
-                delay = Delay(
-                    **_tile_per_dof_arguments(delay_arguments, num_envs, wp.int32, wp_device),
-                    max_delay=max_delay,
-                )
+            delay = CommandInterfaceDelay(
+                delay_steps=wp.array(
+                    np.tile([arguments["delay_steps"] for arguments in delay_arguments], num_envs),
+                    dtype=wp.int32,
+                    device=wp_device,
+                ),
+                max_delay=max(arguments["max_delay"] for arguments in delay_arguments),
+            )
 
         clampings = []
         for component_index, (comp_cls, _) in enumerate(clamping_components[0]):
@@ -695,19 +720,20 @@ def _create_actuators_from_usd(
             clamp_shared = {key: value for key, value in resolved_clampings[0].items() if key in shared_clamp}
             clampings.append(
                 comp_cls(
-                    **_tile_per_dof_arguments(clamp_arguments, num_envs, wp.float32, wp_device),
+                    **_tile_per_dof_arguments(clamp_arguments, num_envs, wp_device),
                     **clamp_shared,
                 )
             )
 
-        actuator = Actuator(
-            indices=indices,
-            drive=drive,
-            delay=delay,
-            clamping=clampings if clampings else None,
-            control_target_pos_attr="joint_target_pos",
-            control_target_vel_attr="joint_target_vel",
-        )
+        with without_mathdx_gemm():
+            actuator = Actuator(
+                indices=indices,
+                control=drive,
+                command_interface=delay,
+                clamping=clampings,
+                control_target_pos_attr="joint_target_pos",
+                control_target_vel_attr="joint_target_vel",
+            )
         actuators.append(actuator)
 
     return actuators

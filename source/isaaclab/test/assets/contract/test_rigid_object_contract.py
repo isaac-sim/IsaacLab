@@ -14,6 +14,7 @@ quantities of shape ``(N, B)``. Bookkeeping runs on CPU; getters and writers run
 stages writes through pinned CPU buffers on CUDA.
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -24,8 +25,10 @@ import warp as wp
 from isaaclab.assets import BaseRigidObjectCollectionData, BaseRigidObjectData
 from isaaclab.utils.warp import ProxyArray
 
+from .backends import backends
 from .rigid_object_factory import get_rigid_object, get_rigid_object_collection
 
+# The ovphysx cases carry pytest.mark.ov from backends(); CI selects test files by that text.
 pytestmark = pytest.mark.integration
 
 # Distinct instance and body counts make swapped axes visible.
@@ -97,17 +100,10 @@ def test_counts_names_finders_and_index_resolution(monkeypatch, backend, asset):
     if asset == "collection":
         with pytest.warns(DeprecationWarning):
             assert obj.find_objects(".*", as_proxy=True)[0] is proxy
-        assert obj._resolve_body_ids(torch.arange(3, dtype=torch.int32)[:2]).shape[0] == 2
 
-    # Environment selections resolve to strided views of the cached indices without copying.
-    env_ids = torch.arange(4, dtype=torch.int32)
-    assert obj._resolve_env_ids(env_ids[:2]).shape[0] == 2
-    cached = wp.to_torch(obj._ALL_INDICES if asset == "object" else obj._ALL_ENV_INDICES)
-    for selection in (slice(None), slice(1, None, 2), slice(0, 0)):
-        resolved = wp.to_torch(obj._resolve_env_ids(selection))
-        torch.testing.assert_close(resolved, cached[selection])
-        assert resolved.data_ptr() == cached[selection].data_ptr()
-        assert resolved.stride() == cached[selection].stride()
+    # Each resolver returns its own cached indices for a selection of every element.
+    assert obj._resolve_env_ids(slice(None)) is (obj._ALL_INDICES if asset == "object" else obj._ALL_ENV_INDICES)
+    assert obj._resolve_body_ids(slice(None)) is obj._ALL_BODY_INDICES
 
 
 def _expected_properties(top: str) -> dict[str, type]:
@@ -233,14 +229,40 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
     else:
         layout = (3,) if backend == "newton" else (7,)
         coms = _payload((_NUM_INSTANCES, num_bodies), layout)
-        if backend == "newton":
-            from isaaclab_newton.physics import NewtonManager
-
-            monkeypatch.setattr(NewtonManager, "add_model_change", MagicMock())
         getattr(obj, f"set_{trigger}")(coms=coms)
 
     for name, buffer in buffers.items():
         assert buffer.timestamp < data._sim_timestamp, name
+
+
+@pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
+@pytest.mark.parametrize("selection", ["index", "mask"])
+@pytest.mark.parametrize("asset", _ASSETS)
+def test_inertia_writes_invalidate_com_caches(monkeypatch, backend, asset, selection):
+    obj, _, top, num_bodies = _create(asset, backend, monkeypatch)
+    data = obj.data
+    data.update(dt=0.01)
+    # PhysX re-derives the principal axes from the inertia, which rotates the body-frame center of mass.
+    buffers = {}
+    for name in ("body_com_pose_b", f"{top}_com_pose_w"):
+        getattr(data, name)
+        buffers[name] = getattr(data, "_" + name)
+        buffers[name].timestamp = data._sim_timestamp
+    method, kwarg = _writer(obj, asset, "inertias", selection)
+    method(**{kwarg: _payload((_NUM_INSTANCES, num_bodies), (9,))})
+    for name, buffer in buffers.items():
+        assert buffer.timestamp < data._sim_timestamp, name
+
+
+@pytest.mark.parametrize("backend", backends("physx"))
+@pytest.mark.parametrize("asset", _ASSETS)
+def test_prim_deletion_clears_callbacks_only_for_owned_prims(monkeypatch, backend, asset):
+    obj, _, _, _ = _create(asset, backend, monkeypatch)
+    owned = "/World/Object" if asset == "object" else "/World/object_2"
+    for prim_path, cleared in (("/World/Other", False), (owned, True)):
+        handle = obj._initialize_handle = MagicMock()
+        obj._on_prim_deletion(SimpleNamespace(payload={"prim_path": prim_path}))
+        assert handle.deregister.called == cleared
 
 
 # ---------------------------------------------------------------------------
@@ -298,6 +320,30 @@ def test_writer_reads_back_full_and_partial_writes(monkeypatch, backend, device,
     last = (-1, -1) if per_body else -1
     expected[last] = update[last]
     torch.testing.assert_close(getattr(obj.data, getter).torch, expected, atol=1e-5, rtol=1e-5)
+
+    if (
+        asset == "collection"
+        and selection == "mask"
+        and quantity.endswith(("pose", "velocity"))
+        and backend != "ovphysx"
+    ):
+        # Collection mask writers given ``body_ids`` write only those bodies of the masked environments.
+        last_body = num_bodies - 1
+        for offset, body_ids in enumerate(
+            ([last_body], wp.array([last_body], dtype=wp.int64, device=device), slice(None, last_body - 1, -2)),
+            start=2,
+        ):
+            update = _payload(shape, trailing, offset=100.0 * offset, device=device)
+            method(**{kwarg: update}, env_mask=selectors["env_mask"], body_ids=body_ids)
+            expected[-1, -1] = update[-1, -1]
+            torch.testing.assert_close(getattr(obj.data, getter).torch, expected, atol=1e-5, rtol=1e-5)
+        if backend == "newton":
+            # A short mask writes only the rows it covers, even when the memory past its end selects more rows.
+            update = _payload(shape, trailing, offset=500.0, device=device)
+            short_mask = wp.ones(_NUM_INSTANCES, dtype=wp.bool, device=device)[: _NUM_INSTANCES - 1]
+            method(**{kwarg: update[: _NUM_INSTANCES - 1]}, env_mask=short_mask)
+            expected[: _NUM_INSTANCES - 1] = update[: _NUM_INSTANCES - 1]
+            torch.testing.assert_close(getattr(obj.data, getter).torch, expected, atol=1e-5, rtol=1e-5)
 
     # Data with an extra environment is rejected for torch and warp inputs.
     bad = _payload((_NUM_INSTANCES + 1, *shape[1:]), trailing, device=device)

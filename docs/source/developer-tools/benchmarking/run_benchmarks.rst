@@ -3,12 +3,10 @@
 Run benchmarks
 ==============
 
-This guide covers the ``runtime``, ``play``, ``training``, and ``startup``
-benchmark workflows. For isolated operations, see
-:ref:`developer_tools_benchmarking_micro`. For Python use and framework
-extensions, see :ref:`developer_tools_benchmarking_api`. See
-:ref:`developer_tools_benchmarking_multigpu` for workflows that use several
-GPUs.
+Choose ``runtime``, ``play``, ``training``, or ``startup`` to measure your workload.
+Use :ref:`micro-benchmarks <developer_tools_benchmarking_micro>` for individual
+operations, :ref:`the Python API <developer_tools_benchmarking_api>` for automation,
+or :ref:`multi-GPU benchmarks <developer_tools_benchmarking_multigpu>` for several GPUs.
 
 Choose a workflow
 -----------------
@@ -62,8 +60,7 @@ From a source installation, run:
        --num_steps 1000 \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results
 
 OVRTX camera tasks can compare synchronous against asynchronous (pipelined) rendering through a
 Hydra override on the camera's renderer configuration:
@@ -104,29 +101,27 @@ For ``Isaac-RenderBenchmark-Franka-Cabinet``, an unset ``BENCHMARK_MODE`` defaul
 scope profiling. Set ``BENCHMARK_MODE=render`` to write analytic joint poses after
 physics, while ``BENCHMARK_MODE=physics_render``
 sets actuator targets before physics. Both modes still step physics. Direct posing
-requires ``scene.lazy_sensor_update=True``. With Isaac RTX, omit ``--visualizer``
-in this mode: a Kit visualizer would render before the pose write.
+requires ``scene.lazy_sensor_update=True``.
 
-Set ``ISAACLAB_PHYSICS_PROFILE=1`` to collect synchronized physics-step timings during
-the runtime measurement loop. The benchmark wraps the selected physics
-manager's ``step`` through :func:`~isaaclab.benchmark.stepping.profile_physics_steps`
-during the measurement loop. Similarly, ``ISAACLAB_RENDER_PROFILE=1`` wraps registered
-renderers through :func:`~isaaclab.benchmark.stepping.profile_renderers`, timing only
-``render()`` and excluding scene updates and output readback. Both context managers install
-wrappers after warmup and restore the original methods when measurement ends, including on
-failure, so subsequent benchmark runs are unaffected. The render sweep
-enables both flags but requires an explicit ``BENCHMARK_MODE=render`` or
-``BENCHMARK_MODE=physics_render`` to collect timings. Ordered
-``[scope, elapsed_ms]`` samples are written under
-``timings_ms`` in the local ``<output_path>/profile_timings.json`` file. The benchmark bundle's
-``extra`` dictionary holds scalar ``physics_mean_ms``, ``physics_std_ms``, ``physics_max_ms``,
-``physics_calls``, and corresponding ``render_*`` summaries. Disabled scopes contribute no keys.
-Schema version 1.5 records active physics solvers and their coupling method.
+Set ``ISAACLAB_PHYSICS_PROFILE=1`` to time physics steps with
+:func:`~isaaclab.benchmark.stepping.profile_physics_steps`.
+``ISAACLAB_RENDER_PROFILE=1`` uses
+:func:`~isaaclab.benchmark.stepping.profile_renderers` to time renderer ``render()``
+calls, excluding scene updates and output readback. Wrappers are installed after
+warmup and removed when measurement ends, including on failure.
+
+The render sweep enables both flags and requires ``BENCHMARK_MODE=render`` or
+``BENCHMARK_MODE=physics_render``. Ordered ``[scope, elapsed_ms]`` samples are saved
+under ``timings_ms`` in ``<output_path>/profile_timings.json``. The bundle's ``extra``
+dictionary stores ``physics_mean_ms``, ``physics_std_ms``, ``physics_max_ms``,
+``physics_calls``, and corresponding ``render_*`` summaries. Disabled scopes add
+no keys. Schema version 1.5 also records active physics solvers and their coupling method.
 OmniPerf output includes the same profiling summaries.
-These statistics describe individual calls after warmup; the render sweep instead groups physics
-calls by rendered frame and discards its padding frames. The sweep reads the local profiling file
-from a separate directory for each profile. Device synchronization changes execution overlap,
-so these profiled runs are diagnostics rather than throughput measurements.
+
+These statistics describe individual calls after warmup. The render sweep reads
+a separate profiling directory per profile, groups physics calls by rendered frame,
+and discards padding frames. Synchronization changes execution overlap, so use
+these runs for diagnosis rather than throughput comparisons.
 
 .. dropdown:: Canonical workstation output and provenance
 
@@ -166,53 +161,11 @@ so these profiled runs are diagnostics rather than throughput measurements.
         }
       }
 
-   Rendered runtime summary (output abbreviated):
-
-   .. code-block:: text
-
-      |                                   Summary Report                                   |
-      | workflow_name: benchmark_runtime                                                   |
-      | task: Isaac-Cartpole-Camera-Direct                                                 |
-      | num_envs: 1024                                                                     |
-      |   Collection FPS (mean/std/max): 31587.33 / 2203.25 / 36188.75 FPS                 |
-      |   Total FPS (mean/std/max): 31587.33 / 2203.25 / 36188.75 FPS                      |
-      |   Environment Step Host-Return FPS (mean/std/max): 31590.46 / 2203.47 / 36192.00   |
-      | FPS                                                                                |
-      [... output abbreviated ...]
-
-   Rendered typed-schema excerpt:
-
-   .. code-block:: json
-
-      {
-        "schema_version": "1.5",
-        "run": {
-          "config": {
-            "physics_backend": "physx", "rendering_backend": "isaacsim_rtx",
-            "presets": ["physx", "isaacsim_rtx", "rgb"],
-            "physics_solvers": ["physx"], "physics_coupling": null
-          },
-          "task": "Isaac-Cartpole-Camera-Direct", "seed": 42,
-          "status": "completed", "num_envs": 1024
-        },
-        "runtime": {
-          "iterations_completed": 1000,
-          "collection_fps": {"mean": 31587.33014449644},
-          "total_fps": {"mean": 31587.33014449644},
-          "environment_step_timing": {
-            "environment_step_fps": {"mean": 31590.455581417973},
-            "environment_step_calls": 1000, "measurement_mode": "host_return"
-          }
-        }
-      }
-
    Capture provenance: Intel(R) Core(TM) i9-14900K CPU, NVIDIA GeForce RTX 5090
    GPU, Ubuntu 24.04.3, revision
-   f02ca894a91f9db3a9ab0d42fcf23a5bc5eae22d. Both runs used PhysX, seed 42,
-   50 warm-up steps, and a 1000-step measured window. The headless run used
-   Isaac-Cartpole-Direct with 4096 environments. The rendered run used
-   Isaac-Cartpole-Camera-Direct with 1024 environments, RTX rendering, and the
-   RGB preset. The approved balanced power profile used intel_pstate with
+   f02ca894a91f9db3a9ab0d42fcf23a5bc5eae22d. The run used PhysX, seed 42,
+   50 warm-up steps, and a 1000-step measured window with
+   Isaac-Cartpole-Direct and 4096 environments. The approved balanced power profile used intel_pstate with
    powersave governors and balance_performance energy preferences.
 
 ``--warmup_steps`` runs the exact number of excluded environment steps before
@@ -253,8 +206,7 @@ Run it
        --checkpoint /path/to/model.pt \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results/play \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results/play
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -311,8 +263,7 @@ Run it
        --warmup_steps 50 \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results/training \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results/training
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -387,8 +338,7 @@ Run it
        --top_n 30 \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results/startup \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results/startup
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -477,7 +427,7 @@ and sensor preset explicitly:
        --enable_cameras \
        --benchmark_formatter schema,summary \
        --output_path ./benchmark_results/rendered \
-       physics=isaacsim_physx renderer=isaacsim_rtx presets=rgb
+       physics=ovphysx renderer=ovrtx presets=rgb
 
 Selecting ``summary`` enables the available Kit physics, rendering,
 application, and GPU frame-time recorders. Some recorders may be unavailable in
@@ -493,7 +443,6 @@ Keep the command fixed and substitute one physics selector:
 
 .. code-block:: text
 
-   physics=isaacsim_physx
    physics=newton_mjwarp
    physics=ovphysx
 

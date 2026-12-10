@@ -52,7 +52,7 @@ uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
 
 # NP: Newton-trained checkpoint replayed in PhysX.
 uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
-  --checkpoint /absolute/path/to/newton_checkpoint.pt physics=isaacsim_physx \
+  --checkpoint /absolute/path/to/newton_checkpoint.pt physics=ovphysx \
   env.scene.robot.joint_ordering=mjwarp env.scene.robot.body_ordering=mjwarp
 ```
 
@@ -107,10 +107,10 @@ Use plausible ranges around a corrected nominal model. Use curriculum only when 
 Generic command pattern:
 
 ```bash
-uv run isaaclab train --rl_library rsl_rl --task TRAIN_TASK physics=isaacsim_physx \
+uv run isaaclab train --rl_library rsl_rl --task TRAIN_TASK physics=ovphysx \
   env.scene.robot.joint_ordering=physx env.scene.robot.body_ordering=physx
 uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
-  --checkpoint /absolute/path/to/physx_checkpoint.pt physics=isaacsim_physx \
+  --checkpoint /absolute/path/to/physx_checkpoint.pt physics=ovphysx \
   env.scene.robot.joint_ordering=physx env.scene.robot.body_ordering=physx
 uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
   --checkpoint /absolute/path/to/physx_checkpoint.pt physics=newton_mjwarp \
@@ -120,7 +120,7 @@ uv run isaaclab train --rl_library rsl_rl --task TRAIN_TASK physics=newton_mjwar
 uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
   --checkpoint /absolute/path/to/newton_checkpoint.pt physics=newton_mjwarp
 uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
-  --checkpoint /absolute/path/to/newton_checkpoint.pt physics=isaacsim_physx \
+  --checkpoint /absolute/path/to/newton_checkpoint.pt physics=ovphysx \
   env.scene.robot.joint_ordering=mjwarp env.scene.robot.body_ordering=mjwarp
 ```
 

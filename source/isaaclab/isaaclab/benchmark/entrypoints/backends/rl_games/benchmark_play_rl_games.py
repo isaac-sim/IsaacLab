@@ -57,8 +57,8 @@ def _parse_args(argv: list[str]):
         default=None,
         help="Local or Nucleus checkpoint path to roll out; falls back to the published checkpoint when omitted.",
     )
-    parser.add_argument(
-        "--agent", type=str, default="rl_games_cfg_entry_point", help="Name of the RL agent configuration entry point."
+    common.add_agent_arg(
+        parser, agent_default="rl_games_cfg_entry_point", help="Name of the RL agent configuration entry point."
     )
     parser.add_argument("--output_path", type=str, default=".", help="Directory to write the output JSON.")
     parser.add_argument(
@@ -154,10 +154,13 @@ def run(argv: list[str]) -> BenchmarkResult:
                     checkpoint_pattern=r".*\.pth",
                     other_dirs=["nn"],
                     preferred_checkpoint_pattern=rf"{re.escape(config_name)}\.pth",
+                    latest_checkpoint_pattern=rf"(?:last_)?({re.escape(config_name)}_(?:ep|frame)_.*)\.pth",
                     metadata={"agent": args_cli.agent},
                 )
             else:
-                resume_path = common.resolve_play_checkpoint(args_cli.checkpoint, "rl_games", args_cli.task, env_cfg)
+                resume_path = common.resolve_play_checkpoint(
+                    args_cli.checkpoint, "rl_games", args_cli.task, env_cfg, args_cli.agent
+                )
 
             cfg = capture.run_config_from_env_cfg(env_cfg)
             formatter_types = [value.strip() for value in args_cli.benchmark_formatter.split(",") if value.strip()]
