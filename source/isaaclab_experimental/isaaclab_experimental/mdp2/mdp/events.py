@@ -495,7 +495,14 @@ def _randomize_joint_parameters(
         samples = _samples(rng, friction_distribution_params, distribution, (num_joints,))
         values = asset.data.joint_friction_coeff.torch.clone()
         values[:, joint_ids] = _apply(friction, samples, operation).clamp(min=0.0)
-        asset.write_joint_friction_coefficient_to_sim_mask(joint_friction_coeff=values, env_mask=env_mask)
+        if asset.__backend_name__ == "newton":
+            asset.write_joint_friction_coefficient_to_sim_mask(joint_friction_coeff=values, env_mask=env_mask)
+        else:
+            # PhysX rejects a dynamic friction above the static one.
+            dynamic = torch.minimum(asset.data.joint_dynamic_friction_coeff.torch, values)
+            asset.write_joint_friction_coefficient_to_sim_mask(
+                joint_friction_coeff=values, joint_dynamic_friction_coeff=dynamic, env_mask=env_mask
+            )
     if armature_distribution_params is not None:
         samples = _samples(rng, armature_distribution_params, distribution, (num_joints,), offset=num_joints)
         values = asset.data.joint_armature.torch.clone()

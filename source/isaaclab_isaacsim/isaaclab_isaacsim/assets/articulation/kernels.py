@@ -316,10 +316,6 @@ def write_joint_friction_data_to_buffer(
     _write_joint_friction_component(
         in_viscous_friction, data_i, data_j, env_id, joint_id, 2, out_viscous_friction, friction_props
     )
-    # PhysX requires the dynamic friction to be at most the static friction, also when only the static one is written.
-    dynamic = wp.min(friction_props[env_id, joint_id, 1], friction_props[env_id, joint_id, 0])
-    out_dynamic_friction[env_id, joint_id] = dynamic
-    friction_props[env_id, joint_id, 1] = dynamic
 
 
 @wp.kernel
