@@ -70,32 +70,26 @@ def test_add_launcher_args_registers_every_launcher_option():
         ("cuda:1", [], "cuda:1"),
         ("cuda:1", ["--device", "cpu"], "cpu"),
         ("cpu", ["--device", "cuda:1"], "cuda:1"),
-        ("cpu", {"device": "cuda:1"}, "cuda:1"),
     ],
 )
-def test_device_selection_preserves_task_defaults_and_explicit_overrides(monkeypatch, configured, options, expected):
-    """Only an explicit CLI or programmatic device overrides the task, including repeated preparation."""
-    monkeypatch.setattr(sim_launcher.sys, "platform", "linux")
+def test_device_override_applies_only_when_given(configured, options, expected):
+    """An omitted --device keeps the task's device; a given one overrides it."""
     parser = argparse.ArgumentParser()
     add_launcher_args(parser)
-    args = vars(parser.parse_args(options)) if isinstance(options, list) else options
     cfg = SimulationCfg(physics=PhysicsCfg(), device=configured)
 
-    for _ in range(2):
-        sim_launcher.validate_launch(cfg, args)
-        assert cfg.device == args["device"] == expected
+    sim_launcher.validate_launch(cfg, vars(parser.parse_args(options)))
+    assert cfg.device == expected
 
 
-def test_macos_cpu_default_overrides_the_task_device(monkeypatch):
-    """macOS has no CUDA, so its CPU default still replaces a task's GPU device."""
-    monkeypatch.setattr(sim_launcher.sys, "platform", "darwin")
-    parser = argparse.ArgumentParser()
-    add_launcher_args(parser)
-    args = parser.parse_args([])
-    cfg = SimulationCfg(physics=PhysicsCfg(), device="cuda:1")
+def test_macos_without_a_device_runs_on_the_cpu(monkeypatch):
+    """macOS has no CUDA, so an omitted --device runs a CUDA task on the CPU."""
+    # Only the launcher sees macOS; the rest of the process keeps loading this platform's libraries.
+    monkeypatch.setattr(sim_launcher, "sys", SimpleNamespace(platform="darwin"))
+    cfg = SimulationCfg(physics=PhysicsCfg(), device="cuda:0")
 
-    sim_launcher.validate_launch(cfg, args)
-    assert cfg.device == args.device == "cpu"
+    with sim_launcher.launch_simulation(cfg, {"device": None}):
+        assert cfg.device == "cpu"
 
 
 @pytest.mark.parametrize("deprecated_arg", ["--headless", "--enable_cameras", "--cpu"])

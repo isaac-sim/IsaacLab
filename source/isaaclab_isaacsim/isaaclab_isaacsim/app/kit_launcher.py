@@ -451,7 +451,7 @@ class KitLauncher(SimulationLauncher):
 
     def _resolve_device_settings(self, launcher_args: dict):
         """Resolve simulation GPU device related settings."""
-        device = launcher_args.get("device", "cuda:0")
+        device = launcher_args.get("device") or "cuda:0"
         distributed = launcher_args.get("distributed", False)
 
         if "cuda" not in device and "cpu" not in device:

@@ -118,15 +118,12 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     arg_group.add_argument(
         "--device",
         type=str,
-        action=StoreAndMarkExplicit,
-        # macOS has no CUDA
-        default="cpu" if sys.platform == "darwin" else "cuda:0",
+        default=None,
         help=(
             'The device to run the simulation on. Can be "cpu", "cuda", "cuda:N", where N is the device ID.'
-            ' When omitted, preserve the task device ("cpu" on macOS).'
+            ' Defaults to the task\'s device, or "cpu" on macOS.'
         ),
     )
-    parser.set_defaults(device_explicit=False)
     arg_group.add_argument(
         "--visualizer",
         "--viz",
@@ -157,24 +154,6 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
         help="Caps how many environments the visualizers show.",
     )
     string_to_callable(_KIT_LAUNCHER).add_launcher_args(parser)
-
-
-class StoreAndMarkExplicit(argparse.Action):
-    """Store the value and set ``<dest>_explicit``, for options whose default must stay a real value.
-
-    ``--device`` defaults to ``"cuda:0"`` (``"cpu"`` on macOS) because scripts read ``args_cli.device`` before
-    launch, yet device selection in :func:`~isaaclab.app.validate_launch` needs to know whether it was passed.
-    """
-
-    def __call__(
-        self,
-        parser: argparse.ArgumentParser,
-        namespace: argparse.Namespace,
-        values: Any,
-        option_string: str | None = None,
-    ) -> None:
-        setattr(namespace, self.dest, values)
-        setattr(namespace, f"{self.dest}_explicit", True)
 
 
 def fuse_kit_args(argv: list[str]) -> list[str]:
@@ -301,9 +280,7 @@ def validate_launch(  # noqa: C901
 ) -> tuple[tuple[Any, ...], tuple[str, ...]]:
     """Prepare configured consumers and reject incompatible runtimes without starting them.
 
-    Applies launcher selections to the configurations in place. An omitted CLI device preserves the task's
-    device; programmatic device arguments are explicit unless ``device_explicit=False``, and macOS's CPU
-    default always applies. The resolved device is written back for input devices and runtime launchers.
+    Applies launcher selections to the configurations in place.
     Task-run enumeration and :func:`launch_simulation` use this same preparation step.
 
     Args:
@@ -362,7 +339,7 @@ def validate_launch(  # noqa: C901
     for node in simulations:
         if node.physics is None and physics is not None:
             node.physics = physics
-        if launcher_args.get("device") and (launcher_args.get("device_explicit", True) or sys.platform == "darwin"):
+        if launcher_args.get("device"):
             node.device = launcher_args["device"]
         node.visualizer_cfgs = migrate_visualizer_cfgs(node.visualizer_cfgs, node.default_visualizer_cfg)
         node.default_visualizer_cfg = None
@@ -399,9 +376,6 @@ def validate_launch(  # noqa: C901
             if not any(isinstance(viewer.backend, KitBackendCfg) for viewer in node.visualizer_cfgs):
                 node.visualizer_cfgs.append(template.replace(backend=KitBackendCfg(), headless=False))
         node.visualizer_cfgs = [viewer for viewer in node.visualizer_cfgs if viewer.backend]
-
-    if simulations:
-        launcher_args["device"] = simulations[0].device
 
     viewers = [viewer for sim in simulations for viewer in sim.visualizer_cfgs]
     for recorder in (node for node in configs if isinstance(node, VideoRecorderCfg)):
@@ -565,13 +539,12 @@ def launch_simulation(
         launcher_args["device"] = f"cuda:{local_rank}" if local_rank < num_visible_gpus else "cuda:0"
         set_cuda_device(launcher_args["device"])
         logger.info("Distributed device resolved to %s (local_rank=%d)", launcher_args["device"], local_rank)
-    if (
-        sys.platform == "darwin"
-        and launcher_args.get("device") == "cpu"
-        and not launcher_args.get("device_explicit", False)
-    ):
-        # the --device default on macOS, which has no CUDA
+    if sys.platform == "darwin" and not launcher_args.get("device"):
         logger.warning("No --device given; using 'cpu' because macOS has no CUDA.")
+        launcher_args["device"] = "cpu"
+    if sim_cfg is not None:
+        launcher_args["device"] = launcher_args.get("device") or sim_cfg.device
+
     livestream = launcher_args.get("livestream", -1)
     livestream = int(os.environ.get("LIVESTREAM", 0) if livestream is None or int(livestream) < 0 else livestream)
     if kit_sources and not livestream:
