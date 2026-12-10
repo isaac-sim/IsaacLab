@@ -244,7 +244,7 @@ def randomize_rigid_objects_in_focus(
 
     # Index of the rigid object in focus per asset for each env (dim = [num_envs, num_rigid_objects]).
     # Only the reset envs are resampled, so the selections of the other envs must be kept.
-    if len(getattr(env, "rigid_objects_in_focus", ())) != env.num_envs:
+    if not hasattr(env, "rigid_objects_in_focus") or len(env.rigid_objects_in_focus) != env.num_envs:
         env.rigid_objects_in_focus = [[0] * len(asset_cfgs) for _ in range(env.num_envs)]
 
     for cur_env in range(env.num_envs)[env_ids] if isinstance(env_ids, slice) else env_ids.tolist():
