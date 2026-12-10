@@ -95,10 +95,64 @@ class SimulationLauncher:
 
 
 def add_launcher_args(parser: argparse.ArgumentParser) -> None:
-    """Add simulation-launcher CLI arguments (``--device``, ``--viz``, etc.) to *parser*.
+    """Add the simulation-launcher options to *parser*.
 
-    The arguments are defined by the Kit launcher, which consumes most of them.
+    The device, logging, reproducibility and visualizer options are defined here. The Kit launcher adds its own
+    options, such as ``--livestream`` and ``--kit_args``.
+
+    * ``device`` (str): The device to run the simulation on: ``cpu``, ``cuda`` (device ID ``0``) or ``cuda:N``.
+    * ``visualizer`` (list[str]): Visualizer backends to run; omit it to run none. A visualizer configured in
+      :attr:`~isaaclab.sim.SimulationCfg.visualizer_cfgs` supplies the settings of its type when selected.
+      Valid options are ``rerun``, ``newton`` (``newton_gl`` is an alias), ``viser`` and ``kit``; several can be
+      given as a comma-delimited list, for example ``--viz rerun,newton,viser``.
+    * ``max_visible_envs`` (int): Caps how many environments the visualizers show. More partial visualization
+      settings are in :class:`~isaaclab.visualizers.VisualizerCfg`.
+
+    Args:
+        parser: Argument parser to extend.
     """
+    arg_group = parser.add_argument_group(
+        "launcher arguments",
+        description="Simulation device, logging, reproducibility and visualizer options.",
+    )
+    arg_group.add_argument(
+        "--device",
+        type=str,
+        default=None,
+        help=(
+            'The device to run the simulation on. Can be "cpu", "cuda", "cuda:N", where N is the device ID.'
+            ' Defaults to the task\'s device, or "cpu" on macOS.'
+        ),
+    )
+    arg_group.add_argument(
+        "--visualizer",
+        "--viz",
+        type=lambda value: value.split(","),
+        default=None,
+        help="Alias for visualizer=NAME (comma-separated names enable multiple viewers).",
+    )
+    arg_group.add_argument(
+        "--verbose",  # Also read from sys.argv by the Kit launcher
+        action="store_true",
+        help="Enable verbose-level log output from the simulation.",
+    )
+    arg_group.add_argument(
+        "--info",  # Also read from sys.argv by the Kit launcher
+        action="store_true",
+        help="Enable info-level log output from the simulation.",
+    )
+    arg_group.add_argument(
+        "--deterministic",
+        action="store_true",
+        default=False,
+        help="Request reproducible simulation and rendering.",
+    )
+    arg_group.add_argument(
+        "--max_visible_envs",
+        type=int,
+        default=argparse.SUPPRESS,
+        help="Caps how many environments the visualizers show.",
+    )
     string_to_callable(_KIT_LAUNCHER).add_launcher_args(parser)
 
 
@@ -318,11 +372,9 @@ def validate_launch(  # noqa: C901
                     if isinstance(viewer.backend, NewtonGLBackendCfg):
                         for option, value in alias_options.items():
                             setattr(viewer.backend, option, value)
-        if livestream or launcher_args.get("xr", False):
+        if livestream:
             if not any(isinstance(viewer.backend, KitBackendCfg) for viewer in node.visualizer_cfgs):
-                node.visualizer_cfgs.append(
-                    template.replace(backend=KitBackendCfg(), headless=bool(launcher_args.get("xr", False)))
-                )
+                node.visualizer_cfgs.append(template.replace(backend=KitBackendCfg(), headless=False))
         node.visualizer_cfgs = [viewer for viewer in node.visualizer_cfgs if viewer.backend]
 
     viewers = [viewer for sim in simulations for viewer in sim.visualizer_cfgs]
@@ -487,23 +539,16 @@ def launch_simulation(
         launcher_args["device"] = f"cuda:{local_rank}" if local_rank < num_visible_gpus else "cuda:0"
         set_cuda_device(launcher_args["device"])
         logger.info("Distributed device resolved to %s (local_rank=%d)", launcher_args["device"], local_rank)
-    if (
-        sys.platform == "darwin"
-        and launcher_args.get("device") == "cpu"
-        and not launcher_args.get("device_explicit", False)
-    ):
-        # the --device default on macOS, which has no CUDA
+    if sys.platform == "darwin" and not launcher_args.get("device"):
         logger.warning("No --device given; using 'cpu' because macOS has no CUDA.")
+        launcher_args["device"] = "cpu"
     if sim_cfg is not None:
         launcher_args["device"] = launcher_args.get("device") or sim_cfg.device
 
     livestream = launcher_args.get("livestream", -1)
     livestream = int(os.environ.get("LIVESTREAM", 0) if livestream is None or int(livestream) < 0 else livestream)
-    xr = (
-        launcher_args.get("xr", False) is True or os.environ.get("XR", "0") == "1"
-    )  # the XR flag or environment variable
-    if kit_sources and not livestream and not xr:
-        # Livestreaming and XR need Kit and have no replacement yet, so they do not warn.
+    if kit_sources and not livestream:
+        # Livestreaming needs Kit and has no replacement yet, so it does not warn.
         warnings.warn(
             f"Running on Isaac Sim (Kit) is deprecated in 3.1 and will be removed in 3.2 ({', '.join(kit_sources)}). "
             "Use Newton or OvPhysX physics, the OVRTX or Newton Warp renderer, and the Newton GL visualizer.",

@@ -129,6 +129,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     poses, image = state.clone(), state.clone()
     calls = []
     manual_reset_requested = []
+    reset_reasons = []
 
     def extras_of(agent):
         return env.extras[agent] if agent else env.extras
@@ -137,6 +138,9 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         calls.append("reset")
         state[ids] = -1
         for agent in agents:
+            task_terminated = env.terminated_dict[agent] if agent else env.reset_terminated
+            task_timeouts = env.time_out_dict[agent] if agent else env.reset_time_outs
+            reset_reasons.append((task_terminated.tolist(), task_timeouts.tolist()))
             extras_of(agent)["log"] = {"episode": 1}
 
     def simulate(**kwargs) -> None:
@@ -233,36 +237,47 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     assert calls.count("write") == 1
     assert calls.count("reset") == calls.count("forward") == 1
     assert calls.count("render") == (3 if rendering else 0)  # one physics render, two configured reset renders
-    # step 2 has no reset, so no terminal observation remains from step 1
+    # step 2 has no reset, so no terminal observation or image remains from step 1
     done[0] = False
+    if env_kind != "marl":
+        env.extras["images"] = {"tag": sentinel}
     env.step(actions)
     for agent in agents:
         assert "final_obs" not in extras_of(agent)
+        assert "images" not in extras_of(agent)
         assert extras_of(agent)["user"] is sentinel
     # an explicit reset after an autoreset step drops the terminal observation but keeps the reset's log
     done[0] = True
     env.step(actions)
     assert all("final_obs" in extras_of(agent) for agent in agents)
+    if env_kind != "marl":
+        env.extras["images"] = {"tag": sentinel}
     calls.clear()
     _, extras = env.reset()
     assert "write" not in calls
     for agent in agents:
         assert "final_obs" not in extras_of(agent)
+        assert "images" not in extras_of(agent)
         assert extras_of(agent)["log"] == {"episode": 1}
         assert extras_of(agent)["user"] is sentinel
-    # Visualizer-only and simultaneous timeout/visualizer requests each complete one reset.
-    for automatic in (False, True):
-        done.zero_()
-        timeout[0] = automatic
+    # External truncation must not change the task's own end reasons during reset.
+    for task_terminated, task_timeout in ((False, False), (True, False), (False, True)):
+        done[:] = torch.tensor([task_terminated, False])
+        timeout[:] = torch.tensor([task_timeout, False])
         manual_reset_requested.append(True)
         state[:] = torch.tensor([[30.0], [40.0]])
         calls.clear()
         _, _, terminated, truncated, _ = env.step(actions)
         for agent in agents:
             torch.testing.assert_close(terminal(agent), torch.tensor([[31.0], [41.0]]))
-            torch.testing.assert_close(terminated[agent] if agent else terminated, torch.tensor([not automatic, True]))
-            torch.testing.assert_close(truncated[agent] if agent else truncated, torch.tensor([automatic, False]))
-        assert env.reset_buf.tolist() == [automatic, False]
+            torch.testing.assert_close(
+                terminated[agent] if agent else terminated, torch.tensor([task_terminated, False])
+            )
+            torch.testing.assert_close(
+                truncated[agent] if agent else truncated, torch.tensor([not task_terminated, True])
+            )
+        assert reset_reasons[-len(agents) :] == [([task_terminated, False], [task_timeout, False])] * len(agents)
+        assert env.reset_buf.tolist() == [task_terminated or task_timeout, False]
         assert calls.count("write") == 1
         assert calls.count("reset") == calls.count("forward") == 1
         assert calls.count("render") == (3 if rendering else 0)

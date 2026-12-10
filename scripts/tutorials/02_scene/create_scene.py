@@ -121,7 +121,6 @@ def main():
     # Configure the simulation
     sim_cfg = sim_utils.SimulationCfg(
         physics=OvPhysxCfg(),
-        device=args_cli.device,
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = CartpoleSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)

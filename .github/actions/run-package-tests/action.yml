@@ -14,18 +14,20 @@ inputs:
     description: 'Docker image tag'
     required: true
   isaacsim-base-image:
-    description: 'IsaacSim base image'
-    required: true
+    description: 'Base image of the Dockerfile; Dockerfile.kitless declares its own, so its default only keys the deps cache'
+    default: 'ubuntu'
+    required: false
   isaacsim-version:
-    description: 'IsaacSim version'
-    required: true
+    description: 'Base image tag'
+    default: '24.04'
+    required: false
   dockerfile-path:
     description: 'Path to Dockerfile'
-    default: 'docker/Dockerfile.base'
+    default: 'docker/Dockerfile.kitless'
     required: false
   cache-tag:
     description: 'ECR cache tag'
-    default: 'cache-base'
+    default: 'cache-kitless'
     required: false
   ci-marker:
     description: 'Optional pytest -m marker expression applied to every test file (e.g. arm_ci)'
