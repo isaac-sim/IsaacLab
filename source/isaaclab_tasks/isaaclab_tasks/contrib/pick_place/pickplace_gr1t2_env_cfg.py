@@ -107,8 +107,8 @@ def build_gr1t2_pickplace_pipeline():
     )
 
     # Right wrist: 180-degree Z rotation offset
-    # From GR1T2Retargeter._retarget_abs: the USD control frame is 180 degrees
-    # rotated around the Z axis w.r.t. the OpenXR frame.
+    # The USD control frame is 180 degrees rotated around the Z axis w.r.t.
+    # the OpenXR frame.
     right_se3_cfg = Se3RetargeterConfig(
         input_device=HandsSource.RIGHT,
         zero_out_xy_rotation=False,
@@ -128,23 +128,7 @@ def build_gr1t2_pickplace_pipeline():
     # -------------------------------------------------------------------------
     # DexHand Retargeters (left and right hands)
     # -------------------------------------------------------------------------
-    # Resolve dex-retargeting YAML config paths from IsaacLab's retargeter data directory
-    import isaaclab_teleop.isaac_teleop_cfg as _teleop_cfg_mod
-
-    _teleop_cfg_file = _teleop_cfg_mod.__file__
-    if _teleop_cfg_file is None:
-        raise RuntimeError("Could not resolve isaaclab_teleop package path for dex-retargeting configs.")
-    _teleop_pkg_dir = os.path.dirname(_teleop_cfg_file)
-    _data_dir = os.path.join(
-        _teleop_pkg_dir,
-        "deprecated",
-        "openxr",
-        "retargeters",
-        "humanoid",
-        "fourier",
-        "data",
-    )
-    _config_dir = os.path.join(_data_dir, "configs", "dex-retargeting")
+    _config_dir = os.path.join(os.path.dirname(__file__), "data")
     left_yaml_path = os.path.join(_config_dir, "fourier_hand_left_dexpilot.yml")
     right_yaml_path = os.path.join(_config_dir, "fourier_hand_right_dexpilot.yml")
 
@@ -713,8 +697,6 @@ class PickPlaceGR1T2EnvCfg(ManagerBasedRLEnvCfg):
                 xr_camera_feeds=[
                     XrCameraFeedCfg(
                         camera_name="robot_pov_cam",
-                        enable_dlss_ray_reconstruction=True,
-                        dlss_exec_mode="quality",
                         offset_m=(0.0, -0.15),
                         max_update_hz=0.0,
                     )

@@ -106,6 +106,7 @@ def _simulation_registry(monkeypatch):
 def leased_renderer(monkeypatch):
     """Exercise real deferred resource acquisition with native SDK endpoints doubled."""
     import isaaclab_ov.stage as stage_module
+    from isaaclab_ov.ovstage_compat import usd_population
 
     native, stage, paths = MagicMock(), MagicMock(), MagicMock()
     floor = stage.get_attribute_write_floor.return_value.__enter__.return_value
@@ -119,7 +120,7 @@ def leased_renderer(monkeypatch):
     monkeypatch.setattr(ovxr_scene_module, "redirect_shader_cache", lambda _cfg: None)
     monkeypatch.setattr(stage_module, "create_ovstage", lambda _name: contextlib.nullcontext(stage))
     monkeypatch.setattr(stage_module.ovstage, "PathDictionary", lambda _: contextlib.nullcontext(paths))
-    monkeypatch.setattr(stage_module.ovstage.population, "open_usd_from_string", lambda *args, **kwargs: None)
+    monkeypatch.setattr(usd_population(), "open_usd_from_string", lambda *args, **kwargs: None)
     renderer = SimulationContext.instance().get_or_create_backend(OvxrRendererCfg())
     assert renderer.backend is renderer.scene is None
     return renderer
@@ -1108,9 +1109,10 @@ def test_panel_product_is_pinned_to_the_simulation_gpu_or_unpinned_on_a_cpu_devi
 def test_panel_population_selects_frame_rates_only_for_rate_limited_panels(leased_renderer, monkeypatch, max_fps):
     """A rate-limited panel adds its rate properties to the population; otherwise the stage holder populates."""
     import isaaclab_ov.stage as stage_module
+    from isaaclab_ov.ovstage_compat import usd_population
 
     renderer = leased_renderer
-    population = ovstage.population
+    population = usd_population()
     calls = []
     monkeypatch.setattr(population, "open_usd_from_string", lambda _stage, usd, **kw: calls.append(("plain", usd, kw)))
     monkeypatch.setattr(

@@ -15,6 +15,7 @@ from isaaclab.renderers.rtx_renderer_cfg import RtxRenderMode, resolve_rtx_rende
 from isaaclab.sensors.camera.camera_cfg import CameraCfg, render_data_types
 from isaaclab.sensors.sensor_base_cfg import SensorBaseCfg
 
+from ..renderers.ovrtx_compat import validate_ovrtx_installation
 from ..renderers.ovrtx_renderer_cfg import OVRTXRendererCfg
 
 
@@ -25,6 +26,8 @@ class OvrtxLauncher(SimulationLauncher):
     """
 
     def __init__(self, launcher_args=None):
+        validate_ovrtx_installation()
+
         import ovrtx
 
         ovrtx.register_schema_paths()

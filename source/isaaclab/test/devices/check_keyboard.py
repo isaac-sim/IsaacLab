@@ -30,7 +30,6 @@ def main():
             create_isaac_teleop_device(
                 teleop_cfg,
                 visualizers=sim.visualizers,
-                use_kit_xr_bridge=False,
                 cloudxr_env_file=CLOUDXR_STANDALONE_ENV,
             )
         )

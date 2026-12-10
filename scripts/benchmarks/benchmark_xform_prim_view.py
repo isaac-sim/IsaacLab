@@ -476,7 +476,6 @@ if __name__ == "__main__":
     sim_cfgs = {
         name: SimulationCfg(
             dt=1.0 / 60.0 if name == "isaaclab-newton-site" else 0.01,
-            device=args_cli.device,
             use_fabric=name == "isaaclab-fabric",
             physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()) if name == "isaaclab-newton-site" else PhysxCfg(),
         )

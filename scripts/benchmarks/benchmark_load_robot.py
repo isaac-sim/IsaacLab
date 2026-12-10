@@ -235,7 +235,7 @@ if __name__ == "__main__":
 
     # Build the scene configuration before measuring app startup so scene-config imports are measured separately.
     scene_cfg = RobotSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-    sim_cfg = sim_utils.SimulationCfg(device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg()
 
     # Start the timer for app start
     app_start_time_begin = time.perf_counter_ns()
