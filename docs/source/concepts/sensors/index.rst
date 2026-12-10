@@ -40,6 +40,9 @@ Choose a sensor
    * - :doc:`joint_wrench_sensor`
      - Incoming joint reaction force and torque
      - Force/torque sensing and contact-rich control
+   * - :doc:`tactile_sensor`
+     - Per-taxel normal deformation and 2D deformation maps (Newton hydroelastic)
+     - Dexterous manipulation, surface inspection, and tactile RL
 
 Sampling and data access
 ------------------------
@@ -79,6 +82,7 @@ Warp array.
    imu
    pva
    joint_wrench_sensor
+   tactile_sensor
 
 .. Maintenance notes
 

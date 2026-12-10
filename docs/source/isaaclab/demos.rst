@@ -302,3 +302,23 @@ Focused examples
       (``initial_renderer="rtx"``) load the full render-only data center without adding physics geometry.
       Requires the external Rizon/SHARPA robot asset bundle; see the
       :download:`asset and recording setup <../../../source/isaaclab_tasks/isaaclab_tasks/contrib/gb300_sharpa_insertion/README.md>`.
+
+   .. grid-item-card:: Tactile applications (Newton hydroelastic)
+
+      .. _tactile-applications-demo:
+
+      An interactive Flexiv Rizon 4s and Sharpa Wave demo showcasing live 240x240
+      hydroelastic tactile deformation maps via :class:`~isaaclab_newton.sensors.TactileSensor`
+      across a 5-ring tactile wheel: embossed text reading, blind holes and keyways, miniature fasteners
+      and gears, surface micro-textures, and a 72 BPM radial artery pulse with a synthetic
+      fingerprint relief.
+
+      .. code-block:: bash
+
+         uv run isaaclab demo tactile-applications
+
+      Pass ``--auto_demo`` to sweep all five rings automatically, ``--video`` to record the
+      side-by-side showcase MP4, or use keys ``1``–``5``, ``up``/``down``, ``s``, and the live
+      ``k_h`` stiffness ratio and SDF resolution sliders in the Newton GL sidebar. See
+      :doc:`/source/concepts/sensors/tactile_sensor` for sensor setup, single-GPU performance
+      benchmarks, and the hydroelastic tactile nut threading RL task.
