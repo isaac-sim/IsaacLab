@@ -13,6 +13,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
 import isaaclab_visualizers.kit.kit_visualizer as kit_visualizer_module
+import numpy as np
 import pytest
 import torch
 from isaaclab_visualizers.kit.kit_visualization_markers import KitVisualizationMarkers
@@ -90,6 +91,33 @@ def test_viewport_pose_publication_is_deferred_for_headless_capture(monkeypatch,
             ("/app/player/playSimulations", True),
         ]
         kit_app.update.assert_called_once_with()
+
+
+def test_rgb_capture_renders_poses_written_after_the_step_frame(monkeypatch, kit_app):
+    """A capture reuses the step's frame until a pose write changes the published transforms."""
+    visualizer = KitVisualizer(VisualizerCfg(headless=False, backend=KitBackendCfg()))
+    visualizer._is_initialized = True
+    visualizer._sim = sim = MagicMock(is_rendering=True, render_generation=0)
+    backend = sim.get_scene_data_provider.return_value.backend
+    backend.transforms_timestamp = 0
+    visualizer._fabric = MagicMock(rendered_transforms_timestamp=-1)
+    visualizer._fabric.update_transforms.side_effect = lambda provider: provider.backend.transforms_timestamp
+    visualizer._rgb_annotator = MagicMock(get_data=MagicMock(return_value=np.array([], dtype=np.uint8)))
+    replicator = ModuleType("omni.replicator")
+    replicator.core = MagicMock()
+    monkeypatch.setitem(sys.modules, "omni.replicator", replicator)
+    monkeypatch.setitem(sys.modules, "omni.replicator.core", replicator.core)
+    monkeypatch.setattr(omni, "replicator", replicator, raising=False)
+    settings = MagicMock()
+    settings.get.return_value = None
+    monkeypatch.setattr(kit_visualizer_module, "get_settings_manager", lambda: settings)
+
+    visualizer.step(0.1)
+    visualizer.render_rgb_array()
+    assert kit_app.update.call_count == 1
+    backend.transforms_timestamp += 1
+    visualizer.render_rgb_array()
+    assert kit_app.update.call_count == 2
 
 
 def test_app_update_restores_signal_handlers(monkeypatch, kit_app):

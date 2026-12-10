@@ -54,6 +54,8 @@ class FabricBackend:
         self._selection = self._write_selection = None
         self._mapping = self._scales = None
         self._transforms_timestamp = -1
+        self.rendered_transforms_timestamp = -1
+        """Scene-data transform timestamp of the last Kit frame rendered from this stage."""
         self._geometry_bindings = None
 
     def bind_transforms(self, provider: SceneDataProvider) -> None:
@@ -92,8 +94,12 @@ class FabricBackend:
         self._scales = wp.empty(provider.transform_count, dtype=wp.vec3f, device=self.device)
         self.transforms = SceneDataFormat.FabricMatrix44()
 
-    def update_transforms(self, provider: SceneDataProvider) -> None:
-        """Request SDP transforms and propagate converted body matrices to visual descendants."""
+    def update_transforms(self, provider: SceneDataProvider) -> int:
+        """Request SDP transforms and propagate converted body matrices to visual descendants.
+
+        Returns:
+            The scene-data transform timestamp of the published poses.
+        """
         self.bind_transforms(provider)
         changed = self._selection is not None and self._selection.PrepareForReuse()
         if self._selection is not None and (changed or self.transforms.matrices is None):
@@ -119,6 +125,7 @@ class FabricBackend:
                 raise RuntimeError("Fabric GPU transform hierarchy update failed.")
             wp.synchronize_device(device)
         self._transforms_timestamp = timestamp
+        return timestamp
 
     def update_geometries(self, provider: SceneDataProvider, frame: int) -> None:
         """Request world-space visual vertices [m] directly into due Fabric destinations."""
