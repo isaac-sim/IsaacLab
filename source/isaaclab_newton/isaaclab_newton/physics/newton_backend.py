@@ -23,7 +23,9 @@ import warp as wp
 from newton import Axis, CollisionPipeline, Contacts, GeoType, Mesh, Model, ModelBuilder, ShapeFlags, State
 from newton.sensors import SensorContact, SensorIMU
 from newton.solvers import SolverBase
+from warp_nn.utils import kernel_config
 
+from isaaclab.actuators.newton.adapter import NATIVE_ACTUATOR_KERNEL_CONFIG
 from isaaclab.sim import SimulationContext
 from isaaclab.utils import instantiate
 from isaaclab.utils.buffers import TimestampedBuffer
@@ -365,7 +367,8 @@ class NewtonBackend:
             else None
         )
         sdf_shapes = _configure_sdf_all_shapes(builder, sdf_cfg) if sdf_cfg is not None else ()
-        self.model = builder.finalize(device=cfg.device)
+        with kernel_config(**NATIVE_ACTUATOR_KERNEL_CONFIG):
+            self.model = builder.finalize(device=cfg.device)
         """Finalized Newton model; :attr:`model.num_envs` is its world count."""
         if sdf_shapes:
             _validate_sdf_all_shapes(self.model, sdf_shapes)
