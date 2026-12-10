@@ -202,7 +202,7 @@ In this tutorial, we learned how to create and interact with a surface gripper. 
 query the gripper state. We also saw how to update its buffers to read the latest state from the simulation.
 
 In addition to this tutorial, we also provide a few other scripts that spawn different robots. These are included
-through the packaged demo command. You can run it as:
+through the packaged demo command. The interactive pick-and-place demo uses Isaac Capture keyboard controls on Linux.
 
 .. tab-set::
 
@@ -211,4 +211,4 @@ through the packaged demo command. You can run it as:
       .. code-block:: bash
 
          # Spawn many pick-and-place robots and perform a pick-and-place task
-         uv run --extra isaacsim isaaclab demo pick-and-place --viz kit
+         uv run --extra isaacsim --extra teleop isaaclab demo pick-and-place --viz kit
