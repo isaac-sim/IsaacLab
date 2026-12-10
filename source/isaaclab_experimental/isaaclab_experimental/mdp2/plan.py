@@ -122,6 +122,7 @@ class TermOp:
     columns: slice | None = None  # Actions: the columns of the action that the term takes
     worlds: tuple[int, ...] | None = None  # Worlds where the op is active, None for every world
     slot: str = ""  # Actions: the name of its columns of the action, which the actions of the same name share
+    supplies: tuple[str, ...] = ()  # External actions: the names of the actions whose columns its result replaces
     rate: ActionRate = ActionRate.PHYSICS  # Actions: how often it applies in a control step
     # Names of the elements of an output of one dimension after the worlds, such as joint names, where its inputs name
     # them: the elements of a subset or of an entity dimension. None otherwise.

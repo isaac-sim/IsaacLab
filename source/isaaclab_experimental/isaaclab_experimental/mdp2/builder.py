@@ -47,6 +47,7 @@ from .config import (
     Termination,
     TimeLimit,
     Tunable,
+    actions,
     commands,
     episode_length,
     group_settings,
@@ -61,6 +62,7 @@ from .config import (
     time_out,
     tunable,
 )
+from .external_term import ExternalTerm
 from .plan import (
     ActionOp,
     ActionSlot,
@@ -138,7 +140,7 @@ class ScheduleEntry:
         if isinstance(self.cfg, Quantity):
             return (FieldSelector(quantities.name, self.path[1], scene=False),)
         if isinstance(self.cfg, (Event, Action)):
-            return tuple(self.cfg.outputs.values())
+            return tuple(selector for selector in self.cfg.outputs.values() if not _names_action(selector))
         return ()
 
     @property
@@ -283,6 +285,15 @@ class MDPBuilder:
             full = f"{prefix}.{name}" if prefix else name
             entry_path = (kind, full) if group is None else (kind, group, full)
             slot = ".".join((*columns, name))
+            if isinstance(cfg, Action):
+                # The actions that an external action gives the columns of are those of its task, by their names.
+                outputs = {
+                    arg: replace(selector, field=".".join((*columns, selector.field)))
+                    if _names_action(selector)
+                    else selector
+                    for arg, selector in cfg.outputs.items()
+                }
+                cfg = replace(cfg, outputs=outputs)
             entry = ScheduleEntry(entry_path, _scoped(cfg, scope), slot, None if setup else stage, settings)
             self._add(_checked_observation(entry) if group is not None else entry)
 
@@ -481,6 +492,15 @@ class MDPBuilder:
             contexts.append(context)
             time_limits.add(time_limit)
         action_dim = _allocate_action_slots(contexts)
+        for context in contexts:
+            names = {op.slot for op in context.ops[Phase.ACTIONS]}
+            for op in context.ops[Phase.ACTIONS]:
+                unknown = [name for name in getattr(op, "supplies", ()) if name not in names - {op.slot}]
+                if unknown:
+                    context.errors.append(
+                        f"{op.name}: gives the columns of {unknown}, which are no other actions of its task:"
+                        f" {sorted(names - {op.slot})}."
+                    )
         for index, ((schedule, tasks, worlds), context) in enumerate(zip(configs, contexts)):
             context.mdp_fields[last_action] = ArrayLayout(wp.float32, 2, {"actions": action_dim}, (action_dim,))
             self._compile_schedule(schedule, tasks if tracked else {}, context)
@@ -809,6 +829,9 @@ class MDPBuilder:
         # Check the use, and resolve the shapes of its output and state.
         implementation = _implementation(entry, context.backend, errors)
         outputs = cfg.outputs if isinstance(cfg, (Event, Action)) else {}
+        # An external action gives the columns of other actions, which are no fields: its worker writes them.
+        supplies = tuple(selector.field for selector in outputs.values() if _names_action(selector))
+        outputs = {arg: selector for arg, selector in outputs.items() if not _names_action(selector)}
         # A command writes its own field, which every hook gets as ``command``.
         command = {"command": entry.writes[0]} if isinstance(cfg, Command) else {}
         # An action gets its columns of the action as ``action``.
@@ -845,7 +868,7 @@ class MDPBuilder:
         if output_shape and isinstance(cfg, (Reward, Termination)):
             errors.append(f"{entry}: {type(cfg).__name__} outputs must have shape ('worlds',), got {output_shape}.")
         if isinstance(cfg, Action):
-            _check_action(entry, output_shape, errors)
+            _check_action(entry, output_shape, outputs, supplies, errors)
         dtype = wp.bool if isinstance(cfg, Termination) else term.dtype or wp.float32
         _check_output_type(entry, dtype, errors)
         # State without the world dimension is one buffer for every world.
@@ -963,6 +986,7 @@ class MDPBuilder:
                 record=isinstance(cfg, Quantity) and cfg.record,
                 columns=columns,
                 slot=(entry.name or entry.path[-1]) if isinstance(cfg, Action) else "",
+                supplies=supplies,
                 rate=cfg.rate if isinstance(cfg, Action) else ActionRate.PHYSICS,
                 labels=labels,
                 stage=entry.stage,
@@ -1148,17 +1172,36 @@ def _check_event(entry: ScheduleEntry, errors: list[str]) -> None:
         errors.append(f"{entry}: only reset and start events can ask for a commit.")
 
 
-def _check_action(entry: ScheduleEntry, output_shape: tuple[int, ...] | None, errors: list[str]) -> None:
-    """Record why an action term cannot be compiled: its shape or its hooks.
+def _names_action(selector: object) -> bool:
+    """Return whether a selector names the columns of an action, see :data:`~.config.actions`."""
+    return isinstance(selector, FieldSelector) and not selector.scene and selector.entity == actions.name
+
+
+def _check_action(
+    entry: ScheduleEntry,
+    output_shape: tuple[int, ...] | None,
+    outputs: Mapping[str, FieldSelector | Entity],
+    supplies: tuple[str, ...],
+    errors: list[str],
+) -> None:
+    """Record why an action term cannot be compiled: its shape, its hooks, or what it writes.
 
     Actions write their fields in schedule order, so an action term may write elements of a field that other actions
-    also write, such as other joints of a joint target.
+    also write, such as other joints of a joint target. An external action writes no field: it gives the columns of
+    the actions that its outputs name.
     """
     term = entry.cfg.term
     if term.random or term.init is not None:
         errors.append(f"{entry}: action terms cannot be random or have an init hook.")
     if output_shape is not None and len(output_shape) != 1:
         errors.append(f"{entry}: an action's shape is ('worlds', columns), got {term.shape}.")
+    if isinstance(term, ExternalTerm) and (output_shape != (0,) or outputs or not supplies):
+        errors.append(
+            f"{entry}: an external action takes no columns of its own, shape=('worlds', 0), and gives those of the"
+            " actions that its outputs name, such as mdp2.actions.arm."
+        )
+    elif supplies and not isinstance(term, ExternalTerm):
+        errors.append(f"{entry}: only an ExternalTerm gives the columns of other actions, {supplies}.")
 
 
 def _check_output_type(entry: ScheduleEntry, dtype: type, errors: list[str]) -> None:

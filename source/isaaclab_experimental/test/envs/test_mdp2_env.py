@@ -7,6 +7,7 @@
 
 import importlib.util
 import math
+import threading
 import weakref
 from dataclasses import replace
 from pathlib import Path
@@ -923,9 +924,21 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
     # The cameras render after the resets, so the other terms would see the last step's images.
     image_sum = mdp2.Term(torch=lambda image: image.float().sum(dim=(1, 2, 3)))
     reward = mdp2.Reward(image_sum, inputs={"image": mdp2.Entity("camera").rgb})
-    with pytest.raises(ValueError, match="only observations may read cameras"):
+    with pytest.raises(ValueError, match="only observations and actions may read cameras"):
         MDP2RLEnv(replace(cfg, task=replace(cfg.task, rewards={**cfg.task.rewards, "image": reward})))
     cfg.step = [Step.PHYSICS, Step.EVALUATE, Step.RESET, Step.RENDER, Step.OBSERVE]
+    # An action may read a camera, such as an agent that acts on images: it sees the frames of the last step. This
+    # one never has a result, so the caller's actions stay.
+    seen = []
+    agent = mdp2.ExternalTerm(
+        compute=lambda image: seen.append(image),
+        shape=("worlds", 0),
+        on_missing=mdp2.OnMissing.HOLD,
+        executor=mdp2.Executor.INLINE,
+    )
+    cfg.task.actions["agent"] = mdp2.Action(
+        agent, inputs={"image": mdp2.Entity("camera").rgb}, outputs={"cart": mdp2.actions.joint_effort}
+    )
     budget = NUM_ENVS + 4
     cfg.episode_budget = budget
     env = MDP2RLEnv(cfg)
@@ -938,7 +951,9 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
         first = {name: image.clone() for name, image in observations["cameras"].items()}
         images, frames = [], []
         for step in range(13):
+            rendered = env.scene.sensors["camera"].data.output["rgb"].torch.clone()
             observations, *_ = env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+            assert torch.equal(seen[-1], rendered)
             if step >= 9:
                 images.append({name: image.clone() for name, image in observations["cameras"].items()})
                 frames.append(env.scene.sensors["camera"].data.output["rgb"].torch.permute(0, 3, 1, 2) / 255.0 - 0.5)
@@ -1232,11 +1247,12 @@ def test_tunables_switches_stages_variations_and_control_actions_run_in_the_capt
 
 def test_external_terms_hold_inside_the_graph_wait_between_graphs_and_post_to_the_step():
     """A holding external term adds no graph to the captured step and a waiting one splits it; a function that a worker
-    posts runs where the next step starts; closing the environment stops the workers."""
+    posts runs where the next step starts, in the thread that steps; closing the environment stops the workers."""
     posted = []
 
     def double(joint_pos, post):
-        post(lambda env: posted.append(env.common_step_counter))
+        asked = env.common_step_counter
+        post(lambda env: posted.append((asked, env.common_step_counter, threading.current_thread())))
         return 2.0 * joint_pos
 
     graphs = {}
@@ -1260,37 +1276,35 @@ def test_external_terms_hold_inside_the_graph_wait_between_graphs_and_post_to_th
             env.close()
         assert not worker._thread.is_alive()
     assert graphs == {mdp2.OnMissing.HOLD: 1, mdp2.OnMissing.WAIT: 2}
-    assert posted  # Each ran in the stepping thread, with the environment
+    assert posted and all(thread is threading.main_thread() for _, _, thread in posted)
+    # A waiting term computes within a step, so what it posts there runs in the next one.
+    assert [ran - asked for asked, ran, _ in posted[-3:]] == [1, 1, 1]
 
 
 def test_external_action_waits_before_the_captured_physics():
-    """An external action that waits does so where the step starts, so the step stays one graph, and its result drives
-    the physics of that step."""
+    """An external action that waits does so where the step starts, so the step stays one graph, and its result is
+    the action of that step: the task's action scales it, and it drives the physics."""
     frames = {"count": 0}
 
     def device(joint_pos):
         frames["count"] += 1
         if frames["count"] % 2:  # Every other poll has no valid frame
             return None
-        return torch.full((NUM_ENVS, joint_pos.shape[1]), 50.0, device=joint_pos.device)
+        return torch.full((NUM_ENVS, 1), 0.5, device=joint_pos.device)
 
     cfg = cartpole_cfg()
     term = mdp2.ExternalTerm(compute=device, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
-    cfg.task.actions = {
-        "teleop": mdp2.Action(
-            term,
-            inputs={"joint_pos": robot.joint_pos},
-            outputs={"target": robot.joint_effort_target},
-            rate=mdp2.ActionRate.CONTROL,
-        )
-    }
+    cfg.task.actions["teleop"] = mdp2.Action(
+        term, inputs={"joint_pos": robot.joint_pos}, outputs={"cart": mdp2.actions.joint_effort}
+    )
     env = MDP2RLEnv(cfg)
     try:
         env.reset()
         for _ in range(4):
-            env.step(torch.zeros(NUM_ENVS, 0, device=env.device))
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
         assert env.is_captured and env.num_graphs == 1 and frames["count"] == 8
-        assert (env.scene["robot"].data.joint_effort_target.torch == 50.0).all()
+        assert (env.state.actions.torch == 0.5).all()  # The last action is the device's, as a policy's would be
+        assert (env.scene["robot"].data.joint_effort_target.torch[:, 0] == 50.0).all()
         assert (env.scene["robot"].data.joint_vel.torch[:, 0] > 0.0).all()  # The carts are pushed
     finally:
         env.close()

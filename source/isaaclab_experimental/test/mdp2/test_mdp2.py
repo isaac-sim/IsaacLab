@@ -3233,20 +3233,29 @@ def external_mdp(backend: str, **uses) -> tuple:
 @pytest.mark.parametrize("backend", ["torch", "warp"])
 def test_external_observation_waits_for_the_result_of_its_step(backend):
     """A waiting observation is computed off the step, from the action, the state its step reached, and the episode
-    length, which tells a model such as a world model the worlds that start an episode."""
+    length, which tells a model such as a world model the worlds that start an episode. Its start, compute and close
+    run in its worker, so that the close cannot run while a compute does."""
+    threads = {}
 
     def frames(action, joint_pos, episode_length):
+        threads["compute"] = threading.current_thread()
         return torch.stack([2.0 * joint_pos, action + episode_length[:, None]], dim=1)
 
-    term = dataclasses.replace(mdp2.ExternalTerm(compute=frames), shape=("worlds", 2, "joints"))
+    term = mdp2.ExternalTerm(
+        compute=frames,
+        start=lambda: threads.update(start=threading.current_thread()),
+        close=lambda: threads.update(close=threading.current_thread()),
+    )
+    term = dataclasses.replace(term, shape=("worlds", 2, "joints"))
     inputs = {"action": mdp2.last_action, "joint_pos": robot.joint_pos, "episode_length": mdp2.episode_length}
     observations = {"policy": {"model": mdp2.Observation(term, inputs=inputs)}}
     mdp, scene, state, transition, workers, _ = external_mdp(backend, observations=observations)
     try:
         for step in range(1, 4):
+            actions = torch.ones(2, 1)
             for worker in workers:
-                worker.sync()
-            env_step(mdp, state, scene, torch.ones(2, 1), transition)
+                worker.sync(actions)
+            env_step(mdp, state, scene, actions, transition)
             joint_pos = scene.data("robot", "joint_pos").torch
             expected = torch.cat([2.0 * joint_pos, torch.full((2, 1), 1.0 + step)], dim=1)
             assert joint_pos.abs().min() > 0 and torch.equal(transition.observations["policy"].torch, expected)
@@ -3254,6 +3263,7 @@ def test_external_observation_waits_for_the_result_of_its_step(backend):
         for worker in workers:
             worker.shutdown()
     assert not workers[0]._thread.is_alive()
+    assert threads == dict.fromkeys(("compute", "start", "close"), workers[0]._thread)
 
 
 def test_external_observation_holds_and_drops_results_of_ended_episodes():
@@ -3269,36 +3279,108 @@ def test_external_observation_holds_and_drops_results_of_ended_episodes():
     observations = {"policy": {"model": mdp2.Observation(term, inputs={"joint_pos": robot.joint_pos})}}
     mdp, scene, state, transition, workers, _ = external_mdp("torch", observations=observations)
     (worker,) = workers
+    actions = torch.ones(2, 1)
     try:
         for _ in range(2):  # The worker is busy with the request of the first step: the steps go on with zeros
-            worker.sync()
-            env_step(mdp, state, scene, torch.ones(2, 1), transition)
+            worker.sync(actions)
+            env_step(mdp, state, scene, actions, transition)
             assert (transition.observations["policy"].torch == 0.0).all()
         requested = 1.0  # The request copied the state before the first step
         env_reset(mdp, state, scene, transition.observations, torch.tensor([True, False]))
         release.set()
-        while worker.requests == 0 or worker._busy:
-            time.sleep(0.001)
-        worker.sync()
-        env_step(mdp, state, scene, torch.ones(2, 1), transition)
+        deadline = time.monotonic() + 10.0
+        while not transition.observations["policy"].torch.any() and time.monotonic() < deadline:
+            worker.sync(actions)  # Takes the first result once the worker has it
+            env_step(mdp, state, scene, actions, transition)
         assert transition.observations["policy"].torch.flatten().tolist() == [0.0, requested]
     finally:
         release.set()
         worker.shutdown()
 
 
-def test_external_action_waits_before_the_physics_and_times_out():
+def test_external_action_gives_the_columns_of_the_actions_it_names():
     """An external action polled in the stepping thread waits where the step starts, while the caller's idle work runs,
-    and writes its result to its output; a wait past its timeout raises."""
+    and its result replaces the columns of the action it names, which that action scales as it does a policy's. Its
+    compute gets copies of its inputs, and a wait past its timeout raises."""
     frames = iter([None, None, torch.full((2, 1), 3.0)])
-    device = mdp2.ExternalTerm(
-        compute=lambda: next(frames, None), shape=("worlds", 0), executor=mdp2.Executor.INLINE, timeout=0.05
+
+    def poll(joint_pos):
+        joint_pos.fill_(7.0)  # Its copy
+        return next(frames, None)
+
+    device = mdp2.ExternalTerm(compute=poll, shape=("worlds", 0), executor=mdp2.Executor.INLINE, timeout=0.05)
+    teleop = mdp2.Action(device, inputs={"joint_pos": robot.joint_pos}, outputs={"effort": mdp2.actions.joint_effort})
+    effort = mdp2.DirectAction(robot.joint_effort_target, scale=2.0)
+    mdp, scene, state, transition, (worker,), idle = external_mdp(
+        "torch", actions={"joint_effort": effort, "teleop": teleop}
     )
-    actions = {"teleop": mdp2.Action(device, outputs={"target": robot.joint_effort_target})}
-    mdp, scene, state, transition, (worker,), idle = external_mdp("torch", actions=actions)
-    worker.sync()
+    actions = torch.zeros(2, mdp.action_dim)
+    worker.sync(actions)
     assert len(idle) == 2  # The frames without a result
-    env_step(mdp, state, scene, torch.zeros(2, mdp.action_dim), transition)
-    assert (scene.data("robot", "joint_effort_target").torch == 3.0).all()
+    assert (scene.data("robot", "joint_pos").torch != 7.0).all()
+    env_step(mdp, state, scene, actions, transition)
+    assert (state.actions.torch == 3.0).all()
+    assert (scene.data("robot", "joint_effort_target").torch == 6.0).all()
     with pytest.raises(TimeoutError, match="waited more than"):
-        worker.sync()
+        worker.sync(actions)
+
+    # The task says which actions an external action gives: one that does not is rejected with the task.
+    for outputs in ({"effort": robot.joint_effort_target}, {"effort": mdp2.actions.typo}):
+        builder = mdp2.MDPBuilder(PointMassScene(2).schema)
+        builder.add_task(mdp2.TaskCfg(actions={"joint_effort": effort, "teleop": mdp2.Action(device, outputs=outputs)}))
+        with pytest.raises(ValueError, match="actions.teleop: (an external action|gives the columns)"):
+            builder.finalize(device="cpu", backend="torch")
+
+
+def test_external_action_holds_the_callers_columns_until_it_has_a_result():
+    """A holding external action leaves the action as the caller gave it in the worlds without a result of their
+    episode: before its first result, and after a reset."""
+    results = iter([None, torch.full((2, 1), 3.0)])
+    term = mdp2.ExternalTerm(
+        compute=lambda: next(results, None),
+        shape=("worlds", 0),
+        on_missing=mdp2.OnMissing.HOLD,
+        executor=mdp2.Executor.INLINE,
+    )
+    teleop = mdp2.Action(term, outputs={"effort": mdp2.actions.joint_effort})
+    effort = mdp2.DirectAction(robot.joint_effort_target, scale=2.0)
+    mdp, scene, state, transition, (worker,), _ = external_mdp(
+        "torch", actions={"joint_effort": effort, "teleop": teleop}
+    )
+    given = []
+    for step in range(3):
+        if step == 2:
+            env_reset(mdp, state, scene, transition.observations, torch.tensor([True, False]))
+        actions = torch.ones(2, 1)
+        worker.sync(actions)
+        given.append(actions.flatten().tolist())
+    assert given == [[1.0, 1.0], [3.0, 3.0], [1.0, 3.0]]
+
+
+def test_external_term_waits_only_where_it_runs_and_for_its_own_request():
+    """A waiting term that runs in no world does not wait, so that a device without a frame does not block the steps
+    before its turn; and a wait that follows one that timed out returns the result of its own request."""
+    release = threading.Event()
+
+    def compute(joint_pos):
+        if not release.is_set():
+            release.wait()
+        return joint_pos.clone()
+
+    term = mdp2.ExternalTerm(compute=compute, shape=("worlds", "joints"), timeout=0.05)
+    gated = mdp2.Observation(term, inputs={"joint_pos": robot.joint_pos}, when=mdp2.Tunable(False))
+    mdp, scene, state, transition, (worker,), _ = external_mdp("torch", observations={"policy": {"model": gated}})
+    actions = torch.ones(2, 1)
+    try:
+        env_step(mdp, state, scene, actions, transition)  # Off in every world: it would time out
+        assert worker._thread is None
+        with pytest.raises(TimeoutError):
+            worker.wait()
+        stale = scene.data("robot", "joint_pos").torch.clone()
+        scene.data("robot", "joint_pos").torch.add_(1.0)
+        release.set()  # The first request now returns, with the state it was asked with
+        worker.wait()
+        assert torch.equal(worker.value, stale + 1.0)
+    finally:
+        release.set()
+        worker.shutdown()

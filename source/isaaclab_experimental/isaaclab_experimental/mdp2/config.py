@@ -117,6 +117,10 @@ commands = Entity("commands", scene=False)
 quantities = Entity("quantities", scene=False)
 """Quantity values, selected by quantity name: ``mdp2.quantities.goal_error``."""
 
+actions = Entity("actions", scene=False)
+"""The columns of the action that an action of the task takes, selected by its name: ``mdp2.actions.arm``. Only an
+output of an external action, which gives them in place of the policy, see :class:`~.external_term.ExternalTerm`."""
+
 last_action = FieldSelector("mdp", "last_action", scene=False)
 """The last actions, zero after a reset. Their shape is ``("worlds", "actions")``."""
 

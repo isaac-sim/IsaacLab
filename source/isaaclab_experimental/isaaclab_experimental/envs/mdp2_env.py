@@ -150,13 +150,17 @@ class MDP2Env:
             final_observations=self.final_observations,
             episode_streams=self.cfg.episode_streams,
         )
-        # The cameras that some term reads render, once per control step, after the resets: only observations see them.
+        # The cameras that some term reads render, once per control step, after the resets: for the observations, and
+        # for the actions of the next step.
         read = set()
         for op in mdp.term_ops:
             for selector in op.inputs.values():
                 name = selector.name if isinstance(selector, mdp2.Entity) else selector.entity
-                if name in self._all_cameras and op.phase is not mdp2.Phase.OBSERVATIONS:
-                    raise ValueError(f"{op.name} reads the camera '{name}': only observations may read cameras.")
+                if name in self._all_cameras and op.phase not in (mdp2.Phase.OBSERVATIONS, mdp2.Phase.ACTIONS):
+                    raise ValueError(
+                        f"{op.name} reads the camera '{name}': only observations and actions may read cameras. An"
+                        " action sees the frames of the last step."
+                    )
                 read.add(name)
         cameras = [camera for name, camera in self._all_cameras.items() if name in read]
         if cameras and Step.RENDER not in self.cfg.step:
@@ -312,13 +316,15 @@ class MDP2Env:
         if not self._is_closed:
             # The captured steps reference scene buffers and solver hooks.
             self._runs = self._step_graph = None
-            for worker in self._external:
-                worker.shutdown()
-            self.sim.stop()
-            self.scene.close()
-            del self.state, self.transition, self.scene_data, self.scene
-            self.sim.close()
-            self._is_closed = True
+            try:
+                for worker in self._external:
+                    worker.shutdown()
+            finally:
+                self.sim.stop()
+                self.scene.close()
+                del self.state, self.transition, self.scene_data, self.scene
+                self.sim.close()
+                self._is_closed = True
 
     def _step_or_replay(self, action: torch.Tensor) -> None:
         """Run a control step: eagerly the first time, then as CUDA graphs. Render after it if rendering is on."""
@@ -336,7 +342,7 @@ class MDP2Env:
         self.actions.torch.copy_(action)
         # The external terms exchange with their workers on the host, outside the graphs, and may wait for a result.
         for worker in self._external:
-            worker.sync()
+            worker.sync(self.actions.torch)
 
     def _run_step(self, stream: wp.Stream | None = None) -> None:
         """Run the work of a control step. A step that is one CUDA graph replays on ``stream``, if given, without

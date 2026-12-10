@@ -333,21 +333,22 @@ worker and stops the worker when it closes.
        "policy": {"frames": mdp2.Observation(frames, inputs={"action": mdp2.last_action, "joint_pos": robot.joint_pos})}
    }
 
-   # A device drives the joint targets; the step waits, without stepping the physics, until it has a valid frame.
-   def teleop_targets(joint_pos, episode_length):
+   # A device stands in for the policy of the arm; the step waits, without stepping the physics, until it has a
+   # valid frame. The task's arm action scales and writes what the device gives, as it does a policy's.
+   def teleop_action(joint_pos, episode_length):
        if (episode_length == 0).any():  # A world started an episode
            device.notify_reset()
        frame = device.advance()  # None until the device tracks
-       return None if frame is None else retarget(frame, joint_pos)  # A row of joint targets per world
+       return None if frame is None else retarget(frame, joint_pos)  # A row of the arm's action per world
 
-   teleop = mdp2.ExternalTerm(compute=teleop_targets, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
+   teleop = mdp2.ExternalTerm(compute=teleop_action, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
    actions = {
+       "arm": mdp2.DirectAction(robot.joint_pos_target, subset=robot.joints("panda_joint.*"), scale=0.5),
        "teleop": mdp2.Action(
            teleop,
            inputs={"joint_pos": robot.joint_pos, "episode_length": mdp2.episode_length},
-           outputs={"target": robot.joint_pos_target},
-           rate=mdp2.ActionRate.CONTROL,
-       )
+           outputs={"arm": mdp2.actions.arm},
+       ),
    }
 
 - **Waiting or holding.** With ``on_missing=OnMissing.WAIT``, the default, the step blocks until the result of its own
@@ -358,11 +359,22 @@ worker and stops the worker when it closes.
   where it is computed, such as after the cameras rendered, which splits the step's CUDA graph in two there. A holding
   term only reads its buffer, inside the graph, so it adds no graph; where the step starts, the environment takes a
   result that arrived and copies the inputs of the next request.
-- **Actions.** An external action takes no columns of the policy's action, ``shape=("worlds", 0)``, and writes its
-  result to its one output field, in every world: it replaces the task's action terms for that field rather than
-  feeding them, so a device that gives a pose retargets it in ``compute``.
+- **Actions.** An external action stands in for the policy: its outputs name actions of the task, as in
+  ``mdp2.actions.arm``, and its result replaces their columns of the action before the step takes it. The task stays
+  as it trains: its actions scale, clip and write what the device gives, ``mdp2.last_action`` and a recorded action
+  hold it, and the policy keeps the columns of the other actions, such as the legs of the same robot. The term takes
+  no columns of its own, ``shape=("worlds", 0)``. A world without a result of its episode keeps the columns that the
+  caller gave, so a holding device commands nothing before its first result or after a reset.
+- **Inputs.** A request copies its inputs, so ``compute`` may keep and change them, and they are as old as the
+  request: a holding ``compute`` that blocks on a peer returns a result of the state it was asked with. An action may
+  read cameras, such as an agent that acts on images, and sees the frames that the last step rendered.
 - **Resets.** A reset clears the output of a holding term in its worlds, and these worlds drop the result of a request
-  from their last episode.
+  from their last episode. For a device to end an episode, let ``compute`` write a flag that a termination of the
+  task reads, which ends the episode of a world in the same step; ``post(lambda env: env.reset())`` resets every
+  world where the next step starts.
+- **Where it runs.** A term waits only in steps where it runs in some world: a device of a later task of a sequence
+  does not hold up the tasks before it. ``start``, ``compute`` and ``close`` run in the term's worker, so ``close``
+  runs after the last ``compute`` returned.
 - **Executors.** ``Executor.THREAD`` runs ``compute`` in a thread of its own, for calls that wait on a device or a
   network. ``Executor.INLINE`` runs it in the thread that steps, for devices that must be polled from it.
 - **Acting on the task.** A ``compute`` that names ``post`` gets a function that takes ``fn(env)`` to run where the next
