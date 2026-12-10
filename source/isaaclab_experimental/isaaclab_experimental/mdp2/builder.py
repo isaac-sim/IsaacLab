@@ -75,6 +75,7 @@ from .plan import (
     TunedValue,
     build_plan,
 )
+from .rng import SCENE_STREAM
 from .scene import SceneSchema
 from .terms import ExternalTerm, Implementation, Term, hook_arguments, keyword_names
 
@@ -572,6 +573,8 @@ class MDPBuilder:
             )
             for tree in trees
         )
+        # The scene's stream seeds a simulator's own randomness per episode, see scene_keys: reserved, always present.
+        streams.setdefault(SCENE_STREAM, len(streams))
         ops = MappingProxyType(ops)
         tuned = _tuned_values(ops, errors)
 

@@ -127,6 +127,7 @@ class MDP2Env:
         transition = self._transition(mdp)
         # The environment takes the new MDP only once it is valid, so that a rejected task leaves it as it was.
         self.mdp, self.state, self._cameras = mdp, state, cameras
+        self._scene_keys = mdp2.scene_keys(mdp, state)  # A fixed view, which captured resets read
         # The external terms that both tasks have keep their workers; those of the uses that are gone stop.
         workers = mdp2.external_workers(mdp, state, idle=self._idle, post=self.post)
         for worker in self._external:
@@ -381,8 +382,11 @@ class MDP2Env:
         work = []
         for item in self.cfg.reset_step:
             if item is ResetStep.EVENTS:
+                # The streams restart first, so that the simulation resets with the keys of the episodes that start.
+                launches = self.mdp.launches
+                work += [(launch.capturable, functools.partial(launch, reset)) for launch in launches.begin_reset]
                 work.append((self._reset_capturable, functools.partial(self._reset_scene, mask)))
-                work += [(launch.capturable, functools.partial(launch, reset)) for launch in self.mdp.launches.reset]
+                work += [(launch.capturable, functools.partial(launch, reset)) for launch in launches.reset]
             elif item is ResetStep.COMMIT:
                 work.append((self._scene_capturable, functools.partial(self._commit, mask)))
             else:
@@ -458,8 +462,8 @@ class MDP2Env:
 
     def _reset_scene(self, mask: ProxyArray) -> None:
         """Reset the simulation of the masked worlds, such as their assets and sensors, before the MDP's reset
-        events."""
-        self.simulator.reset(mask.warp, None)
+        events, with the scene keys of the episodes that start."""
+        self.simulator.reset(mask.warp, self._scene_keys.warp)
 
 
 def _recorded_cameras(recorders: Sequence[Any]) -> list[str]:

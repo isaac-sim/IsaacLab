@@ -124,6 +124,7 @@ def compile_launches(mdp: MDP) -> Launches:
         _evaluate(mdp),
         _reset(mdp),
         _observe(mdp),
+        begin_reset=_begin_reset(mdp),
     )
 
 
@@ -255,8 +256,10 @@ def _evaluate(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
     return code.steps()
 
 
-def _reset(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
-    code = Fusion("reset", mdp.num_worlds, mdp.device, _mask)
+def _begin_reset(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
+    """Restart and advance the masked worlds' streams, and clear their episode lengths and last actions: a fusion of its
+    own, so that the environment can reset the simulation with the new scene keys before the reset events."""
+    code = Fusion("begin_reset", mdp.num_worlds, mdp.device, _mask)
     if mdp.episode_streams:
         code.call(_count_resets)
         keys = ("rng_keys", "episode_number", "next_episode_number", "reset_count")
@@ -273,7 +276,11 @@ def _reset(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
         fill,
         writes=["rng", episode_length, last_action],
     )
+    return code.steps()
 
+
+def _reset(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
+    code = Fusion("reset", mdp.num_worlds, mdp.device, _mask)
     _emit(code, mdp, mdp.plan.reset)
     return code.steps()
 

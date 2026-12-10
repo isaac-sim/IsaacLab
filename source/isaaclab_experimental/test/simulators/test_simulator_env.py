@@ -7,6 +7,7 @@
 
 import pytest
 import torch
+import warp as wp
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnv, MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
@@ -80,3 +81,33 @@ def test_captured_matches_eager():
         finally:
             env.close()
     torch.testing.assert_close(traces[0], traces[1], rtol=0, atol=0)
+
+
+class KeyRecordingBackend(AnalyticSimulatorCfg.class_type):
+    """The analytic backend, recording the keys of each reset."""
+
+    def __init__(self, cfg, decimation):
+        super().__init__(cfg, decimation)
+        self.resets: list[tuple[torch.Tensor, torch.Tensor | None]] = []
+
+    def reset(self, mask, keys):
+        super().reset(mask, keys)
+        self.resets.append((wp.to_torch(mask).clone(), None if keys is None else wp.to_torch(keys).clone()))
+
+
+def test_backend_receives_scene_keys():
+    simulator = AnalyticSimulatorCfg(num_envs=4, physics_dt=0.01, device=DEVICE)
+    simulator.class_type = KeyRecordingBackend
+    env = make_env(num_envs=4, capture=False, simulator=simulator, episode_length_s=0.04)
+    try:
+        env.reset(seed=11)
+        for _ in range(6):
+            env.step(torch.zeros(4, 1, device=DEVICE))
+        resets = env.simulator.resets
+        assert len(resets) >= 3
+        for mask, keys in resets:
+            assert keys is not None and keys.dtype == torch.int32 and keys.shape == (4,)
+        # The time limit of 2 steps resets every world every other step: each reset brings new keys.
+        assert not torch.equal(resets[1][1], resets[2][1])
+    finally:
+        env.close()

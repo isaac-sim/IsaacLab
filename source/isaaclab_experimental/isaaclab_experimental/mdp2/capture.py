@@ -95,7 +95,7 @@ class CapturedMDP:
         self._evaluate = self._capture(
             launches.evaluate, Call(state, transition=transition, observations=transition.observations)
         )
-        self._reset = self._capture(launches.reset, Call(state, mask=mask, commit=commit))
+        self._reset = self._capture((*launches.begin_reset, *launches.reset), Call(state, mask=mask, commit=commit))
         self._observe = self._capture(launches.observe, Call(state, mask=mask, observations=transition.observations))
 
     def process_actions(self) -> None:
