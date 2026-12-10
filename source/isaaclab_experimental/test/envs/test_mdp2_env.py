@@ -406,6 +406,12 @@ def test_separate_split_steps_groups_on_their_own():
     # Only as the whole task of an MDP2SplitEnv: not in another environment, nor inside another task.
     with pytest.raises(ValueError, match="MDP2SplitEnv"):
         MDP2RLEnv(replace(cfg, task=mdp2.sequence(only=cfg.task)))
+    # The groups write the rows of the same results, so they must agree in what a row holds.
+    policy = rarely_task.observations["policy"]
+    wider = {**rarely_task.observations, "policy": {**policy, "again": next(iter(policy.values()))}}
+    mismatched = mdp2.split(separate=True, often=rarely_task, rarely=replace(rarely_task, observations=wider))
+    with pytest.raises(ValueError, match="'rarely' differs from 'often'"):
+        MDP2SplitEnv(replace(cfg, task=mismatched))
 
     generator = torch.Generator(device="cuda:0").manual_seed(0)
     actions = [2.0 * torch.rand(NUM_ENVS, 1, device="cuda:0", generator=generator) - 1.0 for _ in range(8)]
@@ -427,6 +433,9 @@ def test_separate_split_steps_groups_on_their_own():
             if k not in both:
                 assert torch.equal(observations["policy"][rarely], held)
                 assert torch.equal(env.groups["rarely"].scene["robot"].data.joint_pos.torch, state)
+            else:
+                # The group's graphs write its rows of the results, also those captured after its task changed.
+                assert not torch.equal(observations["policy"][rarely], held)
             history.append((observations["policy"][often].clone(), rewards[often].clone()))
             if k == 4:
                 # A group restarts on its own, after another group stepped last.

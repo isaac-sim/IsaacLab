@@ -181,7 +181,7 @@ class MDP2Env:
             if self.mdp.startup_writes:
                 # Startup events write scene fields in place, which the scene commits to the solver.
                 self.scene_data.commit(self._all_envs.warp, self.mdp.startup_writes)
-        self.transition = self.mdp.transition()
+        self.transition = self._transition()
         self._observations = self._views(self.transition.observations)
         # The worlds that a step resets: those whose episodes ended, unless an episode budget restarts only some.
         self._resets = ProxyArray(wp.zeros_like(self.transition.done.warp)) if self._budgeted else self.transition.done
@@ -451,6 +451,10 @@ class MDP2Env:
             self._step_graph = graph
         return runs
 
+    def _transition(self) -> mdp2.Transition:
+        """Return the buffers that the steps of the MDP write their results into."""
+        return self.mdp.transition()
+
     def _after_evaluate(self) -> None:
         """Read the step's results before the worlds that ended are reset. Part of the captured step."""
 
@@ -498,10 +502,10 @@ class MDP2Env:
         for buffer, values in buffers.items():
             shape = self.mdp.observation_layouts[buffer][0]
             if "/" not in buffer:
-                observations[buffer] = values.torch.view(self.num_envs, *shape)
+                observations[buffer] = values.torch.view(values.shape[0], *shape)
                 continue
             group, term = buffer.split("/")
-            observations.setdefault(group, {})[term] = values.torch.view(self.num_envs, *shape)
+            observations.setdefault(group, {})[term] = values.torch.view(values.shape[0], *shape)
         return observations
 
     def _commit(self, mask: ProxyArray) -> None:
@@ -756,7 +760,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
                 ]
             code.world(*lines)
         self._log_kernels = code.steps()
-        self.extras["log"] = self._episode_log()
+        self.extras["log"] = self.episode_log()
 
     @property
     def max_episode_length(self) -> int | float:
@@ -795,7 +799,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
     def step(self, action: torch.Tensor) -> VecEnvStepReturn:
         """Apply the actions, step the physics, evaluate the MDP, reset the worlds that ended, and observe."""
         self._step_or_replay(action)
-        self.extras["log"] = self._episode_log()
+        self.extras["log"] = self.episode_log()
         self.obs_buf = _clone(self.observations)
 
         transition = self.transition
@@ -944,9 +948,9 @@ class MDP2RLEnv(MDP2Env, gym.Env):
     def step_buffers(self) -> dict[str, torch.Tensor]:
         return {"episode_rewards": self._episode_rewards, "last_episodes": self._last_episodes}
 
-    def _episode_log(self) -> dict[str, torch.Tensor]:
-        """Return the logs of the worlds' last finished episodes, a new tensor per step, as learners keep the logs of
-        the steps of a rollout."""
+    def episode_log(self) -> dict[str, torch.Tensor]:
+        """Return the logs of the worlds' last finished episodes, in new tensors, as learners keep the logs of the
+        steps of a rollout."""
         values = self._last_episodes.sum(dim=1)
         if self._log_ratios is not None:
             done, ran, logged = self._log_ratios

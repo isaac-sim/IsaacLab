@@ -21,6 +21,7 @@ from isaaclab_newton.physics import NewtonCfg
 from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
 from isaaclab.sim import SimulationContext
 from isaaclab.sim.utils import stage as stage_utils
+from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_experimental import mdp2
 
@@ -41,8 +42,10 @@ class MDP2SplitEnv:
     rate. A group steps as a whole: for worlds that step on their own, give each a group.
 
     The worlds are in the order of the subtasks, and observations, rewards and flags have a row per world, so the
-    groups must agree in the shapes of their actions and observations. :attr:`groups` holds the environment of each
-    group, for what applies to one, such as :meth:`MDP2Env.tune` or :meth:`MDP2Env.update_task`.
+    groups must agree in the shapes of their actions and observations. The graphs of a group write its rows, so a step
+    copies no results: what it returns are views that the next step overwrites. :attr:`groups` holds the environment
+    of each group, for what applies to one, such as :meth:`MDP2Env.tune`, :meth:`MDP2Env.update_task` or
+    :meth:`MDP2RLEnv.episode_log`.
 
     Each group builds the config's scene with its share of the worlds, so the groups cost their simulations' build
     time and memory. Only Newton physics can run several simulations in a process, and only without a viewer.
@@ -61,7 +64,9 @@ class MDP2SplitEnv:
         if set(shares) != set(names) or sum(shares.values()) != num_envs:
             raise ValueError(f"A split must give its subtasks {names} all of its {num_envs} worlds, got {shares}.")
 
-        self.cfg = cfg
+        self.cfg, self.num_envs = cfg, num_envs
+        self.transition: mdp2.Transition | None = None
+        """The results of the last step of each group, a row per world, which the graphs of the groups write."""
         self.groups: dict[str, MDP2RLEnv] = {}
         """The environment of each group, by the name of its subtask, which may be used on its own."""
         self.rows: dict[str, slice] = {}
@@ -85,17 +90,16 @@ class MDP2SplitEnv:
                 # A simulation takes the current stage: each group gets a new one, and no simulation before it.
                 _activate(None)
                 stage_utils.create_new_stage()
-                self.groups[name] = _GroupEnv(group_cfg, render_mode, **kwargs)
-                self._stages.Insert(self.groups[name].sim.stage)
                 self.rows[name] = slice(start, start + shares[name])
+                self.groups[name] = _GroupEnv(self, name, group_cfg, render_mode, **kwargs)
+                self._stages.Insert(self.groups[name].sim.stage)
                 start += shares[name]
-            first, *others = self.groups.values()
-            for name, env in zip(names[1:], others):
-                same_observations = env.single_observation_space == first.single_observation_space
-                if not same_observations or env.single_action_space != first.single_action_space:
+            first = self.groups[names[0]]
+            for name, env in self.groups.items():
+                if env.single_action_space != first.single_action_space:
                     raise ValueError(
-                        f"The groups '{names[0]}' and '{name}' differ in the shapes of their actions or observations:"
-                        " the groups of an MDP2SplitEnv share the rows of the same tensors."
+                        f"The groups '{names[0]}' and '{name}' differ in the shapes of their actions: the groups of"
+                        " an MDP2SplitEnv take the rows of the same tensor."
                     )
         except Exception:
             self.close()
@@ -104,7 +108,7 @@ class MDP2SplitEnv:
         # Each graph capture ends with a garbage collection, which walks every object of every group: take those
         # that exist out of it, until the environment closes.
         gc.freeze()
-        self.num_envs, self.device, self.step_dt = num_envs, first.device, first.step_dt
+        self.device, self.step_dt = first.device, first.step_dt
         self.single_observation_space, self.single_action_space = (
             first.single_observation_space,
             first.single_action_space,
@@ -112,31 +116,18 @@ class MDP2SplitEnv:
         self.observation_space = gym.vector.utils.batch_space(self.single_observation_space, num_envs)
         self.action_space = gym.vector.utils.batch_space(self.single_action_space, num_envs)
         # A row per world, which a step overwrites in the groups it steps.
-        self.obs_buf: VecEnvObs = {
-            group: {term: self._rows_like(values) for term, values in value.items()}
-            if isinstance(value, dict)
-            else self._rows_like(value)
-            for group, value in first.observations.items()
-        }
-        transition = first.transition
-        self.rewards = self._rows_like(transition.rewards.torch)
-        self.terminated = self._rows_like(transition.terminated.torch)
-        self.truncated = self._rows_like(transition.truncated.torch)
-        # The stream that Torch copies actions and results on, and those that the groups' graphs replay on.
+        self.obs_buf: VecEnvObs = first._views(self.transition.observations)
+        # The stream that Torch copies the actions on, and those that the groups' graphs replay on.
         cuda = wp.get_device(self.device).is_cuda
         self._stream = wp.stream_from_torch(torch.cuda.current_stream(self.device)) if cuda else None
         self._streams = [wp.Stream(self.device) for _ in range(min(len(names), NUM_STREAMS))] if cuda else []
-        self.extras: dict[str, Any] = {
-            "stepped": torch.zeros(num_envs, dtype=torch.bool, device=self.device),
-            "groups": {name: env.extras for name, env in self.groups.items()},
-        }
-        """``"stepped"``: the worlds that the last step stepped; ``"groups"``: the extras of each group."""
+        self.extras: dict[str, Any] = {"stepped": torch.zeros(num_envs, dtype=torch.bool, device=self.device)}
+        """``"stepped"``: the worlds that the last step stepped."""
 
     def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[VecEnvObs, dict]:
         """Reset every world of every group and return their observations."""
-        for k, (name, env) in enumerate(self.groups.items()):
-            observations, _ = env.reset(None if seed is None or seed < 0 else seed + k, options)
-            _write(self.obs_buf, observations, self.rows[name])
+        for k, env in enumerate(self.groups.values()):
+            env.reset(None if seed is None or seed < 0 else seed + k, options)
         self.extras["stepped"].zero_()
         return self.obs_buf, self.extras
 
@@ -148,8 +139,6 @@ class MDP2SplitEnv:
         """
         if action.shape[0] != self.num_envs:
             raise ValueError(f"Expected actions for {self.num_envs} worlds, got {tuple(action.shape)}.")
-        stepped = self.extras["stepped"]
-        stepped.zero_()
         names = list(self.groups if groups is None else groups)
         if len(set(names)) != len(names):
             raise ValueError(f"A step steps a group once, got {names}.")
@@ -167,17 +156,23 @@ class MDP2SplitEnv:
         for stream in self._streams[: len(names)]:
             self._stream.wait_stream(stream)
         for name in names:
-            env, rows = self.groups[name], self.rows[name]
+            env = self.groups[name]
             _activate(env.sim)
             env._end_step()
-            env.extras["log"] = env._episode_log()
-            transition = env.transition
-            _write(self.obs_buf, env.observations, rows)
-            self.rewards[rows] = transition.rewards.torch
-            self.terminated[rows] = transition.terminated.torch
-            self.truncated[rows] = transition.truncated.torch
-            stepped[rows] = True
-        return self.obs_buf, self.rewards, self.terminated, self.truncated, self.extras
+        # The graphs wrote the results of each group into its rows.
+        stepped = self.extras["stepped"]
+        stepped.fill_(groups is None)
+        if groups is not None:
+            for name in names:
+                stepped[self.rows[name]] = True
+        transition = self.transition
+        return (
+            self.obs_buf,
+            transition.rewards.torch,
+            transition.terminated.torch,
+            transition.truncated.torch,
+            self.extras,
+        )
 
     def close(self) -> None:
         for env in self.groups.values():
@@ -186,13 +181,35 @@ class MDP2SplitEnv:
         self._stages.Clear()
         gc.unfreeze()
 
-    def _rows_like(self, values: torch.Tensor) -> torch.Tensor:
-        """Return zeros with a row per world of the environment, shaped and typed as a group's rows are."""
-        return torch.zeros(self.num_envs, *values.shape[1:], dtype=values.dtype, device=values.device)
+    def _rows_of(self, name: str, own: mdp2.Transition) -> mdp2.Transition:
+        """Return a group's rows of the environment's results, for the buffers that its MDP would allocate. The first
+        group gives the results their layout, which those of the others must match."""
+        if self.transition is None:
+            self.transition = _map(
+                lambda buffer: ProxyArray(
+                    wp.zeros((self.num_envs, *buffer.shape[1:]), dtype=buffer.dtype, device=buffer.device)
+                ),
+                own,
+            )
+        if _map(_layout, own) != _map(_layout, self.transition):
+            raise ValueError(
+                f"The group '{name}' differs from '{next(iter(self.rows))}' in what its steps return, such as the"
+                " shapes of its observations: the groups of an MDP2SplitEnv write the rows of the same tensors."
+            )
+        rows = self.rows[name]
+        return _map(lambda buffer: ProxyArray(buffer.warp[rows]), self.transition)
 
 
 class _GroupEnv(MDP2RLEnv):
-    """The environment of a group, which makes its simulation the current one before work that looks it up."""
+    """The environment of a group, which makes its simulation the current one before work that looks it up, and
+    writes its results into the group's rows of the split environment's."""
+
+    def __init__(self, split: MDP2SplitEnv, name: str, cfg: MDP2RLEnvCfg, render_mode: str | None, **kwargs: Any):
+        self._split, self._name, self._frozen = split, name, False
+        super().__init__(cfg, render_mode, **kwargs)
+
+    def _transition(self) -> mdp2.Transition:
+        return self._split._rows_of(self._name, self.mdp.transition())
 
     def _build(self, task: mdp2.TaskCfg, previous: tuple[mdp2.MDP, mdp2.MDPState] | None = None) -> None:
         _activate(self.sim)
@@ -212,8 +229,11 @@ class _GroupEnv(MDP2RLEnv):
             # The step's graphs hold the physics, so drop the graph the physics captured of its own first step: CUDA
             # ran out of memory for graphs near 2900 groups that kept both.
             self.sim.backend_manager.backend.invalidate_graph()
-        # What the group built for its first steps now stays: keep the collections of later captures from walking it.
-        gc.freeze()
+        if not self._frozen:
+            # What the group built for its first steps stays: keep the collections of later captures from walking it.
+            # Only once, so that what a changed task leaves behind is still collected.
+            gc.freeze()
+            self._frozen = True
         return runs
 
     def close(self) -> None:
@@ -229,11 +249,18 @@ def _activate(sim: SimulationContext | None) -> None:
     stage_utils._context.stage = None if sim is None else sim.stage
 
 
-def _write(buffers: VecEnvObs, observations: VecEnvObs, rows: slice) -> None:
-    """Copy a group's observations to its rows of the environment's."""
-    for group, value in observations.items():
+def _map(fn: Callable[[ProxyArray], Any], transition: mdp2.Transition) -> mdp2.Transition:
+    """Return a transition with ``fn`` of each buffer of another."""
+
+    def apply(value: ProxyArray | dict[str, ProxyArray] | None) -> Any:
         if isinstance(value, dict):
-            for term, values in value.items():
-                buffers[group][term][rows] = values
-        else:
-            buffers[group][rows] = value
+            return {name: fn(buffer) for name, buffer in value.items()}
+        return None if value is None else fn(value)
+
+    fields = dataclasses.fields(transition)
+    return mdp2.Transition(**{field.name: apply(getattr(transition, field.name)) for field in fields})
+
+
+def _layout(buffer: ProxyArray) -> tuple:
+    """Return what the rows of a buffer hold."""
+    return buffer.shape[1:], buffer.dtype

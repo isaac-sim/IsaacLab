@@ -410,8 +410,10 @@ another runs at a higher rate; ``groups`` defaults to all of them.
 A group steps as a whole: worlds that must step on their own each need a group. Each group is an
 :class:`~isaaclab_experimental.envs.MDP2RLEnv` with its own simulation, scene, Newton model, and CUDA graph, in
 ``env.groups``, built from the config with its share of the worlds, so the groups cannot interact. The groups share the
-rows of the same tensors, so their actions and observations must have the same shapes. Only Newton physics runs
-several simulations in one process, and the viewer and the RL library wrappers are not supported yet.
+rows of the same tensors, so their actions and observations must have the same shapes. The graphs of a group write its
+rows of the results, so a step copies none of them: it returns views that the next step overwrites. A group computes
+its episode logs when asked, with ``env.groups[name].episode_log()``. Only Newton physics runs several simulations in
+one process, and the viewer and the RL library wrappers are not supported yet.
 
 The graphs of the groups replay side by side on up to 8 CUDA streams, since a graph costs about the same for 64 worlds
 as for 4096: its kernels are small and run one after another. On the Ant task with 4096 worlds in all, on an RTX PRO
