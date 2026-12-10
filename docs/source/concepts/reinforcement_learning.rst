@@ -318,12 +318,13 @@ since each task supports only the libraries it registers a config for:
    uv run isaaclab list_envs --show_presets
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --help
 
-Use ``--agent`` to select an alternate registered configuration. For example:
+Use ``--agent`` to select an alternate registered configuration, either by its full entry point key or by
+its short name without the ``<library>_`` prefix and ``_cfg_entry_point`` suffix. For example:
 
 .. code-block:: bash
 
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole \
-       --agent rsl_rl_with_symmetry_cfg_entry_point \
+       --agent with_symmetry \
        --run_name ppo_with_symmetry
 
 Agent configuration formats are library-specific:

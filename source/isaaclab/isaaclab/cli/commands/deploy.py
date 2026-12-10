@@ -53,8 +53,6 @@ def command_deploy_leapp(argv: list[str] | None = None) -> int:
 
         if args_cli.seed is not None:
             env_cfg.seed = args_cli.seed
-        if args_cli.device is not None:
-            env_cfg.sim.device = args_cli.device
 
         with launch_simulation(env_cfg, args_cli):
             # Runtime environment classes load simulation modules and must only be

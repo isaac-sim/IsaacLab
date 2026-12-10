@@ -58,12 +58,6 @@ class HydroelasticSDFCfg:
     Defaults to ``False`` (same as Newton's default).
     """
 
-    margin_contact_area: float = 0.01
-    """Contact area [m^2] used for non-penetrating contacts at the margin.
-
-    Defaults to ``0.01`` (same as Newton's default).
-    """
-
     output_contact_surface: bool = False
     """Whether to output hydroelastic contact surface vertices for visualization.
 

@@ -3621,16 +3621,23 @@ field with ``IsaacTeleopCfg`` and a pipeline builder callable.
            )
 
 
-**Backward Compatibility**
+**Removed APIs**
 
-The old classes still exist and will issue ``DeprecationWarning`` when used:
+The deprecated Kit XR API has been removed. Use the Isaac Teleop API shown above instead of:
 
 * ``isaaclab.devices.openxr.OpenXRDevice`` and ``OpenXRDeviceCfg``
 * ``isaaclab.devices.openxr.ManusVive`` and ``ManusViveCfg``
-* All retargeters under ``isaaclab.devices.openxr.retargeters``
-
-Deprecated retargeters have been moved to ``isaaclab_teleop.deprecated.openxr.retargeters`` for
-compatibility. These will be removed in a future release.
+* All retargeters under ``isaaclab.devices.openxr.retargeters`` and
+  ``isaaclab_teleop.deprecated.openxr.retargeters``
+* ``isaaclab_teleop.XrCameraFeedSession`` and ``isaaclab_teleop.XrAnchorSynchronizer``
+* ``isaaclab.ui.xr_widgets`` and ``PinkIKControllerCfg.xr_enabled``
+* The ``use_kit_xr_bridge`` argument of ``IsaacTeleopDevice`` and ``create_isaac_teleop_device``
+* The ``xr`` option of ``BenchmarkLauncherConfig``
+* The ``enable_dlss_ray_reconstruction`` and ``dlss_exec_mode`` fields of ``XrCameraFeedCfg``
+* The ``placement``, ``world_position_m``, ``world_orientation_xyzw`` and ``use_scene_partition`` fields of
+  ``XrCameraFeedLayoutCfg``; OVXR panels are head-locked
+* ``XrCfg.near_plane``, ``XrCfg.anchor_rotation_custom_func`` and ``XrAnchorRotationMode.CUSTOM``
+* The ``--xr`` launcher option and the ``XR`` environment variable, which now logs a warning; use ``--ovxr``
 
 
 Getting Help
