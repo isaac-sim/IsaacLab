@@ -78,17 +78,7 @@ class OvPhysxActuatorControl(ArticulationActuatorControl):
     def finalize_native_actuators(self, collection: ActuatorCollection) -> NewtonActuatorSelection | None:
         if not self._native_actuator_path_active or self._actuator_runtime is None:
             return None
-        self._actuator_runtime.finalize(collection)
-        adapter = self._actuator_runtime.adapter
-        if adapter is None:
-            return None
-        return NewtonActuatorSelection(
-            actuators=adapter.actuators,
-            # PhysX-family actuators index joints in the flat environment-major layout.
-            joint_dof_indices=torch.arange(collection.num_instances * collection.num_joints).view(
-                collection.num_instances, collection.num_joints
-            ),
-        )
+        return self._actuator_runtime.finalize(collection)
 
     def compute_native_actuators(self, collection: ActuatorCollection, dt: float) -> bool:
         if not self._native_actuator_path_active or self._actuator_runtime is None:
