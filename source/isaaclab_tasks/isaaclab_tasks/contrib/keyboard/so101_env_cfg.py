@@ -3,7 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import (
     MJWarpSolverCfg,
     NewtonCfg,
@@ -11,6 +10,7 @@ from isaaclab_newton.physics import (
     NewtonShapeCfg,
     SteelSolverCfg,
 )
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
@@ -288,7 +288,7 @@ class PhysicsCfg(PresetCfg):
     # Octi: note
     # physx is usable but extremely slow for this task and is only for evaluation purposes
     # for training please only use newton_mjwarp.
-    physx = PhysxCfg(
+    physx = OvPhysxCfg(
         bounce_threshold_velocity=0.01,
         gpu_max_rigid_patch_count=16 * 5 * 2**15,
         gpu_found_lost_pairs_capacity=2**27,

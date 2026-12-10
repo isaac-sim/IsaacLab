@@ -8,44 +8,12 @@
 
 """Simulator-free unit tests for Multirotor thrust allocation and target indexing."""
 
-import sys
 import types
-from importlib.machinery import ModuleSpec
-from unittest.mock import MagicMock
 
 import pytest
 import torch
 
-# Multirotor subclasses isaaclab_isaacsim.assets.Articulation, whose module chain imports Kit
-# bindings at import time. Stub them when running outside Isaac Sim so the pure-PyTorch methods
-# can be imported and exercised without Kit.
-for _name, _is_package in (
-    ("omni", True),
-    ("carb", False),
-    ("usdrt", True),
-    ("omni.kit", True),
-    ("omni.kit.app", False),
-    ("omni.physics", True),
-    ("omni.physics.tensors", False),
-    ("omni.physx", False),
-    ("omni.timeline", False),
-    ("omni.usd", False),
-    ("isaacsim", True),
-    ("isaacsim.core", True),
-    ("isaacsim.core.simulation_manager", False),
-):
-    if _name in sys.modules:
-        continue
-    _stub = MagicMock()
-    _stub.__spec__ = ModuleSpec(_name, loader=None, is_package=_is_package)
-    if _is_package:
-        _stub.__path__ = []
-    sys.modules[_name] = _stub
-    if "." in _name:
-        _parent, _attribute = _name.rsplit(".", 1)
-        setattr(sys.modules[_parent], _attribute, _stub)
-
-from isaaclab_contrib.assets import Multirotor  # noqa: E402
+from isaaclab_contrib.assets import Multirotor
 
 pytestmark = pytest.mark.unit
 

@@ -7,12 +7,12 @@
 
 import math
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg
+from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
 import isaaclab.sim as sim_utils
@@ -120,7 +120,7 @@ class DepthPolicyCfg:
 class TerrainPhysicsCfg(PresetCfg):
     """Rigid-body backends at a 2.5 ms solver cadence."""
 
-    physx = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
+    physx = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
     newton_mjwarp = NewtonCfg(
         num_substeps=2,
         solver_cfg=MJWarpSolverCfg(

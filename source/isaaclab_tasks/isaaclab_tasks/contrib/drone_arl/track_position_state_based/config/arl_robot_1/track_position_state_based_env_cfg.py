@@ -6,7 +6,7 @@
 import math
 from dataclasses import MISSING
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
@@ -235,6 +235,6 @@ class TrackPositionNoObstaclesEnvCfg(ManagerBasedRLEnvCfg):
             static_friction=1.0,
             dynamic_friction=1.0,
         )
-        self.sim.physics = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
+        self.sim.physics = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
         # ThrusterCfg is implemented in Isaac Lab and has no Newton-native execution path.
         self.sim.use_newton_actuators = False
