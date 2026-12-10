@@ -134,7 +134,7 @@ def resolve_paths(
 # ##############################################################################
 
 
-def create_new_stage(*, set_current: bool = False) -> Usd.Stage:
+def create_new_stage(set_current: bool = False) -> Usd.Stage:
     """Create a new in-memory, Z-up USD stage in metres and kilograms.
 
     Creates a new stage using pure USD (``Usd.Stage.CreateInMemory()``). USD reads a stage without authored units as
