@@ -9,11 +9,10 @@
 
 These tests exercise the CloudXR auto-launch logic in
 :class:`~isaaclab_teleop.session_lifecycle.TeleopSessionLifecycle` without
-requiring the Omniverse/Isaac Sim stack or a real CloudXR installation.
+requiring the ``isaacteleop`` package or a real CloudXR installation.
 
-All heavy dependencies (isaacteleop, carb, omni.kit, isaacsim) are
-stubbed out via ``sys.modules`` and ``unittest.mock`` so these tests run
-in a plain Python environment.
+``isaacteleop`` is stubbed out via ``sys.modules`` and ``unittest.mock``
+so these tests run in a plain Python environment.
 """
 
 from __future__ import annotations
@@ -28,9 +27,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 # ---------------------------------------------------------------------------
-# Stub out isaacteleop and Kit modules before any isaaclab_teleop imports.
-# TeleopSessionLifecycle.__init__ tries to import several Kit/XR modules;
-# we inject stubs so the constructor can complete without Omniverse.
+# Stub out isaacteleop before any isaaclab_teleop imports.
 # ---------------------------------------------------------------------------
 
 _MODULES_TO_STUB = [
@@ -48,14 +45,6 @@ _MODULES_TO_STUB = [
     "isaacteleop.teleop_session_manager",
     "isaacteleop.teleop_session_manager.teleop_state_manager_retargeter",
     "isaacteleop.teleop_session_manager.teleop_state_manager_types",
-    "isaacsim",
-    "isaacsim.kit",
-    "carb",
-    "carb.settings",
-    "carb.eventdispatcher",
-    "omni",
-    "omni.kit",
-    "omni.kit.app",
 ]
 
 _stubs_installed: dict[str, ModuleType | MagicMock] = {}
@@ -136,7 +125,7 @@ def _make_lifecycle(
     cloudxr_env_file: str | None = None,
     auto_launch_cloudxr: bool = True,
 ) -> TeleopSessionLifecycle:
-    """Create a TeleopSessionLifecycle with Kit dependencies safely stubbed."""
+    """Create a TeleopSessionLifecycle with isaacteleop stubbed."""
     cfg = _make_cfg()
     return TeleopSessionLifecycle(
         cfg,
@@ -224,23 +213,14 @@ class TestRetargetingExecutionConfig:
         assert resolved_execution.mode == "pipelined"
         assert resolved_execution.pacing.safety_margin_s == 0.025
 
-    @pytest.mark.parametrize(
-        ("replay", "kit", "expected"),
-        [(True, False, "sync"), (True, True, "pipelined"), (False, False, "pipelined")],
-    )
-    def test_only_a_kitless_replay_retargets_synchronously(self, monkeypatch, replay, kit, expected):
-        """A kitless MCAP replay consumes one recorded frame per step; live sessions and Kit keep the default."""
-        from isaaclab_teleop import session_lifecycle
-
-        monkeypatch.setattr(session_lifecycle, "has_kit", lambda: kit)
+    @pytest.mark.parametrize(("replay", "expected"), [(True, "sync"), (False, "pipelined")])
+    def test_only_a_replay_retargets_synchronously(self, replay, expected):
+        """An MCAP replay consumes one recorded frame per step; live sessions keep the default."""
         lifecycle = TeleopSessionLifecycle(_make_cfg(), mcap_replay_path="recording.mcap" if replay else None)
         assert lifecycle._resolved_retargeting_execution().mode == expected
 
-    def test_a_task_execution_mode_overrides_the_kitless_replay_default(self, monkeypatch):
+    def test_a_task_execution_mode_overrides_the_replay_default(self):
         """An execution mode set by the task is used as given."""
-        from isaaclab_teleop import session_lifecycle
-
-        monkeypatch.setattr(session_lifecycle, "has_kit", lambda: False)
         cfg = _make_cfg()
         cfg.retargeting_execution = sys.modules["isaacteleop.teleop_session_manager"].RetargetingExecutionConfig(
             mode="pipelined"

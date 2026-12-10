@@ -25,7 +25,6 @@ from collections.abc import Callable
 
 import gymnasium as gym
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
 from isaaclab.cli import load_external_tasks
@@ -33,7 +32,6 @@ from isaaclab.devices import DeviceCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.utils.string import string_to_callable
-from isaaclab.utils.version import has_kit
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.core.lift import mdp
@@ -331,13 +329,6 @@ def run_teleoperation(  # noqa: C901
     presentation = None
     shutdown_signals = OvxrShutdownSignals()
     try:
-        # Apply the RTX/DLSS global settings when Kit runs an RTX render pipeline (Kit visualizer
-        # or external cameras).
-        if has_kit() and (not args_cli.disable_external_cameras or args_cli.kit_visualizer):
-            from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import apply_isaac_rtx_global_settings
-
-            apply_isaac_rtx_global_settings(IsaacRtxRendererGlobalSettingsCfg(antialiasing_mode="DLSS"))
-
         if args_cli.using_ovxr:
             presentation = OvxrPresentation.prepare(
                 env_cfg,

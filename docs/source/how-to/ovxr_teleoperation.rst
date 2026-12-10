@@ -202,7 +202,7 @@ Record Demonstrations
 ``record --ovxr`` writes HDF5 demonstrations through the same OVXR session as live teleoperation
 and takes the same session, camera-panel, and desktop-mirror options; ``--ovxr_step_hz`` replaces
 ``--step_hz``. Recording starts with the client's **Play** control. Resets between attempts keep
-the simulator instead of rebuilding it. Instructions are logged because no Kit window opens.
+the simulator instead of rebuilding it. Instructions are logged.
 
 The OVXR session removes camera observations, so the recorded demonstrations are state-only.
 Add ``--mcap_record_path`` to also capture the session's tracker and control input for MCAP replay.
@@ -230,8 +230,8 @@ input. A recorded STOP, task success or failure, or ``--max_replay_duration_s`` 
 
 Without ``--ovxr``, the replay runs headless, which suits automated success checks. Each step
 consumes exactly one recorded frame, so the replay runs as fast as the simulator allows. A task that
-sets ``target_frame_prim_path``, such as ``IsaacContrib-Stack-Cube-SO101-IK-Abs-v0``, cannot replay
-headless without Kit; use ``--ovxr``.
+sets ``target_frame_prim_path``, such as ``IsaacContrib-Stack-Cube-SO101-IK-Abs-v0``, needs
+``--ovxr``, because only the OVXR session reads that frame.
 
 Other replay options:
 

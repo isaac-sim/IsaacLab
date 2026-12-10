@@ -6,10 +6,9 @@
 """Execute the real replay bootstrap without starting a simulator.
 
 Only device/simulator endpoints are isolated; the replay/reset function bodies
-and Kit detection are production code. These tests do not qualify MCAP motion.
+are production code. These tests do not qualify MCAP motion.
 """
 
-import builtins
 import sys
 import threading
 from types import ModuleType, SimpleNamespace
@@ -89,18 +88,16 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
 
 
 @pytest.mark.parametrize(
-    "kit_active,run_index,backend,viewer,hard_reset",
+    "run_index,backend,viewer,hard_reset",
     [
-        (False, 0, "ovphysx", False, False),
-        (True, 0, "physx", False, True),
-        (True, 1, "physx", False, True),
-        (False, 0, "ovphysx", True, False),
+        (0, "ovphysx", False, False),
+        (0, "physx", False, True),
+        (1, "physx", False, True),
+        (0, "ovphysx", True, False),
     ],
 )
-def test_replay_bootstrap_waits_only_for_an_active_kit_application(
-    monkeypatch, kit_active, run_index, backend, viewer, hard_reset
-):
-    """A viewer preserves backend reset policy; kitless replay never waits for Kit assets."""
+def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, run_index, backend, viewer, hard_reset):
+    """A viewer preserves backend reset policy."""
     calls = []
 
     class Device:
@@ -119,24 +116,6 @@ def test_replay_bootstrap_waits_only_for_an_active_kit_application(
 
         def __exit__(self, *args):
             calls.append("device-exit")
-
-    app = ModuleType("omni.kit.app")
-    app.get_app = lambda: object()
-    if kit_active:
-        monkeypatch.setitem(sys.modules, "omni.kit.app", app)
-    else:
-        monkeypatch.delitem(sys.modules, "omni.kit.app", raising=False)
-    wait_module = ModuleType("isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils")
-    wait_module.wait_for_stage_load = lambda *args, **kwargs: calls.append("kit-wait")
-    monkeypatch.setitem(sys.modules, wait_module.__name__, wait_module)
-    original_import = builtins.__import__
-
-    def import_with_kit_guard(name, *args, **kwargs):
-        if name == wait_module.__name__ and not kit_active:
-            raise AssertionError("Kit-only stage loader imported by a kitless replay")
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", import_with_kit_guard)
 
     def render():
         calls.append("render")
@@ -162,13 +141,11 @@ def test_replay_bootstrap_waits_only_for_an_active_kit_application(
             device="cpu",
             replay_file="fixture.mcap",
             enable_debug_visualization=False,
-            max_stage_load_wait_s=5,
             replay_start_delay_s=0,
             start_on_replay=False,
             max_replay_duration_s=1,
         ),
         "NvmlGpuStatsProvider": lambda: SimpleNamespace(_available=True, summary=lambda: {}),
-        "_RENDERER_SETTLE_FRAMES": 30,
     }
     for name, value in namespace.items():
         monkeypatch.setattr(replay, name, value, raising=False)
@@ -189,8 +166,6 @@ def test_replay_bootstrap_waits_only_for_an_active_kit_application(
     expected.extend(["env-reset", "device-reset"])
     if viewer:
         expected.extend(["viewer-start", ("publish", (1, 0), True)])
-    if kit_active and run_index == 0:
-        expected.append("kit-wait")
     assert calls == [*expected, "device-exit"]
     assert env.sim.render is render
 
@@ -522,9 +497,8 @@ def test_replay_control_timing_uses_recorded_events_or_explicit_legacy_start(mon
     assert stats.outcome == "incomplete"
 
 
-@pytest.mark.parametrize("kit_active", [False, True])
-def test_unrendered_replay_reports_its_outcome_only_without_kit(monkeypatch, kit_active):
-    """A kitless replay has no application render loop to time; under Kit an unmeasured run still fails."""
+def test_unrendered_replay_reports_its_outcome(monkeypatch):
+    """A replay without an application render loop reports its outcome with empty timing statistics."""
     import torch
     from isaaclab_teleop import IsaacTeleopCfg
     from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
@@ -557,7 +531,6 @@ def test_unrendered_replay_reports_its_outcome_only_without_kit(monkeypatch, kit
         reset=lambda: None,
         step=step,
     )
-    monkeypatch.setattr(replay, "has_kit", lambda: kit_active)
     monkeypatch.setattr(
         replay, "NvmlGpuStatsProvider", lambda: SimpleNamespace(sample=lambda: None, summary=lambda: {})
     )
@@ -575,18 +548,9 @@ def test_unrendered_replay_reports_its_outcome_only_without_kit(monkeypatch, kit
         raising=False,
     )
 
-    def run():
-        return replay._run_single_replay(
-            env, IsaacTeleopCfg(), None, run_index=1, total_runs=2, teleop_interface=Device()
-        )
-
-    if kit_active:
-        with pytest.raises(RuntimeError, match="no usable frame intervals"):
-            run()
-    else:
-        stats = run()
-        assert stats.active_iterations == 3
-        assert not stats.active_frame_times_ms
+    stats = replay._run_single_replay(env, IsaacTeleopCfg(), None, run_index=1, total_runs=2, teleop_interface=Device())
+    assert stats.active_iterations == 3
+    assert not stats.active_frame_times_ms
 
 
 def test_replay_renderer_startup_shares_the_cold_start_bound():
@@ -662,7 +626,6 @@ def test_required_hand_data_ends_the_run_after_the_recorded_frames(
         reset=lambda: None,
         step=step,
     )
-    monkeypatch.setattr(replay, "has_kit", lambda: False)
     monkeypatch.setattr(
         replay, "NvmlGpuStatsProvider", lambda: SimpleNamespace(sample=lambda: None, summary=lambda: {})
     )
@@ -800,7 +763,6 @@ def test_required_hand_data_is_counted_before_the_batch_and_replayed_synchronous
             auto_launch_cloudxr=False,
             require_hand_replay_data=True,
         ),
-        "has_kit": lambda: False,
         "_count_recorded_hand_frames": count,
         "_maybe_launch_cloudxr": lambda *_args: None,
         "gym": SimpleNamespace(make=lambda *_args, **_kwargs: calls.append("make") or SimpleNamespace(unwrapped=env)),

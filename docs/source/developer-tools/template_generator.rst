@@ -182,9 +182,6 @@ Use the following arguments to override the defaults:
    * - ``--task_name NAME`` and ``--robot_name NAME``
      - Task family and robot/config names. The defaults are ``balance``
        and ``cartpole``.
-   * - ``--include_ui_extension``
-     - Include files for loading the project through the Isaac Sim Extension
-       Manager.
    * - ``--workflow WORKFLOW``
      - Repeat for any of ``manager-based:single-agent``,
        ``direct:single-agent``, and ``direct:multi-agent``.
@@ -344,11 +341,6 @@ project exposes ``my_robot_project.tasks`` through the ``isaaclab.tasks`` entry
 point, so importing the package for utilities does not eagerly register tasks.
 For Blank content, the ``tasks`` directory contains only ``__init__.py`` until
 you add and import a task package.
-
-If you opt into the Isaac Sim UI extension, the generator additionally creates
-``config/extension.toml`` and ``src/my_robot_project/ui_extension_example.py``.
-Launch Isaac Sim with the generated ``isaacsim`` extra when using it. The
-default is a headless task package and does not include these files.
 
 Run commands from the project root so ``uv`` can find the package and task entry
 point. Commit ``pyproject.toml`` and ``uv.lock`` to give collaborators the same

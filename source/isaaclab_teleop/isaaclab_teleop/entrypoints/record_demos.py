@@ -44,7 +44,6 @@ from typing import TYPE_CHECKING
 
 import gymnasium as gym
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
@@ -54,7 +53,6 @@ from isaaclab.envs.mdp.recorders.recorders_cfg import ActionStateRecorderManager
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.managers import CommandTermCfg, DatasetExportMode
 from isaaclab.utils.string import string_to_callable
-from isaaclab.utils.version import has_kit
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
@@ -445,36 +443,6 @@ def create_environment_config(
     return env_cfg, success_term, teleop_cfg, selected_cameras
 
 
-def setup_ui(label_text: str, env: gym.Env) -> "InstructionDisplay":
-    """Set up the user interface elements.
-
-    Creates instruction display and UI window with labels for showing information
-    to the user during demonstration recording.
-
-    Args:
-        label_text: Text to display showing current recording status
-        env: The environment instance for which UI is being created
-
-    Returns:
-        InstructionDisplay: The configured instruction display object
-    """
-    from ._instruction_display import InstructionDisplay
-
-    instruction_display = InstructionDisplay()
-    if has_kit():
-        import omni.ui as ui
-
-        from isaaclab.envs.ui import EmptyWindow
-
-        window = EmptyWindow(env, "Instruction")
-        with window.ui_window_elements["main_vstack"]:
-            demo_label = ui.Label(label_text)
-            subtask_label = ui.Label("")
-            instruction_display.set_labels(subtask_label, demo_label)
-
-    return instruction_display
-
-
 def process_success_condition(env: gym.Env, success_term: object | None, success_step_count: int) -> tuple[int, bool]:
     """Process the success condition for the current step.
 
@@ -691,8 +659,10 @@ def run_simulation_loop(  # noqa: C901
         # the device reads these from the focused visualizer window, which OVXR does not open
         print("Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset")
 
+    from ._instruction_display import InstructionDisplay
+
     label_text = f"Recorded {current_recorded_demo_count} successful demonstrations."
-    instruction_display = setup_ui(label_text, env)
+    instruction_display = InstructionDisplay()
 
     def ovxr_shutdown_requested() -> bool:
         return presentation is not None and presentation.session.shutdown_requested
@@ -921,15 +891,6 @@ def record_demos(
     selected_cameras: tuple[OvLibrariesXrCameraFeedCfg, ...] = (),
 ) -> None:
     """Create the environment and record demonstrations until the session ends."""
-    # Apply the RTX/DLSS global settings when Kit runs an RTX render pipeline (Kit visualizer
-    # or external cameras). OVXR renders without Kit.
-    if not args_cli.using_ovxr and has_kit() and (not args_cli.disable_external_cameras or args_cli.kit_visualizer):
-        from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import apply_isaac_rtx_global_settings
-
-        apply_isaac_rtx_global_settings(
-            IsaacRtxRendererGlobalSettingsCfg(antialiasing_mode="DLSS"),
-        )
-
     if args_cli.using_ovxr:
         current_recorded_demo_count = _record_ovxr_demos(env_cfg, success_term, teleop_cfg, selected_cameras)
         print(f"Recording session completed with {current_recorded_demo_count} successful demonstrations")

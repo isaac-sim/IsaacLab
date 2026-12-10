@@ -13,8 +13,8 @@ diagnosis (pipeline error vs. external XR teardown) and the restart
 cooldown that prevents a persistent pipeline error from churning
 teardown/restart cycles every frame.
 
-All heavy dependencies (isaacteleop, carb, omni.kit, isaacsim) are stubbed
-out via ``sys.modules`` so these tests run in a plain Python environment.
+``isaacteleop`` is stubbed out via ``sys.modules`` so these tests run in a
+plain Python environment.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 # ---------------------------------------------------------------------------
-# Stub out isaacteleop and Kit modules before any isaaclab_teleop imports.
+# Stub out isaacteleop before any isaaclab_teleop imports.
 # ---------------------------------------------------------------------------
 
 _MODULES_TO_STUB = [
@@ -45,14 +45,6 @@ _MODULES_TO_STUB = [
     "isaacteleop.teleop_session_manager",
     "isaacteleop.teleop_session_manager.teleop_state_manager_retargeter",
     "isaacteleop.teleop_session_manager.teleop_state_manager_types",
-    "isaacsim",
-    "isaacsim.kit",
-    "carb",
-    "carb.settings",
-    "carb.eventdispatcher",
-    "omni",
-    "omni.kit",
-    "omni.kit.app",
 ]
 
 _stubs_installed: dict[str, ModuleType | MagicMock] = {}
@@ -225,7 +217,7 @@ class TestStepFailureDiagnosis:
         session = TerminalSession()
         lifecycle._session = session
         with pytest.raises(error_type) as raised:
-            lifecycle._on_pre_shutdown(None)
+            lifecycle._teardown_dead_session()
         assert raised.value is error
         assert lifecycle.session_cleanup_failed
         for operation in (lifecycle.step, lifecycle.step, lifecycle.try_start_session, lifecycle.start, lifecycle.stop):

@@ -589,7 +589,6 @@ def test_generated_files_cover_requested_agents_and_compile(
     if external:
         specification["path"] = str(root_dir)
         specification["robot_name"] = robot_name
-        specification["include_ui_extension"] = True
 
     generate(specification)
 
@@ -639,10 +638,6 @@ def test_generated_files_cover_requested_agents_and_compile(
     ]
     assert "env_cfg" in type_checking_imports
     assert (env_file.parent / "env_cfg.py").is_file()
-
-    # the UI extension stays loadable by Kit through its own ``[[python.module]]`` entry
-    extension_toml = (project_dir / "config" / "extension.toml").read_text()
-    assert f'name = "{project_name}.ui_extension_example"' in extension_toml
 
     program = textwrap.dedent(
         f"""

@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 import numpy as np
 import torch
 
-from isaaclab.utils.version import has_kit
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 
 if TYPE_CHECKING:
@@ -78,19 +77,6 @@ def _env_file_pins_gpu_index(env_file: str | None) -> bool:
     except OSError:
         return False
     return any(line.strip().split("=", 1)[0].strip() in _CXR_GPU_INDEX_ENV_VARS for line in lines)
-
-
-def _renderer_cuda_index() -> int | None:
-    """CUDA index the Kit renderer is pinned to, or ``None`` when it is not pinned or Kit is not running."""
-    if not has_kit():
-        return None
-    import carb
-
-    setting = carb.settings.get_settings().get("/renderer/multiGpu/activeCudaGpus")
-    if not setting:
-        return None
-    first = str(setting).split(",")[0].strip()
-    return int(first) if first.isdigit() else None
 
 
 if TYPE_CHECKING:
@@ -381,31 +367,6 @@ class TeleopSessionLifecycle:
         # Retargeting tuning UI (created in start, closed in stop)
         self._retargeting_ui_ctx: MultiRetargeterTuningUIImGui | None = None
         self._retargeting_ui = None
-
-        # Pre-shutdown is still wanted in replay mode so the MCAP writer/reader
-        # gets a chance to flush before Kit tears down its event loop.
-        try:
-            import omni.kit.app
-            from carb.eventdispatcher import get_eventdispatcher
-
-            # carb can be importable while no Kit app is running -- standalone
-            # and headless use, and any process that imports the package without
-            # starting Kit. The dispatcher is None there, so check before use:
-            # the import guard below only covers a missing module, not a missing
-            # app, and calling observe_event() on None aborts construction.
-            dispatcher = get_eventdispatcher()
-            if dispatcher is None:
-                logger.info("No Kit event dispatcher; Isaac Capture will not clean up on Kit close")
-            else:
-                # Subscribe to Kit pre-shutdown so we tear down our session before Kit closes.
-                self._pre_shutdown_subscription = dispatcher.observe_event(
-                    event_name=omni.kit.app.GLOBAL_EVENT_PRE_SHUTDOWN,
-                    on_event=self._on_pre_shutdown,
-                    observer_name="Isaac Capture session lifecycle",
-                    order=-100,
-                )
-        except (ImportError, ModuleNotFoundError):
-            logger.info("omni.kit.app/carb.eventdispatcher not available; Isaac Capture will not clean up on Kit close")
 
     @property
     def is_active(self) -> bool:
@@ -1170,18 +1131,6 @@ class TeleopSessionLifecycle:
         """Return extensions required by the fully built teleop graphs."""
         return tuple(self._on_request_required_extensions())
 
-    def _on_pre_shutdown(self, _event):
-        """Called when Kit is closing; tear down the session but leave the
-        pipeline intact so the main loop can exit via its own control flow
-        (the Kit app stops running).
-
-        Full resource cleanup happens later when the context manager's
-        ``__exit__`` calls :meth:`stop`.
-        """
-        logger.info("Shutting down Isaac Capture session due to Kit close")
-        self._pre_shutdown_subscription = None
-        self._teardown_dead_session()
-
     # ------------------------------------------------------------------
     # Deferred session creation
     # ------------------------------------------------------------------
@@ -1202,7 +1151,7 @@ class TeleopSessionLifecycle:
         ``isaacteleop`` package. The default is resolved here, at session-start
         time, where ``isaacteleop`` is guaranteed to be importable.
 
-        A kitless MCAP replay retargets synchronously: every step consumes exactly the next
+        An MCAP replay retargets synchronously: every step consumes exactly the next
         recorded frame, so the replay does not depend on how fast the application loop runs.
         """
         if self._cfg.retargeting_execution is not None:
@@ -1210,7 +1159,7 @@ class TeleopSessionLifecycle:
 
         from isaacteleop.teleop_session_manager import DeadlinePacingConfig, RetargetingExecutionConfig
 
-        if self._is_replay and not has_kit():
+        if self._is_replay:
             return RetargetingExecutionConfig(mode="sync")
         return RetargetingExecutionConfig(mode="pipelined", pacing=DeadlinePacingConfig(safety_margin_s=0.025))
 
@@ -1664,9 +1613,7 @@ class TeleopSessionLifecycle:
         if _env_file_pins_gpu_index(self._cloudxr_env_file):
             return
 
-        index = _renderer_cuda_index()
-        if index is None and self._device.type == "cuda":
-            index = self._device.index
+        index = self._device.index if self._device.type == "cuda" else None
         if index is None:
             return
 
