@@ -8,23 +8,17 @@
 Demos
 =====
 
-Select a demo, choose its backend and visualizer, then copy the command to run it locally.
-No source checkout is required.
-
-The commands use ``uvx --torch-backend cu130`` to select
-:ref:`CUDA-enabled PyTorch <installation-cuda-pytorch>` in an isolated package environment.
-To run a demo from a source checkout, use ``uv run isaaclab demo <name>``
-from the repository root and select any required extras as described in
-:ref:`installation-optional-extras`.
-
-.. isaaclab-demo-wheel-options::
+Select a demo, choose its backend and visualizer, then copy the command to run it
+from the repository root of your :ref:`Isaac Lab checkout <installation-method-uv>`.
+The commands use the checkout's Python version, dependency pins, and package indexes,
+with the :ref:`optional extras <installation-optional-extras>` required by the demo.
 
 .. raw:: html
 
    <div class="environment-browser demo-browser" data-demo-browser>
      <section class="environment-command-panel" aria-label="Isaac Lab demo command builder">
        <div class="environment-command-row environment-command-row-primary demo-command-row">
-         <span class="environment-command-prefix">uvx --torch-backend cu130 isaaclab demo</span>
+         <span class="environment-command-prefix">uv run isaaclab demo</span>
          <strong class="demo-command-selection" data-demo-name>zoo</strong>
        </div>
        <div class="environment-command-row demo-command-options">
@@ -100,7 +94,7 @@ from the repository root and select any required extras as described in
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Pick and Place" data-demo-id="pick-and-place"
-               data-demo-physics="" data-demo-fixed-physics="true" data-demo-visualizers="kit"
+               data-demo-physics="" data-demo-fixed-physics="true" data-demo-visualizers="newton"
                data-demo-extras="isaacsim,teleop"
                data-demo-description="Interactively pick up a cube with a parallel robot and place it on a target.">
          <img src="../../_static/demos/pick_and_place.jpg" alt="Interactive pick and place demo" loading="lazy">
@@ -153,9 +147,7 @@ from the repository root and select any required extras as described in
        </aside>
        <aside class="admonition hint demo-command-note" data-demo-note="pick-and-place" hidden>
          <p class="admonition-title">Pick and place</p>
-         <p>The published wheel command runs the Kit-based demo. From a current Linux checkout, run
-           <code>uv run --extra isaacsim --extra teleop isaaclab demo pick-and-place --viz newton</code>
-           to use the Newton viewer and Isaac Capture keyboard controls.</p>
+         <p>Pick and place uses Isaac Capture keyboard controls on Linux. Its surface gripper requires Isaac Sim physics.</p>
        </aside>
      <aside class="admonition hint demo-command-note" data-demo-note="rizon-sharpa-coffee" hidden>
        <p class="admonition-title">Coffee assets</p>
@@ -185,8 +177,8 @@ List all demos or focused API examples:
 
 .. code-block:: bash
 
-   uvx --torch-backend cu130 isaaclab demo list
-   uvx --torch-backend cu130 isaaclab example list
+   uv run isaaclab demo list
+   uv run isaaclab example list
 
 Run a focused example with ``isaaclab example <name>``. In the Newton viewer, the
 **Isaac Lab Programs** panel lets you switch between available demos and examples.

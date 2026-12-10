@@ -16,7 +16,6 @@
             return;
         }
 
-        const {demoWheelVersion, demoWheelOverrides} = document.querySelector("[data-demo-wheel-version]").dataset;
         const cards = [...browser.querySelectorAll("[data-demo-id]")];
         const fields = Object.fromEntries(
             [...browser.querySelectorAll("[data-demo-field]")].map((field) => [field.dataset.demoField, field])
@@ -56,24 +55,7 @@
             const extraOrder = ["isaacsim", "ovphysx", "ovrtx", "tetrahedralization", "teleop", "rerun", "viser"];
             const extras = extraOrder.filter((extra) => requiredExtras.has(extra));
 
-            const needsIsaacSim = requiredExtras.has("isaacsim");
-            const parts = ["uvx"];
-            if (needsIsaacSim || requiredExtras.has("teleop")) {
-                parts.push("--python", "3.12");
-            }
-            parts.push("--torch-backend", "cu130");
-            if (needsIsaacSim) {
-                parts.push(
-                    "--prerelease=allow",
-                    "--index", "https://pypi.nvidia.com",
-                    "--index-strategy", "unsafe-best-match",
-                    "--overrides", demoWheelOverrides,
-                );
-            }
-            if (extras.length) {
-                const version = needsIsaacSim ? `==${demoWheelVersion}` : "";
-                parts.push("--from", `'isaaclab[${extras.join(",")}]${version}'`);
-            }
+            const parts = ["uv", "run", ...extras.flatMap((extra) => ["--extra", extra])];
             parts.push("isaaclab", "demo", selectedCard.dataset.demoId);
             if (selectedCard.dataset.demoFixedPhysics !== "true") {
                 parts.push("--physics", fields.physics.value);

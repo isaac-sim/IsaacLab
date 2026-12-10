@@ -9,31 +9,14 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 from dataclasses import dataclass
-from importlib import metadata
 from importlib.util import find_spec
 from pathlib import Path
 from types import ModuleType
 
 from . import __version__
-from ._wheel_release import WHEEL_SOURCE_TAG, WHEEL_VERSION
 from .paths import ISAACLAB_ROOT
-
-_PACKAGE_ROOT = Path(__file__).resolve().parent
-
-
-def _installed_release_version() -> str | None:
-    # Checkout, direct URL and CI artifact installs may not have a public release tag.
-    if (
-        ISAACLAB_ROOT != _PACKAGE_ROOT
-        or __version__ == "0.0.0"
-        or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", __version__)
-        or metadata.distribution("isaaclab").read_text("direct_url.json") is not None
-    ):
-        return None
-    return __version__
 
 
 @dataclass(frozen=True)
@@ -47,38 +30,21 @@ class ProgramSpec:
     required_modules: tuple[str, ...] = ()
     newton_gl_args: tuple[str, ...] | None = ()
 
-    def uvx_command(self, command: str) -> str:
-        """Return the command for running the program from a released package."""
-        uvx = "uvx"
-        if "isaacsim" in self.extras or "teleop" in self.extras:
-            uvx += " --python 3.12"
-        uvx += " --torch-backend cu130"
-        launch = f"isaaclab {command} {self.name}"
-        if not self.extras:
-            return f"{uvx} {launch}"
-        requirement = f"isaaclab[{','.join(self.extras)}]"
-        if "isaacsim" in self.extras:
-            installed_version = _installed_release_version()
-            version = installed_version or WHEEL_VERSION
-            tag = f"v{installed_version}" if installed_version else WHEEL_SOURCE_TAG
-            uvx += (
-                " --prerelease=allow --index https://pypi.nvidia.com --index-strategy unsafe-best-match"
-                f" --overrides https://raw.githubusercontent.com/isaac-sim/IsaacLab/{tag}/tools/wheel_builder/uv-overrides.txt"
-            )
-            requirement += f"=={version}"
-        return f"{uvx} --from '{requirement}' {launch}"
-
-    def _install_hint(self, command: str) -> str:
-        if "isaacsim" in self.extras:
-            launch = f"isaaclab {command} {self.name}"
-            if ISAACLAB_ROOT != _PACKAGE_ROOT:
-                # A checkout already has the index and overrides for its own revision.
-                extras = " ".join(f"--extra {extra}" for extra in self.extras)
-                return f"Run: uv run {extras} {launch}"
-            if _installed_release_version() is None:
-                extras = ", ".join(self.extras)
-                return f"Install this build's wheel with the {extras} extras and matching overrides, then run: {launch}"
-        return f"Run: {self.uvx_command(command)}"
+    def launch_command(self, command: str) -> str:
+        """Return a launch command using the checkout's dependencies or a released package."""
+        if Path(__file__).resolve().parent != ISAACLAB_ROOT:
+            prefix = "uv run" + "".join(f" --extra {extra}" for extra in self.extras)
+        else:
+            prefix = "uvx --python 3.12 --torch-backend cu130"
+            if "isaacsim" in self.extras:
+                prefix += (
+                    " --prerelease=allow --index https://pypi.nvidia.com --index-strategy unsafe-best-match"
+                    f" --overrides https://raw.githubusercontent.com/isaac-sim/IsaacLab/v{__version__}"
+                    "/tools/wheel_builder/uv-overrides.txt"
+                )
+            extras = f"[{','.join(self.extras)}]" if self.extras else ""
+            prefix += f" --from 'isaaclab{extras}=={__version__}'"
+        return f"{prefix} isaaclab {command} {self.name}"
 
     def missing_modules(self) -> tuple[str, ...]:
         """Return required Python modules that are unavailable."""
@@ -153,7 +119,7 @@ DEMOS = (
         "pick-and-place",
         "examples/demos/pick_and_place.py",
         "Interactively pick and place a cube.",
-        extras=_ISAACSIM["extras"] + _TELEOP["extras"],
+        extras=("isaacsim", "teleop"),
         required_modules=_ISAACSIM["required_modules"],
         newton_gl_args=None,
     ),
@@ -353,7 +319,7 @@ def run_program(command: str, program: ProgramSpec, args: list[str] | None = Non
     if missing_modules:
         missing = ", ".join(missing_modules)
         raise ModuleNotFoundError(
-            f"{command} {program.name!r} requires missing module(s): {missing}. {program._install_hint(command)}"
+            f"{command} {program.name!r} requires missing module(s): {missing}. Run: {program.launch_command(command)}"
         )
     path = program.path
     if not path.is_file():
@@ -442,7 +408,7 @@ def run_program_cli(command: str, catalog: tuple[ProgramSpec, ...], args: list[s
             parser.error("the list command does not accept additional arguments")
         name_width = max(len(program.name) for program in catalog)
         for program in catalog:
-            install_hint = f"  [{program._install_hint(command).removeprefix('Run: ')}]" if program.extras else ""
+            install_hint = f"  [{program.launch_command(command)}]" if program.extras else ""
             print(f"{program.name:<{name_width}}  {program.summary}{install_hint}")
         return
 
@@ -456,6 +422,6 @@ def run_program_cli(command: str, catalog: tuple[ProgramSpec, ...], args: list[s
     if missing_modules:
         missing = ", ".join(missing_modules)
         parser.error(
-            f"{command} {program.name!r} requires missing module(s): {missing}. {program._install_hint(command)}"
+            f"{command} {program.name!r} requires missing module(s): {missing}. Run: {program.launch_command(command)}"
         )
     run_program(command, program, args[1:])

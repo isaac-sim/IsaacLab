@@ -145,11 +145,6 @@ def test_demo_catalog_lists_packaged_demos(capsys):
     assert "bin-packing" not in output
 
 
-def test_program_uvx_command_selects_cuda_torch_backend():
-    """A base-package uvx command must select CUDA PyTorch without wheel URLs."""
-    assert programs.DEMOS[0].uvx_command("demo") == "uvx --torch-backend cu130 isaaclab demo zoo"
-
-
 def test_example_catalog_lists_packaged_examples(capsys):
     """The example command must distinguish focused programs from showcases."""
     cli.example(["list"])
@@ -159,7 +154,7 @@ def test_example_catalog_lists_packaged_examples(capsys):
     assert "newton-dominoes" in output
     assert "mpm-two-way-coupling" in output
     assert "uv run --extra isaacsim --extra rsl-rl isaaclab example mpm-g1-coupling" in output
-    assert "uvx --torch-backend cu130 --from 'isaaclab[ov]' isaaclab example camera" in output
+    assert "uv run --extra ov isaaclab example camera" in output
     assert "teapot-fill" not in output
 
 
@@ -258,16 +253,19 @@ def test_program_catalog_names_are_unique(catalog):
 
 @pytest.mark.parametrize(
     ("command", "command_name", "program_name"),
-    [(cli.demo, "demo", "zoo"), (cli.example, "example", "cables")],
+    [(cli.demo, "demo", "zoo"), (cli.example, "example", "cables"), (cli.demo, "demo", "pick-and-place")],
 )
 def test_program_command_dispatches_to_packaged_script(command, command_name, program_name):
     """Program commands must forward all remaining arguments to the selected script."""
-    with mock.patch.object(programs, "run_program") as run_program:
-        command([program_name, "--physics", "newton_mjwarp"])
+    with (
+        mock.patch.object(programs, "find_spec", side_effect=lambda name: object() if name == "isaacsim" else None),
+        mock.patch.object(programs, "run_program") as run_program,
+    ):
+        command([program_name, "--viz", "none"])
 
     catalog = programs.DEMOS if command_name == "demo" else programs.EXAMPLES
     selected = next(program for program in catalog if program.name == program_name)
-    run_program.assert_called_once_with(command_name, selected, ["--physics", "newton_mjwarp"])
+    run_program.assert_called_once_with(command_name, selected, ["--viz", "none"])
 
 
 def test_program_command_forwards_help_to_selected_module():
@@ -298,65 +296,29 @@ def test_program_command_rejects_unknown_name(command):
         command(["does-not-exist"])
 
 
-def test_program_command_reports_missing_optional_dependencies(capsys):
-    """A source checkout uses the extras resolved by its own project."""
-    with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
-        cli.demo(["pick-and-place"])
-
-    assert "uv run --extra isaacsim --extra teleop isaaclab demo pick-and-place" in capsys.readouterr().err
-
-
-def test_installed_program_reports_version_matched_isaacsim_install(monkeypatch, capsys):
-    """A released wheel points to the overrides for that exact release."""
-    monkeypatch.setattr(programs, "ISAACLAB_ROOT", Path(programs.__file__).resolve().parent)
-    monkeypatch.setattr(programs, "__version__", "3.1.0")
-    dist = mock.Mock()
-    dist.read_text.return_value = None
-    monkeypatch.setattr(programs.metadata, "distribution", lambda _: dist)
-    with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
-        cli.demo(["pick-and-place"])
-
-    assert (
-        "uvx --python 3.12 --torch-backend cu130 --prerelease=allow "
-        "--index https://pypi.nvidia.com --index-strategy unsafe-best-match "
-        "--overrides https://raw.githubusercontent.com/isaac-sim/IsaacLab/v3.1.0/tools/wheel_builder/uv-overrides.txt "
-        "--from 'isaaclab[isaacsim,teleop]==3.1.0' isaaclab demo pick-and-place"
-    ) in capsys.readouterr().err
-
-
-def test_local_wheel_reports_local_install_hint(monkeypatch, capsys):
-    """An installed build from a local artifact has no indexed release to reinstall."""
-    monkeypatch.setattr(programs, "ISAACLAB_ROOT", Path(programs.__file__).resolve().parent)
-    monkeypatch.setattr(programs, "__version__", "3.1.0")
-    dist = mock.Mock()
-    dist.read_text.return_value = '{"url":"file:///tmp/isaaclab-3.1.0-py3-none-any.whl"}'
-    monkeypatch.setattr(programs.metadata, "distribution", lambda _: dist)
+@pytest.mark.parametrize("checkout", [True, False])
+def test_program_command_reports_missing_optional_dependencies(checkout, monkeypatch, capsys):
+    """Install hints use the checkout configuration or the installed release's overrides."""
+    if not checkout:
+        monkeypatch.setattr(programs, "ISAACLAB_ROOT", Path(programs.__file__).resolve().parent)
+        monkeypatch.setattr(programs, "__version__", "3.1.0")
     with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
         cli.demo(["pick-and-place"])
 
     error = capsys.readouterr().err
-    assert "Install this build's wheel with the isaacsim, teleop extras and matching overrides" in error
-    assert "uvx" not in error
-
-
-def test_standalone_teleop_command_selects_compatible_python():
-    """A teleop-only example needs Python 3.12 and uses the default package index."""
-    haply = next(program for program in programs.EXAMPLES if program.name == "haply-teleoperation")
-    assert haply.uvx_command("example") == (
-        "uvx --python 3.12 --torch-backend cu130 --from 'isaaclab[teleop]' isaaclab example haply-teleoperation"
-    )
-
-
-def test_pick_and_place_dispatches_headless_without_teleop():
-    """The launcher dispatches headless pick-and-place without the teleop extra."""
-    with (
-        mock.patch.object(programs, "find_spec", side_effect=lambda name: object() if name == "isaacsim" else None),
-        mock.patch.object(programs, "run_program") as run_program,
-    ):
-        cli.demo(["pick-and-place", "--viz", "none"])
-
-    program = next(program for program in programs.DEMOS if program.name == "pick-and-place")
-    run_program.assert_called_once_with("demo", program, ["--viz", "none"])
+    if checkout:
+        assert "uv run --extra isaacsim --extra teleop isaaclab demo pick-and-place" in error
+    else:
+        assert (
+            "uvx --python 3.12 --torch-backend cu130 --prerelease=allow "
+            "--index https://pypi.nvidia.com --index-strategy unsafe-best-match "
+            "--overrides https://raw.githubusercontent.com/isaac-sim/IsaacLab/v3.1.0/"
+            "tools/wheel_builder/uv-overrides.txt "
+            "--from 'isaaclab[isaacsim,teleop]==3.1.0' isaaclab demo pick-and-place"
+        ) in error
+        assert programs.DEMOS[0].launch_command("demo") == (
+            "uvx --python 3.12 --torch-backend cu130 --from 'isaaclab==3.1.0' isaaclab demo zoo"
+        )
 
 
 @pytest.mark.parametrize(("command_name", "args"), [("demo", ["zoo", "--headless"]), ("example", ["cables"])])

@@ -1,3 +1,3 @@
-* Fixed the interactive pick-and-place demo's installation commands to include the teleoperation extra.
-* Fixed standalone Isaac Sim program commands to use a compatible Python version and release-matched
-  dependency overrides.
+* Fixed interactive pick-and-place launch commands to include the teleoperation extra.
+* Made the demo gallery and checkout CLI hints use the checkout's dependency configuration.
+* Matched installed Isaac Sim program launch hints to the installed release and its dependency overrides.

@@ -53,8 +53,6 @@ sys.path.insert(0, os.path.abspath("../source/isaaclab_visualizers/isaaclab_visu
 # Only the package root: the package's ``rsl_rl`` subpackage would shadow RSL-RL as a top-level module.
 sys.path.insert(0, os.path.abspath("../source/isaaclab_fovi"))
 
-from isaaclab._wheel_release import WHEEL_SOURCE_TAG, WHEEL_VERSION  # noqa: E402
-
 # -- Project information -----------------------------------------------------
 
 project = "Isaac Lab"
@@ -68,8 +66,8 @@ with open(os.path.join(os.path.dirname(__file__), "..", "VERSION")) as f:
 
 # Default development branch referenced by installation documentation.
 isaaclab_latest_branch = os.getenv("ISAACLAB_LATEST_BRANCH", "main")
-isaaclab_wheel_version = WHEEL_VERSION
-isaaclab_wheel_source_tag = WHEEL_SOURCE_TAG
+isaaclab_wheel_version = "3.0.0"
+isaaclab_wheel_source_tag = "v3.0.0"
 
 
 def _read_pinned_versions() -> dict:
