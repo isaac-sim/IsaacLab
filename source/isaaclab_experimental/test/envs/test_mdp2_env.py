@@ -391,10 +391,18 @@ def test_captured_steps_match_eager_steps_and_the_torch_backend():
 
 def test_separate_split_steps_groups_on_their_own():
     """The groups of a separate split step when asked, as an environment of their task alone does, and otherwise stay
-    as they are."""
+    as they are. A group may wait for an async term, and be used on its own, while the others replay their graphs."""
+    seen = []
+
+    def watch(joint_pos):
+        seen.append(joint_pos.clone())
+        return joint_pos[:, 0]
+
     cfg = cartpole_cfg()
     cfg.seed = 3
-    cfg.task = mdp2.split(separate=True, often=cfg.task, rarely=cfg.task)
+    watched = mdp2.Quantity(mdp2.AsyncTerm(compute=watch, shape=("worlds",)), inputs={"joint_pos": robot.joint_pos})
+    rarely_task = replace(cfg.task, quantities={**cfg.task.quantities, "watched": replace(watched, record=True)})
+    cfg.task = mdp2.split(separate=True, often=cfg.task, rarely=rarely_task)
     # Only as the whole task of an MDP2SplitEnv: not in another environment, nor inside another task.
     with pytest.raises(ValueError, match="MDP2SplitEnv"):
         MDP2RLEnv(replace(cfg, task=mdp2.sequence(only=cfg.task)))
@@ -420,8 +428,14 @@ def test_separate_split_steps_groups_on_their_own():
                 assert torch.equal(observations["policy"][rarely], held)
                 assert torch.equal(env.groups["rarely"].scene["robot"].data.joint_pos.torch, state)
             history.append((observations["policy"][often].clone(), rewards[often].clone()))
+            if k == 4:
+                # A group restarts on its own, after another group stepped last.
+                env.groups["rarely"].update_task(env.groups["rarely"].cfg.task)
+                assert not env.groups["rarely"].episode_length_buf.any()
         assert [group.common_step_counter for group in env.groups.values()] == [8, 3]
-        assert all(group.is_captured for group in env.groups.values())
+        # The async term waits between two graphs of its group, once per step, with its group's worlds.
+        assert [group.num_graphs for group in env.groups.values()] == [1, 2]
+        assert [tuple(joint_pos.shape) for joint_pos in seen] == [(8, 2)] * 3
     finally:
         env.close()
 

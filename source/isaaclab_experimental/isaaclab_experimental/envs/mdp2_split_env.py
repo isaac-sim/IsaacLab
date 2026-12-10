@@ -63,7 +63,7 @@ class MDP2SplitEnv:
 
         self.cfg = cfg
         self.groups: dict[str, MDP2RLEnv] = {}
-        """The environment of each group, by the name of its subtask."""
+        """The environment of each group, by the name of its subtask, which may be used on its own."""
         self.rows: dict[str, slice] = {}
         """The worlds of each group, as rows of the actions, observations, rewards and flags."""
         from pxr import Usd  # noqa: PLC0415
@@ -85,7 +85,7 @@ class MDP2SplitEnv:
                 # A simulation takes the current stage: each group gets a new one, and no simulation before it.
                 _activate(None)
                 stage_utils.create_new_stage()
-                self.groups[name] = MDP2RLEnv(group_cfg, render_mode, **kwargs)
+                self.groups[name] = _GroupEnv(group_cfg, render_mode, **kwargs)
                 self._stages.Insert(self.groups[name].sim.stage)
                 self.rows[name] = slice(start, start + shares[name])
                 start += shares[name]
@@ -135,7 +135,6 @@ class MDP2SplitEnv:
     def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[VecEnvObs, dict]:
         """Reset every world of every group and return their observations."""
         for k, (name, env) in enumerate(self.groups.items()):
-            _activate(env.sim)
             observations, _ = env.reset(None if seed is None or seed < 0 else seed + k, options)
             _write(self.obs_buf, observations, self.rows[name])
         self.extras["stepped"].zero_()
@@ -182,7 +181,6 @@ class MDP2SplitEnv:
 
     def close(self) -> None:
         for env in self.groups.values():
-            _activate(env.sim)
             env.close()
         _activate(None)
         self._stages.Clear()
@@ -191,6 +189,27 @@ class MDP2SplitEnv:
     def _rows_like(self, values: torch.Tensor) -> torch.Tensor:
         """Return zeros with a row per world of the environment, shaped and typed as a group's rows are."""
         return torch.zeros(self.num_envs, *values.shape[1:], dtype=values.dtype, device=values.device)
+
+
+class _GroupEnv(MDP2RLEnv):
+    """The environment of a group, which makes its simulation the current one before work that looks it up."""
+
+    def _build(self, task: mdp2.TaskCfg, previous: tuple[mdp2.MDP, mdp2.MDPState] | None = None) -> None:
+        _activate(self.sim)
+        super()._build(task, previous)
+
+    def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[VecEnvObs, dict]:
+        _activate(self.sim)
+        return super().reset(seed, options)
+
+    def step(self, action: torch.Tensor) -> VecEnvStepReturn:
+        _activate(self.sim)
+        return super().step(action)
+
+    def close(self) -> None:
+        if not self._is_closed:
+            _activate(self.sim)
+            super().close()
 
 
 def _activate(sim: SimulationContext | None) -> None:
