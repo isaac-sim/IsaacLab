@@ -474,7 +474,7 @@ in place of the particles:
 
 .. code-block:: bash
 
-   uv run --no-sync isaaclab -p examples/mpm/newton_mpm_surface.py
+   uv run --no-sync isaaclab -p examples/mpm/newton_mpm_isosurface_rendering.py
 
 For full control over the reconstruction, pass a configured
 ``newton.geometry.ParticleSurface`` to ``ParticleSurfaceRenderer`` yourself after
