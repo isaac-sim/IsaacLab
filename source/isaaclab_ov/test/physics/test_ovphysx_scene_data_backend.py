@@ -383,10 +383,7 @@ def test_population_dispatch_preserves_requested_data_and_write_ordinal(monkeypa
         descriptions.append(physics_desc)
         return physics_desc
 
-    runtime = ModuleType("ovstage")
-    runtime.PopulationDomain = SimpleNamespace(NONE=0, RENDERING=1)
-    runtime.population = Population
-    monkeypatch.setattr(stage_module, "ovstage", runtime)
+    monkeypatch.setattr(stage_module, "usd_population", Population)
     monkeypatch.setattr(stage_module, "_physics_population_desc", describe_physics)
     stage_module.populate_stage(native_stage, "#usda 1.0", ordinal=7, domains=1, physics=physics)
     if physics:

@@ -53,8 +53,7 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
     def _update_geometry(self, renderer) -> None:
         if self.rendering is not None:
             import ovstage
-            from isaaclab_ov.stage import OVSTAGE_POINT_DTYPE
-            from ovrtx import DataAccess
+            from isaaclab_ov.stage import OVSTAGE_POINT_DTYPE, usd_population
 
             from pxr import Usd, UsdGeom, UsdShade
 
@@ -97,9 +96,9 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
                 usd = stage.GetRootLayer().ExportToString()
                 renderer.geometry_resources.callback(self._geometry_queries.pop, renderer, None)
                 if renderer.backend.cfg.use_ovstage:
-                    reference = ovstage.population.add_usd_reference_from_string(renderer.scene.stage, usd, root)
+                    reference = usd_population.add_usd_reference_from_string(renderer.scene.stage, usd, root)
                     renderer.geometry_resources.callback(renderer._remove_usd_reference, reference)
-                    ovstage.population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
+                    usd_population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
                     for path in attributes:
                         queries[path] = renderer.geometry_resources.enter_context(renderer.scene.query([path]))
                 else:
@@ -119,6 +118,8 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
                             cuda_stream=stream,
                         ).wait()  # fmt: skip
                     else:
+                        from ovrtx import DataAccess
+
                         renderer.backend.renderer.write_array_attribute(
                             [path], name, [array], data_access=DataAccess.ASYNC, cuda_stream=stream
                         )

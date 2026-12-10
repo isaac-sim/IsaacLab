@@ -22,6 +22,7 @@ from isaaclab import cloner
 from isaaclab.sim.utils.queries import resolve_prim_path_mapping
 
 from isaaclab_ov._clone import CloneRecipe
+from isaaclab_ov.renderers.ovrtx_compat import requires_ovstage
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 from isaaclab_ov.stage import ovstage_replicate as ovstage_replicate
@@ -181,14 +182,17 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
         else:
             # Default to native OVRTX cloning to preserve camera-task throughput on both physics backends.
             # Keep sharing opt-in until OVPhysX cold binding and shared-stage update performance are fixed.
+            # OVRTX 1.0 only renders from an attached, independent OVStage.
             with_ovphysx = sim.backend_manager.clone_context_type is OvPhysxReplicateContext
-            value = os.environ.get("ISAAC_LAB_OVRTX_USE_OVSTAGE", "0").strip()
+            value = os.environ.get("ISAAC_LAB_OVRTX_USE_OVSTAGE", "1" if requires_ovstage() else "0").strip()
             if value not in {"0", "1"}:
                 raise ValueError(f"Invalid ISAAC_LAB_OVRTX_USE_OVSTAGE: {value!r}. Expected 0 or 1.")
             share_ovstage = os.environ.get("ISAAC_LAB_SHARE_OVSTAGE") == "1"
             use_ovstage = share_ovstage or value == "1"
             if share_ovstage and not with_ovphysx:
                 raise ValueError("Shared OVStage cloning requires OVPhysX.")
+            if requires_ovstage() and (share_ovstage or not use_ovstage):
+                raise ValueError("OVRTX 1.0 requires an independent OVStage.")
         if share_ovstage and sim.backend_manager.backend is not None and sim.backend_manager.backend.owns_scene:
             raise RuntimeError("Configure OVRTX cameras before the first OVPhysX reset to share its OVStage.")
         if use_ovstage:

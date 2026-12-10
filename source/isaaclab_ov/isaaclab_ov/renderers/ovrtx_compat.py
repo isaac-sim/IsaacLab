@@ -42,3 +42,8 @@ OVRTX_VERSION: Version | None = _detect_ovrtx_version()
 def uses_ovrtx_08() -> bool:
     """Return whether :data:`OVRTX_VERSION` uses the post-0.7 lidar contract."""
     return OVRTX_VERSION is not None and OVRTX_VERSION.release[:2] >= (0, 8)
+
+
+def requires_ovstage() -> bool:
+    """Return whether OVRTX only renders from an attached OVStage."""
+    return OVRTX_VERSION is not None and OVRTX_VERSION.major >= 1

@@ -1522,8 +1522,6 @@ def test_ovrtx_split_search_copies_the_attributes_of_the_failed_render_product(m
 )
 def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use_ovstage, asynchronous, geometry):
     """Cameras preserve independent captures, GPU input lifetimes, and reset/cleanup boundaries."""
-    from ovrtx import PrimMode
-
     from pxr import Gf, UsdGeom, UsdLux
 
     from isaaclab.cloner import make_clone_plan, replicate
@@ -1535,7 +1533,12 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
     if not torch.cuda.is_available():
         pytest.skip("OVRTX rendering requires CUDA")
     SimulationContext.instance().device = "cuda:0"
-    monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(use_ovstage)))
+    if ovrtx_compat.requires_ovstage():
+        if not use_ovstage:
+            pytest.skip("OVRTX 1.0 requires an attached OVStage")
+        monkeypatch.delenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", raising=False)
+    else:
+        monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(use_ovstage)))
     env_template = "/Lab/Cells/Cell{}" if use_ovstage else "/World/envs/env_{}"
     stage = SimulationContext.instance().stage
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
@@ -1700,6 +1703,8 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
                     ).wait()
                 renderer.scene.commit()
             else:
+                from ovrtx import PrimMode
+
                 renderer.backend.renderer.write_attribute(
                     [dome_path], "inputs:color", color, prim_mode=PrimMode.MUST_EXIST
                 )

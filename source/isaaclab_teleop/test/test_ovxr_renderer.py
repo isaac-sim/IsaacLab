@@ -119,7 +119,7 @@ def leased_renderer(monkeypatch):
     monkeypatch.setattr(ovxr_scene_module, "redirect_shader_cache", lambda _cfg: None)
     monkeypatch.setattr(stage_module, "create_ovstage", lambda _name: contextlib.nullcontext(stage))
     monkeypatch.setattr(stage_module.ovstage, "PathDictionary", lambda _: contextlib.nullcontext(paths))
-    monkeypatch.setattr(stage_module.ovstage.population, "open_usd_from_string", lambda *args, **kwargs: None)
+    monkeypatch.setattr(stage_module.usd_population, "open_usd_from_string", lambda *args, **kwargs: None)
     renderer = SimulationContext.instance().get_or_create_backend(OvxrRendererCfg())
     assert renderer.backend is renderer.scene is None
     return renderer
@@ -1110,7 +1110,7 @@ def test_panel_population_selects_frame_rates_only_for_rate_limited_panels(lease
     import isaaclab_ov.stage as stage_module
 
     renderer = leased_renderer
-    population = ovstage.population
+    population = stage_module.usd_population
     calls = []
     monkeypatch.setattr(population, "open_usd_from_string", lambda _stage, usd, **kw: calls.append(("plain", usd, kw)))
     monkeypatch.setattr(
