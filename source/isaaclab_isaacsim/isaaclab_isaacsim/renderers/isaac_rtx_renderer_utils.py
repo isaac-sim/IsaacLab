@@ -8,9 +8,6 @@
 from __future__ import annotations
 
 import logging
-import time
-
-import omni.usd
 
 from isaaclab.app.settings_manager import SettingsManager, get_settings_manager
 from isaaclab.sim.utils import enable_extension
@@ -112,37 +109,3 @@ def _apply_isaac_rtx_global_settings(
         import omni.replicator.core as rep
 
         rep.settings.set_render_rtx_realtime(antialiasing=antialiasing_mode)
-
-
-def _get_stage_loading_count() -> int:
-    """Return the number of USD stage assets still loading."""
-    usd_context = omni.usd.get_context()
-    if usd_context is None:
-        return 0
-    # get_stage_loading_status -> (message, count_loaded, count_loading)
-    return usd_context.get_stage_loading_status()[2]
-
-
-def wait_for_stage_load(timeout_s: float, settle_frames: int = 0) -> None:
-    """Pump ``app.update()`` until the USD stage has no assets pending, then ``settle_frames`` more.
-
-    The extra frames let the renderer finish shader compilation and material warm-up after
-    every referenced asset has been resolved.
-
-    Args:
-        timeout_s: Upper bound on the wait for pending assets [s]; a warning is logged when reached.
-        settle_frames: Number of additional app updates pumped after loading completes.
-    """
-    import omni.kit.app
-
-    start = time.monotonic()
-    while _get_stage_loading_count() > 0 and time.monotonic() - start < timeout_s:
-        omni.kit.app.get_app().update()
-    elapsed = time.monotonic() - start
-    pending = _get_stage_loading_count()
-    if pending:
-        logger.warning("Stage still reports %d assets pending after %.1f s; proceeding anyway.", pending, elapsed)
-    else:
-        logger.info("Stage load completed in %.2f s.", elapsed)
-    for _ in range(settle_frames):
-        omni.kit.app.get_app().update()
