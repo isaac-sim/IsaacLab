@@ -3,6 +3,66 @@ Changelog
 
 .. towncrier release notes start
 
+36.0.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added MicroDuck whole-body motion tracking with native BAM actuators
+  and in-memory source body-name and link-origin velocity adaptation without
+  modifying reference files or the shared motion loader.
+* Added a unified MicroDuck foot-and-head-tracking task with independent foot and head
+  height-error limits, reusing the shared tracking observations and PPO configuration.
+* Added optional body selection and per-body averaging to the shared position-tracking
+  reward while preserving its whole-body defaults.
+* Added the default Shuffle reference, Command Builder entry, and MicroDuck motion-tracking guide.
+
+Changed
+^^^^^^^
+
+* Changed the humanoid AMP ``MotionLoader`` to return body rotations in ``(x, y, z, w)`` order, converting the
+  motion file's ``(w, x, y, z)`` rotations once at load.
+* Replaced hand-written quaternion SLERP in the humanoid AMP motion loader, the Rizon coffee scripted policy, and the
+  G1 Newton wrist-target ramp with :func:`~isaaclab.utils.math.quat_slerp`.
+* Switched the ``newton_kamino`` presets for Cartpole, Ant, the multi-agent pendulum,
+  Fourbar Pole, and DR Legs to split constraint coupling (SCC). Fourbar Pole and
+  DR Legs also use SCC when no physics preset is specified. Revalidate policies
+  trained with P-ADMM; use the original Isaac Lab and Newton revisions for exact
+  reproduction.
+* Tuned the Cartpole and Fourbar Pole SCC presets for faster stepping with a
+  dense Jacobian and the ``LLTBRCM`` bilateral solver.
+* Restored the 3.1 N·m driven-joint effort limit for DR Legs on Kamino. Policies
+  trained with uncapped effort should be re-evaluated with the restored limit.
+* Changed the Rizon Sharpa coffee renderer to build its grains and water stage in metres with
+  :func:`~isaaclab.sim.utils.stage.create_new_stage`.
+* Changed the Allegro, Kuka-Allegro, Shadow Hand, Factory and AutoMate tasks to take their OVPhysX joint friction from
+  their robots' actuator configurations, as on Newton. ``KukaAllegroPhysicsCfg`` is removed; the Kuka-Allegro tasks use
+  the lift physics presets.
+* Removed the ignored ``collision_group`` settings from task scenes.
+
+Removed
+^^^^^^^
+
+* Removed the ``kit`` entry of :class:`~isaaclab_tasks.utils.presets.MultiBackendVisualizerCfg`, so the
+  ``visualizer=kit`` preset is gone.
+* Removed the Kit views of the contrib tasks: ``CoffeeKitBackendCfg`` and the Kit publication of the coffee demo,
+  and the Kit spectator camera of the G1 terrain task; ``prepare_view`` no longer takes a Kit visualizer.
+
+Fixed
+^^^^^
+
+* Fixed the humanoid AMP ``MotionLoader`` sampling between frames. It rounded
+  the frame position to the nearest frame, so for the second half of every frame interval it extrapolated with a
+  negative blend instead of interpolating from the previous frame. Times outside the motion now return its first
+  or last frame.
+* Fixed :class:`~isaaclab_tasks.contrib.deploy.mdp.ResetSampledConstantNoiseModel` sampling one scalar per
+  environment and copying it to every component, so the gear assembly ``gear_shaft_pos`` noise only moved the shaft
+  along the ``(1, 1, 1)`` diagonal. It now reuses :class:`~isaaclab.utils.noise.NoiseModelWithAdditiveBias`, so each
+  component gets its own noise, per-component tensor ranges no longer raise a shape error on reset, and ``reset``
+  accepts ``env_mask``. Its configuration now rejects non-``"add"`` operations, which were previously incorrect.
+
+
 35.0.0 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~~
 

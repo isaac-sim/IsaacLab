@@ -250,7 +250,7 @@ def main():
         sim.set_camera_view([4.0, 4.0, 3.0], [0.5, 0.5, 0.0])
 
         scene_cfg = DeformablesSceneCfg(num_envs=1, env_spacing=0.0)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         print("[INFO]: Setup complete...")
         run_simulator(sim, scene.deformable_objects)

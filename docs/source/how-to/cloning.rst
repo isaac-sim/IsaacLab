@@ -40,7 +40,7 @@ asset configurations and an active simulation context ``sim``:
 
     scene = instantiate(BananaFrankaSceneCfg(
         num_envs=16, env_spacing=2.0, clone_cfg=CloneCfg(clone_template="/Lab/Cell{}")
-    ))
+    ), sim)
     sim.reset()
 
 This creates sixteen environments at ``/Lab/Cell0`` through ``/Lab/Cell15``, each

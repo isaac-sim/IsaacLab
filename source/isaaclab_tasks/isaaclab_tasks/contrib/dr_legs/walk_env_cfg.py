@@ -9,12 +9,12 @@ Extends the hold-pose task with a base-velocity command, a gait-phase clock, a f
 contact sensor, and gait / contact / foot-clearance rewards.
 """
 
-from isaaclab_isaacsim.sensors import ContactSensorCfg as PhysXContactSensorCfg
 from isaaclab_newton.sensors import ContactSensorCfg as NewtonContactSensorCfg
 
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
+from isaaclab.sensors import ContactSensorCfg
 from isaaclab.utils import configclass
 
 import isaaclab_tasks.contrib.dr_legs.mdp as mdp
@@ -49,7 +49,7 @@ class DrLegsContactSensorCfg(PresetCfg):
         track_air_time=True,
     )
     newton_kamino = default
-    physx = PhysXContactSensorCfg(
+    physx = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/foot_[^/]*",
         history_length=3,
         track_air_time=True,

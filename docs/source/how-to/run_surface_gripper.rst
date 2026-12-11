@@ -122,7 +122,7 @@ In practice, the object is initialized when the play button is pressed.
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_surface_gripper.py
    :language: python
    :start-at: # Create separate groups called "Origin1", "Origin2"
-   :end-at: surface_gripper = SurfaceGripper(cfg=surface_gripper_cfg)
+   :end-at: surface_gripper = SurfaceGripper(cfg=surface_gripper_cfg, sim=sim)
 
 
 Running the simulation loop

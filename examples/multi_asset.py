@@ -236,7 +236,7 @@ def main():
         scene_cfg.object.spawn.assets_cfg = scene_cfg.object.spawn.assets_cfg[1:2]
         scene_cfg.robot.spawn.usd_path = scene_cfg.robot.spawn.usd_path[0]
         with Timer("[INFO] Time to create scene: "):
-            scene = instantiate(scene_cfg)
+            scene = instantiate(scene_cfg, sim)
 
         sim.reset()
         print("[INFO]: Setup complete...")

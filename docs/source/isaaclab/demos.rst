@@ -50,7 +50,7 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
                data-demo-physics="newton_mjwarp"
                data-demo-visualizers="newton,rerun,viser"
                data-demo-visualizers-newton-mjwarp="newton,rerun,viser"
-               data-demo-description="Animate an arm, biped, quadruped, dexterous hand, quadcopter, and rigid props in one deterministic scene.">
+               data-demo-description="Animate an arm, biped, quadruped, and dexterous hand alongside rigid props in one deterministic scene.">
          <img src="../../_static/demos/zoo.jpg" alt="Robots in the Isaac Lab Zoo demo" loading="lazy">
          <span>Zoo</span>
        </button>

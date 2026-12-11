@@ -287,11 +287,14 @@ def save_stage(usd_path: str, save_and_reload_in_place: bool = True) -> bool:
     return result
 
 
-def close_stage() -> bool:
-    """Closes the current USD stage.
+def close_stage(stage: Usd.Stage | None = None) -> bool:
+    """Closes a USD stage, the current one by default.
 
-    Clears the stage cache. Backends that attached the stage (e.g. Kit's USD context) release it
-    when the simulation is cleared, before this runs.
+    Removes it from the stage cache; other open stages, such as those of other simulations, stay open. Backends that
+    attached the stage (e.g. Kit's USD context) release it when the simulation is cleared, before this runs.
+
+    Args:
+        stage: The stage to close. Defaults to None, which closes the current stage.
 
     .. note::
 
@@ -309,9 +312,11 @@ def close_stage() -> bool:
     """
     from pxr import UsdUtils  # noqa: PLC0415
 
-    stage_cache = UsdUtils.StageCache.Get()
-    stage_cache.Clear()
-    _context.stage = None
+    current = get_current_stage()
+    if stage is None or stage == current:
+        stage, _context.stage = current, None
+    if stage:  # A stage that already closed is expired
+        UsdUtils.StageCache.Get().Erase(stage)
 
     return True
 

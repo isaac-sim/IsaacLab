@@ -316,6 +316,10 @@ class OvPhysxBackend:
 
     def __init__(self, cfg: OvPhysxBackendCfg, *, scene: OvstageBackend | None = None):
         ovphysx.bootstrap()
+        # Process-wide and frozen once a native instance exists; the SDK then rejects any write, even an equal one.
+        requested = cfg.ovd_recording_capable
+        if requested is not None and requested != ovphysx.get_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE):
+            ovphysx.set_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
         is_gpu = cfg.device.startswith("cuda:")
         cache_dir = cfg.cooked_collider_cache_dir
         if cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR:
@@ -427,7 +431,7 @@ class OvPhysxManager(PhysicsManager):
 
     def __init__(self, cfg: OvPhysxCfg):
         super().__init__(cfg)
-        self._physics_consumers: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
+        self._physics_consumers: weakref.WeakSet[Any] = weakref.WeakSet()
         self._cfg: OvPhysxCfg = cfg
         self.backend: OvPhysxBackend | None = None
         """Native resource borrowed from the context registry after warmup."""
@@ -564,20 +568,20 @@ class OvPhysxManager(PhysicsManager):
         self.kinematics_dirty = False
 
     def _register_physics_consumer(self, consumer: Any) -> None:
-        """Track native consumers in registration order without retaining their lifetime."""
-        self._physics_consumers[consumer._initialize_handle.id] = consumer
+        """Track native consumers without retaining their lifetime."""
+        self._physics_consumers.add(consumer)
 
     def _initialize_physics_consumers(self) -> None:
         """Prepare borrowed-stage consumers before render copies and public readiness.
 
         Normal readiness subscriptions remain installed for owned stages. Initialization
         is idempotent, so their later invocation on borrowed stages does no further work.
-        Looking up the live subscription also honors explicit callback deregistration.
+        Consumers initialize in registration order through their live readiness registrations, which honors explicit
+        deregistration.
         """
-        for callback_id in list(self._physics_consumers):
-            registration = self._callbacks.get(callback_id)
-            if registration is not None:
-                registration[1]({})
+        for event, callback, *_ in list(self._callbacks.values()):
+            if event == PhysicsEvent.PHYSICS_READY and callback.owner in self._physics_consumers:
+                callback({})
 
     def reset(self, soft: bool = False) -> None:
         """Reset physics simulation.
@@ -790,7 +794,6 @@ class OvPhysxManager(PhysicsManager):
             self._clone_recipes,
             full_stage,
             plan,
-            friction_replacements=self._cfg.legacy_joint_friction_replacements,
             filter_render_only=shared_scene is not None,
             preserve_physics_ancestors=shared_scene is not None,
             # The live stage already isolates worlds unless the policy must be compiled into the export.
@@ -804,6 +807,7 @@ class OvPhysxManager(PhysicsManager):
                 device=self._device,
                 use_environment_ids=not full_stage,
                 cooked_collider_cache_dir=self._cfg.cooked_collider_cache_dir,
+                ovd_recording_capable=self._cfg.ovd_recording_capable,
             ),
             scene=shared_scene,
         )

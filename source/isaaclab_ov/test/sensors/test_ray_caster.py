@@ -78,7 +78,8 @@ def test_multi_mesh_tracks_multiple_body_types(device):
                 num_envs=16,
                 env_spacing=4.0,
                 clone_cfg=CloneCfg(clone_strategy=lambda weights, count: np.arange(count) % 2),
-            )
+            ),
+            sim,
         )
         for env_id in (0, 1):
             link_path = f"/World/envs/env_{env_id}/Right/left_tip"
@@ -138,7 +139,7 @@ def test_ray_caster_rejects_partial_native_mounts(device):
     )
     cfg = sim_utils.SimulationCfg(physics=OvPhysxCfg(), device=device)
     with sim_utils.build_simulation_context(sim_cfg=cfg) as sim:
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         with pytest.raises(RuntimeError, match="found 2 instances in 4 environments"):
             sim.reset()
         assert not scene["scanner"].is_initialized
