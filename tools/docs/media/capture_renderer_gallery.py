@@ -292,7 +292,7 @@ def _capture(args: argparse.Namespace) -> None:
     from isaaclab.utils import instantiate
     from isaaclab.utils.images import compose_image
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     sim_cfg = sim_utils.SimulationCfg(
         dt=1.0 / 60.0,
         physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(integrator="implicitfast"), num_substeps=8),

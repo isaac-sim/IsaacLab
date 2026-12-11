@@ -134,7 +134,7 @@ def resolve_paths(
 # ##############################################################################
 
 
-def create_new_stage(set_current: bool = False) -> Usd.Stage:
+def create_new_stage(set_current: bool = True) -> Usd.Stage:
     """Create a new in-memory, Z-up USD stage in metres and kilograms.
 
     Creates a new stage using pure USD (``Usd.Stage.CreateInMemory()``). USD reads a stage without authored units as
@@ -147,8 +147,8 @@ def create_new_stage(set_current: bool = False) -> Usd.Stage:
 
     Args:
         set_current: Whether to make the stage the current stage and add it to the USD stage cache, as the
-            simulation's stage needs. Defaults to False, which leaves both unchanged, as a stage a component builds
-            for itself (such as marker prototypes handed to a renderer) needs.
+            simulation's stage needs. Defaults to True. Pass False for a stage a component builds for itself (such
+            as marker prototypes handed to a renderer), which leaves both unchanged.
 
     Returns:
         The created USD stage.
@@ -156,7 +156,7 @@ def create_new_stage(set_current: bool = False) -> Usd.Stage:
     Example:
         >>> import isaaclab.sim as sim_utils
         >>>
-        >>> sim_utils.create_new_stage(True)
+        >>> sim_utils.create_new_stage()
         Usd.Stage.Open(rootLayer=Sdf.Find('anon:0x7fba6c04f840:World7.usd'),
                        sessionLayer=Sdf.Find('anon:0x7fba6c01c5c0:World7-session.usda'),
                        pathResolverContext=<invalid repr>)
@@ -226,7 +226,7 @@ def use_stage(stage: Usd.Stage) -> Generator[None, None, None]:
     Example:
         >>> import isaaclab.sim as sim_utils
         >>>
-        >>> stage_in_memory = sim_utils.create_new_stage()
+        >>> stage_in_memory = sim_utils.create_new_stage(False)
         >>> with sim_utils.use_stage(stage_in_memory):
         ...     # operate on the specified stage
         ...     pass

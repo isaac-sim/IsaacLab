@@ -16,7 +16,7 @@ _SHEAR_X, _SHEAR_Y, _STRETCH, _BEND_X, _BEND_Y, _TWIST = range(6)
 
 def _import_cable_joint_stiffness(**material_kwargs) -> list[float]:
     """Spawn a cable, import it into Newton, and return its first cable joint's per-DOF stiffness."""
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     cfg = CableCfg(
         positions=[(0.0, 0.0, 0.0), (0.2, 0.0, 0.0), (0.4, 0.0, 0.0)],
@@ -63,7 +63,7 @@ def test_newton_cable_partial_and_zero_shear_twist():
 
 def test_newton_imports_cable_without_registry():
     """Test that Newton imports the authored cable directly from USD."""
-    stage = sim_utils.create_new_stage(True)
+    stage = sim_utils.create_new_stage()
     material = CableMaterialCfg(
         thickness=0.02,
         density=1234.0,
@@ -100,7 +100,7 @@ def test_newton_imports_cable_without_registry():
 
 def test_newton_imports_cable_with_adjacent_collision_filtering():
     """Test that only connected cable segments are collision-filtered."""
-    stage = sim_utils.create_new_stage(True)
+    stage = sim_utils.create_new_stage()
     cfg = CableCfg(
         positions=[(0.0, 0.0, 0.0), (0.2, 0.0, 0.0), (0.4, 0.0, 0.0), (0.6, 0.0, 0.0)],
         physics_material=CableMaterialCfg(),

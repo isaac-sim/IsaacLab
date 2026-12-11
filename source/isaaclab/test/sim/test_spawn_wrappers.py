@@ -22,7 +22,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.ov]
 @pytest.fixture
 def sim():
     """Create a simulation context."""
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     dt = 0.1
     sim = SimulationContext(SimulationCfg(dt=dt, physics=OvPhysxCfg()))
     yield sim

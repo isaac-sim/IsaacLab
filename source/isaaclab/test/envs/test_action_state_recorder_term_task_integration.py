@@ -84,7 +84,7 @@ def check_initial_state_recorder_term(env):
 def test_action_state_recorder_terms(task_name, device, temp_dir):
     """Check action state recorder terms through a registered task and Gym wrapper."""
     num_envs = 2
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
 
     dummy_dataset_filename = f"{uuid.uuid4()}.hdf5"
 

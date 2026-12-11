@@ -332,7 +332,7 @@ def hybrid_gaze_turns_the_head_onto_the_fixation(backend: tuple):
         observations = ObservationsCfg()
         sim = SimulationCfg(dt=1 / 120, physics=physics_cfg, device=DEVICE)
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     env = ManagerBasedEnv(EnvCfg())
     try:
         env.reset()
@@ -431,7 +431,7 @@ def binocular_gaze_fixates_a_near_point_with_both_eyes(backend: tuple):
         observations = ObservationsCfg()
         sim = SimulationCfg(dt=1 / 120, render_interval=4, physics=physics_cfg, device=DEVICE)
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     env = ManagerBasedEnv(EnvCfg())
     try:
         env.reset()

@@ -51,7 +51,7 @@ def _has_authored_api_schema(prim, schema_name: str) -> bool:
 def test_usd_mesh_collision_fragment_writes_approximation_token():
     from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_mesh_collision_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/M0")
     apply_mesh_collision_properties(
@@ -129,7 +129,7 @@ def test_usd_mesh_collision_fragment_writes_approximation_token():
 def test_apply_mesh_collision_writes_namespace_and_implied_token(fragment, attrs, token, authored_schema):
     """The per-fragment func (the default ``func`` of every MeshCollisionFragment) writes the
     fragment's namespaced cooking attrs AND the ``physics:approximation`` token it implies."""
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     prim = _make_xform(stage, "/World/Mfunc")
     UsdPhysics.MeshCollisionAPI.Apply(prim)
@@ -158,7 +158,7 @@ def test_apply_mesh_collision_properties_composes_namespaces():
 
     from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_mesh_collision_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/M8")
     apply_mesh_collision_properties(
@@ -183,7 +183,7 @@ def test_apply_mesh_collision_properties_rejects_invalid_token():
 
     from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_mesh_collision_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/M9")
     with pytest.raises(ValueError):
@@ -197,7 +197,7 @@ def test_apply_mesh_collision_properties_raises_on_invalid_prim():
 
     from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_mesh_collision_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     with pytest.raises(ValueError):
         apply_mesh_collision_properties("/World/DoesNotExist", [UsdPhysicsMeshCollisionCfg()], stage)
@@ -206,7 +206,7 @@ def test_apply_mesh_collision_properties_raises_on_invalid_prim():
 def test_apply_mesh_collision_properties_aggregates_fragment_results():
     from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_mesh_collision_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/Magg")
 
@@ -228,7 +228,7 @@ def test_apply_mesh_collision_properties_accepts_generator():
 
     from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_mesh_collision_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/Mgen")
     frags = (f for f in [UsdPhysicsMeshCollisionCfg(), PhysxConvexHullCfg(hull_vertex_limit=48)])

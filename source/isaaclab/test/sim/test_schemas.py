@@ -40,7 +40,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.ov]
 def setup_simulation():
     """Fixture to set up and tear down the simulation context."""
     # Create a new stage
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     # Simulation time-step
     dt = 0.1
     sim = SimulationContext(SimulationCfg(dt=dt, physics=OvPhysxCfg()))

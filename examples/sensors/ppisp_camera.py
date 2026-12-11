@@ -527,7 +527,7 @@ def main() -> None:
         camera_prim_path = source_camera_path_to_env_regex(source_stage, source_camera_prim_path)
         width, height = resolve_image_shape(render_product_prim)
 
-        sim_utils.create_new_stage(True)
+        sim_utils.create_new_stage()
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=[2.5, 2.5, 2.5], target=[0.0, 0.0, 0.0])
 

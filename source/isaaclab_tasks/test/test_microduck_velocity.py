@@ -44,7 +44,7 @@ POLICY_TERMS = [
 
 def _make_env(task: str, device: str, num_envs: int, overrides: tuple[str, ...] = ()):
     cfg = parse_env_cfg(task, device=device, num_envs=num_envs, overrides=overrides)
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     return gym.make(task, cfg=cfg).unwrapped
 
 
@@ -135,7 +135,7 @@ def test_microduck_rough_terrain_contact_and_foot_rays(device):
     generator.num_rows, generator.num_cols, generator.seed = 2, 4, 42
     for sub_terrain in generator.sub_terrains.values():
         sub_terrain.proportion = 0.25
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     env = gym.make(ROUGH_TASK, cfg=cfg).unwrapped
     try:
         env.reset()

@@ -409,7 +409,7 @@ def test_joint_limits_accept_float64_cpu_tensors_and_later_updates(device: str):
 def sim():
     """Create a simulation context for testing."""
     # Wait for spawning
-    stage = sim_utils.create_new_stage(True)
+    stage = sim_utils.create_new_stage()
     # Constants
     num_envs = 1
     # Load physics helper

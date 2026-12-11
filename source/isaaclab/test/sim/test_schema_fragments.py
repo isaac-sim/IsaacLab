@@ -25,7 +25,7 @@ def _make_xform(stage, path="/World/Body"):
 def test_apply_namespaced_writes_only_set_fields():
     from isaaclab.sim.schemas import UsdPhysicsRigidBodyCfg, apply_namespaced
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     prim = _make_xform(stage)
     UsdPhysics.RigidBodyAPI.Apply(prim)
@@ -47,7 +47,7 @@ def test_apply_rigid_body_properties_composes_namespaces():
 
     from isaaclab.sim.schemas import UsdPhysicsRigidBodyCfg, apply_rigid_body_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/B4")
     apply_rigid_body_properties(
@@ -76,7 +76,7 @@ def test_apply_rigid_body_properties_composes_namespaces():
 def test_apply_namespaced_raises_on_invalid_prim():
     from isaaclab.sim.schemas import UsdPhysicsRigidBodyCfg, apply_namespaced
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     # no prim authored at this path -> GetPrimAtPath returns an invalid prim
     with pytest.raises(ValueError):
@@ -92,7 +92,7 @@ def test_apply_family_properties_aggregates_fragment_results(family):
         "mass": (apply_mass_properties, lambda: MassCfg(mass=1.0)),
     }[family]
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/Agg")
 
@@ -119,7 +119,7 @@ def test_apply_namespaced_raises_without_namespace():
         _usd_namespace: ClassVar[str | None] = None
         rigid_body_enabled: bool | None = None
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     prim = _make_xform(stage, "/World/NoNs")
     UsdPhysics.RigidBodyAPI.Apply(prim)
@@ -154,7 +154,7 @@ def test_shape_spawner_accepts_bare_fragment_for_props():
 
     from isaaclab.sim.schemas import MassCfg, UsdPhysicsRigidBodyCfg
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     cfg = sim_utils.CuboidCfg(
         size=(0.1, 0.1, 0.1),
@@ -178,7 +178,7 @@ def test_apply_mujoco_fixed_tendon_writes_mjc_namespace_and_rejects_non_mjc():
     """``MujocoFixedTendonCfg`` writes ``mjc:*`` attributes on ``MjcTendon`` and rejects other prim types."""
     from isaaclab_newton.sim.schemas import MujocoFixedTendonCfg, apply_mujoco_fixed_tendon
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     tendon = stage.DefinePrim("/World/MjcT", "MjcTendon")
     assert apply_mujoco_fixed_tendon(MujocoFixedTendonCfg(stiffness=2.0, damping=0.25), "/World/MjcT", stage) is True
@@ -198,7 +198,7 @@ def test_legacy_physx_tendon_cfg_does_not_leak_physx_only_fields_to_mujoco():
 
     from isaaclab.sim.schemas import modify_fixed_tendon_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     prim = stage.DefinePrim("/World/LegacyMjcTendon", "MjcTendon")
     cfg = PhysxFixedTendonPropertiesCfg(stiffness=2.0, damping=0.25, lower_limit=-1.0, upper_limit=1.0)
@@ -215,7 +215,7 @@ def test_fixed_tendon_writer_descends_and_dispatches_multiple_fragments():
 
     from isaaclab.sim.schemas import apply_fixed_tendon_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/Robot")
     tendon_a = stage.DefinePrim("/World/Robot/tendonA", "MjcTendon")
@@ -241,7 +241,7 @@ def test_tendon_writers_validate_empty_and_unmatched_targets(family, caplog):
         apply_spatial_tendon_properties,
     )
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/Bare")
 
@@ -264,7 +264,7 @@ def test_fixed_tendon_writer_skips_instanced_targets(caplog):
 
     from isaaclab.sim.schemas import apply_fixed_tendon_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     source = _make_xform(stage, "/World/Source")
     stage.DefinePrim("/World/Source/tendon", "MjcTendon")
@@ -293,7 +293,7 @@ def test_spawn_from_file_with_empty_tendon_lists_is_noop(tmp_path):
     src.GetRootLayer().Save()
     del src
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     cfg = sim_utils.UsdFileCfg(
         usd_path=str(asset), fixed_tendons_props={"(/.*)?": []}, spatial_tendons_props={"(/.*)?": []}
     )

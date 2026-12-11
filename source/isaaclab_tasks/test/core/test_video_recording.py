@@ -80,7 +80,7 @@ def _cartpole_camera_cfg_newton(*, num_envs: int = 1):
 def _run_cartpole(env_cfg) -> None:
     from isaaclab_tasks.core.cartpole.cartpole_direct_env import CartpoleEnv
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     env = CartpoleEnv(env_cfg)
     try:
         env.reset()
@@ -94,7 +94,7 @@ def _run_cartpole(env_cfg) -> None:
 def _run_cartpole_camera(env_cfg) -> None:
     from isaaclab_tasks.core.cartpole.cartpole_direct_camera_env import CartpoleCameraEnv
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     env = CartpoleCameraEnv(env_cfg)
     try:
         assert env.cfg.scene.tiled_camera.renderer_cfg.renderer_type == "newton_warp"

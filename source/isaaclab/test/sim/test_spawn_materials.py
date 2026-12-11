@@ -17,7 +17,7 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 def sim():
     """Create a fresh USD stage."""
-    stage = sim_utils.create_new_stage(True)
+    stage = sim_utils.create_new_stage()
     yield SimpleNamespace(stage=stage)
 
 

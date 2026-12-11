@@ -39,7 +39,7 @@ def test_drive_fragment_max_effort_alias():
 def test_apply_drive_returns_false_on_non_joint():
     from isaaclab.sim.schemas import UsdPhysicsDriveCfg, apply_drive
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     UsdGeom.Xform.Define(stage, "/World/NotAJoint")
     assert apply_drive(UsdPhysicsDriveCfg(stiffness=1.0), "/World/NotAJoint", stage) is False
@@ -71,7 +71,7 @@ def test_mujoco_joint_without_actuatorgravcomp_leaves_body_gravcomp_untouched():
 
     from isaaclab.sim.schemas import apply_joint_drive_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     prim = _make_revolute_joint(stage)
     UsdPhysics.RevoluteJoint(prim).CreateBody1Rel().SetTargets(["/World/Articulation/body1"])
@@ -89,7 +89,7 @@ def test_mujoco_joint_actuatorgravcomp_enables_gravcomp_on_every_joint_body():
 
     from isaaclab.sim.schemas import apply_joint_drive_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     UsdGeom.Xform.Define(stage, "/World/Articulation")
     for link in ("link_a", "link_b"):
@@ -113,7 +113,7 @@ def test_mujoco_joint_actuatorgravcomp_preserves_authored_body_gravcomp(gravcomp
     from isaaclab.sim.schemas import apply_joint_drive_properties
     from isaaclab.sim.utils import safe_set_attribute_on_usd_prim
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     prim = _make_revolute_joint(stage)
     UsdPhysics.RevoluteJoint(prim).CreateBody1Rel().SetTargets(["/World/Articulation/body1"])
@@ -134,7 +134,7 @@ def test_apply_joint_drive_properties_composes_namespaces():
 
     from isaaclab.sim.schemas import UsdPhysicsDriveCfg, apply_joint_drive_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     prim = _make_revolute_joint(stage)
     apply_joint_drive_properties(
@@ -160,7 +160,7 @@ def test_apply_joint_drive_properties_without_drive_does_not_apply_drive_api():
 
     from isaaclab.sim.schemas import apply_joint_drive_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     prim = _make_revolute_joint(stage)
     apply_joint_drive_properties("/World/Articulation(/.*)?", [PhysxJointCfg(max_joint_velocity=5.0)], stage)
@@ -182,7 +182,7 @@ def test_apply_joint_drive_properties_skips_joint_via_registered_predicate(monke
     monkeypatch.setattr(backend_hooks, "_JOINT_DRIVE_SKIP_PREDICATES", [])
     backend_hooks.register_joint_drive_skip_predicate(lambda prim: True)  # exclude every joint
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     joint = _make_revolute_joint(stage)
     apply_joint_drive_properties("/World/Articulation(/.*)?", [UsdPhysicsDriveCfg(stiffness=10.0)], stage)
@@ -195,7 +195,7 @@ def test_apply_joint_drive_properties_authors_when_no_skip_predicate(monkeypatch
 
     monkeypatch.setattr(backend_hooks, "_JOINT_DRIVE_SKIP_PREDICATES", [])
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     joint = _make_revolute_joint(stage)
     apply_joint_drive_properties("/World/Articulation(/.*)?", [UsdPhysicsDriveCfg(stiffness=10.0)], stage)
@@ -205,7 +205,7 @@ def test_apply_joint_drive_properties_authors_when_no_skip_predicate(monkeypatch
 def test_apply_joint_drive_properties_ensure_drives_exist_seeds_stiffness():
     from isaaclab.sim.schemas import UsdPhysicsDriveCfg, apply_joint_drive_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     prim = _make_revolute_joint(stage)
     # neither stiffness nor damping authored -> ensure_drives_exist seeds a minimal stiffness
@@ -226,7 +226,7 @@ def test_joint_drive_fragments_create_missing_drive_api():
 
     from isaaclab.sim.schemas import apply_joint_drive_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     UsdGeom.Xform.Define(stage, "/World/Bot")
     UsdGeom.Cube.Define(stage, "/World/Bot/body0")
@@ -250,7 +250,7 @@ def test_joint_drive_fragments_instanced_joints_warn_once_and_fail(caplog):
 
     from isaaclab.sim.schemas import apply_joint_drive_properties
 
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
     stage = sim_utils.get_current_stage()
     source = UsdGeom.Xform.Define(stage, "/World/Src").GetPrim()
     UsdPhysics.RevoluteJoint.Define(stage, "/World/Src/j0")

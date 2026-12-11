@@ -21,7 +21,7 @@ pytestmark = pytest.mark.integration
 def test_setup_teardown():
     """Create a blank new stage for each test."""
     # Setup: Create a new stage
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
 
     # Yield for the test
     yield

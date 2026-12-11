@@ -29,7 +29,7 @@ _INVALID_CABLE_MATERIAL_VALUES = [
 
 @pytest.fixture
 def stage():
-    return sim_utils.create_new_stage(True)
+    return sim_utils.create_new_stage()
 
 
 def test_spawn_cable_authors_newton_import_contract(stage):

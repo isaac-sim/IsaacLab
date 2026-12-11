@@ -158,7 +158,7 @@ class SimulationContext:
         if self.cfg.create_stage_in_memory:
             self.stage = create_new_stage()
         else:
-            # Prefer the thread-local current stage (set by create_new_stage(True) / test fixtures)
+            # Prefer the thread-local current stage (set by create_new_stage / test fixtures)
             # over cache lookup, since the cache may contain stale stages from prior tests.
             current = getattr(stage_utils._context, "stage", None)
             if current is not None:
@@ -971,7 +971,7 @@ def build_simulation_context(
     try:
         if create_new_stage:
             # ``create_new_stage`` is shadowed here by the bool parameter, so call via the namespace.
-            sim_utils.create_new_stage(True)
+            sim_utils.create_new_stage()
 
         if sim_cfg is None:
             gravity = (0.0, 0.0, -9.81) if gravity_enabled else (0.0, 0.0, 0.0)

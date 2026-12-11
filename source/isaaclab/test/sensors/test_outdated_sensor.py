@@ -38,7 +38,7 @@ def test_observations_after_reset_are_not_outdated(temp_dir, task_name, device, 
     The end-effector position comes from a FrameTransformer; stale sensor data after reset would make the
     reset observation differ from the one after an idle action.
     """
-    sim_utils.create_new_stage(True)
+    sim_utils.create_new_stage()
 
     # parse configuration
     env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs)

@@ -797,7 +797,7 @@ def main() -> None:
         if args_cli.stereo:
             run_stereo(cfg)
             return
-        sim_utils.create_new_stage(True)
+        sim_utils.create_new_stage()
         sim = sim_utils.SimulationContext(cfg.sim)
         centres = _add_clutter(cfg.scene)
         compare = "newton" in visualizer_types
