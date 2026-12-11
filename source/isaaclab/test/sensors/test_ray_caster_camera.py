@@ -102,12 +102,12 @@ def test_camera_init(setup_sim):
     """Test camera initialization, shared mesh loading, and frame counting."""
     sim, camera_cfg, dt = setup_sim
     # Create camera
-    camera = RayCasterCamera(cfg=camera_cfg)
+    camera = RayCasterCamera(cfg=camera_cfg, sim=sim)
     # -- second camera with a different prim path
     cam_cfg_2 = copy.deepcopy(camera_cfg)
     cam_cfg_2.prim_path = "/World/Camera_2"
     sim_utils.create_prim("/World/Camera_2", "Xform")
-    camera_2 = RayCasterCamera(cam_cfg_2)
+    camera_2 = RayCasterCamera(cam_cfg_2, sim)
     # Play sim
     sim.reset()
     # Check if camera is initialized
@@ -192,17 +192,17 @@ def test_depth_clipping(setup_sim):
         data_types=["distance_to_image_plane", "distance_to_camera"],
         depth_clipping_behavior="zero",
     )
-    camera_zero = RayCasterCamera(camera_cfg_zero)
+    camera_zero = RayCasterCamera(camera_cfg_zero, sim)
 
     camera_cfg_none = copy.deepcopy(camera_cfg_zero)
     camera_cfg_none.prim_path = "/World/CameraNone"
     camera_cfg_none.depth_clipping_behavior = "none"
-    camera_none = RayCasterCamera(camera_cfg_none)
+    camera_none = RayCasterCamera(camera_cfg_none, sim)
 
     camera_cfg_max = copy.deepcopy(camera_cfg_zero)
     camera_cfg_max.prim_path = "/World/CameraMax"
     camera_cfg_max.depth_clipping_behavior = "max"
-    camera_max = RayCasterCamera(camera_cfg_max)
+    camera_max = RayCasterCamera(camera_cfg_max, sim)
 
     # Play sim
     sim.reset()
@@ -238,7 +238,7 @@ def test_camera_init_offset(setup_sim):
     )
     sim_utils.create_prim("/World/CameraOffsetRos", "Xform")
     cam_cfg_offset_ros.prim_path = "/World/CameraOffsetRos"
-    camera_ros = RayCasterCamera(cam_cfg_offset_ros)
+    camera_ros = RayCasterCamera(cam_cfg_offset_ros, sim)
     # -- OpenGL convention
     cam_cfg_offset_opengl = copy.deepcopy(camera_cfg)
     cam_cfg_offset_opengl.offset = RayCasterCameraCfg.OffsetCfg(
@@ -248,7 +248,7 @@ def test_camera_init_offset(setup_sim):
     )
     sim_utils.create_prim("/World/CameraOffsetOpengl", "Xform")
     cam_cfg_offset_opengl.prim_path = "/World/CameraOffsetOpengl"
-    camera_opengl = RayCasterCamera(cam_cfg_offset_opengl)
+    camera_opengl = RayCasterCamera(cam_cfg_offset_opengl, sim)
     # -- World convention
     cam_cfg_offset_world = copy.deepcopy(camera_cfg)
     cam_cfg_offset_world.offset = RayCasterCameraCfg.OffsetCfg(
@@ -258,7 +258,7 @@ def test_camera_init_offset(setup_sim):
     )
     sim_utils.create_prim("/World/CameraOffsetWorld", "Xform")
     cam_cfg_offset_world.prim_path = "/World/CameraOffsetWorld"
-    camera_world = RayCasterCamera(cam_cfg_offset_world)
+    camera_world = RayCasterCamera(cam_cfg_offset_world, sim)
 
     # play sim
     sim.reset()
@@ -285,14 +285,14 @@ def test_camera_init_intrinsic_matrix(setup_sim):
     """Test camera initialization from intrinsic matrix."""
     sim, camera_cfg, dt = setup_sim
     # get the first camera
-    camera_1 = RayCasterCamera(cfg=camera_cfg)
+    camera_1 = RayCasterCamera(cfg=camera_cfg, sim=sim)
     # get intrinsic matrix
     sim.reset()
     intrinsic_matrix = camera_1.data.intrinsic_matrices.torch[0].cpu().flatten().tolist()
     teardown(sim)
     # reinit the first camera
     sim, camera_cfg, dt = setup()
-    camera_1 = RayCasterCamera(cfg=camera_cfg)
+    camera_1 = RayCasterCamera(cfg=camera_cfg, sim=sim)
     # initialize from intrinsic matrix
     intrinsic_camera_cfg = RayCasterCameraCfg(
         prim_path="/World/Camera",
@@ -310,7 +310,7 @@ def test_camera_init_intrinsic_matrix(setup_sim):
             "distance_to_image_plane",
         ],
     )
-    camera_2 = RayCasterCamera(cfg=intrinsic_camera_cfg)
+    camera_2 = RayCasterCamera(cfg=intrinsic_camera_cfg, sim=sim)
 
     # play sim
     sim.reset()
@@ -336,7 +336,7 @@ def test_camera_init_intrinsic_matrix(setup_sim):
 def test_camera_set_world_poses(setup_sim):
     """Test camera functions to set specific world poses directly and from view."""
     sim, camera_cfg, dt = setup_sim
-    camera = RayCasterCamera(camera_cfg)
+    camera = RayCasterCamera(camera_cfg, sim)
     # play sim
     sim.reset()
 
@@ -392,21 +392,21 @@ def test_depth_clipping_d2ip_and_d2c_are_independent(setup_sim):
     sim_utils.create_prim("/World/CameraJoint", "Xform")
     cfg_joint = copy.deepcopy(base_cfg)
     cfg_joint.prim_path = "/World/CameraJoint"
-    cam_joint = RayCasterCamera(cfg_joint)
+    cam_joint = RayCasterCamera(cfg_joint, sim)
 
     # Camera requesting only d2ip
     sim_utils.create_prim("/World/CameraD2IP", "Xform")
     cfg_d2ip = copy.deepcopy(base_cfg)
     cfg_d2ip.prim_path = "/World/CameraD2IP"
     cfg_d2ip.data_types = ["distance_to_image_plane"]
-    cam_d2ip = RayCasterCamera(cfg_d2ip)
+    cam_d2ip = RayCasterCamera(cfg_d2ip, sim)
 
     # Camera requesting only d2c
     sim_utils.create_prim("/World/CameraD2C", "Xform")
     cfg_d2c = copy.deepcopy(base_cfg)
     cfg_d2c.prim_path = "/World/CameraD2C"
     cfg_d2c.data_types = ["distance_to_camera"]
-    cam_d2c = RayCasterCamera(cfg_d2c)
+    cam_d2c = RayCasterCamera(cfg_d2c, sim)
 
     sim.reset()
 
@@ -443,7 +443,7 @@ def test_set_intrinsic_matrices_updates_output(setup_sim):
     camera_cfg.pattern_cfg.width = 320
     camera_cfg.offset = RayCasterCameraCfg.OffsetCfg(pos=(0.0, 0.0, 5.0), rot=(0.0, 0.0, 0.0, 1.0), convention="world")
     camera_cfg.data_types = ["distance_to_camera"]
-    camera = RayCasterCamera(cfg=camera_cfg)
+    camera = RayCasterCamera(cfg=camera_cfg, sim=sim)
     sim.reset()
 
     # Capture output with default focal length (24 mm → 20.955 mm aperture)

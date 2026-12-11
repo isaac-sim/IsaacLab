@@ -131,9 +131,8 @@ def add_key_callbacks(
     """Call ``callbacks[key]`` when ``key`` is pressed in a visualizer window, e.g. for a script's hotkeys.
 
     Keys are letters or digits (``"N"``, ``"1"``) or W3C ``KeyboardEvent.code`` strings (``"Escape"``).
-    Key repeat is not a press, and a press reported by several visualizers (Kit visualizers share the
-    app window) fires once. The callbacks end when the visualizers close, or when the returned
-    function is called.
+    Key repeat is not a press, and a press reported by several visualizers fires once. The
+    callbacks end when the visualizers close, or when the returned function is called.
 
     Args:
         visualizers: The windows to read, usually ``sim.visualizers``.

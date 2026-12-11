@@ -7,13 +7,12 @@ from __future__ import annotations
 
 import copy
 import inspect
-import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import fields
 from typing import TYPE_CHECKING, Any
 
-from ..physics import PhysicsEvent, PhysicsManager
+from ..physics import PhysicsEvent
 from ..utils import string as string_utils
 from ..utils import string_to_callable, to_dict
 from ..utils.tensor_processors import TensorProcessorCfg
@@ -157,34 +156,17 @@ class ManagerBase(ABC):
         # entities configuration. this is needed for cases where the manager is created after the
         # simulation, but before the simulation is playing.
         if not self._env.sim.is_playing():
-            # note: Use weakref on all callbacks to ensure that this object can be deleted when its destructor
-            # is called. The order is set to 20 to allow asset/sensor initialization to complete before the
-            # scene entities are resolved. Those have the order 10.
-
-            physics_mgr = self._env.sim.backend_manager
-            obj_ref = weakref.proxy(self)
-
-            self._resolve_terms_handle = physics_mgr.register_callback(
-                lambda payload: PhysicsManager.safe_callback_invoke(
-                    obj_ref._resolve_terms_callback, None, backend_manager=physics_mgr
-                ),
-                PhysicsEvent.PHYSICS_READY,
-                order=20,
+            # The order is set to 20 to allow asset/sensor initialization to complete before the scene entities are
+            # resolved. Those have the order 10. The registration ends when this manager is freed.
+            self._env.sim.backend_manager.register_callback(
+                self._resolve_terms_callback, PhysicsEvent.PHYSICS_READY, order=20, owner=self
             )
-        else:
-            self._resolve_terms_handle = None
 
         # parse config to create terms information
         if self.cfg:
             self._prepare_terms()
             if self._is_scene_entities_resolved:
                 self._finalize_scene_entities()
-
-    def __del__(self):
-        """Delete the manager."""
-        if self._resolve_terms_handle is not None:
-            self._resolve_terms_handle.deregister()
-            self._resolve_terms_handle = None
 
     """
     Properties.

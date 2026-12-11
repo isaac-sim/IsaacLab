@@ -166,21 +166,27 @@ def _visualizer(visualizer_type: str) -> mock.Mock:
 
 
 def test_newton_gl_selector_omits_incompatible_programs():
-    """The selector must feature GL-compatible showcases and omit Kit-only programs."""
+    """List compatible showcases exactly once and leave other visualizers alone."""
     gl_visualizer = _visualizer("newton")
-    kit_visualizer = _visualizer("kit")
-    sim = mock.Mock(visualizers=[gl_visualizer, kit_visualizer])
+    rerun_visualizer = _visualizer("rerun")
+    sim = mock.Mock(visualizers=[gl_visualizer, rerun_visualizer])
     program_browser = browser.ProgramBrowser({"demo": programs.DEMOS, "example": programs.EXAMPLES})
     program_browser.attach(sim)
     program_browser.attach(sim)
 
     gl_visualizer._configure_program_browser.assert_called_once()
-    kit_visualizer._configure_program_browser.assert_not_called()
+    rerun_visualizer._configure_program_browser.assert_not_called()
     folders, _, _, _ = gl_visualizer._configure_program_browser.call_args.args
     demos = dict(folders["Isaac Lab/Demos"])
     examples = dict(folders["Isaac Lab/Examples"])
     assert demos["newton-block-and-tackle"] == "demo:newton-block-and-tackle"
+    assert demos["zoo"] == "demo:zoo"
+    assert demos["h1-locomotion"] == "demo:h1-locomotion"
+    assert examples["cables"] == "example:cables"
+    assert examples["g1-terrain"] == "example:g1-terrain"
     assert examples["newton-dominoes"] == "example:newton-dominoes"
+    assert "newton-dominoes" not in demos
+    assert "pick-and-place" not in demos
     assert "ppisp-camera" not in examples
     assert "haply-teleoperation" not in examples
 

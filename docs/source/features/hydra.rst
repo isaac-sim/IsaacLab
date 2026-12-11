@@ -293,13 +293,14 @@ The Cartpole task's definition is a maintained example:
 The ``newton_mjwarp`` and ``newton_kamino`` entries both select the Newton physics backend because
 both entries are :class:`~isaaclab_newton.physics.NewtonCfg` objects. The difference
 is the solver configuration: ``newton_mjwarp`` uses
-:class:`~isaaclab_newton.physics.MJWarpSolverCfg`, while ``newton_kamino`` uses
-:class:`~isaaclab_newton.physics.KaminoPADMMSolverCfg`.
+:class:`~isaaclab_newton.physics.MJWarpSolverCfg`, while Cartpole's ``newton_kamino``
+preset uses :class:`~isaaclab_newton.physics.KaminoSCCSolverCfg`.
 
 Kamino is therefore a solver preset, not a separate Isaac Lab backend. The same
 Newton assets, sensors, renderers, and visualizers are used after the preset is
-resolved. It is a Proximal Alternating Direction Method of Multipliers (P-ADMM)
-based solver for constrained rigid multi-body dynamics.
+resolved. Kamino supports both Split Constraint Coupling (SCC) and the Proximal
+Alternating Direction Method of Multipliers (P-ADMM) for constrained rigid
+multi-body dynamics.
 
 .. note::
 
@@ -321,6 +322,24 @@ Backend support is task-specific and changes as tasks are validated. Use the tas
 ``--help`` output as the source of truth. Passing ``physics=newton_kamino`` to a
 task that does not advertise it fails; it does not add a Kamino configuration to
 that task.
+
+.. note::
+
+    The Cartpole (including the MDP2 and Camera variants), Ant, multi-agent Pendulum,
+    Fourbar Pole, and DR Legs presets moved from P-ADMM to SCC without renaming
+    ``newton_kamino``.
+    Fourbar Pole and DR Legs also use SCC when no physics preset is specified.
+    Revalidate policies trained with the previous solver. For exact reproduction,
+    use the Isaac Lab and Newton revisions from the original run. New custom
+    configurations can still select P-ADMM with
+    :class:`~isaaclab_newton.physics.KaminoPADMMSolverCfg`.
+
+    DR Legs now uses the asset's 3.1 N·m driven-joint effort limit under Kamino.
+    To compare capped and uncapped effort under SCC, append
+    ``env.scene.robot.actuators.driven_joints.joint_effort_limit=1e309`` to a DR
+    Legs run with ``physics=newton_kamino``. The numeric literal resolves to
+    positive infinity; a bare ``inf`` is read as a string by task composition.
+    This override only restores uncapped effort; it does not restore P-ADMM.
 
 
 Inline Presets with preset()
