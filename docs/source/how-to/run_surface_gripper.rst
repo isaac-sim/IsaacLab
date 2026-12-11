@@ -211,4 +211,4 @@ through the packaged demo command. The interactive pick-and-place demo uses Isaa
       .. code-block:: bash
 
          # Spawn many pick-and-place robots and perform a pick-and-place task
-         uv run --extra isaacsim --extra teleop isaaclab demo pick-and-place --viz newton
+         uv run --extra teleop isaaclab demo pick-and-place --viz newton

@@ -102,8 +102,7 @@ DEMOS = (
         "pick-and-place",
         "examples/demos/pick_and_place.py",
         "Interactively pick and place a cube.",
-        extras=("isaacsim", "teleop"),
-        required_modules=_ISAACSIM["required_modules"],
+        extras=("teleop",),
         newton_gl_args=None,
     ),
     ProgramSpec(

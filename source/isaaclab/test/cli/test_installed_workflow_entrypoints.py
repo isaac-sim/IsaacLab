@@ -299,9 +299,9 @@ def test_program_command_rejects_unknown_name(command):
 def test_program_command_reports_missing_optional_dependencies(capsys):
     """A program with missing modules must name every extra it needs."""
     with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
-        cli.demo(["pick-and-place"])
+        cli.example(["haply-teleoperation"])
 
-    assert "Install the extras: isaacsim, teleop." in capsys.readouterr().err
+    assert "Install the extras: teleop." in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("command_name", "args"), [("demo", ["zoo", "--headless"]), ("example", ["cables"])])
