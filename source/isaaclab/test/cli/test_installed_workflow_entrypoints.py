@@ -296,12 +296,20 @@ def test_program_command_rejects_unknown_name(command):
         command(["does-not-exist"])
 
 
-def test_program_command_reports_missing_optional_dependencies(capsys):
+@pytest.mark.parametrize(
+    ("command", "name", "extras"),
+    [(cli.demo, "pick-and-place", "isaacsim, teleop"), (cli.example, "frame-transformer", "ov")],
+)
+def test_program_command_reports_missing_optional_dependencies(command, name, extras, capsys):
     """A program with missing modules must name every extra it needs."""
-    with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
-        cli.demo(["pick-and-place"])
+    with (
+        mock.patch.object(programs, "find_spec", return_value=None),
+        mock.patch.object(programs, "run_program"),
+        pytest.raises(SystemExit, match="2"),
+    ):
+        command([name])
 
-    assert "Install the extras: isaacsim, teleop." in capsys.readouterr().err
+    assert f"Install the extras: {extras}." in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("command_name", "args"), [("demo", ["zoo", "--headless"]), ("example", ["cables"])])
