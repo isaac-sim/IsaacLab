@@ -51,6 +51,8 @@
             || (term.length >= TYPO_MIN_LENGTH && lower.split(/[^a-z0-9]+/).some((word) => [-1, 0, 1]
                 .some((offset) => withinOneEdit(term, word.slice(0, term.length + offset))))));
     };
+    // A page searches with it too, so its own search next to a picker finds what the picker finds.
+    window.selectPicker = {matches};
 
     const named = (entry, query) => words(entry.text).join(" ") === words(query).join(" ");
 

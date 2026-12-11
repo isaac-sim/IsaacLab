@@ -749,7 +749,6 @@
     };
 
     const renderTasks = () => {
-        const query = taskSearch.value.trim().toLowerCase();
         const category = taskCategory.value;
         const matchesFilter = (task) => {
             const searchableValues = [
@@ -758,7 +757,8 @@
                 ...(task.renderer.length ? task.renderer : ["Default"]),
                 ...(task.rl.length ? task.rl : ["Not supported"]),
             ];
-            const matchesQuery = searchableValues.some((value) => value.toLowerCase().includes(query));
+            // The --task box's search (select-picker.js): every word, one letter off for four letters or more.
+            const matchesQuery = window.selectPicker.matches(taskSearch.value, searchableValues.join(" "));
             const matchesCategory = category === "all"
                 || categoryFor(task.task) === category;
             return matchesQuery && matchesCategory;

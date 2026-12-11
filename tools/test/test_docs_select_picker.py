@@ -145,6 +145,13 @@ def test_best_match_comes_first(page):
         page.locator(".environment-command-prefix").first.click()
 
 
+def test_task_browser_searches_like_the_picker(page):
+    open_and_search(page, "carpole")
+    shown = page.locator(f"{LIST} [role=option]").count()
+    page.locator("[data-task-search]").fill("carpole")
+    sync_api.expect(page.locator("[data-task-count]")).to_have_text(f"{shown} tasks")
+
+
 def test_picker_follows_the_page_scripts(page):
     page.locator("[data-task-scope=contrib]").click()
     task = page.locator("select[data-environment-field=task]").evaluate("s => s.selectedOptions[0].text")
