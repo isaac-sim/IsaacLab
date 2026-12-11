@@ -117,6 +117,10 @@ commands = Entity("commands", scene=False)
 quantities = Entity("quantities", scene=False)
 """Quantity values, selected by quantity name: ``mdp2.quantities.goal_error``."""
 
+actions = Entity("actions", scene=False)
+"""The columns of the action that an action of the task takes, selected by its name: ``mdp2.actions.arm``. Only an
+output of an external action, which gives them in place of the policy, see :class:`~.external_term.ExternalTerm`."""
+
 last_action = FieldSelector("mdp", "last_action", scene=False)
 """The last actions, zero after a reset. Their shape is ``("worlds", "actions")``."""
 
@@ -585,5 +589,25 @@ def split(worlds: dict[str, int] | None = None, **subtasks: TaskCfg) -> TaskCfg:
     """Run each subtask in its own worlds, ``worlds[name]`` of them, or an even share if ``worlds`` is None; the first
     subtasks get one more world when the worlds do not split evenly. A split may be anywhere in a task, such as a step
     of a sequence, and several subtasks that split divide the same worlds: a world runs, of each, the subtask of its
-    share."""
+    share.
+
+    The subtasks step together, in one simulation. An :class:`~isaaclab_experimental.envs.MDP2SplitEnv` runs a task
+    that is a split with a simulation per subtask, so that the worlds of some can step while the others stay as they
+    are."""
     return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SPLIT, worlds=worlds)
+
+
+def split_shares(task: TaskCfg, num_worlds: int) -> dict[str, tuple[TaskCfg, int]]:
+    """Return, for each subtask of a split in order, the split with only that subtask and its share of the worlds."""
+    names = list(task.subtasks)
+    if not names:
+        raise ValueError("A split needs at least one subtask.")
+    shares = task.worlds
+    if shares is None:
+        shares = {name: num_worlds // len(names) + (k < num_worlds % len(names)) for k, name in enumerate(names)}
+    if set(shares) != set(names) or sum(shares.values()) != num_worlds:
+        raise ValueError(f"A split must give its subtasks {names} all of its {num_worlds} worlds, got {shares}.")
+    return {
+        name: (dataclasses.replace(task, subtasks={name: task.subtasks[name]}, worlds=None), shares[name])
+        for name in names
+    }

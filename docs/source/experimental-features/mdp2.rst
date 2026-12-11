@@ -316,6 +316,197 @@ episode ended.
    success_rate = env.episode_records()["termination/success"].mean()
 
 
+External terms
+--------------
+
+An :class:`~isaaclab_experimental.mdp2.ExternalTerm` is a term whose calculation runs off the step: a world model, a
+teleoperation device, a language model, a policy server. It is used like any other term, as an observation, a
+quantity, or an action, so it composes with ``when``, subtasks, and ``update_task``. Its ``compute`` gets copies of the
+inputs it names and returns the output of every world, or None when it has none yet. The environment runs it in a
+worker and stops the worker when it closes.
+
+.. code-block:: python
+
+   # A world model renders the observation of each step, from the action and the state that the step reached.
+   frames = mdp2.ExternalTerm(compute=world_model.generate, shape=("worlds", 3, 224, 224), start=world_model.load)
+   observations = {
+       "policy": {"frames": mdp2.Observation(frames, inputs={"action": mdp2.last_action, "joint_pos": robot.joint_pos})}
+   }
+
+   # A device stands in for the policy of the arm; the step waits, without stepping the physics, until it has a
+   # valid frame. The task's arm action scales and writes what the device gives, as it does a policy's.
+   def teleop_action(joint_pos, episode_length):
+       if (episode_length == 0).any():  # A world started an episode
+           device.notify_reset()
+       frame = device.advance()  # None until the device tracks
+       return None if frame is None else retarget(frame, joint_pos)  # A row of the arm's action per world
+
+   teleop = mdp2.ExternalTerm(compute=teleop_action, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
+   actions = {
+       "arm": mdp2.DirectAction(
+           robot.joint_pos_target, subset=robot.joints("panda_joint.*"), offset=robot.default_joint_pos, scale=0.5
+       ),
+       "teleop": mdp2.Action(
+           teleop,
+           inputs={"joint_pos": robot.joint_pos, "episode_length": mdp2.episode_length},
+           outputs={"arm": mdp2.actions.arm},
+       ),
+   }
+
+- **Waiting or holding.** With ``on_missing=OnMissing.WAIT``, the default, the step blocks until the result of its own
+  request arrives: the physics does not advance and the viewer keeps rendering. ``timeout`` bounds the wait. With
+  ``OnMissing.HOLD``, the step goes on with the last result and takes a new one at the step after it arrives, so input
+  may come at any time.
+- **Where it waits.** An action waits where the step starts, before the physics. An observation or a quantity waits
+  where it is computed, such as after the cameras rendered, which splits the step's CUDA graph in two there. A holding
+  term only reads its buffer, inside the graph, so it adds no graph; where the step starts, the environment takes a
+  result that arrived and copies the inputs of the next request.
+- **Actions.** An external action stands in for the policy: its outputs name actions of the task, as in
+  ``mdp2.actions.arm``, and its result replaces their columns of the action before the step takes it. The task stays
+  as it trains: its actions scale, clip and write what the device gives, ``mdp2.last_action`` and a recorded action
+  hold it, and the policy keeps the columns of the other actions, such as the legs of the same robot. The term takes
+  no columns of its own, ``shape=("worlds", 0)``. A world without a result of its episode keeps the columns that the
+  caller gave, before a holding device's first result and after a reset: with zeros from the caller and the default
+  joint positions as the action's offset, as above, the arm holds its default pose until the device has a result.
+- **Inputs.** A request copies its inputs, so ``compute`` may keep and change them, and they are as old as the
+  request: a holding ``compute`` that blocks on a peer returns a result of the state it was asked with. An external
+  action may read cameras, such as an agent that acts on images, and sees the frames that the last step rendered.
+- **Resets.** A reset clears the output of a holding term in its worlds, and these worlds drop the result of a request
+  from their last episode. For a device to end an episode, let ``compute`` write a flag that a termination of the
+  task reads, which ends the episode of a world in the same step; ``post(lambda env: env.reset())`` resets every
+  world where the next step starts.
+- **Where it runs.** A term waits only in steps where it runs in some world: a device of a later task of a sequence
+  does not hold up the tasks before it. ``start``, ``compute`` and ``close`` run in the term's worker, so ``close``
+  runs after the last ``compute`` returned.
+- **Executors.** ``Executor.THREAD`` runs ``compute`` in a thread of its own, for calls that wait on a device or a
+  network. ``Executor.INLINE`` runs it in the thread that steps, for devices that must be polled from it.
+- **Acting on the task.** A ``compute`` that names ``post`` gets a function that takes ``fn(env)`` to run where the next
+  step starts, such as ``post(lambda env: env.tune("rewards.track.weight", 3.0))``.
+  :meth:`~isaaclab_experimental.envs.MDP2Env.post` does the same from any thread.
+
+Measured on Cartpole at 4096 worlds: 364 µs per step without external terms, 372 µs with a holding observation, and
+385 µs with a waiting one whose ``compute`` doubles the joint positions.
+
+A world model that also stands in for the physics is an observation that takes ``mdp2.last_action``: it generates
+each step's frames from the action, and a second external term as a quantity gives the rewards and terminations its
+state. The simulation still steps, as ``Step.PHYSICS`` is not optional, and an external term cannot write the scene's
+state.
+
+A waiting quantity that observations read is computed again after resets, so it waits twice per step, as does a waiting
+observation with ``compute_final_obs``: wait in an observation, without final observations. ``verify_capture`` starts
+the workers in its two runs, and compares equal only if ``compute`` gives the same results in both. ``compute`` runs in
+the environment's process: one that runs much Python between its calls delays the steps of a thread executor.
+
+
+Stepping some of the worlds
+---------------------------
+
+A controller that decides per group of worlds, such as a language model per robot, has an action ready for some
+groups and not for others, and the groups differ from one decision to the next. An
+:class:`~isaaclab_experimental.envs.MDP2SplitEnv` gives each subtask of a :func:`~isaaclab_experimental.mdp2.split` a
+simulation of its own, and steps the groups it is asked to:
+
+.. code-block:: python
+
+   cfg.scene.num_envs = 96
+   cfg.task = mdp2.split(worlds={"arm_a": 64, "arm_b": 32}, arm_a=task, arm_b=task)
+   env = MDP2SplitEnv(cfg)
+
+   obs, _ = env.reset()
+   obs, rewards, terminated, truncated, extras = env.step(actions, groups=["arm_a"])
+   extras["stepped"]            # The worlds that stepped: the first 64
+   env.groups["arm_b"].tune("rewards.track.weight", 2.0)
+
+The worlds of the groups that do not step stay exactly as they are: their physics, episode lengths, timers, and random
+streams do not advance, and their rows of the observations, rewards, and flags keep what their last step returned. A
+group that steps takes the same step as an environment of its task alone. A group that steps in more calls than
+another runs at a higher rate; ``groups`` defaults to all of them.
+
+A group steps as a whole: worlds that must step on their own each need a group. Each group is an
+:class:`~isaaclab_experimental.envs.MDP2RLEnv` with its own simulation, scene, Newton model, and CUDA graph, in
+``env.groups``, built from the config with its share of the worlds, so the groups cannot interact. The groups share the
+rows of the same tensors, so their actions and observations must have the same shapes. The graphs of a group write its
+rows of the results, so a step copies none of them: it returns views that the next step overwrites. A group computes
+its episode logs when asked, with ``env.groups[name].episode_log()``. Only Newton physics runs several simulations in
+one process, and the viewer and the RL library wrappers are not supported yet.
+
+The graphs of the groups replay side by side on up to 8 CUDA streams, since a graph costs about the same for 64 worlds
+as for 4096: its kernels are small and run one after another. On the Ant task with 4096 worlds in all, on an RTX PRO
+6000, a call that steps all, a quarter, or one of the groups takes:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Groups × worlds
+     - All groups
+     - All, one stream
+     - A quarter
+     - One group
+     - Build
+   * - 1 × 4096 (``MDP2RLEnv``)
+     - 0.9 ms
+     -
+     -
+     -
+     - 4 s
+   * - 1 × 4096
+     - 0.9 ms
+     -
+     -
+     -
+     - 3 s
+   * - 4 × 1024
+     - 1.0 ms
+     - 2.8 ms
+     - 0.68 ms
+     - 0.75 ms
+     - 4 s
+   * - 16 × 256
+     - 2.2 ms
+     - 11 ms
+     - 0.79 ms
+     - 0.66 ms
+     - 5 s
+   * - 64 × 64
+     - 8.2 ms
+     - 43 ms
+     - 2.0 ms
+     - 0.63 ms
+     - 11 s
+   * - 256 × 16
+     - 38 ms
+     - 169 ms
+     - 6.9 ms
+     - 0.61 ms
+     - 41 s
+   * - 1024 × 4
+     - 180 ms
+     - 672 ms
+     - 33 ms
+     - 0.61 ms
+     - 141 s
+   * - 2048 × 2
+     - 358 ms
+     - 1295 ms
+     - 82 ms
+     - 0.58 ms
+     - 293 s
+   * - 4096 × 1
+     - 705 ms
+     - 2482 ms
+     - 169 ms
+     - 0.55 ms
+     - 560 s
+
+One group in an ``MDP2SplitEnv`` costs what the plain environment does, within the noise of the measurement. Many
+small groups suit controllers that are slower than the simulation, not training: stepping every one of 64 groups takes 9
+times as long as one simulation of the same worlds. A group takes about 0.14 s to build, so 4096 groups of one world
+take 9 minutes.
+
+An :class:`~isaaclab_experimental.mdp2.ExternalTerm` works in a group as in any environment: a group that waits for one
+runs between its graphs while the others replay theirs. ``verify_capture`` is not supported in an ``MDP2SplitEnv`` yet.
+
+
 Changing a task while it trains
 -------------------------------
 
