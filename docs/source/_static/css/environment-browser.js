@@ -182,6 +182,7 @@
             ["IsaacContrib-Velocity-Rough-MicroDuck", "rsl_rl", "", "", "backlash", "environment-previews/microduck_flat.jpg", {}, {}, {"||": [], "||backlash": []}],
             ["IsaacContrib-Velocity-Rough-UnitreeA1", "rsl_rl,skrl,sb3", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/a1_rough.jpg", {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["IsaacContrib-Velocity-Rough-UnitreeGo1", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environments/previews/locomotion/go1_rough.jpg", {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["IsaacContrib-Velocity-Trail-AnymalD-MDP2", "rsl_rl", "newton_mjwarp", "", "", "", {}, {}, {"newton_mjwarp||": [], "||": []}],
         ];
         // END-AUTO-GENERATED: environment-browser-task-rows
 
