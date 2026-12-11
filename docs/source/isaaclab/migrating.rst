@@ -119,7 +119,7 @@ When you instantiate an asset class from the ``isaaclab`` package (e.g., ``Artic
 
    # The factory pattern creates the appropriate backend implementation.
    # No import changes are needed — the same isaaclab imports work regardless of backend.
-   robot = Articulation(cfg=ArticulationCfg(...))
+   robot = Articulation(cfg=ArticulationCfg(...), sim=sim)
 
 The factory works by convention: for a class defined in ``isaaclab.assets.articulation``, it
 imports the matching class from the active backend package. The ``isaaclab_physx``,
@@ -1326,7 +1326,7 @@ Actuator group topology is configuration-time state. Add or remove a group on
 .. code-block:: python
 
    robot_cfg.actuators["gripper"] = ImplicitActuatorCfg(...)
-   robot = Articulation(robot_cfg)
+   robot = Articulation(robot_cfg, sim)
 
 At runtime, assignment to or deletion from ``robot.actuators`` raises :class:`TypeError`. Group
 membership, joint coverage, native binding, execution slices, and cached launches are
@@ -1679,7 +1679,7 @@ If you need to track sensor poses in world frame, please use a dedicated sensor 
        target_frames=[
            FrameTransformerCfg.FrameCfg(prim_path="{ENV_REGEX_NS}/Robot/sensor_link"),
        ],
-   ))
+   ), sim)
    sensor_pos = frame_transformer.data.target_pos_w
    sensor_quat = frame_transformer.data.target_quat_w
 
@@ -5086,7 +5086,7 @@ body fields are owned by :class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyPro
            physics_material=sim_utils.DeformableBodyMaterialCfg(poissons_ratio=0.4, youngs_modulus=1e5),
        ),
    )
-   cube_object = DeformableObject(cfg=cfg)
+   cube_object = DeformableObject(cfg=cfg, sim=sim)
 
 **After**:
 
@@ -5107,7 +5107,7 @@ body fields are owned by :class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyPro
            physics_material=PhysxDeformableBodyMaterialCfg(poissons_ratio=0.4, youngs_modulus=1e5),
        ),
    )
-   cube_object = DeformableObject(cfg=cfg)
+   cube_object = DeformableObject(cfg=cfg, sim=sim)
 
 .. rubric:: Removed Properties
 

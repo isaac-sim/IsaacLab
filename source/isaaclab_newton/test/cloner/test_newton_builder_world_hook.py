@@ -69,9 +69,8 @@ def test_copy_newton_clone_source_owns_mutable_geometry(monkeypatch):
     mesh = newton.Mesh(vertices=[(0, 0, 0), (1, 0, 0), (0, 1, 0)], indices=[0, 1, 2])
     source.add_shape_mesh(body, mesh=mesh)
     sim = SimpleNamespace(backend_manager=SimpleNamespace(get_clone_source_builders=lambda: {"/World/Source": source}))
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
 
-    copied = copy_newton_clone_source("/World/Source")
+    copied = copy_newton_clone_source("/World/Source", sim=sim)
 
     assert copied.shape_source[0] is not source.shape_source[0]
 
@@ -123,6 +122,7 @@ def test_explicit_global_import_uses_global_world(
     )
     sim = SimpleNamespace(
         backend_manager=manager,
+        stage=stage,
         device="cpu",
         cfg=SimpleNamespace(
             physics=NewtonCfg(load_visual_shapes=load_visual_shapes), physics_prim_path="/physicsScene", device="cpu"
@@ -137,7 +137,7 @@ def test_explicit_global_import_uses_global_world(
     monkeypatch.setattr(replicate_module, "_PER_WORLD_BUILDER_HOOKS", ())
 
     env_ids, mapping = np.arange(2, dtype=np.int64), np.empty((0, 2), dtype=np.bool_)
-    builder, _ = replicate_module.newton_physics_replicate(stage, (), (), env_ids, mapping, global_paths=global_paths)
+    builder, _ = replicate_module.newton_physics_replicate(sim, (), (), env_ids, mapping, global_paths=global_paths)
 
     assert [kwargs["root_path"] for kwargs in imports] == ["/physicsScene", *global_paths]
     assert all(kwargs["load_visual_shapes"] is expected for kwargs in imports[1:])

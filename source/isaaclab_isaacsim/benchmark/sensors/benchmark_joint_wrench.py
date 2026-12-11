@@ -70,7 +70,7 @@ def main() -> None:
             env_spacing=4.0,
             lazy_sensor_update=True,
         )
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

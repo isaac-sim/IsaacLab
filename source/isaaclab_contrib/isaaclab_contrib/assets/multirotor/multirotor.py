@@ -25,6 +25,8 @@ from isaaclab_contrib.utils.types import MultiRotorActions
 from .multirotor_data import MultirotorData
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .multirotor_cfg import MultirotorCfg
 
 # import logger
@@ -119,7 +121,7 @@ class Multirotor(Articulation):
             )
 
             # Create the multirotor instance
-            multirotor = instantiate(multirotor_cfg)
+            multirotor = instantiate(multirotor_cfg, sim)
 
     .. note::
         The allocation matrix maps individual thruster forces to a 6D wrench (3 forces + 3 torques)
@@ -143,13 +145,14 @@ class Multirotor(Articulation):
     attribute. They are used to compute the thruster commands during the :meth:`write_data_to_sim` function.
     """
 
-    def __init__(self, cfg: MultirotorCfg):
+    def __init__(self, cfg: MultirotorCfg, sim: SimulationContext):
         """Initialize the multirotor articulation.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
     """
     Properties

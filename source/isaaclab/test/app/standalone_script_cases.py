@@ -241,7 +241,8 @@ OVERRIDES = {
     ),
     # Cold Warp kernel and OVRTX shader caches take this demo past the default five-minute budget.
     "examples/bin_packing.py": ScriptOverride(startup_timeout=600.0),
-    "examples/heterogeneous_scene.py": ScriptOverride(args=("--num_task", "2")),
+    # One environment per default task, so every composed asset reaches the OVPhysX export.
+    "examples/heterogeneous_scene.py": ScriptOverride(args=("--num_envs", "21")),
     "examples/mpm/newton_mpm_granular.py": ScriptOverride(fixed_physics_backend="newton_mpm"),
     "examples/mpm/newton_mpm_twoway_coupling.py": ScriptOverride(
         args=("--max_steps", "2", "--voxel_size", "0.2"),

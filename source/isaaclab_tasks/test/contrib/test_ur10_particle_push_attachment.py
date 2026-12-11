@@ -39,7 +39,7 @@ def test_paddle_follows_wrist_after_cloning_and_joint_state_writes(device):
             setattr(scene_cfg, name, None)
 
     with build_simulation_context(sim_cfg=replace(SIM_CFG, device=device)) as sim:
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         robot = scene["robot"]
         wrist_id = robot.find_bodies("ee_link")[0][0]

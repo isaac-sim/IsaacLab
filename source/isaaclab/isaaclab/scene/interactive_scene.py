@@ -8,7 +8,6 @@ from __future__ import annotations
 import copy
 import logging
 import warnings
-import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +18,8 @@ if TYPE_CHECKING:
 
 import torch
 import warp as wp
+
+from pxr import UsdUtils
 
 # Note: This is a temporary import for the VisuoTactileSensorCfg class.
 # It will be removed once the VisuoTactileSensor class is added to the core Isaac Lab framework.
@@ -45,12 +46,11 @@ from ..assets import (
     VisualMaterialCfg,
 )
 from ..markers import VisualizationMarkers, VisualizationMarkersCfg
-from ..physics import PhysicsEvent, PhysicsManager
+from ..physics import PhysicsEvent
 from ..sensors import CameraCfg, ContactSensorCfg, FrameTransformerCfg, LidarCfg, SensorBase, SensorBaseCfg
 from ..sim import SimulationContext
 from ..sim.usd_export import UsdExporter
-from ..sim.utils.stage import get_current_stage, get_current_stage_id
-from ..utils import instantiate, string_to_callable, validate
+from ..utils import instantiate, validate
 from .interactive_scene_cfg import InteractiveSceneCfg
 
 if TYPE_CHECKING:
@@ -92,7 +92,7 @@ class InteractiveScene:
         from isaaclab.scene import InteractiveScene
 
         # create 128 environments
-        scene = InteractiveScene(cfg=MySceneCfg(num_envs=128))
+        scene = InteractiveScene(MySceneCfg(num_envs=128), sim)
 
         # access the robot from the scene
         robot = scene["robot"]
@@ -108,11 +108,12 @@ class InteractiveScene:
         for more details.
     """
 
-    def __init__(self, cfg: InteractiveSceneCfg):
+    def __init__(self, cfg: InteractiveSceneCfg, sim: SimulationContext):
         """Initializes the scene.
 
         Args:
             cfg: The configuration class for the scene.
+            sim: The simulation the scene belongs to.
         """
         validate(cfg)
         self.cfg = cfg
@@ -126,9 +127,9 @@ class InteractiveScene:
         self._surface_grippers = {}
         self._visual_materials = {}
         self._extras: dict[str, Asset | VisualizationMarkers] = {}
-        self.sim = SimulationContext.instance()
-        self.stage = get_current_stage()
-        self.stage_id = get_current_stage_id()
+        self.sim = sim
+        self.stage = sim.stage
+        self.stage_id = UsdUtils.StageCache.Get().GetId(sim.stage).ToLongInt()
         self.physics_backend = self.sim.backend_manager.backend_name
         self._physics_scene_path = None
         clone_cfg = self.cloner_cfg = copy.deepcopy(self.cfg.clone_cfg)
@@ -157,19 +158,18 @@ class InteractiveScene:
         # assets (order 10) write to it.
         self._usd_export_base = None
         if self.cfg.export_usd_path is not None:
-            scene = weakref.proxy(self)
-            self._usd_export_base_handle = self.sim.backend_manager.register_callback(
-                lambda payload: PhysicsManager.safe_callback_invoke(lambda: scene._read_usd_export_base()),
-                PhysicsEvent.PHYSICS_READY,
-                order=0,
+            # The registrations end when this scene is freed.
+            self.sim.backend_manager.register_callback(
+                self._read_usd_export_base, PhysicsEvent.PHYSICS_READY, order=0, owner=self
             )
             # A stopped simulation loads the stage again when it is ready.
-            self._usd_export_base_reset_handle = self.sim.backend_manager.register_callback(
-                lambda payload: PhysicsManager.safe_callback_invoke(lambda: setattr(scene, "_usd_export_base", None)),
-                PhysicsEvent.STOP,
-            )
+            self.sim.backend_manager.register_callback(self._clear_usd_export_base, PhysicsEvent.STOP, owner=self)
 
-    def _read_usd_export_base(self):
+    def _clear_usd_export_base(self, event) -> None:
+        """Forget the USD export's base; the stage loads again when a stopped simulation is ready."""
+        self._usd_export_base = None
+
+    def _read_usd_export_base(self, event) -> None:
         """Read the USD export's base; a failure is kept for :meth:`export_to_usd` rather than stopping the run."""
         if self._usd_export_base is not None:
             return  # Isaac Sim dispatches the event again after the assets have initialized, before any stop
@@ -316,12 +316,12 @@ class InteractiveScene:
     @property
     def physics_dt(self) -> float:
         """The physics timestep of the scene."""
-        return sim_utils.SimulationContext.instance().get_physics_dt()  # pyright: ignore [reportOptionalMemberAccess]
+        return self.sim.get_physics_dt()
 
     @property
     def device(self) -> str:
         """The device on which the scene is created."""
-        return sim_utils.SimulationContext.instance().device  # pyright: ignore [reportOptionalMemberAccess]
+        return self.sim.device
 
     @property
     def env_ns(self) -> str:
@@ -819,22 +819,17 @@ class InteractiveScene:
                 asset_cfg.env_spacing = self.cfg.env_spacing
                 self._terrain = instantiate(asset_cfg)
             elif isinstance(asset_cfg, ArticulationCfg):
-                self._articulations[asset_name] = instantiate(asset_cfg)
+                self._articulations[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, CableObjectCfg):
-                self._cable_objects[asset_name] = instantiate(asset_cfg)
+                self._cable_objects[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, DeformableObjectCfg):
-                self._deformable_objects[asset_name] = instantiate(asset_cfg)
+                self._deformable_objects[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, RigidObjectCfg):
-                self._rigid_objects[asset_name] = instantiate(asset_cfg)
+                self._rigid_objects[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, RigidObjectCollectionCfg):
-                self._rigid_object_collections[asset_name] = instantiate(asset_cfg)
+                self._rigid_object_collections[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, SurfaceGripperCfg):
-                gripper_type = asset_cfg.class_type
-                if isinstance(gripper_type, str):
-                    gripper_type = string_to_callable(gripper_type)
-                self._surface_grippers[asset_name] = (
-                    gripper_type(asset_cfg, sim=self.sim) if gripper_type is SurfaceGripper else gripper_type(asset_cfg)
-                )
+                self._surface_grippers[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, SensorBaseCfg):
                 # Update target frame path(s)' regex name space for FrameTransformer
                 if isinstance(asset_cfg, FrameTransformerCfg):
@@ -865,10 +860,12 @@ class InteractiveScene:
                             asset_cfg.contact_object_prim_path_expr, self._env_fmt
                         )
 
-                self._sensors[asset_name] = instantiate(asset_cfg)
+                self._sensors[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, VisualMaterialCfg):
-                self._visual_materials[asset_name] = instantiate(asset_cfg)
-            elif isinstance(asset_cfg, (VisualizationMarkersCfg, AssetBaseCfg)):
+                self._visual_materials[asset_name] = instantiate(asset_cfg, self.sim)
+            elif isinstance(asset_cfg, VisualizationMarkersCfg):
                 self._extras[asset_name] = instantiate(asset_cfg)
+            elif isinstance(asset_cfg, AssetBaseCfg):
+                self._extras[asset_name] = instantiate(asset_cfg, self.sim)
             else:
                 raise ValueError(f"Unknown asset config type for {asset_name}: {asset_cfg}")

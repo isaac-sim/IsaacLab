@@ -87,7 +87,7 @@ def main():
         with Timer(f"[#clones: {num_clones}] Asset: {args_cli.input}"):
             # Clone the scene
             with Timer(">>> Cloning time (scene creation)"):
-                instantiate(scene_cfg)
+                instantiate(scene_cfg, sim)
             # Play the simulator
             with Timer(">>> Setup time (sim.reset)"):
                 sim.reset()

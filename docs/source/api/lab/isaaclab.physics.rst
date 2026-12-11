@@ -15,6 +15,7 @@ The following classes are part of the public :mod:`isaaclab.physics` API.
 
    CallbackHandle
    CollisionGroupCfg
+   OwnedCallback
    PhysicsCfg
    PhysicsEvent
    PhysicsManager
@@ -25,6 +26,9 @@ The following classes are part of the public :mod:`isaaclab.physics` API.
 .. autoclass:: CollisionGroupCfg
    :members:
    :exclude-members: __init__
+
+.. autoclass:: OwnedCallback
+   :show-inheritance:
 
 .. autoclass:: PhysicsCfg
    :show-inheritance:

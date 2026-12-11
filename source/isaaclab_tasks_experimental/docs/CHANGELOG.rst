@@ -3,6 +3,17 @@ Changelog
 
 .. towncrier release notes start
 
+1.2.1 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Switched the MDP2 Cartpole and Cartpole Camera ``newton_kamino`` presets to split constraint coupling (SCC).
+  Revalidate policies trained with P-ADMM; use the original Isaac Lab and Newton revisions for exact reproduction.
+* Removed the ignored ``collision_group`` settings from task scenes.
+
+
 1.2.0 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~
 

@@ -146,7 +146,7 @@ def main() -> None:
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=(0.0, -18.0, 15.0), target=(0.0, 0.0, 0.0))
-        _scene = InteractiveScene(DominoSceneCfg(num_envs=1, env_spacing=1.0))
+        _scene = InteractiveScene(DominoSceneCfg(num_envs=1, env_spacing=1.0), sim)
         _apply_display_colors()
         sim.reset()
         print(
