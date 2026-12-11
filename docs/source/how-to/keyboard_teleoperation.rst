@@ -125,8 +125,8 @@ demonstrations easier for a policy to imitate. Select the device with ``--teleop
        --teleop_device spacemouse --visualizer newton
 
 Isaac Capture starts a device plugin with the session. The ``B``, ``P``, and ``R`` keys still work
-in the focused viewer window. The SpaceMouse has no resume button, so press ``B`` in the viewer
-window to continue after a reset. Buttons are sampled once per frame, so a very quick tap can be missed
+in the focused viewer window, and the SpaceMouse has no resume button of its own. Buttons are
+sampled once per frame, so a very quick tap can be missed
 when the simulation runs slowly; press again if the gripper or reset does not respond.
 
 .. list-table:: SpaceMouse
