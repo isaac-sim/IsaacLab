@@ -5,19 +5,18 @@ a spring-clip connector and a VBD cable. One end is fixed; the loose end starts
 physically grasped. The example inserts, releases, regrasps, presses the clip and
 extracts in one continuous simulation.
 Newton GL starts with the detailed gold switch front and all RJ45 ports, without
-the rack or surrounding data-center facility.
-Kit and Newton RTX default to the data-center USD and eight foreground racks
-through USD-only scene cloning. Scenery adds no physics bodies or colliders.
-Cinematic overlays remain local.
+the rack or surrounding data-center facility. Newton RTX composes the full
+data-center USD and eight foreground racks through USD-only scene cloning;
+this scenery adds no physics bodies or colliders. Cinematic overlays remain local.
 
 ```bash
 uv run isaaclab example sharpa-rj45
 uv run isaaclab example sharpa-rj45 --backdrop datacenter
 uv run --extra ovrtx isaaclab example sharpa-rj45 --viz newton_rtx
-uv run --extra isaacsim --extra video isaaclab example sharpa-rj45 --viz kit --video
+uv run --extra video isaaclab example sharpa-rj45 --video
 ```
 
-The defaults above use `--backdrop auto`. In Newton GL, `--backdrop datacenter`
+The default is `--backdrop auto`. In Newton GL, `--backdrop datacenter`
 loads one full rack without the facility.
 
 The default GL front is a prepared, self-contained USD with three material meshes;

@@ -83,6 +83,9 @@ runs:
         source/isaaclab/test/sim/test_urdf_converter.py \
         source/isaaclab/test/sim/test_mjcf_converter.py \
         -q -p no:cacheprovider
+      # A fresh process: a conversion above already registered the importer PhysX schemas, which
+      # would hide a URDF spawn failing once another prim has built the schema registry.
+      python -m pytest source/isaaclab/test/sim/test_spawn_from_files.py::test_spawn_urdf -q -p no:cacheprovider
       '
 
       runtime_identity="$(docker run --rm --entrypoint bash "$IMAGE_TAG" \

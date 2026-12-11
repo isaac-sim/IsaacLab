@@ -25,6 +25,8 @@ from ..sensor_base import SensorBase
 from .base_contact_sensor_data import BaseContactSensorData
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .contact_sensor_cfg import ContactSensorCfg
 
 
@@ -53,13 +55,14 @@ class BaseContactSensor(SensorBase):
     __backend_name__: str = "base"
     """The name of the backend for the contact sensor."""
 
-    def __init__(self, cfg: ContactSensorCfg):
+    def __init__(self, cfg: ContactSensorCfg, sim: SimulationContext):
         """Initializes the contact sensor object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         if cfg.history_length < 0:
             raise ValueError(f"History length must be greater than 0! Received: {cfg.history_length}")
 

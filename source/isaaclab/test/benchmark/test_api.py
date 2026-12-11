@@ -51,9 +51,6 @@ def test_training_request_builds_complete_cli() -> None:
         launcher=BenchmarkLauncherConfig(
             device="cuda:1",
             visualizers=(),
-            animation_recording=True,
-            animation_recording_start_time=1.5,
-            animation_recording_stop_time=3.0,
             kit_args="--ext-folder=/tmp/extensions",
         ),
     )
@@ -93,11 +90,6 @@ def test_training_request_builds_complete_cli() -> None:
         "schema,summary",
         "--device",
         "cuda:1",
-        "--anim_recording_enabled",
-        "--anim_recording_start_time",
-        "1.5",
-        "--anim_recording_stop_time",
-        "3.0",
         "--kit_args=--ext-folder=/tmp/extensions",
         "--resume",
         "presets=newton_mjwarp,newton_warp",

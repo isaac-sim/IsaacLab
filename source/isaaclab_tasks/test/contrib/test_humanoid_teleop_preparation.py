@@ -11,6 +11,7 @@ The public physics selectors for these tasks are covered in ``test/core/test_pre
 from __future__ import annotations
 
 from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
 
@@ -250,7 +251,7 @@ def test_prepared_task_spawn_callbacks_survive_public_config_roundtrip(monkeypat
             assert callable(string_to_callable(callback))
             path = f"/World/Asset_{index}"
             with sim_utils.use_stage(stage):
-                authored = Asset(AssetBaseCfg(prim_path=path, spawn=asset.spawn))
+                authored = Asset(AssetBaseCfg(prim_path=path, spawn=asset.spawn), SimpleNamespace(stage=stage))
             root = authored.prim
             assert root == stage.GetPrimAtPath(path)
             if asset is cfg.scene.packing_table:

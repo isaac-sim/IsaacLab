@@ -76,7 +76,7 @@ def setup_camera(device) -> tuple[sim_utils.SimulationContext, CameraCfg, float]
     sim: sim_utils.SimulationContext = sim_utils.SimulationContext(sim_cfg)
     # populate scene and declare a 1-env ClonePlan via InteractiveScene for OVRTXRenderer
     _populate_scene()
-    scene = InteractiveScene(_CameraSceneCfg(num_envs=1, env_spacing=2.0))
+    scene = InteractiveScene(_CameraSceneCfg(num_envs=1, env_spacing=2.0), sim)
     yield sim, camera_cfg, dt
     # Teardown
     del scene
@@ -91,7 +91,7 @@ def test_tiled_camera_deprecation_warning(setup_camera, device):
     sim, camera_cfg, dt = setup_camera
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        camera = TiledCamera(camera_cfg)
+        camera = TiledCamera(camera_cfg, sim)
         deprecation_warnings = [x for x in w if issubclass(x.category, DeprecationWarning)]
         assert len(deprecation_warnings) >= 1
         assert "TiledCamera is deprecated" in str(deprecation_warnings[0].message)

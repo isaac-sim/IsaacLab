@@ -252,7 +252,7 @@ Focused examples
          :width: 100%
          :alt: Three H2 Plus robots comparing cloth pulls in the Cloth Pull Challenge cantina.
 
-         Native Kit viewport with the three pull stations aligned and interior lighting enabled.
+         The three pull stations aligned, with interior lighting enabled.
 
       Three H2 Plus robots with SHARPA hands pull tablecloths at different speeds
       in the Cloth Pull Challenge cantina. Newton VBD simulates the cloth,
@@ -263,18 +263,6 @@ Focused examples
 
          uv run isaaclab example tablecloth --device cuda:0
 
-      Newton is the default visualizer. For the Isaac Sim RTX viewport,
-      install the ``isaacsim`` extra and select ``--visualizer kit``.
-
-      .. code-block:: bash
-
-         uv run --extra isaacsim isaaclab example tablecloth --device cuda:0 --visualizer kit
-
-      Kit videos: `five-speed overview
-      <https://github.com/user-attachments/assets/6a22e791-ed3c-4488-9853-6e8afdbcbcc2>`__
-      and `wider-side grasp and pull
-      <https://github.com/user-attachments/assets/27ac0365-e862-4d60-bd85-51f585a580d5>`__.
-
    .. grid-item-card:: Sharpa RJ45
 
       .. _sharpa-rj45-example:
@@ -283,7 +271,7 @@ Focused examples
          :width: 100%
          :alt: A SHARPA hand holding a green RJ45 connector at a GB300 switch port.
 
-         Kit preview with the full GB300 rack and data-center scenery.
+         Preview with optional GB300 rack visuals.
 
       A scripted Rizon 4s and SHARPA hand insert, release, regrasp and extract an
       RJ45 connector in one continuous simulation. The non-RL manager-based
@@ -294,8 +282,8 @@ Focused examples
          uv run isaaclab example sharpa-rj45
 
       The Newton visualizer starts in OpenGL with the detailed switch front and all RJ45 ports.
-      Add ``--backdrop datacenter`` for one full rack. ``--viz kit`` and
-      ``--viz newton_rtx`` load the full render-only data center
+      Add ``--backdrop datacenter`` for one full rack. A Newton window that starts in RTX
+      (``initial_renderer="rtx"``) loads the full render-only data center
       without adding physics geometry.
       Requires the external Rizon/SHARPA robot asset bundle; see the
       :download:`asset and recording setup <../../../source/isaaclab_tasks/isaaclab_tasks/contrib/gb300_sharpa_insertion/README.md>`.

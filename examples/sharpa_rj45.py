@@ -13,7 +13,7 @@ sequence. The managed dependencies include the Newton hydroelastic contact corre
 
     uv run isaaclab example sharpa-rj45
     uv run isaaclab example sharpa-rj45 --backdrop datacenter
-    uv run --extra isaacsim --extra video isaaclab example sharpa-rj45 --viz kit --video
+    uv run --extra video isaaclab example sharpa-rj45 --video
     uv run isaaclab example sharpa-rj45 --viz none
 
 """
@@ -79,7 +79,7 @@ def main() -> int:
     parser.add_argument("--video", action="store_true", help="Record with the standard task video recorder.")
     parser.add_argument(
         "--backdrop", choices=("auto", "datacenter"), default="auto",
-        help="Scenery: auto shows the gold switch front and RJ45 ports in GL, or the datacenter in Kit/RTX.",
+        help="Scenery: auto shows the gold switch front and RJ45 ports in GL, or the datacenter in Newton RTX.",
     )  # fmt: skip
     parser.add_argument(
         "--failure_tail_s", type=float, default=0.0, help="Simulate with held targets after a fault [s]."

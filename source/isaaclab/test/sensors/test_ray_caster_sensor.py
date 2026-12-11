@@ -111,11 +111,11 @@ def test_ray_alignment_modes(sim_ground):
             ray_alignment=alignment,
         )
 
-    sensor_upright = RayCaster(_ray_caster_cfg("/World/SensorUpright", "world"))
-    sensor_world = RayCaster(_ray_caster_cfg("/World/SensorWorld", "world"))
-    sensor_base = RayCaster(_ray_caster_cfg("/World/SensorBase", "base"))
-    sensor_world_offset = RayCaster(_cfg_with_offset("/World/SensorWorldY", "world"))
-    sensor_yaw_offset = RayCaster(_cfg_with_offset("/World/SensorYaw", "yaw"))
+    sensor_upright = RayCaster(_ray_caster_cfg("/World/SensorUpright", "world"), sim)
+    sensor_world = RayCaster(_ray_caster_cfg("/World/SensorWorld", "world"), sim)
+    sensor_base = RayCaster(_ray_caster_cfg("/World/SensorBase", "base"), sim)
+    sensor_world_offset = RayCaster(_cfg_with_offset("/World/SensorWorldY", "world"), sim)
+    sensor_yaw_offset = RayCaster(_cfg_with_offset("/World/SensorYaw", "yaw"), sim)
     sim.reset()
 
     dt = 0.01
@@ -180,7 +180,7 @@ def test_ray_caster_reset_resamples_drift(sim_ground):
 
     sim_utils.create_prim("/World/Sensor", "Xform", translation=(0.0, 0.0, 2.0))
     cfg = _ray_caster_cfg("/World/Sensor", "world")
-    sensor = RayCaster(cfg)
+    sensor = RayCaster(cfg, sim)
     sim.reset()
     sensor.reset()
     assert (sensor.drift.torch == 0.0).all()
@@ -263,7 +263,7 @@ def test_offset_does_not_affect_pos_w(sim_ground):
     )
 
     dt = 0.01
-    sensor = RayCaster(cfg)
+    sensor = RayCaster(cfg, sim)
     sim.reset()
     sensor.update(dt)
 
@@ -320,7 +320,7 @@ def test_ray_caster_tracks_physics_body_parent_motion(sim_ground):
     cube.CreateSizeAttr().Set(0.1)
     UsdPhysics.CollisionAPI.Apply(stage.GetPrimAtPath(cube_path))
 
-    sensor = RayCaster(_ray_caster_cfg(parent_path, "world"))
+    sensor = RayCaster(_ray_caster_cfg(parent_path, "world"), sim)
     sim.reset()
     sensor.update(dt, force_recompute=True)
     pos_before = sensor.data.pos_w.torch[0].clone()

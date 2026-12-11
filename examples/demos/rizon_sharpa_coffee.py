@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import math
-import os
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -30,16 +29,13 @@ def main() -> None:
     args, parser = _parse_args()
     video_stride = args.control_hz // args.video_fps
     cfg = _make_env_cfg(args, video_stride)
-    if args.headless:
-        # Kit's launcher resolves its app window from HEADLESS and the visualizer selection.
-        os.environ["HEADLESS"] = "1"
     with launch_simulation(cfg, args), ExitStack() as stack:
         from isaaclab_tasks.contrib.rizon_sharpa_coffee.demo_env import CoffeeDemoEnv
         from isaaclab_tasks.contrib.rizon_sharpa_coffee.rendering import CoffeeRendering
         from isaaclab_tasks.contrib.rizon_sharpa_coffee.scripted import CoffeeScoopDemo
 
-        # Launch owns the final display and recording producers, including Kit
-        # added for livestreaming. Resolve render allocation before scene construction.
+        # Launch owns the final display and recording producers. Resolve render allocation before scene
+        # construction. Only the OpenGL viewer uses Newton's imported visual shapes.
         cfg.sim.physics.load_visual_shapes = any(
             visualizer.backend.visualizer_type == "newton" and visualizer.backend.initial_renderer == "opengl"
             for visualizer in cfg.sim.visualizer_cfgs
@@ -120,9 +116,7 @@ def _parse_args():
     parser.add_argument("--render_samples", type=int, default=4)
     parser.add_argument("--max_steps", type=int, default=8000)
     parser.add_argument("--camera", choices=("follow", "fixed"), default="follow")
-    parser.add_argument(
-        "--backdrop", choices=("kitchen", "studio"), default="kitchen", help="Kit and RTX render backdrop."
-    )
+    parser.add_argument("--backdrop", choices=("kitchen", "studio"), default="kitchen", help="RTX render backdrop.")
     parser.add_argument("--video", action="store_true", help="Record an MP4 at 1x simulation speed.")
     parser.add_argument("--video_fps", type=int, choices=(25, 30, 50, 60, 100), default=None)
     parser.add_argument("--output_dir", type=Path, default=None)
@@ -146,8 +140,8 @@ def _parse_args():
         parser.error("--video_fps must divide the control rate (60 Hz at 120 Hz physics, otherwise 100 Hz).")
     if args.visualizer is None:
         args.visualizer = ["newton_rtx"]
-    if any(name not in ("newton", "newton_gl", "newton_rtx", "kit", "none") for name in args.visualizer):
-        parser.error("This demo's grain/surface presentation supports newton, newton_gl, newton_rtx, kit or none.")
+    if any(name not in ("newton", "newton_gl", "newton_rtx", "none") for name in args.visualizer):
+        parser.error("This demo's grain/surface presentation supports newton, newton_gl, newton_rtx or none.")
     if args.keep_open and args.headless:
         parser.error("--keep_open requires a desktop viewer.")
     if args.render_samples < 1:
@@ -156,13 +150,10 @@ def _parse_args():
 
 
 def _make_env_cfg(args, video_stride):
-    from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
-
     from isaaclab.visualizers import VisualizerCfg, WindowCfg
 
     from isaaclab_tasks.contrib.rizon_sharpa_coffee.demo_env_cfg import (
         CoffeeDemoEnvCfg,
-        CoffeeKitBackendCfg,
         CoffeeVisualizerCfg,
     )
 
@@ -223,27 +214,9 @@ def _make_env_cfg(args, video_stride):
                 },
             )
         ),
-        view.replace(
-            enable_markers=False,
-            enable_live_plots=False,
-            backend=CoffeeKitBackendCfg(
-                backdrop=args.backdrop,
-                render_settings=IsaacRtxRendererGlobalSettingsCfg(
-                    enable_translucency=True,
-                    max_bounces=12,
-                    split_glass=False,
-                    carb_settings={
-                        "/rtx/rtpt/spp": args.render_samples,
-                        "/rtx/rtpt/extraSpecularAndTransmissiveBounces": 8,
-                    },
-                ),
-            ),
-        ),
     ]
-    if args.backdrop == "kitchen":
-        # The kitchen framing applies to the Kit view and to the Newton view when it starts in RTX.
-        for visualizer in cfg.sim.visualizer_cfgs[0 if "newton_rtx" in args.visualizer else 1 :]:
-            visualizer.eye, visualizer.lookat = (0.86, -0.61, 0.70), (0.53, -0.03, 0.10)
+    if args.backdrop == "kitchen" and "newton_rtx" in args.visualizer:
+        cfg.sim.visualizer_cfgs[0].eye, cfg.sim.visualizer_cfgs[0].lookat = (0.86, -0.61, 0.70), (0.53, -0.03, 0.10)
     return cfg
 
 
