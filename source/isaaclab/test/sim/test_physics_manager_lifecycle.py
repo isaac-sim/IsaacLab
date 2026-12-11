@@ -454,13 +454,12 @@ def test_simulations_coexist_and_close_on_their_own():
     from isaaclab.sim import SimulationContext
 
     sim_utils.create_new_stage()
-    simulations = [SimulationContext(sim_utils.SimulationCfg(device="cpu"))]
-    simulations.append(SimulationContext(sim_utils.SimulationCfg(device="cpu")))
+    simulations = [SimulationContext(sim_utils.SimulationCfg(device="cpu")) for _ in range(2)]
     first, second = simulations
     cache = UsdUtils.StageCache.Get()
     try:
         assert SimulationContext.instance() is second
-        assert first.stage is not second.stage
+        assert first.stage != second.stage
         simulations.remove(first)
         first.close()
         # Closing another simulation leaves the current one, and its stage, as they are.
