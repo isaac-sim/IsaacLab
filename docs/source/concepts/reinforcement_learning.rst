@@ -433,10 +433,22 @@ The task and distillation configuration determine which observations are
 available to the teacher and student. Make sure the checkpoint was produced by
 a compatible teacher configuration.
 
-Tasks whose default agent is already a distillation runner, such as
-``Isaac-Velocity-Rough-G1-Depth-Student``, need only ``--checkpoint``; the
-:doc:`G1 visual locomotion guide </source/policy_deployment/07_g1_sim2real/training_and_deploying_a_g1_visual_locomotion_policy>`
-names its teacher task.
+``Isaac-Velocity-Rough-G1-Depth-Student`` uses a distillation runner by
+default, so it needs only ``--checkpoint``. Its teacher task is
+``Isaac-Velocity-Rough-G1-29DoF``, which saves checkpoints under
+``logs/rsl_rl/g1_rough_teacher/<run>/``:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library rsl_rl \
+       --task Isaac-Velocity-Rough-G1-29DoF
+
+   uv run isaaclab train --rl_library rsl_rl \
+       --task Isaac-Velocity-Rough-G1-Depth-Student \
+       --checkpoint logs/rsl_rl/g1_rough_teacher/<run>/model_<iteration>.pt
+
+The :doc:`G1 visual locomotion guide </source/policy_deployment/07_g1_sim2real/training_and_deploying_a_g1_visual_locomotion_policy>`
+continues this pipeline through export and deployment.
 
 skrl multi-agent training
 ~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -710,6 +710,14 @@ def update_environment_browser(app):
     subprocess.run([sys.executable, tool], check=True)
 
 
+def add_select_picker(app, pagename, templatename, context, doctree):
+    """Add the searchable picker's files to a page with a ``<select data-select-picker>``."""
+    if "data-select-picker" in context.get("body", ""):
+        app.add_css_file("css/select-picker.css")
+        app.add_js_file("css/select-picker.js")
+
+
 def setup(app):
     app.connect("autodoc-skip-member", skip_member)
+    app.connect("html-page-context", add_select_picker)
     app.connect("builder-inited", update_environment_browser)

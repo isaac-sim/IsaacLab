@@ -1,0 +1,109 @@
+/*
+ * Copyright (c) 2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+ * All rights reserved.
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
+/* The docs picker drawn by select-picker.js: a text box with a chevron in place of the hidden select, and the list
+   under it, in the page. */
+.select-picker {
+    position: relative;
+    font-size: 0.875rem;
+}
+
+.select-picker-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 2.4rem;
+    padding: 0.35rem 2rem 0.35rem 0.6rem;
+    border: 1px solid var(--environment-border, var(--pst-color-border));
+    border-radius: 6px;
+    color: var(--pst-color-text-base);
+    background: var(--pst-color-background);
+    font: inherit;
+}
+
+.select-picker::after {
+    position: absolute;
+    top: 50%;
+    right: 0.75rem;
+    width: 0.45rem;
+    height: 0.45rem;
+    border: solid var(--pst-color-text-muted);
+    border-width: 0 2px 2px 0;
+    content: "";
+    pointer-events: none;
+    transform: translateY(-70%) rotate(45deg);
+}
+
+.select-picker-input::placeholder {
+    color: var(--pst-color-text-base);
+    opacity: 0.6;
+}
+
+.select-picker-list {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 4px);
+    left: 0;
+    box-sizing: border-box;
+    width: 100%;
+    max-height: min(24rem, 60vh);
+    padding: 0.25rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--pst-color-border);
+    border-radius: 6px;
+    background: var(--pst-color-background);
+    box-shadow: 0 6px 24px rgb(0 0 0 / 18%);
+}
+
+.select-picker-group {
+    padding: 0.5rem 0.5rem 0.25rem;
+    color: var(--pst-color-text-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.select-picker-option {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    padding: 0.4rem 0.5rem;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.select-picker-option:hover,
+.select-picker-option[aria-selected="true"] {
+    background: color-mix(in srgb, var(--pst-color-primary) 14%, transparent);
+}
+
+.select-picker-empty {
+    padding: 0.5rem;
+    color: var(--pst-color-text-muted);
+}
+
+.select-picker-thumb {
+    grid-row: span 2;
+    width: 3rem;
+    height: 2.25rem;
+    margin-right: 0.6rem;
+    object-fit: cover;
+    border-radius: 4px;
+    background: var(--pst-color-surface);
+}
+
+/* Task names that share a long prefix differ only at the end, so a name wraps rather than being cut short. */
+.select-picker-label {
+    grid-column: 2;
+    overflow-wrap: anywhere;
+}
+
+.select-picker-detail {
+    grid-column: 2;
+    color: var(--pst-color-text-muted);
+    font-size: 0.8em;
+}

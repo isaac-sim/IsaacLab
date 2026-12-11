@@ -1282,7 +1282,7 @@ def main() -> None:
         broad_phase="sap",
         # Identical, separated lanes need linear capacity, not shapes * particles.
         soft_contact_max=65_536 * len(speeds),
-        soft_contact_margin=0.008,
+        soft_contact_gap=0.008,
         enable_rigid_soft_full_surface_contact=True,
     )
     solver_cfg = VBDSolverCfg(
