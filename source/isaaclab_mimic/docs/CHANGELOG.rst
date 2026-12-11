@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+2.2.2 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed data generation progress output writing terminal escape codes into logs and pipes. Progress reports now
+  append plain text in both terminals and redirected output.
+
+
 2.2.1 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~
 

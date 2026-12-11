@@ -3,6 +3,20 @@ Changelog
 
 .. towncrier release notes start
 
+21.0.1 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Newton neural actuators running their network up to about twice as slowly at large environment counts. Their
+  Warp-NN kernels adapt to the actuator count again, and compile without libmathdx GEMMs so that a new environment
+  count still compiles quickly.
+* Hid Newton's texture fallback warnings from task logs. Newton renders without these textures, so the warnings for
+  metallic and roughness texture inputs, colliders without matching UVs, and UDIM textures that Kit's asset resolver
+  percent-encodes are not actionable. Other texture load failures still warn.
+
+
 21.0.0 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~~
 

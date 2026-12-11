@@ -3,6 +3,22 @@ Changelog
 
 .. towncrier release notes start
 
+15.1.2 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the Kit launcher to use ``cuda:0`` when neither ``--device`` nor a simulation configuration selects a device.
+
+Fixed
+^^^^^
+
+* Fixed redundant app updates during headless Kit video capture by deferring to the Kit visualizer.
+* Fixed Isaac RTX camera captures returning the frame rendered before a pose write in the same physics step. The
+  render update now also keys on the scene-data transform timestamp that pose writes advance.
+
+
 15.1.1 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~~
 
