@@ -148,7 +148,7 @@ def test_exported_asset_root_constants_follow_china_storage_profile(monkeypatch)
 class _AssetServer:
     """Serve a directory over local HTTP with ETags, recording the requests it answers."""
 
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path) -> None:
         self.directory = directory
         self.requests: list[tuple[str, str]] = []
         self.validators: dict[str, str] = {}
@@ -156,23 +156,23 @@ class _AssetServer:
         self.failing: set[str] = set()
         """URL paths whose downloads fail with a server error."""
         self._offline = threading.Event()
-        self._connections: set = set()
+        self._connections: set[socket.socket] = set()
         server = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
-            def log_message(self, format, *args):
+            def log_message(self, format: str, *args: object) -> None:
                 pass
 
-            def setup(self):
+            def setup(self) -> None:
                 super().setup()
                 server._connections.add(self.connection)
 
-            def do_HEAD(self):
+            def do_HEAD(self) -> None:
                 server._respond(self, body=False)
 
-            def do_GET(self):
+            def do_GET(self) -> None:
                 server._respond(self, body=True)
 
         self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
