@@ -3,7 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-
 """Sub-module that defines the host-server where assets and resources are stored.
 
 By default, we use the Isaac Sim Nucleus Server for hosting assets and resources. This makes
@@ -231,9 +230,9 @@ def unmirror_file_path(path: str) -> str:
 def check_file_path(path: str) -> Literal[0, 1, 2]:
     """Checks if a file exists on the Nucleus Server or locally.
 
-    A remote file the server reports missing does not exist, even when an earlier version of it is cached. While the
-    server cannot be reached, a remote file exists when the asset cache holds the last version it proved. The check
-    never downloads the file.
+    A remote file the server reports missing does not exist, even when an earlier version of it is cached or was lent
+    earlier in the process; a lent file stays valid until the process exits. While the server cannot be reached, a
+    remote file exists when the asset cache holds the last version it proved. The check never downloads the file.
 
     Args:
         path: The path to the file.
@@ -293,7 +292,8 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
     Remote files are served from the local asset cache, which checks a file against the server and downloads it only
     when it does not hold the server's version. Without a download directory, the returned file is borrowed until the
     process or Kit exits: do not modify it, and copy it to change it. Later retrievals in the process reuse the
-    borrowed files without asking the server again. Use :func:`lease_file_path` to release the files earlier. With a
+    borrowed files without asking the server again, even when the server has changed or deleted them since. Use
+    :func:`lease_file_path` to release the files earlier. With a
     download directory, remote files and rewritten USD layers are saved there as independent files that outlive the
     process.
 
