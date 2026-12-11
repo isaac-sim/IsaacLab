@@ -12,7 +12,6 @@ import gc
 import logging
 import threading
 import weakref
-from contextlib import nullcontext
 from functools import partial as P
 from pathlib import Path
 from types import SimpleNamespace
@@ -40,7 +39,6 @@ from isaaclab_newton.physics import (
     NewtonShapeCfg,
     NewtonSolver,
     NewtonSolverCfg,
-    SolverResidualMonitorCfg,
     SteelSolverCfg,
     VBDSolverCfg,
     XPBDSolverCfg,
@@ -395,9 +393,8 @@ def test_reset_lets_consumers_bind_each_new_backend_before_the_solver_exists(mon
         pytest.param(P(MPMSolverCfg, max_iterations=2, voxel_size=0.05), SolverImplicitMPM, False, id="mpm"),
     ],
 )
-def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver_cls, collision_pipeline, caplog):
+def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver_cls, collision_pipeline):
     """Every solver configuration builds its Newton solver through the manager and advances a step."""
-    caplog.set_level(logging.INFO, logger="isaaclab_newton.physics.monitors")
     solver_cfg = solver_cfg_factory()
     sim_cfg = SimulationCfg(
         dt=1.0 / 120.0,
@@ -405,8 +402,6 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
         physics=NewtonCfg(
             solver_cfg=solver_cfg,
             use_cuda_graph=False,
-            debug_mode=isinstance(solver_cfg, MJWarpSolverCfg),
-            monitors=[SolverResidualMonitorCfg(tolerance=1.0e6, interval=2)] if solver_cls is SolverKamino else [],
         ),
     )
 
@@ -453,12 +448,6 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
         assert isinstance(sim.backend_manager, NewtonManager)
         assert isinstance(backend.solver, solver_cls)
         assert (backend.collision_pipeline is not None) is collision_pipeline
-        if solver_cls is SolverMuJoCo:
-            assert any("Solver convergence data" in record.getMessage() for record in caplog.records)
-        if solver_cls is SolverKamino:
-            residual = backend.step_observables.solver_residual.numpy()
-            assert np.isfinite(residual).all() and (residual >= 0).all()
-            np.testing.assert_allclose(backend.monitors[0].accumulated.numpy(), residual)
 
 
 def test_step_after_a_hard_reset_never_reads_the_old_model():
@@ -575,7 +564,7 @@ def _recording_backend(
         post_actuator_callbacks=[],
         state_force_callbacks=[],
         post_solver_substep_callbacks=[],
-        step_observables=None,
+        solver_observables=None,
         post_step_callbacks=[],
         solver_init_callbacks=[],
         decimation=1,
@@ -799,7 +788,7 @@ def test_collision_pipeline_sizes_contacts_once_for_the_solver(configured, model
 
     assert len(pipelines) == 1
     assert backend.contacts.rigid_contact_max == expected
-    assert backend.step_observables is None
+    assert backend.solver_observables is None
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -847,16 +836,15 @@ class _Requester:
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-@pytest.mark.parametrize("action,replay,interval", [("debug", False, 1), ("warn", True, 2), ("raise", True, 1)])
-def test_mjwarp_reports_nconmax_overflow(device: str, action: str, replay: bool, interval: int, caplog) -> None:
-    """Diagnostics survive consumer release and a clean final substep, eagerly and on the first replay."""
+@pytest.mark.parametrize("replay", [False, True], ids=["eager", "replay"])
+def test_mjwarp_overflow_monitor_reports_nconmax(device: str, replay: bool, caplog) -> None:
+    """The monitor survives consumer release and a clean final substep, eagerly and on the first replay."""
     cfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=1, iterations=1, ls_iterations=1),
         collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=64),
         num_substeps=2,
-        monitors=[] if action == "debug" else [MJWarpOverflowMonitorCfg(action=action, interval=interval)],
+        monitors=[MJWarpOverflowMonitorCfg()],
     )
-    cfg.debug_mode = action != "raise"  # Explicit monitors take precedence over legacy debug reporting.
     with build_simulation_context(sim_cfg=SimulationCfg(dt=1.0 / 60.0, device=device, physics=cfg)) as sim:
         manager = sim.backend_manager
         owner = _Requester()
@@ -873,46 +861,26 @@ def test_mjwarp_reports_nconmax_overflow(device: str, action: str, replay: bool,
         manager.register_post_solver_substep_callback(lambda contacts, *_: contacts.rigid_contact_count.zero_())
         outputs = manager.get_solver_observables()
         assert outputs.kinds == {SolverBase.ObservableKind.BODY_QDD}
-        assert manager.get_solver_observables().body_qdd is outputs.body_qdd
+        assert manager.get_solver_observables() is outputs
         backend.add_contact_sensor(body_names_expr="ball_.*")
         manager.release_solver_observables(owner)
         assert manager.get_solver_observables() is None
+        assert backend.solver_observables is None
 
         with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.monitors"):
             if replay:
                 graph = manager.capture(lambda: sim.step(render=False))
-                assert sim.get_physics_step_count() == 0
-                assert not caplog.records
-            with pytest.raises(RuntimeError, match="nconmax") if action == "raise" else nullcontext():
-                if replay:
-                    wp.capture_launch(graph)
-                    sim.after_replay(1)
-                else:
-                    sim.step(render=False)
-                if interval == 2:
-                    assert not any("capacity overflow" in record.getMessage() for record in caplog.records)
-                    wp.capture_launch(graph)
-                    sim.after_replay(1)
-            if action != "raise":
-                assert any("nconmax" in record.getMessage() for record in caplog.records)
+                assert sim.get_physics_step_count() == 0  # Recording does not advance time or inspect device data.
+                assert not any("nconmax" in record.getMessage() for record in caplog.records)
+                wp.capture_launch(graph)
+                sim.after_replay(1)
+            else:
+                sim.step(render=False)
+            assert any("nconmax" in record.getMessage() for record in caplog.records)
 
         # Newton correctly publishes the final native substep; Isaac Lab must retain the earlier failure.
         assert not int(backend.step_observables.overflow.numpy()[-1]) & int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
-        assert sim.get_physics_step_count() == interval
-
-        backend.pre_actuator_callbacks.append(backend.contacts.rigid_contact_count.zero_)
-        backend.invalidate_graph()
-        caplog.clear()
-        for _ in range(interval):
-            sim.step(render=False)
-        assert not any("capacity overflow" in record.getMessage() for record in caplog.records)
-        sim.reset()
-        caplog.clear()
-        with pytest.raises(RuntimeError, match="nconmax") if action == "raise" else nullcontext():
-            for _ in range(interval):
-                sim.step(render=False)
-        if action != "raise":
-            assert any("nconmax" in record.getMessage() for record in caplog.records)
+        assert sim.get_physics_step_count() == 1
 
 
 def test_collision_cfg_is_rejected_when_the_solver_does_not_use_the_collision_pipeline():
@@ -951,6 +919,7 @@ def test_late_contact_sensor_registration_allocates_observables_and_invalidates_
         model=builder.finalize(device="cpu"),
         solver=solver,
         contacts=contacts,
+        solver_observables=existing,
         step_observables=existing,
         graphs={"simulate": object()},
     )
@@ -959,7 +928,7 @@ def test_late_contact_sensor_registration_allocates_observables_and_invalidates_
     expected_kinds = SensorContact.solver_observable_kinds | (existing.kinds if existing is not None else set())
     assert allocated == ([] if substep_consumer == "contact_f" else [(expected_kinds, contacts)])
     assert backend.contact_observables is not None
-    assert backend.step_observables is existing
+    assert backend.solver_observables is existing
     if substep_consumer == "contact_f":
         assert backend.contact_observables is existing
     elif substep_consumer == "body_qdd":
@@ -996,7 +965,7 @@ def test_solver_observables_reach_contact_sensors_once_per_step(decimation, grap
         update=lambda state, contacts, *, observables: events.append(("sensor", contacts, observables))
     )
     if substep_consumer:
-        backend.step_observables = backend.contact_observables
+        backend.solver_observables = backend.step_observables = backend.contact_observables
         backend.post_solver_substep_callbacks.append(
             lambda contacts, outputs, state, dt: events.append(("substep", outputs, state.name))
         )

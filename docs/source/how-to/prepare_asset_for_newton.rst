@@ -174,7 +174,7 @@ randomization, and the same action sequence in both backends. Localize the failu
 #. In dense scenes, compare the busiest environment with per-environment contact and constraint
    capacities.
 
-Add ``MJWarpConvergenceMonitorCfg()`` to ``NewtonCfg.monitors`` to inspect iteration-cap usage. Increase overflowing capacity first;
-change convergence settings only after the asset, reset, controller, contact model, and capacities
-are valid. Keep the smallest fixed-state reproduction and record the first non-finite quantity so
+Add ``MJWarpConvergenceMonitorCfg()`` to ``NewtonCfg.monitors`` to inspect iteration-cap usage.
+Increase overflowing capacity first; change convergence settings only after the asset, reset,
+controller, contact model, and capacities are valid. Keep the smallest fixed-state reproduction and record the first non-finite quantity so
 later changes can be compared one at a time.

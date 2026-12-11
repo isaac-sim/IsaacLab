@@ -35,13 +35,12 @@ from isaaclab_newton.physics import (
     MPMSolverCfg,
     NewtonCfg,
     NewtonManager,
-    SolverResidualMonitorCfg,
     SteelSolverCfg,
     VBDSolver,
     VBDSolverCfg,
     XPBDSolverCfg,
 )
-from isaaclab_newton.physics.monitors import MJWarpConvergenceMonitor, MJWarpOverflowMonitor, SolverResidualMonitor
+from isaaclab_newton.physics.monitors import MJWarpConvergenceMonitor, MJWarpOverflowMonitor
 from isaaclab_newton.physics.mpm_solver import _make_solver_config, implicit_mpm_solvers, mpm_supports_graph_capture
 from isaaclab_newton.physics.newton_builder import register_builder_attributes
 from isaaclab_newton.physics.newton_solver import solver_kwargs
@@ -253,37 +252,44 @@ def test_mujoco_cpu_reports_an_explicit_mode_instead_of_applying_it(caplog):
     assert any("already reproducible" in record.getMessage() for record in caplog.records)
 
 
-def test_mjwarp_reports_only_new_capacity_overflows(caplog) -> None:
-    """Name exhausted buffers once, count only newly affected worlds, and exclude iteration limits."""
+def test_monitor_configs_validate_policies_and_translate_debug_mode():
+    """Invalid policies and unsupported solvers fail validation; deprecated debug mode becomes default monitors."""
     for invalid in (
-        SolverResidualMonitorCfg(tolerance=-1),
-        SolverResidualMonitorCfg(tolerance=float("nan")),
         MJWarpOverflowMonitorCfg(interval=0),
         MJWarpOverflowMonitorCfg(action="ignore"),
-        NewtonCfg(monitors=[MJWarpConvergenceMonitorCfg(entry="missing")]),
         NewtonCfg(solver_cfg=XPBDSolverCfg(), monitors=[MJWarpConvergenceMonitorCfg()]),
+        NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_cpu=True), monitors=[MJWarpOverflowMonitorCfg()]),
     ):
         with pytest.raises(ValueError):
             invalid.validate()
+    for solver_cfg, expected in ((MJWarpSolverCfg(), 2), (XPBDSolverCfg(), 0)):
+        cfg = NewtonCfg(solver_cfg=solver_cfg, debug_mode=True)
+        with pytest.warns(FutureWarning, match="debug_mode is deprecated"):
+            cfg.validate()
+        assert len(cfg.monitors) == expected
+    explicit = [MJWarpOverflowMonitorCfg(action="raise")]
+    cfg = NewtonCfg(debug_mode=True, monitors=explicit)
+    with pytest.warns(FutureWarning):
+        cfg.validate()
+    assert cfg.monitors == explicit
 
+
+def test_mjwarp_overflow_monitor_reports_only_new_capacity_overflows(caplog) -> None:
+    """Name exhausted buffers once, count only newly affected worlds, and exclude iteration limits."""
     _, mujoco_warp = SolverMuJoCo.import_mujoco()
     limits = int(mujoco_warp.OverflowType.ITERATIONS | mujoco_warp.OverflowType.LS_ITERATIONS)
     nconmax = int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
     pipeline = int(SolverMuJoCo.OverflowBits.CONTACT_PIPELINE)
     constraints = int(mujoco_warp.OverflowType.NEFC | mujoco_warp.OverflowType.NJMAX_NNZ)
-    inputs = SimpleNamespace(overflow=wp.zeros(3, dtype=wp.int32, device="cpu"))
-    monitor = MJWarpOverflowMonitor(MJWarpOverflowMonitorCfg(), SolverMuJoCo, inputs, 0)
-    masks = inputs.overflow
-    masks.assign(np.array([limits, 0, 0], dtype=np.int32))
+    masks = wp.zeros(3, dtype=wp.int32, device="cpu")
+    monitor = MJWarpOverflowMonitor(MJWarpOverflowMonitorCfg(), SolverMuJoCo, SimpleNamespace(overflow=masks), 0)
     with caplog.at_level(logging.WARNING, logger=monitors_module.__name__):
-        monitor.sample(None, None, None, 0.01)
-        monitor.report(1)
-        assert not caplog.records
-        masks.assign(np.array([nconmax | limits, constraints, 0], dtype=np.int32))
-        monitor.sample(None, None, None, 0.01)
-        monitor.report(2)
-        monitor.sample(None, None, None, 0.01)
-        monitor.report(3)
+        for step, values in enumerate(
+            ([limits, 0, 0], [nconmax | limits, constraints, 0], [nconmax | limits, constraints, 0]), start=1
+        ):
+            masks.assign(np.array(values, dtype=np.int32))
+            monitor.sample(None, None, None, 0.01)
+            monitor.report(step)
         assert len(caplog.records) == 1
         first = caplog.records[0].getMessage()
         assert "nconmax" in first and "constraint rows (njmax)" in first and "njmax_nnz" in first
@@ -298,42 +304,30 @@ def test_mjwarp_reports_only_new_capacity_overflows(caplog) -> None:
     assert "1 local worlds; global world: True" in second
 
 
-@pytest.mark.parametrize("measurement", ["residual", "iterations"])
-def test_solver_monitor_keeps_early_failures(measurement, caplog):
-    """Retain early peaks, including NaNs, and consume each reported batch exactly once."""
-    if measurement == "residual":
-        cfg = SolverResidualMonitorCfg(tolerance=0.1)
-        current = wp.array([0.3, float("nan"), 0.0], dtype=wp.float32, device="cpu")
-        monitor = SolverResidualMonitor(cfg, None, SimpleNamespace(solver_residual=current), 17)
-        expected = [0.3, float("inf"), 0.0]
-    else:
-        cfg = MJWarpConvergenceMonitorCfg()
-        current = wp.array([3, 4, 0], dtype=wp.int32, device="cpu")
-        solver = SimpleNamespace(
-            use_mujoco_cpu=False,
-            mjw_data=SimpleNamespace(solver_niter=current),
-            mjw_model=SimpleNamespace(opt=SimpleNamespace(iterations=2)),
-        )
-        monitor = MJWarpConvergenceMonitor(cfg, solver, None, 17)
-        expected = [3, 4, 0]
+def test_mjwarp_convergence_monitor_keeps_peaks_until_a_due_report(caplog):
+    """Retain each world's peak across substeps, report on the interval, and consume each batch once."""
+    niter = wp.array([3, 4, 0], dtype=wp.int32, device="cpu")
+    solver = SimpleNamespace(
+        mjw_data=SimpleNamespace(solver_niter=niter), mjw_model=SimpleNamespace(opt=SimpleNamespace(iterations=4))
+    )
+    cfg = MJWarpConvergenceMonitorCfg(interval=2)
+    monitor = MJWarpConvergenceMonitor(cfg, solver, None, 17)
     monitor.sample(None, None, None, 0.01)
-    current.zero_()
+    niter.zero_()
     monitor.sample(None, None, None, 0.01)
-    np.testing.assert_allclose(monitor.accumulated.numpy(), expected)
+    np.testing.assert_array_equal(monitor.accumulated.numpy(), [3, 4, 0])
     with caplog.at_level(logging.WARNING, logger=monitors_module.__name__):
-        monitor.report(17)
+        monitor.report(18)
         assert not caplog.records
-        monitor.report(18)
-        monitor.report(18)
-    assert len(caplog.records) == 1
-    message = "2 local worlds; global world: False" if measurement == "residual" else "max_iter=4"
-    assert message in caplog.records[0].getMessage()
-    cfg.action = "raise"
-    current.fill_(5)
-    monitor.sample(None, None, None, 0.01)
-    with pytest.raises(RuntimeError):
         monitor.report(19)
-    monitor.report(20)
+        monitor.report(19)
+    assert len(caplog.records) == 1
+    assert "4-iteration limit in 1 worlds" in caplog.records[0].getMessage()
+    cfg.action = "raise"
+    niter.fill_(4)
+    monitor.sample(None, None, None, 0.01)
+    with pytest.raises(RuntimeError, match="iteration limit"):
+        monitor.report(21)
 
 
 # ----- Kamino ------------------------------------------------------------------------------

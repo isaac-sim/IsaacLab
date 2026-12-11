@@ -165,6 +165,8 @@ class NewtonSolver:
     def init_state(self, state: State) -> None:
         """Initialize solver-owned buffers of a double-buffered solver's output state."""
 
+    # ----- Capabilities -----
+
     def applies_body_forces(self) -> bool:
         """Whether the solver consumes applied rigid-body forces from :attr:`newton.State.body_f`."""
         return True

@@ -356,7 +356,7 @@ def test_fixed_joint_selection(sim, monkeypatch, root_type):
     monkeypatch.setattr(sim.backend_manager, "views", views)
     observables = SolverFeatherstone(model).observables({SolverBase.ObservableKind.BODY_PARENT_F})
     backend = SimpleNamespace(
-        model=model, state_0=state, solver=None, step_observables=observables, solver_init_callbacks=[]
+        model=model, state_0=state, solver=None, solver_observables=observables, solver_init_callbacks=[]
     )
     monkeypatch.setattr(sim.backend_manager, "backend", backend)
     monkeypatch.setattr(sensor_module.BaseJointWrenchSensor, "_initialize_impl", lambda self: None)

@@ -473,8 +473,10 @@ class NewtonBackend:
             Callable[[Contacts | None, SolverBase.Observables | None, State, float], None]
         ] = []
         """Run after each solve, before output-state swapping and force clearing."""
+        self.solver_observables: SolverBase.Observables | None = None
+        """Consumer-requested outputs populated by every substep, or ``None``."""
         self.step_observables: SolverBase.Observables | None = None
-        """Outputs required on every substep by consumers and monitors, or ``None``."""
+        """Consumer and monitor outputs populated by every substep, or ``None``."""
         self.monitors: list[NewtonMonitor] = []
         """Configured observable consumers, with the same lifetime as the native solver."""
         self.post_step_callbacks: list[Callable[[], None]] = []
@@ -501,7 +503,7 @@ class NewtonBackend:
         if self.cfg is not None:
             self.solver = self.solver_ops = self.collision_pipeline = self.contacts = self.contact_observables = None
             self.actuators = None
-            self.staged_body_f = self.capture = self.step_observables = None
+            self.staged_body_f = self.capture = self.solver_observables = self.step_observables = None
             self.monitors = []
             self.post_solver_substep_callbacks = []
             self.graphs = {}
@@ -529,7 +531,6 @@ class NewtonBackend:
             step: Completed physics steps at construction, anchoring monitor deadlines.
             observable_kinds: Solver output kinds to allocate before solver-init callbacks bind their consumers.
         """
-        monitor_cfgs = self.cfg.resolve_monitors()
         solver_cfg, mode = self.cfg.solver_cfg, self.deterministic_mode
         if mode > (max_mode := solver_cfg.class_type.max_deterministic_mode):
             raise ValueError(
@@ -556,15 +557,15 @@ class NewtonBackend:
         if not ops.single_state:
             ops.init_state(self.state_1)
         self._allocate_contacts()
-        observable_kinds = set(observable_kinds or ()).union(*(cfg.class_type.observable_kinds for cfg in monitor_cfgs))
-        requested = set(observable_kinds)
+        kinds = set(observable_kinds or ())
+        requested = kinds.union(*(cfg.class_type.observable_kinds for cfg in self.cfg.monitors))
         if self.contact_sensors:
             requested.update(SensorContact.solver_observable_kinds)
         outputs = solver.observables(requested, contacts=self.contacts) if requested else None
-        self.step_observables = outputs.select(observable_kinds) if observable_kinds else None
-        self.monitors = [instantiate(cfg, solver, outputs, step) for cfg in monitor_cfgs]
+        self.monitors = [instantiate(cfg, solver, outputs, step) for cfg in self.cfg.monitors]
         self.post_solver_substep_callbacks.extend(monitor.sample for monitor in self.monitors)
         self.contact_observables = outputs if self.contact_sensors else None
+        self.select_observables(outputs, kinds)
         state_0 = self.state_0
         self.staged_body_f = wp.zeros_like(state_0.body_f) if state_0.body_count else None
         callbacks, self.solver_init_callbacks = self.solver_init_callbacks, []
@@ -772,6 +773,14 @@ class NewtonBackend:
     def set_decimation(self, decimation: int) -> None:
         """Set the physics steps per environment step."""
         self.decimation = max(1, decimation)
+
+    def select_observables(self, outputs: SolverBase.Observables | None, kinds: set[str]) -> None:
+        """Expose the consumer-requested ``kinds`` and step them with the monitors' kinds, sharing ``outputs``."""
+        step_kinds = kinds.union(*(monitor.observable_kinds for monitor in self.monitors))
+        self.solver_observables = outputs.select(kinds) if kinds else None
+        self.step_observables = outputs.select(step_kinds) if step_kinds else None
+        if self.contact_observables is not None:
+            self.contact_observables = outputs.select(step_kinds | SensorContact.solver_observable_kinds)
 
     def invalidate_graph(self) -> None:
         """Drop the captured step; with capture enabled, the next step runs eagerly and is captured again."""
@@ -1000,7 +1009,7 @@ class NewtonBackend:
     def _update_sensors(self) -> None:
         """Push the current state to IMU and contact sensors."""
         for sensor in self.imu_sensors:
-            sensor.update(self.state_0, observables=self.step_observables)
+            sensor.update(self.state_0, observables=self.solver_observables)
         if self.contact_sensors:
             for sensor in self.contact_sensors.values():
                 sensor.update(self.state_0, self.contacts, observables=self.contact_observables)

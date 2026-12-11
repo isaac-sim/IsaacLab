@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import warnings
 from typing import TYPE_CHECKING, Literal
 
 from isaaclab.physics import PhysicsCfg
@@ -138,7 +139,8 @@ class NewtonCfg(PhysicsCfg):
     """Solver measurements, constructed before capture and recreated on a hard reset."""
 
     debug_mode: bool = False
-    """Legacy shorthand for warning capacity and convergence monitors; prefer explicit :attr:`monitors`."""
+    """Deprecated. Validation translates ``True`` into warning MJWarp overflow and convergence monitors when
+    :attr:`monitors` is empty and the solver is MJWarp on the GPU; other solvers get no monitors."""
 
     use_cuda_graph: bool = True
     """Whether to replay the physics step from a captured Warp graph.
@@ -297,41 +299,17 @@ class NewtonCfg(PhysicsCfg):
                 self.num_substeps,
             )
 
-    def resolve_monitors(self) -> list[NewtonMonitorCfg]:
-        """Resolve legacy debug reporting after solver selection, without mutating authored configuration."""
-        from .coupling.coupler_cfg import CouplerCfg
-        from .mjwarp_solver_cfg import MJWarpSolverCfg
-
-        monitors = self.monitors.copy()
-        sources = (
-            {entry.name: entry.solver_cfg for entry in self.solver_cfg.entries}
-            if isinstance(self.solver_cfg, CouplerCfg)
-            else {None: self.solver_cfg}
-        )
-        if self.debug_mode:
-            explicit = {cfg.entry for cfg in monitors if isinstance(cfg, MJWarpConvergenceMonitorCfg)}
-            for entry, solver_cfg in sources.items():
-                if isinstance(solver_cfg, MJWarpSolverCfg) and entry not in explicit:
-                    monitors.append(MJWarpConvergenceMonitorCfg(entry=entry))
-        if (
-            self.debug_mode
-            and isinstance(self.solver_cfg, MJWarpSolverCfg)
-            and not self.solver_cfg.use_mujoco_cpu
-            and not any(isinstance(cfg, MJWarpOverflowMonitorCfg) for cfg in monitors)
-        ):
-            monitors.append(MJWarpOverflowMonitorCfg())
-        return monitors
-
     def validate_config(self) -> None:
-        """Validate convergence monitor targets against the declared solver configuration."""
-        from .coupling.coupler_cfg import CouplerCfg
+        """Translate the deprecated :attr:`debug_mode` and check that the solver produces each monitor's data."""
         from .mjwarp_solver_cfg import MJWarpSolverCfg
 
-        sources = (
-            {entry.name: entry.solver_cfg for entry in self.solver_cfg.entries}
-            if isinstance(self.solver_cfg, CouplerCfg)
-            else {None: self.solver_cfg}
-        )
-        for cfg in self.monitors:
-            if isinstance(cfg, MJWarpConvergenceMonitorCfg) and not isinstance(sources.get(cfg.entry), MJWarpSolverCfg):
-                raise ValueError(f"MJWarp convergence monitor target {cfg.entry!r} must select a MuJoCo solver.")
+        mjwarp_gpu = isinstance(self.solver_cfg, MJWarpSolverCfg) and not self.solver_cfg.use_mujoco_cpu
+        if self.debug_mode:
+            warnings.warn(
+                "NewtonCfg.debug_mode is deprecated; configure NewtonCfg.monitors instead.", FutureWarning, stacklevel=2
+            )
+            if mjwarp_gpu and not self.monitors:
+                self.monitors = [MJWarpOverflowMonitorCfg(), MJWarpConvergenceMonitorCfg()]
+        mjwarp_monitors = (MJWarpConvergenceMonitorCfg, MJWarpOverflowMonitorCfg)
+        if not mjwarp_gpu and any(isinstance(cfg, mjwarp_monitors) for cfg in self.monitors):
+            raise ValueError("MJWarp monitors require MJWarpSolverCfg with use_mujoco_cpu=False.")

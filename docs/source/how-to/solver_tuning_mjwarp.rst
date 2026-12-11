@@ -44,7 +44,12 @@ checked-in values as universal.
 .. code-block:: python
 
     from isaaclab.sim import SimulationCfg
-    from isaaclab_newton.physics import MJWarpConvergenceMonitorCfg, MJWarpOverflowMonitorCfg, MJWarpSolverCfg, NewtonCfg
+    from isaaclab_newton.physics import (
+        MJWarpConvergenceMonitorCfg,
+        MJWarpOverflowMonitorCfg,
+        MJWarpSolverCfg,
+        NewtonCfg,
+    )
 
     solver_cfg = MJWarpSolverCfg(solver="newton", integrator="implicitfast")
     newton_cfg = NewtonCfg(
@@ -67,7 +72,10 @@ rows per environment; contacts can consume multiple rows, and joint limits,
 drives, equality constraints, and mimic constraints also consume rows. Do not
 derive ``njmax`` directly from ``nconmax``.
 
-Declare monitoring separately from solver parameters:
+``MJWarpOverflowMonitorCfg`` reports an exhausted capacity and names it: ``nconmax``,
+``njmax`` / ``njmax_nnz``, the collision pipeline's ``rigid_contact_max``, or a MuJoCo Warp
+collision buffer. Overflow flags from every solver substep are retained on the GPU and reported
+after completed physics work, including outer CUDA graph replays:
 
 .. code-block:: python
 
@@ -75,59 +83,14 @@ Declare monitoring separately from solver parameters:
 
     physics = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(nconmax=64, njmax=128),
-        monitors=[MJWarpOverflowMonitorCfg(action="raise")],
+        monitors=[MJWarpOverflowMonitorCfg(action="raise", interval=100)],
     )
 
-Monitors are consumers of Newton's existing solver observables, sharing output arrays with
-sensors and controllers. The capacity monitor accumulates overflow flags on the GPU after
-**every native substep**, then checks them after completed physics work. A captured graph
-finishes before the host reports its failures. ``action="raise"`` raises for each failing
-batch; ``action="warn"`` names each newly exhausted buffer once per solver lifetime.
-The message identifies ``nconmax``, ``njmax`` / ``njmax_nnz``, ``rigid_contact_max``, and the
-native collision buffers. Iteration-limit flags are not capacity overflows.
-
-``interval`` defaults to one completed physics step. Larger intervals retain failures across
-all intervening substeps and report at the first host completion boundary at or after the
-interval. They reduce host reads but delay warnings and exceptions. Soft resets retain pending
-failures; hard resets create fresh monitors bound to the new solver. The simulation clock advances
-before an exception is raised. Monitoring adds a device-to-host synchronization when reporting,
-but does not disable CUDA graphs.
-
-``NewtonCfg.debug_mode=True`` resolves to warning capacity and convergence monitors in configuration.
-Convergence monitors also cover CPU MuJoCo and named MuJoCo entries in a coupled solver.
-Explicit monitoring does not require debug mode. Unsupported
-observable requests fail at native output allocation; CPU MuJoCo and coupled MJWarp entries do
-not expose the required overflow observable.
-
-Other solvers can use the same monitoring lifecycle. For example, Kamino PADMM exposes a
-standard per-world residual:
-
-.. code-block:: python
-
-    from isaaclab_newton.physics import KaminoPADMMSolverCfg, NewtonCfg, SolverResidualMonitorCfg
-
-    physics = NewtonCfg(
-        solver_cfg=KaminoPADMMSolverCfg(),
-        monitors=[SolverResidualMonitorCfg(tolerance=1.0e-3, interval=100)],
-    )
-
-The residual monitor retains each world's maximum across substeps and treats nonfinite values
-as failures. Choose the tolerance for the selected solver: residual definitions and units are
-not comparable across solvers. Each monitor declares its required observable kinds once, in its
-implementation. :class:`~isaaclab_newton.physics.monitors.NewtonMonitor` owns sampling, report deadlines,
-batch consumption, and warning/exception policy. Subclasses bind their source array during construction
-and interpret the completed batch in ``message(values)``. Select a custom implementation through
-:class:`~isaaclab_newton.physics.NewtonMonitorCfg`.
-
-This interface does not collect all observables automatically, export full simulation state,
-or discover arbitrary private solver buffers. Convergence monitoring binds MuJoCo's existing iteration
-array explicitly because it is not yet a Newton observable. Buffer-occupancy telemetry requires a producer
-contract of its own; an overflow flag does not encode how much capacity was used.
-
-Custom solver integrations should reserve ``NewtonSolver.check_step()`` for mandatory completion checks.
-The hook no longer takes ``debug``; optional diagnostics belong in monitors so their sampling and host
-reporting use the same lifecycle and policy. MPM sparse-grid failures remain mandatory checks, and
-per-environment nonfinite-state recovery remains on the device rather than depending on host monitoring.
+``action="warn"`` names each buffer once per solver; ``action="raise"`` raises on every failing
+report. ``interval`` is the minimum number of physics steps between reports; each report reads
+the device once, and a hard reset discards samples not yet reported. MJWarp monitors require
+a standalone MJWarp solver on the GPU (``use_mujoco_cpu=False``). The deprecated
+``NewtonCfg.debug_mode`` adds both MJWarp monitors with default settings when ``monitors`` is empty.
 
 Increase the relevant capacity when diagnostics show an overflow, contacts
 disappear in dense states, or behavior changes with object count. Measure the
@@ -150,13 +113,10 @@ Do not change policy decimation merely to conceal an unstable physics step.
 Validate convergence
 --------------------
 
-Use ``MJWarpConvergenceMonitorCfg(interval=100)`` to report iteration statistics less frequently,
-or enable the default monitors through ``NewtonCfg.debug_mode``. Iteration statistics retain peaks
-across sampled substeps; a cap hit is a tuning signal, not proof that the result failed to converge.
-For a coupled solver, select its named entry with ``MJWarpConvergenceMonitorCfg(entry="rigid")``.
-Coupled-entry counts are sampled after each outer solve, so they describe the final inner solve;
-they do not track every coupling iteration. Only after the model, reset, contact path, and
-capacities are valid should a cap hit or a reproducible metric justify sweeping
+Keep ``MJWarpConvergenceMonitorCfg()`` in ``NewtonCfg.monitors`` while diagnosing. It retains
+each environment's peak iteration count across substeps and reports environments that reach the
+``iterations`` cap, which is a tuning signal rather than proof of failure. Only after the model,
+reset, contact path, and capacities are valid should a cap hit or a reproducible metric justify sweeping
 ``iterations``, ``ls_iterations``, or ``tolerance``.
 
 Sweep one convergence limit at a time and stop when the physical and task

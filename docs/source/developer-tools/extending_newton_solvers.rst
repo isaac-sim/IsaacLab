@@ -252,20 +252,15 @@ overrides ``build`` around ``isaaclab_newton.physics.mpm_solver.mpm_solver_confi
 configuration resolution. Subclass a Newton solver only to change the physics; integration behavior belongs in the
 Isaac Lab solver. Raise from a method on an unsupported configuration rather than silently degrading.
 
-Use ``check_step(self)`` for mandatory completion checks, such as an unusable MPM sparse grid.
-Optional diagnostics belong in :attr:`~isaaclab_newton.physics.NewtonCfg.monitors`. A
-:class:`~isaaclab_newton.physics.monitors.NewtonMonitor` declares its ``observable_kinds``, binds the source
-array before capture, and interprets accumulated values in ``message(values)``. The shared monitor owns
-sampling, report deadlines, and warning/exception policy. See :doc:`/source/how-to/solver_tuning_mjwarp`
-for capacity, convergence, and residual examples. Existing extensions using ``diagnostic_kinds``,
-``init_diagnostics``, or ``check_step(self, debug)`` must move optional reporting to monitors.
+``check_step(self)`` raises mandatory failures, such as an unusable MPM sparse grid. Optional diagnostics are
+:attr:`~isaaclab_newton.physics.NewtonCfg.monitors`: a :class:`~isaaclab_newton.physics.monitors.NewtonMonitor`
+subclass names its ``observable_kinds`` and Warp ``accumulate`` builtin, binds its source array in its constructor,
+and describes a failed batch in ``message(values)``. Extensions that used ``diagnostic_kinds``, ``init_diagnostics``
+or ``check_step(self, debug)`` move that reporting into a monitor.
 
-``NewtonBackend.step()`` advances physics without host reporting. Graph recording returns zero completed
-steps from ``NewtonManager.step()`` and does not advance simulation time. Outer graph callers invoke
-``SimulationContext.after_replay(num_steps)`` after every replay, including the first, to publish completed
-steps and run mandatory completion checks and due monitor reports. Caller-requested outputs returned by
-``NewtonManager.get_solver_observables()`` share arrays with monitors without exposing monitor-only outputs.
-
+``NewtonBackend.step()`` returns ``None``. Graph recording returns zero completed steps from ``NewtonManager.step()``
+and does not advance simulation time. Outer graph callers invoke ``SimulationContext.after_replay(num_steps)`` after
+every replay, including the first, which runs ``check_step`` and due monitor reports.
 
 Coupling Paths
 --------------

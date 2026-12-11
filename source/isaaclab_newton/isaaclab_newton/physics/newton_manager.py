@@ -217,9 +217,8 @@ class NewtonManager(PhysicsManager):
     def check_step(self) -> None:
         """Check completed device work, including outer graph replays, after publishing state and time."""
         if self.backend is not None and not self.backend.device.is_capturing:
-            backend = self.backend
-            backend.solver_ops.check_step()
-            for monitor in backend.monitors:
+            self.backend.solver_ops.check_step()
+            for monitor in self.backend.monitors:
                 monitor.report(self._sim.get_physics_step_count())
 
     def close(self) -> None:
@@ -509,7 +508,7 @@ class NewtonManager(PhysicsManager):
                 None if plan is None else plan.env_template,
                 relaxed_capture=self._relaxed_capture,
                 observable_kinds=set().union(*(kinds for _, kinds in self._requested_solver_observables)),
-                step=sim.get_physics_step_count(),
+                step=0 if sim is None else sim.get_physics_step_count(),
                 initial_body_variants=() if self._clone is None else self._clone.initial_body_variants,
             )
         if self._handled_actions is not None:
@@ -608,26 +607,18 @@ class NewtonManager(PhysicsManager):
         Retained outputs keep their allocated arrays.
         """
         backend = self.backend
-        if backend is None or backend.step_observables is None:
+        if backend is None or backend.solver_observables is None:
             return
-        kinds = set().union(
-            *(kinds for _, kinds in self._requested_solver_observables),
-            *(monitor.observable_kinds for monitor in backend.monitors),
-        )
-        if kinds == backend.step_observables.kinds:
+        kinds = set().union(*(kinds for _, kinds in self._requested_solver_observables))
+        if kinds == backend.solver_observables.kinds:
             return
-        backend.step_observables = backend.step_observables.select(kinds) if kinds else None
-        if backend.contact_observables is not None:
-            backend.contact_observables = backend.contact_observables.select(
-                kinds | SensorContact.solver_observable_kinds
-            )
+        outputs = backend.step_observables if backend.contact_observables is None else backend.contact_observables
+        backend.select_observables(outputs, kinds)
         backend.invalidate_graph()
 
     def get_solver_observables(self) -> SolverBase.Observables | None:
         """Return caller-requested outputs populated by each solver substep, or ``None`` when unrequested."""
-        kinds = set().union(*(kinds for _, kinds in self._requested_solver_observables))
-        outputs = self.backend.step_observables if self.backend is not None else None
-        return outputs.select(kinds) if outputs is not None and kinds else None
+        return self.backend.solver_observables if self.backend is not None else None
 
     def get_scene_data_provider(self) -> SceneDataProvider:
         """Return the active scene data provider."""

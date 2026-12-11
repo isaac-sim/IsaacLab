@@ -1,1 +1,4 @@
-* Added explicit Newton monitors with graph-safe substep accumulation and configurable host reporting intervals for MJWarp overflow, solver residuals, and MuJoCo iteration statistics. Monitors share output allocation with existing consumers and replace solver-specific debug reporting.
+* Added :attr:`~isaaclab_newton.physics.NewtonCfg.monitors` with
+  :class:`~isaaclab_newton.physics.MJWarpOverflowMonitorCfg` and
+  :class:`~isaaclab_newton.physics.MJWarpConvergenceMonitorCfg`, which retain every substep's
+  measurement on the device, including inside CUDA graphs, and warn or raise at a configured interval.

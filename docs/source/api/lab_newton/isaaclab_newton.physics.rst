@@ -237,20 +237,23 @@ MPM Solver State
 
 .. autofunction:: reset_mpm_solver_state
 
-Observable monitoring
----------------------
+Solver Monitors
+---------------
+
+.. autoclass:: NewtonMonitorCfg
+  :members:
+  :show-inheritance:
+  :exclude-members: __init__
+
+.. autoclass:: MJWarpOverflowMonitorCfg
+  :members:
+  :show-inheritance:
+  :exclude-members: __init__
+
+.. autoclass:: MJWarpConvergenceMonitorCfg
+  :members:
+  :show-inheritance:
+  :exclude-members: __init__
 
 .. autoclass:: isaaclab_newton.physics.monitors.NewtonMonitor
-  :members:
-
-.. autoclass:: isaaclab_newton.physics.NewtonMonitorCfg
-  :members:
-
-.. autoclass:: isaaclab_newton.physics.MJWarpOverflowMonitorCfg
-  :members:
-
-.. autoclass:: isaaclab_newton.physics.SolverResidualMonitorCfg
-  :members:
-
-.. autoclass:: isaaclab_newton.physics.MJWarpConvergenceMonitorCfg
   :members:
