@@ -270,7 +270,7 @@ def main() -> None:
         else:
             scene_cfg = MovingGeometrySceneCfg(num_envs=1, env_spacing=1.0)
             sim.set_camera_view(eye=[6.0, 6.0, 4.5], target=[0.0, 0.0, 1.0])
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         print("[INFO]: Setup complete...")
         run_simulator(sim, scene, args_cli.scene, args_cli.max_steps)

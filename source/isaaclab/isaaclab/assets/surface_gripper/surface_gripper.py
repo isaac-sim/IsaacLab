@@ -13,8 +13,7 @@ from ...utils.backend_utils import FactoryBase
 from .base_surface_gripper import BaseSurfaceGripper
 
 if TYPE_CHECKING:
-    from ...sim import SimulationContext
-    from .surface_gripper_cfg import SurfaceGripperCfg
+    pass
 
 
 class SurfaceGripper(FactoryBase, BaseSurfaceGripper):
@@ -28,7 +27,3 @@ class SurfaceGripper(FactoryBase, BaseSurfaceGripper):
     It automatically acquires an eligible payload unless ``set_target_ids`` restricts
     acquisition. PhysX uses surface-gripper prims already authored in the robot USD.
     """
-
-    def __new__(cls, cfg: SurfaceGripperCfg, *, sim: SimulationContext | None = None) -> BaseSurfaceGripper:
-        """Select the implementation using the supplied or active simulation context."""
-        return super().__new__(cls, cfg, sim=sim)

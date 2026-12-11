@@ -577,11 +577,8 @@ def test_joint_target_modes_are_resolved_once_for_replicas(monkeypatch):
         return original(name_keys, names, *args, **kwargs)
 
     monkeypatch.setattr(articulation_module, "resolve_matching_names", count_resolutions)
-    monkeypatch.setattr(
-        SimulationContext, "instance", lambda: SimpleNamespace(backend_manager=SimpleNamespace(builder=builder))
-    )
-
-    Articulation._configure_joint_target_modes(SimpleNamespace(cfg=cfg), None)
+    articulation = SimpleNamespace(cfg=cfg, _backend_manager=SimpleNamespace(builder=builder))
+    Articulation._configure_joint_target_modes(articulation, None)
 
     assert builder.joint_target_mode == [int(JointTargetMode.POSITION)] * 2
     assert len(resolutions) == 1
@@ -602,7 +599,7 @@ def test_newton_ik_action_resolves_nested_articulation_root(device: str) -> None
         actuators={"joint": ImplicitActuatorCfg(joint_names_expr=["Joint"], stiffness=20.0, damping=2.0)},
     )
     with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
-        assets = spawn_assets({"robot": articulation_cfg}, num_envs=1)
+        assets = spawn_assets(sim, {"robot": articulation_cfg}, num_envs=1)
         sim.reset()
         env = SimpleNamespace(scene=assets, sim=sim, num_envs=1, device=device)
         action = NewtonInverseKinematicsAction(
@@ -660,7 +657,7 @@ def test_invalid_articulation_cfg_fails_initialization(device: str, invalid_fiel
         articulation_cfg.articulation_root_prim_path = "/non_existing_prim_path"
         error, match = KeyError, "No articulations matching pattern"
     with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
-        articulation = spawn_assets({"robot": articulation_cfg}, num_envs=1)["robot"]
+        articulation = spawn_assets(sim, {"robot": articulation_cfg}, num_envs=1)["robot"]
 
         # Check that the framework doesn't hold excessive strong references.
         assert sys.getrefcount(articulation) < 10
@@ -699,7 +696,7 @@ def test_initialization_fixed_joint_root(device, tmp_path) -> None:
         actuators={},
     )
     with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
-        articulation = spawn_assets({"robot": articulation_cfg}, num_envs=1)["robot"]
+        articulation = spawn_assets(sim, {"robot": articulation_cfg}, num_envs=1)["robot"]
         sim.reset()
 
         assert articulation.is_fixed_base
@@ -734,7 +731,7 @@ def test_hard_reset_recreates_ordered_state_and_actuators(device: str) -> None:
         body_ordering=("Root", "Link_3", "Link_0", "Link_5", "Link_1", "Link_4", "Link_2"),
     )
     with build_simulation_context(sim_cfg=newton_sim_cfg(device, use_newton_actuators=False)) as sim:
-        articulations = spawn_assets(cfgs)
+        articulations = spawn_assets(sim, cfgs)
         sim.reset()
         callback_counts = (
             len(sim.backend_manager._callbacks),
@@ -790,7 +787,7 @@ def test_fixed_tendon_mask_writer_reaches_solver_on_every_replay(device: str) ->
     copy of the tendon properties, so a refresh queued only while capturing would leave it on the first replay's.
     """
     with build_simulation_context(sim_cfg=newton_sim_cfg(device, use_newton_actuators=False)) as sim:
-        articulation = spawn_assets({"tendon": _island_cfgs()["tendon"]})["tendon"]
+        articulation = spawn_assets(sim, {"tendon": _island_cfgs()["tendon"]})["tendon"]
         sim.reset()
         env_mask = wp.array([False, True], dtype=wp.bool, device=device)
         tendon_mask = wp.array([False, True], dtype=wp.bool, device=device)
@@ -830,7 +827,7 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
     )
     sim_cfg = newton_sim_cfg(device, use_newton_actuators=False, use_cuda_graph=True)
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        articulation = spawn_assets({"robot": articulation_cfg})["robot"]
+        articulation = spawn_assets(sim, {"robot": articulation_cfg})["robot"]
         sim.reset()
         data = articulation.data
         root_pose = data.root_link_pose_w.torch.clone()
@@ -879,7 +876,7 @@ def test_handled_writes_read_the_reordered_state_of_the_current_physics_step(dev
     )
     sim_cfg = newton_sim_cfg(device, use_newton_actuators=False, use_cuda_graph=True)
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        articulation = spawn_assets({"robot": articulation_cfg})["robot"]
+        articulation = spawn_assets(sim, {"robot": articulation_cfg})["robot"]
         sim.reset()
         data = articulation.data
         body_u2b = np.asarray(articulation.body_ordering.user_to_backend_indices)
@@ -915,7 +912,7 @@ def composite_scene(request: pytest.FixtureRequest) -> Iterator[_Scene]:
     sim_cfg = newton_sim_cfg(device, use_newton_actuators=False, newton_contacts=True)
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
         cfgs = _island_cfgs()
-        articulations = spawn_assets(cfgs)
+        articulations = spawn_assets(sim, cfgs)
         sim.reset()
         yield _Scene(sim=sim, articulations=articulations, cfgs=cfgs, origins=env_origins(device), device=device)
 

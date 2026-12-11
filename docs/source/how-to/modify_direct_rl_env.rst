@@ -129,7 +129,7 @@ where you started the simulation.
 
       .. code-block:: bash
 
-        uv run --extra rl-games isaaclab play --rl_library rl_games --task Isaac-H1-Direct-v0 --num_envs 64 --viz kit
+        uv run --extra rl-games isaaclab play --rl_library rl_games --task Isaac-H1-Direct-v0 --num_envs 64 --viz newton
 
 .. figure:: ../_static/tutorials/tutorial_modify_direct_rl_env.jpg
     :align: center

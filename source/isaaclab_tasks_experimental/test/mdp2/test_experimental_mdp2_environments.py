@@ -3,14 +3,15 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Smoke tests that build and step every registered experimental MDP2 task on Newton MJWarp, and on OvPhysX those
-that support it."""
+"""Smoke tests that build and step every registered experimental MDP2 task on Newton MJWarp and on OvPhysX."""
 
 import gymnasium as gym
 import isaaclab_tasks_experimental  # noqa: F401
 import pytest
 import torch
+import warp as wp
 from isaaclab_experimental import mdp2
+from isaaclab_experimental.mdp2 import mdp
 
 from isaaclab.sim import SimulationContext
 from isaaclab.utils import replace
@@ -34,22 +35,10 @@ NUM_GRAPHS = {
 which Newton runs inside the graph."""
 
 
-OVPHYSX_TASKS = [
-    "Isaac-Ant-MDP2",
-    "Isaac-Cartpole-Camera-MDP2",
-    "Isaac-Cartpole-MDP2",
-    "Isaac-Humanoid-MDP2",
-    "Isaac-Reach-Franka-MDP2",
-    "Isaac-Reach-SO101-MDP2",
-    "Isaac-Reach-UR10-MDP2",
-]
-"""Tasks without terms that write Newton's model, such as material or gravity events."""
-
-
 @pytest.mark.parametrize(
     ("task_name", "physics"),
     [pytest.param(task, "newton_mjwarp", id=task) for task in MDP2_TASKS]
-    + [pytest.param(task, "ovphysx", id=f"{task}-ovphysx", marks=pytest.mark.ov) for task in OVPHYSX_TASKS],
+    + [pytest.param(task, "ovphysx", id=f"{task}-ovphysx", marks=pytest.mark.ov) for task in MDP2_TASKS],
 )
 def test_mdp2_environment_resets_and_steps(task_name, physics):
     env_cfg, _ = resolve_task_config(task_name, None, overrides=[f"physics={physics}"])
@@ -119,5 +108,120 @@ def test_ended_episodes_start_from_the_reset_state(physics):
         height = robot.data.default_root_pose.torch[0, 2].item()
         assert robot.data.root_link_pose_w.torch[0, 2].item() == pytest.approx(height)
         assert obs["policy"][0, 0].item() == pytest.approx(height)
+    finally:
+        env.close()
+
+
+def test_reset_property_events_replay_in_the_graph_on_newton():
+    """On Newton, reset events that randomize materials, masses, inertias, and centers of mass run inside the step's
+    CUDA graph and reach the solver in the worlds that reset, every step."""
+    task_name = "Isaac-Lift-Franka-MDP2"
+    env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=newton"])
+    env_cfg.sim.device = "cuda:0"
+    env_cfg.scene.num_envs = 4
+    names = ("robot_physics_material", "object_physics_inertia", "object_scale_mass")
+    events = {name: replace(env_cfg.task.events[name], mode=mdp2.EventMode.RESET) for name in names}
+    # The inertias change through their own event only.
+    mass = events["object_scale_mass"]
+    events["object_scale_mass"] = replace(mass, params={**mass.params, "recompute_inertia": False})
+    target = mdp2.Entity("object")
+    events["object_com"] = mdp2.Event(
+        mdp.randomize_rigid_body_com,
+        mode=mdp2.EventMode.RESET,
+        inputs={"asset": target, "body_ids": target.bodies(".*")},
+        params={"com_range": ((-0.02, 0.02), (-0.02, 0.02), (-0.02, 0.02))},
+    )
+    env_cfg.task = replace(env_cfg.task, events={**env_cfg.task.events, **events})
+    env = gym.make(task_name, cfg=env_cfg)
+    try:
+        env.reset(seed=0)
+        unwrapped = env.unwrapped
+        target = unwrapped.scene["object"]
+        model = unwrapped.sim.backend_manager.backend.solver.mjw_model
+        arrays = (model.geom_friction, model.body_mass, model.body_inertia, model.body_ipos)
+        fields = [wp.to_torch(array) for array in arrays]
+        for _ in range(3):
+            before = [field.clone() for field in fields]
+            pose = target.data.root_link_pose_w.torch.clone()
+            pose[0, 0] = unwrapped.scene.env_origins[0, 0] + 1.0
+            target.write_root_link_pose_to_sim_index(root_pose=pose[:1], env_ids=[0])
+            _, _, terminated, _, _ = env.step(torch.zeros(env.action_space.shape, device=unwrapped.device))
+            assert terminated.tolist() == [True, False, False, False]
+            for field, old in zip(fields, before):
+                assert (field != old).flatten(1).any(-1).tolist() == [True, False, False, False]
+        assert unwrapped.num_graphs == 1
+    finally:
+        env.close()
+
+
+def test_materials_are_drawn_per_shape_from_the_whole_range_without_buckets_on_newton():
+    """Without ``num_buckets``, the material event draws each shape's friction from the whole range, as MDP1 does on
+    Newton, so that the shapes of a body differ, and leaves the bodies outside ``body_ids`` alone."""
+    task_name = "Isaac-Lift-Franka-MDP2"
+    env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=newton"])
+    env_cfg.sim.device = "cuda:0"
+    env_cfg.scene.num_envs = 4
+    robot = mdp2.Entity("robot")
+    event = replace(
+        env_cfg.task.events["robot_physics_material"],
+        inputs={"asset": robot, "body_ids": robot.bodies("panda_link[0-7]")},
+        params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0), "num_buckets": None},
+    )
+    env_cfg.task = replace(env_cfg.task, events={**env_cfg.task.events, "robot_physics_material": event})
+    env = gym.make(task_name, cfg=env_cfg)
+    try:
+        env.reset(seed=0)
+        asset = env.unwrapped.scene["robot"]
+        view = asset.root_view
+        friction = wp.to_torch(
+            view.get_attribute("shape_material_mu", env.unwrapped.sim.backend_manager.backend.model)[:, 0]
+        )
+
+        def shapes(pattern: str) -> list[int]:
+            body_ids = asset.map_body_ids_to_backend(asset.find_bodies(pattern)[0])
+            return [shape for body_id in body_ids for shape in view.body_shapes[body_id]]
+
+        values = friction[:, shapes("panda_link[0-7]")]
+        assert ((values >= 0.5) & (values <= 1.0)).all()
+        # Continuous draws: no two shapes of a world share a value, also not those of one body.
+        assert all(len(row.unique()) == row.numel() for row in values)
+        assert len(friction[:, shapes("panda_hand")].unique()) == 1
+    finally:
+        env.close()
+
+
+@pytest.mark.ov
+def test_lift_randomizes_materials_and_gravity_on_ovphysx():
+    """On OvPhysX, Lift draws its materials from the event's buckets, and its gravity curriculum sets the scene's
+    gravity and that of every world from the worlds it resets."""
+    task_name = "Isaac-Lift-Franka-MDP2"
+    env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=ovphysx"])
+    env_cfg.sim.device = "cuda:0"
+    env_cfg.scene.num_envs = 4
+    env = gym.make(task_name, cfg=env_cfg)
+    try:
+        env.reset(seed=0)
+        materials = wp.to_torch(env.unwrapped.scene["robot"].root_view.get_material_properties())
+        torch.testing.assert_close(materials[..., 0], materials[..., 1])
+        buckets = (materials[..., 0] - 0.5) / 0.5 * 250 - 0.5
+        torch.testing.assert_close(buckets, buckets.round(), atol=1e-3, rtol=0.0)
+        assert len(materials[..., 0].unique()) > 1
+
+        unwrapped = env.unwrapped
+        gravity = unwrapped.scene_data.data("scene", "gravity_w").torch
+        assert unwrapped.sim.backend_manager.get_gravity() == (0.0, 0.0, 0.0)
+        torch.testing.assert_close(gravity, torch.zeros_like(gravity))
+
+        # Halfway through the curriculum, the world whose object left its bounds resets to half the gravity, which
+        # becomes the scene's and every world's.
+        unwrapped.state.arrays[mdp2.term_state("events.adr", "progress")].torch.fill_(0.5)
+        target = unwrapped.scene["object"]
+        pose = target.data.root_link_pose_w.torch.clone()
+        pose[0, 0] = unwrapped.scene.env_origins[0, 0] + 1.0
+        target.write_root_link_pose_to_sim_index(root_pose=pose[:1], env_ids=[0])
+        _, _, terminated, _, _ = env.step(torch.zeros(env.action_space.shape, device=unwrapped.device))
+        assert terminated.tolist() == [True, False, False, False]
+        assert unwrapped.sim.backend_manager.get_gravity() == pytest.approx((0.0, 0.0, -4.905))
+        torch.testing.assert_close(gravity, gravity.new_tensor([0.0, 0.0, -4.905]).expand_as(gravity))
     finally:
         env.close()

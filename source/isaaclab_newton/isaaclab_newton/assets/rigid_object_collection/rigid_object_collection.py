@@ -32,6 +32,7 @@ from .rigid_object_collection_data import RigidObjectCollectionData
 
 if TYPE_CHECKING:
     from isaaclab.assets.rigid_object_collection.rigid_object_collection_cfg import RigidObjectCollectionCfg
+    from isaaclab.sim import SimulationContext
 
 
 @wp.kernel(enable_backward=False)
@@ -80,17 +81,19 @@ class RigidObjectCollection(BaseRigidObjectCollection):
 
     is_graphable = True
 
-    def __init__(self, cfg: RigidObjectCollectionCfg):
+    def __init__(self, cfg: RigidObjectCollectionCfg, sim: SimulationContext):
         """Initialize the rigid object collection.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
         # Note: We never call the parent constructor as it tries to call its own spawning which we don't want.
         # check that the config is valid
         validate(cfg)
         # store inputs
         self.cfg = clone(cfg)
+        self._sim = sim
         # flag for whether the asset is initialized
         self._is_initialized = False
         # spawn the rigid objects
@@ -111,7 +114,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
 
         # register various callback functions
         self._register_callbacks()
-        self._debug_vis_handle = None
 
     """
     Properties

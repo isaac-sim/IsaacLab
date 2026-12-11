@@ -15,6 +15,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.sensors import CameraCfg, ExposureCfg
 from isaaclab.utils import configclass, replace
+from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
@@ -83,3 +84,4 @@ TASK = replace(
 class CartpoleCameraEnvCfg(CartpoleEnvCfg):
     scene: CartpoleCameraSceneCfg = CartpoleCameraSceneCfg(num_envs=512, env_spacing=20.0)
     task: mdp2.TaskCfg = TASK
+    images: dict[str, ImageViewCfg] = {"camera/rgb": ImageViewCfg(source="camera", envs=tuple(range(16)))}

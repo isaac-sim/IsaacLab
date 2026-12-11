@@ -25,7 +25,6 @@ from isaaclab_tasks.utils import PresetCfg
 from isaaclab_assets.robots.shadow_hand import (
     FINGERTIP_NAMES,
     JOINT_NAMES,
-    SHADOW_HAND_FRICTION_REPLACEMENTS,
     SHADOW_HAND_NEWTON_CFG,
     SHADOW_HAND_PHYSX_CFG,
     TENDON_NAMES,
@@ -143,9 +142,7 @@ class PhysicsCfg(PresetCfg):
         num_substeps=4,
         debug_mode=False,
     )
-    ovphysx = OvPhysxCfg(
-        legacy_joint_friction_replacements=SHADOW_HAND_FRICTION_REPLACEMENTS,
-    )
+    ovphysx = OvPhysxCfg()
     physx = ovphysx
     default = newton_mjwarp
 
@@ -154,7 +151,7 @@ class PhysicsCfg(PresetCfg):
 class HandoverSceneCfg(InteractiveSceneCfg):
     """Two Shadow Hands and the object passed between them."""
 
-    ground = AssetBaseCfg(prim_path="/World/ground", collision_group=-1, spawn=sim_utils.GroundPlaneCfg())
+    ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     right_robot: RightHandCfg = RightHandCfg()
     left_robot: LeftHandCfg = LeftHandCfg()
     object: RigidObjectCfg = BALL_CFG

@@ -397,7 +397,6 @@ def _retained_binding_script() -> str:
         sim.backend_manager.register_callback(
             lambda _payload: print("OVPHYSX_STOP", flush=True),
             PhysicsEvent.STOP,
-            wrap_weak_ref=False,
         )
         cube_cfg = sim_utils.CuboidCfg(
             size=(0.5, 0.5, 0.5),
@@ -445,7 +444,8 @@ def _device_sequence_script(devices: tuple[str, ...]) -> str:
                             mass_props=sim_utils.MassPropertiesCfg(mass=1.0),
                             collision_props=sim_utils.CollisionBaseCfg(),
                         ),
-                    )
+                    ),
+                    sim,
                 )
                 sim.reset()
 
@@ -790,7 +790,8 @@ def test_physics_readiness_preserves_priorities_and_stage_writes_across_resets(m
                         rigid_props=[sim_utils.UsdPhysicsRigidBodyCfg()],
                         collision_props=[sim_utils.UsdPhysicsCollisionCfg()],
                     ),
-                )
+                ),
+                sim,
             )
         ]
         events = []
@@ -842,7 +843,7 @@ def test_physics_readiness_preserves_priorities_and_stage_writes_across_resets(m
 
         # Adding an isolated render stage cannot change physics ownership or readiness order.
         sim.get_or_create_backend(OvstageBackendCfg(scene_key=1))
-        consumers.append(RigidObject(RigidObjectCfg(prim_path="/World/Cube", spawn=None)))
+        consumers.append(RigidObject(RigidObjectCfg(prim_path="/World/Cube", spawn=None), sim))
         for rebuild in (False, True):
             events.clear()
             if rebuild:
@@ -905,7 +906,7 @@ def test_warmup_collects_clone_receipt_before_model_init(
     sim.stage = stage
     sim.cfg = SimpleNamespace(
         physics_prim_path="/World/PhysicsScene",
-        physics=SimpleNamespace(cooked_collider_cache_dir=None, legacy_joint_friction_replacements={}),
+        physics=SimpleNamespace(cooked_collider_cache_dir=None),
         dt=1.0 / 60.0,
         enable_scene_query_support=False,
     )
