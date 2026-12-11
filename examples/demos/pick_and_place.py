@@ -372,9 +372,10 @@ def main() -> None:
                     pick_and_place.sim.render()
                     continue
                 actions[:, :2] = cmd[:2]
-                # Latch the gantry height effort; the z joint moves up for positive effort
+                # Latch the gantry height effort. The head weighs about 66 N, so the down latch only
+                # lets it sink slowly: a harder press pushes the pads past their break distance.
                 if cmd[2] != 0:
-                    actions[:, 2] = 200.0 if cmd[2] > 0 else -100.0
+                    actions[:, 2] = 100.0 if cmd[2] > 0 else 30.0
                 # Capture reports +1 for open, the surface gripper uses -1 for open.
                 actions[:, 3] = -cmd[6]
             with torch.inference_mode():
