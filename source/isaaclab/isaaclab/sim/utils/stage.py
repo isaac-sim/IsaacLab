@@ -226,7 +226,7 @@ def use_stage(stage: Usd.Stage) -> Generator[None, None, None]:
     Example:
         >>> import isaaclab.sim as sim_utils
         >>>
-        >>> stage_in_memory = sim_utils.create_new_stage(False)
+        >>> stage_in_memory = sim_utils.create_new_stage(set_current=False)
         >>> with sim_utils.use_stage(stage_in_memory):
         ...     # operate on the specified stage
         ...     pass

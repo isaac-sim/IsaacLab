@@ -99,7 +99,7 @@ class MeshConverter(AssetConverterBase):
             self._convert_mesh_to_usd(in_file=cfg.asset_path, out_file=self.usd_path)
         )
         # Create a new Z-up stage in metres and kilograms
-        temp_stage = create_new_stage(False)
+        temp_stage = create_new_stage(set_current=False)
         # Add mesh to stage
         base_prim = temp_stage.DefinePrim(f"/{mesh_file_basename}", "Xform")
         prim = temp_stage.DefinePrim(f"/{mesh_file_basename}/geometry", "Xform")

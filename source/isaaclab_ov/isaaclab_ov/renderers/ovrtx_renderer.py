@@ -2405,7 +2405,7 @@ class OVRTXMesh:
         )
         populate = self.stage is None or appearance != self._appearance
         if self.stage is None:
-            self.stage = create_new_stage(False)
+            self.stage = create_new_stage(set_current=False)
             mesh = UsdGeom.Mesh.Define(self.stage, "/Mesh")
             self.stage.SetDefaultPrim(mesh.GetPrim())
             UsdGeom.PrimvarsAPI(mesh).CreatePrimvar("omni:scenePartition", Sdf.ValueTypeNames.Token).Set("viewer")
@@ -2536,7 +2536,7 @@ class OVRTXMarkers:
         self._source_count = -1
         self._layout = None
         self._transforms = self._selection = None
-        self._stage = create_new_stage(False)
+        self._stage = create_new_stage(set_current=False)
         root = UsdGeom.Xform.Define(self._stage, "/Markers")
         UsdGeom.PrimvarsAPI(root).CreatePrimvar("omni:scenePartition", Sdf.ValueTypeNames.Token).Set("viewer")
         root.GetVisibilityAttr().Set("inherited")

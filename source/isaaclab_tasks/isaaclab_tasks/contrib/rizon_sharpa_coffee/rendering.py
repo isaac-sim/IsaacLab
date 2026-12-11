@@ -81,7 +81,7 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
                     **{"primvars:displayColor": np.empty((0, 3), np.float32) if colors is None else colors},
                 )
             if not queries:
-                stage = sim_utils.create_new_stage(False)
+                stage = sim_utils.create_new_stage(set_current=False)
                 stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/Coffee").GetPrim())
                 grains = UsdGeom.Points.Define(stage, "/Coffee/Grains")
                 grains.CreatePointsAttr(self.rendering._points.numpy())

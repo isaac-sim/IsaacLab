@@ -42,7 +42,7 @@ def test_create_new_stage_keeps_current_stage():
     """Test a stage created with set_current=False carries the Z-up, metre and kilogram conventions and leaves the
     current stage and the stage cache unchanged."""
     current_stage = sim_utils.create_new_stage()
-    stage = sim_utils.create_new_stage(False)
+    stage = sim_utils.create_new_stage(set_current=False)
 
     assert stage != current_stage
     assert UsdGeom.GetStageUpAxis(stage) == UsdGeom.Tokens.z

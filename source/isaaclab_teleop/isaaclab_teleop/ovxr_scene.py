@@ -301,7 +301,7 @@ class _OvxrMarkers:
         self._source_count = -1
         self._layout = None
         self._transforms = self._selection = None
-        self._stage = create_new_stage(False)
+        self._stage = create_new_stage(set_current=False)
         root = UsdGeom.Xform.Define(self._stage, "/Markers")
         UsdGeom.PrimvarsAPI(root).CreatePrimvar("omni:scenePartition", Sdf.ValueTypeNames.Token).Set("viewer")
         root.GetVisibilityAttr().Set("inherited")
