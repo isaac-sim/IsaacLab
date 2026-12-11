@@ -20,11 +20,12 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from ..sim.utils.stage import get_current_stage
 
 if TYPE_CHECKING:
-    from ..cloner import ReplicateContext
+    from ..cloner import ClonePlan, ReplicateContext
     from ..managers import ActionManager
     from ..scene import InteractiveScene
     from ..scene_data import SceneDataBackend
     from ..sim.simulation_context import SimulationContext
+    from .collision_filter import CollisionFilter
     from .physics_manager_cfg import PhysicsCfg
 
 logger = logging.getLogger(__name__)
@@ -506,6 +507,16 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             subscription: The subscription object from _subscribe_to_event().
         """
         pass
+
+    def apply_collision_filter(self, plan: ClonePlan, policy: CollisionFilter | None) -> None:
+        """Realize collision policy after USD assembly and before native physics construction.
+
+        Args:
+            plan: Completed clone layout.
+            policy: Compiled scene collision groups, or ``None`` to isolate worlds only.
+        """
+        if policy:
+            raise NotImplementedError(f"{type(self).__name__} does not implement declarative collision filtering.")
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Attach the manager to its simulation context.

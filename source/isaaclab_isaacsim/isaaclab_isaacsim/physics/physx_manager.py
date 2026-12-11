@@ -35,6 +35,7 @@ except ImportError:
     hierarchy = None
 
 import isaaclab.sim as sim_utils
+from isaaclab import cloner
 from isaaclab.physics import CallbackHandle, PhysicsEvent, PhysicsManager
 from isaaclab.scene_data import SceneDataBackend, SceneDataFormat
 from isaaclab.scene_data.deformable_discovery import (
@@ -60,6 +61,9 @@ if TYPE_CHECKING:
 __all__ = ["IsaacEvents", "PhysxManager"]
 
 logger = logging.getLogger(__name__)
+
+_PHYSX_INVERT_COLLISION_GROUPS = "physxScene:invertCollisionGroupFilter"
+"""PhysX scene attribute that reads every collision group's filtered groups as an allow-list."""
 
 
 class IsaacEvents(Enum):
@@ -327,6 +331,21 @@ class PhysxManager(PhysicsManager):
 
         def __getattr__(self, name: str) -> Callable[..., Any]:
             return lambda *a, **kw: None
+
+    def apply_collision_filter(self, plan, policy) -> None:
+        from isaaclab.physics import usd_collision_filter  # noqa: PLC0415
+
+        stage, scene_path = self._sim.stage, self._sim.cfg.physics_prim_path
+        cause = usd_collision_filter.requires_collider_groups(stage, plan, policy)
+        if cause is None:
+            usd_collision_filter.author_environment_isolation(stage, scene_path, plan, _PHYSX_INVERT_COLLISION_GROUPS)
+            return
+        logger.warning("%s disables native PhysX replication, which slows startup.", cause)
+        # PhysX parses the compiled per-collider groups from USD, so copy destinations only native replication creates.
+        missing = usd_collision_filter.assets_missing_usd_destinations(stage, plan)
+        if missing:
+            cloner.UsdReplicateContext(self._sim).replicate(plan, missing)
+        usd_collision_filter.author_collider_groups(stage, scene_path, plan, policy, _PHYSX_INVERT_COLLISION_GROUPS)
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the physics manager."""
