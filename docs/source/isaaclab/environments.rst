@@ -31,7 +31,7 @@ Select ``newton_steel`` under ``physics=`` for tasks that offer the Steel solver
          </label>
          <label class="environment-inline-field environment-task-field">
            <span>--task</span>
-           <select data-environment-field="task" aria-label="Task"></select>
+           <select data-select-picker data-environment-field="task" aria-label="Task"></select>
          </label>
        </div>
        <div class="environment-command-row environment-command-row-options">

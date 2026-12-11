@@ -414,6 +414,44 @@
             : new URL(`../../_static/${imagePath}`, window.location.href).href;
     };
 
+    // RL libraries · physics backends · renderers: the second line of a task's entry in the --task box.
+    const taskDetail = (task) => [
+        task.rl.join(", ") || "RL not supported",
+        task.physics.join(", "),
+        task.renderer.join(", "),
+    ]
+        .filter(Boolean)
+        .join(" · ");
+
+    // What the task browser and the --task box both search, as the browser always has: the name and the RL libraries,
+    // physics backends and renderers, with "Default" for no physics or renderer presets and "Not supported" for no RL.
+    const taskSearchText = (task) => [
+        task.task,
+        ...(task.physics.length ? task.physics : ["Default"]),
+        ...(task.renderer.length ? task.renderer : ["Default"]),
+        ...(task.rl.length ? task.rl : ["Not supported"]),
+    ].join(" ");
+
+    // Task dropdown entries, grouped like the category filter. The searchable picker shows the RL libraries, physics
+    // backends and renderers as a second line and the preview image, if the task has one, as a thumbnail.
+    const taskOptions = (scopedTasks) => [...taskCategory.options]
+        .filter((categoryOption) => categoryOption.value !== "all")
+        .map((categoryOption) => {
+            const group = document.createElement("optgroup");
+            group.label = categoryOption.text;
+            group.append(...scopedTasks
+                .filter((task) => categoryFor(task.task) === categoryOption.value)
+                .map((task) => {
+                    const option = new Option(task.task, task.task);
+                    option.dataset.description = taskDetail(task);
+                    option.dataset.search = taskSearchText(task);
+                    option.dataset.image = previewImageUrl(task) || "";
+                    return option;
+                }));
+            return group;
+        })
+        .filter((group) => group.children.length > 0);
+
     // Preview clips live next to the remote task images, one folder per category, and share the image's file name.
     // Tasks without an uploaded clip fall back to the image.
     const previewClipNames = {
@@ -730,16 +768,11 @@
     };
 
     const renderTasks = () => {
-        const query = taskSearch.value.trim().toLowerCase();
         const category = taskCategory.value;
         const matchesFilter = (task) => {
-            const searchableValues = [
-                task.task,
-                ...(task.physics.length ? task.physics : ["Default"]),
-                ...(task.renderer.length ? task.renderer : ["Default"]),
-                ...(task.rl.length ? task.rl : ["Not supported"]),
-            ];
-            const matchesQuery = searchableValues.some((value) => value.toLowerCase().includes(query));
+            // The --task box's search (select-picker.js) on the same text: every word, one letter off for four letters
+            // or more.
+            const matchesQuery = window.selectPicker.matches(taskSearch.value, taskSearchText(task));
             const matchesCategory = category === "all"
                 || categoryFor(task.task) === category;
             return matchesQuery && matchesCategory;
@@ -757,7 +790,7 @@
     };
 
     const initializeTasks = () => {
-        fields.task.replaceChildren(...tasksForScope().map((task) => new Option(task.task, task.task)));
+        fields.task.replaceChildren(...taskOptions(tasksForScope()));
         fields.task.value = state.task;
         renderTasks();
         updateSelection();
@@ -1089,7 +1122,7 @@
             if (!scopedTasks.some((task) => task.task === state.task)) {
                 state.task = scopedTasks[0].task;
             }
-            fields.task.replaceChildren(...scopedTasks.map((task) => new Option(task.task, task.task)));
+            fields.task.replaceChildren(...taskOptions(scopedTasks));
             updateModeControls();
             renderTasks();
             updateSelection();
