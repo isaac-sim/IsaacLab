@@ -345,10 +345,15 @@ def test_tiled_lidar_returns_are_local_to_each_environment(lazy):
 @pytest.mark.rendering
 @pytest.mark.ov
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
-@pytest.mark.parametrize("lazy", [True, False], ids=["lazy", "eager"])
-def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monkeypatch, lazy):
-    """Reads of a camera and two lidars on one engine, in any order, step its clock once per physics step, after
-    every lidar wrote its pose."""
+@pytest.mark.parametrize(
+    "mode, lazy",
+    [("sync", True), ("sync", False), ("async", True), ("ovstage", True), ("shared_ovstage", True)],
+    ids=["sync-lazy", "sync-eager", "async-lazy", "ovstage-lazy", "shared_ovstage-lazy"],
+)
+def test_cameras_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monkeypatch, mode, lazy):
+    """Reads of two cameras and two lidars on one engine, in any order, step its clock once per physics step, after
+    every lidar and every camera that tracks its parent wrote its pose. A camera read after another sensor's read
+    takes the image of that sensor's step, with the motion of that step."""
     import ovrtx
     from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer
@@ -359,6 +364,10 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
     from isaaclab.sensors import CameraCfg
     from isaaclab.utils import configclass, instantiate, replace
 
+    if requires_ovstage() and not mode.endswith("ovstage"):
+        pytest.skip("OVRTX 1.0 renders only from an independent OVStage.")
+    monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(mode.endswith("ovstage"))))
+    monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", str(int(mode == "shared_ovstage")))
     steps = []
     native_step_async = ovrtx.Renderer.step_async
 
@@ -366,21 +375,28 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
     def record(self, render_products, delta_time, **kwargs):
         steps.append((delta_time, frozenset(render_products)))
         if delta_time > 0.0:
-            # Every lidar must have written its pose in this physics step.
+            # Every lidar and the tracking camera must have written its pose in this physics step.
             step = sim_utils.SimulationContext.instance().get_physics_step_count()
             assert all(posed.get(lidar._render_data) == step for lidar in lidars), "a lidar scanned at an old pose"
+            assert all(posed.get(data) == step for data in tracking), "a camera rendered at an old pose"
         return native_step_async(self, render_products, delta_time, **kwargs)
 
     posed = {}
     native_update_lidar = OVRTXRenderer.update_lidar
+    native_write_camera_pose = OVRTXRenderer._write_camera_pose
 
     def update_lidar(self, data, positions, orientations):
         posed[data] = self._sim.get_physics_step_count()
         native_update_lidar(self, data, positions, orientations)
 
+    def write_camera_pose(self, data, positions, orientations):
+        posed[data] = self._sim.get_physics_step_count()
+        native_write_camera_pose(self, data, positions, orientations)
+
     monkeypatch.setattr(ovrtx.Renderer, "step_async", record)
     monkeypatch.setattr(OVRTXRenderer, "update_lidar", update_lidar)
-    lidars = ()
+    monkeypatch.setattr(OVRTXRenderer, "_write_camera_pose", write_camera_pose)
+    lidars = tracking = ()
 
     @configclass
     class SceneCfg(InteractiveSceneCfg):
@@ -403,43 +419,70 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
             # Each timed step returns a complete scan, so every physics step can check the returns.
             instant_lidar=True,
             offset=OVRTXLidarCfg.OffsetCfg(pos=(0.2, 0.1, 3.0), rot=(0.0, 0.0, 0.5, math.sqrt(0.75))),
+            renderer_cfg=replace(_lidar_cfg().renderer_cfg, async_rendering=mode == "async"),
         )
         other_lidar = replace(lidar, prim_path="{ENV_REGEX_NS}/OtherLidar")
-        # The lidars' renderer settings, so the camera renders on their engine.
+        # The lidars' renderer settings, so the cameras render on their engine.
         camera = CameraCfg(
             prim_path="{ENV_REGEX_NS}/Camera",
             height=16,
             width=16,
-            data_types=["rgb"],
+            data_types=["rgb", "motion_vectors"],
             spawn=sim_utils.PinholeCameraCfg(clipping_range=(0.1, 20.0)),
             offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 6.0), rot=(0.0, 0.0, 0.0, 1.0), convention="opengl"),
+            update_latest_camera_pose=True,
             renderer_cfg=lidar.renderer_cfg,
         )
+        # A camera that keeps its pose in its data between pose writes.
+        other_camera = replace(camera, prim_path="{ENV_REGEX_NS}/OtherCamera", update_latest_camera_pose=False)
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
         scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0, lazy_sensor_update=lazy), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
-        camera, lidars = scene["camera"], (scene["lidar"], scene["other_lidar"])
-        assert camera._renderer.backend is lidars[0]._renderer.backend is lidars[1]._renderer.backend
+        cameras, lidars = (scene["camera"], scene["other_camera"]), (scene["lidar"], scene["other_lidar"])
+        camera, other_camera = cameras
+        backend = camera._renderer.backend
+        assert all(sensor._renderer.backend is backend for sensor in (other_camera, *lidars))
+        assert backend.cfg.use_ovstage == mode.endswith("ovstage")
+        assert camera._renderer.cfg.async_rendering == (mode == "async")
+        tracking = (camera._renderer._camera_render_data[camera._render_data],)
+        initialization = len(steps)
         dt = sim.get_physics_dt()
-        orders = [(camera, *lidars), (lidars[1], camera, lidars[0]), (*lidars, camera)]
+        orders = [
+            (camera, other_camera, *lidars),
+            (lidars[1], other_camera, lidars[0], camera),
+            (*lidars, camera, other_camera),
+        ]
         advances = (1, 3, 1)
-        for count, order in zip(advances, orders):
+        for phase, (count, order) in enumerate(zip(advances, orders)):
             for _ in range(count):
+                # The target moves in every physics step, so each image has motion.
+                pose = scene["target"].data.root_link_pose_w.torch.clone()
+                pose[:, 0] += 0.1
+                scene["target"].write_root_pose_to_sim_index(root_pose=pose)
                 sim.step()
                 scene.update(dt)
             for sensor in order:
                 sensor.data
             for lidar in lidars:
                 assert lidar.data.valid.torch.all()
+            # An asynchronous read returns the image of the previous read, so the first one may have no motion. The
+            # target moves about 0.3 pixels per physics step, and a render with no elapsed time has about 1e-6.
+            if phase:
+                for sensor in cameras:
+                    assert sensor.data.output["motion_vectors"].torch.abs().amax() > 0.01, sensor.cfg.prim_path
 
+        # The first capture can flush the engine's transform initialization with a zero step. No later read renders
+        # again at the same physics step.
+        assert all(delta > 0.0 for delta, _ in steps[initialization + (steps[initialization][0] == 0.0) :])
         timed = [(delta, products) for delta, products in steps if delta > 0.0]
         expected_intervals = [count * dt for count in advances] if lazy else [dt] * sum(advances)
         assert [delta for delta, _ in timed] == pytest.approx(expected_intervals)
         assert sum(delta for delta, _ in steps) == pytest.approx(sum(advances) * dt)
         expected = {lidar._render_data.render_product_path for lidar in lidars}
-        expected.update(camera._renderer._camera_render_data[camera._render_data].render_product_paths)
+        for sensor in cameras:
+            expected.update(sensor._renderer._camera_render_data[sensor._render_data].render_product_paths)
         assert all(products == expected for _, products in steps)
 
 

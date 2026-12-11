@@ -8,8 +8,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from ..sensors.camera.camera_cfg import CameraCfg
+
+if TYPE_CHECKING:
+    from ..sensors.camera.camera import CameraPose
 
 
 @dataclass(frozen=True)
@@ -27,6 +31,9 @@ class CameraRenderSpec:
             clones environments internally, this may contain only the source camera path;
             the renderer resolves its logical per-environment paths during registration.
         view_count: Number of logical camera instances in the sensor view.
+        pose: World poses of the camera's next capture, for a renderer that reads them before each render step.
+            None when the camera writes its poses only through
+            :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_camera`.
     """
 
     cfg: CameraCfg
@@ -34,3 +41,4 @@ class CameraRenderSpec:
     num_instances: int
     camera_prim_paths: tuple[str, ...]
     view_count: int
+    pose: CameraPose | None = None

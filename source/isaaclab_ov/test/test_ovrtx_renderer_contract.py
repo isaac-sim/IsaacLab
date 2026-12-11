@@ -152,6 +152,8 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.backend.attached = False
     renderer.backend.render_products = set()
     renderer.backend.unrendered = {}
+    renderer.backend.cameras = {}
+    renderer.backend.scene_version = 0
     renderer.backend.target_step = renderer.backend.rendered_step = 0
     renderer.backend.lidars = {}
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
@@ -645,6 +647,137 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     # Cleanup removes the lidar from the engine, so later steps leave its product out.
     renderer.cleanup_lidar(lidars[0])
     assert lidars[0] not in renderer.backend.lidars
+
+
+@pytest.mark.parametrize("change", [None, "physics_step", "scene_write", "pose", "reset", "pending"])
+def test_camera_takes_the_image_of_a_lidar_step_once(monkeypatch, change):
+    """A camera read after a lidar's timed step in the same physics step takes the image of that step, once. A
+    physics step, a scene write, an explicit pose or a reset after that step makes the read render again. A pose that
+    the lidar step read from the view is written again from the camera data by the camera's capture."""
+    from isaaclab_ov.renderers import OVRTXLidarCfg
+
+    from isaaclab.sensors import LidarData
+
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer._needs_transform_initialization = False
+    camera_cfg = _make_camera_cfg(["rgb"])
+    data_poses, view_poses = ("pos", "quat"), ("view pos", "view quat")
+    pose = types.SimpleNamespace(
+        track_parent=False,
+        has_pending=False,
+        version=0,
+        data=types.SimpleNamespace(
+            pos_w=types.SimpleNamespace(warp="pos"), quat_w_world=types.SimpleNamespace(warp="quat")
+        ),
+        world_poses=lambda: view_poses,
+    )
+    path = "/Render/Camera"
+    spec = CameraRenderSpec(camera_cfg, "cpu", 1, (camera_cfg.prim_path,), 1, pose=pose)
+    renderer.create_render_data(spec, data_path=path)
+    product = _single_render_product(renderer._camera_render_data[path]).path
+    cfg = OVRTXLidarCfg(prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0])
+    lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
+    products = {product, lidar.render_product_path}
+    written, published = [], []
+    monkeypatch.setattr(renderer, "_write_camera_pose", lambda data, *poses: written.append(poses))
+    monkeypatch.setattr(renderer, "_publish_lidar_output", lambda *args, **kwargs: None)
+    monkeypatch.setattr(renderer, "_process_render_frames", lambda data, frames, buffers: published.append(frames[0]))
+    native = renderer.backend.renderer
+    # Each step renders a frame numbered by its submission.
+    native.step_async.side_effect = lambda **kwargs: _finished(
+        {product: types.SimpleNamespace(frames=[native.step_async.call_count])}
+    )
+    sim = SimulationContext.instance()
+    sim.physics_step_count = 1
+    renderer.render(path)
+    assert written == [data_poses]
+
+    sim.physics_step_count = 2
+    if change == "pending":
+        # A reset left the pose to read from the view.
+        pose.has_pending = True
+    renderer.render_lidar(lidar, LidarData(1, cfg.num_rays(), "cpu"), env_mask=lidar.all_envs)
+    _assert_stepped(native, products, _PHYSICS_DT)
+    if change == "physics_step":
+        sim.physics_step_count = 3
+    elif change == "scene_write":
+        renderer.geometry_callbacks["mesh"] = lambda renderer: None
+        renderer.update_geometries()
+    elif change == "pose":
+        pose.version += 1
+    elif change == "reset":
+        renderer.reset(path)
+    elif change == "pending":
+        # The camera's capture at the next physics step stores the view pose in its data.
+        pose.has_pending = False
+        sim.physics_step_count = 3
+    renderer.render(path)
+    if change is None:
+        assert native.step_async.call_count == 2
+        assert published == [1, 2]
+    else:
+        _assert_stepped(native, products, _PHYSICS_DT if change in ("physics_step", "pending") else 0.0)
+        assert published == [1, 3]
+    # Only a pose change outside a capture, or a pose read from the view, writes the poses again.
+    expected = {"pose": [data_poses] * 2, "pending": [data_poses, view_poses, data_poses]}
+    assert written == expected.get(change, [data_poses])
+
+    # The image is taken once, so the next read renders again.
+    calls = native.step_async.call_count
+    renderer.render(path)
+    assert native.step_async.call_count == calls + 1
+    _assert_stepped(native, products, 0.0)
+
+
+def test_markers_are_written_again_only_when_they_change(monkeypatch):
+    """Unchanged markers write nothing, so they do not end the reuse of a kept camera image. Added, updated, hidden and
+    removed marker groups, and a change of the visible environments, write again."""
+    from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
+
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer._env_paths = []
+    registry = SimulationContext.instance().vis_marker_registry = VisMarkerRegistry()
+    writes = []
+
+    class Markers:
+        def __init__(self, renderer, cfg):
+            pass
+
+        def update(self, *rows, visible):
+            writes.append("update")
+
+        def close(self):
+            writes.append("close")
+
+    class Group:
+        cfg = orientations = scales = marker_indices = None
+        translations = torch.zeros(1, 3)
+
+        def is_visible(self):
+            return True
+
+    monkeypatch.setattr(ovrtx_renderer_module, "OVRTXMarkers", Markers)
+    group = Group()
+    renderer.marker_groups = registry.get_groups().values()
+
+    def update():
+        """Return the writes and the scene version change of one scene update."""
+        writes.clear()
+        version = renderer.backend.scene_version
+        renderer.update_geometries()
+        return writes, renderer.backend.scene_version - version
+
+    registry.set_group("goal", group)
+    assert update() == (["update"], 1)
+    assert update() == ([], 0)
+    # VisualizationMarkers.visualize and set_visibility set the group again.
+    registry.set_group("goal", group)
+    assert update() == (["update"], 1)
+    renderer.set_environment_visibility([])
+    assert update() == (["update"], 1)
+    registry.remove_group("goal")
+    assert update() == (["close"], 1)
+    assert update() == ([], 0)
 
 
 def test_async_camera_keeps_current_lidar_scan_and_publishes_previous_frame(monkeypatch):
