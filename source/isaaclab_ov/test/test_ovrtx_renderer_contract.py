@@ -552,6 +552,20 @@ def test_lidar_output_readback(monkeypatch):
     """Test the lidar output readback - OVRTXRenderer._publish_lidar_output."""
     from isaaclab.sensors import LidarData
 
+    class _OpenedCloud:
+        """Mapped stand-in whose token is the render variable the test supplied."""
+
+        def __init__(self, token):
+            self.token = token
+
+        def __contains__(self, key):
+            return key == "Coordinates"
+
+        def __getitem__(self, key):
+            if key != "Coordinates":
+                raise KeyError(key)
+            return types.SimpleNamespace(shape=(1, 3))
+
     def new_lidar_data():
         lidar_data = LidarData(1, 1, "cpu")
         lidar_data.points.torch.fill_(1.0)
@@ -559,17 +573,31 @@ def test_lidar_output_readback(monkeypatch):
         lidar_data.valid.torch.fill_(True)
         return lidar_data
 
-    def copy(point_cloud, _lidar_data, _device, *, env_mask, skip_leading_tiles=0):
+    @contextlib.contextmanager
+    def open_cloud(point_cloud, _device):
         if point_cloud == "incomplete":
             raise RuntimeError(
                 "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV 'PointCloud'"
             )
-        if point_cloud == "other-map-failure":
+        if point_cloud in ("other-map-failure", "bad"):
             raise RuntimeError("Failed to map output: something else")
-        copied.append(point_cloud)
+        yield _OpenedCloud(point_cloud)
+
+    def copy_cloud(mapped, points, intensity, valid, *, env_mask, skip_leading_tile=False):
+        copied.append(mapped.token)
+        if not isinstance(mapped.token, (int, float)):
+            return
+        due = wp.to_torch(env_mask).reshape(-1).to(dtype=torch.bool)
+        if due.shape[0] != points.shape[0]:
+            raise RuntimeError(f"env_mask length {due.shape[0]} does not match the {points.shape[0]} destination rows.")
+        value = float(mapped.token)
+        points[due] = value
+        intensity[due] = value
+        valid[due] = True
 
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    monkeypatch.setattr(renderer, "_copy_mapped_lidar_point_cloud", copy)
+    monkeypatch.setattr(renderer, "_map_lidar_point_cloud", open_cloud)
+    monkeypatch.setattr(ovrtx_renderer_module, "copy_tiled_point_cloud", copy_cloud)
 
     lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", 0.1, ["/Lidar"], 1)
     (product_path,) = lidar.render_product_paths
@@ -665,14 +693,6 @@ def test_lidar_output_readback(monkeypatch):
     split = ovrtx_renderer_module.OVRTXLidarRenderData("SplitLidar", 0.1, ["/L0", "/L1", "/L2", "/L3"], 3)
     first, second = split.render_product_paths
 
-    def copy_range(point_cloud, dest, _device, *, env_mask, skip_leading_tiles=0):
-        if point_cloud == "bad":
-            raise RuntimeError("Failed to map output: something else")
-        dest.points.torch[:] = float(point_cloud)
-        dest.intensity.torch[:] = float(point_cloud)
-        dest.valid.torch.fill_(True)
-
-    monkeypatch.setattr(renderer, "_copy_mapped_lidar_point_cloud", copy_range)
     ordered = LidarData(4, 1, "cpu")
     ordered.points.torch.fill_(1.0)
     ordered.intensity.torch.fill_(1.0)
@@ -689,6 +709,20 @@ def test_lidar_output_readback(monkeypatch):
     assert ordered.points.torch[3:].eq(5).all()
     assert ordered.intensity.torch[:3].eq(3).all()
     assert ordered.valid.torch[3:].all()
+
+    # A masked row keeps the previous return. The other row of that product still updates.
+    partial = LidarData(4, 1, "cpu")
+    partial.points.torch.fill_(1.0)
+    partial.intensity.torch.fill_(1.0)
+    partial.valid.torch.fill_(True)
+    partial_mask = wp.array([True, False, True, True], dtype=wp.bool, device="cpu")
+    renderer._publish_lidar_output(split, split_products, partial, env_mask=partial_mask)
+    assert partial.points.torch[0].eq(3).all()
+    assert partial.points.torch[1].eq(1).all()
+    assert partial.intensity.torch[1].eq(1).all()
+    assert partial.valid.torch[1].all()
+    assert partial.points.torch[2].eq(3).all()
+    assert partial.points.torch[3].eq(5).all()
 
     # A product with no frame, or a map error on a later product, leaves every previous return in place.
     unchanged = LidarData(4, 1, "cpu")
@@ -771,6 +805,7 @@ def _install_lidar_step(
 def test_lidar_point_cloud_env_cap_follows_published_slots():
     """The 4 GiB budget counts published slots, so tiled subsampling raises the lidar tiles in one product."""
     from isaaclab_ov.renderers import OVRTXLidarCfg
+    from isaaclab_ov.renderers.ovrtx_lidar import resolve_lidar_tile_budget
 
     rays = 161 * 49
     pattern = [0.0] * rays
@@ -788,7 +823,7 @@ def test_lidar_point_cloud_env_cap_follows_published_slots():
             tiled_subsampling=subsampling,
         )
 
-    group = ovrtx_renderer_module._max_tiles_per_render_product
+    group = resolve_lidar_tile_budget
     assert cfg(0).num_rays() == cfg(1).num_rays() == rays
     # 265 lidar tiles fit in 4 GiB. The caller reserves one of them for the source lidar.
     assert group("/Lidar", 1000, "auto", cfg(0).num_rays()) == group("/Lidar", 1000, "auto", cfg(1).num_rays()) == 265
@@ -3378,6 +3413,8 @@ def test_ovrtx_lidar_map_orders_the_copy_against_map_release(
     monkeypatch, gpu_side, cuda_stream, expected_stream, consumer_fails
 ):
     """Order CUDA lidar copies after rendering and release after the copy, including when it raises."""
+    from isaaclab_ov.renderers import ovrtx_lidar
+
     events = []
 
     class _Mapped:
@@ -3389,12 +3426,6 @@ def test_ovrtx_lidar_map_orders_the_copy_against_map_release(
         def unmap(self, *, stream):
             events.append(("release", stream))
 
-        def __contains__(self, key):
-            return key == "Coordinates"
-
-        def __getitem__(self, key):
-            return types.SimpleNamespace(shape=(4, 3))
-
     mapped = _Mapped()
     point_cloud = types.SimpleNamespace(map=MagicMock(return_value=mapped))
     monkeypatch.setattr(ovrtx_renderer_module, "_gpu_side_render_var_sync_enabled", lambda: gpu_side)
@@ -3404,19 +3435,13 @@ def test_ovrtx_lidar_map_orders_the_copy_against_map_release(
         if consumer_fails:
             raise ValueError("consumer failed")
 
-    monkeypatch.setattr(ovrtx_renderer_module, "copy_tiled_point_cloud", consume)
+    monkeypatch.setattr(ovrtx_lidar, "copy_tiled_point_cloud", consume)
 
     renderer = _make_ovrtx_renderer_without_backend()
     renderer._warp_device = types.SimpleNamespace(stream=types.SimpleNamespace(cuda_stream=cuda_stream))
-    lidar_data = types.SimpleNamespace(
-        points=types.SimpleNamespace(torch=object()),
-        intensity=types.SimpleNamespace(torch=object()),
-        valid=types.SimpleNamespace(torch=object()),
-    )
     with pytest.raises(ValueError, match="consumer failed") if consumer_fails else contextlib.nullcontext():
-        renderer._copy_mapped_lidar_point_cloud(
-            point_cloud, lidar_data, ovrtx_renderer_module.Device.CUDA, env_mask=object()
-        )
+        with renderer._map_lidar_point_cloud(point_cloud, ovrtx_renderer_module.Device.CUDA) as mapped_cloud:
+            ovrtx_lidar.copy_tiled_point_cloud(mapped_cloud, None, None, None, env_mask=None)
 
     assert point_cloud.map.call_args.kwargs["sync_stream"] == (expected_stream if gpu_side else 0)
     assert events == ([] if gpu_side else ["wait"]) + ["consume", ("release", expected_stream)]

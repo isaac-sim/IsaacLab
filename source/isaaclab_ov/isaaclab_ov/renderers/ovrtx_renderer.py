@@ -78,7 +78,11 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_map,
     decode_stable_id_semantic_id_map,
 )
-from isaaclab_ov.renderers.ovrtx_lidar import _consuming_torch_stream, copy_tiled_point_cloud
+from isaaclab_ov.renderers.ovrtx_lidar import (
+    copy_tiled_point_cloud,
+    get_return_processing_mode,
+    resolve_lidar_tile_budget,
+)
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
@@ -114,7 +118,7 @@ if TYPE_CHECKING or not requires_ovstage():
     from ovrtx import AttributeFilterMode, BindingFlag, DataAccess, FilterKind, PrimMode
 
 if TYPE_CHECKING:
-    from ovrtx import AttributeBinding, FrameOutput, Operation, PendingFetch, RenderVarOutput
+    from ovrtx import AttributeBinding, FrameOutput, MappedRenderVar, Operation, PendingFetch, RenderVarOutput
 
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
     from isaaclab.sensors import LidarData
@@ -226,54 +230,6 @@ def _max_envs_per_render_product() -> int | Literal["auto", "all"]:
         f"Invalid value for environment variable `{_MAX_ENVS_PER_RENDER_PRODUCT_ENV}`: {value!r}."
         " Expected auto, all or an integer >= 1."
     )
-
-
-def _max_tiles_per_render_product(
-    prim_path: str,
-    num_envs: int,
-    max_envs_per_render_product: int | Literal["auto", "all"],
-    num_rays: int,
-) -> int:
-    """Return how many lidar tiles one render product should carry.
-
-    ``num_rays`` is the published point count of one lidar after ``tiled_subsampling``. The result is that
-    tile count. It does not reserve a slot for the source lidar.
-
-    - ``auto``: How many lidars fit in 4 GiB at 2048 bytes per published point, capped at ``num_envs``.
-      No published points return ``num_envs``. A lidar larger than 4 GiB returns 0.
-    - ``all``: ``num_envs``.
-    - An integer: That tile count, capped at ``num_envs``. The 4 GiB budget is not applied.
-
-    Args:
-        prim_path: Lidar prim path included in the auto-split warning.
-        num_envs: Number of environments in the sensor.
-        max_envs_per_render_product: ``auto``, ``all``, or the requested maximum lidar tiles in one product.
-        num_rays: Published points of one lidar.
-
-    Returns:
-        Lidar-tile count of one render product. ``num_envs`` covers every environment.
-    """
-    if max_envs_per_render_product == "auto":
-        # Automatic calculation of the budget based on the lidar config. If no rays are emitted by the lidar,
-        # the number of lidars per product won't be limited by ovrtx.
-        point_cloud_budget = 4 * 1024 * 1024 * 1024  # 4 GiB
-        bytes_per_ray = 2048
-        max_lidar_count = num_envs if num_rays < 1 else point_cloud_budget // (num_rays * bytes_per_ray)
-        if max_lidar_count < num_envs:
-            logger.warning(
-                "Lidar %s emits %d rays per env, so at most %d lidars can be rendered per product.",
-                prim_path,
-                num_rays,
-                max_lidar_count,
-            )
-        return min(num_envs, max_lidar_count)
-
-    # All lidars will be in one product.
-    if max_envs_per_render_product == "all":
-        return num_envs
-
-    # Honor the env variable value if it is an integer.
-    return min(num_envs, int(max_envs_per_render_product))
 
 
 def _write_file(output_dir: Path, file_name: str, content: str) -> None:
@@ -1052,14 +1008,11 @@ class OVRTXRenderer(BaseRenderer):
         if cfg.spawn is not None:
             return_processing_mode = cfg.return_processing_mode
         else:
-            prefix = "omni:sensor:lidar:generic:wpm" if uses_ovrtx_08() else "omni:sensor:LidarWpm"
-            prim = self._sim.stage.GetPrimAtPath(lidar_paths[0])
-            attr_value = prim.GetAttribute(f"{prefix}:returnProcessingMode").Get()
-            return_processing_mode = str(attr_value) if attr_value else "waveform"
+            return_processing_mode = get_return_processing_mode(self._sim.stage.GetPrimAtPath(lidar_paths[0]))
 
         # Waveform passes the tile budget. The layout reserves a source-lidar slot on later products.
         max_tiles_per_rp = (
-            _max_tiles_per_render_product(prim_path, num_envs, self._max_envs_per_render_product, cfg.num_rays())
+            resolve_lidar_tile_budget(prim_path, num_envs, self._max_envs_per_render_product, cfg.num_rays())
             if return_processing_mode == "waveform"
             else num_envs
         )
@@ -1213,7 +1166,7 @@ class OVRTXRenderer(BaseRenderer):
 
         lidars = self._lidars
         if self.backend is None or self.backend.renderer is None:
-            raise RuntimeError("OvRTX renderer is unavailable.")
+            raise RuntimeError(f"Cannot capture {render_data.render_product_paths!r}: OvRTX renderer is unavailable.")
         if render_data not in lidars:
             raise RuntimeError(f"OvRTX lidar product {render_data.render_product_paths!r} is not registered.")
 
@@ -1250,6 +1203,99 @@ class OVRTXRenderer(BaseRenderer):
 
         self._publish_lidar_output(render_data, result, lidar_data, env_mask=env_mask)
 
+    def _open_lidar_point_cloud(
+        self,
+        maps: contextlib.ExitStack,
+        frames: list[FrameOutput],
+        point_cloud_path: str,
+        device: Device,
+    ) -> MappedRenderVar | None:
+        """Map the chosen frame of one product and keep that mapping on ``maps``.
+
+        OVRTX 0.8 uses the newest frame. OVRTX 0.7 skips one incomplete point cloud and tries the next
+        newest. The mapping stays open so a later product can still fail before any sensor row is written.
+
+        Args:
+            maps: Stack that releases every mapping opened for this publish.
+            frames: Frames returned for one render product.
+            point_cloud_path: Render-variable path of the point cloud.
+            device: Device used to map the point cloud.
+
+        Returns:
+            The mapped point cloud, or ``None`` when the only candidate frame is an incomplete OVRTX 0.7 scan.
+
+        Raises:
+            KeyError: If a candidate frame has no point-cloud render variable.
+            RuntimeError: If mapping fails for a reason other than one incomplete OVRTX 0.7 frame.
+        """
+        # OVRTX 0.8 publishes only complete scans, so the newest frame is the one to keep.
+        if uses_ovrtx_08():
+            frame = max(frames, key=lambda frame: frame.end_time)
+            return self._enter_lidar_map(maps, frame.render_vars[point_cloud_path], device)
+
+        # OVRTX 0.7 needs the two newest frames to allow one incomplete scan, so sort once. OVRTX 0.7 can pair
+        # the in-progress frame with the previous complete frame, so the first unpublished PointCloud AOV skips
+        # to the older frame. A second one is a failure of the frame that should have been complete, and must
+        # propagate. Other map failures are not this incomplete-scan case and propagate immediately.
+        frames = sorted(frames, key=lambda frame: frame.end_time, reverse=True)
+        frames = frames[:2]
+
+        for i, frame in enumerate(frames):
+            try:
+                return self._enter_lidar_map(maps, frame.render_vars[point_cloud_path], device)
+            except Exception as exc:
+                # Pre-1.0 reports an incomplete-scan error with this prefix. Any other map error still propagates.
+                # Example: "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV
+                #          'PointCloud' (render_product='...', render_var='...')"
+                if i != 0 or not str(exc).startswith(
+                    "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV"
+                ):
+                    raise
+
+        return None
+
+    def _enter_lidar_map(
+        self,
+        maps: contextlib.ExitStack,
+        render_var: RenderVarOutput,
+        device: Device,
+    ) -> MappedRenderVar:
+        """Map one point cloud onto ``maps``.
+
+        A CUDA map with no coordinates raises before any sensor row is written. The mapping is already on
+        ``maps`` when that happens, and closing the stack releases it.
+
+        Args:
+            maps: Stack that releases the mapping.
+            render_var: Point-cloud render variable to map.
+            device: Device used to map the point cloud.
+
+        Returns:
+            The mapped point cloud.
+
+        Raises:
+            RuntimeError: If a CUDA map contains no coordinates.
+        """
+
+        def _mapped_lidar_cloud_is_empty(mapped) -> bool:
+            """Return whether a mapped lidar cloud has an empty coordinate buffer.
+
+            A missing or unreadable Coordinates channel counts as empty. A buffer is empty when any axis has
+            length zero, which covers both ``(0, 3)`` and the per-tile ``(tiles, 3, points)`` layout.
+            """
+            try:
+                shape = mapped["Coordinates"].shape
+                return any(int(dim) == 0 for dim in shape)
+            except (TypeError, KeyError, RuntimeError, AttributeError):
+                return True
+
+        # Keep this mapping open with the other products until every one has been checked.
+        mapped = maps.enter_context(self._map_lidar_point_cloud(render_var, device))
+        # An empty CUDA cloud is a failed map. Raising before the copy loop leaves the sensor buffer unchanged.
+        if device is Device.CUDA and _mapped_lidar_cloud_is_empty(mapped):
+            raise RuntimeError("OVRTX lidar CUDA point cloud was empty")
+        return mapped
+
     def _publish_lidar_output(
         self,
         render_data: OVRTXLidarRenderData,
@@ -1260,12 +1306,13 @@ class OVRTXRenderer(BaseRenderer):
     ) -> None:
         """Copy the newest complete lidar scan into ``lidar_data``.
 
-        Each render product is staged before any slice of ``lidar_data`` is written. A product after the
-        first starts with the source lidar, and that tile is dropped before the piece is committed. A product
-        with no usable frame, or a map error, leaves the previous returns unchanged. Only rows selected by
-        ``env_mask`` are written. On CUDA those slice writes are queued on the Warp stream that staged the
-        returns, after the mask check, so they follow that copy kernel. The caller's Torch stream then waits
-        for that Warp stream. CPU writes stay on the calling thread.
+        Every product is mapped before any row is written, directly into its environment slice. A product
+        after the first starts with the source lidar, and that tile is dropped. A product with no usable
+        frame, or a map error, closes the maps already opened and leaves the previous returns unchanged.
+        Only rows selected by ``env_mask`` are written. On CUDA the copies are queued on the Warp stream
+        that owns the maps, and unmapping records that stream so the mapped views stay valid until the
+        copies complete. The caller's Torch stream then waits for that Warp stream. CPU writes stay on
+        the calling thread.
 
         A step can return several frames when the render steps across multiple lidar frame boundaries.
         OVRTX 0.8+ (published as 1.0+) does not return incomplete lidar scans, so the newest frame is
@@ -1276,160 +1323,48 @@ class OVRTXRenderer(BaseRenderer):
         would hide a real publish error. When the only candidate frame is incomplete, the previous
         returns stay in place.
         """
-        num_rays = lidar_data.points.torch.shape[1]
-        device = str(lidar_data.points.warp.device)
-        due_envs = wp.to_torch(env_mask).reshape(-1)
-        staged: list[tuple[slice, LidarData, torch.Tensor, bool]] = []
-
-        for product in render_data.products:
-            piece = self._stage_lidar_product(
-                products[product.path].frames,
-                render_data.point_cloud_path,
-                product.num_envs,
-                num_rays,
-                device,
-                skip_leading_tiles=0 if product.env_offset == 0 else 1,
-            )
-
-            # HDC_TODO: is the silent return good?
-            if piece is None:
-                return
-
-            rows = slice(product.env_offset, product.env_offset + product.num_envs)
-            due = due_envs[rows].to(device=piece.points.torch.device)
-            staged.append((rows, piece, due, bool(due.all())))
-
-        # Commit each staged product into its environment slice. A fully selected slice is copied.
-        # A partial mask writes only the selected rows and leaves the others on the previous returns.
-        # CUDA copies are queued on the Warp stream that filled each piece, so they read the staged
-        # returns after the copy kernel. The caller's stream waits for those copies without a host
-        # sync. A caller already on that stream is ordered.
-        on_cuda = lidar_data.points.torch.is_cuda and bool(staged)
+        # The copies run on Warp's stream. Remember the caller's Torch stream so it can wait for them
+        # after the maps are released.
+        on_cuda = lidar_data.points.torch.is_cuda
+        device_name = str(lidar_data.points.warp.device)
         caller_stream = torch.cuda.current_stream(lidar_data.points.torch.device) if on_cuda else None
-        commit_stream = _consuming_torch_stream(device) if on_cuda else contextlib.nullcontext()
-        with commit_stream:
-            for rows, piece, due, write_all in staged:
-                points = lidar_data.points.torch[rows]
-                intensity = lidar_data.intensity.torch[rows]
-                valid = lidar_data.valid.torch[rows]
+        point_cloud_path = render_data.point_cloud_path
 
-                if write_all:
-                    src_points = piece.points.torch
-                    src_intensity = piece.intensity.torch
-                    src_valid = piece.valid.torch
-                else:
-                    src_points = torch.where(due.view(-1, 1, 1), piece.points.torch, points)
-                    src_intensity = torch.where(due.view(-1, 1), piece.intensity.torch, intensity)
-                    src_valid = torch.where(due.view(-1, 1), piece.valid.torch, valid)
+        # Map every product before writing a sensor row. Returning here closes maps already opened and
+        # leaves the previous scan in place: the product published no frame, or its only OVRTX 0.7 frame
+        # was still incomplete.
+        with contextlib.ExitStack() as maps:
+            # Map every split product and record . The copy starts only after every product has one.
+            opened: list[tuple[OVRTXRenderProduct, Any]] = []
+            for product in render_data.products:
+                frames = products[product.path].frames
+                if not frames:
+                    return
+                mapped = self._open_lidar_point_cloud(maps, frames, point_cloud_path, Device.CUDA)
+                if mapped is None:
+                    return
+                opened.append((product, mapped))
 
-                points.copy_(src_points)
-                intensity.copy_(src_intensity)
-                valid.copy_(src_valid)
+            # Write each mapped cloud into its rows of the sensor buffer. Later products start with the
+            # source lidar, which is not an environment of this sensor. Masked rows keep their previous returns.
+            for product, mapped in opened:
+                rows = slice(product.env_offset, product.env_offset + product.num_envs)
+                copy_tiled_point_cloud(
+                    mapped,
+                    lidar_data.points.torch[rows],
+                    lidar_data.intensity.torch[rows],
+                    lidar_data.valid.torch[rows],
+                    env_mask=env_mask[rows],
+                    skip_leading_tile=product.env_offset != 0,
+                )
 
-        # Slice copies ran on Warp's stream. Make later Torch reads of lidar_data wait for them
-        # without a host sync. Skip when Warp has no CUDA stream, or the caller is already on it.
+        # Copies ran on Warp's stream, and the maps were released on that stream as this block exited.
+        # Make later Torch reads of lidar_data wait for them without a host sync. Skip when Warp has no
+        # CUDA stream, or the caller is already on it.
         if caller_stream is not None:
-            produced = wp.get_stream(device).cuda_stream
+            produced = wp.get_stream(device_name).cuda_stream
             if produced is not None and int(produced) != int(caller_stream.cuda_stream):
-                caller_stream.wait_stream(torch.cuda.ExternalStream(produced, device=device))
-
-    def _stage_lidar_product(
-        self,
-        frames,
-        point_cloud_path: str,
-        num_envs: int,
-        num_rays: int,
-        device: str,
-        *,
-        skip_leading_tiles: int = 0,
-    ) -> LidarData | None:
-        """Copy one product's chosen frame into a new buffer.
-
-        ``skip_leading_tiles`` drops the source lidar prepended on every product after the first. The staging
-        buffer then has one row per environment of this product. ``env_mask`` is applied when the piece is committed.
-
-        Returns:
-            The staged returns, or ``None`` when the product published no usable frame.
-        """
-        from isaaclab.sensors import LidarData as LidarReturns
-
-        if not frames:
-            return None
-
-        staged = LidarReturns(num_envs, num_rays, device)
-
-        def copy_cloud(render_var) -> None:
-            self._copy_mapped_lidar_point_cloud(
-                render_var,
-                staged,
-                Device.CUDA,
-                env_mask=wp.ones(num_envs, dtype=wp.bool, device=device),
-                skip_leading_tiles=skip_leading_tiles,
-            )
-
-        if uses_ovrtx_08():
-            frame = max(frames, key=lambda frame: frame.end_time)
-            copy_cloud(frame.render_vars[point_cloud_path])
-            return staged
-
-        # The frame array does not promise an order. Pre-1.0 keeps the two newest so one incomplete scan can be skipped.
-        # Example: "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV
-        #          'PointCloud' (render_product='...', render_var='...')".
-        incomplete_lidar_frame = "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV"
-        ordered = sorted(frames, key=lambda frame: frame.end_time, reverse=True)[:2]
-        for i, frame in enumerate(ordered):
-            render_var = frame.render_vars[point_cloud_path]
-            try:
-                copy_cloud(render_var)
-                return staged
-            except Exception as exc:
-                if i != 0 or not str(exc).startswith(incomplete_lidar_frame):
-                    raise
-        return None
-
-    def _copy_mapped_lidar_point_cloud(
-        self,
-        point_cloud: RenderVarOutput,
-        lidar_data: LidarData,
-        device: Device,
-        *,
-        env_mask: wp.array,
-        skip_leading_tiles: int = 0,
-    ) -> None:
-        """Map one point cloud and copy it into the lidar buffers.
-
-        A CUDA map that produces no coordinates raises so the caller can fall back to the CPU map.
-        The dense CUDA copy is queued on the consuming Warp stream. Unmapping records that stream so
-        the mapped views stay valid until the copy completes. ``skip_leading_tiles`` drops the source
-        lidar prepended on every product after the first.
-        """
-
-        def mapped_point_count(mapped) -> int:
-            """Return the coordinate count without exporting the tensor, or zero when it is unusable."""
-            try:
-                if "Coordinates" not in mapped:
-                    return 0
-                shape = mapped["Coordinates"].shape
-            except (TypeError, KeyError, RuntimeError, AttributeError):
-                return 0
-
-            count = 1
-            for dim in shape:
-                count *= int(dim)
-            return count
-
-        with self._map_lidar_point_cloud(point_cloud, device) as mapped:
-            if device is Device.CUDA and mapped_point_count(mapped) == 0:
-                raise RuntimeError("OVRTX lidar CUDA point cloud was empty")
-
-            copy_tiled_point_cloud(
-                mapped,
-                lidar_data.points.torch,
-                lidar_data.intensity.torch,
-                lidar_data.valid.torch,
-                env_mask=env_mask,
-                skip_leading_tiles=skip_leading_tiles,
-            )
+                caller_stream.wait_stream(torch.cuda.ExternalStream(produced, device=device_name))
 
     def update_lidar(
         self,

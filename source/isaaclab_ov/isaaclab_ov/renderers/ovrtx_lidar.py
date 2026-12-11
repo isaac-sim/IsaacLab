@@ -3,11 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Split a tiled OVRTX lidar point cloud into per-environment buffers."""
+"""Utilities for OVRTX LiDAR."""
 
 from __future__ import annotations
 
 import contextlib
+import logging
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import torch
@@ -16,12 +18,82 @@ import warp as wp
 from isaaclab_ov.renderers.ovrtx_compat import uses_ovrtx_08
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import copy_dense_lidar_points_kernel
 
+if TYPE_CHECKING:
+    from pxr import Usd
+
+logger = logging.getLogger(__name__)
+
 # Bit 6 of the PointCloud Flags channel. See omni::sensors::ElementFlags::VALID.
 _VALID_FLAG = 0x40
 # rtx::rtxsensor::SensorFrameData::CompactionType::eCompacted
 _COMPACTED = 2
 # PointCloud coordsType. Spherical Coordinates contain azimuth [deg], elevation [deg], and range [m].
 _SPHERICAL = 1
+
+
+def get_return_processing_mode(prim: Usd.Prim) -> str:
+    """Return the return processing mode authored on a lidar prim.
+
+    OVRTX 0.8 reads ``omni:sensor:lidar:generic:wpm:returnProcessingMode``. Earlier versions read
+    ``omni:sensor:LidarWpm:returnProcessingMode``. A missing attribute is ``waveform``.
+
+    Args:
+        prim: Lidar prim to read.
+
+    Returns:
+        ``waveform``, ``directDetector``, or ``directMaterial``.
+    """
+    prefix = "omni:sensor:lidar:generic:wpm" if uses_ovrtx_08() else "omni:sensor:LidarWpm"
+    attr_value = prim.GetAttribute(f"{prefix}:returnProcessingMode").Get()
+    return str(attr_value) if attr_value else "waveform"
+
+
+def resolve_lidar_tile_budget(
+    prim_path: str,
+    num_envs: int,
+    max_envs_per_render_product: int | Literal["auto", "all"],
+    num_rays: int,
+) -> int:
+    """Resolve how many lidar tiles one render product should carry.
+
+    ``num_rays`` is the published point count of one lidar after ``tiled_subsampling``. The result is that
+    tile count. It does not reserve a slot for the source lidar.
+
+    - ``auto``: How many lidars fit in 4 GiB at 2048 bytes per published point, capped at ``num_envs``.
+      No published points return ``num_envs``. A lidar larger than 4 GiB returns 0.
+    - ``all``: ``num_envs``.
+    - An integer: That tile count, capped at ``num_envs``. The 4 GiB budget is not applied.
+
+    Args:
+        prim_path: Lidar prim path included in the auto-split warning.
+        num_envs: Number of environments in the sensor.
+        max_envs_per_render_product: ``auto``, ``all``, or the requested maximum lidar tiles in one product.
+        num_rays: Published points of one lidar.
+
+    Returns:
+        Lidar-tile count of one render product. ``num_envs`` covers every environment.
+    """
+    if max_envs_per_render_product == "auto":
+        # Automatic calculation of the budget based on the lidar config. If no rays are emitted by the lidar,
+        # the number of lidars per product won't be limited by ovrtx.
+        point_cloud_budget = 4 * 1024 * 1024 * 1024  # 4 GiB
+        bytes_per_ray = 2048
+        max_lidar_count = num_envs if num_rays < 1 else point_cloud_budget // (num_rays * bytes_per_ray)
+        if max_lidar_count < num_envs:
+            logger.warning(
+                "Lidar %s emits %d rays per env, so at most %d lidars can be rendered per product.",
+                prim_path,
+                num_rays,
+                max_lidar_count,
+            )
+        return min(num_envs, max_lidar_count)
+
+    # All lidars will be in one product.
+    if max_envs_per_render_product == "all":
+        return num_envs
+
+    # Honor the env variable value if it is an integer.
+    return min(num_envs, int(max_envs_per_render_product))
 
 
 def _as_torch(value, *, clone: bool = True) -> torch.Tensor:
@@ -76,13 +148,14 @@ def copy_tiled_point_cloud(
     valid: torch.Tensor,
     *,
     env_mask: wp.array,
-    skip_leading_tiles: int = 0,
+    skip_leading_tile: bool = False,
 ) -> None:
     """Copy one mapped point cloud into per-environment buffers.
 
-    ``points`` has shape ``(num_envs, num_rays, 3)``. After ``skip_leading_tiles`` tiles are dropped, tile ``i`` is
-    environment ``i``, which is the render-product relationship order. Misses stay non-finite. A dense cloud must
-    contain one slot per authored ray. A compacted cloud is rejected because it does not identify the authored ray.
+    ``points`` has shape ``(num_envs, num_rays, 3)``. When ``skip_leading_tile`` is set, the first tile is the
+    prepended source lidar and is dropped. Tile ``i`` after that is environment ``i``, which is the
+    render-product relationship order. Misses stay non-finite. A dense cloud must contain one slot per
+    authored ray. A compacted cloud is rejected because it does not identify the authored ray.
 
     Args:
         mapped: Mapped PointCloud render variable. CUDA clouds must stay mapped until the
@@ -91,21 +164,20 @@ def copy_tiled_point_cloud(
         intensity: Destination intensity, shape ``(num_envs, num_rays)``.
         valid: Destination hit mask, shape ``(num_envs, num_rays)``.
         env_mask: Environments to write, shape ``(num_envs,)``. Other environments keep their returns.
-        skip_leading_tiles: Tiles at the start of the cloud that are not environments of this product. A later
-            render product uses 1 for the prepended source lidar.
+        skip_leading_tile: Drop the source lidar prepended at the start of a later render product.
 
     Raises:
         RuntimeError: If the tile count, layout, or ray count does not match the destination.
     """
     num_envs, num_rays, _ = points.shape
     tile_count = _scalar(mapped, "tileCount")
-    expected_tiles = num_envs + skip_leading_tiles
+    expected_tiles = num_envs + int(skip_leading_tile)
     if tile_count is None:
         tile_count = expected_tiles
     if tile_count != expected_tiles:
         expected = f"{num_envs} environments"
-        if skip_leading_tiles:
-            expected += f" and {skip_leading_tiles} leading tiles"
+        if skip_leading_tile:
+            expected += " and the leading tile"
         raise RuntimeError(f"OVRTX lidar returned {tile_count} tiles for {expected}.")
 
     coordinates = _channel(mapped, "Coordinates", clone=False)
@@ -167,12 +239,11 @@ def copy_tiled_point_cloud(
                 f"OVRTX lidar returned {coordinates.shape[0]} points for {tile_count} tiles of {stride} rays."
             )
 
-        if skip_leading_tiles:
-            drop = skip_leading_tiles * stride
-            coordinates = coordinates[drop:]
-            flags = flags[drop:]
-            signal = signal[drop:]
-            tile_count -= skip_leading_tiles
+        if skip_leading_tile:
+            coordinates = coordinates[stride:]
+            flags = flags[stride:]
+            signal = signal[stride:]
+            tile_count -= 1
         if tile_count != num_envs:
             raise RuntimeError(f"OVRTX lidar returned {tile_count} tiles for {num_envs} environments.")
 
