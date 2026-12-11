@@ -5,14 +5,14 @@
 
 """ANYmal D velocity tracking along mountain-bike trails."""
 
-import warp as wp
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import mdp
-from isaaclab_newton.physics import NewtonCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 from isaaclab_newton.sensors.ray_caster import NewtonRaycastSensorCfg
 
 from isaaclab.sensors import patterns
 from isaaclab.sim import SimulationCfg
+from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass, replace
 
 from isaaclab_contrib.terrains import TrailMaterialCfg
@@ -20,37 +20,20 @@ from isaaclab_contrib.terrains.config import TRAIL_TERRAINS_CFG
 
 from isaaclab_tasks.utils import PresetCfg
 
-from ...velocity_env_cfg import FlatVelocitySceneCfg, robot, scene
+from isaaclab_assets.robots.anymal import ANYMAL_D_CFG
+
+from ... import mdp as velocity
+from ...velocity_env_cfg import DECIMATION, GROUND_MATERIAL, SIM_DT, FlatVelocitySceneCfg, robot, scene
 from .flat_env_cfg import TASK as FLAT_TASK
 from .flat_env_cfg import AnymalDFlatEnvCfg
 
-_FLAT = AnymalDFlatEnvCfg()
-_FLAT_MJWARP = _FLAT.sim.physics.newton_mjwarp
-# A mesh gives more contacts than a plane, up to about 40 constraints per world on the hardest trails. Larger limits
-# than these slow the solver down.
-_MJWARP = replace(_FLAT_MJWARP, solver_cfg=replace(_FLAT_MJWARP.solver_cfg, nconmax=50, njmax=200))
-
 height_scanner = mdp2.Entity("height_scanner")
-_TRAIL = next(iter(TRAIL_TERRAINS_CFG.sub_terrains.values()))
-_GOAL_DISTANCE = (
-    TRAIL_TERRAINS_CFG.size[0] - 2.0 * _TRAIL.border_width - 1.5 * _TRAIL.platform_length - _TRAIL.spawn_offset + 1.0
+TRAIL = next(iter(TRAIL_TERRAINS_CFG.sub_terrains.values()))
+GOAL_DISTANCE = (
+    TRAIL_TERRAINS_CFG.size[0] - 2.0 * TRAIL.border_width - 1.5 * TRAIL.platform_length - TRAIL.spawn_offset + 1.0
 )
 """Distance along +x from the spawn to a meter onto the goal platform [m]."""
-_EPISODE_LENGTH_S = 45.0
-
-
-@wp.func
-def _passed(
-    world: int, root_link_pose_w: wp.array(dtype=wp.transformf), env_origins: wp.array(dtype=wp.vec3f), distance: float
-) -> bool:
-    return wp.transform_get_translation(root_link_pose_w[world])[0] - env_origins[world][0] > distance
-
-
-passed = mdp2.Term(
-    torch=lambda root_link_pose_w, env_origins, *, distance: root_link_pose_w[:, 0] - env_origins[:, 0] > distance,
-    warp=_passed,
-)
-"""Whether the root is more than ``distance`` along +x from its environment origin."""
+EPISODE_LENGTH_S = 45.0
 
 TASK = replace(
     FLAT_TASK,
@@ -71,11 +54,11 @@ TASK = replace(
             inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
             record=True,
         ),
-        # Like MDP1's terrain_levels_vel: half the distance that the command asks for over an episode.
+        # Half the commanded distance over an episode, like MDP1's terrain_levels_vel.
         "demote_distance": mdp2.Quantity(
             mdp.commanded_distance,
             inputs={"command": mdp2.commands.base_velocity},
-            params={"duration": _EPISODE_LENGTH_S, "fraction": 0.5},
+            params={"duration": EPISODE_LENGTH_S, "fraction": 0.5},
         ),
     },
     observations={
@@ -96,19 +79,19 @@ TASK = replace(
         "feet_air_time": replace(FLAT_TASK.rewards["feet_air_time"], weight=0.125),
         "flat_orientation_l2": None,
     },
-    # Long enough to reach the goal platform at the slowest command; reaching it ends the episode as a success.
+    # Long enough to reach the goal at the slowest command.
     terminations={
         **FLAT_TASK.terminations,
-        "time_out": mdp2.TimeLimit(episode_length_s=_EPISODE_LENGTH_S),
+        "time_out": mdp2.TimeLimit(episode_length_s=EPISODE_LENGTH_S),
         "goal_reached": mdp2.Termination(
-            passed,
+            velocity.passed,
             inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
-            params={"distance": _GOAL_DISTANCE},
+            params={"distance": GOAL_DISTANCE},
             time_out=True,
         ),
     },
     events={
-        # Promote worlds whose robot reached the goal and demote those that fell well short, before the reset.
+        # Promote worlds that reached the goal and demote those that fell short.
         "terrain_levels": mdp2.Event(
             mdp.terrain_levels,
             inputs={
@@ -117,38 +100,50 @@ TASK = replace(
                 "demote_distance": mdp2.quantities.demote_distance,
             },
             outputs={"env_origins": scene.env_origins},
-            params={"promote_distance": _GOAL_DISTANCE},
+            params={"promote_distance": GOAL_DISTANCE},
         ),
         **FLAT_TASK.events,
         "reset_base": replace(
             FLAT_TASK.events["reset_base"],
             params={
                 **FLAT_TASK.events["reset_base"].params,
-                # Commanded straight along +x, robots spawn on the trail's center line.
+                # Spawn on the trail's center line.
                 "pose_range": ((-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-0.5, 0.5)),
             },
         ),
     },
 )
-"""The flat task with the rough-terrain reward weights, commanded along +x, from the start platform towards the goal.
-
-The commands are fast enough to reach the goal within an episode, so that every episode can ride the whole trail."""
+"""The flat task with rough-terrain reward weights, commanded along +x towards the goal platform."""
 
 
 @configclass
 class TrailPhysicsCfg(PresetCfg):
     """Newton only: the height scan's ray caster needs a Newton model."""
 
-    newton_mjwarp: NewtonCfg = _MJWARP
-    default: NewtonCfg = _MJWARP
+    newton_mjwarp: NewtonCfg = NewtonCfg(
+        # Trail meshes need about 40 constraints per world; larger limits slow the solver.
+        solver_cfg=MJWarpSolverCfg(
+            njmax=200,
+            nconmax=50,
+            integrator="implicitfast",
+            cone="elliptic",
+            impratio=100.0,
+            use_mujoco_contacts=False,
+        ),
+        collision_cfg=NewtonCollisionPipelineCfg(max_triangle_pairs=2_500_000),
+        num_substeps=2,
+        default_shape_cfg=NewtonShapeCfg(ke=160000.0, kd=1100.0),
+    )
+    default: NewtonCfg = newton_mjwarp
 
 
 @configclass
 class TrailSceneCfg(FlatVelocitySceneCfg):
-    terrain = replace(
-        _FLAT.scene.terrain,
+    terrain = TerrainImporterCfg(
+        prim_path="/World/ground",
         terrain_type="generator",
         terrain_generator=TRAIL_TERRAINS_CFG,
+        physics_material=GROUND_MATERIAL,
         visual_material=TrailMaterialCfg(),
         max_init_terrain_level=1,
     )
@@ -163,12 +158,19 @@ class TrailSceneCfg(FlatVelocitySceneCfg):
 
 @configclass
 class AnymalDTrailEnvCfg(AnymalDFlatEnvCfg):
-    """Velocity tracking with ANYmal D along trails.
+    """ANYmal D velocity tracking along trails, with a height scan and a terrain curriculum."""
 
-    The policy sees a height scan from a Newton ray caster. Worlds spawn on the start platforms of the easiest trails,
-    are commanded along +x, the direction of the goal, and move to harder trails as their robots reach the goal.
-    """
-
-    sim: SimulationCfg = replace(_FLAT.sim, physics=TrailPhysicsCfg())
-    scene: TrailSceneCfg = TrailSceneCfg(num_envs=4096, env_spacing=2.5, robot=_FLAT.scene.robot)
+    sim: SimulationCfg = SimulationCfg(
+        dt=SIM_DT, render_interval=DECIMATION, physics=TrailPhysicsCfg(), physics_material=GROUND_MATERIAL
+    )
+    scene: TrailSceneCfg = TrailSceneCfg(
+        num_envs=4096,
+        env_spacing=2.5,
+        robot=replace(
+            ANYMAL_D_CFG,
+            prim_path="{ENV_REGEX_NS}/Robot",
+            spawn=replace(ANYMAL_D_CFG.spawn, variants={"Colliders": "minimal"}),
+            init_state=replace(ANYMAL_D_CFG.init_state, pos=(0.0, 0.0, 0.65)),
+        ),
+    )
     task: mdp2.TaskCfg = TASK
