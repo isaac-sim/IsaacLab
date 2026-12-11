@@ -79,6 +79,12 @@ class MJWarpSolver(NewtonSolver):
     diagnostic_kinds = frozenset({SolverMuJoCo.ObservableKind.OVERFLOW})
     max_deterministic_mode = wp.DeterministicMode.RUN_TO_RUN
 
+    _overflow: wp.array | None = None
+    """Overflow bits accumulated since the last check; allocated with the debug observables."""
+
+    _warned_overflow_bits: int = 0
+    """Overflow bits already reported."""
+
     @classmethod
     def applied_deterministic_mode(cls, cfg: MJWarpSolverCfg, mode: wp.DeterministicMode) -> wp.DeterministicMode:
         """MuJoCo on the CPU is reproducible on its own and Warp's mode does not reach it, so none applies."""
@@ -97,11 +103,6 @@ class MJWarpSolver(NewtonSolver):
                 " reset-mask lifecycle inside a coupled entry"
             )
         return None
-
-    def __init__(self, *args, **kwargs):
-        self._overflow: wp.array | None = None
-        self._warned_overflow_bits = 0
-        super().__init__(*args, **kwargs)
 
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverMuJoCo:
         """Construct MuJoCo Warp; a determinism guarantee disables its sensor stage, which cannot honor it."""
