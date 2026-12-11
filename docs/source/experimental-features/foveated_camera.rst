@@ -137,6 +137,9 @@ maximum in fovi's fused kernel, which gathers, masks and rounds each output with
 modes and sample sets pool in Torch. Segmentation selects the modal label in its original dtype, which fovi does not
 fuse yet.
 
+The viewer below shows which photoreceptors a pooled sample averages, on the published 2D grid or, for isotropic
+samples, on the 3D cortical manifold, along which geodesic pooling measures its neighbours.
+
 .. raw:: html
 
    <div class="fovi-viewer" data-fovi-pooling-viewer data-fov="90" data-cmf-a="2" data-res="16"></div>
@@ -230,16 +233,12 @@ in the eyes' window, turn the version, and U/O converge and diverge the eyes. A 
 constant.
 
 The "Galbot G1 lenses" checkbox moves the eyes onto the robot's two lenses, 6 cm apart, where they have no eyeballs and
-no separation slider; clearing it frees them again:
+no separation slider; clearing it frees them again. The command below renders the eyes with OVRTX and pooling:
 
 .. code-block:: bash
 
-   uv run --extra fovi isaaclab example foveated-camera --stereo --target banana
+   uv run --extra fovi --extra ovrtx isaaclab example foveated-camera --stereo --target banana renderer=ovrtx --viz newton env.scene.eye.pool_enabled=True
 
 .. figure:: ../_static/overview/sensors/foveated_camera_galbot_stereo.jpg
    :alt: The Galbot G1 with an eyeball in front of each lens, both lines of sight meeting on the banana, and both eyes'
          cortical views with the banana in the fovea.
-
-   The stereo example on OVRTX with pooling, ``--stereo --target banana renderer=ovrtx --viz newton
-   env.scene.eye.pool_enabled=True``: both lines of sight meet on the banana, which sits in each eye's fovea, while the
-   objects around it shift slightly between the two views with their distance.

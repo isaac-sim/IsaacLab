@@ -294,12 +294,14 @@
                 return;
             }
             last = [event.clientX, event.clientY];
+            view.dragged = false;
             canvas.setPointerCapture(event.pointerId);
         });
         canvas.addEventListener("pointermove", (event) => {
             if (!last) {
                 return;
             }
+            view.dragged = view.dragged || Math.hypot(event.clientX - last[0], event.clientY - last[1]) > 2;
             view.yaw += (event.clientX - last[0]) * 0.01;
             view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch - (event.clientY - last[1]) * 0.01));
             last = [event.clientX, event.clientY];
@@ -802,7 +804,11 @@
             panels.append(panel);
             return {panel, canvas};
         };
-        const nativeView = makePanel("Published grid (click a sample)", "The pooled grid and its photoreceptor grid in the published image layout. Click a pooled sample to select it.");
+        // The samples' own manifold: the published 2D grid, or fovi's 3D cortical manifold for isotropic samples.
+        const nativeView = makePanel("", "");
+        const initialManifoldView = {yaw: -0.5, pitch: 0.6};
+        const manifoldView = {...initialManifoldView};
+        const surface = corticalManifold(FOV, A);
         const fieldView = makePanel("Visual field (click a sample)", "Photoreceptor and pooled samples by visual angle. Click a pooled sample to select it.");
         const zoomView = makePanel("Around the selected sample", "The selected pooled sample's neighbourhood, enlarged.");
         const legend = document.createElement("p");
@@ -914,9 +920,54 @@
             const chosen = selection(layout);
             const members = new Set(chosen.members);
             const {unit} = chosen;
-            nativeView.panel.hidden = isotropic;
-            // Published-grid view: photoreceptor cells, pooled cell borders, and the window.
-            if (!isotropic) {
+            nativeView.panel.querySelector("figcaption").textContent = isotropic
+                ? "Cortical manifold, 3D (drag to rotate, click a sample)"
+                : "Published grid, 2D (click a sample)";
+            nativeView.canvas.classList.toggle("fovi-sphere", isotropic);
+            nativeView.canvas.setAttribute("aria-label", isotropic
+                ? "Photoreceptor and pooled samples on fovi's 3D cortical manifold. Drag to rotate, double-click to reset, and click a pooled sample to select it."
+                : "The pooled grid and its photoreceptor grid in the published image layout. Click a pooled sample to select it.");
+            if (isotropic) {
+                // Cortical-manifold view: geodesic pooling takes the nearest photoreceptors along this surface.
+                const {ctx, w, h} = fitCanvas(nativeView.canvas);
+                const project = sphereProjector(manifoldView, w, h);
+                const place = (s) => project(surface(s.s));
+                const dot = Math.max(0.8, Math.min(2.4, (Math.min(w, h) / 200) * Math.sqrt(1024 / highSamples.length) * 1.6));
+                const ring = (radius) => Array.from({length: 121}, (_, k) => place({s: [radius * Math.cos((k * TAU) / 120), radius * Math.sin((k * TAU) / 120)]}));
+                for (const q of [0.25, 0.5, 0.75]) {
+                    polyline(ctx, ring((A * (Math.pow(1 + FOV / 2 / A, q) - 1)) / (FOV / 2)), colors.faint, 0.7);
+                }
+                dots(ctx, highSamples.filter((s) => s.valid && !members.has(s)).map(place), colors.muted, dot, 0.55);
+                dots(ctx, lowSamples.filter((s) => s.valid).map(place), colors.accent, dot * 1.2, 0.85);
+                dots(ctx, chosen.members.map(place), colors.highlight, dot * 1.5, 1);
+                polyline(ctx, ring(1), colors.camera, 1.2);
+                const u = place(unit);
+                ctx.beginPath();
+                ctx.arc(u[0], u[1], dot * 1.2 + 4, 0, TAU);
+                ctx.strokeStyle = colors.accent;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                nativeView.canvas.onclick = (event) => {
+                    if (manifoldView.dragged) {
+                        return;
+                    }
+                    const box = nativeView.canvas.getBoundingClientRect();
+                    const x = event.clientX - box.left;
+                    const y = event.clientY - box.top;
+                    let best = null;
+                    lowSamples.forEach((s, index) => {
+                        const p = place(s);
+                        const d = Math.hypot(p[0] - x, p[1] - y);
+                        if (s.valid && (!best || d < best.d)) {
+                            best = {d, index};
+                        }
+                    });
+                    if (best) {
+                        choose({unit: best.index});
+                    }
+                };
+            } else {
+                // Published-grid view: photoreceptor cells, pooled cell borders, and the window.
                 const highRes = LOW * state.mult;
                 const {ctx, w, h} = fitCanvas(nativeView.canvas);
                 const size = Math.min(w, h) - 8;
@@ -1082,8 +1133,10 @@
                 sync();
             });
         }
+        bindOrbit(nativeView.canvas, manifoldView, () => redraw(), initialManifoldView, () => state.style === "isotropic");
         reset.addEventListener("click", () => {
             Object.assign(state, defaults);
+            Object.assign(manifoldView, initialManifoldView);
             for (const [name, input] of Object.entries(inputs)) {
                 input.value = state[name];
             }
