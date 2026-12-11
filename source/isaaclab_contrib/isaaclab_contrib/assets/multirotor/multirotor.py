@@ -560,7 +560,7 @@ class Multirotor(Articulation):
         """
         # Combine individual thrusts into a wrench vector
         self._combine_thrusts()
-        # Shape: (num_envs, num_bodies, 3); body-frame wrench at the center of mass
+        # Shape: (num_envs, num_bodies, 3)
         self.instantaneous_wrench_composer.set_forces_and_torques_index(
             forces=self._internal_force_target_sim, torques=self._internal_torque_target_sim, is_global=False
         )
