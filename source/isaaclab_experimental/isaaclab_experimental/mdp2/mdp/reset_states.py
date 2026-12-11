@@ -35,7 +35,14 @@ from typing import Any
 import torch
 import warp as wp
 
-from isaaclab.envs.reset import BetaSamplingScoreCfg, ResetStateBuffer, ResetStateSampler, ResetStateSamplerCfg
+from isaaclab.envs.reset import (
+    BalancedStrataScoreCfg,
+    BetaSamplingScoreCfg,
+    ResetStateBuffer,
+    ResetStateSampler,
+    ResetStateSamplerCfg,
+)
+from isaaclab.utils import replace
 from isaaclab.utils.warp import ProxyArray
 
 from ..builder import MDPBuilder
@@ -483,15 +490,21 @@ class ResetStates:
         self.buffer = ResetStateBuffer(scene_rows) if scene_rows else None
         command_rows = {name: rows[name] for name in self.commands}
         self.command_buffer = ResetStateBuffer(command_rows) if command_rows else None
+        sampler_cfg, metrics = sampler, None
+        if strata is not None:
+            score = BalancedStrataScoreCfg(
+                strata_shape=strata_shape, scores=sampler.scores, uniform_weight=sampler.uniform_weight
+            )
+            sampler_cfg = replace(sampler, scores=[score], uniform_weight=0.0)
+            metrics = {"strata": wp.from_torch(strata.int().contiguous())}
         self.sampler = ResetStateSampler(
-            sampler,
+            sampler_cfg,
             num_worlds,
             self.size * self.num_groups,
             device,
             group_ids=None if shared else wp.from_torch(self._group.int()),
             num_groups=self.num_groups,
-            strata=None if strata is None else wp.from_torch(strata.int().contiguous()),
-            strata_shape=strata_shape,
+            metrics=metrics,
         )
         self.strata = strata  # The stratum of each slot, if the event balances strata
         self._strata_shape = strata_shape
@@ -536,8 +549,10 @@ class ResetStates:
     @property
     def stratum_probabilities(self) -> torch.Tensor | None:
         """Probability that the next draw picks each stratum, in the shape of the event's ``strata``, or None."""
-        probabilities = self.sampler.stratum_probabilities
-        return None if probabilities is None else probabilities.torch.view(self._strata_shape).clone()
+        if self.strata is None:
+            return None
+        probabilities = torch.zeros(math.prod(self._strata_shape), device=self.strata.device)
+        return probabilities.index_add_(0, self.strata, self.sampler.probabilities.torch).view(self._strata_shape)
 
     @property
     def episode_counts(self) -> torch.Tensor:
@@ -832,7 +847,7 @@ Params:
 - ``strata``: for shared states, the outputs that sort them into strata, by their number of categories, such as
   ``{"label": 8, "variant": 19}`` for a command that names the strategy that generated a state and an object's
   ``mesh_variant_ids``: the sampler draws the categories of each output equally often, as MDP1's AlphaNIST reset does,
-  see :class:`~isaaclab.envs.reset.ResetStateSampler`.
+  see :class:`~isaaclab.envs.reset.BalancedStrataScoreCfg`.
 
 Inputs: ``succeeded``, the ended episode's success, credited to the slot it started from, required by a sampler
 with scores;

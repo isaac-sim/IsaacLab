@@ -11,7 +11,6 @@ Private kernels below implement ID lookup, ordered history updates, and draws.
 
 from __future__ import annotations
 
-import functools
 import math
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -51,14 +50,6 @@ class ResetStateSampler:
             environments. Defaults to dense indices.
         metrics: Additional borrowed per-entry arrays. Update them in place. ``success_rate``
             and ``episode_counts`` are supplied by the sampler.
-        strata: Stratum of each catalog entry, shape [num_states], the flat index of its categories on the axes of
-            ``strata_shape``, such as ``strategy * num_objects + object``. The draws are balanced over each axis, see
-            ``balance_iterations``. Needs one group.
-        strata_shape: Number of categories on each axis of the strata.
-        balance_iterations: Iterations of marginal balancing over the strata: each draws the strata of each axis,
-            such as the reset strategy and the object, equally often, while the weights of the entries within a
-            stratum, and the ratios of the strata where the axes cross, keep the scores'. Zero keeps the scores'
-            distribution.
 
     Attributes:
         state_ids: Borrowed catalog labels, shape [num_envs], with -1 for environments not yet assigned.
@@ -66,8 +57,6 @@ class ResetStateSampler:
         success_rate: Borrowed recent success rates, shape [num_states].
         episode_counts: Borrowed lifetime counts of completed outcomes, shape [num_states].
         probabilities: Borrowed probabilities, shape [num_states]; each partition sums to one.
-        stratum_probabilities: Borrowed probabilities of drawing each stratum, shape [prod(strata_shape)], or None
-            without strata.
         invalid_requests: Borrowed flags for rejected explicit requests in the latest reset, shape [num_envs].
 
     Treat output arrays as read-only. Their storage is reused by subsequent resets.
@@ -84,9 +73,6 @@ class ResetStateSampler:
         num_groups: int = 1,
         state_ids: wp.array | ProxyArray | torch.Tensor | None = None,
         metrics: Mapping[str, wp.array | ProxyArray | torch.Tensor] | None = None,
-        strata: wp.array | ProxyArray | torch.Tensor | None = None,
-        strata_shape: Sequence[int] | None = None,
-        balance_iterations: int = 4,
     ) -> None:
         if any(type(value) is not int or value < 1 for value in (num_envs, num_states, num_groups, cfg.history_length)):
             raise ValueError("Environment, state, group, and history counts must be positive integers.")
@@ -162,41 +148,7 @@ class ResetStateSampler:
         self._weights = wp.empty(num_states, dtype=wp.float64, device=self.device)
         self._cdf = wp.empty_like(self._weights)
         self.probabilities = ProxyArray(wp.empty(num_states, dtype=float, device=self.device))
-        self.stratum_probabilities: ProxyArray | None = None
-        self._strata: wp.array | None = None
-        if (strata is None) != (strata_shape is None):
-            raise ValueError("strata and strata_shape go together.")
-        if strata is not None:
-            self._init_strata(self._input(strata, num_states), tuple(strata_shape), num_groups, balance_iterations)
         self._update_probabilities()
-
-    def _init_strata(self, strata: wp.array, shape: tuple[int, ...], num_groups: int, iterations: int) -> None:
-        """Order the entries by stratum, so that each stratum sums its weights in a fixed order, and allocate the
-        balancing's storage."""
-        if num_groups != 1:
-            raise ValueError("Strata balance one shared catalog, so they need one group.")
-        if not shape or any(type(size) is not int or size < 1 for size in shape):
-            raise ValueError("strata_shape must hold one positive category count per axis.")
-        if iterations < 0:
-            raise ValueError("balance_iterations must be non-negative.")
-        self._balance_iterations = iterations
-        labels = strata.numpy().astype(np.int64)
-        num_strata = math.prod(shape)
-        if strata.dtype not in (wp.int32, wp.int64) or np.any((labels < 0) | (labels >= num_strata)):
-            raise ValueError(f"strata must be integer stratum indices in [0, {num_strata}).")
-        order = np.argsort(labels, kind="stable")
-        bounds = np.searchsorted(labels[order], np.arange(num_strata + 1))
-        strides = [math.prod(shape[axis + 1 :]) for axis in range(len(shape))]
-        array = functools.partial(wp.array, device=self.device)
-        self._strata = array(labels, dtype=wp.int32)
-        self._stratum_order = array(order, dtype=wp.int32)
-        self._stratum_start = array(bounds[:-1], dtype=wp.int32)
-        self._stratum_end = array(bounds[1:], dtype=wp.int32)
-        self._axis_sizes, self._axis_strides = array(shape, dtype=wp.int32), array(strides, dtype=wp.int32)
-        self._stratum_weights = wp.zeros(num_strata, dtype=wp.float64, device=self.device)
-        self._stratum_scales = wp.zeros_like(self._stratum_weights)
-        self._marginals = wp.zeros(max(shape), dtype=wp.float64, device=self.device)
-        self.stratum_probabilities = ProxyArray(wp.zeros(num_strata, dtype=float, device=self.device))
 
     def reseed(self, seed: int) -> None:
         """Restart each environment's random stream in place, including streams retained by captured graphs.
@@ -428,41 +380,12 @@ class ResetStateSampler:
                 [self._weights, self._group_max_weights, self._group_size],
                 device=self.device,
             )
-        if self._strata is not None:
-            self._balance_strata()
         wp.utils.array_scan(self._weights, self._cdf)
         wp.launch(
             _probabilities,
             self.num_states,
             [self._weights, self._cdf, self._group_size, self.probabilities.warp],
             device=self.device,
-        )
-
-    def _balance_strata(self) -> None:
-        """Scale the weights of each stratum so that the strata of every axis are drawn equally often."""
-        num_strata = self._stratum_weights.shape[0]
-        wp.launch(
-            _sum_strata,
-            num_strata,
-            [self._weights, self._stratum_order, self._stratum_start, self._stratum_end, self._stratum_weights],
-            device=self.device,
-        )
-        wp.launch(
-            _balance_strata,
-            1,
-            [
-                self._stratum_weights,
-                self._axis_sizes,
-                self._axis_strides,
-                self._balance_iterations,
-                self._marginals,
-                self._stratum_scales,
-                self.stratum_probabilities.warp,
-            ],
-            device=self.device,
-        )
-        wp.launch(
-            _scale_by_stratum, self.num_states, [self._strata, self._stratum_scales, self._weights], device=self.device
         )
 
     def _input(self, value: wp.array | ProxyArray | torch.Tensor, size: int) -> wp.array:
@@ -626,66 +549,6 @@ def _scale_group_weights(
     maximum = group_max_weights[state_index // group_size]
     if maximum > wp.float64(0.0):
         weights[state_index] /= maximum
-
-
-@wp.kernel
-def _sum_strata(
-    weights: wp.array(dtype=wp.float64),
-    order: wp.array(dtype=wp.int32),
-    start: wp.array(dtype=wp.int32),
-    end: wp.array(dtype=wp.int32),
-    stratum_weights: wp.array(dtype=wp.float64),
-):
-    """Sum the weights of each stratum in catalog order, so that the sums do not depend on thread timing."""
-    stratum = wp.tid()
-    total = wp.float64(0.0)
-    for i in range(start[stratum], end[stratum]):
-        total += weights[order[i]]
-    stratum_weights[stratum] = total
-
-
-@wp.kernel
-def _balance_strata(
-    stratum_weights: wp.array(dtype=wp.float64),
-    axis_sizes: wp.array(dtype=wp.int32),
-    axis_strides: wp.array(dtype=wp.int32),
-    iterations: int,
-    marginals: wp.array(dtype=wp.float64),
-    scales: wp.array(dtype=wp.float64),
-    probabilities: wp.array(dtype=float),
-):
-    """Fit the strata's weights to equal marginals on every axis by iterative proportional fitting, then write each
-    stratum's probability and the factor that scales its entries' weights. One thread: the strata are few."""
-    tiny = wp.float64(1.1754943508222875e-38)  # The smallest normal float32, as in MDP1's balancing
-    num_strata = stratum_weights.shape[0]
-    for stratum in range(num_strata):
-        scales[stratum] = stratum_weights[stratum]
-    for _ in range(iterations):
-        for axis in range(axis_sizes.shape[0]):
-            size, stride = axis_sizes[axis], axis_strides[axis]
-            for category in range(size):
-                marginals[category] = wp.float64(0.0)
-            for stratum in range(num_strata):
-                category = (stratum // stride) % size
-                marginals[category] += scales[stratum]
-            for stratum in range(num_strata):
-                category = (stratum // stride) % size
-                scales[stratum] /= wp.max(marginals[category], tiny) * wp.float64(size)
-    total = wp.float64(0.0)
-    for stratum in range(num_strata):
-        total += scales[stratum]
-    for stratum in range(num_strata):
-        balanced = scales[stratum] / wp.max(total, tiny)
-        probabilities[stratum] = float(balanced)
-        scales[stratum] = balanced / wp.max(stratum_weights[stratum], tiny)
-
-
-@wp.kernel
-def _scale_by_stratum(
-    strata: wp.array(dtype=wp.int32), scales: wp.array(dtype=wp.float64), weights: wp.array(dtype=wp.float64)
-):
-    state_index = wp.tid()
-    weights[state_index] *= scales[strata[state_index]]
 
 
 @wp.kernel
