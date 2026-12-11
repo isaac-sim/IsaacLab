@@ -7,27 +7,11 @@
 
 from __future__ import annotations
 
-from isaaclab_newton.physics import NewtonCfg
-from isaaclab_ov.physics import OvPhysxCfg
-
 from isaaclab.envs import ManagerBasedRLEnv
-
-from .terrain_env_cfg import G1GranularEnvCfg, G1PlatformsEnvCfg
 
 
 class G1TerrainEnv(ManagerBasedRLEnv):
     """A fixed course with explicit resets and absolute joint position actions."""
-
-    def __init__(self, cfg: G1PlatformsEnvCfg, **kwargs) -> None:
-        """Check that the selected physics supports the course before building the scene."""
-        if cfg.scene.num_envs != 1:
-            raise ValueError("The reconstructed courses support one robot per scene.")
-        is_physx = isinstance(cfg.sim.physics, OvPhysxCfg)
-        if not is_physx and not isinstance(cfg.sim.physics, NewtonCfg):
-            raise ValueError("Select physics=physx or physics=newton_mjwarp.")
-        if isinstance(cfg, G1GranularEnvCfg) and is_physx:
-            raise ValueError("The granular course needs Newton MPM. Select physics=newton_mjwarp.")
-        super().__init__(cfg, **kwargs)
 
     def reset(self, **kwargs):
         """Initialize solver and sensor buffers with a neutral airborne step before resetting."""

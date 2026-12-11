@@ -295,6 +295,13 @@ class G1PlatformsEnvCfg(ManagerBasedRLEnvCfg):
         self.scene.robot.init_state.pos = (3.25, 2.15, 1.340)
         self.scene.robot.init_state.rot = (0.0, 0.0, 1.0, 0.0)
 
+    def validate_config(self) -> None:
+        """Check the robot count and the selected physics backend."""
+        if self.scene.num_envs != 1:
+            raise ValueError("The reconstructed courses support one robot per scene.")
+        if not isinstance(self.sim.physics, (OvPhysxCfg, NewtonCfg)):
+            raise ValueError("Select physics=physx or physics=newton_mjwarp.")
+
 
 @configclass
 class G1RampsEnvCfg(G1PlatformsEnvCfg):
@@ -372,6 +379,12 @@ class G1GranularEnvCfg(G1PlatformsEnvCfg):
         collision_cfg=replace(sim.physics.newton_mjwarp.collision_cfg, soft_contact_max=0),
     )
     sim.physics.default = sim.physics.newton_mjwarp
+
+    def validate_config(self) -> None:
+        """Check that Newton MPM simulates the granular beds."""
+        super().validate_config()
+        if not isinstance(self.sim.physics, NewtonCfg):
+            raise ValueError("The granular course needs Newton MPM. Select physics=newton_mjwarp.")
 
     def __post_init__(self) -> None:
         self.scene.robot.init_state.pos = (5.1, 0.0, 1.234)

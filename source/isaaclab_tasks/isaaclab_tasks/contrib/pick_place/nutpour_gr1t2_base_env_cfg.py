@@ -3,7 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import tempfile
 from dataclasses import MISSING
 
 from isaaclab_ov.physics import OvPhysxCfg
@@ -298,9 +297,6 @@ class NutPourGR1T2BaseEnvCfg(ManagerBasedRLEnvCfg):
     commands = None
     rewards = None
     curriculum = None
-
-    # Temporary directory for URDF files
-    temp_urdf_dir = tempfile.gettempdir()
 
     # Idle action to hold robot in default pose
     # Action format: [left arm pos (3), left arm quat (4), right arm pos (3),
