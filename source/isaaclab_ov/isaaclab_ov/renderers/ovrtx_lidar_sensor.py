@@ -47,7 +47,6 @@ def _author_output(prim, prefix: str, cfg: OVRTXLidarCfg, ray_type: str, *, harm
     coords_type = cfg.elements_coords_type.lower() if harmonized else cfg.elements_coords_type
     frame = cfg.output_frame_of_reference.lower() if harmonized else cfg.output_frame_of_reference
     prim.CreateAttribute(f"{prefix}:scanType", Sdf.ValueTypeNames.Token).Set(cfg.scan_type)
-    prim.CreateAttribute(f"{prefix}:returnProcessingMode", Sdf.ValueTypeNames.Token).Set(cfg.return_processing_mode)
     prim.CreateAttribute(f"{prefix}:rayType", Sdf.ValueTypeNames.Token).Set(ray_type)
     prim.CreateAttribute(f"{prefix}:elementsCoordsType", Sdf.ValueTypeNames.Token).Set(coords_type)
     prim.CreateAttribute(f"{prefix}:outputFrameOfReference", Sdf.ValueTypeNames.Token).Set(frame)
@@ -60,6 +59,7 @@ def _author_output(prim, prefix: str, cfg: OVRTXLidarCfg, ray_type: str, *, harm
     prim.CreateAttribute(f"{prefix}:rotPatternFiringResDeg", Sdf.ValueTypeNames.Float).Set(
         cfg.rot_pattern_firing_res_deg
     )
+    prim.CreateAttribute(f"{prefix}:returnProcessingMode", Sdf.ValueTypeNames.Token).Set(cfg.return_processing_mode)
 
 
 def _author_pattern(prim, prefix: str, cfg: OVRTXLidarCfg) -> None:
@@ -157,10 +157,10 @@ class OVRTXLidar(SensorBase):
     """Lidar sensor captured by one renderer.
 
     Each environment contributes one LidarWpm prim.
-    ``scan_type`` selects a solid-state or rotary scan. A capture may submit those prims through
-    several render products, each a contiguous range of environments, and writes the point cloud into
-    :attr:`data` with one row per environment. The buffer length is the full scan: one firing of the
-    pattern for a solid-state scan, or one firing at every azimuth step for a rotary scan.
+    ``scan_type`` selects a solid-state or rotary scan. A capture submits those prims as
+    tiles of one lidar render product, in environment order, and writes the split point cloud into
+    :attr:`data`. The buffer length is the full scan: one firing of the pattern for a solid-state
+    scan, or one firing at every azimuth step for a rotary scan.
     """
 
     cfg: OVRTXLidarCfg

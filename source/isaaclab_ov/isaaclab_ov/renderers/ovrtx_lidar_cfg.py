@@ -106,14 +106,6 @@ class OVRTXLidarCfg(LidarCfg):
     elements_coords_type: Literal["CARTESIAN", "SPHERICAL"] = "CARTESIAN"
     """Native coordinate encoding. Both modes publish Cartesian XYZ positions in meters. Defaults to ``CARTESIAN``."""
 
-    return_processing_mode: Literal["waveform", "directDetector", "directMaterial"] = "waveform"
-    """USD ``returnProcessingMode`` token. Defaults to ``waveform``.
-
-    ``waveform`` runs the waveform return pipeline. ``directDetector`` and ``directMaterial`` select the other
-    pipelines. The tiled point-cloud split, which keeps each render product inside a 4 GiB buffer and prepends the
-    source lidar on later products, applies only to ``waveform``.
-    """
-
     instant_lidar: bool = False
     """Whether one render step publishes a complete scan. Defaults to False.
 
@@ -126,6 +118,9 @@ class OVRTXLidarCfg(LidarCfg):
     Missed rays have non-finite coordinates in
     :attr:`~isaaclab.sensors.lidar.LidarData.points`.
     """
+
+    return_processing_mode: Literal["waveform", "directDetector", "directMaterial"] = "waveform"
+    """Return processing pipeline. Defaults to ``waveform``."""
 
     def __post_init__(self):
         if self.renderer_cfg.motion_bvh not in ("auto", "enable"):
@@ -154,12 +149,6 @@ class OVRTXLidarCfg(LidarCfg):
         if self.scan_type not in ("solidState", "rotary"):
             raise ValueError(f"Lidar scan_type must be 'solidState' or 'rotary', got {self.scan_type!r}.")
 
-        if self.return_processing_mode not in ("waveform", "directDetector", "directMaterial"):
-            raise ValueError(
-                "Lidar return_processing_mode must be 'waveform', 'directDetector', or 'directMaterial',"
-                f" got {self.return_processing_mode!r}."
-            )
-
         if self.rot_pattern_firing_res_deg <= 0.0:
             raise ValueError(
                 f"Lidar rot_pattern_firing_res_deg must be positive, got {self.rot_pattern_firing_res_deg}."
@@ -177,6 +166,12 @@ class OVRTXLidarCfg(LidarCfg):
 
         if any(time < 0 for time in self.fire_time_ns):
             raise ValueError("Lidar fire_time_ns values cannot be negative.")
+
+        if self.return_processing_mode not in ("waveform", "directDetector", "directMaterial"):
+            raise ValueError(
+                "Lidar return_processing_mode must be 'waveform', 'directDetector', or 'directMaterial',"
+                f" got {self.return_processing_mode!r}."
+            )
 
     def validate_config(self) -> None:
         """Require the dense return layout used by the tiled point-cloud reader."""

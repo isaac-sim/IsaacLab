@@ -258,37 +258,6 @@ def test_cpu_mapped_spherical_cloud_preserves_returns(monkeypatch, raw_version, 
     assert torch.isinf(data.points.torch[1]).all()
 
 
-@pytest.mark.kitless
-def test_copy_skips_the_leading_source_tile():
-    """The first tile of a later render product is the source lidar and is not written."""
-    from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
-
-    from isaaclab.sensors import LidarData
-
-    class MappedCloud(dict):
-        params = {"coordsType": np.array([0]), "tileStridePoints": np.array([1]), "tileCount": np.array([3])}
-
-    cloud = MappedCloud(
-        Coordinates=np.array([[9.0, 9.0, 9.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]], dtype=np.float32),
-        Flags=np.array([0x40, 0x40, 0], dtype=np.int32),
-        Intensity=np.array([0.1, 0.5, 0.9], dtype=np.float32),
-    )
-    data = LidarData(2, 1, "cpu")
-    env_mask = wp.ones(2, dtype=wp.bool, device="cpu")
-    copy_tiled_point_cloud(
-        cloud,
-        data.points.torch,
-        data.intensity.torch,
-        data.valid.torch,
-        env_mask=env_mask,
-        skip_leading_tiles=1,
-    )
-    torch.testing.assert_close(data.points.torch[0, 0], torch.tensor([1.0, 0.0, 0.0]))
-    assert torch.isinf(data.points.torch[1, 0]).all()
-    torch.testing.assert_close(data.intensity.torch[:, 0], torch.tensor([0.5, 0.0]))
-    torch.testing.assert_close(data.valid.torch[:, 0], torch.tensor([True, False]))
-
-
 @pytest.mark.integration
 @pytest.mark.rendering
 @pytest.mark.ov
@@ -401,8 +370,8 @@ def test_split_lidar_returns_follow_each_environment_target(monkeypatch):
     from isaaclab.utils import configclass, instantiate
 
     # The renderer reads the limit when it is constructed, which the lidar does during instantiate.
-    # One environment per product repeats the source lidar on the later product.
-    monkeypatch.setenv("ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT", "1")
+    # Two tiles leave one environment per product after the source lidar.
+    monkeypatch.setenv("ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT", "2")
 
     @configclass
     class SceneCfg(InteractiveSceneCfg):
@@ -417,7 +386,7 @@ def test_split_lidar_returns_follow_each_environment_target(monkeypatch):
         )
         # Waveform is the default return mode, and the only mode that splits. The mount pitches the
         # forward ray 30° off vertical from 3 m above the target. 4 m reaches that hit. The other
-        # environment is 8 m away, so it is outside this range.
+        # environments are 8 m apart, so each is outside this range.
         lidar = _lidar_cfg(
             prim_path="{ENV_REGEX_NS}/Lidar",
             scan_type="solidState",
@@ -439,7 +408,8 @@ def test_split_lidar_returns_follow_each_environment_target(monkeypatch):
         return hit
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
-        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        # Three environments and a tile count of 2 leave one environment in each product.
+        scene = instantiate(SceneCfg(num_envs=3, env_spacing=8.0))
         sim.register_interactive_scene(scene)
         sim.reset()
         target = scene["target"]

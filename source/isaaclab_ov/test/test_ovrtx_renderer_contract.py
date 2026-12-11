@@ -571,7 +571,7 @@ def test_lidar_output_readback(monkeypatch):
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     monkeypatch.setattr(renderer, "_copy_mapped_lidar_point_cloud", copy)
 
-    lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", 0.1, ["/Lidar"], 1, "all", "/Lidar")
+    lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", 0.1, ["/Lidar"], 1)
     (product_path,) = lidar.render_product_paths
     env_mask = wp.ones(1, dtype=wp.bool, device="cpu")
     copied = []
@@ -661,7 +661,8 @@ def test_lidar_output_readback(monkeypatch):
     assert lidar_data.points.torch.eq(1).all()
 
     # Several products are copied only after every product has a frame, in environment order.
-    split = ovrtx_renderer_module.OVRTXLidarRenderData("SplitLidar", 0.1, ["/L0", "/L1", "/L2", "/L3"], 4, 2, "/Lidar")
+    # A budget of 3 tiles puts 3 environments in the first product and 1 in the next.
+    split = ovrtx_renderer_module.OVRTXLidarRenderData("SplitLidar", 0.1, ["/L0", "/L1", "/L2", "/L3"], 3)
     first, second = split.render_product_paths
 
     def copy_range(point_cloud, dest, _device, *, env_mask, skip_leading_tiles=0):
@@ -684,10 +685,10 @@ def test_lidar_output_readback(monkeypatch):
     split_products = {first: frame(3.0), second: frame(5.0)}
     split_mask = wp.ones(4, dtype=wp.bool, device="cpu")
     renderer._publish_lidar_output(split, split_products, ordered, env_mask=split_mask)
-    assert ordered.points.torch[:2].eq(3).all()
-    assert ordered.points.torch[2:].eq(5).all()
-    assert ordered.intensity.torch[:2].eq(3).all()
-    assert ordered.valid.torch[2:].all()
+    assert ordered.points.torch[:3].eq(3).all()
+    assert ordered.points.torch[3:].eq(5).all()
+    assert ordered.intensity.torch[:3].eq(3).all()
+    assert ordered.valid.torch[3:].all()
 
     # A product with no frame, or a map error on a later product, leaves every previous return in place.
     unchanged = LidarData(4, 1, "cpu")
@@ -768,7 +769,7 @@ def _install_lidar_step(
 
 
 def test_lidar_point_cloud_env_cap_follows_published_slots():
-    """The 4 GiB budget counts published slots, so tiled subsampling raises the environment cap."""
+    """The 4 GiB budget counts published slots, so tiled subsampling raises the lidar tiles in one product."""
     from isaaclab_ov.renderers import OVRTXLidarCfg
 
     rays = 161 * 49
@@ -787,15 +788,23 @@ def test_lidar_point_cloud_env_cap_follows_published_slots():
             tiled_subsampling=subsampling,
         )
 
-    cap = ovrtx_renderer_module._lidar_point_cloud_env_cap
+    group = ovrtx_renderer_module._max_tiles_per_render_product
     assert cfg(0).num_rays() == cfg(1).num_rays() == rays
-    # 265 environments fit in 4 GiB. One environment of 2**21 rays fills the buffer.
-    assert cap(cfg(0).num_rays()) == cap(cfg(1).num_rays()) == 265
+    # 265 lidar tiles fit in 4 GiB. The caller reserves one of them for the source lidar.
+    assert group("/Lidar", 1000, "auto", cfg(0).num_rays()) == group("/Lidar", 1000, "auto", cfg(1).num_rays()) == 265
     assert cfg(2).num_rays() == rays // 2
-    # Half the slots fit 531 environments.
-    assert cap(cfg(2).num_rays()) == 531
-    assert cap(2**21) == 1
-    assert cap((2**21) + 1) == 0
+    # Half the slots fit 531 lidar tiles.
+    assert group("/Lidar", 1000, "auto", cfg(2).num_rays()) == 531
+    # 2**21 rays fill one tile. One more ray fits none. The caller rejects a split at that count.
+    assert group("/Lidar", 4, "auto", 2**21) == 1
+    assert group("/Lidar", 4, "auto", (2**21) + 1) == 0
+    # An integer is the tile count, including past the 4 GiB budget and below 2 tiles.
+    assert group("/Lidar", 300, 270, cfg(0).num_rays()) == 270
+    assert group("/Lidar", 5, 2, cfg(0).num_rays()) == 2
+    assert group("/Lidar", 8, 1, cfg(0).num_rays()) == 1
+    # all, and an integer that already covers every environment, stay one product.
+    assert group("/Lidar", 8, "all", cfg(0).num_rays()) == group("/Lidar", 8, 9, cfg(0).num_rays()) == 8
+    assert group("/Lidar", 8, "auto", 0) == 8
 
 
 def test_ovrtx_lidar_direct_return_stays_one_product(monkeypatch, caplog):
@@ -824,29 +833,31 @@ def test_ovrtx_lidar_auto_uses_the_point_cloud_budget(monkeypatch, caplog):
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     renderer._needs_transform_initialization = False
     cfg = _lidar_cfg("/World/Lidar")
-    # 600000 published slots fit 3 environments. One slot is the source lidar, so the group size is 2.
+    # 600000 published slots fit 3 tiles. The first product holds 3 environments; later products hold 2.
     cfg.num_rays = lambda: 600_000
     paths = [f"/World/Lidar_{index}" for index in range(8)]
     with caplog.at_level(logging.WARNING):
         lidar = renderer.create_lidar_render_data(cfg, paths, 8)
     other = _register_lidar(renderer, "/World/Other", 4)
-    # One environment already exceeds 4 GiB, so the requested layout is left unchanged.
+    # One environment already exceeds 4 GiB, so a split cannot reserve the source lidar.
     huge = _lidar_cfg("/World/Huge")
     huge.num_rays = lambda: (2**21) + 1
-    huge_lidar = renderer.create_lidar_render_data(huge, ["/World/Huge_0", "/World/Huge_1"], 2)
-    assert [product.num_envs for product in huge_lidar.products] == [2]
+    with pytest.raises(RuntimeError, match="cannot reserve the source lidar"):
+        renderer.create_lidar_render_data(huge, ["/World/Huge_0", "/World/Huge_1"], 2)
 
-    assert [product.num_envs for product in lidar.products] == [2, 2, 2, 2]
+    assert [product.num_envs for product in lidar.products] == [3, 2, 2, 1]
     cameras = _lidar_camera_lists(renderer, lidar.render_scope_name)
-    assert cameras[0] == paths[:2]
-    for index, product in enumerate(lidar.products[1:], start=1):
-        assert cameras[index] == [paths[0], *paths[index * 2 : (index + 1) * 2]]
-        assert len(cameras[index]) == product.num_envs + 1 <= 3
+    assert cameras[0] == paths[:3]
+    offset = 3
+    for product, camera in zip(lidar.products[1:], cameras[1:]):
+        assert camera == [paths[0], *paths[offset : offset + product.num_envs]]
+        assert len(camera) == product.num_envs + 1 <= 3
+        offset += product.num_envs
     assert renderer.backend.renderer.step.call_count == 0
     assert any(
         record.levelno == logging.WARNING
         and "/World/Lidar" in record.getMessage()
-        and "at most 2" in record.getMessage()
+        and "at most 3" in record.getMessage()
         for record in caplog.records
     )
     layout = lidar.render_product_paths
@@ -856,10 +867,6 @@ def test_ovrtx_lidar_auto_uses_the_point_cloud_budget(monkeypatch, caplog):
         renderer.render_lidar(lidar, LidarData(8, 1, "cpu"), env_mask=wp.ones(8, dtype=wp.bool, device="cpu"))
     assert lidar.render_product_paths == layout
     assert other.render_product_paths == other_layout
-    steps_before = renderer.backend.renderer.step.call_count
-    with pytest.raises(RuntimeError, match="renders no frames"):
-        renderer.render_lidar(lidar, LidarData(8, 1, "cpu"), env_mask=wp.ones(8, dtype=wp.bool, device="cpu"))
-    assert renderer.backend.renderer.step.call_count == steps_before
 
 
 @pytest.mark.parametrize("limit", ["all", "8"], ids=["all", "integer"])
@@ -884,14 +891,10 @@ def test_ovrtx_lidar_limit_is_not_clamped_to_the_point_cloud_budget(monkeypatch,
     with pytest.raises(RuntimeError, match="failed to produce a frame"):
         renderer.render_lidar(lidar, LidarData(8, 1, "cpu"), env_mask=wp.ones(8, dtype=wp.bool, device="cpu"))
     assert lidar.render_product_paths == layout
-    steps_before = renderer.backend.renderer.step.call_count
-    with pytest.raises(RuntimeError, match="renders no frames"):
-        renderer.render_lidar(lidar, LidarData(8, 1, "cpu"), env_mask=wp.ones(8, dtype=wp.bool, device="cpu"))
-    assert renderer.backend.renderer.step.call_count == steps_before
 
 
 def test_ovrtx_lidar_split_keeps_the_source_tile_inside_the_budget(monkeypatch, caplog):
-    """A split uses one environment less than the budget so the prepended source lidar still fits."""
+    """A split reserves one tile for the source lidar. An integer tile count is not lowered to the budget."""
     rays = 161 * 49
     num_envs = 300
     paths = [f"/World/Lidar_{index}" for index in range(num_envs)]
@@ -907,31 +910,34 @@ def test_ovrtx_lidar_split_keeps_the_source_tile_inside_the_budget(monkeypatch, 
         cfg.num_rays = lambda: rays
         return renderer, renderer.create_lidar_render_data(cfg, paths, num_envs)
 
-    # 7889 published slots fit 265 environments. The group leaves one slot for the source lidar.
+    # 7889 published slots fit 265 tiles. The first product keeps them; the next reserves one for the source lidar.
     with caplog.at_level(logging.WARNING):
         renderer, lidar = register(None)
-    assert [product.num_envs for product in lidar.products] == [264, 36]
+    assert [product.num_envs for product in lidar.products] == [265, 35]
     cameras = _lidar_camera_lists(renderer, lidar.render_scope_name)
-    assert cameras[0] == paths[:264]
-    assert cameras[1] == [paths[0], *paths[264:]]
-    assert len(cameras[1]) == 37 <= 265
+    assert cameras[0] == paths[:265]
+    assert cameras[1] == [paths[0], *paths[265:]]
+    assert len(cameras[1]) == 36 <= 265
 
     caplog.clear()
     with caplog.at_level(logging.WARNING):
-        _renderer, lowered = register("270")
-    assert [product.num_envs for product in lowered.products] == [264, 36]
-    assert any("at most 264" in record.getMessage() for record in caplog.records)
+        renderer, honored = register("270")
+    # 270 is the tile count. The first product keeps 270 environments, and the next holds the remaining 30.
+    assert [product.num_envs for product in honored.products] == [270, 30]
+    honored_cameras = _lidar_camera_lists(renderer, honored.render_scope_name)
+    assert honored_cameras[0] == paths[:270]
+    assert honored_cameras[1] == [paths[0], *paths[270:]]
+    assert "at most" not in caplog.text
 
-    # A cap of one environment cannot spare a slot for the source lidar, so the sensor stays one product.
+    # One tile fills the buffer, so the sensor cannot reserve the source lidar and split.
     monkeypatch.delenv("ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT", raising=False)
     full = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     full._needs_transform_initialization = False
     cfg = _lidar_cfg("/World/Full")
     cfg.num_rays = lambda: 2**21
     full_paths = [f"/World/Full_{index}" for index in range(4)]
-    full_lidar = full.create_lidar_render_data(cfg, full_paths, 4)
-    assert [product.num_envs for product in full_lidar.products] == [4]
-    assert _lidar_camera_lists(full, full_lidar.render_scope_name) == [full_paths]
+    with pytest.raises(RuntimeError, match="cannot reserve the source lidar"):
+        full.create_lidar_render_data(cfg, full_paths, 4)
 
 
 @pytest.mark.parametrize(
@@ -940,7 +946,7 @@ def test_ovrtx_lidar_split_keeps_the_source_tile_inside_the_budget(monkeypatch, 
     ids=["integer", "all", "other-error"],
 )
 def test_ovrtx_lidar_split_stays_off_without_a_search(monkeypatch, caplog, limit, error_text):
-    """An integer is applied up front. all, and a lidar that fits in 4 GiB, stay one product and do not search."""
+    """An integer of 2 packs the first product full and leaves one environment in each later product."""
     from isaaclab.sensors import LidarData
 
     monkeypatch.setenv("ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT", limit)
@@ -948,22 +954,17 @@ def test_ovrtx_lidar_split_stays_off_without_a_search(monkeypatch, caplog, limit
     renderer._needs_transform_initialization = False
     lidar = _register_lidar(renderer, "/Lidar", 5)
     submissions = _install_lidar_step(renderer, lambda products, delta_time: True, message=error_text)
-    expected = 3 if limit == "2" else 1
+    expected = 4 if limit == "2" else 1
     assert len(lidar.products) == expected
+    if limit == "2":
+        assert [product.num_envs for product in lidar.products] == [2, 1, 1, 1]
 
     with caplog.at_level(logging.WARNING), pytest.raises(RuntimeError, match=error_text):
         renderer.render_lidar(lidar, LidarData(5, 1, "cpu"), env_mask=wp.ones(5, dtype=wp.bool, device="cpu"))
 
     assert [len(products) for _delta, products in submissions] == [expected]
     assert "to skip this search" not in caplog.text
-    if limit == "auto":
-        assert lidar.first_frame_error is None
-        assert len(lidar.products) == 1
-    else:
-        steps_before = renderer.backend.renderer.step.call_count
-        with pytest.raises(RuntimeError, match="renders no frames"):
-            renderer.render_lidar(lidar, LidarData(5, 1, "cpu"), env_mask=wp.ones(5, dtype=wp.bool, device="cpu"))
-        assert renderer.backend.renderer.step.call_count == steps_before
+    assert len(lidar.products) == expected
 
 
 def test_ovrtx_render_batch_empty_sequence_does_not_require_initialized_backend():

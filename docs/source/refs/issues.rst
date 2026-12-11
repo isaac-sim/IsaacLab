@@ -206,14 +206,6 @@ error. By default, it then renders the camera sensor in smaller groups of enviro
 warning names the group size. Smaller groups avoid the buffer limit but not out-of-GPU-memory
 errors, because each step still renders all groups.
 
-A lidar product has no image resolution, so this is not that atlas limit. Its point-cloud buffer
-is limited to about 4 GiB at 2048 bytes per published slot, and the slot count follows tiled
-subsampling. By default the renderer uses the largest group that stays inside that budget and does not
-search after a failed frame. A render product after the first also renders the source lidar, and that
-extra tile is not copied into the sensor buffers, so the group leaves one slot for it.
-Every environment can stay in one render product. An explicit group size can exceed the budget when it
-does not split the sensor. A split stays within the budget, including the source lidar.
-
 Instead of smaller groups, you can reduce the image size, the number of
 environments, or path-tracing SPP. Then inspect images from all cameras before training. Fewer
 environments can leave the tiled image the same size because of tile padding. Path-tracing SPP is
