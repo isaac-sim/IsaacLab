@@ -35,7 +35,6 @@ class HumanoidAmpSceneCfg(InteractiveSceneCfg):
     )
     ground = AssetBaseCfg(
         prim_path="/World/ground",
-        collision_group=-1,
         spawn=sim_utils.GroundPlaneCfg(
             physics_material=sim_utils.RigidBodyMaterialBaseCfg(
                 static_friction=1.0,

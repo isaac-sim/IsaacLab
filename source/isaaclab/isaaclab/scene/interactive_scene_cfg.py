@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from ..cloner import CloneCfg, InclusionSet
 from ..cloner import add as clone_add
+from ..physics.collision_filter import CollisionGroupCfg
 from ..utils import configclass, find_unique_string_name, replace
 
 if TYPE_CHECKING:
@@ -111,17 +112,21 @@ class InteractiveSceneCfg:
                 "InteractiveSceneCfg.replicate_physics is deprecated and ignored.", DeprecationWarning, stacklevel=2
             )
 
-    filter_collisions: bool = True
-    """Enable/disable collision filtering between cloned environments. Default is True.
+    def validate_config(self) -> None:
+        """Report the deprecated :attr:`filter_collisions` and reject filters naming undeclared groups."""
+        if self.filter_collisions is not None:
+            warnings.warn(
+                "InteractiveSceneCfg.filter_collisions is deprecated and ignored; cloned worlds are always isolated.",
+                FutureWarning,
+                stacklevel=2,
+            )
+        groups = self.collision_filter or {}
+        unknown = sorted({name for group in groups.values() for name in group.filtered_groups} - groups.keys())
+        if unknown:
+            raise ValueError(f"collision_filter references undeclared groups: {', '.join(unknown)}.")
 
-    If True, collisions will not occur between cloned environments.
-
-    If False, the simulation will generate collisions between environments.
-
-    .. note::
-        Direct workflows that add assets after scene construction must call ``scene.filter_collisions()``
-        to filter those assets.
-    """
+    filter_collisions: bool | None = None
+    """Deprecated and ignored. Cloned worlds are always isolated; see :attr:`collision_filter`."""
 
     clone_cfg: CloneCfg = CloneCfg()
     """Clone execution and legal scene-combination configuration."""
@@ -132,6 +137,14 @@ class InteractiveSceneCfg:
     The export happens before startup events and the first physics step; see
     :meth:`~isaaclab.scene.InteractiveScene.export_to_usd`. On PhysX and OvPhysX, setting it also has the
     scene read the engine before its assets initialize, which the export compares against.
+    """
+
+    collision_filter: dict[str, CollisionGroupCfg] | None = None
+    """Declarative collision groups keyed by stable policy names. Defaults to ``None``.
+
+    Selectors identify collider prims, not their containing assets. The scene passes these
+    relationships directly to the active physics backend during assembly. Different cloned worlds
+    are isolated; shared assets can interact with every world.
     """
 
 

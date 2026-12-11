@@ -37,7 +37,8 @@ from isaaclab_newton.cloner.newton_clone_utils import (
     build_source_builders,
     replicate_builder_mapping,
 )
-from isaaclab_newton.physics import NewtonBuilderCfg, NewtonCfg, NewtonCloneRecord
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg, NewtonCfg, NewtonCloneRecord
+from isaaclab_newton.physics.collision_filter import NewtonCollisionFilter, collider_shape_map
 from isaaclab_newton.physics.newton_builder import (
     create_builder,
     import_builder_lights,
@@ -316,6 +317,22 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
             imported.joint_collision_filter_parent[:] = [False] * imported.joint_count
         global_sites, source_sites = {}, {}
 
+    collision_filter = None
+    if newton_physics and sim.backend_manager.collision_filter is not None:
+        source_shapes = {
+            source: collider_shape_map(imported, import_results[source]["path_shape_map"])
+            for source, imported in source_builders.items()
+        }
+        solver_cfg = cfg.solver_cfg
+        collision_filter = NewtonCollisionFilter(
+            sim.backend_manager.collision_filter,
+            plan,
+            builder,
+            source_builders,
+            source_shapes,
+            uniform_worlds=isinstance(solver_cfg, MJWarpSolverCfg) and solver_cfg.use_mujoco_contacts,
+        )
+
     particle_ranges, visual_ranges, cable_bindings = {}, {}, {}
     # The USD importer owns simulation ranges; MPM's spawner authors a separate visible point prim.
     particle_visual_paths = {
@@ -327,6 +344,8 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
     }
 
     def record_geometry(source: str, destination: str, shape_offset: int, particle_offset: int) -> None:
+        if collision_filter is not None:
+            collision_filter.record_copy(source, destination, shape_offset)
         for path, (shapes, closed) in source_cables[source].items():
             cable_bindings[cloner_path.rebase(path, source, destination)] = (
                 [shape_offset + shape for shape in shapes],
@@ -341,10 +360,12 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
     options = dict(env_ids=env_ids, source_site_indices=source_sites)
     options["per_world_builder_hooks"] = _PER_WORLD_BUILDER_HOOKS if newton_physics else ()
     has_geometry = any(source_cables.values()) or any(result["path_particle_map"] for result in import_results.values())
-    options["source_builder_added"] = record_geometry if has_geometry else None
+    options["source_builder_added"] = record_geometry if has_geometry or collision_filter is not None else None
     local_site_map, world_xforms = replicate_builder_mapping(
         builder, plan, positions, quaternions, source_builders, source_inverse=source_inverse, **options
     )
+    if collision_filter is not None:
+        collision_filter.apply_to_replicated_builder(builder)
     if load_visual_shapes:
         import_builder_lights(builder, stage, global_paths=global_paths, source_paths=source_paths)
     site_index_map = {label: (idx, None) for label, idx in global_sites.items()}

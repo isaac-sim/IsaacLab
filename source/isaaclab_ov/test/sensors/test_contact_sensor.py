@@ -489,13 +489,10 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
 
 
 @pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-@pytest.mark.parametrize("filter_collisions", [False, True])
-def test_heterogeneous_clone_contact_report_order(device, filter_collisions):
+def test_heterogeneous_clone_contact_report_order(device):
     """Shared GPU and owned CPU reporters retain numeric environment order and variant forces."""
     with _ovphysx_sim_context(device=device, dt=0.01) as sim:
-        cfg = ContactSensorSceneCfg(
-            num_envs=12, env_spacing=2.0, lazy_sensor_update=False, filter_collisions=filter_collisions
-        )
+        cfg = ContactSensorSceneCfg(num_envs=12, env_spacing=2.0, lazy_sensor_update=False)
         cfg.terrain = FLAT_TERRAIN_CFG.replace(prim_path="/World/ground")
         cfg.shape = CUBE_CFG.replace(prim_path="{ENV_REGEX_NS}/Object")
         cfg.shape.spawn = sim_utils.MultiAssetSpawnerCfg(

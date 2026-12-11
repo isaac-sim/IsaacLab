@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import warnings
 import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -136,13 +137,12 @@ class InteractiveScene:
         self.env_prim_paths = [self._env_fmt.format(i) for i in range(self.cfg.num_envs)]
         self._ALL_INDICES = torch.arange(self.cfg.num_envs, dtype=torch.long, device=self.device)
 
-        self._global_prim_paths = []
         asset_cfgs, world_prototypes, weights = self._collect_asset_cfgs()
         cfg_fields = InteractiveSceneCfg.__dataclass_fields__
         scene_from_cfg = any(name not in cfg_fields and cfg is not None for name, cfg in vars(self.cfg).items())
         if scene_from_cfg:
             options = dict(env_template=self._env_fmt, world_prototypes=world_prototypes, weights=weights)
-            options.update(clone_strategy=clone_cfg.clone_strategy)
+            options.update(clone_strategy=clone_cfg.clone_strategy, collision_filter=self.cfg.collision_filter)
             with cloner.ReplicateSession(asset_cfgs, self.num_envs, self.cfg.env_spacing, **options) as session:
                 positions = session.plan.positions
                 self._add_entities_from_cfg()
@@ -152,10 +152,6 @@ class InteractiveScene:
             self.stage.DefinePrim(self.env_prim_paths[0], "Xform")
         self._env_origins = positions
         self._env_origins_plan = self.sim.get_clone_plan()
-
-        # Collision filtering is PhysX-only (matches both physx and ovphysx).
-        if self.cfg.filter_collisions and "physx" in self.physics_backend and scene_from_cfg:
-            self.filter_collisions(self._global_prim_paths)
 
         # The USD export compares the engine with what it loaded, so a scene that exports reads that before
         # assets (order 10) write to it.
@@ -267,37 +263,19 @@ class InteractiveScene:
         return cfgs, None, None
 
     def filter_collisions(self, global_prim_paths: list[str] | None = None):
-        """Filter environments collisions.
+        """Deprecated and ignored.
 
-        Disables collisions between the declared environments and enables collisions with the prims
-        in global prim paths (e.g. ground plane).
+        Cloned worlds are isolated while the scene is assembled, and assets outside the environment
+        namespace collide with every world. Declare other collider relationships with
+        :attr:`~isaaclab.scene.InteractiveSceneCfg.collision_filter`.
 
         Args:
-            global_prim_paths: A list of global prim paths to enable collisions with.
-                Defaults to None, in which case no global prim paths are considered.
+            global_prim_paths: Ignored.
         """
-        # validate paths in global prim paths
-        if global_prim_paths is None:
-            global_prim_paths = []
-        else:
-            # remove duplicates in paths
-            global_prim_paths = list(set(global_prim_paths))
-
-        # if "/World/collisions" already exists in the stage, we don't filter again
-        if self.stage.GetPrimAtPath("/World/collisions"):
-            return
-
-        # set global prim paths list if not previously defined
-        if len(self._global_prim_paths) < 1:
-            self._global_prim_paths += global_prim_paths
-
-        # filter collisions within each environment instance
-        cloner.filter_collisions(
-            self.stage,
-            self.physics_scene_path,
-            "/World/collisions",
-            self.env_prim_paths,
-            global_paths=self._global_prim_paths,
+        warnings.warn(
+            "InteractiveScene.filter_collisions() is deprecated and ignored; cloned worlds are always isolated.",
+            DeprecationWarning,
+            stacklevel=2,
         )
 
     def __str__(self) -> str:
@@ -306,7 +284,6 @@ class InteractiveScene:
         msg += f"\tNumber of environments: {self.cfg.num_envs}\n"
         msg += f"\tEnvironment spacing   : {self.cfg.env_spacing}\n"
         msg += f"\tSource prim name      : {self.env_prim_paths[0]}\n"
-        msg += f"\tGlobal prim paths     : {self._global_prim_paths}"
         return msg
 
     """
@@ -823,8 +800,6 @@ class InteractiveScene:
         """Add scene entities from the config."""
         from ..terrains.terrain_importer_cfg import TerrainImporterCfg  # noqa: PLC0415
 
-        # store paths that are in global collision filter
-        self._global_prim_paths = list()
         # Parent prototypes must exist before anything spawned below them; sensors initialize last.
         cfg_fields = InteractiveSceneCfg.__dataclass_fields__
         all_items = [(name, cfg) for name, cfg in vars(self.cfg).items() if name not in cfg_fields and cfg is not None]
@@ -853,10 +828,6 @@ class InteractiveScene:
                 self._rigid_objects[asset_name] = instantiate(asset_cfg)
             elif isinstance(asset_cfg, RigidObjectCollectionCfg):
                 self._rigid_object_collections[asset_name] = instantiate(asset_cfg)
-                for rigid_object_cfg in asset_cfg.rigid_objects.values():
-                    if hasattr(rigid_object_cfg, "collision_group") and rigid_object_cfg.collision_group == -1:
-                        asset_paths = sim_utils.find_matching_prim_paths(rigid_object_cfg.prim_path)
-                        self._global_prim_paths += asset_paths
             elif isinstance(asset_cfg, SurfaceGripperCfg):
                 gripper_type = asset_cfg.class_type
                 if isinstance(gripper_type, str):
@@ -901,8 +872,3 @@ class InteractiveScene:
                 self._extras[asset_name] = instantiate(asset_cfg)
             else:
                 raise ValueError(f"Unknown asset config type for {asset_name}: {asset_cfg}")
-
-            # store global collision paths
-            if hasattr(asset_cfg, "collision_group") and asset_cfg.collision_group == -1:
-                asset_paths = sim_utils.find_matching_prim_paths(asset_cfg.prim_path)
-                self._global_prim_paths += asset_paths
