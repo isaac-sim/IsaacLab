@@ -1812,12 +1812,12 @@ ui = [
 
 [[package]]
 name = "isaaclab"
-version = "54.0.0"
+version = "55.0.0"
 source = { editable = "source/isaaclab" }
 
 [[package]]
 name = "isaaclab-assets"
-version = "3.0.2"
+version = "3.0.3"
 source = { editable = "source/isaaclab_assets" }
 dependencies = [
     { name = "isaaclab" },
@@ -1836,7 +1836,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-contrib"
-version = "7.1.0"
+version = "7.1.1"
 source = { editable = "source/isaaclab_contrib" }
 dependencies = [
     { name = "isaaclab" },
@@ -2229,7 +2229,7 @@ provides-extras = ["tetrahedralization", "video", "optix", "newton-neural", "imp
 
 [[package]]
 name = "isaaclab-experimental"
-version = "4.1.1"
+version = "5.0.0"
 source = { editable = "source/isaaclab_experimental" }
 dependencies = [
     { name = "isaaclab" },
@@ -2244,7 +2244,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-fovi"
-version = "0.2.2"
+version = "0.2.3"
 source = { editable = "source/isaaclab_fovi" }
 dependencies = [
     { name = "isaaclab" },
@@ -2255,7 +2255,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-isaacsim"
-version = "19.0.0"
+version = "20.0.0"
 source = { editable = "source/isaaclab_isaacsim" }
 dependencies = [
     { name = "isaaclab" },
@@ -2266,7 +2266,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-mimic"
-version = "2.2.2"
+version = "2.2.3"
 source = { editable = "source/isaaclab_mimic" }
 dependencies = [
     { name = "isaaclab" },
@@ -2298,7 +2298,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-newton"
-version = "22.0.0"
+version = "22.1.0"
 source = { editable = "source/isaaclab_newton" }
 dependencies = [
     { name = "isaaclab" },
@@ -2309,7 +2309,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-ov"
-version = "13.1.2"
+version = "13.2.0"
 source = { editable = "source/isaaclab_ov" }
 dependencies = [
     { name = "isaaclab" },
@@ -2335,7 +2335,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-rl"
-version = "5.7.0"
+version = "5.7.1"
 source = { editable = "source/isaaclab_rl" }
 dependencies = [
     { name = "isaaclab" },
@@ -2352,7 +2352,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-tasks"
-version = "35.0.0"
+version = "36.0.0"
 source = { editable = "source/isaaclab_tasks" }
 dependencies = [
     { name = "isaaclab" },
@@ -2369,7 +2369,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-tasks-experimental"
-version = "1.2.0"
+version = "1.2.1"
 source = { editable = "source/isaaclab_tasks_experimental" }
 dependencies = [
     { name = "isaaclab" },
@@ -2384,7 +2384,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-teleop"
-version = "3.0.0"
+version = "3.0.1"
 source = { editable = "source/isaaclab_teleop" }
 dependencies = [
     { name = "isaaclab" },
@@ -2395,7 +2395,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-visualizers"
-version = "4.3.4"
+version = "5.0.0"
 source = { editable = "source/isaaclab_visualizers" }
 dependencies = [
     { name = "isaaclab" },
