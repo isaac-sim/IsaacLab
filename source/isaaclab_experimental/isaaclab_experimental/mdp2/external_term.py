@@ -11,10 +11,13 @@ with the term's worker on the host, where each step starts, and waits for a resu
 
 from __future__ import annotations
 
+import concurrent.futures
 import logging
+import queue
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future
 from typing import Any
 
 import torch
@@ -43,12 +46,8 @@ class ExternalWorker:
         self._arguments: dict[str, Any] = {}
         self._idle: Callable[[], None] = lambda: None
         self._post: Callable[[Callable], None] | None = None
-        self._lock = threading.Condition()
-        self._serial = 0  # Number of the last request
-        self._request: tuple[int, dict[str, Any], torch.Tensor] | None = None  # Waiting for the thread
-        self._result: tuple[int, Any, torch.Tensor] | None = None  # Waiting for the step
-        self._busy = False
-        self._error: BaseException | None = None
+        self._requests: queue.SimpleQueue[tuple[Future, dict[str, Any]] | None] = queue.SimpleQueue()
+        self._pending: tuple[Future, torch.Tensor] | None = None  # The last request, with the episodes it is of
         self._closed = False
         self._started = False
         self._thread: threading.Thread | None = None
@@ -85,15 +84,10 @@ class ExternalWorker:
                 self.wait()
         elif self.term.executor is Executor.INLINE:
             self._latch(self._call(self._snapshot()), self.episode)
-        else:
-            with self._lock:
-                self._raise()
-                result, self._result = self._result, None
-                idle = not self._busy and self._request is None
-            if result is not None:
-                self._latch(*result[1:])
-            if idle:
-                self._submit()
+        elif self._pending is None or self._pending[0].done():
+            if self._pending is not None:
+                self._latch(*self._take())
+            self._submit()
         if self.columns is not None:
             given = self.fresh if self._active is None else self.fresh & self._active
             actions[:, self.columns] = torch.where(given[:, None], self.value, actions[:, self.columns])
@@ -102,21 +96,16 @@ class ExternalWorker:
         """Request a result of the current state and block until it arrives, keeping the viewer responsive."""
         deadline = None if self.term.timeout is None else time.monotonic() + self.term.timeout
         inline = self.term.executor is Executor.INLINE
-        serial = None if inline else self._submit()
+        if not inline:
+            self._submit()
         while True:
+            value = episode = None
             if inline:
                 value, episode = self._call(self._snapshot()), self.episode
-            else:
-                with self._lock:
-                    self._raise()
-                    if self._result is None and (self._busy or self._request is not None):
-                        self._lock.wait(0.002)
-                    result, self._result = self._result, None
-                    idle = not self._busy and self._request is None
-                # A result of another request is of a wait that timed out, and of the state that wait saw.
-                _, value, episode = result if result is not None and result[0] == serial else (None, None, None)
-                if value is None and idle:
-                    serial = self._submit()  # The worker returned None, as it has no result yet: ask again
+            elif concurrent.futures.wait([self._pending[0]], timeout=0.002).done:
+                value, episode = self._take()
+                if value is None:
+                    self._submit()  # The worker returned None, as it has no result yet: ask again
             if value is not None:
                 self._latch(value, episode)
                 return
@@ -128,14 +117,15 @@ class ExternalWorker:
 
     def shutdown(self) -> None:
         """Stop the worker, which runs the term's ``close`` after its last ``compute``."""
-        with self._lock:
-            if self._closed:
-                return
-            self._closed = True
-            self._lock.notify_all()
+        if self._closed:
+            return
+        self._closed = True
         if self._thread is None:
             self._close()
             return
+        if self._pending is not None:
+            self._pending[0].cancel()
+        self._requests.put(None)
         self._thread.join(timeout=5.0)
         if self._thread.is_alive():
             logger.warning(f"The external term '{self._name}' is still computing: it closes once 'compute' returns.")
@@ -145,17 +135,24 @@ class ExternalWorker:
         names = hook_arguments(self.term.compute, self._arguments)
         return {name: value.clone() if isinstance(value, torch.Tensor) else value for name, value in names.items()}
 
-    def _submit(self) -> int:
-        """Hand the inputs to the thread, with the episodes they are of, and return the number of the request."""
-        request = self._snapshot()
-        with self._lock:
-            self._serial += 1
-            self._request = (self._serial, request, self.episode.clone())
-            if self._thread is None:
-                self._thread = threading.Thread(target=self._serve, name=f"mdp2-external-{self._name}", daemon=True)
-                self._thread.start()
-            self._lock.notify_all()
-            return self._serial
+    def _submit(self) -> None:
+        """Hand the inputs to the thread, with the episodes they are of. A request that has not started yet is of a
+        state that has passed, as of a wait that timed out, and is dropped."""
+        if self._pending is not None:
+            self._pending[0].cancel()
+        future = Future()
+        self._pending = (future, self.episode.clone())
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._serve, name=f"mdp2-external-{self._name}", daemon=True)
+            self._thread.start()
+        self._requests.put((future, self._snapshot()))
+
+    def _take(self) -> tuple[Any, torch.Tensor]:
+        """Return the result of the last request, which is done, with the episodes it is of."""
+        (future, episode), self._pending = self._pending, None
+        if (error := future.exception()) is not None:
+            raise RuntimeError(f"The compute of the external term '{self._name}' failed in its worker.") from error
+        return future.result(), episode
 
     def _call(self, arguments: dict[str, Any]) -> Any:
         """Run the term's ``start`` once, then its ``compute``, in the calling thread."""
@@ -187,29 +184,16 @@ class ExternalWorker:
         self.value.copy_(torch.where(current.view(-1, *[1] * (value.ndim - 1)), value, self.value))
         self.fresh.logical_or_(current)
 
-    def _raise(self) -> None:
-        if self._error is not None:
-            error, self._error = self._error, None
-            raise RuntimeError(f"The compute of the external term '{self._name}' failed in its worker.") from error
-
     def _serve(self) -> None:
         """Run requests as they arrive, one at a time, until the worker closes; then run the term's ``close``."""
-        while True:
-            with self._lock:
-                while self._request is None and not self._closed:
-                    self._lock.wait()
-                if self._closed:
-                    break
-                (serial, arguments, episode), self._request = self._request, None
-                self._busy = True
-            value, error = None, None
+        while (request := self._requests.get()) is not None:
+            future, arguments = request
+            if not future.set_running_or_notify_cancel():
+                continue
             try:
-                value = self._call(arguments)
-            except BaseException as exception:  # Raised in the thread that steps, at its next exchange
-                error = exception
-            with self._lock:
-                self._result, self._error, self._busy = (serial, value, episode), error, False
-                self._lock.notify_all()
+                future.set_result(self._call(arguments))
+            except BaseException as error:  # Raised in the thread that steps, when it takes the result
+                future.set_exception(error)
         self._close()
 
 
