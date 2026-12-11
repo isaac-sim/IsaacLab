@@ -32,6 +32,8 @@ from isaaclab.utils.warp import ProxyArray
 from .ovrtx_compat import uses_ovrtx_08
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .ovrtx_lidar_cfg import OVRTXLidarCfg
 
 
@@ -164,13 +166,14 @@ class OVRTXLidar(SensorBase):
 
     cfg: OVRTXLidarCfg
 
-    def __init__(self, cfg: OVRTXLidarCfg):
+    def __init__(self, cfg: OVRTXLidarCfg, sim: SimulationContext):
         """Spawn the lidar prims and register the shared renderer.
 
         Args:
             cfg: Lidar configuration. ``renderer_cfg`` selects the renderer that captures the scan.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         self._data: LidarData | None = None
         self._render_data = None
@@ -197,9 +200,8 @@ class OVRTXLidar(SensorBase):
             if not sim_utils.find_matching_prims(spawn_target):
                 raise RuntimeError(f"Could not find a lidar prim at {spawn_target!r}.")
 
-        sim_ctx = sim_utils.SimulationContext.instance()
-        sim_ctx.require_visual_shapes()
-        self._renderer = sim_ctx.get_or_create_backend(self.cfg.renderer_cfg)
+        self._sim.require_visual_shapes()
+        self._renderer = self._sim.get_or_create_backend(self.cfg.renderer_cfg)
 
     def __del__(self, _sys=sys):
         """Release the render product. Skipped while the interpreter is shutting down."""

@@ -173,7 +173,8 @@ def read_backend_joint_state(backend: str, art, raw_backend) -> tuple[np.ndarray
 
 
 def finish_shell(asset, *, supports_world_at_com: bool = True) -> None:
-    """Attach wrench composers."""
+    """Attach wrench composers and the simulation double that construction would store."""
+    asset._sim = MagicMock()
     asset._instantaneous_wrench_composer = WrenchComposer(asset, supports_world_at_com=supports_world_at_com)
     asset._permanent_wrench_composer = WrenchComposer(asset, supports_world_at_com=supports_world_at_com)
 

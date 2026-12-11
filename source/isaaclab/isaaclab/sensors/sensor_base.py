@@ -31,6 +31,7 @@ from ..utils.warp.memory import resolve_1d_mask
 from .kernels import invalidate_buffers_kernel, reset_envs_kernel, update_outdated_envs_kernel, update_timestamp_kernel
 
 if TYPE_CHECKING:
+    from ..sim import SimulationContext
     from .sensor_base_cfg import SensorBaseCfg
 
 logger = logging.getLogger(__name__)
@@ -53,16 +54,17 @@ class SensorBase(ABC):
     they must not repeat reset-readiness checks or introduce class-level reset policies.
     """
 
-    def __init__(self, cfg: SensorBaseCfg):
+    def __init__(self, cfg: SensorBaseCfg, sim: SimulationContext):
         """Initialize the sensor class.
 
         Args:
             cfg: The configuration parameters for the sensor.
+            sim: The simulation the sensor belongs to.
         """
-
         validate(cfg)
         cfg.prim_path = expand_env_regex_ns(cfg.prim_path)
         self.cfg = clone(cfg)
+        self._sim = sim
         self._is_initialized = False
         self._is_visualizing = False
         self.stage = sim_utils.get_current_stage()
@@ -154,9 +156,7 @@ class SensorBase(ABC):
         self._is_visualizing = debug_vis
         # toggle the debug visualization callback
         if debug_vis:
-            sim_ctx = sim_utils.SimulationContext.instance()
-            if sim_ctx is not None:
-                sim_ctx.vis_marker_registry.add_debug_vis_callback(self)
+            self._sim.vis_marker_registry.add_debug_vis_callback(self)
         else:
             self._clear_debug_vis_callback()
         return True
@@ -324,7 +324,6 @@ class SensorBase(ABC):
 
     def _register_callbacks(self):
         """Registers physics lifecycle callbacks via the current backend's physics manager."""
-        self._sim = sim_utils.SimulationContext.instance()
         physics_mgr = self._backend_manager = self._sim.backend_manager
 
         # Acquire native sensor resources once the runtime is ready; the manager ends these registrations when the
@@ -375,9 +374,7 @@ class SensorBase(ABC):
 
     def _clear_debug_vis_callback(self) -> None:
         """Unregister the debug visualization callback."""
-        sim_ctx = sim_utils.SimulationContext.instance()
-        if sim_ctx is not None:
-            sim_ctx.vis_marker_registry.clear_debug_vis_callback(self)
+        self._sim.vis_marker_registry.clear_debug_vis_callback(self)
 
     """
     Helper functions.

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from newton.sensors import SensorIMU as NewtonSensorIMU
 
     from isaaclab.sensors.imu import ImuCfg
+    from isaaclab.sim import SimulationContext
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ class Imu(BaseImu):
     __backend_name__: str = "newton"
     """The name of the backend for the IMU sensor."""
 
-    def __init__(self, cfg: ImuCfg):
+    def __init__(self, cfg: ImuCfg, sim: SimulationContext):
         """Initializes the Newton IMU sensor.
 
         Registers a site request and the ``body_qdd`` solver observable with
@@ -49,8 +50,9 @@ class Imu(BaseImu):
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         self._data = ImuData()
         self._newton_sensor: NewtonSensorIMU | None = None

@@ -193,11 +193,15 @@ class SurfaceGripper(BaseSurfaceGripper):
 
     is_graphable = True
 
-    def __init__(self, cfg: SurfaceGripperCfg, *, sim: SimulationContext | None = None) -> None:
-        """Register native binding before the first simulation reset captures solver graphs."""
+    def __init__(self, cfg: SurfaceGripperCfg, sim: SimulationContext) -> None:
+        """Register native binding before the first simulation reset captures solver graphs.
+
+        Args:
+            cfg: A configuration instance.
+            sim: The simulation the gripper belongs to.
+        """
         validate(cfg)
         self.cfg = clone(cfg)
-        sim = SimulationContext.instance() if sim is None else sim
         self._manager: NewtonManager = sim.backend_manager
         for name, value in (
             ("max_grip_distance", cfg.max_grip_distance),

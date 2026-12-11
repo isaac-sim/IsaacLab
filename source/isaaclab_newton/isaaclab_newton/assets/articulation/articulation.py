@@ -30,7 +30,6 @@ from isaaclab.actuators.actuator_base_cfg import _is_implicit_actuator_cfg
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
 from isaaclab.physics import PhysicsEvent
-from isaaclab.sim import SimulationContext
 from isaaclab.sim.utils.queries import resolve_matching_prims_from_source
 from isaaclab.utils.string import resolve_matching_names, resolve_matching_names_values
 from isaaclab.utils.version import get_isaac_sim_version, has_kit
@@ -48,6 +47,7 @@ from .articulation_data import ArticulationData, _unsupported_fixed_tendon_prope
 
 if TYPE_CHECKING:
     from isaaclab.assets.articulation.articulation_cfg import ArticulationCfg
+    from isaaclab.sim import SimulationContext
 
 
 # import logger
@@ -119,7 +119,7 @@ class Articulation(BaseArticulation):
     .. code-block:: python
 
         # an example instance of the articulation class
-        my_articulation = Articulation(cfg)
+        my_articulation = Articulation(cfg, sim)
 
         # set joint position targets
         my_articulation.set_joint_position_target(position)
@@ -153,19 +153,18 @@ class Articulation(BaseArticulation):
     attribute. They are used to compute the joint commands during the :meth:`write_data_to_sim` function.
     """
 
-    def __init__(self, cfg: ArticulationCfg):
+    def __init__(self, cfg: ArticulationCfg, sim: SimulationContext):
         """Initialize the articulation.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         if cfg.enable_joint_wrench:
             self._backend_manager.request_solver_observables(SolverBase.ObservableKind.BODY_PARENT_F, owner=self)
 
-        sim_ctx = SimulationContext.instance()
-        self._sim_cfg = sim_ctx.cfg if sim_ctx is not None else None
         # Solver-built fixed-tendon adapter, held like ``_actuator_control``; None when the active
         # solver has no tendon transmission. ``_process_tendons`` asks the manager for it.
         self._fixed_tendon_control = None
@@ -181,7 +180,7 @@ class Articulation(BaseArticulation):
 
     def _configure_joint_target_modes(self, _event) -> None:
         """Apply configured actuator modes to the shared builder before model allocation."""
-        builder = SimulationContext.instance().backend_manager.builder
+        builder = self._backend_manager.builder
         root_prim_path_regex = _resolve_articulation_root_prim_path_expr(self.cfg)
         articulation_ids, _ = resolve_matching_names(
             root_prim_path_regex, builder.articulation_label, raise_when_no_match=False

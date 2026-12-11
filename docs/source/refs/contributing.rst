@@ -707,7 +707,9 @@ Object Ownership
 ^^^^^^^^^^^^^^^^
 
 A scene is the only strong owner of its entities, so dropping an entity frees it at once, together with its buffers
-and everything it registered. Strong references point from owner to owned. A helper keeps the data it reads, or a
+and everything it registered. Strong references point from owner to owned. Objects receive the simulation they belong
+to as a constructor argument, such as ``InteractiveScene(cfg, sim)`` or ``Articulation(cfg, sim)``, rather than
+looking up ``SimulationContext.instance()``; the scene passes its own simulation to every entity it builds. A helper keeps the data it reads, or a
 :func:`weakref.proxy` of its owner when it adapts the owner's methods. Register bound methods with
 :meth:`~isaaclab.physics.PhysicsManager.register_callback`, the Newton step hooks or the debug-visualization registry:
 each holds the method's object weakly and ends the registration when the object is freed, so cleaning up a

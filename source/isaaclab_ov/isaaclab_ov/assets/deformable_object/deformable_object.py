@@ -40,6 +40,7 @@ from .views import OvPhysxDeformableBodyView
 
 if TYPE_CHECKING:
     from isaaclab.assets.deformable_object.deformable_object_cfg import DeformableObjectCfg
+    from isaaclab.sim import SimulationContext
 
 logger = logging.getLogger(__name__)
 
@@ -62,13 +63,14 @@ class DeformableObject(BaseDeformableObject):
     __backend_name__: str = "ovphysx"
     """The name of the backend for the deformable object."""
 
-    def __init__(self, cfg: DeformableObjectCfg) -> None:
+    def __init__(self, cfg: DeformableObjectCfg, sim: SimulationContext) -> None:
         """Initialize the deformable object.
 
         Args:
             cfg: Configuration instance for the deformable object.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         self._backend_manager.require_full_stage()
         self._DTYPE_TO_TORCH_TRAILING_DIMS = {**self._DTYPE_TO_TORCH_TRAILING_DIMS, vec6f: (6,)}
         self._deformable_type: str | None = None

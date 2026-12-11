@@ -24,6 +24,8 @@ from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_ids
 if TYPE_CHECKING:
     from isaacsim.robot.surface_gripper import GripperView
 
+    from isaaclab.sim import SimulationContext
+
     from .surface_gripper_cfg import SurfaceGripperCfg
 
 # import logger
@@ -80,15 +82,13 @@ class SurfaceGripper(AssetBase, BaseSurfaceGripper):
         Use `--device cpu` to run the simulation on CPU.
     """
 
-    def __init__(self, cfg: SurfaceGripperCfg, *, sim: sim_utils.SimulationContext | None = None) -> None:
+    def __init__(self, cfg: SurfaceGripperCfg, sim: SimulationContext) -> None:
         """Initialize the surface gripper.
 
         Args:
             cfg: A configuration instance.
-            sim: Simulation context supplied by the scene; the native asset uses its existing lifecycle.
+            sim: The simulation the asset belongs to.
         """
-        if sim is not None and sim is not sim_utils.SimulationContext.instance():
-            raise ValueError("PhysX surface grippers require the current simulation context.")
         defaults = LabSurfaceGripperCfg()
         for name, value, default in (
             ("target_prim_path", cfg.target_prim_path, defaults.target_prim_path),
@@ -101,6 +101,7 @@ class SurfaceGripper(AssetBase, BaseSurfaceGripper):
 
         # copy the configuration
         self._cfg = clone(cfg)
+        self._sim = sim
 
         # checks for Isaac Sim v5.0 to ensure that the surface gripper is supported
         if has_kit() and get_isaac_sim_version().major < 5:

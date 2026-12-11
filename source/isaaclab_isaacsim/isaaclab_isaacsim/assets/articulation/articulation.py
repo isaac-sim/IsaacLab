@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     import omni.physics.tensors as physx
 
     from isaaclab.assets.articulation.articulation_cfg import ArticulationCfg
+    from isaaclab.sim import SimulationContext
 
 # import logger
 logger = logging.getLogger(__name__)
@@ -83,7 +84,7 @@ class Articulation(BaseArticulation):
     .. code-block:: python
 
         # an example instance of the articulation class
-        my_articulation = Articulation(cfg)
+        my_articulation = Articulation(cfg, sim)
 
         # set joint position targets
         my_articulation.set_joint_position_target(position)
@@ -117,18 +118,14 @@ class Articulation(BaseArticulation):
     attribute. They are used to compute the joint commands during the :meth:`write_data_to_sim` function.
     """
 
-    def __init__(self, cfg: ArticulationCfg):
+    def __init__(self, cfg: ArticulationCfg, sim: SimulationContext):
         """Initialize the articulation.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        from isaaclab.sim import SimulationContext  # noqa: PLC0415
-
-        super().__init__(cfg)
-
-        sim_ctx = SimulationContext.instance()
-        self._sim_cfg = sim_ctx.cfg if sim_ctx is not None else None
+        super().__init__(cfg, sim)
 
     """
     Properties

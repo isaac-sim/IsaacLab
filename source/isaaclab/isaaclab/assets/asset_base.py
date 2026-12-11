@@ -81,14 +81,15 @@ class AssetBase(Asset, ABC):
     is_graphable: ClassVar[bool] = False
     """Whether :meth:`write_data_to_sim` can be recorded into a CUDA graph."""
 
-    def __init__(self, cfg: AssetBaseCfg):
+    def __init__(self, cfg: AssetBaseCfg, sim: SimulationContext):
         """Initialize the asset base.
 
         Args:
             cfg: The configuration class for the asset.
-
+            sim: The simulation the asset belongs to.
         """
         super().__init__(cfg)
+        self._sim = sim
         # Resolve shape-check flag once: True means checks are active.
         # cfg.disable_shape_checks: None -> follow __debug__
         # True -> force disable checks; False -> force enable checks.
@@ -161,9 +162,7 @@ class AssetBase(Asset, ABC):
         self._set_debug_vis_impl(debug_vis)
         # toggle the debug visualization callback
         if debug_vis:
-            sim_ctx = SimulationContext.instance()
-            if sim_ctx is not None:
-                sim_ctx.vis_marker_registry.add_debug_vis_callback(self)
+            self._sim.vis_marker_registry.add_debug_vis_callback(self)
         else:
             self._clear_debug_vis_callback()
         return True
@@ -202,9 +201,7 @@ class AssetBase(Asset, ABC):
 
     def _clear_debug_vis_callback(self) -> None:
         """Unregister the debug visualization callback."""
-        sim_ctx = SimulationContext.instance()
-        if sim_ctx is not None:
-            sim_ctx.vis_marker_registry.clear_debug_vis_callback(self)
+        self._sim.vis_marker_registry.clear_debug_vis_callback(self)
 
     @abstractmethod
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
@@ -356,7 +353,6 @@ class AssetBase(Asset, ABC):
 
         The manager holds this asset weakly and ends these registrations when the asset is freed.
         """
-        self._sim = SimulationContext.instance()
         physics_mgr = self._backend_manager = self._sim.backend_manager
         # Acquire native physics resources once the runtime is ready.
         physics_mgr.register_callback(self._initialize_callback, PhysicsEvent.PHYSICS_READY, order=10)

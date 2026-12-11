@@ -35,6 +35,8 @@ from .kernels import (
 if TYPE_CHECKING:
     import omni.physics.tensors as physx
 
+    from isaaclab.sim import SimulationContext
+
     from .deformable_object_cfg import DeformableObjectCfg
 
 # import logger
@@ -72,13 +74,14 @@ class DeformableObject(AssetBase):
     cfg: DeformableObjectCfg
     """Configuration instance for the deformable object."""
 
-    def __init__(self, cfg: DeformableObjectCfg):
+    def __init__(self, cfg: DeformableObjectCfg, sim: SimulationContext):
         """Initialize the deformable object.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         # Register custom vec6f type for nodal state validation.
         self._DTYPE_TO_TORCH_TRAILING_DIMS = {**self._DTYPE_TO_TORCH_TRAILING_DIMS, vec6f: (6,)}
         # initialize deformable type to None, should be set to either surface or volume on initialization

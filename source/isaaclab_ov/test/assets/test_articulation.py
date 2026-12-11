@@ -290,7 +290,7 @@ def _author_tendons(stage, prim_path: str) -> None:
         elbow.CreateAttribute(f"physxTendon:{instance}:gearing", Sdf.ValueTypeNames.FloatArray).Set([1.0])
 
 
-def _spawn_island(name: str, cfg: _IslandCfg, y_offset: float) -> Articulation:
+def _spawn_island(sim: SimulationContext, name: str, cfg: _IslandCfg, y_offset: float) -> Articulation:
     """Spawn one articulation island and author its USD variations."""
     island_path = f"/World/{name}"
     sim_utils.create_prim(island_path, "Xform", translation=(0.0, y_offset, 0.0))
@@ -307,7 +307,8 @@ def _spawn_island(name: str, cfg: _IslandCfg, y_offset: float) -> Articulation:
             joint_ordering=cfg.joint_ordering,
             body_ordering=cfg.body_ordering,
             articulation_root_prim_path=cfg.articulation_root_prim_path,
-        )
+        ),
+        sim,
     )
     stage = sim_utils.get_current_stage()
     for env_index in range(cfg.num_envs):
@@ -364,7 +365,7 @@ def scene(request: pytest.FixtureRequest) -> Iterator[_ArticulationScene]:
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, use_newton_actuators=native_actuators)
     with build_simulation_context(device=device, sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
         islands = {
-            name: _spawn_island(name, cfg, y_offset=3.0 * index)
+            name: _spawn_island(sim, name, cfg, y_offset=3.0 * index)
             for index, (name, cfg) in enumerate(_ISLANDS.items())
             if cfg.devices & device_scope
         }
@@ -377,7 +378,7 @@ def _read_binding_to_torch(articulation: Articulation, tensor_type: int, device:
     return wp.to_torch(articulation.root_view.get_attribute(tensor_type)).to(device)
 
 
-def _spawn_own_articulation(**cfg) -> Articulation:
+def _spawn_own_articulation(sim: SimulationContext, **cfg) -> Articulation:
     """Spawn one branching articulation for a test that needs its own scene."""
     return Articulation(
         ArticulationCfg(
@@ -385,7 +386,8 @@ def _spawn_own_articulation(**cfg) -> Articulation:
             spawn=sim_utils.UsdFileCfg(usd_path=str(_FIXTURE), joint_drive_props=list(_LIMIT_DRIVE_PROPS)),
             actuators=_implicit(),
             **cfg,
-        )
+        ),
+        sim,
     )
 
 
@@ -651,7 +653,7 @@ def test_mimic_finger_follows_commanded_finger(device: str) -> None:
     """
     cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0.0, 0.0, 0.0), use_newton_actuators=False)
     with build_simulation_context(device=device, sim_cfg=cfg) as sim:
-        articulation = Articulation(replace(FRANKA_PANDA_CFG, prim_path="/World/Franka"))
+        articulation = Articulation(replace(FRANKA_PANDA_CFG, prim_path="/World/Franka"), sim)
         sim.reset()
         leader_id = articulation.find_joints("panda_finger_joint1")[0][0]
         follower_id = articulation.find_joints("panda_finger_joint2")[0][0]
@@ -742,9 +744,9 @@ def test_heterogeneous_articulation_clone_indexed_state(device, variant, tmp_pat
         )
         if variant in ("d6_rotation", "fixed_tendon"):
             with pytest.raises(ValueError, match="incompatible.*(rotation axes|tendon)"):
-                InteractiveScene(cfg)
+                InteractiveScene(cfg, sim)
             return
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         if variant == "joint_type":
             with pytest.raises(RuntimeError, match="heterogeneous or empty view"):
                 sim.reset()
@@ -788,7 +790,7 @@ def test_out_of_range_default_joint_state(device: str, init_state: ArticulationC
     """Reject default joint positions outside the joint limits and default velocities above the velocity limits."""
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device)
     with build_simulation_context(device=device, sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
-        articulation = _spawn_own_articulation(init_state=init_state)
+        articulation = _spawn_own_articulation(sim, init_state=init_state)
         joint = UsdPhysics.RevoluteJoint.Get(sim.stage, "/World/Robot/left_shoulder")
         joint.CreateLowerLimitAttr(-90.0)
         joint.CreateUpperLimitAttr(90.0)
@@ -802,7 +804,7 @@ def test_setting_invalid_articulation_root_prim_path(device: str) -> None:
     """Reject an explicit articulation root path that matches no prim."""
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device)
     with build_simulation_context(device=device, sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
-        articulation = _spawn_own_articulation(articulation_root_prim_path="/non_existing_prim_path")
+        articulation = _spawn_own_articulation(sim, articulation_root_prim_path="/non_existing_prim_path")
         with pytest.raises(RuntimeError, match="Failed to find articulation root prim"):
             sim.reset()
         assert not articulation.is_initialized

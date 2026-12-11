@@ -284,7 +284,7 @@ def _run(
     that execute each group.
     """
     articulations = spawn_assets(
-        {name: _island_cfg(name, island, index) for index, (name, island) in enumerate(islands.items())}
+        sim, {name: _island_cfg(name, island, index) for index, (name, island) in enumerate(islands.items())}
     )
     sim.reset()
     for articulation in articulations.values():
@@ -735,7 +735,9 @@ def test_actuator_cfg_sets_newton_target_mode_before_solver_init(
     builder = _make_target_mode_builder(
         monkeypatch, ["left_joint", "right_joint"], [JointTargetMode.NONE, JointTargetMode.NONE], [0.0, 0.0], [0.0, 0.0]
     )
-    Articulation._configure_joint_target_modes(SimpleNamespace(cfg=articulation_cfg), None)
+    Articulation._configure_joint_target_modes(
+        SimpleNamespace(cfg=articulation_cfg, _backend_manager=SimpleNamespace(builder=builder)), None
+    )
     model = builder.finalize(device="cpu")
     solver = SolverMuJoCo(model, use_mujoco_cpu=True)
     assert model.joint_target_mode.numpy().tolist() == [int(expected_mode), int(expected_mode)]
@@ -753,7 +755,9 @@ def test_actuator_cfg_matches_explicit_descendant_articulation_root(monkeypatch)
     )
     builder = _make_target_mode_builder(monkeypatch, ["joint"], [JointTargetMode.NONE], [0.0], [0.0])
     builder.articulation_label = ["/World/Env_0/Robot/base"]
-    Articulation._configure_joint_target_modes(SimpleNamespace(cfg=articulation_cfg), None)
+    Articulation._configure_joint_target_modes(
+        SimpleNamespace(cfg=articulation_cfg, _backend_manager=SimpleNamespace(builder=builder)), None
+    )
     assert builder.joint_target_mode == [int(JointTargetMode.POSITION)]
 
 
@@ -769,7 +773,9 @@ def test_actuator_cfg_matches_clone_plan_root_expr(monkeypatch):
     )
     builder = _make_target_mode_builder(monkeypatch, ["joint"], [JointTargetMode.NONE], [0.0], [0.0])
     builder.articulation_label = ["/World/envs/env_0/Robot/base"]
-    Articulation._configure_joint_target_modes(SimpleNamespace(cfg=articulation_cfg), None)
+    Articulation._configure_joint_target_modes(
+        SimpleNamespace(cfg=articulation_cfg, _backend_manager=SimpleNamespace(builder=builder)), None
+    )
     assert builder.joint_target_mode == [int(JointTargetMode.POSITION)]
 
 
@@ -783,7 +789,9 @@ def test_actuator_cfg_leaves_excluded_joint_types_imported(monkeypatch, joint_ty
     )
     builder = _make_target_mode_builder(monkeypatch, ["joint"], [JointTargetMode.NONE], [0.0], [0.0])
     builder.joint_type[0] = joint_type
-    Articulation._configure_joint_target_modes(SimpleNamespace(cfg=articulation_cfg), None)
+    Articulation._configure_joint_target_modes(
+        SimpleNamespace(cfg=articulation_cfg, _backend_manager=SimpleNamespace(builder=builder)), None
+    )
     assert builder.joint_target_mode == [int(JointTargetMode.NONE)]
 
 
@@ -795,7 +803,9 @@ def test_actuator_cfg_uses_imported_gain_for_none_stiffness(monkeypatch):
         actuators={"joint": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=None, damping=0.0)},
     )
     builder = _make_target_mode_builder(monkeypatch, ["joint"], [JointTargetMode.EFFORT], [10.0], [0.0])
-    Articulation._configure_joint_target_modes(SimpleNamespace(cfg=articulation_cfg), None)
+    Articulation._configure_joint_target_modes(
+        SimpleNamespace(cfg=articulation_cfg, _backend_manager=SimpleNamespace(builder=builder)), None
+    )
     assert builder.joint_target_mode == [int(JointTargetMode.POSITION)]
 
 
@@ -815,7 +825,9 @@ def test_actuator_cfg_leaves_unconfigured_newton_target_modes_imported(monkeypat
         [0.0, 0.0],
         [0.0, 2.0],
     )
-    Articulation._configure_joint_target_modes(SimpleNamespace(cfg=subset_cfg), None)
+    Articulation._configure_joint_target_modes(
+        SimpleNamespace(cfg=subset_cfg, _backend_manager=SimpleNamespace(builder=builder)), None
+    )
     assert builder.joint_target_mode == [int(JointTargetMode.POSITION), int(JointTargetMode.VELOCITY)]
 
 
@@ -836,7 +848,9 @@ def test_actuator_cfg_aligns_partial_dictionary_gains_by_joint_name(monkeypatch,
     builder = _make_target_mode_builder(
         monkeypatch, ["left_joint", "right_joint"], [JointTargetMode.NONE, JointTargetMode.NONE], [0.0, 0.0], [0.0, 0.0]
     )
-    Articulation._configure_joint_target_modes(SimpleNamespace(cfg=articulation_cfg), None)
+    Articulation._configure_joint_target_modes(
+        SimpleNamespace(cfg=articulation_cfg, _backend_manager=SimpleNamespace(builder=builder)), None
+    )
     assert builder.joint_target_mode == [int(mode) for mode in expected_modes]
 
 

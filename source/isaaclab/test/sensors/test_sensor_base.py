@@ -5,6 +5,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import pytest
 import torch
@@ -20,6 +21,9 @@ from isaaclab.utils import configclass
 
 pytest.importorskip("ovphysx")
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+if TYPE_CHECKING:
+    pass
 
 pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
@@ -38,8 +42,8 @@ def increment_count_kernel(env_mask: wp.array(dtype=wp.bool), count: wp.array(dt
 
 
 class DummySensor(SensorBase):
-    def __init__(self, cfg):
-        super().__init__(cfg)
+    def __init__(self, cfg, sim):
+        super().__init__(cfg, sim)
         self._data = DummyData()
         self.backend_update_count = 0
 
@@ -83,9 +87,9 @@ class DummySensorCfg(SensorBaseCfg):
 class DummyVisSensor(DummySensor):
     """Dummy sensor whose debug visualization records the counts it displays."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, sim):
         self.visualized_counts = []
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         pass

@@ -334,7 +334,8 @@ segment is free-floating.
                 collision_props=[sim_utils.UsdPhysicsCollisionCfg(collision_enabled=True)],
             ),
             init_state=CableObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 0.5)),
-        )
+        ),
+        sim=sim,
     )
 
 This authors a straight 0.9 m red cable along the cable-local x-axis: 9 capsule segments (0.1 m

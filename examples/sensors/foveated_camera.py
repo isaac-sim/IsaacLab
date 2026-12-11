@@ -814,7 +814,7 @@ def main() -> None:
                 mask_to_sensor_fov=True,
                 data_types=["rgb"],
             )
-        scene = instantiate(cfg.scene)
+        scene = instantiate(cfg.scene, sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         viewers = [v for v in sim.visualizers if v.cfg.backend.visualizer_type == "newton"]

@@ -660,7 +660,7 @@ def test_dropped_scene_frees_its_entities_and_ends_their_registrations():
     sim_cfg = SimulationCfg(device="cpu", physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), use_cuda_graph=False))
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
         callbacks = len(sim.backend_manager._callbacks)
-        scene = InteractiveScene(_EveryEntitySceneCfg(num_envs=2))
+        scene = InteractiveScene(_EveryEntitySceneCfg(num_envs=2), sim)
         sim.reset()
         scene.write_data_to_sim()
         sim.step()

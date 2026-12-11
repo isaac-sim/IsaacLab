@@ -444,7 +444,8 @@ def _device_sequence_script(devices: tuple[str, ...]) -> str:
                             mass_props=sim_utils.MassPropertiesCfg(mass=1.0),
                             collision_props=sim_utils.CollisionBaseCfg(),
                         ),
-                    )
+                    ),
+                    sim,
                 )
                 sim.reset()
 
@@ -789,7 +790,8 @@ def test_physics_readiness_preserves_priorities_and_stage_writes_across_resets(m
                         rigid_props=[sim_utils.UsdPhysicsRigidBodyCfg()],
                         collision_props=[sim_utils.UsdPhysicsCollisionCfg()],
                     ),
-                )
+                ),
+                sim,
             )
         ]
         events = []
@@ -841,7 +843,7 @@ def test_physics_readiness_preserves_priorities_and_stage_writes_across_resets(m
 
         # Adding an isolated render stage cannot change physics ownership or readiness order.
         sim.get_or_create_backend(OvstageBackendCfg(scene_key=1))
-        consumers.append(RigidObject(RigidObjectCfg(prim_path="/World/Cube", spawn=None)))
+        consumers.append(RigidObject(RigidObjectCfg(prim_path="/World/Cube", spawn=None), sim))
         for rebuild in (False, True):
             events.clear()
             if rebuild:

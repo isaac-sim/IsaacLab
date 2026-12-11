@@ -140,7 +140,7 @@ def main() -> None:
             camera.CreateExposureTimeAttr(0.02)
             camera.CreateExposureIsoAttr(cfg.camera_exposure_iso)
         sim = sim_utils.SimulationContext(cfg.sim)
-        scene = instantiate(cfg.scene)
+        scene = instantiate(cfg.scene, sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         frame = 0

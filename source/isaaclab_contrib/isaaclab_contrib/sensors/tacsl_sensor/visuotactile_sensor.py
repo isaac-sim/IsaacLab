@@ -28,6 +28,8 @@ from .visuotactile_render import GelsightRender
 from .visuotactile_sensor_data import VisuoTactileSensorData
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .visuotactile_sensor_cfg import VisuoTactileSensorCfg
 
 import trimesh
@@ -87,11 +89,12 @@ class VisuoTactileSensor(SensorBase):
     cfg: VisuoTactileSensorCfg
     """The configuration parameters."""
 
-    def __init__(self, cfg: VisuoTactileSensorCfg):
+    def __init__(self, cfg: VisuoTactileSensorCfg, sim: SimulationContext):
         """Initializes the tactile sensor object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
 
         # Create empty variables for storing output data
@@ -123,7 +126,7 @@ class VisuoTactileSensor(SensorBase):
         self.num_tactile_points: int = 0
 
         # Now call parent class constructor
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
     def __del__(self):
         """Release the tactile camera and its renderer resources."""
@@ -263,7 +266,7 @@ class VisuoTactileSensor(SensorBase):
         self._tactile_rgb_render = GelsightRender(self.cfg.render_cfg, device=self.device)
 
         # Create camera sensor
-        self._camera_sensor = Camera(self.cfg.camera_cfg)
+        self._camera_sensor = Camera(self.cfg.camera_cfg, self._sim)
 
         # Initialize camera
         if not self._camera_sensor.is_initialized:

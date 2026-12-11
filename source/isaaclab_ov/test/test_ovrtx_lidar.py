@@ -298,7 +298,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
     sim_cfg = sim_utils.SimulationCfg(physics=physics)
     sim_cfg.visualizer_cfgs = VisualizerCfg(headless=True)
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         sim.step(render=False)
@@ -393,7 +393,7 @@ def test_referenced_lidar_follows_authored_mount():
         )
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
-        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         platform = scene["platform"]
@@ -468,7 +468,7 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
         )
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
-        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         dt = sim.get_physics_dt()

@@ -49,7 +49,7 @@ from ..sensors import CameraCfg, ContactSensorCfg, FrameTransformerCfg, LidarCfg
 from ..sim import SimulationContext
 from ..sim.usd_export import UsdExporter
 from ..sim.utils.stage import get_current_stage, get_current_stage_id
-from ..utils import instantiate, string_to_callable, validate
+from ..utils import instantiate, validate
 from .interactive_scene_cfg import InteractiveSceneCfg
 
 if TYPE_CHECKING:
@@ -91,7 +91,7 @@ class InteractiveScene:
         from isaaclab.scene import InteractiveScene
 
         # create 128 environments
-        scene = InteractiveScene(cfg=MySceneCfg(num_envs=128))
+        scene = InteractiveScene(MySceneCfg(num_envs=128), sim)
 
         # access the robot from the scene
         robot = scene["robot"]
@@ -107,11 +107,12 @@ class InteractiveScene:
         for more details.
     """
 
-    def __init__(self, cfg: InteractiveSceneCfg):
+    def __init__(self, cfg: InteractiveSceneCfg, sim: SimulationContext):
         """Initializes the scene.
 
         Args:
             cfg: The configuration class for the scene.
+            sim: The simulation the scene belongs to.
         """
         validate(cfg)
         self.cfg = cfg
@@ -125,7 +126,7 @@ class InteractiveScene:
         self._surface_grippers = {}
         self._visual_materials = {}
         self._extras: dict[str, Asset | VisualizationMarkers] = {}
-        self.sim = SimulationContext.instance()
+        self.sim = sim
         self.stage = get_current_stage()
         self.stage_id = get_current_stage_id()
         self.physics_backend = self.sim.backend_manager.backend_name
@@ -312,12 +313,12 @@ class InteractiveScene:
     @property
     def physics_dt(self) -> float:
         """The physics timestep of the scene."""
-        return sim_utils.SimulationContext.instance().get_physics_dt()  # pyright: ignore [reportOptionalMemberAccess]
+        return self.sim.get_physics_dt()
 
     @property
     def device(self) -> str:
         """The device on which the scene is created."""
-        return sim_utils.SimulationContext.instance().device  # pyright: ignore [reportOptionalMemberAccess]
+        return self.sim.device
 
     @property
     def env_ns(self) -> str:
@@ -815,22 +816,17 @@ class InteractiveScene:
                 asset_cfg.env_spacing = self.cfg.env_spacing
                 self._terrain = instantiate(asset_cfg)
             elif isinstance(asset_cfg, ArticulationCfg):
-                self._articulations[asset_name] = instantiate(asset_cfg)
+                self._articulations[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, CableObjectCfg):
-                self._cable_objects[asset_name] = instantiate(asset_cfg)
+                self._cable_objects[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, DeformableObjectCfg):
-                self._deformable_objects[asset_name] = instantiate(asset_cfg)
+                self._deformable_objects[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, RigidObjectCfg):
-                self._rigid_objects[asset_name] = instantiate(asset_cfg)
+                self._rigid_objects[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, RigidObjectCollectionCfg):
-                self._rigid_object_collections[asset_name] = instantiate(asset_cfg)
+                self._rigid_object_collections[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, SurfaceGripperCfg):
-                gripper_type = asset_cfg.class_type
-                if isinstance(gripper_type, str):
-                    gripper_type = string_to_callable(gripper_type)
-                self._surface_grippers[asset_name] = (
-                    gripper_type(asset_cfg, sim=self.sim) if gripper_type is SurfaceGripper else gripper_type(asset_cfg)
-                )
+                self._surface_grippers[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, SensorBaseCfg):
                 # Update target frame path(s)' regex name space for FrameTransformer
                 if isinstance(asset_cfg, FrameTransformerCfg):
@@ -861,9 +857,9 @@ class InteractiveScene:
                             asset_cfg.contact_object_prim_path_expr, self._env_fmt
                         )
 
-                self._sensors[asset_name] = instantiate(asset_cfg)
+                self._sensors[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, VisualMaterialCfg):
-                self._visual_materials[asset_name] = instantiate(asset_cfg)
+                self._visual_materials[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, (VisualizationMarkersCfg, AssetBaseCfg)):
                 self._extras[asset_name] = instantiate(asset_cfg)
             else:
