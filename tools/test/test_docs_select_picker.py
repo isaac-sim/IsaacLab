@@ -6,9 +6,9 @@
 """Browser tests for the searchable task picker of the docs (``docs/source/_static/css/select-picker*``).
 
 They drive the Environments page of a docs build in headless Chromium on a desktop window, and on a phone screen where
-a phone takes another path (taps, layout). Run them with::
+a phone takes another path (taps, layout). They use the installed Google Chrome, else Playwright's Chromium
+(``uv run --no-project --with playwright playwright install chromium``). Run them with::
 
-    uv run --no-project --with playwright playwright install chromium
     uv run --no-project --with playwright --with pytest \
         python -m pytest --noconftest tools/test/test_docs_select_picker.py
 
@@ -57,7 +57,11 @@ def docs_site():
 @pytest.fixture(scope="module")
 def browser():
     with sync_api.sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        # The installed Chrome, as on the CI runners, so CI downloads no browser; else Playwright's own.
+        try:
+            browser = playwright.chromium.launch(channel="chrome")
+        except sync_api.Error:
+            browser = playwright.chromium.launch()
         yield browser
         browser.close()
 
