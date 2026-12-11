@@ -28,7 +28,7 @@ from isaaclab_contrib.terrains import (
 )
 from isaaclab_contrib.terrains.config import TRAIL_TERRAINS_CFG
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 SIZE = (50.0, 40.0)
 GOAL = (hsv_to_rgb(TrailColorsCfg().goal.hsv) * 255.0).astype(np.uint8)
