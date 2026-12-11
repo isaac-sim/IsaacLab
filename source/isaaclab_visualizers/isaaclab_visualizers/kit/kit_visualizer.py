@@ -455,8 +455,8 @@ class KitVisualizer(BaseVisualizer):
                 self.kit_manager_visualizers[source.manager_name] = DirectScalarLiveVisualizer(source)
 
     def pumps_app_update(self) -> bool:
-        """KitVisualizer calls app.update() in step(), so render() should not do it again."""
-        return True
+        """Headless Kit updates on capture; only a windowed step updates the app."""
+        return not self._runtime_headless
 
     def set_camera_view(
         self, eye: tuple[float, float, float] | list[float], target: tuple[float, float, float] | list[float]
