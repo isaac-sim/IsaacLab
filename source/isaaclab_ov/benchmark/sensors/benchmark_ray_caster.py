@@ -123,7 +123,7 @@ def main() -> None:
     """Run the benchmark and print latency statistics."""
     configure_seed(_ROUGH_TERRAIN_SEED)
     sim_dt = 1.0 / 120.0
-    sim_cfg = SimulationCfg(dt=sim_dt, device=args_cli.device, physics=OvPhysxCfg(), gravity=(0.0, 0.0, 0.0))
+    sim_cfg = SimulationCfg(dt=sim_dt, physics=OvPhysxCfg(), gravity=(0.0, 0.0, 0.0))
     with build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = RayCasterBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,

@@ -232,7 +232,6 @@ def main():
         env_cfg, task = _BUILDERS[args_cli.example](num_envs)
     else:
         env_cfg, task = _BUILDERS[args_cli.example](num_envs, legacy_kit=bool(visualizers and "kit" in visualizers))
-    env_cfg.sim.device = args_cli.device if args_cli.device is not None else env_cfg.sim.device
 
     # The builders configure recording views after task resolution. Reapply the requested
     # visualizer selection, including newton_rtx and none, when launching those views.

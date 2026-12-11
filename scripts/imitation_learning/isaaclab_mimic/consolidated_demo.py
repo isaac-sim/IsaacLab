@@ -373,9 +373,7 @@ def main():
         builders = {"keyboard": se3_keyboard_teleop_cfg, "spacemouse": se3_spacemouse_teleop_cfg}
         if args_cli.teleop_device.lower() not in builders:
             raise ValueError(f"Unsupported teleop device: {args_cli.teleop_device!r}")
-        teleop_cfg = builders[args_cli.teleop_device.lower()](
-            pos_sensitivity=0.2, rot_sensitivity=0.5, sim_device=args_cli.device
-        )
+        teleop_cfg = builders[args_cli.teleop_device.lower()](pos_sensitivity=0.2, rot_sensitivity=0.5)
     with launch_simulation(env_cfg, args_cli), contextlib.ExitStack() as cleanup:
         run_consolidated_demo(env_cfg, success_term, teleop_cfg, cleanup)
 
@@ -429,6 +427,7 @@ def run_consolidated_demo(env_cfg, success_term, teleop_cfg, cleanup):
         teleop_interface = cleanup.enter_context(
             create_isaac_teleop_device(
                 teleop_cfg,
+                sim_device=env.unwrapped.device,
                 visualizers=env.unwrapped.sim.visualizers,
                 use_kit_xr_bridge=False,
                 cloudxr_env_file=CLOUDXR_STANDALONE_ENV,

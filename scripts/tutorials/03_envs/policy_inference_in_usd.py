@@ -41,11 +41,6 @@ from isaaclab_tasks.utils import parse_env_cfg
 
 def main():
     """Main function."""
-    # load the trained jit policy
-    policy_path = os.path.abspath(args_cli.checkpoint)
-    file = read_file(policy_path)
-    policy = torch.jit.load(file, map_location=args_cli.device)
-
     # setup environment
     env_cfg = parse_env_cfg("Isaac-Velocity-Rough-H1", device=args_cli.device, num_envs=1, overrides=hydra_overrides)
     env_cfg.play_mode()
@@ -63,6 +58,8 @@ def main():
     with launch_simulation(env_cfg, args_cli):
         # create environment
         env = instantiate(env_cfg)
+        # load the trained jit policy on the environment's device
+        policy = torch.jit.load(read_file(os.path.abspath(args_cli.checkpoint)), map_location=env.device)
 
         # run inference with the policy
         obs, _ = env.reset()

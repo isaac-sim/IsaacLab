@@ -21,11 +21,11 @@ from isaaclab.visualizers import add_key_callbacks
 
 
 def main():
-    sim_cfg = SimulationCfg(dt=0.01, device=args_cli.device)
-    teleop_cfg = se3_keyboard_teleop_cfg(pos_sensitivity=0.1, rot_sensitivity=0.1, sim_device=args_cli.device)
+    sim_cfg = SimulationCfg(dt=0.01)
     with launch_simulation(sim_cfg, args_cli), ExitStack() as cleanup:
         sim = SimulationContext(sim_cfg)
         sim.reset()
+        teleop_cfg = se3_keyboard_teleop_cfg(pos_sensitivity=0.1, rot_sensitivity=0.1, sim_device=sim.device)
         teleop = cleanup.enter_context(
             create_isaac_teleop_device(
                 teleop_cfg,
