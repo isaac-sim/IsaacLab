@@ -79,10 +79,10 @@ class OwnedCallback:
     """A callback registration that does not extend its owner's lifetime.
 
     The owner is held weakly, and so is a method of the owner, since holding the method would keep the owner alive.
-    Any other callable is held until the owner is garbage collected. From then on, calling the callback does nothing,
-    and the manager removes the registration in its next :meth:`~PhysicsManager.end_freed_owners`, or when
-    :meth:`~PhysicsManager.deregister_owner` ends it earlier. Without an owner, the callback is held until it is
-    deregistered.
+    Any other callable is held until the owner is garbage collected, so it must not reference the owner. From then on,
+    calling the callback does nothing, and the manager removes the registration in its next
+    :meth:`~PhysicsManager.end_freed_owners`, or when :meth:`~PhysicsManager.deregister_owner` ends it earlier. Without
+    an owner, the callback is held until it is deregistered.
     """
 
     __slots__ = ("owner_ref", "_callback")
@@ -418,8 +418,10 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """Register a callback for a physics event.
 
         An ``owner`` holds the registration without being kept alive by it: the registration ends at the next safe
-        point after the owner is freed, or through :meth:`deregister_owner`. Without an owner, the registration lasts
-        until it is deregistered.
+        point after the owner is freed, or through :meth:`deregister_owner`. Pass the owner's own method, or a callable
+        that does not reference the owner: as with :class:`weakref.finalize`, a lambda or :func:`functools.partial`
+        that captures the owner keeps it alive, and the registration never ends. Without an owner, the registration
+        lasts until it is deregistered.
 
         Args:
             callback: The callback function. Receives event payload as argument.
