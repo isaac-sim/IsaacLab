@@ -28,6 +28,7 @@ from isaaclab.actuators import (
     IdealPDActuatorCfg,
     ImplicitActuator,
     ImplicitActuatorCfg,
+    RemotizedPDActuatorCfg,
 )
 from isaaclab.actuators.actuator_control import ArticulationActuatorControl
 from isaaclab.actuators.newton import read_group_parameter, write_group_parameter
@@ -1092,12 +1093,16 @@ def test_write_command_mask_uses_full_sized_value(command_name):
         setter(value=value, env_mask=wp.array([1, 0], dtype=wp.int32, device="cpu"), joint_mask=joint_mask)
 
 
+# the mask reset is checked for device synchronization, which only a GPU has
 @pytest.mark.parametrize(
-    ("device", "delay"),
-    [(device, 2) for device in test_devices()] + [pytest.param("cpu", None, id="cpu-default-delay")],
+    ("device", "delay", "entry"),
+    [(d, 2, "mask") for d in test_devices(DeviceScope.CUDA)]
+    + [(d, 2, "ids") for d in test_devices(DeviceScope.CPU)]
+    + [pytest.param(d, None, "mask", id=f"{d}-default-delay") for d in test_devices(DeviceScope.CPU)],
 )
-def test_masked_reset_leaves_unselected_envs_untouched(device, delay):
-    """A mask reset redraws the masked environments' delays without a device sync and keeps the others."""
+def test_reset_leaves_unselected_envs_untouched(device, delay, entry):
+    """A reset by a mask or by indices redraws the selected environments' delays and keeps the others; the mask reset
+    does not synchronize the device."""
     control = FakeActuatorControl(num_envs=4, device=device)
     # The default max_delay of None runs without delay.
     cfg = DelayedPDActuatorCfg(
@@ -1105,23 +1110,99 @@ def test_masked_reset_leaves_unselected_envs_untouched(device, delay):
     )
     initial_delay = 1 if delay else 0
     collection = ActuatorCollection({"delayed": cfg}, control)
-    buffers = collection["delayed"]._delay_buffers
-    for delay_buffer in buffers:
-        delay_buffer.set_time_lag(initial_delay)
+    delay_buffer = collection["delayed"]._delay_buffer
+    wp.to_torch(delay_buffer.time_lags).fill_(initial_delay)
     for _ in range(3):
         collection.compute()
     env_mask = torch.tensor([False, True, False, True], device=device)
+    env_ids = env_mask.nonzero().squeeze(-1).int()
 
-    if device.startswith("cuda"):
-        torch.cuda.synchronize(device)
-        torch.cuda.set_sync_debug_mode("error")
-    try:
-        collection.reset(env_mask=wp.from_torch(env_mask, dtype=wp.bool))
-    finally:
-        torch.cuda.set_sync_debug_mode("default")
+    if entry == "ids":
+        collection.reset(env_ids)
+    else:
+        if device.startswith("cuda"):
+            torch.cuda.synchronize(device)
+            torch.cuda.set_sync_debug_mode("error")
+        try:
+            collection.reset(env_mask=wp.from_torch(env_mask, dtype=wp.bool))
+        finally:
+            torch.cuda.set_sync_debug_mode("default")
 
-    for delay_buffer in buffers:
-        torch.testing.assert_close(
-            delay_buffer.time_lags, torch.where(env_mask, delay or 0, initial_delay).to(torch.int)
+    torch.testing.assert_close(
+        wp.to_torch(delay_buffer.time_lags), torch.where(env_mask, delay or 0, initial_delay).to(torch.int)
+    )
+    torch.testing.assert_close(wp.to_torch(delay_buffer.num_pushes), torch.where(env_mask, 0, 3).to(torch.int))
+
+
+_DELAYED = {"joint_names_expr": [".*"], "stiffness": 2.0, "damping": 0.5, "min_delay": 0, "max_delay": 2}
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+@pytest.mark.parametrize(
+    "cfg",
+    [
+        pytest.param(DelayedPDActuatorCfg(**_DELAYED), id="delayed-pd"),
+        pytest.param(DelayedImplicitActuatorCfg(**_DELAYED), id="delayed-implicit"),
+        # effort limits below the PD efforts, interpolated from the joint positions the steps write (0 to 6.1)
+        pytest.param(
+            RemotizedPDActuatorCfg(**_DELAYED, joint_parameter_lookup=[[0.0, 1.0, 1.0], [8.0, 1.0, 9.0]]),
+            id="remotized-pd",
+        ),
+    ],
+)
+def test_delayed_actuator_step_replays_as_it_runs(device, cfg):
+    """A graph recording a delayed actuator's compute and mask reset, with Torch joining the recording on Warp's
+    stream from a memory pool of its own as the MDP2 environment records a step, replays as the calls run outside
+    any capture, step after step, with commands, joint state and mask changed in place."""
+    num_envs = 4
+    runs = []
+    for _ in range(2):
+        torch.manual_seed(0)
+        control = FakeActuatorControl(num_envs=num_envs, device=device)
+        runs.append(
+            (control, ActuatorCollection({"delayed": cfg}, control), wp.zeros(num_envs, wp.bool, device=device))
         )
-        torch.testing.assert_close(delay_buffer.num_pushes, torch.where(env_mask, 0, 3))
+
+    def write_inputs(step: int):
+        values = torch.arange(num_envs * 3, dtype=torch.float32, device=device).view(num_envs, 3) + 10.0 * step
+        for control, collection, env_mask in runs:
+            for offset, channel in enumerate(("position", "velocity", "effort")):
+                getattr(collection.target_command, channel).torch.copy_(values + offset)
+            control.joint_pos.torch.copy_(values * 0.1)
+            control.joint_vel.torch.copy_(values * 0.2)
+            wp.to_torch(env_mask).copy_(torch.arange(num_envs, device=device) % 3 == step % 3)
+
+    def run_step(collection: ActuatorCollection, env_mask: wp.array):
+        collection.compute()
+        collection.reset(env_mask=env_mask)
+
+    def state(collection: ActuatorCollection) -> list[torch.Tensor]:
+        delay_buffer = collection["delayed"]._delay_buffer
+        outputs = [getattr(collection.output_command, channel).torch for channel in ("position", "velocity", "effort")]
+        outputs += [collection.computed_effort.torch, wp.to_torch(delay_buffer.num_pushes)]
+        return [output.clone() for output in (*outputs, wp.to_torch(delay_buffer.time_lags))]
+
+    write_inputs(0)
+    for _, collection, env_mask in runs:
+        run_step(collection, env_mask)
+    (_, eager, eager_mask), (_, recorded, recorded_mask) = runs
+    pool = torch.cuda.MemPool()
+    with torch.cuda.stream(wp.stream_to_torch(wp.get_stream(device))), torch.cuda.use_mem_pool(pool):
+        with wp.ScopedCapture(device=device) as capture:
+            run_step(recorded, recorded_mask)
+    for step in range(1, 6):
+        write_inputs(step)
+        run_step(eager, eager_mask)
+        wp.capture_launch(capture.graph)
+        for expected, replayed in zip(state(eager), state(recorded)):
+            torch.testing.assert_close(replayed, expected, msg=f"step {step}")
+
+
+@pytest.mark.parametrize("name", ["positions_delay_buffer", "velocities_delay_buffer", "efforts_delay_buffer"])
+def test_per_target_delay_buffers_are_deprecated_aliases(name):
+    """The per-target delay buffer attributes warn and return the one buffer that delays every target."""
+    control = FakeActuatorControl(num_envs=2, device="cpu")
+    cfg = DelayedPDActuatorCfg(joint_names_expr=[".*"], stiffness=1.0, damping=0.0, max_delay=2)
+    actuator = ActuatorCollection({"delayed": cfg}, control)["delayed"]
+    with pytest.warns(DeprecationWarning, match="is deprecated"):
+        assert getattr(actuator, name) is actuator._delay_buffer

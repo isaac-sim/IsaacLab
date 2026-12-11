@@ -36,12 +36,7 @@ from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.actuators import (
-    DelayedPDActuatorCfg,
-    IdealPDActuatorCfg,
-    ImplicitActuatorCfg,
-    RemotizedPDActuatorCfg,
-)
+from isaaclab.actuators import DelayedPDActuatorCfg, IdealPDActuator, IdealPDActuatorCfg, ImplicitActuatorCfg
 from isaaclab.actuators.newton import read_group_parameter
 from isaaclab.assets import ArticulationCfg, RigidObjectCfg
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
@@ -288,12 +283,24 @@ def delayed_cart(cfg: MDP2RLEnvCfg, tmp_path: Path | None = None) -> None:
     )
 
 
-def remotized_cart(cfg: MDP2RLEnvCfg, tmp_path: Path) -> None:
-    """A remotized actuator, which runs as an Isaac Lab model without Newton's own actuators."""
+def lab_delayed_cart(cfg: MDP2RLEnvCfg, tmp_path: Path | None = None) -> None:
+    """A delayed actuator that runs as an Isaac Lab model, without Newton's own actuators."""
     cfg.sim.use_newton_actuators = False
-    cfg.scene.robot.actuators["cart"] = RemotizedPDActuatorCfg(
+    delayed_cart(cfg)
+
+
+class HostPDActuator(IdealPDActuator):
+    """An ideal PD actuator declared not capturable, as an actuator that reads values on the host declares itself."""
+
+    capturable = False
+
+
+def host_cart(cfg: MDP2RLEnvCfg, tmp_path: Path) -> None:
+    """An actuator that is not capturable, which runs as an Isaac Lab model without Newton's own actuators."""
+    cfg.sim.use_newton_actuators = False
+    cfg.scene.robot.actuators["cart"] = IdealPDActuatorCfg(
+        class_type=HostPDActuator,
         joint_names_expr=["slider_to_cart"],
-        joint_parameter_lookup=[[-2.0, 1.0, 400.0], [2.0, 1.0, 400.0]],
         joint_effort_limit=400.0,
         stiffness=0.0,
         damping=10.0,
@@ -331,10 +338,10 @@ def ball_joint_tip(cfg: MDP2RLEnvCfg, tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (remotized_cart, r"'robot' has the actuator groups \['cart'\]"),
+        (host_cart, r"'robot' has the actuator groups \['cart'\]"),
         (reordered_bodies, r"'robot' sets a joint or body ordering"),
     ],
-    ids=("actuator-with-state", "body-ordering"),
+    ids=("actuator-not-capturable", "body-ordering"),
 )
 def test_env_rejects_assets_it_cannot_reset_or_write_in_place(change, message, tmp_path):
     """Captured steps replay the actuators, so actuators that are not capturable are refused; and so are body
@@ -1383,14 +1390,15 @@ def test_env_without_rl_config_updates_its_task_without_truncating():
         env.close()
 
 
-def test_delayed_actuators_run_in_captured_steps():
-    """Delayed actuators, which Newton runs natively, replay in the step's graph: the cart follows changing actions
-    as it does stepping eagerly."""
+@pytest.mark.parametrize("cart", [delayed_cart, lab_delayed_cart], ids=("newton", "isaac-lab"))
+def test_delayed_actuators_run_in_captured_steps(cart):
+    """Delayed actuators, whether Newton runs them natively or Isaac Lab with its Warp delay buffers, replay in the
+    step's graph: the cart follows changing actions as it does stepping eagerly."""
     velocities = []
     for capture in (True, False):
         cfg = cartpole_cfg()
         cfg.capture = capture
-        delayed_cart(cfg)
+        cart(cfg)
         env = MDP2RLEnv(cfg)
         try:
             env.reset(seed=0)
