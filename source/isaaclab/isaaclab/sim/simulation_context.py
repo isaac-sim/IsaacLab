@@ -150,14 +150,13 @@ class SimulationContext:
         if self.cfg.create_stage_in_memory:
             self.stage = create_new_stage()
         else:
-            # Prefer the thread-local current stage (set by create_new_stage / test fixtures)
-            # over cache lookup, since the cache may contain stale stages from prior tests.
+            # The current stage (set by create_new_stage, open_stage or test fixtures), unless the current simulation
+            # is on it: each simulation has a stage of its own. Stages that other code cached are not taken.
             current = getattr(stage_utils._context, "stage", None)
-            if current is not None:
-                self.stage = current
-            else:
-                all_stages = stage_cache.GetAllStages() if stage_cache.Size() > 0 else []  # type: ignore[union-attr]
-                self.stage = all_stages[0] if all_stages else create_new_stage()
+            previous = SimulationContext._instance
+            if current is None or (previous is not None and previous.stage == current):
+                current = create_new_stage()
+            self.stage = current
 
         # Ensure stage is in the USD cache
         stage_id = stage_cache.GetId(self.stage).ToLongInt()  # type: ignore[union-attr]

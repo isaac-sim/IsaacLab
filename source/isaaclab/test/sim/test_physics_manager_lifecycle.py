@@ -446,16 +446,16 @@ def test_deprecated_active_resolves_omitted_manager(monkeypatch):
 
 
 def test_simulations_coexist_and_close_on_their_own():
-    """Each new simulation becomes the current one on a stage of its own, and one closes while another stays current."""
+    """Each new simulation becomes the current one on a stage of its own, also when the current stage is another
+    simulation's, and one closes while another stays current."""
     from pxr import UsdUtils
 
     import isaaclab.sim as sim_utils
     from isaaclab.sim import SimulationContext
 
-    simulations = []
-    for _ in range(2):
-        sim_utils.create_new_stage()
-        simulations.append(SimulationContext(sim_utils.SimulationCfg(device="cpu")))
+    sim_utils.create_new_stage()
+    simulations = [SimulationContext(sim_utils.SimulationCfg(device="cpu"))]
+    simulations.append(SimulationContext(sim_utils.SimulationCfg(device="cpu")))
     first, second = simulations
     cache = UsdUtils.StageCache.Get()
     try:
@@ -472,6 +472,25 @@ def test_simulations_coexist_and_close_on_their_own():
             sim.close()
     assert not second.stage
     assert SimulationContext.instance() is None
+
+
+def test_simulation_with_no_current_stage_makes_its_own():
+    """A simulation built with no current stage makes a new one, rather than take a stage that other code cached."""
+    from pxr import Usd, UsdUtils
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.sim import SimulationContext
+
+    cached = Usd.Stage.CreateInMemory()
+    cache = UsdUtils.StageCache.Get()
+    cache.Insert(cached)
+    sim_utils.close_stage()
+    sim = SimulationContext(sim_utils.SimulationCfg(device="cpu"))
+    try:
+        assert sim.stage != cached and sim_utils.get_current_stage() == sim.stage
+    finally:
+        sim.close()
+        cache.Erase(cached)
 
 
 def test_clearing_a_simulation_closes_its_own_stage():
