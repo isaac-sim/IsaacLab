@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Unit tests for ``pytest.mark.ov`` enforcement in the repo-root ``conftest.py``."""
+"""Unit tests for ``pytest.mark.ov`` checks in the repo-root ``conftest.py``."""
 
 from __future__ import annotations
 
@@ -19,62 +19,9 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _prepare_workspace(tmp_path: Path) -> tuple[Path, dict[str, str]]:
-    """Create a minimal workspace rooted at ``tmp_path`` that loads the repo-root ``conftest.py``."""
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    shutil.copyfile(_REPO_ROOT / "conftest.py", workspace / "conftest.py")
-    (workspace / "pyproject.toml").write_text(
-        textwrap.dedent(
-            """\
-            [tool.pytest.ini_options]
-            addopts = ["--strict-markers"]
-            markers = [
-                "ov: tests using Omniverse runtime libraries",
-            ]
-            """
-        ),
-        encoding="utf-8",
-    )
-
-    fake_wheels = tmp_path / "wheels"
-    fake_wheels.mkdir()
-    for name in ("ovphysx", "ovrtx", "ovstage"):
-        (fake_wheels / f"{name}.py").write_text("LOADED = True\n", encoding="utf-8")
-
-    env = os.environ.copy()
-    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
-    existing = env.get("PYTHONPATH", "")
-    paths = [str(fake_wheels), str(_REPO_ROOT)]
-    if existing:
-        paths.append(existing)
-    env["PYTHONPATH"] = os.pathsep.join(paths)
-    return workspace, env
-
-
-def _write_module(workspace: Path, rel_path: str, source: str) -> Path:
-    """Write ``source`` under ``workspace / rel_path`` and return its path."""
-    path = workspace / rel_path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(textwrap.dedent(source), encoding="utf-8")
-    return path
-
-
-def _run_pytest(workspace: Path, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
-    """Execute ``pytest`` inside ``workspace`` with warnings promoted to errors."""
-    return subprocess.run(
-        [sys.executable, "-m", "pytest", "-W", "error", *args],
-        cwd=workspace,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-
-@pytest.mark.parametrize("phase", ["setup", "call", "teardown", "call_then_skip"])
+@pytest.mark.parametrize("phase", ["setup", "call", "teardown", "call_then_skip", "call_then_xfail"])
 def test_runtime_ov_import_requires_ov_marker_across_phases(tmp_path: Path, phase: str) -> None:
-    """Unmarked tests importing an OV wheel in setup, call, teardown, or before skipping fail."""
+    """Unmarked tests importing an OV wheel in setup, call, teardown, skip, or xfail fail."""
     workspace, env = _prepare_workspace(tmp_path)
     bodies = {
         "setup": """\
@@ -112,6 +59,13 @@ def test_runtime_ov_import_requires_ov_marker_across_phases(tmp_path: Path, phas
                 import ovstage
                 pytest.skip("skipped after importing ovstage")
         """,
+        "call_then_xfail": """\
+            import pytest
+
+            def test_unmarked():
+                import ovstage
+                pytest.xfail("xfailed after importing ovstage")
+        """,
     }
     _write_module(workspace, "source/pkg/test/test_phase.py", bodies[phase])
 
@@ -120,8 +74,8 @@ def test_runtime_ov_import_requires_ov_marker_across_phases(tmp_path: Path, phas
     assert "imported OV library (ovstage) without @pytest.mark.ov" in result.stdout
 
 
-def test_marked_and_subsequent_non_ov_tests_preserve_real_outcomes(tmp_path: Path) -> None:
-    """Marked OV tests pass, later non-OV tests are not blamed, and real test failures are not masked."""
+def test_marked_cached_imports_and_non_ov_tests_preserve_real_outcomes(tmp_path: Path) -> None:
+    """Marked OV tests pass, cached re-imports by unmarked tests fail, and real assertion failures remain intact."""
     workspace, env = _prepare_workspace(tmp_path)
     _write_module(
         workspace,
@@ -143,6 +97,31 @@ def test_marked_and_subsequent_non_ov_tests_preserve_real_outcomes(tmp_path: Pat
 
     _write_module(
         workspace,
+        "source/pkg/test/test_cached_reimport.py",
+        """\
+        import importlib
+        import pytest
+
+        @pytest.mark.ov
+        def test_marked_loads_ovrtx():
+            import ovrtx
+            assert ovrtx.LOADED
+
+        def test_unmarked_cached_import_statement():
+            import ovrtx
+            assert ovrtx.LOADED
+
+        def test_unmarked_cached_import_module():
+            assert importlib.import_module("ovrtx").LOADED
+        """,
+    )
+    cached = _run_pytest(workspace, env, "source/pkg/test/test_cached_reimport.py")
+    assert cached.returncode != 0
+    assert "test_unmarked_cached_import_statement imported OV library (ovrtx) without @pytest.mark.ov" in cached.stdout
+    assert "test_unmarked_cached_import_module imported OV library (ovrtx) without @pytest.mark.ov" in cached.stdout
+
+    _write_module(
+        workspace,
         "source/pkg/test/test_real_assertion.py",
         """\
         def test_assertion_failure_is_preserved():
@@ -156,26 +135,12 @@ def test_marked_and_subsequent_non_ov_tests_preserve_real_outcomes(tmp_path: Pat
     assert "without @pytest.mark.ov" not in failing.stdout
 
 
-def test_collection_time_ov_import_requires_at_least_one_marked_item(tmp_path: Path) -> None:
-    """Top-level OV imports fail unmarked modules while multi-backend modules keep `-k` filtering."""
+def test_collection_time_ov_import_checks_each_item_consistently_across_k_and_nodeid(tmp_path: Path) -> None:
+    """Top-level OV imports fail unmarked items under both ``-k`` and node ID; lazy multi-backend modules pass both."""
     workspace, env = _prepare_workspace(tmp_path)
     _write_module(
         workspace,
-        "source/pkg/test/test_unmarked_top_level.py",
-        """\
-        import ovphysx
-
-        def test_missing_mark():
-            assert ovphysx.LOADED
-        """,
-    )
-    unmarked = _run_pytest(workspace, env, "source/pkg/test/test_unmarked_top_level.py")
-    assert unmarked.returncode != 0
-    assert "imported OV library (ovphysx) during collection without pytest.mark.ov" in unmarked.stdout
-
-    _write_module(
-        workspace,
-        "source/pkg/test/test_multibackend.py",
+        "source/pkg/test/test_unmarked_sibling.py",
         """\
         import ovphysx
         import pytest
@@ -191,11 +156,42 @@ def test_collection_time_ov_import_requires_at_least_one_marked_item(tmp_path: P
             assert backend in ("physx", "ovphysx") and ovphysx.LOADED
         """,
     )
-    full = _run_pytest(workspace, env, "source/pkg/test/test_multibackend.py")
-    assert full.returncode == 0, full.stdout + full.stderr
+    by_k = _run_pytest(workspace, env, "source/pkg/test/test_unmarked_sibling.py", "-k", "physx and not ovphysx")
+    by_nodeid = _run_pytest(workspace, env, "source/pkg/test/test_unmarked_sibling.py::test_contract[physx]")
+    assert by_k.returncode != 0
+    assert by_nodeid.returncode != 0
+    assert "imported OV library (ovphysx) during collection without @pytest.mark.ov on this test" in by_k.stdout
+    assert "imported OV library (ovphysx) during collection without @pytest.mark.ov on this test" in by_nodeid.stdout
 
-    filtered = _run_pytest(workspace, env, "source/pkg/test/test_multibackend.py", "-k", "physx and not ovphysx")
-    assert filtered.returncode == 0, filtered.stdout + filtered.stderr
+    marked_only = _run_pytest(workspace, env, "source/pkg/test/test_unmarked_sibling.py::test_contract[ovphysx]")
+    assert marked_only.returncode == 0, marked_only.stdout + marked_only.stderr
+
+    _write_module(
+        workspace,
+        "source/pkg/test/test_lazy_multibackend.py",
+        """\
+        import pytest
+
+        @pytest.mark.parametrize(
+            "backend",
+            [
+                "physx",
+                pytest.param("ovphysx", marks=pytest.mark.ov),
+            ],
+        )
+        def test_contract(backend):
+            if backend == "ovphysx":
+                import ovphysx
+                assert ovphysx.LOADED
+            assert backend in ("physx", "ovphysx")
+        """,
+    )
+    full = _run_pytest(workspace, env, "source/pkg/test/test_lazy_multibackend.py")
+    lazy_k = _run_pytest(workspace, env, "source/pkg/test/test_lazy_multibackend.py", "-k", "physx and not ovphysx")
+    lazy_nodeid = _run_pytest(workspace, env, "source/pkg/test/test_lazy_multibackend.py::test_contract[physx]")
+    assert full.returncode == 0, full.stdout + full.stderr
+    assert lazy_k.returncode == 0, lazy_k.stdout + lazy_k.stderr
+    assert lazy_nodeid.returncode == 0, lazy_nodeid.stdout + lazy_nodeid.stderr
 
 
 def test_helper_applied_ov_marker_requires_literal_token_in_test_file(tmp_path: Path) -> None:
@@ -247,7 +243,7 @@ def test_helper_applied_ov_marker_requires_literal_token_in_test_file(tmp_path: 
 
 
 def test_stubs_and_exempt_paths_do_not_require_ov_marker(tmp_path: Path) -> None:
-    """Unit-test ``sys.modules`` doubles and ``source/isaaclab_ov/test`` stay exempt."""
+    """Unit-test ``sys.modules`` doubles, ``source/isaaclab_ov/test``, and ``tools/`` stay exempt."""
     workspace, env = _prepare_workspace(tmp_path)
     _write_module(
         workspace,
@@ -259,13 +255,15 @@ def test_stubs_and_exempt_paths_do_not_require_ov_marker(tmp_path: Path) -> None
 
         def test_simple_namespace_stub(monkeypatch):
             monkeypatch.setitem(sys.modules, "ovrtx", SimpleNamespace(Renderer=object))
-            assert "ovrtx" in sys.modules
+            import ovrtx
+            assert ovrtx.Renderer is object
 
         def test_loaderless_spec_stub(monkeypatch):
             stub = ModuleType("ovphysx")
             stub.__spec__ = ModuleSpec("ovphysx", loader=None, is_package=True)
             monkeypatch.setitem(sys.modules, "ovphysx", stub)
-            assert sys.modules["ovphysx"] is stub
+            import ovphysx
+            assert ovphysx is stub
         """,
     )
     _write_module(
@@ -282,8 +280,8 @@ def test_stubs_and_exempt_paths_do_not_require_ov_marker(tmp_path: Path) -> None
         "tools/test_non_source_exempt.py",
         """\
         def test_tools_test_runs_without_explicit_marker():
-            import ovstage
-            assert ovstage.LOADED
+            import ovrtx
+            assert ovrtx.LOADED
         """,
     )
     result = _run_pytest(
@@ -346,3 +344,56 @@ def test_repo_pyproject_enables_strict_markers_and_rejects_kitless(tmp_path: Pat
     result = _run_pytest(workspace, env, "source/pkg/test/test_removed_kitless.py")
     assert result.returncode != 0
     assert "'kitless' not found in `markers` configuration option" in (result.stdout + result.stderr)
+
+
+def _prepare_workspace(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    """Create a minimal workspace rooted at ``tmp_path`` that loads the repo-root ``conftest.py``."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    shutil.copyfile(_REPO_ROOT / "conftest.py", workspace / "conftest.py")
+    (workspace / "pyproject.toml").write_text(
+        textwrap.dedent(
+            """\
+            [tool.pytest.ini_options]
+            addopts = ["--strict-markers"]
+            markers = [
+                "ov: tests using Omniverse runtime libraries",
+            ]
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    fake_wheels = tmp_path / "wheels"
+    fake_wheels.mkdir()
+    for name in ("ovphysx", "ovrtx", "ovstage"):
+        (fake_wheels / f"{name}.py").write_text("LOADED = True\n", encoding="utf-8")
+
+    env = os.environ.copy()
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    existing = env.get("PYTHONPATH", "")
+    paths = [str(fake_wheels), str(_REPO_ROOT)]
+    if existing:
+        paths.append(existing)
+    env["PYTHONPATH"] = os.pathsep.join(paths)
+    return workspace, env
+
+
+def _write_module(workspace: Path, rel_path: str, source: str) -> Path:
+    """Write ``source`` under ``workspace / rel_path`` and return its path."""
+    path = workspace / rel_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(textwrap.dedent(source), encoding="utf-8")
+    return path
+
+
+def _run_pytest(workspace: Path, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
+    """Execute ``pytest`` inside ``workspace`` with warnings promoted to errors."""
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-W", "error", *args],
+        cwd=workspace,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
