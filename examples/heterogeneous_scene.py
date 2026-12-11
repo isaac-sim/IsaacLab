@@ -29,7 +29,6 @@ import argparse
 import sys
 from types import SimpleNamespace
 
-from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -40,7 +39,6 @@ from isaaclab.utils import instantiate
 
 from isaaclab_tasks.utils import resolve_task_config
 
-from isaaclab_assets.robots.kuka_allegro import KUKA_ALLEGRO_FRICTION_REPLACEMENTS
 
 parser = argparse.ArgumentParser(
     description="Example: clone-only multi-robot multi-task scene.",
@@ -144,13 +142,7 @@ def main() -> None:
     scene_cfg.ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
 
     scene_cfg.num_envs = args_cli.num_envs
-    # --physics selects the backend; only OVPhysX needs the Kuka-Allegro robot's calibrated friction efforts.
-    physics_cfg = (
-        OvPhysxCfg(legacy_joint_friction_replacements=KUKA_ALLEGRO_FRICTION_REPLACEMENTS)
-        if args_cli.physics == "ovphysx"
-        else None
-    )
-    sim_cfg = sim_utils.SimulationCfg(dt=args_cli.sim_dt, physics=physics_cfg)
+    sim_cfg = sim_utils.SimulationCfg(dt=args_cli.sim_dt)
     with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=[6.0, 6.0, 4.0], target=[0.0, 0.0, 0.5])
