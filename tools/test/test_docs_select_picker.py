@@ -146,8 +146,8 @@ def test_best_match_comes_first(page):
 
 
 def test_task_browser_searches_like_the_picker(page):
-    # A typo, and a renderer, which the entries show on their second line.
-    for query in ["carpole", "ovrtx"]:
+    # A typo, a renderer, which the entries show on their second line, and the browser's word for no renderer presets.
+    for query in ["carpole", "ovrtx", "default"]:
         open_and_search(page, query)
         shown = page.locator(f"{LIST} [role=option]").count()
         page.locator("[data-task-search]").fill(query)

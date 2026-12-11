@@ -414,6 +414,20 @@
             : new URL(`../../_static/${imagePath}`, window.location.href).href;
     };
 
+    // RL libraries · physics backends · renderers: the second line of a task's entry in the --task box.
+    const taskDetail = (task) => [task.rl.join(", ") || "No RL", task.physics.join(", "), task.renderer.join(", ")]
+        .filter(Boolean)
+        .join(" · ");
+
+    // What the task browser and the --task box both search: the name, the second line, and the words the browser has
+    // always searched for an empty list, "Default" for physics or renderers and "Not supported" for RL.
+    const taskSearchText = (task) => [
+        task.task,
+        taskDetail(task),
+        task.physics.length && task.renderer.length ? "" : "Default",
+        task.rl.length ? "" : "Not supported",
+    ].join(" ");
+
     // Task dropdown entries, grouped like the category filter. The searchable picker shows the RL libraries, physics
     // backends and renderers as a second line and the preview image, if the task has one, as a thumbnail.
     const taskOptions = (scopedTasks) => [...taskCategory.options]
@@ -425,13 +439,8 @@
                 .filter((task) => categoryFor(task.task) === categoryOption.value)
                 .map((task) => {
                     const option = new Option(task.task, task.task);
-                    option.dataset.description = [
-                        task.rl.join(", ") || "No RL",
-                        task.physics.join(", "),
-                        task.renderer.join(", "),
-                    ]
-                        .filter(Boolean)
-                        .join(" · ");
+                    option.dataset.description = taskDetail(task);
+                    option.dataset.search = taskSearchText(task);
                     option.dataset.image = previewImageUrl(task) || "";
                     return option;
                 }));
@@ -757,14 +766,9 @@
     const renderTasks = () => {
         const category = taskCategory.value;
         const matchesFilter = (task) => {
-            const searchableValues = [
-                task.task,
-                ...(task.physics.length ? task.physics : ["Default"]),
-                ...(task.renderer.length ? task.renderer : ["Default"]),
-                ...(task.rl.length ? task.rl : ["Not supported"]),
-            ];
-            // The --task box's search (select-picker.js): every word, one letter off for four letters or more.
-            const matchesQuery = window.selectPicker.matches(taskSearch.value, searchableValues.join(" "));
+            // The --task box's search (select-picker.js) on the same text: every word, one letter off for four letters
+            // or more.
+            const matchesQuery = window.selectPicker.matches(taskSearch.value, taskSearchText(task));
             const matchesCategory = category === "all"
                 || categoryFor(task.task) === category;
             return matchesQuery && matchesCategory;

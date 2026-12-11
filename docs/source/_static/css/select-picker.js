@@ -8,8 +8,9 @@
 // The searchable docs picker: a text box that stands in for a native ``<select data-select-picker>`` and searches its
 // entries, with the list under it in the page. The select stays in the page, hidden, as the source of truth: page
 // scripts keep reading and writing it, and a choice in the picker sets its value and dispatches ``input`` and
-// ``change`` on it. ``<optgroup label>`` groups the entries; ``option.dataset.description`` is a second line and
-// ``option.dataset.image`` a thumbnail.
+// ``change`` on it. ``<optgroup label>`` groups the entries; ``option.dataset.description`` is a second line,
+// ``option.dataset.image`` a thumbnail, and ``option.dataset.search``, if set, the text searched instead of the
+// entry's name, second line and value.
 (() => {
     "use strict";
 
@@ -23,6 +24,7 @@
         text: option.text,
         description: option.dataset.description || "",
         image: option.dataset.image || "",
+        search: option.dataset.search || `${option.text} ${option.dataset.description || ""} ${option.value}`,
         group: option.parentElement.tagName === "OPTGROUP" ? option.parentElement.label : "",
     }));
 
@@ -56,10 +58,10 @@
 
     const named = (entry, query) => words(entry.text).join(" ") === words(query).join(" ");
 
-    // The entries that match ``query`` by name, second line or value, in page order; an entry named exactly what was
-    // typed goes first in its group, before the longer names that contain it (``Isaac-Lift-Franka``).
+    // The entries whose search text matches ``query``, in page order; an entry named exactly what was typed goes first
+    // in its group, before the longer names that contain it (``Isaac-Lift-Franka``).
     const search = (list, query) => {
-        const shown = list.filter((entry) => matches(query, `${entry.text} ${entry.description} ${entry.value}`));
+        const shown = list.filter((entry) => matches(query, entry.search));
         const exact = shown.findIndex((entry) => named(entry, query));
         if (exact > 0) {
             shown.splice(shown.findIndex((entry) => entry.group === shown[exact].group), 0, ...shown.splice(exact, 1));
