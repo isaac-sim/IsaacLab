@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from isaaclab_ov.renderers import OVRTXRendererCfg
+
 import isaaclab.sim as sim_utils
 from isaaclab.renderers import RendererCfg
 from isaaclab.sensors import CameraCfg, JointWrenchSensorCfg
@@ -31,6 +33,7 @@ _DIRECT_NEWTON_FEATURE_EXTRACTOR_CHECKPOINT = (
 _DIRECT_PHYSX_FEATURE_EXTRACTOR_CHECKPOINT = (
     f"{_PRETRAINED_CHECKPOINT_DIR}/Isaac-Reorient-Cube-Shadow-Camera-Direct_physx_rtx_rsl_rl_feature_extractor.pth"
 )
+_OVRTX_RGB_RENDERER_CFG = OVRTXRendererCfg(initial_max_envs_per_render_product=4096)
 
 
 def validate_shadow_hand_camera_settings(
@@ -116,7 +119,10 @@ class ShadowHandTiledCameraCfg(PresetCfg):
     )
     """Full modalities: RGB + depth + semantic segmentation (7 channels). Alias for default."""
 
-    rgb: _ShadowHandBaseTiledCameraCfg = _ShadowHandBaseTiledCameraCfg(data_types=["rgb"])
+    rgb: _ShadowHandBaseTiledCameraCfg = _ShadowHandBaseTiledCameraCfg(
+        data_types=["rgb"],
+        renderer_cfg=MultiBackendRendererCfg(rtx=_OVRTX_RGB_RENDERER_CFG, ovrtx=_OVRTX_RGB_RENDERER_CFG),
+    )
     """RGB only (3 CNN input channels)."""
 
     albedo: _ShadowHandBaseTiledCameraCfg = _ShadowHandBaseTiledCameraCfg(data_types=["albedo"])
