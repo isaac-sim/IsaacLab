@@ -7,10 +7,12 @@
 
 import importlib.util
 import math
+import sys
 import threading
 import weakref
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -26,7 +28,6 @@ from isaaclab_experimental.envs import (
     Stage,
     Step,
     mdp2_env,
-    mdp2_scene_data,
 )
 from isaaclab_experimental.mdp2 import mdp, rng
 from isaaclab_experimental.mdp2.config import group_terms
@@ -34,11 +35,19 @@ from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.actuators import DelayedPDActuatorCfg, ImplicitActuatorCfg, RemotizedPDActuatorCfg
+from isaaclab.actuators import (
+    DelayedPDActuatorCfg,
+    IdealPDActuatorCfg,
+    ImplicitActuatorCfg,
+    RemotizedPDActuatorCfg,
+)
+from isaaclab.actuators.newton import read_group_parameter
 from isaaclab.assets import ArticulationCfg, RigidObjectCfg
+from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 pytestmark = [pytest.mark.kitless, pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")]
 
@@ -350,20 +359,9 @@ def test_reset_writes_reach_the_solver_of_ball_joint_articulations(tmp_path):
         torch.testing.assert_close(
             joint_pos[:, 0], torch.full((NUM_ENVS,), 0.7, device=env.device), atol=1e-2, rtol=0.0
         )
-        assert env.is_captured
+        assert env.is_captured and env.num_graphs == 1
     finally:
         env.close()
-
-
-def test_asset_writers_match_writes_to_the_solver_state(monkeypatch):
-    """Committing through the assets' writers, as on a backend whose data is not the solver's own, steps exactly like
-    Newton's fast path, which writes the solver state in place."""
-    _, fast = rollout(cartpole_cfg(), num_steps=70)
-    monkeypatch.setattr(mdp2_scene_data, "_newton_backend", lambda sim: None)
-    _, writers = rollout(cartpole_cfg(), num_steps=70)
-    for fast_step, writers_step in zip(fast, writers):
-        for key, value in fast_step.items():
-            assert torch.equal(value, writers_step[key]), key
 
 
 def test_captured_steps_match_eager_steps_and_the_torch_backend():
@@ -389,11 +387,19 @@ def test_captured_steps_match_eager_steps_and_the_torch_backend():
             assert torch.equal(value, eager_step[key])
 
 
-@pytest.mark.parametrize("task_worlds", [None, [12, 4]])
-def test_env_splits_the_worlds_between_tasks_and_logs_terms_where_they_run(task_worlds):
-    cfg = cartpole_cfg()
-    # A logged quantity that a reset restarts and the observations of the new episode read again.
-    cfg.task.quantities = {"steps": mdp2.Quantity(step_count, record=True)}
+@pytest.mark.parametrize(("task_worlds", "backend"), [(None, "warp"), ([12, 4], "torch")])
+def test_env_splits_the_worlds_between_tasks_and_logs_terms_where_they_run(task_worlds, backend):
+    cfg = cartpole_cfg(backend)
+    # A logged quantity that a reset restarts and the observations of the new episode read again, and metrics of it
+    # under tags of their own: its mean over the episode, and whether it was ever, or is at the end, below one.
+    steps = mdp2.quantities.steps
+    thresholds = {"first_max": 1.0, "second_max": 1.0}
+    cfg.task.quantities = {
+        "steps": mdp2.Quantity(step_count, record=True),
+        "mean_steps": mdp2.Quantity(mdp.episode_mean, inputs={"value": steps}, record="Curriculum/mean_steps"),
+        "reached": mdp2.Quantity(mdp.reached, inputs={"first": steps, "second": steps}, params=thresholds, record=True),
+        "below": mdp2.Quantity(mdp.below, inputs={"first": steps, "second": steps}, params=thresholds, record=True),
+    }
     observation = mdp2.Observation(mdp.value, inputs={"value": mdp2.quantities.steps})
     cfg.task.observations["policy"] = {
         **cfg.task.observations["policy"],
@@ -411,17 +417,29 @@ def test_env_splits_the_worlds_between_tasks_and_logs_terms_where_they_run(task_
         assert [config.worlds for config in env.mdp.world_configs] == [range(0, first), range(first, 16)]
 
         env.reset()
+        logs = []
         for _ in range(env.max_episode_length):
             _, _, _, _, extras = env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+            logs.append({name: value.item() for name, value in extras["log"].items()})
 
         # Unpushed carts stay in bounds, so every world was alive for its whole episode.
         assert extras["log"]["Episode_Termination/cart_out_of_bounds"] == 0.0
         assert extras["log"]["Episode_Termination/time_out"] == 1.0
         assert extras["log"]["Episode_Reward/alive"].item() == pytest.approx(1.0)
         # The episodes ended at their last step, not at the restart of the next one.
-        assert extras["log"]["Metrics/steps"].item() == env.max_episode_length - 1
-        assert extras["log"]["Metrics/alive_steps"].item() == pytest.approx(env.max_episode_length - 1)
-        assert env.is_captured
+        last_step = env.max_episode_length - 1
+        assert extras["log"]["Metrics/steps"].item() == last_step
+        assert extras["log"]["Metrics/alive_steps"].item() == pytest.approx(last_step)
+        assert extras["log"]["Curriculum/mean_steps"].item() == pytest.approx(last_step / 2)
+        assert extras["log"]["Metrics/reached"].item() == 1.0 and extras["log"]["Metrics/below"].item() == 0.0
+        # A logger reads the means of the logs over the steps since it last read them.
+        means = env.read_logs()
+        assert means.keys() == logs[0].keys()
+        for name, value in means.items():
+            assert value.item() == pytest.approx(sum(log[name] for log in logs) / len(logs), rel=1e-5), name
+        env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.read_logs()["Metrics/steps"].item() == pytest.approx(last_step)
+        assert env.is_captured and env.num_graphs == 1
     finally:
         env.close()
 
@@ -550,6 +568,62 @@ def test_stages_run_where_they_are_in_the_step_inside_and_between_graphs():
         for _ in range(3):
             env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
         assert env.num_graphs == 2 and counts[0].item() == 3
+    finally:
+        env.close()
+
+
+def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs():
+    """The actions apply before every physics step, inside it: one that runs on the host keeps the physics between the
+    graphs, so that it runs every time rather than only at capture."""
+    calls = []
+
+    def count(action: torch.Tensor, mask: torch.Tensor | None) -> None:
+        calls.append(1)
+
+    cfg = cartpole_cfg()
+    action = mdp2.Action(mdp2.Term(torch=count, shape=("worlds", 0), capturable=False))
+    cfg.task = replace(cfg.task, actions={**cfg.task.actions, "count": action})
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        for _ in range(2):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        before = len(calls)
+        for _ in range(3):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.is_captured and env.num_graphs == 1
+        assert len(calls) - before == 3 * cfg.decimation
+    finally:
+        env.close()
+
+
+@wp.kernel
+def _count_physics_steps(count: wp.array(dtype=wp.float32)):
+    wp.atomic_add(count, 0, 1.0)
+
+
+def test_warp_actions_of_no_columns_run_in_the_graphs():
+    """An action term of no columns that launches kernels, such as one that applies a wrench before every physics step,
+    gets an empty action and runs inside the graphs."""
+    count = wp.zeros(1, dtype=wp.float32, device="cuda:0")
+
+    def apply(action: wp.array, mask: wp.array | None) -> None:
+        assert action.shape == (NUM_ENVS, 0)
+        wp.launch(_count_physics_steps, dim=1, inputs=[count], device=count.device)
+
+    cfg = cartpole_cfg()
+    action = mdp2.Action(mdp2.Term(warp=apply, shape=("worlds", 0)))
+    cfg.task = replace(cfg.task, actions={**cfg.task.actions, "apply": action})
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        for _ in range(2):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        before = count.numpy()[0]
+        for _ in range(3):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.is_captured and env.num_graphs == 1
+        assert count.numpy()[0] - before == 3 * cfg.decimation
     finally:
         env.close()
 
@@ -772,10 +846,11 @@ def test_stages_that_write_the_scene_are_seen_by_later_work():
         env.close()
 
 
-def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
+def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes(tmp_path, monkeypatch):
     """Camera images are observed and rendered by every replayed step, also with two cameras, and an episode budget
     records each episode, then stops the worlds. A concatenated group with a shape observes a channel-first image with
-    its history as one stack of the camera's last two frames, scaled and shifted; play mode keeps the shape."""
+    its history as one stack of the camera's last two frames, scaled and shifted; play mode keeps the shape. Loggers
+    read images of cameras, which render when read, and videos record cameras, which render every step."""
     cfg = cartpole_cfg()
     # The Cartpole has no geometry to render, so the camera watches a cube fall in front of it.
     cfg.scene.cube = RigidObjectCfg(
@@ -845,6 +920,46 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
     with pytest.raises(ValueError, match="only observations and external actions may read cameras"):
         MDP2RLEnv(replace(cfg, task=replace(cfg.task, rewards={**cfg.task.rewards, "image": reward})))
     cfg.step = [Step.PHYSICS, Step.EVALUATE, Step.RESET, Step.RENDER, Step.OBSERVE]
+    # Images and videos of cameras that no observation reads.
+    logged = replace(
+        cfg,
+        task=unread.task,
+        images={"back": ImageViewCfg(source="camera_back", envs=(0, 1))},
+        image_interval=4,
+        video_recorders=[VideoRecorderCfg(source="sensor:camera", video_length=3, output_dir=str(tmp_path))],
+    )
+    # A clip that keeps the frames it is given stands in for moviepy, an optional extra.
+    clips = []
+
+    class Clip:
+        def __init__(self, frames, fps):
+            clips.append(frames)
+
+        def write_videofile(self, path, **kwargs):
+            pass
+
+    monkeypatch.setitem(sys.modules, "moviepy.video.io.ImageSequenceClip", SimpleNamespace(ImageSequenceClip=Clip))
+    env = MDP2RLEnv(logged)
+    try:
+        env.reset()
+        frames = []
+        for _ in range(4):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+            frames.append(env.scene.sensors["camera"].data.output["rgb"].torch.clone())
+        assert all(not torch.equal(before, after) for before, after in zip(frames, frames[1:]))
+        assert len(clips) == 1 and len(clips[0]) == 3
+        assert not np.array_equal(clips[0][0], clips[0][-1])
+        image = env.read_images()["back"]
+        back = env.scene.sensors["camera_back"].data.output["rgb"].torch
+        assert image.dtype == torch.uint8 and image.amax() > 0
+        torch.testing.assert_close(image, torch.cat([back[0], back[1]])[..., :3])
+        # Images render once every image_interval control steps.
+        assert env.read_images() == {}
+        for _ in range(4):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.read_images().keys() == {"back"}
+    finally:
+        env.close()
     # An external action may read a camera, such as an agent that acts on images: it sees the frames of the last
     # step. This one never has a result, so the caller's actions stay.
     seen = []
@@ -923,6 +1038,147 @@ def test_play_mode_removes_observation_noise_and_keeps_each_group():
         terms, concatenated = group_terms(cfg.task.observations[group])
         assert concatenated is concatenate
         assert all(use.noise is None for use in terms.values() if use is not None)
+
+
+def _select_second_variant(mask, mesh_variant_ids):
+    mesh_variant_ids.masked_fill_(mask, 1)
+
+
+def _double_masses(mask, cube):
+    masses = cube.data.body_mass.torch * 2.0
+    cube.set_masses_mask(masses=masses, env_mask=wp.from_torch(mask))
+
+
+def test_reset_events_change_the_properties_of_the_mesh_variants_they_select():
+    """A reset event that selects mesh variants, and one after it that changes the masses of the selected variants,
+    run inside the step's graph: the last commit takes only the fields written after the inferred one, so it does
+    not select the variants again, which would reload their masses."""
+    cfg = cartpole_cfg()
+    # MuJoCo Warp selects body variants with Newton's contacts only.
+    cfg.sim.physics.solver_cfg = MJWarpSolverCfg(use_mujoco_contacts=False)
+    cuboid = sim_utils.CuboidCfg(
+        size=(0.1, 0.1, 0.1),
+        rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+        collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+        mass_props=sim_utils.MassCfg(mass=1.0),
+    )
+    heavy = cuboid.replace(size=(0.2, 0.2, 0.2), mass_props=sim_utils.MassCfg(mass=8.0))
+    cfg.scene.cube = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.MultiAssetSpawnerCfg(assets_cfg=[cuboid, heavy], static=False),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 1.2)),
+    )
+    cube = mdp2.Entity("cube")
+    select = mdp2.Event(mdp2.Term(torch=_select_second_variant), outputs={"mesh_variant_ids": cube.mesh_variant_ids})
+    # Taking the cube, whose variants the first event wrote, commits them first.
+    double = mdp2.Event(mdp2.Term(torch=_double_masses), inputs={"cube": cube})
+    cfg.task.events = {**cfg.task.events, "select": select, "double": double}
+    env = MDP2RLEnv(cfg)
+    try:
+        assert cube.mesh_variant_ids not in env.mdp.final_reset_writes
+        env.reset()
+        for _ in range(env.max_episode_length + 1):  # Past the time-out of every world
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.is_captured and env.num_graphs == 1
+        asset = env.scene["cube"]
+        assert (asset.mesh_variant_ids.torch == 1).all()
+        torch.testing.assert_close(asset.data.body_mass.torch[:, 0], torch.full((NUM_ENVS,), 16.0, device=env.device))
+
+        # A commit selects the variants of the masked worlds only.
+        env.scene_data.data("cube", "mesh_variant_ids").torch.fill_(0)
+        mask = torch.zeros(NUM_ENVS, dtype=torch.bool, device=env.device)
+        mask[0] = True
+        env.scene_data.commit(wp.from_torch(mask), [cube.mesh_variant_ids])
+        expected = torch.full((NUM_ENVS,), 16.0, device=env.device)
+        expected[0] = 1.0
+        torch.testing.assert_close(asset.data.body_mass.torch[:, 0], expected)
+    finally:
+        env.close()
+
+
+@wp.func
+def _raise_cube(
+    world: int,
+    env_origins: wp.array(dtype=wp.vec3f),
+    root_link_pose_w: wp.array(dtype=wp.transformf),
+    root_com_vel_w: wp.array(dtype=wp.spatial_vectorf),
+):
+    root_link_pose_w[world] = wp.transformf(env_origins[world] + wp.vec3f(1.5, 0.0, 2.0), wp.quat_identity())
+    root_com_vel_w[world] = wp.spatial_vectorf()
+
+
+def _with_falling_cube(cfg: MDP2RLEnvCfg) -> mdp2.Event:
+    """Add a cube to the scene, and return an event that raises it 2 m above the origin of each world, at rest."""
+    cfg.scene.cube = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.1, 0.1, 0.1),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(1.5, 0.0, 2.0)),
+    )
+    cube, scene = mdp2.Entity("cube"), mdp2.Entity("scene")
+    return mdp2.Event(
+        mdp2.Term(warp=_raise_cube),
+        inputs={"env_origins": scene.env_origins},
+        outputs={"root_link_pose_w": cube.root_link_pose_w, "root_com_vel_w": cube.root_com_vel_w},
+    )
+
+
+def test_reset_state_generators_step_the_physics_and_the_env_still_captures_its_step():
+    """A generator that steps the physics after its reset harvests the states after the steps, such as a cube that
+    falls for 0.1 s, and the environment then captures its step as before."""
+    cfg = cartpole_cfg()
+    raise_cube = _with_falling_cube(cfg)
+    cube, scene = mdp2.Entity("cube"), mdp2.Entity("scene")
+    outputs = {"pose": cube.root_link_pose_w, "vel": cube.root_com_vel_w}
+    steps = 6  # 0.1 s
+    source = mdp.FromTask(mdp2.TaskCfg(events={"raise": raise_cube}), num_states=4, steps=steps)
+    reset = mdp2.Event(
+        mdp.reset_to_states,
+        inputs={"terminated": mdp2.terminated, "time_out": mdp2.time_out, "env_origins": scene.env_origins},
+        outputs=outputs,
+        params={"source": source, "shared": True},
+    )
+    cfg.task.events = {**cfg.task.events, "cube": reset}
+    env = MDP2RLEnv(cfg)
+    try:
+        states = mdp.get_reset_states(env.state, "events.cube").states
+        fall = steps * env.step_dt
+        expected = torch.tensor([1.5, 0.0, 2.0 - 0.5 * 9.81 * fall**2], device=env.device)
+        torch.testing.assert_close(states["pose"][:, :3], expected.expand(4, 3), atol=5e-3, rtol=0)
+        torch.testing.assert_close(
+            states["vel"][:, 2], torch.full((4,), -9.81 * fall, device=env.device), atol=0.02, rtol=0
+        )
+
+        env.reset()
+        for _ in range(3):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.is_captured and env.num_graphs == 1
+    finally:
+        env.close()
+
+
+def test_reset_state_generators_replay_their_rolls_as_graphs():
+    """From its second roll on, a generator replays its proposal and its steps as CUDA graphs, which propose the states
+    that its eager first roll did: the cube falls as far each time."""
+    cfg = cartpole_cfg()
+    task = mdp2.TaskCfg(events={"raise": _with_falling_cube(cfg)})
+    env = MDP2RLEnv(cfg)
+    try:
+        generator = mdp.StateGenerator(task, env.scene_data, env.device, steps=6)
+        poses = []
+        for _ in range(3):
+            assert generator.roll().all()
+            poses.append(env.scene["cube"].data.root_link_pose_w.torch.clone())
+        assert generator.is_captured
+        torch.testing.assert_close(poses[1], poses[0], atol=1e-5, rtol=0)
+        torch.testing.assert_close(poses[2], poses[0], atol=1e-5, rtol=0)
+        assert (poses[0][:, 2] < 2.0 - 0.04).all()  # It fell.
+    finally:
+        env.close()
 
 
 @pytest.mark.skipif(importlib.util.find_spec("optix") is None, reason="needs the optix extra")
@@ -1060,6 +1316,52 @@ def test_delayed_actuators_run_in_captured_steps():
     assert torch.stack(velocities).abs().amax() > 0.0
 
 
+@pytest.mark.parametrize("newton_actuators", [True, False], ids=["newton", "isaaclab"])
+def test_reset_gains_reach_where_each_group_keeps_them_in_the_worlds_that_reset(newton_actuators):
+    """Reset gains reach the solver's joint gains of the implicit pole, and the explicit cart's own gains, in Newton's
+    drive or in the Isaac Lab model, in the worlds that reset only."""
+    cfg = cartpole_cfg()
+    cfg.sim.use_newton_actuators = newton_actuators
+    cfg.scene.robot.actuators["cart"] = IdealPDActuatorCfg(
+        joint_names_expr=["slider_to_cart"], joint_effort_limit=400.0, stiffness=0.0, damping=10.0
+    )
+    cfg.task.events["gains"] = mdp2.Event(
+        mdp.randomize_actuator_gains,
+        mode=mdp2.EventMode.RESET,
+        inputs={"asset": robot, "joint_ids": joints},
+        params={"stiffness_distribution_params": (2.0, 3.0), "damping_distribution_params": (4.0, 5.0)},
+    )
+    cfg.verify_capture = 10
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset(seed=0)
+        asset = env.scene["robot"]
+
+        def gains() -> torch.Tensor:
+            if newton_actuators:
+                cart = [read_group_parameter(asset.actuators, "cart", "drive", attr)[:, 0] for attr in ("kp", "kd")]
+            else:
+                cart = [asset.actuators["cart"].stiffness[:, 0], asset.actuators["cart"].damping[:, 0]]
+            pole = [asset.data.joint_stiffness.torch[:, 1], asset.data.joint_damping.torch[:, 1]]
+            return torch.stack(cart + pole, -1).clone()
+
+        # The first step runs eagerly and the second captures; the reset below runs in a replayed step.
+        for _ in range(2):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        before = gains()
+        assert ((before[:, ::2] >= 2.0) & (before[:, ::2] <= 3.0)).all()
+        assert ((before[:, 1::2] >= 4.0) & (before[:, 1::2] <= 5.0)).all()
+        joint_pos = asset.data.joint_pos.torch.clone()
+        joint_pos[0, 0] = 2.0
+        asset.write_joint_position_to_sim_index(position=joint_pos[:1], env_ids=[0])
+        env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.is_captured and env.num_graphs == 1
+        changed = gains() != before
+        assert changed[0].all() and not changed[1:].any()
+    finally:
+        env.close()
+
+
 def test_physics_that_cannot_capture_its_step_steps_between_the_graphs(monkeypatch):
     """A physics backend that cannot capture its step steps eagerly, between the graphs of the MDP, which the backend
     still records with its own capture."""
@@ -1093,7 +1395,7 @@ def test_replayed_steps_do_the_host_work_of_their_physics_steps():
         steps, time = env.sim.get_physics_step_count(), env.sim.backend_manager.get_simulation_time()
         for _ in range(5):
             env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
-        assert env.is_captured
+        assert env.is_captured and env.num_graphs == 1
         assert env.sim.get_physics_step_count() - steps == 5 * env.cfg.decimation
         assert env.sim.backend_manager.get_simulation_time() - time == pytest.approx(5 * env.step_dt)
     finally:

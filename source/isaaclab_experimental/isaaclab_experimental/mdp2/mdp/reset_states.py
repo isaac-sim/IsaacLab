@@ -7,8 +7,9 @@
 
 A :class:`ResetStates` composes three parts that are chosen independently:
 
-- the states, a :class:`~isaaclab.envs.reset.ResetStateBuffer` that a source builds once at startup, and that
-  recording extends with states visited during training;
+- the states, a :class:`~isaaclab.envs.reset.ResetStateBuffer` that a source builds once at startup, after the
+  startup events and their commit, so that generated states see the scene they randomized, and that recording
+  extends with states visited during training;
 - the choice, a :class:`~isaaclab.envs.reset.ResetStateSampler` that credits each ended episode to the state it
   started from and draws the next one from the use's random stream, unless a slot is pinned;
 - the restore, which gathers the drawn states into the event's ``outputs``.
@@ -25,7 +26,8 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Callable, Collection, Mapping
+import math
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,14 +35,22 @@ from typing import Any
 import torch
 import warp as wp
 
-from isaaclab.envs.reset import BetaSamplingScoreCfg, ResetStateBuffer, ResetStateSampler, ResetStateSamplerCfg
+from isaaclab.envs.reset import (
+    BalancedStrataScoreCfg,
+    BetaSamplingScoreCfg,
+    ResetStateBuffer,
+    ResetStateSampler,
+    ResetStateSamplerCfg,
+)
+from isaaclab.utils import replace
 from isaaclab.utils.warp import ProxyArray
 
 from ..builder import MDPBuilder
 from ..compiled import MDPState
 from ..config import TaskCfg
 from ..eager import TermContext
-from ..runtime import evaluate, reset, startup
+from ..plan import Call
+from ..runtime import actions_capturable, apply_actions, process_actions, startup
 from ..terms import Implementation, Term
 
 
@@ -124,25 +134,90 @@ def prototype_groups(ctx: TermContext) -> torch.Tensor:
 class StateGenerator:
     """A reset state generator task bound to a scene, rolled to propose reset states.
 
-    Each :meth:`roll` resets every world through the task's reset events, commits them to the scene, and evaluates
-    its terminations, which reject states. The scene then holds the proposals.
+    Each :meth:`roll` resets the scene's assets and sensors, then every world through the task's reset events,
+    commits them to the scene, and evaluates its terminations, which reject states. With ``steps``, it then steps the
+    simulation as many control steps, with zero actions, such as to let an object settle, and evaluates the
+    terminations after each: a termination at any step rejects the state. The scene then holds the proposals.
+
+    With ``capture``, on scene data that can capture, such as an environment's, the first roll runs eagerly and the
+    next ones replay CUDA graphs: one of the proposal, and one of a control step, which each step replays. The task's
+    terms must then be safe to capture, as an environment's are, see :class:`~isaaclab_experimental.mdp2.Term`.
     """
 
-    def __init__(self, task: TaskCfg, scene_data: Any, device: str, seed: int = 0) -> None:
+    def __init__(
+        self, task: TaskCfg, scene_data: Any, device: str, seed: int = 0, steps: int = 0, capture: bool = True
+    ) -> None:
         builder = MDPBuilder(scene_data.schema)
         builder.add_task(task)
         self.mdp = builder.finalize(device=device, backend="warp")
         self.state, self.transition = self.mdp.state(scene_data, seed=seed), self.mdp.transition()
-        startup(self.mdp, self.state)
         self._mask = ProxyArray(wp.ones(self.mdp.num_worlds, dtype=wp.bool, device=device))
-        self._commit = functools.partial(scene_data.commit, self._mask.warp, self.mdp.reset_writes)
+        self._commit = functools.partial(scene_data.commit, self._mask.warp)
+        startup(self.mdp, self.state, self._commit)
+        self._scene_data, self._steps = scene_data, steps
+        actions = ProxyArray(wp.zeros((self.mdp.num_worlds, self.mdp.action_dim), dtype=wp.float32, device=device))
+        self._actions = actions
+        self._apply_actions = functools.partial(apply_actions, self.mdp, self.state, actions)
+        self._rejected = torch.zeros(self.mdp.num_worlds, dtype=torch.bool, device=device)
+
+        # The work of a roll, each item with whether a graph can capture it, as an environment steps.
+        # Scene data that cannot capture, such as a test's, says nothing of what can be.
+        capturable = functools.partial(getattr, scene_data)
+        launches = self.mdp.launches
+        reset_call = Call(self.state, mask=self._mask, commit=self._commit)
+        evaluate_call = Call(self.state, transition=self.transition, observations=self.transition.observations)
+        evaluation = [(launch.capturable, functools.partial(launch, evaluate_call)) for launch in launches.evaluate]
+        self._proposal = [
+            (capturable("reset_capturable", False), functools.partial(scene_data.reset, self._mask.warp)),
+            *[(launch.capturable, functools.partial(launch, reset_call)) for launch in launches.reset],
+            (capturable("writes_capturable", False), functools.partial(self._commit, self.mdp.final_reset_writes)),
+            *evaluation,
+            (True, lambda: self._rejected.copy_(self.transition.terminated.torch)),
+        ]
+        self._physics_capturable = capturable("physics_capturable", False) and actions_capturable(self.mdp)
+        self._settle_step = [
+            (self._physics_capturable, self._simulate),
+            *evaluation,
+            (True, lambda: self._rejected.logical_or_(self.transition.terminated.torch)),
+        ]
+        self._capture = capture and hasattr(scene_data, "capture") and wp.get_device(device).is_cuda
+        self._pool = torch.cuda.MemPool() if self._capture else None  # Torch memory that the graphs use
+        self._runs: tuple[list[Callable[[], None]], list[Callable[[], None]]] | None = None
+        self._rolled = False
 
     def roll(self) -> torch.Tensor:
         """Propose a state in every world and return which ones no termination rejects, ``(num_worlds,)``."""
-        reset(self.mdp, self.state, self._mask, self._commit)
-        self._commit()
-        evaluate(self.mdp, self.state, self.transition)
-        return ~self.transition.terminated.torch
+        captured = False
+        if self._runs is None and self._capture and self._rolled:
+            # The first roll loaded every kernel module, so the capture records launches only. Capturing did the host
+            # work of the physics steps of one control step.
+            capture = functools.partial(self._scene_data.capture, pool=self._pool)
+            self._runs, captured = (capture(self._proposal), capture(self._settle_step) if self._steps else []), True
+        proposal, settle_step = self._runs or ([work for _, work in self._proposal], None)
+        for run in proposal:
+            run()
+        for step in range(self._steps):
+            if settle_step is None:
+                for _, work in self._settle_step:
+                    work()
+                continue
+            for run in settle_step:
+                run()
+            if self._physics_capturable and not (captured and step == 0):
+                # The graph replayed the physics steps, but not their host work, such as counting them.
+                self._scene_data.sim.after_replay(self._scene_data.physics_steps)
+        self._rolled = True
+        return ~self._rejected
+
+    @property
+    def is_captured(self) -> bool:
+        """Whether the rolls replay CUDA graphs, which they do from the second roll on where they capture."""
+        return self._runs is not None
+
+    def _simulate(self) -> None:
+        """Step the simulation one control step with zero actions."""
+        process_actions(self.mdp, self.state, self._actions)
+        self._scene_data.simulate(self._apply_actions)
 
     def field(self, selector: Any) -> torch.Tensor:
         """Return the proposed values of a field of the MDP, such as a command that the generator samples. A command
@@ -161,12 +236,21 @@ class FromTask:
     The task's reset events draw a state in every world, and the states that none of its terminations reject are
     kept. If the task has a ``descriptor`` observation group, ``oversample_factor`` times as many states are harvested
     and the ones most spread over the descriptor are kept.
+
+    With ``strata``, outputs of shared states and their numbers of categories, such as an object's
+    ``mesh_variant_ids``, each stratum gets an even share of the distinct states that the generator proposes in it, as
+    MDP1's AlphaNIST reset collects them: at most ``max_attempts_per_stratum`` proposals each if given, after which a
+    stratum with a state keeps what it got. The remaining states are the other distinct ones, sparsest strata first.
+    A stratum without states is an error.
     """
 
     task: TaskCfg
     num_states: int
     oversample_factor: float = 2.0
     max_rolls: int = 2000
+    steps: int = 0
+    strata: Mapping[str, int] | None = None
+    max_attempts_per_stratum: int | None = None
 
     def __call__(self, ctx: TermContext, groups: torch.Tensor | None) -> dict[str, torch.Tensor]:
         num_worlds, device = ctx.num_worlds, ctx.rng.device
@@ -174,8 +258,10 @@ class FromTask:
         num_groups = int(group.max()) + 1
         if self.num_states < 1 or self.oversample_factor < 1.0:
             raise ValueError("FromTask must harvest at least as many states as it keeps, and keep at least one.")
-        generator = StateGenerator(self.task, ctx.scene_data, str(device), seed=int(ctx.rng[0]))
+        generator = StateGenerator(self.task, ctx.scene_data, str(device), seed=int(ctx.rng[0]), steps=self.steps)
         descriptor = generator.transition.observations.get("descriptor")
+        if self.strata is not None and (groups is not None or descriptor is not None):
+            raise ValueError("FromTask stratifies shared reset states, without a descriptor.")
         size = self.num_states if descriptor is None else round(self.num_states * self.oversample_factor)
         # Scene outputs are read from the scene the generator writes; commands from the generator's own state.
         fields = {
@@ -187,6 +273,9 @@ class FromTask:
         # World-frame poses are kept relative to the environment origins when the use binds them.
         origins = ctx.inputs.get("env_origins")
         poses = _world_poses(ctx) if origins is not None else set()
+
+        if self.strata is not None:
+            return _harvest_strata(self, generator, fields, origins, poses)
 
         harvest = {name: value.new_zeros(num_groups, size, *value.shape[1:]) for name, value in fields.items()}
         filled = torch.zeros(num_groups, dtype=torch.long, device=device)
@@ -222,6 +311,113 @@ class FromTask:
             rows = torch.arange(num_groups, device=device)
             harvest = {name: value[rows[:, None], kept] for name, value in harvest.items()}
         return harvest if groups is not None else {name: value[0] for name, value in harvest.items()}
+
+
+@dataclass
+class FromSources:
+    """Shared reset states from several sources, one after the other, such as a :class:`FromTask` for each reset
+    strategy, whose generators may step the physics differently. Each source draws from its own random stream."""
+
+    sources: Sequence[Callable[[TermContext, torch.Tensor | None], dict[str, torch.Tensor]]]
+
+    def __call__(self, ctx: TermContext, groups: torch.Tensor | None) -> dict[str, torch.Tensor]:
+        if groups is not None or not self.sources:
+            raise ValueError("FromSources concatenates the shared reset states of at least one source.")
+        # Generators seed from the first world's stream, so each source's own offset keeps their draws apart.
+        parts = [
+            source(dataclasses.replace(ctx, rng=ctx.rng + 7919 * i), None) for i, source in enumerate(self.sources)
+        ]
+        if any(part.keys() != parts[0].keys() for part in parts):
+            raise ValueError("Every source of FromSources must return states for the same outputs.")
+        return {name: torch.cat([part[name] for part in parts]) for name in parts[0]}
+
+
+def _harvest_strata(
+    source: FromTask,
+    generator: StateGenerator,
+    fields: Mapping[str, torch.Tensor],
+    origins: torch.Tensor | None,
+    poses: Collection[str],
+) -> dict[str, torch.Tensor]:
+    """Harvest shared states with an even share for each stratum, then fill the rest sparsest strata first."""
+    strata, capacity = dict(source.strata), source.num_states
+    if not set(strata) <= fields.keys():
+        raise ValueError(f"FromTask strata {sorted(strata)} must be outputs of the event, {sorted(fields)}.")
+    num_strata = math.prod(strata.values())
+    quota = capacity // num_strata
+    if quota < 1:
+        raise ValueError(f"FromTask needs at least one state for each of its {num_strata} strata.")
+    budget = source.max_attempts_per_stratum
+    device = next(iter(fields.values())).device
+    attempts = torch.zeros(num_strata, dtype=torch.long, device=device)
+    # Distinct accepted states, flattened, with their strata, in the order they were proposed.
+    rows = torch.empty(0, sum(value[0].numel() for value in fields.values()), device=device)
+    labels = torch.empty(0, dtype=torch.long, device=device)
+    for _ in range(source.max_rolls):
+        accepted = generator.roll()
+        values = {name: _minus_origin(value, origins) if name in poses else value for name, value in fields.items()}
+        stratum = _strata({name: values[name] for name in strata}, strata)
+        # A stratum takes the proposals that its budget allows; it stops counting once it is full.
+        counts = torch.bincount(labels, minlength=num_strata)
+        within = _ranks(stratum)
+        # As in MDP1, the budget limits filling a stratum up to its share, not finding its first state.
+        allowed = (
+            accepted if budget is None else accepted & ((attempts[stratum] + within < budget) | (counts == 0)[stratum])
+        )
+        attempts += torch.bincount(stratum, minlength=num_strata) * (counts < quota)
+        if budget is not None:
+            attempts.clamp_(max=budget)
+        flat = torch.cat([value.reshape(len(value), -1).float() for value in values.values()], dim=1)
+        rows, labels = _distinct(torch.cat((rows, flat[allowed])), torch.cat((labels, stratum[allowed])), len(rows))
+        # A stratum keeps no more states than it could ever contribute, the capacity less the others' shares.
+        rank = _ranks(labels)
+        shares = torch.bincount(labels, minlength=num_strata).clamp(max=quota)
+        keep = rank < capacity - (shares.sum() - shares)[labels]
+        rows, labels = rows[keep], labels[keep]
+        counts = torch.bincount(labels, minlength=num_strata)
+        exhausted = counts >= quota if budget is None else (counts >= quota) | (attempts >= budget) & (counts > 0)
+        if exhausted.all() and len(rows) >= capacity:
+            break
+    else:
+        counts = torch.bincount(labels, minlength=num_strata)
+        if (counts == 0).any() or len(rows) < capacity:
+            raise RuntimeError(
+                f"FromTask harvested {len(rows)} of {capacity} distinct reset states after {source.max_rolls} rolls,"
+                f" with {int((counts == 0).sum())} of {num_strata} strata empty."
+            )
+    counts = torch.bincount(labels, minlength=num_strata)
+    if (counts == 0).any():
+        raise RuntimeError(f"FromTask found no valid state in {int((counts == 0).sum())} of {num_strata} strata.")
+    # Each stratum keeps its first ``quota`` states, then the others fill the rest by their rank in their stratum.
+    rank = _ranks(labels)
+    kept = torch.argsort(torch.where(rank < quota, 0, rank), stable=True)[:capacity]
+    kept = kept[torch.argsort(labels[kept], stable=True)]
+    states, start = {}, 0
+    for name, value in fields.items():
+        width = value[0].numel()
+        states[name] = rows[kept, start : start + width].to(value.dtype).view(capacity, *value.shape[1:])
+        start += width
+    return states
+
+
+def _ranks(labels: torch.Tensor) -> torch.Tensor:
+    """Return the rank of each element among the earlier elements of its label."""
+    order = torch.argsort(labels, stable=True)
+    rank = torch.empty_like(order)
+    rank[order] = torch.arange(len(order), device=labels.device) - torch.searchsorted(labels[order], labels[order])
+    return rank
+
+
+def _distinct(rows: torch.Tensor, labels: torch.Tensor, kept: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """Drop the rows that repeat an earlier row of the same stratum, keeping the first ``kept`` rows, which are
+    distinct already, and the order."""
+    keyed = torch.cat((labels[:, None].to(rows.dtype), rows), dim=1)
+    _, inverse = torch.unique(keyed, dim=0, return_inverse=True)
+    first = torch.full((int(inverse.max()) + 1 if len(inverse) else 0,), len(rows), device=rows.device)
+    first.scatter_reduce_(0, inverse, torch.arange(len(rows), device=rows.device), reduce="amin")
+    keep = first[inverse] == torch.arange(len(rows), device=rows.device)
+    keep[:kept] = True
+    return rows[keep], labels[keep]
 
 
 def _farthest_points(points: torch.Tensor, count: int) -> torch.Tensor:
@@ -261,6 +457,8 @@ class ResetStates:
         credits: bool,
         default_reset_probability: float,
         record: RecordVisited | None,
+        strata: torch.Tensor | None = None,
+        strata_shape: tuple[int, ...] | None = None,
     ) -> None:
         first = next(iter(outputs.values()))
         num_worlds, device = first.shape[0], first.device
@@ -292,14 +490,24 @@ class ResetStates:
         self.buffer = ResetStateBuffer(scene_rows) if scene_rows else None
         command_rows = {name: rows[name] for name in self.commands}
         self.command_buffer = ResetStateBuffer(command_rows) if command_rows else None
+        sampler_cfg, metrics = sampler, None
+        if strata is not None:
+            score = BalancedStrataScoreCfg(
+                strata_shape=strata_shape, scores=sampler.scores, uniform_weight=sampler.uniform_weight
+            )
+            sampler_cfg = replace(sampler, scores=[score], uniform_weight=0.0)
+            metrics = {"strata": wp.from_torch(strata.int().contiguous())}
         self.sampler = ResetStateSampler(
-            sampler,
+            sampler_cfg,
             num_worlds,
             self.size * self.num_groups,
             device,
             group_ids=None if shared else wp.from_torch(self._group.int()),
             num_groups=self.num_groups,
+            metrics=metrics,
         )
+        self.strata = strata  # The stratum of each slot, if the event balances strata
+        self._strata_shape = strata_shape
         scores = [score for score in sampler.scores if isinstance(score, BetaSamplingScoreCfg)]
         self._prior = scores[0].target if scores else 0.0
 
@@ -337,6 +545,14 @@ class ResetStates:
     def success_rate(self) -> torch.Tensor:
         """Recent success rate of each slot, ``(num_groups, size)``, or ``(size,)`` if shared."""
         return self._per_slot(self.sampler.success_rate.torch)
+
+    @property
+    def stratum_probabilities(self) -> torch.Tensor | None:
+        """Probability that the next draw picks each stratum, in the shape of the event's ``strata``, or None."""
+        if self.strata is None:
+            return None
+        probabilities = torch.zeros(math.prod(self._strata_shape), device=self.strata.device)
+        return probabilities.index_add_(0, self.strata, self.sampler.probabilities.torch).view(self._strata_shape)
 
     @property
     def episode_counts(self) -> torch.Tensor:
@@ -484,6 +700,7 @@ def _init(
     groups: Callable[[TermContext], torch.Tensor] | None = None,
     default_reset_probability: float = 0.0,
     record: RecordVisited | None = None,
+    strata: Mapping[str, int] | None = None,
 ) -> None:
     """Build the reset states once from the source, then the sampler and bind the outputs it restores."""
     outputs = {name: _warp_view(ctx, name) for name in ctx.outputs}
@@ -496,6 +713,8 @@ def _init(
             "Shared or grouped reset states with poses need the env_origins input, so that poses transfer across"
             " worlds."
         )
+    if strata is not None and (not shared or not strata or not set(strata) <= ctx.outputs.keys()):
+        raise ValueError("strata name outputs of shared reset states, such as an object's mesh_variant_ids.")
     if record is not None and (shared or groups is not None or record.num_states < 1):
         raise ValueError("Recording needs reset states per world and at least one slot.")
     if sampler is not None and sampler.scores and "succeeded" not in ctx.inputs:
@@ -532,6 +751,8 @@ def _init(
     ):
         raise ValueError("Every output needs the same number of states, per group of worlds unless they are shared.")
 
+    strata_shape = None if strata is None else tuple(strata.values())
+    stratum = None if strata is None else _strata(states, strata)
     origins = ctx.inputs.get("env_origins")
     reset_states = ResetStates(
         states,
@@ -546,6 +767,8 @@ def _init(
         credits=credits,
         default_reset_probability=default_reset_probability,
         record=record,
+        strata=stratum,
+        strata_shape=strata_shape,
     )
     ctx.cache["reset_states"] = reset_states
     # Load every kernel and the sampler's sort and scan scratch before a graph captures the hooks: a step and a reset
@@ -558,6 +781,19 @@ def _init(
     if reset_states.tracks_steps:
         ended = (_as_warp(inputs[name]) for name in ("terminated", "time_out"))
         reset_states.step(nothing, rng, *ended, _as_warp(inputs.get("record_if")), commands)
+
+
+def _strata(states: Mapping[str, torch.Tensor], strata: Mapping[str, int]) -> torch.Tensor:
+    """Return the stratum of each shared state: the flat index of its categories, the values of the ``strata``
+    outputs, over the category counts."""
+    stratum = None
+    for name, size in strata.items():
+        values = states[name].reshape(len(states[name]), -1)
+        if values.shape[1] != 1 or (values != values.round()).any() or (values < 0).any() or (values >= size).any():
+            raise ValueError(f"The strata output '{name}' must hold one category in [0, {size}) per state.")
+        category = values[:, 0].long()
+        stratum = category if stratum is None else stratum * size + category
+    return stratum
 
 
 def _restore(
@@ -591,7 +827,7 @@ def _step(
 
 
 _hooks = Implementation(compute=_restore, update=_step, reset=_restore_commands)
-reset_to_states = Term(torch=_hooks, warp=_hooks, random=True, init=_init)
+reset_to_states = Term(torch=_hooks, warp=_hooks, random=True, init=_init, init_after_startup=True)
 """Reset the worlds to reset states drawn from a stored set, the MDP2 counterpart of MDP1's lift
 ``conditional_reset``.
 
@@ -607,7 +843,11 @@ Params:
   reset does per object. Without it, each world has its own states;
 - ``default_reset_probability``: the fraction of resets that keep what the earlier reset events wrote. Those episodes
   are not credited to any slot;
-- ``record``: :class:`RecordVisited`, to store states visited during training.
+- ``record``: :class:`RecordVisited`, to store states visited during training;
+- ``strata``: for shared states, the outputs that sort them into strata, by their number of categories, such as
+  ``{"label": 8, "variant": 19}`` for a command that names the strategy that generated a state and an object's
+  ``mesh_variant_ids``: the sampler draws the categories of each output equally often, as MDP1's AlphaNIST reset does,
+  see :class:`~isaaclab.envs.reset.BalancedStrataScoreCfg`.
 
 Inputs: ``succeeded``, the ended episode's success, credited to the slot it started from, required by a sampler
 with scores;

@@ -217,8 +217,9 @@ class Quantity(TermCfg):
     phase: ClassVar[Phase] = Phase.QUANTITIES
 
     # Reduce it per episode, taking its value at the end of each: the environment logs its average over the worlds'
-    # last finished episodes as a metric, and records it in the episode records of an episode budget
-    record: bool = False
+    # last finished episodes, under ``Metrics/<name>`` for True or under the given tag, such as
+    # ``"Curriculum/adr"``, and records it in the episode records of an episode budget
+    record: bool | str = False
 
 
 @dataclass
@@ -283,7 +284,8 @@ class Reward(TermCfg):
     """Configuration for a reward term, whose output adds ``weight * scale * value * step_dt`` to the reward.
 
     The ``scale`` is a field that the MDP changes, such as a curriculum's ramp of a penalty, and the ``weight`` the
-    value that :func:`~.tune` changes.
+    value that :func:`~.tune` changes. Where the scale is 0, the term adds nothing, even if its value is not finite, so
+    that a scale can gate out worlds whose state broke, such as after a solver failure.
     """
 
     phase: ClassVar[Phase] = Phase.REWARDS

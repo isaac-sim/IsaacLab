@@ -62,7 +62,8 @@ class Implementation:
     inputs, such as ``inputs={"robot": robot}``, to call any of their methods, and ``cache``, a dict that the use keeps
     across calls for host objects. A capturable Python hook runs once, at capture, and its launches replay: it must not
     read values on the host or draw from Torch's random generators, and its Python branches take the path they took at
-    capture. Mark the term ``capturable=False`` otherwise: it then runs on the host between the graphs.
+    capture. Mark the term ``capturable=False`` otherwise: it then runs on the host between the graphs. A hook that
+    takes scene entities also runs between the graphs on scenes whose commit cannot be captured.
 
     A Warp hook can instead be a function that launches kernels itself, with the Torch arguments plus ``out`` for
     ``compute``, an array of the output shape to fill for every world, and ``rng`` as the stream of every world.
@@ -91,6 +92,9 @@ class Term:
     random: bool = False  # Pass the use's per-world random stream as ``rng``, see :mod:`.rng`
     params: dict[str, Any] = field(default_factory=dict)  # Defaults of params that a use may leave out
     init: Callable | None = None  # ``fn(ctx, **params)`` run on the host once by ``startup``, to fill the state
+    # Run ``init`` after the startup events and their commit rather than before, such as to generate states in the
+    # scene that they randomized
+    init_after_startup: bool = False
     # False for Python hooks that cannot run inside a CUDA graph, such as hooks that read values on the host. They run
     # between the graphs, which splits them.
     capturable: bool = True

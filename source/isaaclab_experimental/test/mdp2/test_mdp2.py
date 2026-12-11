@@ -972,6 +972,17 @@ def test_captured_mdp_replays_like_eager_calls():
         assert torch.equal(runs[1], runs[0])
 
 
+def test_recorded_quantities_log_under_distinct_tags():
+    """Recorded quantities log under their own tags, which a quantity of another name may not repeat."""
+    builder = mdp2.MDPBuilder(PointMassScene(num_worlds=1).schema)
+    builder.add_quantity("reached", mdp2.Quantity(reached, inputs={"joint_pos": robot.joint_pos}, record=True))
+    builder.add_quantity(
+        "success", mdp2.Quantity(reached, inputs={"joint_pos": robot.joint_pos}, record="Metrics/reached")
+    )
+    with pytest.raises(ValueError, match=r"Several recorded quantities log under \['Metrics/reached'\]"):
+        builder.finalize(backend="warp")
+
+
 def test_world_configs_report_errors():
     """Replicated builders report extra uses, uncovered worlds, and differing time limits."""
     schema = PointMassScene(num_worlds=4).schema
@@ -1509,6 +1520,36 @@ def test_curriculum_reads_quantity_and_scales_noise_and_rewards():
     assert torch.equal(results["torch"], results["warp"])
 
 
+@wp.func
+def _joint_value(world: int, joint_pos: wp.array2d(dtype=float), index: int) -> float:
+    return joint_pos[world, index]
+
+
+joint_value = mdp2.Term(torch=lambda joint_pos, *, index: joint_pos[:, index], warp=_joint_value)
+
+
+def test_a_zero_reward_scale_gates_out_a_term_even_where_its_value_is_not_finite():
+    """A world whose scale is 0 gets nothing from the term, even a NaN, such as a penalty on the torques of a world
+    whose solver failed; elsewhere the scale multiplies the reward, and a NaN still shows."""
+    for backend in ("torch", "warp"):
+        scene = PointMassScene(num_worlds=4, joint_names=("x", "y"), device=DEVICE)
+        builder = mdp2.MDPBuilder(scene.schema)
+        gate = mdp2.Quantity(joint_value, inputs={"joint_pos": robot.joint_pos}, params={"index": 1})
+        builder.add_quantity("gate", gate)
+        value = mdp2.Reward(
+            joint_value, inputs={"joint_pos": robot.joint_pos}, params={"index": 0}, scale=mdp2.quantities.gate
+        )
+        builder.add_reward("value", value)
+        mdp = builder.finalize(device=DEVICE, backend=backend)
+        state, transition = mdp.state(scene), mdp.transition()
+        joint_positions = scene.data("robot", "joint_pos").torch
+        nan = float("nan")
+        joint_positions.copy_(torch.tensor([[nan, 0.0], [nan, 1.0], [1.0, 0.0], [1.0, 2.0]], device=DEVICE))
+        mdp2.evaluate(mdp, state, transition)
+        expected = torch.tensor([0.0, nan, 0.0, 2.0 * mdp.step_dt], device=DEVICE)
+        torch.testing.assert_close(transition.rewards.torch, expected, equal_nan=True, msg=backend)
+
+
 def test_step_threshold_switches_each_world_at_its_first_reset_after_the_threshold():
     """The step counter survives resets, and the schedule switches a world only when it resets past the threshold.
     A checkpoint keeps both for a resumed run; with another number of worlds, it keeps only the steps."""
@@ -1724,7 +1765,8 @@ def test_uses_that_read_each_other_are_reported_as_a_cycle():
 
 def test_reset_commits_before_events_that_ask_for_it():
     """The scene commits the writes of the earlier reset events before an event that asks for it, and before an event
-    that takes the entity they wrote, which may read any of its data."""
+    that takes the entity they wrote, which may read any of its data. Each commit takes the fields written since the
+    last, and the caller's final commit only those written after it."""
     for backend in ("torch", "warp"):
         scene = PointMassScene(num_worlds=2, device=DEVICE)
         builder = mdp2.MDPBuilder(scene.schema)
@@ -1742,9 +1784,12 @@ def test_reset_commits_before_events_that_ask_for_it():
 
         committed = []
         mask = ProxyArray(wp.from_torch(torch.ones(2, dtype=torch.bool, device=DEVICE)))
-        mdp2.reset(mdp, state, mask, commit=lambda: committed.append(joint_velocities.clone()))
+        commit = lambda writes: committed.append((writes, joint_velocities.clone()))  # noqa: E731
+        mdp2.reset(mdp, state, mask, commit=commit)
 
-        assert len(committed) == 2 and (committed[0] == 1.0).all() and (committed[1] == 3.0).all()
+        assert [writes for writes, _ in committed] == [{robot.joint_vel}, {robot.joint_vel}]
+        assert (committed[0][1] == 1.0).all() and (committed[1][1] == 3.0).all()
+        assert mdp.final_reset_writes == set() and mdp.reset_writes == {robot.joint_vel}
         assert (joint_velocities == 3.0).all() and (seen[0] == 3.0).all()
 
 
@@ -1768,6 +1813,11 @@ def test_reset_commits_before_events_that_read_derived_fields():
 
     commits = [step.op.name for step in mdp.plan.reset if step.kind is mdp2.StepKind.COMMIT]
     assert commits == ["events.read_tip"]
+    # The commit takes the velocities and positions; only the positions written after it remain for the final one.
+    assert [step.writes for step in mdp.plan.reset if step.kind is mdp2.StepKind.COMMIT] == [
+        {robot.joint_vel, robot.joint_pos}
+    ]
+    assert mdp.final_reset_writes == {robot.joint_pos}
 
 
 @pytest.mark.parametrize("backend", ["torch", "warp"])
@@ -2895,6 +2945,34 @@ def test_python_action_hooks_write_only_where_their_action_applies():
 
     with pytest.raises(ValueError, match="unexpected keyword argument 'mask'"):
         build(write(1.0), lambda action, target: target.fill_(2.0), "torch")
+
+
+def test_action_terms_fill_their_cache_at_startup_and_cannot_be_random():
+    """An action term's init hook runs at startup, such as to allocate the buffers that its hooks launch into, so that
+    no allocation happens in a CUDA graph. Action terms cannot draw random numbers."""
+
+    def init(ctx, *, value):
+        ctx.cache["value"] = torch.full((ctx.num_worlds,), value, device=DEVICE)
+
+    def compute(action, target, cache, mask):
+        target[:, 0] = cache["value"]
+
+    term = mdp2.Term(torch=compute, shape=("worlds", 1), init=init)
+    act = mdp2.Action(term, outputs={"target": robot.joint_effort_target}, params={"value": 3.0})
+    scene = PointMassScene(num_worlds=2, joint_names=("a",), device=DEVICE)
+    builder = mdp2.MDPBuilder(scene.schema)
+    builder.add_task(mdp2.TaskCfg(actions={"act": act}))
+    mdp = builder.finalize(device=DEVICE, backend="warp")
+    state = mdp.state(scene)
+    mdp2.startup(mdp, state)
+    mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(torch.zeros(2, mdp.action_dim, device=DEVICE))))
+    assert scene.data("robot", "joint_effort_target").torch[:, 0].tolist() == [3.0, 3.0]
+
+    random = mdp2.Action(dataclasses.replace(term, random=True), outputs={"target": robot.joint_effort_target})
+    builder = mdp2.MDPBuilder(scene.schema)
+    builder.add_task(mdp2.TaskCfg(actions={"act": dataclasses.replace(random, params={"value": 3.0})}))
+    with pytest.raises(ValueError, match="action terms cannot be random"):
+        builder.finalize(device=DEVICE, backend="warp")
 
 
 def test_choice_draws_one_subtask_per_episode_and_world():
