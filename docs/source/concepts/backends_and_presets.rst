@@ -145,8 +145,8 @@ conventions:
    * - Name
      - Meaning
    * - ``rtx``
-     - RTX renderer. Selects OVRTX. OVRTX cannot run with Kit, so runs that require Kit for physics,
-       visualization, livestreaming, or XR must use ``newton_warp``.
+     - RTX renderer. Selects OVRTX. OVRTX cannot run with Kit, so runs that require Kit for physics
+       must use ``newton_warp``.
    * - ``newton_warp``
      - Newton Warp renderer. This is the default for tasks that use the
        multi-backend renderer preset.
@@ -162,10 +162,9 @@ conventions:
    imports, for example ``from isaaclab_isaacsim.physics import PhysxCfg``. The old name
    still imports and emits a ``DeprecationWarning``; it is removed in 3.2.
 
-   ``isaaclab_isaacsim`` is the Kit path, so the package itself is deprecated in 3.1 and removed in 3.2 together
-   with the Kit visualizer. Launching Kit emits a ``FutureWarning`` that lists why it is needed
-   (livestreaming and XR, which have no replacement yet, do not warn). Use ``isaaclab_newton`` or ``isaaclab_ov`` for
-   Kit-free runs.
+   ``isaaclab_isaacsim`` is the Kit path, so the package itself is deprecated in 3.1 and removed in 3.2.
+   Launching Kit emits a ``FutureWarning`` that lists why it is needed. Use ``isaaclab_newton`` or
+   ``isaaclab_ov`` for Kit-free runs.
 
 Defaults are concrete so that running a task without selectors is predictable.
 A solver is not a separate backend: ``newton_mjwarp`` and ``newton_kamino``
@@ -285,7 +284,7 @@ They select a backend key, then locate its implementation by module path:
 
 .. code-block:: text
 
-    User code: Articulation(cfg)
+    User code: Articulation(cfg, sim)
         │
         ▼
     FactoryBase.__new__()

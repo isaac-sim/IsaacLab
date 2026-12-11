@@ -27,6 +27,7 @@ from .kernels import joint_wrench_to_incoming_joint_frame_kernel
 
 if TYPE_CHECKING:
     from isaaclab.sensors.joint_wrench import JointWrenchSensorCfg
+    from isaaclab.sim import SimulationContext
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
     __backend_name__: str = "newton"
     """The name of the backend for the joint wrench sensor."""
 
-    def __init__(self, cfg: JointWrenchSensorCfg):
+    def __init__(self, cfg: JointWrenchSensorCfg, sim: SimulationContext):
         """Initialize the Newton joint-wrench sensor.
 
         Requests the ``body_parent_f`` solver observable from :class:`NewtonManager` so the
@@ -60,8 +61,9 @@ class JointWrenchSensor(BaseJointWrenchSensor):
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         self._data = JointWrenchSensorData()
         self._root_view: ArticulationView | None = None
@@ -159,7 +161,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
                 f" Check the articulation at '{root_prim_path_expr}'."
             )
 
-        self._backend_manager.register_solver_init_callback(self._bind_solver)
+        self._backend_manager.register_solver_init_callback(self._bind_solver, owner=self)
         self._sim_bind_body_q = self._root_view.get_link_transforms(state_0)[:, 0]
         self._sim_bind_body_com = self._root_view.get_attribute("body_com", model)[:, 0]
         self._sim_bind_joint_X_c = wp.array(
