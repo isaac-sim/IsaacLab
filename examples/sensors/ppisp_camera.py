@@ -139,6 +139,8 @@ class PpispCameraSceneCfg(InteractiveSceneCfg):
     input_scene = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Scene",
         spawn=sim_utils.UsdFileCfg(usd_path=""),
+        # Newton renders the Gaussians; USD copies give each env the camera prim the example poses.
+        cloning_contexts=("isaaclab_newton.cloner:NewtonReplicateContext", "isaaclab.cloner:UsdReplicateContext"),
     )
 
     anchor = RigidObjectCfg(
