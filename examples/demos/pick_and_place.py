@@ -56,11 +56,12 @@ def spawn_pick_and_place_robot(
         # Newton would load these joints of Isaac Sim's suction gripper as robot joints.
         if joints := root_prim.GetChild("suction_cups_joints"):
             joints.SetActive(False)
-        # Newton's default limit damping (10 N*s/m) lets the 6 kg head bounce off its height limits.
+        # Newton's default height limit (1e4 N/m, 10 N*s/m) lets the 6 kg head run 0.25 m past it and bounce.
         for joint in sim_utils.get_all_matching_child_prims(
             root_prim.GetPath(), lambda prim: prim.GetName() == "z_axis"
         ):
-            sim_utils.safe_set_attribute_on_usd_prim(joint, "newton:limitDamping", 1000.0, camel_case=False)
+            sim_utils.safe_set_attribute_on_usd_prim(joint, "newton:limitStiffness", 1.0e5, camel_case=False)
+            sim_utils.safe_set_attribute_on_usd_prim(joint, "newton:limitDamping", 3.0e3, camel_case=False)
     return robot_prim
 
 
