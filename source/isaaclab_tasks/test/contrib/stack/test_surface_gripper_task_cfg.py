@@ -13,8 +13,6 @@ from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
 _SURFACE_GRIPPER_TASKS = [
     "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow",
-    "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel",
-    "IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel",
 ]
 
 
