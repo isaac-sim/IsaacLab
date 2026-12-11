@@ -102,7 +102,7 @@ DEMOS = (
         "pick-and-place",
         "examples/demos/pick_and_place.py",
         "Interactively pick and place a cube.",
-        extras=("teleop",),
+        **_TELEOP,
         newton_gl_args=None,
     ),
     ProgramSpec(

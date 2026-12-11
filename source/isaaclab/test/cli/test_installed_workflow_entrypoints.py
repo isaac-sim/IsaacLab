@@ -258,7 +258,11 @@ def test_program_catalog_names_are_unique(catalog):
 def test_program_command_dispatches_to_packaged_script(command, command_name, program_name):
     """Program commands must forward all remaining arguments to the selected script."""
     with (
-        mock.patch.object(programs, "find_spec", side_effect=lambda name: object() if name == "isaacsim" else None),
+        mock.patch.object(
+            programs,
+            "find_spec",
+            side_effect=lambda name: object() if name in ("isaaclab_teleop", "websockets") else None,
+        ),
         mock.patch.object(programs, "run_program") as run_program,
     ):
         command([program_name, "--physics", "newton_mjwarp"])
@@ -299,9 +303,9 @@ def test_program_command_rejects_unknown_name(command):
 def test_program_command_reports_missing_optional_dependencies(capsys):
     """A program with missing modules must name every extra it needs."""
     with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
-        cli.example(["haply-teleoperation"])
+        cli.example(["mpm-g1-coupling"])
 
-    assert "Install the extras: teleop." in capsys.readouterr().err
+    assert "Install the extras: isaacsim, rsl-rl." in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("command_name", "args"), [("demo", ["zoo", "--headless"]), ("example", ["cables"])])

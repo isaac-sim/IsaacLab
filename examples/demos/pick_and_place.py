@@ -53,7 +53,8 @@ def spawn_without_suction_cup_joints(
     """Spawn the robot without the joints of Isaac Sim's suction gripper, which Newton would load as robot joints."""
     robot_prim = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
     for root_prim in sim_utils.find_matching_prims(prim_path, stage=robot_prim.GetStage()):
-        root_prim.GetChild("suction_cups_joints").SetActive(False)
+        if joints := root_prim.GetChild("suction_cups_joints"):
+            joints.SetActive(False)
     return robot_prim
 
 
