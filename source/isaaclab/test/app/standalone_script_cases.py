@@ -314,9 +314,7 @@ OVERRIDES = {
     ),
     "examples/multi_asset.py": ScriptOverride(args=("--num_envs", "4")),
     "examples/demos/newton_viewer_block_and_tackle.py": ScriptOverride(
-        fixed_physics_backend="newton_vbd",
-        visualizers=("newton",),
-        required_modules=("isaaclab_contrib",),
+        fixed_physics_backend="newton_vbd", visualizers=(None, "newton")
     ),
     "examples/newton_viewer_dominoes.py": ScriptOverride(
         fixed_physics_backend="newton_xpbd",
