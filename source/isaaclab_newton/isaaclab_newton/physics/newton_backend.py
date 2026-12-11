@@ -534,7 +534,7 @@ class NewtonBackend:
         if self.cfg.collision_cfg is not None and (contact_max := self.cfg.collision_cfg.rigid_contact_max) is not None:
             # Solver scratch and the collision pipeline must agree on the explicit contact capacity.
             self.model.rigid_contact_max = contact_max
-        ops = self.solver_ops = instantiate(solver_cfg, self.model, mode, env_template)
+        ops = self.solver_ops = instantiate(solver_cfg, self.model, mode, env_template, self._collision_args())
         solver = self.solver = ops.native
         # A newly built solver already reflects the setup-time model. Subsequent changes remain queued.
         self.model_changes.clear()
@@ -873,7 +873,7 @@ class NewtonBackend:
         model, solver, ops = self.model, self.solver, self.solver_ops
         collision_cfg = self.cfg.collision_cfg
         if not ops.uses_collision_pipeline():
-            if collision_cfg is not None:
+            if collision_cfg is not None and solver.collision_pipeline is None:
                 raise ValueError(
                     f"NewtonCfg.collision_cfg cannot be set while {type(solver).__name__} does not use Newton's"
                     " collision pipeline. Remove collision_cfg, or configure the solver to use the pipeline (e.g."
@@ -887,14 +887,19 @@ class NewtonBackend:
                     soft_contact_max=0,
                     device=self.device,
                 )
-        else:
-            args = collision_cfg.to_pipeline_args() if collision_cfg is not None else {"broad_phase": "explicit"}
-            args["deterministic"] = self.deterministic_mode != wp.DeterministicMode.NOT_GUARANTEED
-            if self.collision_pipeline is None:
-                self.collision_pipeline = ops.create_collision_pipeline(**args)
+        elif self.collision_pipeline is None:
+            self.collision_pipeline = ops.create_collision_pipeline(**self._collision_args())
+        if self.collision_pipeline is not None:
             self.contacts = self.collision_pipeline.contacts()
         if self.contacts is not None:
             ops.prepare_contacts(self.contacts, self.collision_pipeline)
+
+    def _collision_args(self) -> dict[str, Any]:
+        """Return the :class:`~newton.CollisionPipeline` arguments of :attr:`NewtonCfg.collision_cfg`."""
+        collision_cfg = self.cfg.collision_cfg
+        args = collision_cfg.to_pipeline_args() if collision_cfg is not None else {"broad_phase": "explicit"}
+        args["deterministic"] = self.deterministic_mode != wp.DeterministicMode.NOT_GUARANTEED
+        return args
 
     def _launch(self, key: str | tuple[str, int], fn: Callable[[], None]) -> None:
         """Replay ``fn`` from its captured graph, or run it and capture it; inside an enclosing capture, record it."""

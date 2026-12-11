@@ -443,7 +443,8 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
         backend = sim.backend_manager.backend
         assert isinstance(sim.backend_manager, NewtonManager)
         assert isinstance(backend.solver, solver_cls)
-        assert (backend.collision_pipeline is not None) is collision_pipeline
+        # Kamino's Moreau integrator owns its pipeline; other solvers use the backend's.
+        assert ((backend.collision_pipeline or backend.solver.collision_pipeline) is not None) is collision_pipeline
 
 
 def test_step_after_a_hard_reset_never_reads_the_old_model():
@@ -883,7 +884,7 @@ def test_collision_cfg_is_rejected_when_the_solver_does_not_use_the_collision_pi
     backend = backend_stub(
         cfg=NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=True), collision_cfg=NewtonCollisionPipelineCfg()),
         model=None,
-        solver=None,
+        solver=SimpleNamespace(collision_pipeline=None),
         solver_ops=SimpleNamespace(uses_collision_pipeline=lambda: False),
     )
 

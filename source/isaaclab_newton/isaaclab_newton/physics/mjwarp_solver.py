@@ -98,10 +98,17 @@ class MJWarpSolver(NewtonSolver):
             )
         return None
 
-    def __init__(self, cfg: MJWarpSolverCfg, model: Model, mode: wp.DeterministicMode, env_template: str | None = None):
+    def __init__(
+        self,
+        cfg: MJWarpSolverCfg,
+        model: Model,
+        mode: wp.DeterministicMode,
+        env_template: str | None = None,
+        collision_args: dict[str, Any] | None = None,
+    ):
         self._overflow: wp.array | None = None
         self._warned_overflow_bits = 0
-        super().__init__(cfg, model, mode, env_template)
+        super().__init__(cfg, model, mode, env_template, collision_args)
 
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverMuJoCo:
         """Construct MuJoCo Warp; a determinism guarantee disables its sensor stage, which cannot honor it."""

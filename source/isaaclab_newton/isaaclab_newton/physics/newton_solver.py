@@ -140,7 +140,14 @@ class NewtonSolver:
 
     # ----- Construction -----
 
-    def __init__(self, cfg: NewtonSolverCfg, model: Model, mode: wp.DeterministicMode, env_template: str | None = None):
+    def __init__(
+        self,
+        cfg: NewtonSolverCfg,
+        model: Model,
+        mode: wp.DeterministicMode,
+        env_template: str | None = None,
+        collision_args: dict[str, Any] | None = None,
+    ):
         """Build Newton's solver.
 
         Args:
@@ -148,9 +155,12 @@ class NewtonSolver:
             model: Model, or coupled-entry model view, the solver advances.
             mode: Warp determinism mode.
             env_template: Environment path template of the clone plan, e.g. ``"/World/envs/env_{}"``.
+            collision_args: :class:`~newton.CollisionPipeline` arguments, for solvers that own their pipeline.
         """
         self.cfg = cfg
         """Solver configuration."""
+        self.collision_args = collision_args or {}
+        """:class:`~newton.CollisionPipeline` arguments, for solvers that own their pipeline."""
         self.native: SolverBase = self.build(model, mode, env_template)
         """Newton's solver."""
 
@@ -222,6 +232,9 @@ class NewtonSolver:
         observables: SolverBase.Observables | None = None,
     ) -> None:
         """Advance one substep of ``dt`` [s]."""
+        if self.native.collision_pipeline is not None:
+            # A solver that owns its pipeline detects into its own contacts.
+            contacts = None
         if observables is None:
             self.native.step(state_in, state_out, control, contacts, dt)
         else:
