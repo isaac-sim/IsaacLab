@@ -951,7 +951,7 @@ class RigidObject(BaseRigidObject):
         # surface here with a helpful message rather than as a raw wheel exception
         # (or a KeyError) at first writer call.
         paths = cloner.path.expand_env_pattern(pattern, self._backend_manager._sim.get_clone_plan())
-        self._root_view = OvPhysxView(self._ovphysx, prim_paths=paths, device=self._device)
+        self._root_view = self._backend_manager.backend.create_view(prim_paths=paths, device=self._device)
         for tt in (
             TT.RIGID_BODY_POSE,
             TT.RIGID_BODY_VELOCITY,

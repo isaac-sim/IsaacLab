@@ -414,6 +414,42 @@ some property tensors are CPU-only. :class:`~isaaclab_ov.sim.views.OvPhysxView`
 validates these requirements and can reinterpret supported flat scalar layouts
 as structured Warp values, but it does not move data between CPU and GPU.
 
+On a CUDA simulation, an :class:`~isaaclab_ov.sim.views.OvPhysxView` created by
+``sim.backend_manager.backend.create_view(...)``, as the assets and sensors create
+theirs, replays OvPhysX session reads and writes captured into CUDA graphs instead
+of blocking ``TensorBinding`` calls:
+
+- **Reads** (``read_into``, ``get_attribute`` with ``out``): poses, velocities,
+  accelerations, joint state, Jacobians, mass matrices and deformable nodes.
+- **Writes** (``set_attribute`` from a Warp array, whole or by ``mask``): joint
+  targets, actuation forces, rigid-body poses and velocities, and whole wrench
+  writes. The next simulation step waits for them.
+- **Still** ``TensorBinding``: articulation root and joint state, masked wrenches,
+  rigid-body writes to a view that includes articulation links, writes by
+  ``indices`` or from host data, properties, and CPU simulations.
+
+The assets follow these rules; code that drives a view directly follows them too:
+
+- Pass destination, source and mask buffers kept across calls, since each
+  captures once; masks are Warp ``bool`` arrays on the simulation device.
+- Make session calls and the view's ``TensorBinding`` calls on one stream, the
+  current Warp stream at the first replay; another stream raises ``RuntimeError``.
+- Keep a view's prims in one ``UsdPhysics.Scene``; otherwise the first session
+  call raises ``ValueError``.
+- After writing joint or root state, set
+  ``sim.backend_manager.kinematics_dirty = True`` before ``sim.forward()``.
+- Make structural edits on the USD stage before the first ``sim.reset()``:
+  OvPhysX does not report edits made through the native handle.
+
+To record session calls into its own CUDA graph, a caller:
+
+1. Runs each call once outside the capture.
+2. Replays the graph on the session's stream, or on another stream that first
+   waits for it; it then synchronizes that stream before the next step, closing a
+   view, or writing a centre of mass.
+3. Calls ``sim.forward()`` on that stream before the replay after a state write.
+4. Captures the graph again after closing a view or writing a centre of mass.
+
 Use ``try_binding_for`` when a tensor type might not apply to the selected
 prims. Reacquire raw bindings and convenience views after reset paths that
 rebuild the stage or runtime, or after teardown. Destroy raw bindings and close

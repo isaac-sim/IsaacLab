@@ -21,7 +21,6 @@ from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
 from isaaclab.utils import math as math_utils
 
 from ... import tensor_types as ovphysx_tt
-from ...sim.views.ovphysx_view import OvPhysxView
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
@@ -134,8 +133,7 @@ class randomize_rigid_body_material(ManagerTermBase):
                     )
 
                 self._material_type = ovphysx_tt.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION
-                self._material_view = OvPhysxView(
-                    asset._ovphysx,  # type: ignore[attr-defined]
+                self._material_view = env.sim.backend_manager.backend.create_view(
                     prim_paths=selected_paths,
                     device=asset.device,
                 )

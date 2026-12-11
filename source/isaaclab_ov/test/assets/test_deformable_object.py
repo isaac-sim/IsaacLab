@@ -29,7 +29,7 @@ from isaaclab_ov.physics.ovphysx_manager import OvPhysxSceneDataBackend  # noqa:
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
 from isaaclab_ov.sim.spawners.materials import PhysxDeformableBodyMaterialCfg  # noqa: E402
 
-from pxr import Gf, Sdf, Usd, UsdGeom  # noqa: E402
+from pxr import Gf, Usd, UsdGeom  # noqa: E402
 
 import isaaclab.sim as sim_utils  # noqa: E402
 import isaaclab.utils.math as math_utils  # noqa: E402
@@ -38,11 +38,13 @@ from isaaclab.cloner import path, query
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg  # noqa: E402
 from isaaclab.scene_data import SceneDataProvider
 from isaaclab.sim import SimulationCfg, build_simulation_context  # noqa: E402
+from isaaclab.test.utils import DeviceScope, test_devices  # noqa: E402
 from isaaclab.utils import configclass  # noqa: E402
 
 from ..deformable_utils import (  # noqa: E402
     pre_tetrahedralized_deformable_spawn_cfg,
     pretriangulated_surface_deformable_spawn_cfg,
+    spawn_pre_tetrahedralized_deformable,
 )
 
 pytestmark = pytest.mark.ov
@@ -86,10 +88,11 @@ def _generate_deformable_scene(
     num_objects: int = 2,
     height: float = 1.0,
     initial_rot: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
+    scale: tuple[float, float, float] | None = None,
 ) -> DeformableObject:
-    """Create independently authored deformables beneath matching parent prims."""
+    """Create independently authored deformables beneath matching parent prims, scaled by ``scale``."""
     for index in range(num_objects):
-        sim_utils.create_prim(f"/World/Table_{index}", "Xform", translation=(index * 1.0, 0.0, height))
+        sim_utils.create_prim(f"/World/Table_{index}", "Xform", translation=(index * 1.0, 0.0, height), scale=scale)
     cfg = DeformableObjectCfg(
         prim_path="/World/Table_[^/]*/Object",
         spawn=spawn,
@@ -970,10 +973,8 @@ def test_heterogeneous_mixed_deformable_rigid_scene_materializes_missing_targets
         runtime_paths = shape.root_view.prim_paths
         assert set(runtime_paths) == expected_paths
         assert len(runtime_paths) == len(set(runtime_paths)) == num_envs
-        assert sim.backend_manager._stage_usda is not None
-        layer = Sdf.Layer.CreateAnonymous("materialized.usda")
-        assert layer.ImportFromString(sim.backend_manager._stage_usda)
-        materialized_stage = Usd.Stage.Open(layer)
+        materialized_stage = sim.backend_manager.backend.usd_stage
+        assert materialized_stage is not None
         assert materialized_stage.GetPrimAtPath(camera_path).IsValid()
         assert all(materialized_stage.GetPrimAtPath(path).IsValid() for path in authored_deformable_paths)
 
@@ -1011,3 +1012,190 @@ def test_heterogeneous_mixed_deformable_rigid_scene_materializes_missing_targets
                 wp.to_torch(geometry[f"/World/envs/env_{index}/Object/simulation"]),
                 deformable.data.nodal_pos_w.torch[index],
             )
+
+        # Session reads of the cloned bodies match the binding, plan placements included.
+        from isaaclab_ov.test.fixtures.views.captured_sessions import binding_values, replays_only
+
+        view = deformable.root_view
+        for tensor_type in (deformable._sim_nodal_position_type, deformable._sim_nodal_velocity_type):
+            expected = binding_values(view, tensor_type)
+            values = wp.zeros_like(expected)
+            view.read_into(tensor_type, values)  # captures the read
+            values.fill_(-1.0)
+            with replays_only(view, tensor_type):
+                view.read_into(tensor_type, values)
+            torch.testing.assert_close(wp.to_torch(values), wp.to_torch(expected), atol=1e-5, rtol=0.0)
+
+
+_SESSION_DEFORMABLE_CASES = {
+    "volume": (
+        pre_tetrahedralized_deformable_spawn_cfg,
+        (
+            TT.DEFORMABLE_SIM_NODAL_POSITION,
+            TT.DEFORMABLE_SIM_NODAL_VELOCITY,
+        ),
+    ),
+    "surface": (
+        pretriangulated_surface_deformable_spawn_cfg,
+        (
+            TT.SURFACE_DEFORMABLE_SIM_POSITION,
+            TT.SURFACE_DEFORMABLE_SIM_VELOCITY,
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+@pytest.mark.parametrize("kind", list(_SESSION_DEFORMABLE_CASES))
+def test_session_deformable_reads_match_bindings(kind: str, device: str) -> None:
+    """Session reads of rotated, scaled, falling deformables match the binding: points taken from the sim-mesh frame
+    to world.
+
+    The parents scale each axis differently and one node per body leaves the authored plane, so the out-of-plane axis
+    of the flat surface mesh is read too. Each captured read is built before the write and the steps, so the comparison
+    is of a later replay.
+    """
+    from isaaclab_ov.test.fixtures.views.captured_sessions import binding_values, replays_only
+
+    spawn, tensor_types = _SESSION_DEFORMABLE_CASES[kind]
+    with _ovphysx_sim_context(device=device, gravity_enabled=True) as sim:
+        deformable = _generate_deformable_scene(
+            spawn(), num_objects=2, initial_rot=(0.0, 0.0, 0.3826834, 0.9238795), scale=(1.2, 0.8, 2.0)
+        )
+        sim.reset()
+        view = deformable.root_view
+        replayed = {}
+        for tensor_type in tensor_types:
+            replayed[tensor_type] = wp.zeros_like(binding_values(view, tensor_type))
+            view.read_into(tensor_type, replayed[tensor_type])
+        lifted = deformable.data.nodal_pos_w.torch.clone()
+        lifted[:, 1, 2] += 0.05  # the authored plane is the parent's xy plane
+        deformable.write_nodal_pos_to_sim_index(lifted)
+        for _ in range(5):
+            sim.step()
+            deformable.update(sim.cfg.dt)
+        expected = {}
+        for tensor_type, values in replayed.items():
+            expected[tensor_type] = binding_values(view, tensor_type)
+            with replays_only(view, tensor_type):
+                view.read_into(tensor_type, values)
+        for tensor_type, values in replayed.items():
+            # Points pass through the sim-mesh prim's world transform, in float32; velocities are copied.
+            points = tensor_type in (TT.DEFORMABLE_SIM_NODAL_POSITION, TT.SURFACE_DEFORMABLE_SIM_POSITION)
+            # The likeliest cause of a position mismatch is in the dependency.
+            hint = " (does ovphysx still report points in the sim-mesh frame? OvPhysxCapturedSessions._map_node_rows)"
+            torch.testing.assert_close(
+                wp.to_torch(values),
+                wp.to_torch(expected[tensor_type]),
+                atol=1e-6 if points else 0,
+                rtol=0.0,
+                msg=f"{tensor_type.name}{hint if points else ''}",
+            )
+        del replayed, values, expected
+
+
+def _keep_first_tetrahedron(stage: Usd.Stage, path: str) -> None:
+    """Cut a spawned five-node volume deformable down to its first tetrahedron: four nodes."""
+    prim = stage.GetPrimAtPath(path)
+    points = list(prim.GetAttribute("points").Get())[:4]
+    for name in ("deformablePose:default:omniphysics:points", "omniphysics:restShapePoints", "points"):
+        prim.GetAttribute(name).Set(points)
+    prim.GetAttribute("velocities").Set([Gf.Vec3f()] * len(points))
+    for name in ("omniphysics:restTetVtxIndices", "tetVertexIndices"):
+        prim.GetAttribute(name).Set([Gf.Vec4i(0, 1, 2, 3)])
+    faces = [Gf.Vec3i(0, 2, 1), Gf.Vec3i(0, 1, 3), Gf.Vec3i(0, 3, 2), Gf.Vec3i(1, 2, 3)]
+    prim.GetAttribute("surfaceFaceVertexIndices").Set(faces)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_session_deformable_reads_pad_shorter_bodies(device: str) -> None:
+    """A view over deformables with different node counts reads the binding's padding for the shorter body's missing
+    nodes, not what the destination held before."""
+    from isaaclab_ov.test.fixtures.views.captured_sessions import binding_values, replays_only
+
+    with _ovphysx_sim_context(device=device) as sim:
+        paths = []
+        for index in range(2):
+            sim_utils.create_prim(f"/World/Mixed_{index}", "Xform", translation=(index * 1.0, 0.0, 1.0))
+            spawn_pre_tetrahedralized_deformable(
+                f"/World/Mixed_{index}/Object", pre_tetrahedralized_deformable_spawn_cfg()
+            )
+            paths.append(f"/World/Mixed_{index}/Object/simulation")
+        _keep_first_tetrahedron(sim_utils.get_current_stage(), paths[1])
+        sim.reset()
+        view = sim.backend_manager.backend.create_view(prim_paths=paths, device=device)
+        try:
+            expected = binding_values(view, TT.DEFORMABLE_SIM_NODAL_POSITION)
+            assert expected.shape[1] == 5, "the four-node body needs a padded row"
+            replayed = wp.zeros_like(expected)
+            view.read_into(TT.DEFORMABLE_SIM_NODAL_POSITION, replayed)  # captures the read
+            replayed.fill_(-1.0)
+            with replays_only(view, TT.DEFORMABLE_SIM_NODAL_POSITION):
+                view.read_into(TT.DEFORMABLE_SIM_NODAL_POSITION, replayed)
+            torch.testing.assert_close(wp.to_torch(replayed), wp.to_torch(expected), atol=1e-5, rtol=0.0)
+        finally:
+            view.close()
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+@pytest.mark.parametrize(
+    ("spawn", "tensor_type"),
+    [
+        (pre_tetrahedralized_deformable_spawn_cfg, TT.DEFORMABLE_SIM_NODAL_POSITION),
+        (pretriangulated_surface_deformable_spawn_cfg, TT.SURFACE_DEFORMABLE_SIM_POSITION),
+    ],
+)
+def test_session_deformable_reads_of_assets_interleaved_by_environment(spawn, tensor_type, device: str) -> None:
+    """With two deformable assets in each of two environments, ovphysx lays the bodies out environment by environment,
+    so one asset's bodies sit apart; each asset reads its own bodies' nodes, as its binding does."""
+    from isaaclab_ov.test.fixtures.views.captured_sessions import binding_values
+
+    with _ovphysx_sim_context(device=device) as sim:
+        for index in range(2):
+            sim_utils.create_prim(f"/World/Env_{index}", "Xform", translation=(index * 2.0, 0.0, 1.0))
+        assets = [
+            DeformableObject(
+                DeformableObjectCfg(
+                    prim_path=f"/World/Env_[^/]*/{name}",
+                    spawn=spawn(),
+                    init_state=DeformableObjectCfg.InitialStateCfg(pos=(0.0, y, 1.0)),
+                )
+            )
+            for name, y in (("A", 0.0), ("B", 0.5))
+        ]
+        sim.reset()  # each asset reads its nodes through the captured session as it initializes
+        sim.step()
+        for asset in assets:
+            asset.update(sim.cfg.dt)
+            expected = wp.to_torch(binding_values(asset.root_view, tensor_type))
+            nodes = asset.data.nodal_pos_w.torch.reshape(expected.shape)
+            torch.testing.assert_close(nodes, expected, atol=1e-5, rtol=0.0)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_session_deformable_reads_of_an_instanceable_reference(device: str, tmp_path) -> None:
+    """A mesh-spawned deformable referenced from a USD file as an instanceable prim reads its sim mesh, an instance
+    proxy, as its binding does."""
+    from isaaclab_ov.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
+    from isaaclab_ov.test.fixtures.views.captured_sessions import binding_values
+
+    from isaaclab.sim.schemas import OmniPhysicsDeformableBodyCfg
+
+    spawn = sim_utils.MeshRectangleCfg(
+        size=(0.2, 0.2),
+        surface_deformable_props=OmniPhysicsDeformableBodyCfg(),
+        physics_material=PhysxSurfaceDeformableBodyMaterialCfg(),
+    )
+    with _ovphysx_sim_context(device=device) as sim:
+        stage = sim_utils.get_current_stage()
+        spawn.func("/World/Prototype", spawn)  # a body with a child sim mesh
+        stage.Export(str(tmp_path / "cloth.usda"))
+        stage.RemovePrim("/World/Prototype")
+        cloth = stage.DefinePrim("/World/Cloth")
+        cloth.GetReferences().AddReference(str(tmp_path / "cloth.usda"), "/World/Prototype")
+        cloth.SetInstanceable(True)
+        asset = DeformableObject(DeformableObjectCfg(prim_path="/World/Cloth", spawn=None))
+        sim.reset()  # the asset reads its nodes through the captured session as it initializes
+        expected = wp.to_torch(binding_values(asset.root_view, TT.SURFACE_DEFORMABLE_SIM_POSITION))
+        nodes = asset.data.nodal_pos_w.torch.reshape(expected.shape)
+        torch.testing.assert_close(nodes, expected, atol=1e-5, rtol=0.0)

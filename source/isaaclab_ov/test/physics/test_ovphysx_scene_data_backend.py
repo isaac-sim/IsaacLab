@@ -12,6 +12,8 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
+from pxr import Usd
+
 pytestmark = pytest.mark.ov
 
 # The OVPhysX runtime wheel is optional. Skip gracefully when it is not installed;
@@ -29,10 +31,21 @@ def manager(monkeypatch):
     backend.stage = backend.scene = None
     backend.owns_scene = True
     backend.rigid_body_view = None
+    backend.captured_sessions = None
+    backend._device = "cpu"
     manager = OvPhysxManager(OvPhysxCfg())
     manager.backend = backend
     manager._scene_data_backend = OvPhysxSceneDataBackend(manager)
     return manager
+
+
+def _native_backend(physx, rigid_body_view):
+    """An :class:`OvPhysxBackend` over a stand-in runtime, without starting ovphysx."""
+    from isaaclab_ov.physics.ovphysx_manager import OvPhysxBackend
+
+    native = OvPhysxBackend.__new__(OvPhysxBackend)
+    native.physx, native.rigid_body_view, native.captured_sessions = physx, rigid_body_view, None
+    return native
 
 
 @pytest.fixture(autouse=True)
@@ -150,7 +163,7 @@ def test_transforms_finish_dirty_kinematics_before_native_reads(manager, monkeyp
     poses = wp.zeros(1, dtype=wp.transformf, device="cpu")
     backend._transforms.data.transforms = poses
     backend.backend = manager.backend
-    backend.backend.rigid_body_view = SimpleNamespace(read=lambda _: calls.append("read"))
+    backend.backend.rigid_body_view = SimpleNamespace(read_into=lambda _tt, _dst: calls.append("read"))
     sdp = SceneDataProvider(backend)
     monkeypatch.setattr(manager, "kinematics_dirty", True)
     sdp.get_transforms(SceneDataFormat.Transform())
@@ -224,20 +237,28 @@ def test_manager_attaches_and_releases_owned_ovstage(manager, monkeypatch, failu
     monkeypatch.setattr(stage_module, "create_ovstage", FakeStage)
     physx = FakePhysX()
     manager.backend.physx = physx
-    manager.backend.rigid_body_view = SimpleNamespace(destroy=lambda: events.append(("destroy_view",)))
+    manager.backend.rigid_body_view = SimpleNamespace(close=lambda: events.append(("destroy_view",)))
     monkeypatch.setattr(om_mod.OvPhysxView, "_close_all_for", lambda value: events.append(("close_views", value)))
+    usd_stage = Usd.Stage.CreateInMemory()
     if failure == "attach":
         with pytest.raises(RuntimeError, match=f"{failure} failed"):
-            manager.backend.load("#usda 1.0")
+            manager.backend.load(usd_stage)
     else:
-        manager.backend.load("#usda 1.0")
+        manager.backend.load(usd_stage)
     stage = stages[0]
     assert manager.backend.stage is stage
     manager.backend.close()
     manager.backend.close()
     assert events == [
         ("stage", "isaaclab.scene"),
-        ("populate", stage, "#usda 1.0", 1, om_mod.ovstage.PopulationDomain.RENDERING, True),
+        (
+            "populate",
+            stage,
+            usd_stage.GetRootLayer().ExportToString(),
+            1,
+            om_mod.ovstage.PopulationDomain.RENDERING,
+            True,
+        ),
         ("seal", 1),
         ("attach", stage, 1),
         ("wait_task", attach_task),
@@ -349,7 +370,7 @@ def test_manager_destroys_ovstage_when_population_fails(manager, monkeypatch):
     monkeypatch.setattr(stage_module, "create_ovstage", FakeStage)
 
     with pytest.raises(RuntimeError, match="population failed"):
-        manager.backend.load("#usda 1.0")
+        manager.backend.load(Usd.Stage.CreateInMemory())
     assert manager.backend.stage is None
 
     assert destroyed == ["isaaclab.scene"]
@@ -548,12 +569,14 @@ def test_scene_data_binding_is_deferred_until_requested(manager):
         finally:
             active = False
 
-    def bind(*, prim_paths):
+    def bind(*, prim_paths, tensor_type):
         assert prim_paths == expected_paths
-        return SimpleNamespace(count=2, prim_paths=prim_paths)
+        return SimpleNamespace(
+            count=2, prim_paths=prim_paths, tensor_type=tensor_type, shape=(2, 7), destroy=lambda: None
+        )
 
     runtime = SimpleNamespace(create_tensor_binding=bind, read_sync=read)
-    native = SimpleNamespace(physx=runtime, rigid_body_view=None)
+    native = _native_backend(runtime, None)
     backend = OvPhysxSceneDataBackend(manager)
     backend._defer_setup(native, "cpu", ())
     assert calls == []
@@ -575,11 +598,13 @@ def test_transforms_read_native_buffer_only_when_dirty(manager):
     paths = ["/World/envs/env_0/Cart", "/World/envs/env_1/Cart", "/World/envs/env_0/Pole"]
     reads = []
 
-    def read(dst):
+    def read_into(_tensor_type, dst):
         reads.append(dst.ptr)
         dst.assign(expected)
 
-    native = SimpleNamespace(physx=None, rigid_body_view=SimpleNamespace(count=len(paths), prim_paths=paths, read=read))
+    native = SimpleNamespace(
+        physx=None, rigid_body_view=SimpleNamespace(count=len(paths), prim_paths=paths, read_into=read_into)
+    )
 
     backend = module.OvPhysxSceneDataBackend(manager)
     publication = backend.transforms
@@ -618,12 +643,12 @@ def test_failed_rigid_read_is_retried(manager):
 
     from isaaclab.scene_data import SceneDataFormat, SceneDataProvider
 
-    def fail_read(dst):
+    def fail_read(_tensor_type, dst):
         raise RuntimeError("simulated read failure")
 
     backend = OvPhysxSceneDataBackend(manager)
     backend._transforms.data.transforms = wp.empty(1, dtype=wp.transformf, device="cpu")
-    backend.backend = SimpleNamespace(rigid_body_view=SimpleNamespace(read=fail_read))
+    backend.backend = SimpleNamespace(rigid_body_view=SimpleNamespace(read_into=fail_read))
     sdp = SceneDataProvider(backend)
 
     for _ in range(2):
@@ -637,7 +662,7 @@ def test_geometry_publication_distinguishes_undeclared_and_empty_scenes(manager,
     from isaaclab_ov.physics.ovphysx_manager import OvPhysxSceneDataBackend
 
     backend = OvPhysxSceneDataBackend(manager)
-    native = SimpleNamespace(physx=None, rigid_body_view=SimpleNamespace(count=0))
+    native = _native_backend(None, SimpleNamespace(count=0))
     backend.setup(native, "cpu", () if declared else None)
     if declared:
         assert backend.get_geometry_batches() == []
@@ -694,7 +719,7 @@ def test_deformable_only_setup_publishes_declared_geometry(manager, node_padding
             )
 
     backend = module.OvPhysxSceneDataBackend(manager)
-    native = SimpleNamespace(physx=NativePhysX(), rigid_body_view=SimpleNamespace(count=0))
+    native = _native_backend(NativePhysX(), SimpleNamespace(count=0))
     if node_padding:
         with pytest.raises(RuntimeError, match="node counts"):
             backend.setup(native, "cpu", entries)

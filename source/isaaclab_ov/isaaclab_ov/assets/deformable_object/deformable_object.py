@@ -419,8 +419,8 @@ class DeformableObject(BaseDeformableObject):
         root_pattern = re.sub(r"\{ENV_REGEX_NS\}", "*", root_path_expr)
         root_pattern = sim_utils.path_expr_to_glob(root_pattern)
         try:
-            self._root_physx_view = OvPhysxDeformableBodyView(
-                physx_instance,
+            self._root_physx_view = self._backend_manager.backend.create_view(
+                OvPhysxDeformableBodyView,
                 prim_paths=cloner.path.expand_env_pattern(root_pattern, plan),
                 device=self._device,
                 tensor_types=body_tensor_types,
@@ -454,8 +454,7 @@ class DeformableObject(BaseDeformableObject):
                 TT.DEFORMABLE_MATERIAL_BENDING_DAMPING,
             ]
             try:
-                self._material_physx_view = OvPhysxView(
-                    physx_instance,
+                self._material_physx_view = self._backend_manager.backend.create_view(
                     prim_paths=cloner.path.expand_env_pattern(material_pattern, plan),
                     device="cpu",
                     tensor_types=material_tensor_types,

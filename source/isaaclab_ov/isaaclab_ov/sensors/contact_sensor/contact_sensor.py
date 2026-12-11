@@ -244,7 +244,7 @@ class ContactSensor(BaseContactSensor):
                     "per body."
                 )
             pose_paths = self._contact_binding.sensor_paths
-            self._root_view = OvPhysxView(physx_instance, prim_paths=pose_paths, device=self._device)
+            self._root_view = self._backend_manager.backend.create_view(prim_paths=pose_paths, device=self._device)
             self._pose_binding = self._root_view.binding_for(TT.RIGID_BODY_POSE)
             if self._pose_binding.count != self._contact_binding.sensor_count:
                 raise RuntimeError(

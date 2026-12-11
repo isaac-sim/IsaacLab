@@ -51,6 +51,13 @@ from isaaclab_ov.assets.articulation.articulation_data import ArticulationData  
 from isaaclab_ov.physics import OvPhysxCfg, OvPhysxManager  # noqa: E402
 from isaaclab_ov.sim.schemas import PhysxJointCfg  # noqa: E402
 from isaaclab_ov.test.fixtures.views import MockOvPhysxBindingSet  # noqa: E402
+from isaaclab_ov.test.fixtures.views.captured_sessions import (  # noqa: E402
+    binding_values,
+    binding_write,
+    replays_only,
+    session_and_binding_writes,
+    session_write_then_binding_indices,
+)
 
 import isaaclab.sim as sim_utils  # noqa: E402
 import isaaclab.utils.math as math_utils  # noqa: E402
@@ -373,8 +380,8 @@ def scene(request: pytest.FixtureRequest) -> Iterator[_ArticulationScene]:
 
 
 def _read_binding_to_torch(articulation: Articulation, tensor_type: int, device: str | torch.device) -> torch.Tensor:
-    """Read an OVPhysX attribute on its native device and move it to *device*."""
-    return wp.to_torch(articulation.root_view.get_attribute(tensor_type)).to(device)
+    """Read an OVPhysX attribute straight from its TensorBinding on its native device and move it to *device*."""
+    return wp.to_torch(binding_values(articulation.root_view, tensor_type)).to(device)
 
 
 def _spawn_own_articulation(**cfg) -> Articulation:
@@ -562,9 +569,11 @@ def test_zero_dof_articulation_data_has_empty_joint_properties():
 def test_process_tendons_scopes_to_articulation_root():
     """Tendon discovery should ignore joints that live outside the current articulation subtree."""
     articulation = _make_articulation_shell()
-    stage_usda = _make_articulation_root_stage_usda()
+    layer = Sdf.Layer.CreateAnonymous("tendons.usda")
+    assert layer.ImportFromString(_make_articulation_root_stage_usda())
+    stage = Usd.Stage.Open(layer)
     articulation._backend_manager = OvPhysxManager(OvPhysxCfg())
-    articulation._backend_manager._stage_usda = stage_usda
+    articulation._backend_manager.backend = SimpleNamespace(usd_stage=stage)
     articulation._process_tendons()
 
     # the tendon is reported by its schema INSTANCE name, matching PhysX; scope leakage would
@@ -779,6 +788,350 @@ def test_heterogeneous_articulation_clone_indexed_state(device, variant, tmp_pat
                 binding.destroy()
 
 
+def _add_body(stage: Usd.Stage, path: str, z: float) -> None:
+    """Define a 1 kg rigid body at height ``z`` [m] with a cube collider."""
+    body = UsdGeom.Xform.Define(stage, path)
+    body.AddTranslateOp().Set((0.0, 0.0, z))
+    UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
+    UsdPhysics.MassAPI.Apply(body.GetPrim()).CreateMassAttr(1.0)
+    geometry = UsdGeom.Cube.Define(stage, f"{path}/Geometry")
+    geometry.AddScaleOp().Set((0.1, 0.1, 0.1))
+    UsdPhysics.CollisionAPI.Apply(geometry.GetPrim())
+
+
+def _chain_usd(path: Path, links: int) -> str:
+    """Write a fixed-base chain of ``links`` bodies joined by revolute joints; returns its USD path."""
+    stage = Usd.Stage.CreateInMemory()
+    robot = UsdGeom.Xform.Define(stage, "/Robot").GetPrim()
+    stage.SetDefaultPrim(robot)
+    UsdPhysics.ArticulationRootAPI.Apply(robot)
+    for link in range(links):
+        _add_body(stage, f"/Robot/Link{link}", 0.4 * link)
+    UsdPhysics.FixedJoint.Define(stage, "/Robot/Fixed").CreateBody1Rel().SetTargets(["/Robot/Link0"])
+    for link in range(1, links):
+        joint = UsdPhysics.RevoluteJoint.Define(stage, f"/Robot/Joint{link}")
+        joint.CreateBody0Rel().SetTargets([f"/Robot/Link{link - 1}"])
+        joint.CreateBody1Rel().SetTargets([f"/Robot/Link{link}"])
+        joint.CreateLocalPos0Attr((0.0, 0.0, 0.4))
+    usd_path = str(path / f"chain_{links}.usda")
+    stage.Export(usd_path)
+    return usd_path
+
+
+def _ball_slider_usd(path: Path) -> str:
+    """Write a fixed-base robot whose ``Ball`` joint frees two rotation axes, PhysX swing1 and swing2 (twist locked,
+    so their axis ordinals compact to 0 and 1), followed by a prismatic ``Slider``; returns its USD path."""
+    stage = Usd.Stage.CreateInMemory()
+    robot = UsdGeom.Xform.Define(stage, "/Robot").GetPrim()
+    stage.SetDefaultPrim(robot)
+    UsdPhysics.ArticulationRootAPI.Apply(robot)
+    for link, name in enumerate(("Base", "Tip", "Carriage")):
+        _add_body(stage, f"/Robot/{name}", 0.4 * link)
+    UsdPhysics.FixedJoint.Define(stage, "/Robot/Fixed").CreateBody1Rel().SetTargets(["/Robot/Base"])
+    ball = UsdPhysics.Joint.Define(stage, "/Robot/Ball")
+    for axis in ("transX", "transY", "transZ", "rotX"):  # a low limit above the high one locks the axis
+        limit = UsdPhysics.LimitAPI.Apply(ball.GetPrim(), axis)
+        limit.CreateLowAttr(1.0)
+        limit.CreateHighAttr(-1.0)
+    slider = UsdPhysics.PrismaticJoint.Define(stage, "/Robot/Slider")
+    slider.CreateAxisAttr("X")
+    for joint, parent, child in ((ball, "Base", "Tip"), (slider, "Tip", "Carriage")):
+        joint.CreateBody0Rel().SetTargets([f"/Robot/{parent}"])
+        joint.CreateBody1Rel().SetTargets([f"/Robot/{child}"])
+        joint.CreateLocalPos0Attr((0.0, 0.0, 0.4))
+    usd_path = str(path / "ball_slider.usda")
+    stage.Export(usd_path)
+    return usd_path
+
+
+@pytest.mark.parametrize("device", _CUDA_DEVICES)
+def test_session_reads_pad_shorter_articulations(device: str, tmp_path: Path) -> None:
+    """A view over articulations of different lengths and joint types reads and writes the binding's padded layout;
+    padding reads zero, a multi-axis joint's axes keep their order and a prismatic axis keeps its unit. A rigid-body
+    pose over the articulation roots reads and writes each root link's, as the binding does."""
+    sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0.0, 0.0, 0.0))
+    with build_simulation_context(device=device, sim_cfg=sim_cfg) as sim:
+        cfg = InteractiveSceneCfg(num_envs=1, env_spacing=2.0)
+        cfg.short = ArticulationCfg(
+            prim_path="{ENV_REGEX_NS}/Short",
+            spawn=sim_utils.UsdFileCfg(usd_path=_chain_usd(tmp_path, 2)),
+            actuators=_implicit(),
+        )
+        cfg.long = ArticulationCfg(
+            prim_path="{ENV_REGEX_NS}/Long",
+            spawn=sim_utils.UsdFileCfg(usd_path=_chain_usd(tmp_path, 3)),
+            init_state=ArticulationCfg.InitialStateCfg(pos=(1.0, 0.0, 0.0), joint_pos={".*": 0.3}),
+            actuators=_implicit(),
+        )
+        cfg.mixed = ArticulationCfg(
+            prim_path="{ENV_REGEX_NS}/Mixed",
+            spawn=sim_utils.UsdFileCfg(usd_path=_ball_slider_usd(tmp_path)),
+            init_state=ArticulationCfg.InitialStateCfg(pos=(2.0, 0.0, 0.0)),
+            actuators=_implicit(),
+        )
+        scene = InteractiveScene(cfg)
+        sim.reset()
+        sim.step()
+        roots = [scene[name].root_view.prim_paths[0] for name in ("short", "long", "mixed")]
+        view = sim.backend_manager.backend.create_view(prim_paths=roots, device=device)
+        try:
+            # A distinct position per DOF, so a swapped axis or a scaled linear axis shows; padding stays zero.
+            positions = np.zeros(tuple(view.binding_for(TT.DOF_POSITION).shape), dtype=np.float32)
+            for row, name in enumerate(("short", "long", "mixed")):
+                for dof in range(scene[name].num_joints):
+                    positions[row, dof] = (0.1 * (row + 1) + 0.02 * (dof + 1)) * (-1) ** dof
+            # The session writes land as the binding writes of the same distinct values do.
+            for tensor_type in (TT.DOF_POSITION, TT.DOF_POSITION_TARGET, TT.DOF_ACTUATION_FORCE):
+                start = binding_values(view, tensor_type)
+                written, expected = session_and_binding_writes(
+                    view, tensor_type, start, wp.array(positions, device=device)
+                )
+                _assert_write_matches(written, expected, f"padded {tensor_type.name}")
+            binding_write(view, TT.DOF_POSITION, wp.array(positions, device=device))
+            # Over the roots, a rigid-body pose is each root link's.
+            for tensor_type in (TT.LINK_POSE, TT.LINK_VELOCITY, TT.DOF_POSITION, TT.DOF_VELOCITY, TT.RIGID_BODY_POSE):
+                expected = binding_values(view, tensor_type)
+                replayed = wp.zeros_like(expected)
+                view.read_into(tensor_type, replayed)  # captures the read
+                replayed.fill_(-1.0)  # the replay must write the padding too
+                with replays_only(view, tensor_type):
+                    view.read_into(tensor_type, replayed)
+                _assert_session_matches(wp.to_torch(replayed), wp.to_torch(expected), tensor_type, tensor_type.name)
+            # Last: a root write refreshes no link poses, so the link reads above would see stale links after it.
+            start = binding_values(view, TT.RIGID_BODY_POSE)
+            lifted = wp.from_torch(
+                wp.to_torch(start) + torch.tensor([0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0], device=device)
+            )
+            written, expected = session_and_binding_writes(view, TT.RIGID_BODY_POSE, start, lifted)
+            _assert_write_matches(written, expected, "root RIGID_BODY_POSE")
+        finally:
+            view.close()
+
+
+@pytest.mark.parametrize("device", _CUDA_DEVICES)
+def test_session_reads_record_into_the_callers_graph(device: str) -> None:
+    """Reads and a write made inside the caller's capture, after a warmup call, are recorded into the caller's graph:
+    each replay writes the joint targets its source then holds, and refreshes the destinations after the work captured
+    before them, after a step and after a joint write."""
+    sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device)
+    with build_simulation_context(device=device, sim_cfg=sim_cfg) as sim:
+        cfg = InteractiveSceneCfg(num_envs=2, env_spacing=2.0)
+        cfg.robot = ArticulationCfg(
+            prim_path="{ENV_REGEX_NS}/Robot", spawn=sim_utils.UsdFileCfg(usd_path=str(_FIXTURE)), actuators=_implicit()
+        )
+        scene = InteractiveScene(cfg)
+        sim.reset()
+        robot = scene["robot"]
+        view = robot.root_view
+        tensor_types = (TT.DOF_POSITION, TT.LINK_POSE, TT.JACOBIAN)
+        replayed = {tensor_type: wp.zeros_like(binding_values(view, tensor_type)) for tensor_type in tensor_types}
+        for tensor_type in tensor_types:  # the warmup step reads outside any capture
+            view.read_into(tensor_type, replayed[tensor_type])
+        targets = wp.clone(binding_values(view, TT.DOF_POSITION_TARGET))
+        view.set_attribute(TT.DOF_POSITION_TARGET, targets)  # and writes outside any capture
+        stream = wp.Stream(device)
+        with wp.ScopedStream(stream), wp.ScopedCapture(device=device) as capture:
+            view.set_attribute(TT.DOF_POSITION_TARGET, targets)
+            for tensor_type in tensor_types:
+                replayed[tensor_type].fill_(-7.0)  # captured before the read, which must land after it
+                view.read_into(tensor_type, replayed[tensor_type])
+        for change in ("step", "joint write"):
+            if change == "step":
+                sim.step()
+            else:
+                robot.write_joint_position_to_sim_index(position=robot.data.joint_pos.torch + 0.1)
+                with wp.ScopedStream(stream):
+                    sim.forward()  # the caller refreshes the kinematics on its replay stream before launching
+            wp.to_torch(targets).add_(0.1)  # the replay writes the targets the source holds now
+            wp.capture_launch(capture.graph, stream=stream)
+            wp.synchronize_stream(stream)
+            written = wp.to_torch(binding_values(view, TT.DOF_POSITION_TARGET))
+            _assert_write_matches(written, wp.to_torch(targets), f"DOF_POSITION_TARGET after a {change}")
+            for tensor_type in tensor_types:
+                expected = wp.to_torch(binding_values(view, tensor_type))
+                name = f"{tensor_type.name} after a {change}"
+                _assert_session_matches(wp.to_torch(replayed[tensor_type]), expected, tensor_type, name)
+        # A read that never ran outside any capture is refused before its setup, which a capture cannot record.
+        cold = wp.zeros_like(binding_values(view, TT.DOF_VELOCITY))
+        with pytest.raises(RuntimeError, match="must run outside a CUDA graph capture"):
+            with wp.ScopedStream(stream), wp.ScopedCapture(device=device):
+                view.read_into(TT.DOF_VELOCITY, cold)
+
+
+@pytest.mark.parametrize("device", _CUDA_DEVICES)
+def test_session_writes_act_as_binding_writes(device: str) -> None:
+    """A replayed session write acts on the simulation as the binding write does: the link poses and velocities after a
+    kinematic refresh, and the state two steps later, match for every write type, an external wrench included."""
+    sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device)
+    with build_simulation_context(device=device, sim_cfg=sim_cfg) as sim:
+        cfg = InteractiveSceneCfg(num_envs=2, env_spacing=3.0)
+        cfg.robot = ArticulationCfg(
+            prim_path="{ENV_REGEX_NS}/Robot",
+            spawn=sim_utils.UsdFileCfg(usd_path=str(_FIXTURE)),
+            actuators=_implicit(),
+            init_state=ArticulationCfg.InitialStateCfg(pos=(0.0, 0.0, 1.0)),
+        )
+        scene = InteractiveScene(cfg)
+        sim.reset()
+        sim.step()
+        manager, view = sim.backend_manager, scene["robot"].root_view
+        state_types = (TT.ROOT_POSE, TT.ROOT_VELOCITY, TT.DOF_POSITION, TT.DOF_VELOCITY)
+        written_types = (TT.DOF_POSITION_TARGET, TT.DOF_VELOCITY_TARGET, TT.DOF_ACTUATION_FORCE)
+        snapshot = {t: wp.clone(binding_values(view, t)) for t in (*written_types, *state_types)}
+
+        def restore() -> None:
+            for tensor_type, values in snapshot.items():
+                binding_write(view, tensor_type, values)
+            manager.kinematics_dirty = True
+            manager.update_kinematics()
+
+        def observe() -> dict[str, torch.Tensor]:
+            wp.synchronize_device(device)
+            observed = (*state_types, TT.LINK_POSE, TT.LINK_VELOCITY)
+            return {t.name: wp.to_torch(binding_values(view, t)).clone() for t in observed}
+
+        for tensor_type in written_types:
+            values = _shifted(snapshot[tensor_type], 0.3)
+            restore()
+            view.set_attribute(tensor_type, values)  # captures, so the arm below replays
+            observed = {}
+            for arm in ("binding", "session"):
+                restore()
+                if arm == "binding":
+                    binding_write(view, tensor_type, values)
+                else:
+                    view.set_attribute(tensor_type, values)
+                manager.kinematics_dirty = True
+                manager.update_kinematics()
+                after_refresh = observe()
+                sim.step()
+                sim.step()
+                observed[arm] = {"refresh": after_refresh, "steps": observe()}
+            for phase in ("refresh", "steps"):
+                for name, expected in observed["binding"][phase].items():
+                    torch.testing.assert_close(
+                        observed["session"][phase][name],
+                        expected,
+                        atol=1e-5,
+                        rtol=1e-5,
+                        msg=f"{tensor_type.name} write, {name} after the {phase}",
+                    )
+        # An external wrench applies for one step: it is written before each step, as the asset writes it.
+        wrench = torch.zeros(tuple(view.binding_for(TT.LINK_WRENCH).shape), device=device)
+        rows = wrench.view(-1, 9)  # force, torque, world application point
+        rows[:, 2], rows[:, 5] = 20.0, 0.5
+        rows[:, 6:9] = wp.to_torch(binding_values(view, TT.LINK_POSE)).view(-1, 7)[:, :3]
+        wrench = wp.from_torch(wrench)
+        view.set_attribute(TT.LINK_WRENCH, wrench)  # captures, so the arm below replays
+        observed = {}
+        for arm in ("binding", "session"):
+            restore()
+            for _ in range(2):
+                if arm == "binding":
+                    binding_write(view, TT.LINK_WRENCH, wrench)
+                else:
+                    view.set_attribute(TT.LINK_WRENCH, wrench)
+                sim.step()
+            observed[arm] = observe()
+        for name, expected in observed["binding"].items():
+            torch.testing.assert_close(
+                observed["session"][name], expected, atol=1e-5, rtol=1e-5, msg=f"LINK_WRENCH write, {name}"
+            )
+        # A centre-of-mass write makes the wrench write capture again, as ovphysx requires, so it still acts as the
+        # binding's.
+        coms = wp.clone(binding_values(view, TT.BODY_COM_POSE))
+        shifted_coms = wp.clone(coms)
+        wp.to_torch(shifted_coms).view(-1, 7)[:, 0] += 0.05
+        view.set_attribute(TT.BODY_COM_POSE, shifted_coms)
+        observed = {}
+        for arm in ("binding", "session"):
+            restore()
+            for _ in range(2):
+                if arm == "binding":
+                    binding_write(view, TT.LINK_WRENCH, wrench)
+                else:
+                    view.set_attribute(TT.LINK_WRENCH, wrench)
+                sim.step()
+            observed[arm] = observe()
+        for name, expected in observed["binding"].items():
+            torch.testing.assert_close(
+                observed["session"][name], expected, atol=1e-5, rtol=1e-5, msg=f"LINK_WRENCH after a COM write, {name}"
+            )
+        view.set_attribute(TT.BODY_COM_POSE, coms)
+        restore()
+
+
+@pytest.mark.parametrize("device", _CUDA_DEVICES)
+def test_masked_state_writes_keep_the_unselected_joint_forces(device: str) -> None:
+    """A root or joint state write by mask, then a kinematic refresh, leave the incoming joint forces of the
+    environments it does not select, and of another articulation, as the last step computed them: the refresh clears
+    them only for the written environments (a session commit of articulation state would write every articulation)."""
+    with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
+        robots = [
+            _spawn_island(name, _IslandCfg(_implicit()), y_offset) for name, y_offset in (("A", 0.0), ("B", 10.0))
+        ]
+        sim.reset()
+        for robot in robots:
+            robot.set_joint_position_target_index(target=robot.data.joint_pos.torch + 0.5)
+        written, first = robots[0], wp.array([True, False], dtype=wp.bool, device=device)
+        writes = {
+            "root pose": lambda: written.write_root_link_pose_to_sim_mask(
+                root_pose=written.data.root_link_pose_w.torch.clone(), env_mask=first
+            ),
+            "joint position": lambda: written.write_joint_position_to_sim_mask(
+                position=written.data.joint_pos.torch.clone(), env_mask=first
+            ),
+        }
+        for name, write in writes.items():
+            for _ in range(10):
+                for robot in robots:
+                    robot.write_data_to_sim()
+                sim.step()
+                for robot in robots:
+                    robot.update(sim.get_physics_dt())
+            forces = [wp.to_torch(binding_values(r.root_view, TT.LINK_INCOMING_JOINT_FORCE)).clone() for r in robots]
+            assert forces[0][1].abs().max() > 1.0, "the links hang under gravity, so their joints carry load"
+            write()
+            sim.forward()
+            after = [wp.to_torch(binding_values(r.root_view, TT.LINK_INCOMING_JOINT_FORCE)) for r in robots]
+            torch.testing.assert_close(after[0][1], forces[0][1], msg=f"{name}: the unselected environment")
+            torch.testing.assert_close(after[1], forces[1], msg=f"{name}: the other articulation")
+
+
+@pytest.mark.parametrize("device", _CUDA_DEVICES)
+def test_session_kinematic_reads_follow_joint_writes(device: str) -> None:
+    """The asset's Jacobian and mass matrix, which session reads serve, each see a joint write with no step in between.
+
+    A binding read refreshes the kinematics itself; a session read does not, so the asset data refreshes them first, as
+    for link poses. The test builds its own scene: on the module scene it passed with that refresh removed once other
+    tests had run first. The fixture's joints all sit at the origin, so with every axis along Y the mass matrix would
+    not depend on the joint angles; the elbows turn about Z instead, which makes it depend on theirs.
+    """
+    sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device)
+    with build_simulation_context(device=device, sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
+        # Without joint or body ordering, the asset's buffers hold the binding's layout.
+        island = replace(_ISLANDS["dynamics"], joint_ordering=None, body_ordering=None)
+        articulation = _spawn_island("dynamics", island, y_offset=0.0)
+        stage = sim_utils.get_current_stage()
+        for env_index in range(island.num_envs):
+            for side in ("left", "right"):
+                elbow = f"/World/dynamics/Env_{env_index}/Robot/{side}_elbow"
+                UsdPhysics.RevoluteJoint.Get(stage, elbow).GetAxisAttr().Set("Z")
+        sim.reset()
+        data = articulation.data
+        elbows = [articulation.joint_names.index(f"{side}_elbow") for side in ("left", "right")]
+        for tensor_type, read in ((TT.JACOBIAN, "body_com_jacobian_w"), (TT.MASS_MATRIX, "mass_matrix")):
+            before = getattr(data, read).torch.clone()
+            joints = data.joint_pos.torch.clone()
+            joints[:, elbows] += 0.5
+            articulation.write_joint_position_to_sim_index(position=joints)
+            after = getattr(data, read).torch.clone()
+            change = (after - before).abs().max().item()
+            assert change > 1e-3, f"{read}: the read after the joint write kept the old kinematics (change {change})"
+            expected = wp.to_torch(binding_values(articulation.root_view, tensor_type))
+            torch.testing.assert_close(after.reshape(expected.shape), expected, atol=0.0, rtol=0.0, msg=read)
+
+
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
 @pytest.mark.parametrize(
     ("init_state", "match"),
@@ -861,6 +1214,189 @@ def test_articulation_initialization_and_partial_state(scene: _ArticulationScene
     torch.testing.assert_close(
         wp.to_torch(articulation.root_view.get_attribute(TT.DOF_POSITION)), expected_backend, rtol=0.0, atol=0.0
     )
+
+
+@pytest.mark.parametrize("scene", _CUDA_DEVICES, indirect=True)
+@pytest.mark.parametrize(
+    "tensor_type",
+    [
+        TT.ROOT_POSE,
+        TT.ROOT_VELOCITY,
+        TT.LINK_POSE,
+        TT.LINK_VELOCITY,
+        TT.LINK_ACCELERATION,
+        TT.LINK_INCOMING_JOINT_FORCE,
+        TT.DOF_POSITION,
+        TT.DOF_VELOCITY,
+        TT.JACOBIAN,
+        TT.MASS_MATRIX,
+    ],
+)
+def test_session_reads_match_bindings(scene: _ArticulationScene, tensor_type: int) -> None:
+    """A session read fills ``read_into`` with the binding's values, rows and lanes, and refreshes them on later
+    reads after steps and writes."""
+    replayed = {}
+    for name, articulation in scene.islands.items():  # the first read builds (and captures) each read
+        replayed[name] = wp.zeros_like(binding_values(articulation.root_view, tensor_type))
+        articulation.root_view.read_into(tensor_type, replayed[name])
+    for _ in range(3):
+        scene.sim.step()
+    floating = scene.islands["floating"]
+    pose = floating.data.default_root_pose.torch.clone()
+    pose[:, 2] += 0.25
+    floating.write_root_pose_to_sim_index(root_pose=pose)
+    joints = floating.data.joint_pos.torch.clone()
+    joints[:, 1] += 0.2
+    floating.write_joint_position_to_sim_index(position=joints)
+    expected = {}
+    for name, articulation in scene.islands.items():
+        view = articulation.root_view
+        # This read, right after the writes, replays the read captured above.
+        with replays_only(view, tensor_type):
+            view.read_into(tensor_type, replayed[name])
+        expected[name] = binding_values(view, tensor_type)
+    for name in scene.islands:
+        _assert_session_matches(wp.to_torch(replayed[name]), wp.to_torch(expected[name]), tensor_type, name)
+
+
+@pytest.mark.parametrize("scene", _CUDA_DEVICES, indirect=True)
+@pytest.mark.parametrize(
+    "tensor_type",
+    [TT.DOF_POSITION_TARGET, TT.DOF_VELOCITY_TARGET, TT.DOF_ACTUATION_FORCE],
+)
+def test_session_writes_match_bindings(scene: _ArticulationScene, tensor_type: int) -> None:
+    """A session write leaves the engine as the binding write of the same values does: a whole write, a replay after
+    its source changes in place, a write from a second source and a replay from the first, a masked write, and its
+    replay after the source and the mask change in place. On one articulation and type, as neither changes them: a mask
+    that is not a contiguous bool array on the simulation device, or is empty, is refused; an indices write takes the
+    binding, after the session writes queued before it."""
+    once = tensor_type == TT.DOF_POSITION_TARGET
+    for name, articulation in scene.islands.items():
+        view = articulation.root_view
+        start = wp.clone(binding_values(view, tensor_type))
+        instances = view.binding_for(tensor_type).shape[0]
+
+        def check(case: str, values: wp.array, **kwargs) -> None:
+            written, expected = session_and_binding_writes(view, tensor_type, start, values, **kwargs)
+            _assert_write_matches(written, expected, f"{name}: {case}")
+
+        source = _shifted(start, 0.01)
+        check("whole write", source)
+        wp.copy(source, _shifted(start, 0.02))
+        check("replay after the source changed", source, replay=True)
+        check("second source", _shifted(start, 0.03))
+        check("replay from the first source", source, replay=True)
+        selected = wp.array([index == instances - 1 for index in range(instances)], dtype=wp.bool, device=start.device)
+        masked = _shifted(start, 0.04)
+        check("mask", masked, mask=selected)
+        wp.copy(masked, _shifted(start, 0.05))
+        wp.copy(selected, wp.array([index % 2 == 0 for index in range(instances)], dtype=wp.bool, device=start.device))
+        check("replay after the source and the mask changed", masked, mask=selected, replay=True)
+        if once:
+            once = False
+            strided = wp.array([True] * (2 * instances), dtype=wp.bool, device=start.device)[::2]
+            with pytest.raises(ValueError, match="contiguous array of one bool per binding instance"):
+                view.set_attribute(tensor_type, masked, mask=strided)
+            with pytest.raises(ValueError, match="contiguous array of one bool per binding instance"):
+                view.set_attribute(tensor_type, source, mask=wp.empty(0, dtype=wp.bool, device=start.device))
+            for refused in (
+                wp.array(selected.numpy().astype("uint8"), device=start.device),
+                wp.array(selected.numpy(), dtype=wp.bool, device="cpu"),
+            ):
+                with pytest.raises(ValueError, match="contiguous array of one bool per binding instance"):
+                    view.set_attribute(tensor_type, masked, mask=refused)
+            indices = wp.array([0], dtype=wp.int32, device=start.device)
+            written, expected = session_write_then_binding_indices(view, tensor_type, start, source, indices)
+            _assert_write_matches(written, expected, f"{name}: indices write after a session write")
+        binding_write(view, tensor_type, start)
+
+
+def _shifted(values: wp.array, amount: float) -> wp.array:
+    """A new array of ``values``, each element shifted by a distinct multiple of ``amount`` in ``[amount, 2 * amount)``
+    so a swapped row shows."""
+    shifted = wp.to_torch(values).clone()
+    ramp = torch.arange(shifted.numel(), device=shifted.device, dtype=shifted.dtype).reshape(shifted.shape)
+    shifted += amount * (1.0 + (ramp % 97) / 97)
+    return wp.from_torch(shifted)
+
+
+def _assert_write_matches(written: torch.Tensor, expected: torch.Tensor, name: str) -> None:
+    """Session and binding writes agree; a joint quantity the session holds per degree may round the last bit."""
+    torch.testing.assert_close(written, expected, atol=1e-6, rtol=1e-6, equal_nan=True, msg=name)
+
+
+def _assert_session_matches(replayed: torch.Tensor, expected: torch.Tensor, tensor_type: int, name: str) -> None:
+    """Session and binding values agree; joint quantities the session reports per degree may round the last bit."""
+    joint = tensor_type in (TT.DOF_POSITION, TT.DOF_VELOCITY)
+    rtol = 2.0**-22 if joint else 0.0
+    if joint:  # the likeliest cause of a mismatch is in the dependency
+        name += " (ovphysx still reports angular joint quantities in degrees? OvPhysxCapturedSessions._map_dof_rows)"
+    # The "tendon" island diverges to NaN on main too; both reads must then hold NaN at the same places.
+    torch.testing.assert_close(replayed, expected, atol=0.0, rtol=rtol, equal_nan=True, msg=name)
+
+
+@pytest.mark.parametrize("scene", _CUDA_DEVICES, indirect=True)
+@pytest.mark.parametrize("tensor_type", [TT.RIGID_BODY_POSE, TT.RIGID_BODY_VELOCITY, TT.RIGID_BODY_ACCELERATION])
+def test_session_rigid_body_reads_of_links_match_bindings(scene: _ArticulationScene, tensor_type: int) -> None:
+    """A rigid-body view over articulation links, as sensors attach to, reads them as links and matches the binding."""
+    articulation = scene.islands["floating"]
+    paths = [
+        f"/World/floating/Env_{env}/Robot/{body}"
+        for env in range(articulation.num_instances)
+        for body in BRANCHING_PHYSX_BODY_NAMES
+    ]
+    view = scene.sim.backend_manager.backend.create_view(prim_paths=paths, device=scene.device)
+    try:
+        expected = binding_values(view, tensor_type)
+        replayed = wp.zeros_like(expected)
+        view.read_into(tensor_type, replayed)  # captures the read
+        replayed.fill_(-1.0)
+        with replays_only(view, tensor_type):
+            view.read_into(tensor_type, replayed)
+        torch.testing.assert_close(wp.to_torch(replayed), wp.to_torch(expected), atol=0.0, rtol=0.0)
+    finally:
+        view.close()
+
+
+@pytest.mark.parametrize("scene", _CUDA_DEVICES, indirect=True)
+@pytest.mark.parametrize("tensor_type", [TT.RIGID_BODY_POSE, TT.RIGID_BODY_VELOCITY])
+def test_rigid_body_writes_to_links_take_the_binding(scene: _ArticulationScene, tensor_type: int) -> None:
+    """A rigid-body view over the floating robots' bases moves them as the binding write does: the session holds a
+    link's pose and velocity read-only, so the write stays on the binding."""
+    articulation = scene.islands["floating"]
+    base = BRANCHING_PHYSX_BODY_NAMES[0]
+    paths = [f"/World/floating/Env_{env}/Robot/{base}" for env in range(articulation.num_instances)]
+    view = scene.sim.backend_manager.backend.create_view(prim_paths=paths, device=scene.device)
+    try:
+        start = wp.clone(binding_values(view, tensor_type))
+        moved = wp.to_torch(start).clone()
+        moved[:, :3] += 0.3
+        written, expected = session_and_binding_writes(view, tensor_type, start, wp.from_torch(moved))
+        assert not torch.equal(expected, wp.to_torch(start)), "the binding write left the bases in place"
+        _assert_write_matches(written, expected, base)
+        binding_write(view, tensor_type, start)
+    finally:
+        view.close()
+
+
+@pytest.mark.parametrize("scene", _CUDA_DEVICES, indirect=True)
+def test_gravity_force_reads_follow_set_gravity(scene: _ArticulationScene) -> None:
+    """The gravity compensation force follows ``set_gravity``: its kernel takes the scene gravity of each launch, which
+    a captured read would keep from its capture."""
+    manager = scene.sim.backend_manager
+    view = scene.islands["dynamics"].root_view
+    forces = wp.zeros_like(binding_values(view, TT.GRAVITY_FORCE))
+    view.read_into(TT.GRAVITY_FORCE, forces)
+    assert wp.to_torch(forces).abs().max() > 0.0
+    try:
+        manager.set_gravity((0.0, 0.0, 0.0))
+        scene.sim.step()
+        view.read_into(TT.GRAVITY_FORCE, forces)
+        expected = wp.to_torch(binding_values(view, TT.GRAVITY_FORCE))
+        assert expected.abs().max() == 0.0
+        torch.testing.assert_close(wp.to_torch(forces), expected, atol=0.0, rtol=0.0)
+    finally:
+        manager.set_gravity(tuple(scene.sim.cfg.gravity))
 
 
 @pytest.mark.parametrize("scene", _ALL_DEVICES, indirect=True)
@@ -1768,6 +2304,9 @@ def test_root_link_vel_w_refreshes_fk_before_body_com_vel_w_read(scene: _Articul
         with monkeypatch.context() as patch:
             physx = Mock(wraps=scene.sim.backend_manager.backend.physx)
             patch.setattr(scene.sim.backend_manager.backend, "physx", physx)
+            sessions = scene.sim.backend_manager.backend.captured_sessions
+            if sessions is not None:  # a CUDA scene refreshes through its captured sessions
+                patch.setattr(sessions, "_physx", physx)
             if render_first:
                 scene.sim.backend_manager.pre_render()
             articulation.data.root_link_vel_w

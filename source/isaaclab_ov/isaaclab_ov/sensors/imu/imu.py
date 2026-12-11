@@ -18,7 +18,6 @@ from isaaclab.sim.utils.queries import path_expr_to_glob
 from isaaclab.utils.warp import memory as memory_kernels
 
 import isaaclab_ov.tensor_types as TT
-from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView
 
 from .imu_data import ImuData
 
@@ -129,7 +128,7 @@ class Imu(BaseImu):
         # Translate the regex-style path expression to an ovphysx fnmatch glob.
         pattern = path_expr_to_glob(self._rigid_parent_expr)
 
-        self._root_view = OvPhysxView(physx_instance, pattern=pattern, device=self._device)
+        self._root_view = self._backend_manager.backend.create_view(pattern=pattern, device=self._device)
         self._pose_binding = self._root_view.binding_for(TT.RIGID_BODY_POSE)
         self._vel_binding = self._root_view.binding_for(TT.RIGID_BODY_VELOCITY)
         self._com_binding = self._root_view.binding_for(TT.RIGID_BODY_COM_POSE)

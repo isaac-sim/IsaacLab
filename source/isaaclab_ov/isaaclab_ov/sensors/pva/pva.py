@@ -108,7 +108,7 @@ class Pva(BasePva):
         # Translate the regex-style path expression to an ovphysx fnmatch glob.
         pattern = path_expr_to_glob(self._rigid_parent_expr)
 
-        self._root_view = OvPhysxView(physx_instance, pattern=pattern, device=self._device)
+        self._root_view = self._backend_manager.backend.create_view(pattern=pattern, device=self._device)
         self._num_bodies = self._root_view.binding_for(TT.RIGID_BODY_POSE).count
 
         self._check_env_count(self._num_bodies, pattern)

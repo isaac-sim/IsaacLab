@@ -139,7 +139,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         pattern = path_expr_to_glob(pattern)
 
         paths = cloner.path.expand_env_pattern(pattern, self._sim.get_clone_plan())
-        self._root_view = OvPhysxView(physx_instance, prim_paths=paths, device=self._device)
+        self._root_view = self._backend_manager.backend.create_view(prim_paths=paths, device=self._device)
         self._wrench_binding = self._root_view.binding_for(TT.LINK_INCOMING_JOINT_FORCE)
         if self._wrench_binding.body_count == 0 or self._wrench_binding.count == 0:
             raise RuntimeError(f"Joint wrench sensor matched zero bodies at '{self.cfg.prim_path}'.")

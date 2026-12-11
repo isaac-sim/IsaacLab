@@ -239,7 +239,7 @@ class FrameTransformer(BaseFrameTransformer):
 
         for body_slot, tracked_path in enumerate(tracked_prim_paths):
             pattern = path_expr_to_glob(tracked_path)
-            view = OvPhysxView(physx_instance, pattern=pattern, device=self._device)
+            view = self._backend_manager.backend.create_view(pattern=pattern, device=self._device)
             try:
                 binding = view.binding_for(TT.RIGID_BODY_POSE)
             except OvPhysxView.AttributeUnavailable as exc:
