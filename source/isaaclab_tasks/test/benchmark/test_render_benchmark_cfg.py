@@ -26,6 +26,7 @@ from isaaclab.app import validate_launch
 from isaaclab.envs import DirectRLEnv
 from isaaclab.sim.schemas import MassCfg, UsdPhysicsCollisionCfg, UsdPhysicsRigidBodyCfg
 from isaaclab.utils import replace
+from isaaclab.utils.math import convert_camera_frame_orientation_convention, quat_apply
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.benchmark.render_benchmark.render_benchmark_env import RenderBenchmarkEnv
@@ -76,7 +77,7 @@ def test_benchmark_mode_from_environment(monkeypatch, mode):
 )
 def test_render_mode_rejects_rendering_before_direct_pose(monkeypatch, mode, lazy_sensor_update, error):
     """Direct posing requires camera rendering to follow the joint writes."""
-    cfg = replace(_load_cfg(), benchmark_mode=mode)
+    cfg = replace(resolve_presets(_load_cfg(), selected=()), benchmark_mode=mode)
     cfg.scene.lazy_sensor_update = lazy_sensor_update
 
     def initialize(self, *args, **kwargs):
@@ -95,13 +96,15 @@ def test_render_mode_rejects_rendering_before_direct_pose(monkeypatch, mode, laz
 
 @pytest.mark.parametrize("mode", [None, "render", "physics_render"])
 def test_benchmark_mode_orders_joint_updates_and_rendering(mode):
-    """Direct poses follow physics; actuator targets precede it, and both render last."""
+    """Direct poses follow physics; actuator targets precede it. The camera and lidar are read last."""
     events = Mock()
     articulation = events.articulation
     articulation.data.default_joint_pos.torch = torch.zeros(1, 2)
     articulation.data.soft_joint_pos_limits.torch = torch.tensor([[[-1.0, 1.0], [-1.0, 1.0]]])
     camera_data = Mock()
     type(camera_data).output = PropertyMock(side_effect=lambda: events.render())
+    lidar = Mock()
+    type(lidar).data = PropertyMock(side_effect=lambda: events.capture_lidar())
     env = SimpleNamespace(
         cfg=replace(_load_cfg(), benchmark_mode=mode, write_image_to_file=False),
         sim=events.sim,
@@ -110,7 +113,8 @@ def test_benchmark_mode_orders_joint_updates_and_rendering(mode):
         _anim_time=0.0,
         _anim_phases={"robot": torch.zeros(1, 2)},
         scene=SimpleNamespace(articulations={"robot": articulation}),
-        _tiled_camera=SimpleNamespace(data=camera_data),
+        _cameras=[SimpleNamespace(data=camera_data)],
+        _lidar=lidar,
     )
     for name in ("_animation_targets", "_request_joint_targets", "_pose_joints_directly"):
         setattr(env, name, partial(getattr(RenderBenchmarkEnv, name), env))
@@ -126,6 +130,7 @@ def test_benchmark_mode_orders_joint_updates_and_rendering(mode):
             "articulation.write_joint_velocity_to_sim_index",
             "sim.forward",
             "render",
+            "capture_lidar",
         ]
         velocity = articulation.write_joint_velocity_to_sim_index.call_args.kwargs["velocity"]
         assert torch.equal(velocity, torch.zeros_like(velocity))
@@ -134,9 +139,62 @@ def test_benchmark_mode_orders_joint_updates_and_rendering(mode):
             "articulation.actuators.target_command.set_position_index",
             "physics",
             "render",
+            "capture_lidar",
         ]
     else:
-        assert [entry[0] for entry in events.mock_calls] == ["physics", "render"]
+        assert [entry[0] for entry in events.mock_calls] == ["physics", "render", "capture_lidar"]
+
+
+@pytest.mark.parametrize("num_cameras", [-1, 0, 3])
+def test_num_cameras_copies_the_configured_camera(monkeypatch, num_cameras):
+    """Extra cameras copy the camera, overrides included, onto their own prims; zero removes the camera."""
+    cfg = resolve_presets(_load_cfg(), selected=("ovrtx", "lidar_solid_state"))
+    cfg.num_cameras = num_cameras
+    cfg.scene.tiled_camera.update_period = 1.0 / 30.0
+    camera = cfg.scene.tiled_camera
+
+    def initialize(self, cfg, *args, **kwargs):
+        # Like InteractiveScene, every scene entry that is not None becomes a scene element.
+        self.scene = {name: entry for name, entry in vars(cfg.scene).items() if entry is not None}
+
+    monkeypatch.setattr(DirectRLEnv, "__init__", initialize)
+    monkeypatch.setattr(DirectRLEnv, "close", Mock())
+
+    if num_cameras < 0:
+        with pytest.raises(ValueError, match="num_cameras"):
+            RenderBenchmarkEnv(cfg)
+        return
+    env = RenderBenchmarkEnv(cfg)
+
+    assert [entry.prim_path for entry in env._cameras] == ["{ENV_REGEX_NS}/Camera" + s for s in ("", "1", "2")][
+        :num_cameras
+    ]
+    for entry in env._cameras:
+        assert entry.data_types == camera.data_types
+        assert entry.update_period == pytest.approx(1.0 / 30.0)
+        # Equal renderer configurations share one renderer.
+        assert entry.renderer_cfg == camera.renderer_cfg
+    assert (cfg.scene.tiled_camera is None) == (num_cameras == 0)
+    assert env._lidar is cfg.scene.lidar
+
+
+def test_lidar_presets_aim_their_scans_at_the_workspace(render_benchmark_presets):
+    """There is no lidar by default. The rotary lidar sweeps the horizon and the solid-state lidar shares the
+    camera's view; lidar prims look along local ``-Z`` with ``+Y`` up, as the Cartpole lidar's mount does."""
+    lidar_presets = render_benchmark_presets["scene.lidar"]
+    rotary, solid_state = lidar_presets["lidar_rotary"], lidar_presets["lidar_solid_state"]
+    camera = render_benchmark_presets["scene.tiled_camera"]["default"]
+
+    assert lidar_presets["default"] is None
+    assert (rotary.scan_type, rotary.instant_lidar, rotary.num_rays()) == ("rotary", False, 16 * 360)
+    assert (solid_state.scan_type, solid_state.instant_lidar, solid_state.num_rays()) == ("solidState", True, 81 * 25)
+    up = quat_apply(torch.tensor([rotary.offset.rot]), torch.tensor([[0.0, 1.0, 0.0]]))
+    torch.testing.assert_close(up, torch.tensor([[0.0, 0.0, 1.0]]))
+    camera_rot = convert_camera_frame_orientation_convention(
+        torch.tensor([camera.offset.rot]), origin="world", target="opengl"
+    )
+    torch.testing.assert_close(torch.tensor([solid_state.offset.rot]), camera_rot, atol=1e-3, rtol=0.0)
+    assert solid_state.offset.pos == camera.offset.pos
 
 
 @pytest.mark.parametrize(

@@ -27,7 +27,7 @@ from .measurements import (
     TestPhase,
 )
 from .recorders import CPUInfoRecorder, GPUInfoRecorder, MemoryInfoRecorder, VersionInfoRecorder
-from .stepping import PHYSICS_PROFILE_SCOPE, RENDER_PROFILE_SCOPE
+from .stepping import PROFILE_SCOPE_PREFIXES
 
 if TYPE_CHECKING:
     from .schema import (
@@ -190,7 +190,7 @@ def _measurements_from_bundle(
 
     projected = _runtime_measurements(bundle.runtime)
     extra = bundle.extra or {}
-    for prefix, scope in (("physics", PHYSICS_PROFILE_SCOPE), ("render", RENDER_PROFILE_SCOPE)):
+    for prefix, scope in PROFILE_SCOPE_PREFIXES.items():
         for statistic in ("mean", "std", "max"):
             if (key := f"{prefix}_{statistic}_ms") in extra:
                 projected["runtime"].append(

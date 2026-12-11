@@ -15,6 +15,7 @@ import torch
 
 from isaaclab.envs import DirectRLEnv
 from isaaclab.sensors import save_images_to_file
+from isaaclab.utils import replace
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation
@@ -37,12 +38,14 @@ class RenderBenchmarkEnv(DirectRLEnv):
     def __init__(self, cfg: RenderBenchmarkFrankaCabinetEnvCfg, render_mode: str | None = None, **kwargs):
         if cfg.benchmark_mode == "render" and not cfg.scene.lazy_sensor_update:
             raise ValueError("Render benchmark mode requires scene.lazy_sensor_update=True to render the direct pose.")
+        camera_names = _add_cameras(cfg)
         # Per-(env, joint) sinusoid phases [rad] and the elapsed animation time [s]. The phases
         # are filled on the first step; see :meth:`_sample_animation_phases`.
         self._anim_phases: dict[str, torch.Tensor] | None = None
         self._anim_time: float = 0.0
         super().__init__(cfg, render_mode, **kwargs)
-        self._tiled_camera = self.scene["tiled_camera"]
+        self._cameras = [self.scene[name] for name in camera_names]
+        self._lidar = self.scene["lidar"] if cfg.scene.lidar is not None else None
 
     # --- joint animation -----------------------------------------------------
 
@@ -113,12 +116,14 @@ class RenderBenchmarkEnv(DirectRLEnv):
             self._pose_joints_directly()
             self.sim.forward()
 
-        # Sensor buffers update lazily, so reading the camera's data is what drives the render.
-        # This access is the work the benchmark measures: keep it unconditional even when no
+        # Sensor buffers update lazily, so reading each sensor's data is what drives its render.
+        # These reads are the work the benchmark measures: keep them unconditional even when no
         # image is written, or the profile records a scene that was never rendered.
-        output = self._tiled_camera.data.output
-        if self.cfg.write_image_to_file:
-            self._write_camera_image(output)
+        outputs = [camera.data.output for camera in self._cameras]
+        if self._lidar is not None:
+            self._lidar.data
+        if self.cfg.write_image_to_file and outputs:
+            self._write_camera_image(outputs[0])
         return {"policy": torch.zeros((self.num_envs, 1), device=self.device)}
 
     def _write_camera_image(self, output: dict) -> None:
@@ -151,3 +156,29 @@ class RenderBenchmarkEnv(DirectRLEnv):
     def _get_dones(self):
         time_out = self.episode_length_buf >= self.max_episode_length - 1
         return torch.zeros_like(time_out), time_out
+
+
+def _add_cameras(cfg: RenderBenchmarkFrankaCabinetEnvCfg) -> list[str]:
+    """Give the scene :attr:`~RenderBenchmarkFrankaCabinetEnvCfg.num_cameras` copies of ``scene.tiled_camera``.
+
+    The copies keep the camera's settings, including any command-line overrides, and get their own prims.
+    ``num_cameras=0`` removes the camera.
+
+    Args:
+        cfg: Environment configuration, changed in place before the scene is built.
+
+    Returns:
+        Scene names of the cameras, the original ``tiled_camera`` first.
+
+    Raises:
+        ValueError: If :attr:`~RenderBenchmarkFrankaCabinetEnvCfg.num_cameras` is negative.
+    """
+    if cfg.num_cameras < 0:
+        raise ValueError(f"num_cameras must be zero or more, got {cfg.num_cameras}.")
+    if cfg.num_cameras == 0:
+        cfg.scene.tiled_camera = None
+        return []
+    camera = cfg.scene.tiled_camera
+    for index in range(1, cfg.num_cameras):
+        setattr(cfg.scene, f"tiled_camera_{index}", replace(camera, prim_path=f"{camera.prim_path}{index}"))
+    return ["tiled_camera"] + [f"tiled_camera_{index}" for index in range(1, cfg.num_cameras)]

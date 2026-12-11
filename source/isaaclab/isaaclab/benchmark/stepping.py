@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import time
 import warnings
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from functools import wraps
 from typing import TYPE_CHECKING, Any
@@ -34,12 +34,60 @@ PHYSICS_PROFILE_SCOPE = "IsaacLab::Physics::step"
 RENDER_PROFILE_SCOPE = "IsaacLab::Renderer::render"
 """Scope name for benchmark render timings [ms], excluding scene updates and output readback."""
 
+LIDAR_PROFILE_SCOPE = "IsaacLab::Renderer::render_lidar"
+"""Scope name for benchmark lidar capture timings [ms], including the point-cloud copy into the sensor."""
+
+TRANSFORMS_PROFILE_SCOPE = "IsaacLab::Renderer::update_transforms"
+"""Scope name for benchmark renderer transform-update timings [ms].
+
+A renderer records one sample each time the scene state is published, including calls that upload
+nothing because no transform changed.
+"""
+
+ENVIRONMENT_STEP_PROFILE_SCOPE = "IsaacLab::Env::step"
+"""Scope name for benchmark environment-step timings [ms].
+
+The samples recorded before an environment-step sample, and after the previous one, belong to that step.
+"""
+
+PROFILE_SCOPE_PREFIXES = {
+    "physics": PHYSICS_PROFILE_SCOPE,
+    "render": RENDER_PROFILE_SCOPE,
+    "render_lidar": LIDAR_PROFILE_SCOPE,
+    "update_transforms": TRANSFORMS_PROFILE_SCOPE,
+    "environment_step": ENVIRONMENT_STEP_PROFILE_SCOPE,
+}
+"""Prefix of each profiling scope's summary keys, such as ``render_mean_ms``, in a runtime bundle's ``extra``."""
+
+_RENDERER_PROFILE_SCOPES = {
+    "render_batch": RENDER_PROFILE_SCOPE,
+    "render_lidar": LIDAR_PROFILE_SCOPE,
+    "update_transforms": TRANSFORMS_PROFILE_SCOPE,
+}
+"""Renderer methods timed by :func:`profile_renderers`, mapped to their scope names."""
+
+
+def _timed(method: Callable[..., Any], scope: str, scope_timings: dict[str, list[float]]) -> Callable[..., Any]:
+    """Wrap ``method`` in a synchronizing timer that records into ``scope_timings[scope]``."""
+    import warp as wp  # noqa: PLC0415
+
+    @wraps(method)
+    def timed(*args: Any, **kwargs: Any) -> Any:
+        with wp.ScopedTimer(scope, dict=scope_timings, print=False, synchronize=True):
+            return method(*args, **kwargs)
+
+    return timed
+
 
 @contextmanager
 def profile_renderers(
     render_context: RenderContext, *, active: bool = True, timings: list[tuple[str, float]] | None = None
 ) -> Iterator[list[tuple[str, float]]]:
     """Temporarily time the benchmark's currently registered renderers.
+
+    Each renderer's ``render_batch`` is timed as :data:`RENDER_PROFILE_SCOPE`, and its ``update_transforms``
+    as :data:`TRANSFORMS_PROFILE_SCOPE`. A renderer that captures lidars through ``render_lidar`` also
+    records :data:`LIDAR_PROFILE_SCOPE`. A renderer registered under several configurations is timed once.
 
     Original methods are restored when the context exits, including on failure.
     Enabled timings synchronize device work on entry and exit and perturb throughput.
@@ -59,31 +107,68 @@ def profile_renderers(
         yield timings
         return
 
-    import warp as wp  # noqa: PLC0415
-
-    scope_timings = {RENDER_PROFILE_SCOPE: _ProfileScopeTimings(RENDER_PROFILE_SCOPE, timings)}
+    scope_timings = {scope: _ProfileScopeTimings(scope, timings) for scope in _RENDERER_PROFILE_SCOPES.values()}
+    renderers = {id(renderer): renderer for _, renderer in render_context._renderer_entries}.values()
     missing = object()
     originals = []
     try:
-        for _, renderer in render_context._renderer_entries:
-            render = renderer.render_batch
-            original = vars(renderer).get("render_batch", missing)
-
-            @wraps(render)
-            def timed_render(render_data: Any, _render=render) -> None:
-                with wp.ScopedTimer(RENDER_PROFILE_SCOPE, dict=scope_timings, print=False, synchronize=True):
-                    return _render(render_data)
-
-            renderer.render_batch = timed_render
-            originals.append((renderer, original))
+        for renderer in renderers:
+            for name, scope in _RENDERER_PROFILE_SCOPES.items():
+                method = getattr(renderer, name, None)
+                if method is None:
+                    continue
+                original = vars(renderer).get(name, missing)
+                setattr(renderer, name, _timed(method, scope, scope_timings))
+                originals.append((renderer, name, original))
 
         yield timings
     finally:
-        for renderer, original in reversed(originals):
+        for renderer, name, original in reversed(originals):
             if original is missing:
-                del renderer.render_batch
+                delattr(renderer, name)
             else:
-                renderer.render_batch = original
+                setattr(renderer, name, original)
+
+
+@contextmanager
+def profile_environment_steps(
+    env: Any, *, active: bool = True, timings: list[tuple[str, float]] | None = None
+) -> Iterator[list[tuple[str, float]]]:
+    """Temporarily time each ``env.step()`` call as :data:`ENVIRONMENT_STEP_PROFILE_SCOPE`.
+
+    A step's sample is recorded when the step returns, after the samples of the renders and physics
+    steps it ran. Sharing ``timings`` with :func:`profile_renderers` and :func:`profile_physics_steps`
+    therefore groups their samples by environment step.
+
+    The original method is restored when the context exits, including on failure.
+    Enabled timings synchronize device work on entry and exit and perturb throughput.
+
+    Args:
+        env: Environment interface whose ``step`` method is called by the workload.
+        active: Whether to install the timing wrapper.
+        timings: Shared list of scope names and elapsed times [ms], in call order.
+            A new list is created if omitted. Timings are collected without printing.
+
+    Yields:
+        The list populated by the wrapper, including timings of calls that raise.
+    """
+    if timings is None:
+        timings = []
+    if not active:
+        yield timings
+        return
+
+    scope_timings = {ENVIRONMENT_STEP_PROFILE_SCOPE: _ProfileScopeTimings(ENVIRONMENT_STEP_PROFILE_SCOPE, timings)}
+    missing = object()
+    original = vars(env).get("step", missing)
+    env.step = _timed(env.step, ENVIRONMENT_STEP_PROFILE_SCOPE, scope_timings)
+    try:
+        yield timings
+    finally:
+        if original is missing:
+            del env.step
+        else:
+            env.step = original
 
 
 @contextmanager
@@ -146,6 +231,29 @@ def profile_physics_steps(
             del backend_manager.step
         else:
             backend_manager.step = original
+
+
+def lidar_valid_return_fractions(sensors: Mapping[str, Any]) -> dict[str, float]:
+    """Return the fraction of each lidar's ray slots that hold a return in its latest scan.
+
+    A scan that hits nothing is cheap to trace, so a broken or misaimed lidar would otherwise read as a
+    fast one. Call this after the timed steps: each value waits for the device once, and reading a
+    sensor's ``data`` captures a new scan if the sensor is due.
+
+    Args:
+        sensors: Scene sensors keyed by name, such as :attr:`~isaaclab.scene.InteractiveScene.sensors`.
+
+    Returns:
+        Values in ``[0, 1]`` keyed ``<name>_valid_return_fraction``. Sensors whose configuration is not a
+        :class:`~isaaclab.sensors.LidarCfg` are skipped without reading their data.
+    """
+    from ..sensors import LidarCfg  # noqa: PLC0415
+
+    return {
+        f"{name}_valid_return_fraction": sensor.data.valid.torch.float().mean().item()
+        for name, sensor in sensors.items()
+        if isinstance(sensor.cfg, LidarCfg)
+    }
 
 
 def sample_random_actions(env) -> torch.Tensor | dict[str, torch.Tensor]:

@@ -11,6 +11,7 @@ from typing import Literal, cast
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.renderers import OVRTXLidarCfg
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
@@ -120,9 +121,76 @@ class RenderBenchmarkTiledCameraCfg(PresetCfg):
     simple_shading_full_mdl = BaseRenderBenchmarkCameraCfg(data_types=["simple_shading_full_mdl"])
 
 
+def _rotary_lidar_cfg() -> OVRTXLidarCfg:
+    """Return a 16-channel spinning lidar at 10 Hz, mounted beside the workspace at arm height.
+
+    The channels span -15 to 15 degrees of elevation in 2 degree steps and fire 2304 ns apart in each tick.
+    The scan steps the full circle in 1 degree ticks, so one scan holds 5760 rays per environment. Rays fire
+    across the whole 0.1 s scan (``instant_lidar=False``), as on a real spinning lidar.
+
+    A lidar prim looks along its local ``-Z`` axis with ``+Y`` up, like a USD camera. The mount maps ``+Y`` to
+    world ``+Z``, so the scan sweeps the horizon.
+    """
+    elevation_deg = [-15.0 + 2.0 * index for index in range(16)]
+    return OVRTXLidarCfg(
+        prim_path="{ENV_REGEX_NS}/Lidar",
+        offset=OVRTXLidarCfg.OffsetCfg(pos=(2.0, 0.0, 0.6), rot=(0.5, -0.5, -0.5, 0.5)),
+        scan_type="rotary",
+        rot_pattern_firing_res_deg=1.0,
+        azimuth_deg=[0.0] * len(elevation_deg),
+        elevation_deg=elevation_deg,
+        fire_time_ns=[index * 2304 for index in range(len(elevation_deg))],
+        channel_id=[index + 1 for index in range(len(elevation_deg))],
+        max_returns=1,
+        far_range_m=20.0,
+    )
+
+
+def _solid_state_lidar_cfg() -> OVRTXLidarCfg:
+    """Return a solid-state lidar on the camera's mount, aimed at the robot and cabinet.
+
+    The pattern is an 81 x 25 grid at 1 degree: azimuth -40 to 40 degrees, elevation -12 to 12 degrees, so one scan
+    holds 2025 rays per environment. Every ray fires at once (``instant_lidar=True``), so each capture publishes a
+    complete scan.
+
+    The mount is the camera's ``world`` rotation converted to the lidar's camera-style axes, so both sensors see the
+    same view.
+    """
+    azimuths = [-40.0 + index for index in range(81)]
+    elevations = [-12.0 + index for index in range(25)]
+    azimuth_deg = [azimuth for _elevation in elevations for azimuth in azimuths]
+    elevation_deg = [elevation for elevation in elevations for _azimuth in azimuths]
+    return OVRTXLidarCfg(
+        prim_path="{ENV_REGEX_NS}/Lidar",
+        offset=OVRTXLidarCfg.OffsetCfg(pos=(2.0, 0.0, 1.5), rot=(0.3296, 0.3296, 0.6256, 0.6256)),
+        scan_type="solidState",
+        azimuth_deg=azimuth_deg,
+        elevation_deg=elevation_deg,
+        fire_time_ns=[index * 1000 for index in range(len(azimuth_deg))],
+        channel_id=[index + 1 for index in range(len(azimuth_deg))],
+        max_returns=1,
+        far_range_m=20.0,
+        instant_lidar=True,
+    )
+
+
+@configclass
+class RenderBenchmarkLidarCfg(PresetCfg):
+    """Lidar presets. The default scene has no lidar.
+
+    Add one via ``presets=lidar_rotary`` or ``presets=lidar_solid_state``. Each lidar uses its own OVRTX renderer
+    configuration (``motion_bvh="auto"``), so it renders on a separate engine from the cameras unless a camera uses
+    an equal renderer configuration.
+    """
+
+    default: OVRTXLidarCfg | None = None
+    lidar_rotary: OVRTXLidarCfg = _rotary_lidar_cfg()
+    lidar_solid_state: OVRTXLidarCfg = _solid_state_lidar_cfg()
+
+
 @configclass
 class RenderBenchmarkSceneCfg(InteractiveSceneCfg):
-    """Franka, cabinet, ground, camera, and lighting for renderer benchmarking."""
+    """Franka, cabinet, ground, camera, optional lidar, and lighting for renderer benchmarking."""
 
     # Use a simulation mesh that both renderers see, sized to tile the default environments without overlap.
     ground: RigidObjectCfg = RigidObjectCfg(
@@ -176,6 +244,7 @@ class RenderBenchmarkSceneCfg(InteractiveSceneCfg):
         },
     )
     tiled_camera: RenderBenchmarkTiledCameraCfg = RenderBenchmarkTiledCameraCfg()
+    lidar: RenderBenchmarkLidarCfg = RenderBenchmarkLidarCfg()
     dome_light: AssetBaseCfg = AssetBaseCfg(
         prim_path="/World/Light",
         spawn=sim_utils.DomeLightCfg(intensity=2000.0, color=(0.75, 0.75, 0.75)),
@@ -224,6 +293,14 @@ class RenderBenchmarkFrankaCabinetEnvCfg(DirectRLEnvCfg):
 
     joint_animation_freq_hz: float = 0.35
     """Frequency of the joint animation [Hz]."""
+
+    num_cameras: int = 1
+    """Number of tiled cameras per environment. Defaults to 1.
+
+    Every camera copies ``scene.tiled_camera``, so equal renderer configurations put them all on one renderer.
+    The extra cameras are named ``tiled_camera_1``, ``tiled_camera_2``, and so on. ``0`` removes the camera, for
+    lidar-only runs.
+    """
 
     benchmark_mode: BenchmarkMode | None = BENCHMARK_MODE
     """Whether animation uses direct joint poses or actuator targets.
