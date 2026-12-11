@@ -44,8 +44,6 @@ from isaaclab.utils.math import (
 )
 from isaaclab.utils.warp import ProxyArray
 
-pytestmark = pytest.mark.kitless
-
 CUDA = test_devices(DeviceScope.DEFAULT_CUDA)
 """The kernels and their Python paths are the same on every device; the default GPU is what simulations use."""
 

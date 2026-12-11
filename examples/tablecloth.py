@@ -12,7 +12,6 @@ state machine run inside the physics CUDA graph. This is scripted manipulation, 
 .. code-block:: bash
 
     uv run isaaclab example tablecloth --device cuda:0
-    uv run --extra isaacsim isaaclab example tablecloth --device cuda:0 --visualizer kit
 """
 
 from __future__ import annotations
@@ -45,7 +44,7 @@ parser.add_argument(
 add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
-if not args_cli.device.startswith("cuda"):
+if args_cli.device == "cpu":
     parser.error("This graph-captured example requires a CUDA device.")
 if any(not math.isfinite(speed) or speed <= 0 for speed in args_cli.speeds):
     parser.error("--speeds must contain positive finite values.")
@@ -106,17 +105,23 @@ TABLE_USD = (
     "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/"
     "ArchVis/Residential/Furniture/DiningSets/EastRural/EastRural_Table.usd"
 )
-BOWL_USD = f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Bowl_G01/sm_kitchenware_bowl_g01_01.usd"
+BOWL_USD = (
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Kitchenware_Bowl_G01/2026.10.09/"
+    "sm_kitchenware_bowl_g01_01.usd"
+)
 WINE_GLASS_USD = (
-    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Furnishing/Kitchen/Kitchenware/Dishware/Glass_Wine_A01/"
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Dishware_Glass_Wine_A01/2026.10.09/"
     "sm_dishware_glass_wine_a01_01.usd"
 )
-FORK_USD = f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Utensils/Fork_K01/sm_kitchenware_fork_k01_01.usd"
+FORK_USD = (
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Utensils/Kitchenware_Fork_K01/2026.10.09/"
+    "sm_kitchenware_fork_k01_01.usd"
+)
 CANTINA_USD = f"{ISAACLAB_NUCLEUS_DIR}/Environments/TableClothPull/tablecloth_cantina.usdc"
 
-# Table coordinates are authored in centimeters; USD references do not convert stage units.
-TABLE_ASSET_SIZE = (91.44, 152.7302, 76.20)
-TABLE_ASSET_TOP_THICKNESS = 2.54
+# Table asset size in meters: the file is authored in centimeters and spawns converted to the stage's meters.
+TABLE_ASSET_SIZE = (0.9144, 1.527302, 0.7620)
+TABLE_ASSET_TOP_THICKNESS = 0.0254
 # Keep the calibrated front edge at x = -0.20 m when enlarging the dining table.
 TABLE_SIZE = (0.48, 0.84)
 TABLE_CENTER_X = 0.04
@@ -663,7 +668,6 @@ TABLECLOTH_ASSETS = {
     "ground": AssetBaseCfg(
         prim_path="/World/defaultGroundPlane",
         spawn=sim_utils.GroundPlaneCfg(visible=False),
-        collision_group=-1,
     ),
     "light": AssetBaseCfg(
         prim_path="/World/Light",

@@ -9,7 +9,6 @@
 
     mdp
     reset
-    ui
 
   .. rubric:: Classes
 

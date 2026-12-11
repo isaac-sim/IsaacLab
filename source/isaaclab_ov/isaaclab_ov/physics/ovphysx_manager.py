@@ -23,6 +23,10 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from ..ovstage_compat import require_legacy_ovstage_for_ovphysx
+
+require_legacy_ovstage_for_ovphysx()
+
 import numpy as np
 import ovphysx
 import ovstage
@@ -50,7 +54,7 @@ from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 
 from .ovphysx_manager_cfg import DEFAULT_COOKED_COLLIDER_CACHE_DIR, OvPhysxBackendCfg
-from .schemas import physx_schema_paths
+from .schemas import PHYSX_INVERT_COLLISION_GROUPS, physx_schema_paths
 
 if TYPE_CHECKING:
     from isaaclab.scene_data.deformable_discovery import DeformableStageEntry
@@ -321,7 +325,7 @@ class OvPhysxBackend:
             "/physics/updateToUsd": False,
             "/physics/updateVelocitiesToUsd": False,
             "/physics/updateParticlesToUsd": False,
-            "/ovphysx/clone/useEnvIds": is_gpu,
+            "/ovphysx/clone/useEnvIds": is_gpu and cfg.use_environment_ids,
         }
         if is_gpu:
             carbonite_overrides.update({"/physics/suppressReadback": True, "/physics/suppressFabricUpdate": True})
@@ -430,6 +434,9 @@ class OvPhysxManager(PhysicsManager):
         self._stage_usda: str | None = None
         self._warmup_done: bool = False
         self._requires_full_stage: bool = False
+        self._collision_filter = None
+        # Whether the exported full stage still needs the collision policy compiled into it.
+        self._compiles_collision_filter = False
         self._clone_recipes: list[CloneRecipe] = []
         self._atexit_registered: bool = False
         self._scene_data_backend: OvPhysxSceneDataBackend | None = None
@@ -456,7 +463,7 @@ class OvPhysxManager(PhysicsManager):
         """Fix and normalize an articulation root for the OVPhysX parser."""
         root = super().fix_articulation_root(articulation_prim, stage)
         if root.HasAPI(UsdPhysics.RigidBodyAPI):
-            return cls._relocate_articulation_root(
+            return cls.relocate_articulation_root(
                 root,
                 companion_schema="PhysxArticulationAPI",
                 companion_namespace="physxArticulation",
@@ -515,6 +522,25 @@ class OvPhysxManager(PhysicsManager):
         if schema_paths:
             registry.RegisterPlugins(schema_paths)
         cls._physx_schemas_registered = True
+
+    def apply_collision_filter(self, plan, policy) -> None:
+        from isaaclab.physics import usd_collision_filter  # noqa: PLC0415
+
+        stage = self._sim.stage
+        self._collision_filter = policy
+        cause = usd_collision_filter.requires_collider_groups(stage, plan, policy)
+        self._compiles_collision_filter = cause is not None
+        if cause is None:
+            # USD groups separate original worlds (all native ID zero). Native IDs isolate
+            # their copies without quadratic broadphase work for overlapping environments.
+            usd_collision_filter.author_environment_isolation(
+                stage, self._sim.cfg.physics_prim_path, plan, PHYSX_INVERT_COLLISION_GROUPS
+            )
+            return
+        logger.warning(
+            "%s requires full-stage OVPhysX import, which slows startup and disables shared rendering.", cause
+        )
+        self.require_full_stage()
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the physics manager with simulation context.
@@ -596,17 +622,16 @@ class OvPhysxManager(PhysicsManager):
             self.backend.physx.update_articulations_kinematic()
             self.kinematics_dirty = False
 
-    def step(self) -> None:
+    def step(self) -> int:
         """Step the simulation by one physics timestep."""
         if self.backend is None or self.backend.physx is None:
-            return
-        dt = self.get_physics_dt()
-        self.backend.physx.step_sync(dt=dt)
+            return 0
+        self.backend.physx.step_sync(dt=self.get_physics_dt())
         self.kinematics_dirty = True
         self.update_kinematics()
         self._scene_data_backend.transforms_timestamp += 1
         self._scene_data_backend.geometry_timestamp += 1
-        self._sim_time += dt
+        return 1
 
     def close(self) -> None:
         """Release ovphysx resources and clean up."""
@@ -768,12 +793,16 @@ class OvPhysxManager(PhysicsManager):
             friction_replacements=self._cfg.legacy_joint_friction_replacements,
             filter_render_only=shared_scene is not None,
             preserve_physics_ancestors=shared_scene is not None,
+            # The live stage already isolates worlds unless the policy must be compiled into the export.
+            physics_scene_path=sim.cfg.physics_prim_path if self._compiles_collision_filter else None,
+            collision_filter=self._collision_filter,
         )
         self._stage_usda = stage_usda
 
         self.backend = sim.get_or_create_backend(
             OvPhysxBackendCfg(
                 device=self._device,
+                use_environment_ids=not full_stage,
                 cooked_collider_cache_dir=self._cfg.cooked_collider_cache_dir,
             ),
             scene=shared_scene,

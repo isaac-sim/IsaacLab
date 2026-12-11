@@ -3,35 +3,23 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.sim.spawners.meshes import meshes as mesh_spawner
 
-pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
+pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
 def sim():
-    """Create a simulation context for testing."""
-    # Create a new stage
-    sim_utils.create_new_stage()
-    # Simulation time-step
-    dt = 0.1
-    # Load kit helper
-    sim = SimulationContext(SimulationCfg(dt=dt))
-    yield sim
-    # Cleanup
-    sim._disable_app_control_on_stop_handle = True  # prevent timeout
-    sim.stop()
-    sim.clear_instance()
+    """Create a fresh USD stage for testing."""
+    stage = sim_utils.create_new_stage()
+    yield SimpleNamespace(stage=stage)
 
 
 """

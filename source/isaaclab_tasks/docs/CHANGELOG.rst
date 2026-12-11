@@ -3,6 +3,149 @@ Changelog
 
 .. towncrier release notes start
 
+35.0.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Moved the Galbot right-arm suction stack configurations to ``stack_right_arm_suction_env_cfg`` so the left-arm modules do not import :mod:`isaaclab_isaacsim`.
+* Stopped importing :mod:`isaaclab_isaacsim` in the contrib Stack, Lift and humanoid teleoperation tasks that
+  run on OVPhysX or Newton. The surface-gripper tasks keep Isaac Sim PhysX.
+* Moved the GR1T2 Fourier hand and Unitree Inspire hand dex-retargeting configurations next to their
+  pick-and-place tasks, since the Kit XR retargeters that held them were removed. They are now
+  included in the package data.
+* Removed the DLSS settings from the XR camera feeds of the GR1T2 and G1 pick-and-place tasks. Only the
+  removed Kit camera-feed presenter applied them.
+* Removed the ``placement`` setting from the XR camera feed layouts of the G1 pick-and-place tasks, since the
+  field was removed; OVXR shows the panels head-locked as before.
+* Moved the heterogeneous tabletop task's two serving trays to their published Isaac Sim 6.3 SimReady paths.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the duplicate ``create_primitive_mesh`` functions in the lift and NIST task utilities.
+  Use :func:`isaaclab.utils.mesh.create_trimesh_from_geom_shape` instead.
+
+Fixed
+^^^^^
+
+* Fixed the depth camera of the ``IsaacContrib-Navigation-3DObstacles-ARL-Robot-1`` task being mounted upside down.
+  Its offset rotation was the identity quaternion in the former ``(w, x, y, z)`` order, which in the current
+  ``(x, y, z, w)`` order is a 180 degree rotation about the x-axis. Policy checkpoints trained with the old
+  offset may need retraining because their depth images were rotated.
+* Fixed the GB300 Sharpa insertion hydroelastic contact setup, which failed with a ``TypeError`` because it
+  set the ``margin_contact_area`` option that Newton removed.
+* Fixed the Galbot right-arm suction RmpFlow stack task not enabling CCD in its Isaac Sim PhysX configuration.
+* Fixed lift and NIST point clouds and collision meshes ignoring primitive axes or shifting rotated cones.
+  Lift sampling caches now distinguish shape topology as well as dimensions and relative transforms.
+* Fixed the cabinet frame orientations of the heterogeneous multitask manipulation task. ``offset_body_pose``
+  converted its ``(x, y, z, w)`` offset rotation to ``(w, x, y, z)`` before composing it in ``(x, y, z, w)``,
+  so the identity TCP offset became a 180 degree rotation about the x-axis and ``cabinet_align_ee_handle``
+  paid 0 instead of 1 for a correctly aligned grasp. Policy checkpoints trained with the old reward may need
+  retraining.
+* Fixed the assemble trocar Newton collider conversion skipping meshes inside instances nested below a
+  collider Xform. Those colliders were removed without moving their collision API onto the meshes.
+* Publish Sharpa Coffee render geometry through the installed OVStage USD API
+  when the renderer uses an independent OVStage.
+* Fixed startup of ``IsaacContrib-UR10-Particle-Push`` with multiple environments by
+  resolving reset poses in the authored environment frame.
+
+
+34.1.0 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added reset-label by assembly-variant heatmaps of the success rate and sampling probability to the NIST
+  ``variant_reset_accumulator`` term, published to RSL-RL's image logging every ``image_interval`` steps.
+
+Changed
+^^^^^^^
+
+* Read OVRTX scene ownership from the native backend configuration when rendering coffee geometry.
+* Updated the heterogeneous tabletop task to use the relocated Isaac Sim 6.3 SimReady assets.
+  Kept the two serving trays on their available 6.2 URLs.
+
+Fixed
+^^^^^
+
+* Fixed wrist-camera initialization in the Franka visuomotor stacking tasks on Newton while retaining hierarchy-independent camera path expressions.
+* Fixed type checkers rejecting :class:`~isaaclab_tasks.utils.PresetCfg` instances, such as a physics preset passed as
+  ``SimulationCfg(physics=...)``: they now take a preset for the config that it resolves to.
+
+
+34.0.0 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the task configurations to import PhysX schema and material configurations from :mod:`isaaclab_ov`.
+* Set Isaac Sim PhysX explicitly on the GR1T2 exhaust pipe and nut pouring tasks, which relied on the
+  previous default physics.
+* Changed the ``physx`` physics preset to always select the task's :class:`~isaaclab_ov.physics.OvPhysxCfg` when the
+  task has one. It selected Isaac Sim PhysX when Kit was running. The DR legs, G1 terrain, SO101 keyboard, NIST and
+  surface-gripper stack tasks have no OvPhysX configuration and keep Isaac Sim PhysX under ``physx``.
+
+Removed
+^^^^^^^
+
+* Removed the ``isaacsim_physx`` physics preset from every task. Use ``physx`` or ``ovphysx``.
+
+Fixed
+^^^^^
+
+* Fixed the dual-Franka shoelace task installing both laces displaced by the first environment's origin when the
+  stage is not replicated (Kit-less Newton runs with more than one environment): the settled lace poses are now
+  read in the frame of the source environment prim.
+* Fixed :func:`~isaaclab_tasks.contrib.teleop_physics_cfg.prepare_humanoid_teleop_environment` failing on a
+  configuration whose ``sim.physics`` is unset. It now prepares the default Newton physics.
+
+
+33.0.1 (2026-12-06)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed FORGE policy linear and angular velocity observations to use consecutive noisy poses
+  without overwriting Factory's true-pose history, and corrected the XYZW
+  quaternion projection to retain yaw motion with unit rotations. Existing policy checkpoints may need retraining
+  because the velocity inputs changed.
+
+
+33.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added tracking cameras to the core tasks: a fixed view of the environment, or a view that follows the robot for
+  locomotion tasks. Record them with ``--video viz:newton_gl:tracking``.
+
+Changed
+^^^^^^^
+
+* Changed the ``rtx`` renderer preset to always select :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`. It
+  selected the Isaac RTX renderer when Kit was running.
+* Changed the G1 locomanipulation XR head panels to stop isolating the camera from SceneUI, since that required the
+  removed Isaac RTX camera renderer.
+
+Removed
+^^^^^^^
+
+* Removed the ``isaacsim_rtx`` renderer preset, its ``isaacsim_rtx_renderer`` alias and
+  ``isaaclab_tasks.utils.presets.set_isaac_rtx_global_settings``.
+
+Fixed
+^^^^^
+
+* Fixed the Asimov ``JointZeroOffsetPositionAction`` to keep its calibration zero offset when the default joint
+  offset reloads on reset.
+
+
 32.0.1 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~~
 

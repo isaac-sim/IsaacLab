@@ -232,8 +232,7 @@ override is given:
 
     @configclass
     class PhysicsPresetsCfg(PresetCfg):
-        isaacsim_physx: PhysxCfg = PhysxCfg()
-        default: PhysxCfg = isaacsim_physx
+        default: PhysxCfg = PhysxCfg()
         newton_mjwarp: NewtonCfg = NewtonCfg()
 
     @configclass
@@ -294,13 +293,14 @@ The Cartpole task's definition is a maintained example:
 The ``newton_mjwarp`` and ``newton_kamino`` entries both select the Newton physics backend because
 both entries are :class:`~isaaclab_newton.physics.NewtonCfg` objects. The difference
 is the solver configuration: ``newton_mjwarp`` uses
-:class:`~isaaclab_newton.physics.MJWarpSolverCfg`, while ``newton_kamino`` uses
-:class:`~isaaclab_newton.physics.KaminoPADMMSolverCfg`.
+:class:`~isaaclab_newton.physics.MJWarpSolverCfg`, while Cartpole's ``newton_kamino``
+preset uses :class:`~isaaclab_newton.physics.KaminoSCCSolverCfg`.
 
 Kamino is therefore a solver preset, not a separate Isaac Lab backend. The same
 Newton assets, sensors, renderers, and visualizers are used after the preset is
-resolved. It is a Proximal Alternating Direction Method of Multipliers (P-ADMM)
-based solver for constrained rigid multi-body dynamics.
+resolved. Kamino supports both Split Constraint Coupling (SCC) and the Proximal
+Alternating Direction Method of Multipliers (P-ADMM) for constrained rigid
+multi-body dynamics.
 
 .. note::
 
@@ -323,6 +323,24 @@ Backend support is task-specific and changes as tasks are validated. Use the tas
 task that does not advertise it fails; it does not add a Kamino configuration to
 that task.
 
+.. note::
+
+    The Cartpole (including the MDP2 and Camera variants), Ant, multi-agent Pendulum,
+    Fourbar Pole, and DR Legs presets moved from P-ADMM to SCC without renaming
+    ``newton_kamino``.
+    Fourbar Pole and DR Legs also use SCC when no physics preset is specified.
+    Revalidate policies trained with the previous solver. For exact reproduction,
+    use the Isaac Lab and Newton revisions from the original run. New custom
+    configurations can still select P-ADMM with
+    :class:`~isaaclab_newton.physics.KaminoPADMMSolverCfg`.
+
+    DR Legs now uses the asset's 3.1 N·m driven-joint effort limit under Kamino.
+    To compare capped and uncapped effort under SCC, append
+    ``env.scene.robot.actuators.driven_joints.joint_effort_limit=1e309`` to a DR
+    Legs run with ``physics=newton_kamino``. The numeric literal resolves to
+    positive infinity; a bare ``inf`` is read as a string by task composition.
+    This override only restores uncapped effort; it does not restore P-ADMM.
+
 
 Inline Presets with preset()
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -337,7 +355,7 @@ For simple values (scalars, lists) that don't warrant a full subclass, use the
 
     # Scalar preset -- no boilerplate subclass
     self.scene.robot.actuators["legs"].armature = preset(
-        default=0.0, isaacsim_physx=0.0, newton_mjwarp=0.01, physx=0.0
+        default=0.0, newton_mjwarp=0.01, physx=0.0
     )
 
 This creates the same fields as a ``PresetCfg`` subclass. The ``default`` argument
@@ -413,10 +431,8 @@ task-specific modes.
 
    * - Name
      - Backend
-   * - ``isaacsim_physx``
-     - Concrete Isaac Sim PhysX configuration
    * - ``physx``
-     - Automatic PhysX-family selection between configured alternatives
+     - OvPhysX configuration
    * - ``newton_mjwarp``
      - Newton physics with the MuJoCo-Warp solver
    * - ``newton_kamino``
@@ -433,10 +449,8 @@ task-specific modes.
 
    * - Name
      - Renderer
-   * - ``isaacsim_rtx``
-     - Concrete Isaac Sim RTX renderer
    * - ``rtx``
-     - Automatic RTX-family selection between configured alternatives
+     - OVRTX renderer
    * - ``newton_warp``
      - Newton Warp renderer
    * - ``newton_optix``
@@ -446,8 +460,7 @@ task-specific modes.
 
 The implicit ``default`` field is task-specific and is intentionally omitted from
 ``--help``. Do not infer a task's default backend from these conventional names;
-inspect its help output or configuration. Automatic choices such as ``physics=physx``
-and ``renderer=rtx`` are opt-in, not universal defaults.
+inspect its help output or configuration.
 
 Domain presets (observation modes, camera configurations, etc.) are task-specific.
 Pass ``--task=<task-name> --help`` to a training command to see all presets available
@@ -486,9 +499,8 @@ discovery.
 .. note::
 
     Legacy aliases ``newton`` → ``newton_mjwarp`` and ``kamino`` → ``newton_kamino``
-    are still accepted but emit a :class:`FutureWarning`. The renderer aliases
-    ``isaacsim_rtx_renderer`` → ``isaacsim_rtx`` and ``ovrtx_renderer`` → ``ovrtx``
-    behave the same way. Prefer the canonical names.
+    are still accepted but emit a :class:`FutureWarning`. The renderer alias
+    ``ovrtx_renderer`` → ``ovrtx`` behaves the same way. Prefer the canonical names.
 
 
 Using Presets

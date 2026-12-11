@@ -5,16 +5,12 @@
 
 """Tests for stage utilities."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import tempfile
 from pathlib import Path
 
 import pytest
 
-from pxr import Usd
+from pxr import Usd, UsdGeom, UsdPhysics, UsdUtils
 
 import isaaclab.sim as sim_utils
 
@@ -28,14 +24,32 @@ def test_create_new_stage():
     # Should return a valid stage
     assert stage is not None
     assert isinstance(stage, Usd.Stage)
+    assert UsdGeom.GetStageUpAxis(stage) == UsdGeom.Tokens.z
+    assert UsdGeom.GetStageMetersPerUnit(stage) == 1.0
+    assert UsdPhysics.GetStageKilogramsPerUnit(stage) == 1.0
 
-    # Stage should be the current stage
+    # Stage should be the current stage, in the stage cache
     current_stage = sim_utils.get_current_stage()
     assert stage == current_stage
+    assert UsdUtils.StageCache.Get().GetId(stage).IsValid()
 
     # Stage should have a root prim
     root_prim = stage.GetPseudoRoot()
     assert root_prim.IsValid()
+
+
+def test_create_new_stage_keeps_current_stage():
+    """Test a stage created with set_current=False carries the Z-up, metre and kilogram conventions and leaves the
+    current stage and the stage cache unchanged."""
+    current_stage = sim_utils.create_new_stage()
+    stage = sim_utils.create_new_stage(set_current=False)
+
+    assert stage != current_stage
+    assert UsdGeom.GetStageUpAxis(stage) == UsdGeom.Tokens.z
+    assert UsdGeom.GetStageMetersPerUnit(stage) == 1.0
+    assert UsdPhysics.GetStageKilogramsPerUnit(stage) == 1.0
+    assert sim_utils.get_current_stage() == current_stage
+    assert not UsdUtils.StageCache.Get().GetId(stage).IsValid()
 
 
 def test_save_and_open_stage():
@@ -164,7 +178,6 @@ def test_clear_stage():
     stage.DefinePrim("/World/Cube", "Cube")
     stage.DefinePrim("/World/Sphere", "Sphere")
     # prims the default predicate must preserve
-    stage.DefinePrim("/Keep", "Xform").SetMetadata("no_delete", True)
     stage.DefinePrim("/Render/Vars", "Scope")
 
     # Clear the stage
@@ -173,7 +186,7 @@ def test_clear_stage():
     # locally authored prims are removed; protected prims and the root survive
     for path in ("/World", "/World/Cube", "/World/Sphere"):
         assert not stage.GetPrimAtPath(path).IsValid(), path
-    for path in ("/", "/Keep", "/Render", "/Render/Vars"):
+    for path in ("/", "/Render", "/Render/Vars"):
         assert stage.GetPrimAtPath(path).IsValid(), path
 
 

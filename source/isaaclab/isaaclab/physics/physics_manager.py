@@ -20,11 +20,12 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from ..sim.utils.stage import get_current_stage
 
 if TYPE_CHECKING:
-    from ..cloner import ReplicateContext
+    from ..cloner import ClonePlan, ReplicateContext
     from ..managers import ActionManager
     from ..scene import InteractiveScene
     from ..scene_data import SceneDataBackend
     from ..sim.simulation_context import SimulationContext
+    from .collision_filter import CollisionFilter
     from .physics_manager_cfg import PhysicsCfg
 
 logger = logging.getLogger(__name__)
@@ -160,7 +161,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         self._sim: SimulationContext | None = None
         self._cfg = cfg
         self._device: str = "cuda:0"
-        self._sim_time: float = 0.0
         self._callbacks: dict[int, tuple[Any, Callable, int, str | None, Any]] = {}
         self._callback_id: int = 0
         self.views: dict[str, Any] = {}
@@ -201,12 +201,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         return manager
 
     clone_context_type: ClassVar[type[ReplicateContext] | None] = None
-
-    supports_anim_recording: ClassVar[bool] = False
-    """Whether this backend can service ``--anim_recording_enabled`` (OVD Recorder).
-
-    Overridden by backends that implement the recorder (currently PhysX-only).
-    """
 
     @classmethod
     def _prepare_stage_creation(cls) -> None:
@@ -281,12 +275,21 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         )
 
     @staticmethod
-    def _relocate_articulation_root(
+    def relocate_articulation_root(
         articulation_prim: Any,
         companion_schema: str,
         companion_namespace: str,
     ) -> Any:
-        """Move root-bearing schemas and authored properties to the root link's parent."""
+        """Move root-bearing schemas and authored properties to the root link's parent.
+
+        Args:
+            articulation_prim: The root link whose articulation schemas must move.
+            companion_schema: The backend's articulation-root schema.
+            companion_namespace: The attribute namespace owned by that schema.
+
+        Returns:
+            The parent prim carrying the relocated root schemas and properties.
+        """
         # Keep pxr local: this module is imported while environment configs load (via the manager
         # classes), and config loading must not pull USD/omni modules before the simulation app
         # starts.
@@ -309,19 +312,19 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             companion_namespace_override = articulation_root_companion_namespace(schema_name)
             if schema_name == companion_schema:
                 properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace))
-            elif companion_namespace_override is not None:
-                # a backend-registered schema, possibly an unregistered token the registry cannot
-                # describe, so take the namespace the backend declared for it
-                properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace_override))
-            elif schema_name == root_schema or (
-                definition is not None and root_schema in definition.GetAppliedAPISchemas()
+            elif definition is not None and (
+                schema_name == root_schema
+                or root_schema in definition.GetAppliedAPISchemas()
+                or companion_namespace_override is not None
             ):
+                # Schema ownership is narrower than a shared namespace such as `newton`.
                 properties = []
-                if definition is not None:
-                    for property_name in definition.GetPropertyNames():
-                        prop = articulation_prim.GetProperty(property_name)
-                        if prop and prop.IsAuthored():
-                            properties.append(prop)
+                for property_name in definition.GetPropertyNames():
+                    prop = articulation_prim.GetProperty(property_name)
+                    if prop and prop.IsAuthored():
+                        properties.append(prop)
+            elif companion_namespace_override is not None:
+                properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace_override))
             else:
                 continue
             schemas_to_move.append((schema_name, properties))
@@ -332,7 +335,17 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             for prop in properties:
                 if not prop.FlattenTo(new_root):
                     raise RuntimeError(f"Failed to move '{prop.GetPath()}' to '{new_root.GetPath()}'.")
-        for schema_name, _ in schemas_to_move:
+        for schema_name, properties in schemas_to_move:
+            for prop in properties:
+                articulation_prim.RemoveProperty(prop.GetName())
+                # Removing a local spec cannot erase an opinion supplied by a reference.
+                if prop.IsAuthored():
+                    if isinstance(prop, Usd.Attribute):
+                        prop.Block()
+                        if prop.GetConnections():
+                            prop.SetConnections([])
+                    else:
+                        prop.SetTargets([])
             if not articulation_prim.RemoveAppliedSchema(schema_name):
                 raise RuntimeError(f"Failed to remove '{schema_name}' from '{articulation_prim.GetPath()}'.")
         if articulation_prim.HasAPI(UsdPhysics.ArticulationRootAPI) or not new_root.HasAPI(
@@ -495,6 +508,16 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """
         pass
 
+    def apply_collision_filter(self, plan: ClonePlan, policy: CollisionFilter | None) -> None:
+        """Realize collision policy after USD assembly and before native physics construction.
+
+        Args:
+            plan: Completed clone layout.
+            policy: Compiled scene collision groups, or ``None`` to isolate worlds only.
+        """
+        if policy:
+            raise NotImplementedError(f"{type(self).__name__} does not implement declarative collision filtering.")
+
     def initialize(self, sim_context: SimulationContext) -> None:
         """Attach the manager to its simulation context.
 
@@ -507,20 +530,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """
         self._sim = sim_context
         self._device = sim_context.cfg.device
-        self._sim_time = 0.0
-
-        # The OVD Recorder (omni.physx.pvd) only records PhysX simulations. On other backends the
-        # recording would silently never start, so the process would run until manually killed
-        # instead of stopping at `--anim_recording_stop_time` and saving the animation.
-        # ``get_setting`` may be absent on lightweight sim_context test doubles that only
-        # implement the ``cfg``/``device`` surface this method also reads above.
-        get_setting = getattr(sim_context, "get_setting", None)
-        if get_setting and get_setting("/isaaclab/anim_recording/enabled") and not self.supports_anim_recording:
-            raise ValueError(
-                f"'--anim_recording_enabled' was set, but the active physics backend ('{type(self).__name__}') does not"
-                " support the OVD Recorder. Select the PhysX backend, e.g. by appending"
-                " 'physics=isaacsim_physx' to the command line."
-            )
 
     @abstractmethod
     def reset(self, soft: bool = False) -> None:
@@ -542,9 +551,16 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         pass
 
     @abstractmethod
-    def step(self) -> None:
-        """Step physics simulation by one timestep (physics only, no rendering)."""
+    def step(self) -> int:
+        """Step physics (no rendering) and return the physics steps integrated, zero while recording a graph."""
         pass
+
+    def check_step(self) -> None:
+        """Report asynchronous physics failures after completed work and its clock have been published.
+
+        Called by the simulation context after stepping and graph replays. Capturable backends must skip device
+        reads while recording a graph. Backends without asynchronous diagnostics need no work here.
+        """
 
     def pre_render(self) -> None:
         """Sync deferred physics state to the rendering backend.
@@ -594,7 +610,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             self.clear_callbacks()
         finally:
             self.views.clear()
-            self._sim_time = 0.0
             self._sim = None
 
         if callback_errors:
@@ -637,8 +652,8 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         return self._device
 
     def get_simulation_time(self) -> float:
-        """Get the current simulation time in seconds."""
-        return self._sim_time
+        """Get the current simulation time [s]: the physics steps integrated times the physics time step."""
+        return self._sim.get_physics_step_count() * self._sim.cfg.dt if self._sim else 0.0
 
     def get_physics_sim_view(self) -> Any:
         """Get the physics simulation view. Override in subclasses."""
@@ -681,13 +696,14 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """
         return False
 
-    def after_replay(self, num_steps: int) -> None:
-        """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed, such as advancing the
-        simulation time. The default does nothing.
+    def after_replay(self, num_steps: int) -> int:
+        """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed, and return the physics
+        steps they integrated, one per call by default.
 
         Args:
             num_steps: Calls of :meth:`step` that the graph recorded.
         """
+        return num_steps
 
     def supports_step_capture(self) -> bool:
         """Whether :meth:`step` can be recorded into a CUDA graph by :meth:`capture`, as part of a step of an

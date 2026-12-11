@@ -239,18 +239,10 @@ class ManagerBasedEnv:
         report_activity(None)
         self.sim.backend_manager.set_decimation(self.cfg.decimation)
 
-        # Wire live plots into all active visualizers (Newton, Rerun, Viser) and create
-        # Kit omni.ui ManagerLiveVisualizer widgets when a GUI window is present.
+        # Wire live plots into all active visualizers (Newton, Rerun, Viser).
         # Skipped when truly headless (no GUI and no standalone visualizers active).
         self.setup_manager_visualizers()
 
-        # extend UI elements
-        # we need to do this here after all the managers are initialized
-        # this is because they dictate the sensors and commands right now
-        if self.sim.has_gui and self.cfg.ui_window_class_type is not None:
-            self._window = self.cfg.ui_window_class_type(self, window_name="IsaacLab")
-        else:
-            self._window = None
         self.has_rtx_sensors = self.sim.get_setting("/isaaclab/render/rtx_sensors")
         self.obs_buf = {}
 
@@ -260,8 +252,8 @@ class ManagerBasedEnv:
         # show deprecation message for rerender_on_reset
         if self.cfg.rerender_on_reset:
             msg = (
-                "\033[93m\033[1m[DEPRECATION WARNING] ManagerBasedEnvCfg.rerender_on_reset is deprecated. Use"
-                " ManagerBasedEnvCfg.num_rerenders_on_reset instead.\033[0m"
+                "[DEPRECATION WARNING] ManagerBasedEnvCfg.rerender_on_reset is deprecated. Use"
+                " ManagerBasedEnvCfg.num_rerenders_on_reset instead."
             )
             warnings.warn(
                 msg,
@@ -406,14 +398,11 @@ class ManagerBasedEnv:
         """Wire manager terms into live plots for all active visualizer backends.
 
         Calls :meth:`~isaaclab.visualizers.BaseVisualizer.add_live_plots` on every visualizer
-        registered with the simulation context.  For the Kit backend this also populates
-        :attr:`manager_visualizers` with :class:`~isaaclab.ui.widgets.ManagerLiveVisualizer`
-        instances so that :class:`~isaaclab.envs.ui.BaseEnvWindow` can build the omni.ui panels.
+        registered with the simulation context.
 
-        Does nothing when running truly headless (no Kit GUI and no standalone visualizers).
+        Does nothing when running truly headless (no GUI and no standalone visualizers).
         """
         if not (self.sim.has_gui or any(cfg.backend and not cfg.headless for cfg in self.sim.cfg.visualizer_cfgs)):
-            self.manager_visualizers = {}
             return
         managers = {
             "action_manager": self.action_manager,
@@ -421,10 +410,6 @@ class ManagerBasedEnv:
         }
         for viz in self.sim.visualizers:
             viz.add_live_plots(managers)
-        # Populate manager_visualizers for the Kit window (BaseEnvWindow reads this attribute).
-        self.manager_visualizers = {
-            name: mlv for v in self.sim.visualizers for name, mlv in getattr(v, "kit_manager_visualizers", {}).items()
-        }
 
     """
     Operations - MDP.
@@ -457,8 +442,9 @@ class ManagerBasedEnv:
         """
         if env_ids is None:
             env_ids = slice(None)
-        # terminal observations belong to the step that captured them
+        # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         # trigger recorder terms for pre-reset calls
         self.recorder_manager.record_pre_reset(env_ids)
 
@@ -470,7 +456,6 @@ class ManagerBasedEnv:
         self._reset_idx(env_ids)
 
         # update articulation kinematics
-        self.scene.write_data_to_sim()
         self.sim.forward()
         # if sensors are added to the scene, make sure we render to reflect changes in reset
         if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
@@ -519,8 +504,9 @@ class ManagerBasedEnv:
         """
         if env_ids is None:
             env_ids = slice(None)
-        # terminal observations belong to the step that captured them
+        # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         # trigger recorder terms for pre-reset calls
         self.recorder_manager.record_pre_reset(env_ids)
 
@@ -658,10 +644,6 @@ class ManagerBasedEnv:
 
             # clear callbacks and instance
             self.sim.clear_instance()
-
-            # destroy the window
-            if self._window is not None:
-                self._window = None
             # update closing status
             self._is_closed = True
 

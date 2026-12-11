@@ -25,8 +25,8 @@ args_cli = parser.parse_args()
 
 import numpy as np
 import torch
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
@@ -181,7 +181,6 @@ def main():
     # Configure the simulation
     sim_cfg = sim_utils.SimulationCfg(
         physics=OvPhysxCfg(),
-        device=args_cli.device,
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = NewRobotsSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)

@@ -7,13 +7,19 @@ Foveated Camera
 
 A :class:`~sensors.FoveatedCamera` samples densely at its fixation and sparsely in the periphery.
 The `fovi <https://nblauch.github.io/fovi>`__ library places the viewing rays. Moving the gaze rotates them
-relative to the physical camera's mount. The ``foveated-camera`` example lets you explore the scene below by moving
-the camera and steering its gaze; the bracketed options render the retina with OVRTX, whose first frame can take
-several minutes with a cold shader cache:
+relative to the physical camera's mount. Run the ``foveated-camera`` example with the default
+Newton Warp renderer to explore the scene by moving the camera and steering its gaze.
 
 .. code-block:: bash
 
-   uv run --extra fovi [--extra ovrtx] isaaclab example foveated-camera [renderer=ovrtx]
+   uv run --extra fovi isaaclab example foveated-camera
+
+To render the retina with OVRTX, use the command below. The first frame can take several minutes
+with a cold shader cache.
+
+.. code-block:: bash
+
+   uv run --extra fovi --extra ovrtx isaaclab example foveated-camera renderer=ovrtx
 
 The Newton viewer shows the camera's image, the foveated camera's cortical view (see `Sampling`_), covered at launch by
 a window that shows the fisheye on a curved viewing sphere beside that view: the green lens boundary follows the camera
@@ -98,7 +104,7 @@ pooled variant can share the same camera setup.
    )
    pooled_camera = camera.replace(pool_enabled=True)
 
-Newton Warp and OptiX render the retinal rays directly. Isaac RTX and OVRTX use lens lookup textures.
+Newton Warp and OptiX render the retinal rays directly. OVRTX uses lens lookup textures.
 
 The retinal field of view defaults to the angle across the short side of the physical image. The camera
 uses ideal pinhole optics or supported OpenCV distortion from ``spawn``. Supply
@@ -113,7 +119,7 @@ follow its gaze and set it in every environment, and a gaze action overrides the
 beside them switches the CMF constant among :attr:`~sensors.ViewerGazeControls.cmf_a_values`, which can be assigned
 to change the stops, with :meth:`~sensors.FoveatedCamera.set_cmf_a`, which re-samples the retina in place. That
 works on Newton for styles whose sample count does not depend on the constant, the warped-Cartesian and ``_fixn``
-isotropic ones; OVRTX and Isaac RTX read their lens textures once, so there the slider shows the constant as fixed.
+isotropic ones; OVRTX reads its lens textures once, so there the slider shows the constant as fixed.
 :meth:`~sensors.FoveatedCamera.get_world_poses` reports the mount pose. Enable
 :attr:`~sensors.FoveatedCameraCfg.mask_to_sensor_fov` to zero rays that fall outside the physical image as the gaze
 moves.

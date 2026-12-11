@@ -3,6 +3,60 @@ Changelog
 
 .. towncrier release notes start
 
+3.0.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Use Isaac Lab's OVStage USD population adapter for OVXR scene and camera panel
+  updates with the pinned and 1.0 runtimes.
+
+Removed
+^^^^^^^
+
+* Removed the deprecated Kit XR path: the ``--xr`` teleoperation mode, the ``use_kit_xr_bridge`` argument of
+  :class:`~isaaclab_teleop.IsaacTeleopDevice` and :func:`~isaaclab_teleop.create_isaac_teleop_device`,
+  ``XrCameraFeedSession``, ``XrAnchorSynchronizer`` and :mod:`isaaclab_teleop.deprecated.openxr`.
+  Use ``--ovxr`` for headset teleoperation.
+* Removed the ``enable_dlss_ray_reconstruction`` and ``dlss_exec_mode`` fields of
+  :class:`~isaaclab_teleop.XrCameraFeedCfg`. Only the removed Kit camera-feed presenter applied them.
+* Removed the ``placement``, ``world_position_m``, ``world_orientation_xyzw`` and ``use_scene_partition`` fields of
+  :class:`~isaaclab_teleop.XrCameraFeedLayoutCfg`. OVXR shows camera feeds head-locked and never read them.
+* Removed ``XrCfg.near_plane``, ``XrCfg.anchor_rotation_custom_func`` and ``XrAnchorRotationMode.CUSTOM``. Only Kit
+  XR used them; OVXR rejected a ``CUSTOM`` anchor.
+
+Fixed
+^^^^^
+
+* Fixed recording, replay, and live teleoperation overwriting the task's simulation device when ``--device`` is
+  omitted. Teleoperation input devices now take the environment's device.
+* Fixed XR visual exclusion of a mesh inside nested USD instances, which raised an error.
+
+
+2.0.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Removed the ``--ovxr`` check that rejected tasks leaving ``sim.physics`` unset. Those tasks now run
+  Newton, which OVXR supports.
+* Changed the ``teleop`` extra to install the ``isaaccapture==1.7.135`` release.
+
+
+2.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Register OVXR camera panels with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+* Changed isolated XR camera picture-in-picture (``XrCameraFeedLayoutCfg(use_scene_partition=True)``) to be
+  unavailable, since it required the removed Isaac RTX camera renderer.
+
+
 1.0.0 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~
 

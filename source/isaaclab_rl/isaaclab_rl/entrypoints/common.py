@@ -30,6 +30,7 @@ from PIL import Image
 
 from isaaclab.app import LoadingScreen
 from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
+from isaaclab.envs.utils.video_recorder import check_video_extra_installed
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg, parse_video_source
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.utils.assets import retrieve_file_path
@@ -45,7 +46,7 @@ CHECKPOINT_SELECTORS = frozenset({"latest", "best"})
 
 _MISSING = object()
 _PHYSICS_BACKEND_NAMES = {"PhysxCfg": "isaacsim_physx", "OvPhysxCfg": "ovphysx"}
-_RENDERER_BACKEND_NAMES = {"isaac_rtx": "isaacsim_rtx", "newton_warp": "newton_renderer"}
+_RENDERER_BACKEND_NAMES = {"newton_warp": "newton_renderer"}
 
 
 """
@@ -131,6 +132,32 @@ def add_frontend_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def add_agent_arg(parser: argparse.ArgumentParser, *, agent_default: str | None, help: str) -> None:
+    """Add ``--agent``, which takes a full entry point key or a short name such as ``sac``.
+
+    A short name expands to ``<library>_<name>_cfg_entry_point``, with the library taken from
+    ``agent_default`` (``<library>_cfg_entry_point``). Without a default, the value passes through unchanged.
+
+    Args:
+        parser: The parser to add the argument to.
+        agent_default: Default agent config entry point.
+        help: Help text for the argument.
+    """
+    library = agent_default.removesuffix("_cfg_entry_point") if agent_default else None
+
+    def convert(agent: str) -> str:
+        if library is None or agent.endswith("_cfg_entry_point"):
+            return agent
+        return f"{library}_{agent}_cfg_entry_point"
+
+    parser.add_argument(
+        "--agent",
+        type=convert,
+        default=agent_default,
+        help=f"{help} Accepts a full entry point key or a short name, e.g. 'sac' for '<library>_sac_cfg_entry_point'.",
+    )
+
+
 def add_video_args(parser: argparse.ArgumentParser, *, action: str) -> None:
     """Add the video recording arguments shared by training and playback.
 
@@ -147,7 +174,7 @@ def add_video_args(parser: argparse.ArgumentParser, *, action: str) -> None:
         metavar="SOURCE",
         help=(
             f"Record videos during {action}. SOURCE defaults to 'viz': the first capture-capable visualizer --viz"
-            " selects, else a headless newton. 'viz:<type>' (kit, newton) records from that"
+            " selects, else a headless newton. 'viz:<type>' (newton) records from that"
             " visualizer (a bare type is shorthand for 'viz:<type>'), added headless when --viz does not select it;"
             " 'sensor:<name>[:<channel>]' records from a scene camera. Recorders declared in the environment config"
             " take precedence."
@@ -210,7 +237,7 @@ def add_common_train_args(
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
     add_frontend_args(parser)
     if include_agent:
-        parser.add_argument("--agent", type=str, default=agent_default, help=agent_help)
+        add_agent_arg(parser, agent_default=agent_default, help=agent_help)
     parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment.")
     if include_distributed:
         parser.add_argument(
@@ -264,9 +291,12 @@ def add_common_train_args(
     )
     parser.add_argument(
         "--capture_env_sensors_format",
-        choices=["tensorboard", "file"],
+        choices=["tensorboard", "file", "logger"],
         default="tensorboard",
-        help="Format used to save the captured sensor frames.",
+        help=(
+            "Format used to save the captured sensor frames. 'logger' sends the latest frame to the RL library's own"
+            " logger (RSL-RL only)."
+        ),
     )
 
 
@@ -287,7 +317,7 @@ def add_common_play_args(parser: argparse.ArgumentParser, *, agent_default: str 
     parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
     add_frontend_args(parser)
-    parser.add_argument("--agent", type=str, default=agent_default, help=agent_help)
+    add_agent_arg(parser, agent_default=agent_default, help=agent_help)
     parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment.")
     parser.add_argument("--real-time", action="store_true", default=False, help="Run in real-time, if possible.")
     parser.add_argument(
@@ -573,25 +603,33 @@ Checkpoints.
 """
 
 
-def resolve_published_checkpoint(library: str, task: str, env_cfg: Any) -> str | None:
-    """Fetch the published pre-trained checkpoint of a task for the configured backends.
+def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, agent: str) -> str | None:
+    """Fetch the published pre-trained checkpoint of a task for the configured backends and agent.
 
     Args:
         library: RL library name.
         task: Gym task id; namespaces are ignored.
         env_cfg: Resolved environment config used to identify the active backends.
+        agent: Resolved agent configuration entry point. One other than the published configuration
+            resolves to its own checkpoint.
 
     Returns:
         Local checkpoint path, or None when no checkpoint is published for this combination.
     """
     # importing the checkpoint utilities registers every task, so defer it to first use
     from ..utils.pretrained_checkpoint import (
+        get_pretrained_checkpoint_agent_variant,
         get_pretrained_checkpoint_backend_names,
         get_published_pretrained_checkpoint,
     )
 
     backend_names = get_pretrained_checkpoint_backend_names(env_cfg)
-    return get_published_pretrained_checkpoint(library, normalize_task_name(task), *backend_names)
+    return get_published_pretrained_checkpoint(
+        library,
+        normalize_task_name(task),
+        *backend_names,
+        agent_variant=get_pretrained_checkpoint_agent_variant(library, agent, env_cfg),
+    )
 
 
 def resolve_play_checkpoint(
@@ -599,6 +637,7 @@ def resolve_play_checkpoint(
     framework: str,
     task: str,
     env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg | None = None,
+    agent: str | None = None,
 ) -> str:
     """Resolve an explicit or published checkpoint for a play workflow.
 
@@ -607,6 +646,8 @@ def resolve_play_checkpoint(
         framework: RL library name.
         task: Gym task id; namespaces are ignored for published lookups.
         env_cfg: Resolved environment config used to identify the active backends.
+        agent: Resolved agent configuration entry point. One other than the published configuration
+            resolves to its own checkpoint. Requires :paramref:`env_cfg`.
 
     Returns:
         Local checkpoint path.
@@ -618,15 +659,21 @@ def resolve_play_checkpoint(
         return retrieve_file_path(checkpoint)
     # importing the checkpoint utilities registers every task, so defer it to first use
     from ..utils.pretrained_checkpoint import (
+        get_pretrained_checkpoint_agent_variant,
         get_pretrained_checkpoint_backend_names,
         get_published_pretrained_checkpoint,
     )
 
     logger.warning("No --checkpoint given; using the published checkpoint for %s / %s.", framework, task)
     backend_names = ()
+    agent_variant = None
     if env_cfg is not None:
         backend_names = get_pretrained_checkpoint_backend_names(env_cfg)
-    path = get_published_pretrained_checkpoint(framework, normalize_task_name(task), *backend_names)
+        if agent is not None:
+            agent_variant = get_pretrained_checkpoint_agent_variant(framework, agent, env_cfg)
+    path = get_published_pretrained_checkpoint(
+        framework, normalize_task_name(task), *backend_names, agent_variant=agent_variant
+    )
     if path is None:
         raise FileNotFoundError(
             f"No checkpoint available for framework {framework!r} and task {task!r}; pass --checkpoint"
@@ -806,13 +853,14 @@ class CaptureEnvSensors(gym.Wrapper):
             frame_count: Number of frames to capture per interval.
             capture_num_envs: Number of environment views to capture from each sensor.
             interval: Number of environment steps between capture windows.
-            output_format: Output format. Can be ``"tensorboard"`` or ``"file"``.
+            output_format: Output format. Can be ``"tensorboard"``, ``"file"``, or ``"logger"``. ``"logger"`` adds
+                the frame grids to the ``"images"`` entry of the step info for the RL library's logger to record.
 
         Raises:
             ValueError: If the output format is not supported.
         """
         super().__init__(env)
-        if output_format not in {"tensorboard", "file"}:
+        if output_format not in {"tensorboard", "file", "logger"}:
             raise ValueError(f"Unsupported sensor capture output format: {output_format}")
         self.output_dir = output_dir
         os.makedirs(self.output_dir, exist_ok=True)
@@ -822,6 +870,8 @@ class CaptureEnvSensors(gym.Wrapper):
         self._step_count = 0
         self._global_step_count = 0
         self._episode_index = 0
+        self.output_format = output_format
+        self._images: dict[str, torch.Tensor] = {}
         self.writer = None
         if output_format == "tensorboard":
             # tensorboard is an optional dependency of the file output format
@@ -843,6 +893,10 @@ class CaptureEnvSensors(gym.Wrapper):
         self._step_count += 1
         self._global_step_count += 1
         self._save_frame()
+        if self._images:
+            *rest, info = result
+            result = (*rest, {**info, "images": {**info.get("images", {}), **self._images}})
+            self._images = {}
         return result
 
     def close(self) -> None:
@@ -867,7 +921,11 @@ class CaptureEnvSensors(gym.Wrapper):
                 tensor = tensor[: self.capture_num_envs].detach().clone()
                 tensor = torch.where(torch.isfinite(tensor), tensor, torch.zeros_like(tensor))
                 grid = make_camera_output_grid(normalize_camera_output_for_display(tensor, data_type))
-                image = grid.mul(255).add_(0.5).clamp_(0, 255).permute(1, 2, 0).to("cpu", torch.uint8).numpy()
+                image = grid.mul(255).add_(0.5).clamp_(0, 255).permute(1, 2, 0).to(torch.uint8)
+                if self.output_format == "logger":
+                    self._images[f"{sensor_name}/{data_type}"] = image
+                    continue
+                image = image.cpu().numpy()
                 if self.writer is not None:
                     tag = f"{sensor_name}/{data_type}/episode_{self._episode_index:05d}"
                     self.writer.add_image(tag, image, global_step=self._global_step_count, dataformats="HWC")
@@ -887,19 +945,27 @@ class CaptureEnvSensors(gym.Wrapper):
         return "".join(character if character.isalnum() or character in "._-" else "_" for character in name)
 
 
-def wrap_sensor_capture(env: gym.Env, log_dir: str, args_cli: argparse.Namespace) -> gym.Env:
+def wrap_sensor_capture(
+    env: gym.Env, log_dir: str, args_cli: argparse.Namespace, *, logger_images: bool = False
+) -> gym.Env:
     """Wrap a training environment with sensor capture when requested.
 
     Args:
         env: Gymnasium environment to wrap.
         log_dir: Training log directory.
         args_cli: Parsed command-line arguments.
+        logger_images: Whether the RL library logs the ``"images"`` step info, as required by the ``"logger"`` format.
 
     Returns:
         The original or sensor-capture-wrapped environment.
+
+    Raises:
+        ValueError: If the ``"logger"`` format is requested and the RL library does not log images.
     """
     if args_cli.capture_env_sensors <= 0:
         return env
+    if args_cli.capture_env_sensors_format == "logger" and not logger_images:
+        raise ValueError("--capture_env_sensors_format logger is only supported with RSL-RL.")
     sensor_capture_kwargs = {
         "output_dir": os.path.join(log_dir, "sensor_frames", "train"),
         "frame_count": args_cli.capture_env_sensors_length,
@@ -929,6 +995,7 @@ def pre_launch_video_config(env_cfg: Any, args_cli: argparse.Namespace) -> None:
         args_cli: Parsed command-line arguments.
 
     Raises:
+        ModuleNotFoundError: If recording is requested but ``moviepy`` (the ``video`` extra) is not installed.
         ValueError: If recording is requested with the warp frontend.
     """
     if not getattr(args_cli, "video", None):
@@ -940,6 +1007,7 @@ def pre_launch_video_config(env_cfg: Any, args_cli: argparse.Namespace) -> None:
             "Video recording requires the standard torch frontend. "
             "Remove --video or switch to --frontend torch."
         )
+    check_video_extra_installed()
     if not env_cfg.video_recorders:
         env_cfg.video_recorders = [VideoRecorderCfg(source=args_cli.video, video_interval=2000)]
 

@@ -3,6 +3,106 @@ Changelog
 
 .. towncrier release notes start
 
+13.1.2 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Add an experimental OVRTX and OVStage 1.0 runtime path for Newton rendering with local
+  wheels. The standard dependency pins and legacy renderer route are preserved.
+
+
+13.1.1 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Moved OVRTX startup-mode resolution from :func:`~isaaclab.app.validate_launch` into
+  :class:`~isaaclab_ov.app.OvrtxLauncher`, which resolves it when :func:`~isaaclab.app.launch_simulation` starts
+  the runtimes, so validation no longer imports runtime launchers. A Minimal OVRTX camera with an HDR input now
+  fails in :func:`~isaaclab.app.launch_simulation` instead of :func:`~isaaclab.app.validate_launch`.
+* Move OVRTX startup-mode selection to launch configuration resolution and native resource acquisition to
+  :class:`~isaaclab_ov.renderers.OVRTXRenderer`. Clone preparation only determines scene ownership.
+* **Breaking change:** Reject late cameras that require modes disabled at startup instead of silently changing
+  their rendering mode. Declare all cameras in the configuration passed to
+  :func:`~isaaclab.app.launch_simulation`. Compatible late cameras remain supported.
+
+Fixed
+^^^^^
+
+* Fixed the OVRTX split-search warning, which said that failed render products stay in the scene, and
+  noted that the renderer errors before it come from the failed first frame.
+* Fixed native rendering copies to resolve regex clone sources to concrete source and destination paths.
+* Fixed OvPhysX frame views to preserve regex source mappings and repeated destination names.
+
+
+13.1.0 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added Minimal-only OVRTX startup: when every OVRTX consumer is a Minimal camera of the scene, clone preparation
+  starts the native engine without real-time path tracing and path tracing, so it does not reserve their memory.
+  A later simulation that needs other modes first releases the resources OVRTX retained.
+* Added :mod:`isaaclab_ov.sim.schemas` and :mod:`isaaclab_ov.sim.spawners.materials` with the PhysX USD schema
+  and physics material configurations, moved from ``isaaclab_isaacsim``. They only author USD and do not need Kit.
+
+Changed
+^^^^^^^
+
+* Demoted OVRTX cameras that request real-time path tracing to Minimal mode, with a logged warning, when they are
+  created after OVRTX started with only Minimal available. Declare them in the scene to keep their mode.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab_ov.renderers.ovrtx_lidar_sensor.OVRTXLidar` overwriting the returns of
+  every environment when only some were due. A capture still traces all tiles, but with
+  ``update_period > 0`` it writes only the due environments, so each environment keeps its own
+  sampling period after partial resets.
+* Fixed :class:`~isaaclab_ov.renderers.OVRTXLidarCfg` schema authoring, point-cloud readback, and complete-scan selection for upcoming ``ovrtx`` 1.0 (``0.8.0.dev``) builds while preserving ``ovrtx`` 0.7 compatibility.
+
+
+13.0.0 (2026-12-06)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* **Breaking:** Resolved contact filter regexes to rigid bodies and static colliders before native
+  binding, sharing discovery with Isaac Sim PhysX. Multi-body expressions now create one column per
+  body; use explicit descendant regexes for containers and ``{ENV_REGEX_NS}`` for environments.
+  Unmatched or nonphysical filters now fail initialization instead of silently reporting zero forces.
+
+
+12.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Register OVRTX camera captures with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+
+Fixed
+^^^^^
+
+* Fixed gravity randomization using the ambient device instead of its CPU sampling buffers.
+* Fixed :meth:`~isaaclab_ov.assets.Articulation.set_inertias_index`,
+  :meth:`~isaaclab_ov.assets.Articulation.set_inertias_mask`,
+  :meth:`~isaaclab_ov.assets.RigidObject.set_inertias_index`,
+  :meth:`~isaaclab_ov.assets.RigidObject.set_inertias_mask`,
+  :meth:`~isaaclab_ov.assets.RigidObjectCollection.set_inertias_index` and
+  :meth:`~isaaclab_ov.assets.RigidObjectCollection.set_inertias_mask` leaving the cached center-of-mass pose stale.
+  OVPhysX recomputes the principal-axis rotation when inertia is set, so ``body_com_quat_b`` and the
+  world-frame center-of-mass quantities derived from it kept the old principal axes after writing a rotated,
+  non-diagonal inertia. The writes now invalidate the cache.
+* Fixed articulation-root relocation leaving authored properties on the former root by using the shared relocation operation.
+
+
 11.0.0 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~~
 

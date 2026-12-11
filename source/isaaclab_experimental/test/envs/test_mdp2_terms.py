@@ -30,7 +30,7 @@ from isaaclab.utils.warp import ProxyArray
 
 import isaaclab_tasks.core.velocity.mdp as velocity_mdp1
 
-pytestmark = [pytest.mark.kitless, pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")]
+pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")
 
 ROBOT_USD = Path(__file__).parents[3] / "isaaclab_newton/test/assets/data/floating_two_leg.usda"
 NUM_ENVS = 8
@@ -175,6 +175,7 @@ def mdp2_values(
     state, transition = model.state(env.scene_data), model.transition()
     mdp2.reset(model, state, ProxyArray(wp.ones(NUM_ENVS, dtype=wp.bool, device=env.device)))
     mdp2.evaluate(model, state, transition)
+    mdp2.observe(model, state, transition.observations, transition.done)
 
     values = {group: buffer.torch.clone() for group, buffer in transition.observations.items()}
     for op in model.ops[mdp2.Phase.TERMINATIONS]:
@@ -214,6 +215,9 @@ def test_observations_and_rewards_match_mdp1(env: MDP2Env, backend: str):
         "joint_vel_l2": mdp2.Observation(mdp.joint_vel_l2, inputs=joint_vel),
         "joint_deviation_l1": mdp2.Observation(
             mdp.joint_deviation_l1, inputs={**joint_pos, "default_joint_pos": robot.default_joint_pos}
+        ),
+        "joint_deviation_l2": mdp2.Observation(
+            mdp.joint_deviation_l2, inputs={**joint_pos, "default_joint_pos": robot.default_joint_pos}
         ),
         "joint_pos_target_l2": mdp2.Observation(mdp.joint_pos_target_l2, inputs=joint_pos, params={"target": 0.3}),
         "joint_pos_limits": mdp2.Observation(
@@ -275,6 +279,7 @@ def test_observations_and_rewards_match_mdp1(env: MDP2Env, backend: str):
         "joint_vel_l1": mdp1.joint_vel_l1(mdp1_env, leg_cfg),
         "joint_vel_l2": mdp1.joint_vel_l2(mdp1_env, leg_cfg),
         "joint_deviation_l1": mdp1.joint_deviation_l1(mdp1_env, leg_cfg),
+        "joint_deviation_l2": mdp1.joint_deviation_l2(mdp1_env, leg_cfg),
         "joint_pos_target_l2": mdp1.joint_pos_target_l2(mdp1_env, target=0.3, asset_cfg=leg_cfg),
         "joint_pos_limits": mdp1.joint_pos_limits(mdp1_env, leg_cfg),
         "joint_torques_l2": mdp1.joint_torques_l2(mdp1_env, leg_cfg),
@@ -325,8 +330,8 @@ def test_terminations_match_mdp1(env: MDP2Env, backend: str):
 
     root_pose = {"root_link_pose_w": robot.root_link_pose_w}
     uses = {
-        "joint_pos_out_of_manual_limit": mdp2.Termination(
-            mdp.joint_pos_out_of_manual_limit,
+        "joint_pos_out_of_bounds": mdp2.Termination(
+            mdp.joint_pos_out_of_bounds,
             inputs={"joint_pos": robot.joint_pos, "joint_ids": legs},
             params={"bounds": (-1.5, 1.5)},
         ),
@@ -355,7 +360,7 @@ def test_terminations_match_mdp1(env: MDP2Env, backend: str):
     values = mdp2_values(env, backend, uses)
 
     expected = {
-        "joint_pos_out_of_manual_limit": mdp1.joint_pos_out_of_manual_limit(mdp1_env, (-1.5, 1.5), leg_cfg),
+        "joint_pos_out_of_bounds": mdp1.joint_pos_out_of_manual_limit(mdp1_env, (-1.5, 1.5), leg_cfg),
         "root_height_below_minimum": mdp1.root_height_below_minimum(mdp1_env, 0.5, root_cfg),
         "bad_orientation": mdp1.bad_orientation(mdp1_env, 1.0, root_cfg),
         "pose_command_success": mdp1.pose_command_success(mdp1_env, "pose"),
@@ -387,7 +392,7 @@ def test_events_agree_across_backends_and_respect_ranges(env: MDP2Env):
             params={"velocity_range": velocity_range},
         ),
         "reset_legs": mdp2.Event(
-            mdp.reset_joints_by_offset,
+            mdp.reset_joints,
             inputs={
                 "default_joint_pos": robot.default_joint_pos,
                 "default_joint_vel": robot.default_joint_vel,
@@ -396,7 +401,7 @@ def test_events_agree_across_backends_and_respect_ranges(env: MDP2Env):
                 "joint_ids": legs,
             },
             outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-            params={"position_range": (-0.1, 0.1), "velocity_range": (-0.2, 0.2)},
+            params={"offset": ((-0.1, 0.1), (-0.2, 0.2)), "scale": ((0.5, 0.5), (1.0, 1.0))},
         ),
     }
     mask = torch.arange(NUM_ENVS, device=env.device) % 2 == 0
@@ -436,7 +441,7 @@ def test_events_agree_across_backends_and_respect_ranges(env: MDP2Env):
     assert ((results["warp"]["root_com_vel_w"][mask] - data.default_root_vel.torch[mask]).abs() <= 1.0).all()
 
     leg_ids = env.scene["robot"].find_joints(list(LEG_NAMES), preserve_order=True)[0]
-    joint_offset = results["warp"]["joint_pos"][mask] - data.default_joint_pos.torch[mask]
+    joint_offset = results["warp"]["joint_pos"][mask] - 0.5 * data.default_joint_pos.torch[mask]
     assert (joint_offset[:, leg_ids].abs() <= 0.1 + 1e-6).all()
 
 

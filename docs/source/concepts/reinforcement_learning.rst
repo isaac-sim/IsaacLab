@@ -93,6 +93,11 @@ Choose a library for the algorithms and configuration tools your experiment need
      - PPO with Stable-Baselines3 callbacks, logging, and model APIs; best suited
        to smaller experiments
      - ``--extra sb3``
+   * - **Isaac RL Post-Training (RLPT)**
+     - Raising the success rate of a pretrained robot policy such as GR00T
+     - PPO fine-tuning and steering of a frozen pretrained policy, with base and
+       trained policies scored by the same evaluator
+     - External; see :ref:`isaac-rl-post-training`
    * - **RLinf**
      - RL fine-tuning of Vision-Language-Action models
      - Distributed GR00T and OpenVLA post-training with Ray and FSDP
@@ -231,8 +236,13 @@ Use ``play`` with one of the following checkpoint selectors:
      - Downloads the latest checkpoint of a W&B run (RSL-RL only). A run URL also works; append
        ``?checkpoint=<iteration>`` to choose an iteration.
 
-RLinf accepts a checkpoint path, ``latest``, or ``best``. Both selectors choose the newest saved RLinf checkpoint.
-See :ref:`rlinf-post-training` for examples.
+RLinf accepts a checkpoint path, ``latest``, or ``best``. Its selectors search the
+training manifests (``run.json``) under ``logs/rlinf/`` in the launch directory,
+matching the training task and ``--config_name``. First run training and let it save
+at least one checkpoint; a manifest alone is insufficient. ``latest`` selects the
+highest saved step from the newest compatible run with weights. For RLinf, ``best``
+is currently an alias for ``latest``, not a reward-based selection.
+See :ref:`rlinf-post-training` for paths and examples.
 
 For example, play the best local checkpoint and record a short video:
 
@@ -259,6 +269,8 @@ combinations. Contributed tasks are not included.
 Use ``--checkpoint pretrained`` to load a published policy for the resolved task
 configuration. If none is available, the command exits with a message. Train the
 task locally and use ``latest`` or an explicit checkpoint path instead.
+Checkpoints are published for each library's default agent configuration. Multi-agent
+tasks publish SKRL MAPPO policies instead, so play them with ``--agent skrl_mappo_cfg_entry_point``.
 
 Maintainers can generate the preferred core-task checkpoint matrix with
 ``scripts/tools/train_and_publish_checkpoints.py``. Use ``--list --all --core``
@@ -311,12 +323,13 @@ since each task supports only the libraries it registers a config for:
    uv run isaaclab list_envs --show_presets
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --help
 
-Use ``--agent`` to select an alternate registered configuration. For example:
+Use ``--agent`` to select an alternate registered configuration, either by its full entry point key or by
+its short name without the ``<library>_`` prefix and ``_cfg_entry_point`` suffix. For example:
 
 .. code-block:: bash
 
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole \
-       --agent rsl_rl_with_symmetry_cfg_entry_point \
+       --agent with_symmetry \
        --run_name ppo_with_symmetry
 
 Agent configuration formats are library-specific:
@@ -389,7 +402,7 @@ multiple GPUs.
 Specialized workflows
 ---------------------
 
-These workflows cover policy transfer, multi-agent training, JAX, and VLA post-training.
+These workflows cover policy transfer, multi-agent training, JAX, and robot-policy post-training.
 
 RSL-RL distillation
 ~~~~~~~~~~~~~~~~~~~
@@ -489,6 +502,52 @@ learner can share the available memory. See the `skrl installation guide
 installation guide <https://docs.jax.dev/en/latest/installation.html>`__ for
 more information.
 
+.. _isaac-rl-post-training:
+
+Isaac RL Post-Training (RLPT)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+`Isaac RL Post-Training <https://github.com/nvidia-isaac/isaac-rlpt>`_ (RLPT) aims to raise the
+success rate of a pretrained robot policy, such as GR00T, on a chosen task with reinforcement
+learning in simulation. It can fine-tune the policy's action head with PPO, or steer a frozen
+policy with Diffusion Steering via Reinforcement Learning (DSRL), Residual Flow Steering (RFS)
+or SAC-edit, which makes a small, bounded edit to each action chunk the policy proposes.
+
+RLPT is installed from its own repository. Each of its example workflows sets up its own environment
+that pins Isaac Sim 6.2, Isaac Lab 3.0, the base model and RLPT. Its install step adds ``isaac_rlpt``
+to that Isaac Lab checkout's list of RL libraries, so the commands below only work inside the
+workflow's environment. Follow the workflow's README for installation, then run the command from
+the workflow folder. The Franka example takes the checkpoint directory that its README downloads,
+and the G1 example takes a Hugging Face model ID that is downloaded on first use.
+
+**Franka cube stacking.** Fine-tune GR00T N1.5 with PPO on
+``Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-v0``, starting from the public
+`RLinf-Gr00t-SFT-Stack-cube <https://huggingface.co/RLinf/RLinf-Gr00t-SFT-Stack-cube>`_
+checkpoint. Install by following the
+`Isaac Lab workflow <https://github.com/nvidia-isaac/isaac-rlpt/tree/main/example_workflows/isaaclab_gr00t_posttraining>`_,
+then train:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library isaac_rlpt \
+       --task Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-v0 \
+       --model_path /path/to/RLinf-Gr00t-SFT-Stack-cube --algorithm ppo --num_envs 16
+
+**Unitree G1 humanoid.** Fine-tune GR00T N1.7 with PPO on a
+`G1 Factory <https://github.com/NVlabs/G1-Factory>`_ task in
+`Isaac Lab-Arena <https://github.com/isaac-sim/IsaacLab-Arena>`_. Install by following the
+`G1 Factory workflow <https://github.com/nvidia-isaac/isaac-rlpt/tree/main/example_workflows/g1_arena_posttraining>`_,
+then train on the drill pick-and-place task:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library isaac_rlpt --task LMDrillPnP --algorithm ppo \
+       --model_path nvidia/G1-Factory-GR00T-1.7
+
+Runs are written to ``logs/isaac_rlpt/``. Evaluation, multi-GPU training, the other algorithms,
+base models and simulators are covered in the
+`RLPT documentation <https://github.com/nvidia-isaac/isaac-rlpt#documentation>`_.
+
 RLinf VLA post-training
 ~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -497,11 +556,15 @@ instructions to robot actions. RLinf uses reinforcement learning to adapt a
 pretrained VLA model to a task, improving its behavior using task rewards
 rather than demonstrations alone.
 
-Provide an RLinf experiment configuration and the base model to post-train:
+First complete the dependency installation in :ref:`rlinf-post-training`, including
+``uv sync --inexact --extra rlinf --extra video --extra ov`` and the subsequent
+GR00T version-pinning steps for your model. Then provide an RLinf experiment
+configuration and the base model to post-train. The launch command uses the
+installed dependencies; ``--no-sync`` preserves the manually pinned GR00T packages:
 
 .. code-block:: bash
 
-   uv run --extra rlinf isaaclab train --rl_library rlinf \
+   uv run --no-sync isaaclab train --rl_library rlinf \
        --config_name isaaclab_ppo_gr00t_assemble_trocar \
        --model_path /path/to/base_model
 

@@ -24,8 +24,6 @@ from isaaclab.sensors.camera.camera import Camera
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils.warp import ProxyArray
 
-pytestmark = pytest.mark.kitless
-
 DEVICE = next(iter(test_devices(DeviceScope.DEFAULT_CUDA)), "cpu")
 TILES = SimpleNamespace(render_order="tiled", tile_rendering_width=8, tile_rendering_height=8)
 

@@ -3,15 +3,6 @@
 OvPhysX
 ========
 
-.. warning::
-
-    Do not combine OvPhysX with the Kit visualizer. Commands such as
-    ``physics=ovphysx --visualizer kit`` are unsupported because ovphysx
-    loads USD-dependent PhysX plugins from its own package, while Kit already
-    owns a separate USD/plugin stack in the same process. Use
-    ``--visualizer newton_gl``, ``--visualizer rerun``, ``--visualizer viser``,
-    or omit ``--visualizer`` for headless execution.
-
 OvPhysX runs PhysX without Omniverse Kit. It reads scene-level solver settings
 from the USD ``PhysicsScene`` prim. :class:`~isaaclab_ov.physics.OvPhysxCfg` holds
 GPU buffer settings that USD does not represent.
@@ -45,27 +36,19 @@ Migrating existing commands
 
 Supported contributed tasks and examples now default to OvPhysX and OVRTX.
 Install the ``ov`` extra for these defaults, and use ``--viz newton_rtx`` for
-Newton RTX visualization. Tasks with renderer presets keep an explicit Isaac RTX
-alternative for their retained Isaac Sim physics path:
+Newton RTX visualization:
 
 .. code-block:: bash
 
    uv run python scripts/environments/random_agent.py --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
       physics=ovphysx renderer=ovrtx --viz newton_rtx
 
-   uv run --extra isaacsim python scripts/environments/random_agent.py \
-      --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
-      physics=isaacsim_physx renderer=isaacsim_rtx --viz newton_gl
-
-Use only presets listed by the task's ``--help``. Migrated examples that already
-accepted ``--physics isaacsim_physx`` retain that explicit option and choose Newton
-OpenGL for its default viewer. The launcher warns when an Isaac Sim backend is
-selected: the Kit path is deprecated in 3.1 and scheduled for removal in 3.2.
+Use only presets listed by the task's ``--help``. The launcher warns when a run needs Isaac Sim:
+the Kit path is deprecated in 3.1 and scheduled for removal in 3.2.
 OVRTX and Newton RTX cannot share a process with Kit.
 
 The deprecated Franka absolute-IK alias follows the migrated OvPhysX default.
-Prefer its canonical command, ``--task Isaac-Reach-Franka physics=ovphysx presets=diffik_abs``;
-the canonical task also exposes ``physics=isaacsim_physx`` during the transition.
+Prefer its canonical command, ``--task Isaac-Reach-Franka physics=ovphysx presets=diffik_abs``.
 
 What works today
 ----------------
@@ -126,8 +109,8 @@ OVStage runtime. Keep the runtime versions resolved by the repository's dependen
 Schema registration
 ~~~~~~~~~~~~~~~~~~~
 
-The ``ov`` and ``ovphysx`` extras install the external ``physx-usd-schemas`` provider
-before startup. The OvPhysX backend locates
+The ``ov``, ``ovphysx``, and ``importers`` extras install the external ``physx-usd-schemas``
+provider before startup. The OvPhysX backend locates
 both PhysX and deformable schema directories without importing the provider,
 then registers them before USD population. The already-installed Newton schemas
 are also registered. Do not suppress schema-registration errors: late registration
@@ -262,9 +245,10 @@ using one native environment ID per destination world. This keeps a robot,
 table and object able to contact one another without destination placeholders.
 Only declared asset subtrees are copied; unrelated authored assets are retained.
 
-Keep :attr:`~isaaclab.scene.InteractiveSceneCfg.filter_collisions` enabled to
-isolate original worlds with USD collision groups. Native GPU physics copies additionally use
-native environment-ID filtering. When :ref:`shared OVStage cloning <ov-clone-routing>` is enabled,
+Original worlds are isolated with USD collision groups. Native GPU physics copies additionally use
+native environment-ID filtering. A scene collision filter, or authored collision groups across several
+worlds, instead imports the full stage without native environment IDs, so it cannot use shared OVStage
+cloning. When :ref:`shared OVStage cloning <ov-clone-routing>` is enabled,
 both backends attach to one OVStage and clone it once; these copies use the authored USD collision groups.
 Native physics cloning remains the default while shared-stage cold binding lookup is slow in OVPhysX 0.6.3.
 CPU has no native environment-ID filtering

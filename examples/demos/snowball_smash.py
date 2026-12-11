@@ -129,7 +129,7 @@ def create_sim_cfg():
 
     import isaaclab.sim as sim_utils
 
-    if not str(args_cli.device).startswith("cuda"):
+    if args_cli.device == "cpu":
         raise RuntimeError("The graph-captured implicit-MPM coupling demo requires a CUDA device.")
 
     is_sparse_grid = GRID_TYPE == "sparse"
@@ -189,7 +189,6 @@ def create_sim_cfg():
 
     return sim_utils.SimulationCfg(
         dt=1.0 / FPS,
-        device=args_cli.device,
         gravity=(0.0, 0.0, -9.81),
         visualizer_cfgs=VisualizerCfg(
             backend=MultiBackendVisualizerCfg(newton_gl=NewtonGLBackendCfg(particle_color=SNOW_COLOR)),

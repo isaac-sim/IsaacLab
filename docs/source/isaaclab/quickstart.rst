@@ -97,7 +97,7 @@ and is a good starting point for GPU-based training.
      - ``uv run --extra sb3 isaaclab train --rl_library sb3 ...``
    * - ``rlinf``
      - VLA model fine-tuning
-     - ``uv run --extra rlinf isaaclab train --rl_library rlinf ...``
+     - Follow :ref:`rlinf-post-training`, then use ``uv run --no-sync isaaclab train --rl_library rlinf ...``
    * - ``torchrl``
      - PPO with PyTorch-native RL components
      - ``uv run --extra torchrl isaaclab train --rl_library torchrl ...``
@@ -208,11 +208,8 @@ without spaces, such as ``--viz newton,viser``.
      - Open the web-based Viser visualizer, useful for remote connections.
      - ``viser``
    * - ``--viz rerun``
-     - Stream the task to the Rerun visualizer. Deprecated in Isaac Lab 3.2 and removed in 3.3; use ``--viz viser``.
+     - Stream the task to the Rerun visualizer. Deprecated in Isaac Lab 3.1 and removed in 3.2; use ``--viz viser``.
      - ``rerun``
-   * - ``--viz kit``
-     - Open the Kit visualizer when it is available in your environment.
-     - ``isaacsim``
    * - Omit ``--viz``
      - Run without a visualizer.
      - None

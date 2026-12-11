@@ -187,14 +187,6 @@ class DirectMARLEnv(gym.Env):
         self.has_debug_vis_implementation = "NotImplementedError" not in source_code
         self._debug_vis_handle = None
 
-        # extend UI elements
-        # we need to do this here after all the managers are initialized
-        # this is because they dictate the sensors and commands right now
-        if self.sim.has_gui and self.cfg.ui_window_class_type is not None:
-            self._window = self.cfg.ui_window_class_type(self, window_name="IsaacLab")
-        else:
-            self._window = None
-
         # allocate dictionary to store metrics
         self.extras = {agent: {} for agent in self.cfg.possible_agents}
 
@@ -358,6 +350,10 @@ class DirectMARLEnv(gym.Env):
         # reset state of scene
         indices = torch.arange(self.num_envs, dtype=torch.int64, device=self.device)
         self._reset_idx(indices)
+        self.sim.forward()
+        if self.has_rtx_sensors:
+            for _ in range(self.cfg.num_rerenders_on_reset):
+                self.sim.render()
 
         # update observations and the list of current agents (sorted as in possible_agents)
         self.obs_dict = self._compute_observations()
@@ -441,8 +437,14 @@ class DirectMARLEnv(gym.Env):
         self.reset_buf[:] = math.prod(self.terminated_dict.values()) | math.prod(self.time_out_dict.values())
         self.reward_dict = self._get_rewards()
 
-        # -- reset envs that terminated/timed-out and log the episode information
-        reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1)
+        # External truncations belong to the transition, not the task outcomes used during reset.
+        truncated = self.time_out_dict
+        if self.sim.consume_reset_request():
+            manual_reset_mask = ~self.reset_buf
+            truncated = {agent: time_out | manual_reset_mask for agent, time_out in truncated.items()}
+            reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int64)
+        else:
+            reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1)
         if len(reset_env_ids) > 0:
             # capture the per-agent terminal observation before reset and expose it for Same-Step
             # autoreset. apply the same observation noise as the returned obs so the bootstrapped
@@ -453,20 +455,10 @@ class DirectMARLEnv(gym.Env):
                 for agent, obs in terminal_obs.items():
                     self.extras[agent]["final_obs"] = obs
             self._reset_idx(reset_env_ids)
-
-        # -- handle episode reset requested from visualizer UI controls
-        if self.sim.consume_reset_request():
-            not_yet_reset = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
-            if len(reset_env_ids) > 0:
-                index_fill_(not_yet_reset, reset_env_ids, False)
-            manual_reset_ids = not_yet_reset.nonzero(as_tuple=False).squeeze(-1)
-            if len(manual_reset_ids) > 0:
-                if self.cfg.compute_final_obs and len(reset_env_ids) == 0:
-                    for agent, obs in tree_map(torch.clone, self._compute_observations()).items():
-                        self.extras[agent]["final_obs"] = obs
-                for agent in self.terminated_dict:
-                    index_fill_(self.terminated_dict[agent], manual_reset_ids, True)
-                self._reset_idx(manual_reset_ids)
+            self.sim.forward()
+            if self.render_enabled and is_rendering and self.has_rtx_sensors:
+                for _ in range(self.cfg.num_rerenders_on_reset):
+                    self.sim.render()
 
         # post-step: step interval event
         if self.cfg.events:
@@ -481,7 +473,7 @@ class DirectMARLEnv(gym.Env):
         self.obs_dict = self._compute_observations()
         self.agents = [agent for agent in self.possible_agents if agent in self.obs_dict]
 
-        return self.obs_dict, self.reward_dict, self.terminated_dict, self.time_out_dict, self.extras
+        return self.obs_dict, self.reward_dict, self.terminated_dict, truncated, self.extras
 
     def state(self) -> StateType | None:
         """Returns the state for the environment.
@@ -592,10 +584,6 @@ class DirectMARLEnv(gym.Env):
             self.observation_spaces = None
             self.action_spaces = None
             self.state_space = None
-
-            # destroy the window
-            if self._window is not None:
-                self._window = None
             # update closing status
             self._is_closed = True
 

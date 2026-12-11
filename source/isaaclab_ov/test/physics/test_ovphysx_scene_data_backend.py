@@ -125,9 +125,8 @@ def test_manager_supports_pinned_runtime_api(manager, monkeypatch, tmp_path, dev
     physx = backend.physx
     manager.backend.physx = physx
     monkeypatch.setattr(manager, "get_physics_dt", lambda: 0.02)
-    monkeypatch.setattr(manager, "_sim_time", 0.0)
     version = manager._scene_data_backend.transforms_timestamp
-    manager.step()
+    assert manager.step() == 1
 
     assert PinnedPhysX.cpu_mode is None
     assert physx.constructor["active_cuda_gpus"] == expected_active_cuda_gpus
@@ -135,7 +134,6 @@ def test_manager_supports_pinned_runtime_api(manager, monkeypatch, tmp_path, dev
     assert physx.constructor["config"].cooked_collider_cache_dir == cache_dir
     assert physx.constructor["config"].carbonite_overrides["/ovphysx/clone/useEnvIds"] is device.startswith("cuda")
     assert physx.calls == [("step_sync", 0.02), ("update_articulations_kinematic",)]
-    assert manager._sim_time == 0.02
     assert manager._scene_data_backend.transforms_timestamp > version
     assert not manager.kinematics_dirty
 
@@ -360,6 +358,7 @@ def test_manager_destroys_ovstage_when_population_fails(manager, monkeypatch):
 @pytest.mark.parametrize("physics", [False, True])
 def test_population_dispatch_preserves_requested_data_and_write_ordinal(monkeypatch, physics):
     """Preserve physics intent, rendering domains, and the write ordinal during population."""
+    from isaaclab_ov import ovstage_compat
     from isaaclab_ov import stage as stage_module
 
     native_stage, physics_desc = (object(), object())
@@ -385,10 +384,7 @@ def test_population_dispatch_preserves_requested_data_and_write_ordinal(monkeypa
         descriptions.append(physics_desc)
         return physics_desc
 
-    runtime = ModuleType("ovstage")
-    runtime.PopulationDomain = SimpleNamespace(NONE=0, RENDERING=1)
-    runtime.population = Population
-    monkeypatch.setattr(stage_module, "ovstage", runtime)
+    monkeypatch.setattr(ovstage_compat, "usd_population", lambda: Population)
     monkeypatch.setattr(stage_module, "_physics_population_desc", describe_physics)
     stage_module.populate_stage(native_stage, "#usda 1.0", ordinal=7, domains=1, physics=physics)
     if physics:
@@ -402,7 +398,6 @@ def test_population_dispatch_preserves_requested_data_and_write_ordinal(monkeypa
         assert calls == [(native_stage, "#usda 1.0", 7, 1)]
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
     "populate_physics, defer_render_copies",
     [(True, False), (True, True), (False, True)],
@@ -524,51 +519,6 @@ def test_ovphysx_cfg_does_not_register_unselected_backend_schemas(monkeypatch):
     OvPhysxCfg()
 
     assert calls == []
-
-
-def test_automatic_physx_selection_prepares_ovphysx_before_stage_creation(monkeypatch):
-    """Automatic kitless PhysX selection prepares OvPhysX before creating the USD stage."""
-    from isaaclab_isaacsim.physics import PhysxCfg
-    from isaaclab_ov.physics import OvPhysxCfg, OvPhysxManager
-
-    import isaaclab.sim.simulation_context as simulation_context_module
-    from isaaclab.physics import PhysxAutoCfg
-    from isaaclab.sim import SimulationCfg, SimulationContext
-
-    class StageCreationReached(Exception):
-        """Signal that initialization reached stage creation."""
-
-    class StubPhysxManager:
-        """Stand in for the Kit-only manager while recording its pre-stage hook."""
-
-        @classmethod
-        def _prepare_stage_creation(cls):
-            events.append("physx")
-
-    events = []
-    monkeypatch.setattr(simulation_context_module, "has_kit", lambda: False)
-    # Record schema registration so the real pre-stage hook must reach it.
-    monkeypatch.setattr(
-        OvPhysxManager,
-        "_ensure_physx_schemas_registered",
-        classmethod(lambda cls: events.append("ovphysx")),
-    )
-
-    def _stop_at_stage_creation():
-        events.append("stage")
-        raise StageCreationReached
-
-    monkeypatch.setattr(simulation_context_module, "create_new_stage", _stop_at_stage_creation)
-    cfg = SimulationCfg(create_stage_in_memory=True)
-    physics_cfg = PhysxAutoCfg(isaacsim_physx=PhysxCfg(), ovphysx=OvPhysxCfg())
-    physics_cfg.class_type = StubPhysxManager
-    cfg.physics = physics_cfg
-
-    with pytest.raises(StageCreationReached):
-        SimulationContext(cfg)
-
-    assert events == ["ovphysx", "stage"]
-    assert SimulationContext.instance() is None
 
 
 def test_scene_data_binding_is_deferred_until_requested(manager):

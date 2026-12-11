@@ -23,7 +23,7 @@ from isaaclab_tasks.contrib.locomanip_pick_place.locomanipulation_g1_env_cfg imp
 )
 from isaaclab_tasks.contrib.packing_table import PackingTableUsdFileCfg
 
-pytestmark = [pytest.mark.kitless, pytest.mark.ov]
+pytestmark = pytest.mark.ov
 
 _TASK = "IsaacContrib-PickPlace-Locomanipulation-G1-Abs"
 

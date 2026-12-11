@@ -18,8 +18,6 @@ from isaaclab.controllers import Conveyor, ConveyorCfg, ConveyorSurfaceCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
 
-pytestmark = pytest.mark.kitless
-
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
 def test_transport_reset_rebind_and_close(device):

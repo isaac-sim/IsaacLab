@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-import uuid
 import warnings
 from dataclasses import dataclass
 from functools import partial
@@ -331,9 +330,11 @@ class NewtonWarpRenderer(BaseRenderer):
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.prepare_stage`."""
         pass
 
-    def create_render_data(self, spec: CameraRenderSpec) -> str:
+    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
         """Create render data for the Newton tiled camera.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.create_render_data`."""
+        if data_path in self._camera_render_data:
+            raise FileExistsError(f"Capture data path {data_path!r} already exists.")
         if spec.cfg.spawn is None or spec.cfg.spawn.distortion is None:
             for path in spec.camera_prim_paths:
                 prim = self._sim.stage.GetPrimAtPath(path)
@@ -365,15 +366,13 @@ class NewtonWarpRenderer(BaseRenderer):
         render_data = RenderData(self.backend.model, spec, seg_mapper=self._seg_mapper, renderer_cfg=self.cfg)
         far_clip = render_data.far_clip if render_data.far_clip is not None else self.cfg.max_distance
         render_data.render_config = dataclasses.replace(self.newton_sensor.default_render_config, max_distance=far_clip)
-        path = f"/Render/rp_{uuid.uuid4().hex}"
-        self._camera_render_data[path] = render_data
-        return path
+        self._camera_render_data[data_path] = render_data
 
     def set_camera_rays(self, render_data: str, rays: wp.array) -> None:
         """Set the ray field shared by every environment of this capture.
 
         Args:
-            render_data: Capture path returned by :meth:`create_render_data`.
+            render_data: Capture path passed to :meth:`create_render_data`.
             rays: Warp array of ``wp.vec3f`` on the camera device, shape ``(height, width, 1, 2)``.
                 The last axis holds the origin and unit direction in the OpenGL camera frame
                 (+X right, +Y up, -Z forward).

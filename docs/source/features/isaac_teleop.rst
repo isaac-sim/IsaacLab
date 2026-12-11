@@ -14,7 +14,7 @@ demonstrations feed :ref:`imitation learning <teleoperation-imitation-learning>`
 .. note::
 
    **Name transition.** Isaac Teleop was rebranded as **Isaac Capture**. Isaac Lab installs
-   ``isaaccapture==1.7.118rc1`` through the ``teleop`` extra. This release retains the ``isaacteleop``
+   ``isaaccapture==1.7.135`` through the ``teleop`` extra. This release retains the ``isaacteleop``
    compatibility import used in this documentation; new integrations should use ``isaaccapture``.
    See the `Isaac Capture migration guide
    <https://nvidia.github.io/IsaacCapture/main/references/migration.html>`_ for details.
@@ -57,7 +57,7 @@ scene to the headset without Isaac Sim:
 
 Prepare the workstation and connect a headset with :ref:`cloudxr-teleoperation`, then follow
 :ref:`ovxr-teleoperation` to run, record, and replay XR sessions. Kit XR (``--xr`` with Isaac Sim)
-is deprecated; see :ref:`ovxr-teleoperation-migrate-from-kit`.
+was removed; see :ref:`ovxr-teleoperation-migrate-from-kit`.
 
 
 .. _isaac-teleop-supported-devices:
@@ -273,8 +273,8 @@ Isaac Capture (XR Headset) Environments
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 These environments use the Isaac Capture XR pipeline with motion controllers or hand tracking. Tasks
-marked **OVXR** run with ``--ovxr`` (see :ref:`ovxr-teleoperation`); the others need the deprecated
-Kit XR path.
+marked **OVXR** run with ``--ovxr`` (see :ref:`ovxr-teleoperation`); the others do not support XR
+yet.
 
 .. list-table::
    :header-rows: 1
@@ -288,7 +288,7 @@ Kit XR path.
    * - ``IsaacContrib-Stack-Cube-Franka-IK-Abs``
      - Controllers
      - Right
-     - Kit XR
+     - None yet
      - **Arm:** right controller grip pose drives end-effector.
        **Gripper:** right trigger.
    * - ``IsaacContrib-Stack-Cube-SO101-IK-Abs-v0``
@@ -312,17 +312,17 @@ Kit XR path.
    * - ``IsaacContrib-NutPour-GR1T2-Pink-IK-Abs``
      - Hand tracking
      - Both
-     - Kit XR
+     - None yet
      - Same retargeting pipeline as ``IsaacContrib-PickPlace-GR1T2-Abs`` (different task scene).
    * - ``IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs``
      - Hand tracking
      - Both
-     - Kit XR
+     - None yet
      - Same retargeting pipeline as ``IsaacContrib-PickPlace-GR1T2-Abs`` (different task scene).
    * - ``IsaacContrib-PickPlace-G1-InspireFTP-Abs``
      - Hand tracking
      - Both
-     - Kit XR
+     - None yet
      - **Arms:** left/right hand wrist pose drives each end-effector.
        **Hands:** full 26-joint hand tracking retargeted to 12 DOF per Inspire hand via ``DexHandRetargeter``.
    * - ``IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs``
@@ -361,7 +361,7 @@ for the run command and pipeline.
    * - Task ID
      - Device
      - Operator Interaction
-   * - ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` with ``physics=isaacsim_physx``
+   * - ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0``
      - SO-101 leader arm
      - **Arm + gripper:** the leader arm's six joint angles (five arm DOF + gripper) are mirrored
        onto the follower via ``JointStateRetargeter`` (``mode="joint"``).
@@ -505,13 +505,11 @@ When you only need Isaac Capture as an **input/output transport** -- for a keybo
 gamepad, joint-space leader arm, or any other non-XR device -- it runs *standalone*, without
 rendering to a headset.
 
-``isaaclab teleop run`` and ``isaaclab teleop record`` select the mode with their XR flags:
+``isaaclab teleop run`` and ``isaaclab teleop record`` select the mode with ``--ovxr``:
 
 * **With** ``--ovxr`` -- OVXR renders the scene to the headset (see :ref:`ovxr-teleoperation`).
-  ``--xr`` selects the deprecated Kit XR path instead.
-* **Without either flag** -- Isaac Capture creates and owns its own OpenXR session through the
-  CloudXR runtime (``create_isaac_teleop_device(..., use_kit_xr_bridge=False)``); teleop input and
-  output work without a headset.
+* **Without it** -- Isaac Capture creates and owns its own OpenXR session through the
+  CloudXR runtime; teleop input and output work without a headset.
 
 Starting teleop without a headset
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -522,7 +520,7 @@ machine locally:
 * On startup they call :meth:`~isaaclab_teleop.IsaacTeleopDevice.request_start`, which transitions
   the teleop state machine to RUNNING (see :ref:`isaac-teleop-control-states`) -- so a headless
   session begins running immediately, with no headset UI.
-* When a Kit viewport window is present, they also bind keys for interactive control:
+* When a visualizer window is present, they also bind keys for interactive control:
 
   .. list-table::
      :header-rows: 1
@@ -547,7 +545,7 @@ interchangeable, and :func:`~isaaclab_teleop.poll_control_events` stays authorit
    A clientless CloudXR runtime advertises no HMD, so the standalone OpenXR session needs a device
    profile that reports a system without a connected client. The scripts default ``--cloudxr_env``
    to :data:`~isaaclab_teleop.CLOUDXR_STANDALONE_ENV` without an XR flag, and to ``cloudxrjs`` with
-   ``--ovxr`` or ``--xr``; see :ref:`isaac-teleop-cloudxr-profiles`. Keyboard, gamepad and SpaceMouse
+   ``--ovxr``; see :ref:`isaac-teleop-cloudxr-profiles`. Keyboard, gamepad and SpaceMouse
    sessions use the standalone profile.
 
 .. _isaac-teleop-so101-leader-example:
@@ -589,7 +587,7 @@ Prerequisites
      sudo apt-get install -y build-essential cmake libx11-dev clang-format-14 ccache patchelf
 
   Then clone, check out the release branch matching the ``isaaccapture`` version Isaac Lab is
-  pinned to (``isaaccapture==1.7.118rc1`` in the ``teleop`` extra of the root ``pyproject.toml``, so the
+  pinned to (``isaaccapture==1.7.135`` in the ``teleop`` extra of the root ``pyproject.toml``, so the
   plugin's wire format matches the ``isaaccapture`` package Isaac Lab installs), configure, build,
   and install. To target a specific Python version, pass
   ``-DISAAC_TELEOP_PYTHON_VERSION=3.12`` (or ``3.11``, ``3.13``) on the configure line; each
@@ -686,14 +684,8 @@ Prerequisites
 Run the simulation
 ^^^^^^^^^^^^^^^^^^
 
-The SO-101 workflow supports two monitoring modes -- choose based on whether you have an XR
-headset available:
-
-**Without a headset (local viewport only)**
-
-Omit ``--xr``. The sim runs in standalone mode and the teleop state machine starts automatically
-on launch -- no headset connection is needed (see :ref:`isaac-teleop-standalone`). Pass
-``--visualizer kit`` to watch the follower in the local Kit viewport; headless is the default.
+The sim runs in standalone mode and the teleop state machine starts automatically on launch -- no
+headset connection is needed (see :ref:`isaac-teleop-standalone`).
 
 .. tab-set::
 
@@ -701,32 +693,9 @@ on launch -- no headset connection is needed (see :ref:`isaac-teleop-standalone`
 
       .. code-block:: bash
 
-         uv run --extra teleop,isaacsim isaaclab teleop run \
+         uv run --extra teleop,ov isaaclab teleop run \
              --task IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0 \
-             --num_envs 1 \
-             --visualizer kit \
-             physics=isaacsim_physx
-
-**With a headset (Kit XR, deprecated)**
-
-Add ``--xr`` to stream the simulation to a Quest, Pico, or Apple Vision Pro headset while the
-SO-101 leader arm still drives the follower joints. The retargeting pipeline is unchanged; ``--xr``
-only controls whether the scene is rendered to the headset. Follow the connection steps in
-:ref:`connect-xr-device` to pair the headset after launching. This task does not support OVXR;
-the controller-driven ``IsaacContrib-Stack-Cube-SO101-IK-Abs-v0`` task does (see
-:ref:`ovxr-teleoperation-live`).
-
-.. tab-set::
-
-   .. tab-item:: uv (Recommended)
-
-      .. code-block:: bash
-
-         uv run --extra teleop,isaacsim isaaclab teleop run \
-             --task IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0 \
-             --num_envs 1 \
-             --visualizer kit --xr \
-             physics=isaacsim_physx
+             --num_envs 1
 
 Start the plugin
 ^^^^^^^^^^^^^^^^
@@ -761,16 +730,11 @@ See the `SO-101 plugin README`_ and `Data Collection in Sim`_ for all configurat
 Start teleoperation
 ^^^^^^^^^^^^^^^^^^^
 
-**Without ``--xr``**: the script calls :meth:`~isaaclab_teleop.IsaacTeleopDevice.request_start`
+The script calls :meth:`~isaaclab_teleop.IsaacTeleopDevice.request_start`
 automatically on startup, so the follower begins mirroring the leader immediately with no
 additional input required.
 
-**With ``--xr``**: a **start** command can be sent from the connected headset UI (Quest / Pico:
-the CloudXR.js **Connect** button; Apple Vision Pro: the **Play** button in the Isaac XR Teleop
-Sample Client). The SO-101 then begins driving the follower as soon as the headset sends the
-start command.
-
-Regardless of mode, when the Kit viewport is open you can also control the session with keyboard
+When a visualizer window is open you can also control the session with keyboard
 shortcuts:
 
 .. list-table::
@@ -835,7 +799,7 @@ the Isaac Capture device is created and cannot be toggled during a session. The 
 diagnostic only and do not change the actions produced by the retargeting pipeline.
 
 With OVXR, the markers appear in the headset and desktop-mirror views and are excluded from sensor
-images. With Kit XR (deprecated), they appear only when the Kit visualizer is active. A marker
+images. A marker
 appears after its hand or controller first produces valid tracking data.
 
 
@@ -888,8 +852,8 @@ Override at launch time
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 The ``--cloudxr_env`` flag on ``isaaclab teleop run`` and ``isaaclab teleop record`` selects which
-``.env`` profile to use. When unset it defaults to ``cloudxrjs`` (Quest/Pico) with ``--ovxr`` or
-``--xr``, and to ``standalone`` without an XR flag. Use the ``avp`` shorthand for Apple Vision Pro,
+``.env`` profile to use. When unset it defaults to ``cloudxrjs`` (Quest/Pico) with ``--ovxr``,
+and to ``standalone`` without it. Use the ``avp`` shorthand for Apple Vision Pro,
 ``standalone`` for the headless profile, or pass a full file path for a custom profile:
 
 .. code-block:: bash
@@ -1005,16 +969,10 @@ XR device's view.
         - Same as ``FOLLOW_PRIM`` with slerp interpolation. Controlled by
           ``anchor_rotation_smoothing_time`` (seconds, default 1.0). Reduces motion sickness from
           abrupt rotation changes. Typical range: 0.3--1.5 s.
-      * - ``CUSTOM``
-        - User-provided callable
-          ``anchor_rotation_custom_func(headpose, primpose) -> quaternion`` for fully custom logic.
 
 ``fixed_anchor_height``
    When ``True`` (default), keeps the anchor height at its initial value. Prevents vertical
    bobbing during locomotion.
-
-``near_plane``
-   Closest render distance for the XR device (default 0.15 m).
 
 .. note::
 
@@ -1039,12 +997,10 @@ cameras to show as picture-in-picture (PiP) panels in the headset, and
 enable PiP by default:
 
 * ``IsaacContrib-PickPlace-GR1T2-Abs``
-* ``IsaacContrib-NutPour-GR1T2-Pink-IK-Abs``
-* ``IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs``
 * ``IsaacContrib-PickPlace-Locomanipulation-G1-Abs``
 * ``IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs``
 
-Both G1 tasks present the calibrated head camera in a ``head_locked`` panel that follows headset
+Both G1 tasks present the calibrated head camera in a head-locked panel that follows headset
 position and orientation. Locomanipulation retains the head camera as a recorded policy
 observation. Fixed-base G1 keeps a state-only policy observation schema by default; add
 ``presets=rgb`` to add its left and right wrist cameras, shown in panels 0.43 m to either side of
@@ -1060,9 +1016,8 @@ their policy image observations; see :ref:`ovxr-teleoperation-camera-panels`:
        --task IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs \
        --device cpu physics=ovphysx --ovxr_camera_feed robot_pov_cam
 
-XR camera PiP supports exactly one environment. When a task has enabled PiP feeds, startup
-rejects ``--num_envs`` values other than ``1``. For either G1 task, set ``env.isaac_teleop.xr_camera_feeds=[]`` to disable PiP and retain
-the camera sensor and any configured camera observations.
+OVXR runs exactly one environment, so ``--ovxr`` rejects ``--num_envs`` values other than ``1``.
+Without ``--ovxr``, camera feeds are not shown.
 
 Camera selection
 ~~~~~~~~~~~~~~~~
@@ -1076,11 +1031,7 @@ Tasks declare their default selection through ``IsaacTeleopCfg.xr_camera_feeds``
    self.isaac_teleop = IsaacTeleopCfg(
        pipeline_builder=_build_my_pipeline,
        xr_camera_feeds=[
-           XrCameraFeedCfg(
-               camera_name="left_wrist_camera",
-               enable_dlss_ray_reconstruction=True,
-               dlss_exec_mode="quality",
-           ),
+           XrCameraFeedCfg(camera_name="left_wrist_camera"),
            XrCameraFeedCfg(camera_name="overview_camera", enabled=False),
        ],
    )
@@ -1101,149 +1052,28 @@ remove camera sensors independently owned by the task.
 ``--disable_external_cameras`` is the master camera-rendering switch for ``teleop_se3_agent.py`` and
 ``record_demos.py``. It strips camera sensors and suppresses every configured PiP feed.
 
-Kit XR presentation (deprecated)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Kit XR presents PiP through Kit Scene UI and adds placement, DLSS, and scene-partitioning options.
-
-To run fixed-base G1 upper-body teleoperation with its default head-locked PiP:
-
-.. code-block:: bash
-
-   uv run --extra teleop,isaacsim isaaclab teleop run \
-       --task IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs \
-       --xr --device cpu physics=isaacsim_physx
-
-This task uses motion controllers for the arms and TriHand fingers while the robot root remains
-fixed. The panel follows the headset, but its image comes from the robot's head camera, not the
-headset view. ``--device cpu`` selects CPU simulation; camera rendering and CloudXR encoding still
-use the GPU.
-
-``teleop_se3_agent.py`` and ``record_demos.py`` show every enabled feed when an Isaac Capture-enabled
-environment runs with ``--xr``. PiP is absent unless the task explicitly selects an existing
-``CameraCfg`` through ``xr_camera_feeds``. Except for fixed-base G1 without ``presets=rgb``, the
-selected cameras are also policy image observations, so the normal demonstration recorder stores
-the same views shown to the operator. Each camera is parented to a physical robot body link, so the
-camera view follows robot motion:
-
-.. figure:: ../_static/teleop/xr-camera-pip.jpg
-   :width: 80%
-   :alt: XR teleoperation view with the robot point-of-view camera shown in a picture-in-picture panel
-
-   Robot point-of-view camera feedback shown as a picture-in-picture panel during XR teleoperation.
-
-.. warning::
-
-   Without scene-partition isolation, a PiP panel entering its source camera's field of view
-   produces a recursive hall-of-mirrors effect. Move the panel or reorient the camera to keep
-   the panel outside the camera's field of view.
-
-Both G1 tasks enable :attr:`~isaaclab_teleop.XrCameraFeedLayoutCfg.use_scene_partition`
-to avoid this recursion. Before environment construction, preparation temporarily disables
-per-environment partitioning on selected Isaac RTX camera renderers. Binding sets
-``/rtx/scenePartitioning/showAllPartitionsByDefault=False`` after renderer initialization
-and before creating panels. Geometry must start as shared,
-unpartitioned background; clearing its partition after camera initialization can hide it from XR.
-Other scene cameras must also set ``enable_scene_partitioning=False``.
-
-The SceneUI adapter assigns the XR camera and ``/ui`` to ``isaaclab_teleop_xr_camera_pip`` and
-refreshes inheritance when SceneUI children appear. Robot cameras see shared background without
-UI; XR sees both. XR/UI overrides use the session layer. Prior camera, renderer, and partition
-settings are restored after their final owner closes, unless changed externally. Camera
-configuration is restored after the last prepared session closes; the global setting's
-bind-time value is restored after the last bound session closes. Prepared sessions
-must close even if environment construction fails; the teleoperation and recording scripts handle
-this cleanup. Panels remain
-hidden while tracking or isolation is unavailable and reappear after recovery. Other tasks retain
-their existing behavior because ``use_scene_partition`` defaults to ``False``.
-
-.. code-block:: bash
-
-   uv run --extra teleop,isaacsim isaaclab teleop run \
-       --task IsaacContrib-PickPlace-GR1T2-Abs \
-       --xr --device cpu physics=isaacsim_physx
-
-The reference feeds request render-product-local DLSS Ray Reconstruction and ``quality`` execution
-mode through :class:`~isaaclab_teleop.XrCameraFeedCfg`. The Kit Scene UI presenter authors those two
-attributes only on the selected camera render product. Ray Reconstruction also requires the
-process-global responsive-denoising setting, which the teleoperation and recording scripts
-enable before environment construction when a selected feed requests Ray Reconstruction.
-
 Placement
-^^^^^^^^^
+~~~~~~~~~
 
-OVXR requires ``head_locked`` placement; the other references apply to Kit XR.
-
-The default :attr:`~isaaclab_teleop.XrCameraFeedLayoutCfg.placement` is ``"viewer_start"``. The
-presenter waits for the first valid headset pose, captures its eye position and upright yaw, then
-places the layout 0.8 m ahead at eye height. That pose remains fixed in the world while the user
-moves. Panels hide when the XR display disconnects and capture a new starting pose after reconnect;
-resetting the environment does not recenter them.
-
-Three placement references are available:
-
-.. list-table::
-   :header-rows: 1
-   :widths: 22 78
-
-   * - Placement
-     - Behavior
-   * - ``viewer_start``
-     - Capture the first valid eye position and upright yaw, then keep the layout world-static.
-       This is the default.
-   * - ``head_locked``
-     - Follow the current headset position and orientation with the configured offset and distance.
-   * - ``world``
-     - Use ``world_position_m`` and ``world_orientation_xyzw`` as a fixed pose in the Isaac Lab USD
-       stage world. ``distance_m`` is unused.
+OVXR shows camera feeds head-locked: the panels follow the headset with the configured offsets and
+distance, packed by the layout's ``mode``, panel size, and gap.
 
 .. code-block:: python
 
    from isaaclab_teleop import XrCameraFeedLayoutCfg
 
-   # Default: fixed in the world at the user's starting eye pose.
-   self.isaac_teleop.xr_camera_feed_layout = XrCameraFeedLayoutCfg()
-
    # Follow the headset and pack feeds left to right.
    self.isaac_teleop.xr_camera_feed_layout = XrCameraFeedLayoutCfg(
-       placement="head_locked",
        mode="horizontal",
        distance_m=0.8,
    )
 
-   # Place a grid in an Isaac Lab Z-up world. This example assumes an eye at
-   # (0, 0, 1.6) looking along world +Y.
-   self.isaac_teleop.xr_camera_feed_layout = XrCameraFeedLayoutCfg(
-       placement="world",
-       mode="grid",
-       world_position_m=(0.0, 0.8, 1.6),
-       world_orientation_xyzw=(0.7071067812, 0.0, 0.0, 0.7071067812),
-       max_columns=2,
-   )
-
 ``manual`` mode preserves each feed's ``offset_m`` and ``distance_m``. ``horizontal``, ``vertical``,
 and ``grid`` modes pack enabled feeds around ``center_offset_m`` using ``panel_gap_m``; grid mode
-also honors ``max_columns``. Offsets are measured in the selected layout plane. With
-``viewer_start`` and ``head_locked``, ``distance_m`` places that plane in front of the viewer
-reference. In manual mode, feeds with identical offsets overlap; select an automatic mode or assign
-distinct feed offsets when showing multiple panels.
+also honors ``max_columns``. Offsets are measured in the panel plane, and ``distance_m``
+places that plane in front of the viewer. In manual mode, feeds with identical offsets overlap;
+select an automatic mode or assign distinct feed offsets when showing multiple panels.
 
-With ``world``, the explicit pose is measured in the Isaac Lab USD stage world in meters, not
-OpenXR physical space. Isaac Lab stages are Z-up. ``world_orientation_xyzw`` maps panel-local
-coordinates into that world: local +X is image right, local +Y is image up, and local +Z points
-from the readable face toward the viewer. Feed and automatic-layout offsets are applied in the
-panel's local XY plane.
-
-Kit Scene UI presentation
-^^^^^^^^^^^^^^^^^^^^^^^^^
-
-PiP presentation uses Kit Scene UI and ``SpatialSource`` placement. Kit imports are deferred until
-an enabled feed is requested. If the Scene UI modules cannot be imported, the scripts log a warning
-and continue without PiP; task-owned cameras and recording observations remain unchanged. This keeps
-the camera selection configuration usable by :ref:`OVXR <ovxr-teleoperation>`, whose OpenXR quad layers need no
-Scene UI. Render-product tuning is also best-effort: backends without a compatible render product
-keep the Camera-buffer path, and schema-authoring failures warn while PiP continues. Other
-configuration, camera-buffer, and panel-initialization errors still fail during startup.
 
 
 .. _isaac-teleop-haptics:
@@ -1389,109 +1219,6 @@ Optimize XR Performance
    rate. A larger ``dt`` (e.g. ``1.0 / 60``) is cheaper but can introduce contact jitter or
    instabilities. Pick the largest ``dt`` your task tolerates.
 
-.. dropdown:: Switch the viewport to the RTX - Minimal renderer (Kit XR)
-   :open:
-
-   The RTX - Minimal renderer trades image fidelity for substantially lower per-frame GPU cost.
-   It is the recommended choice when the simulation cannot sustain the XR device's display rate
-   in real time -- for example on lower-spec GPUs, in scenes with many lights or complex
-   materials, or when you have already configured ``sim.dt`` and ``sim.render_interval`` and
-   still see dropped frames.
-
-   .. admonition:: Known issue
-      :class: important
-
-      Starting an XR session while RTX - Minimal is already the active renderer is a known
-      issue: robot control inputs may never be applied and teleoperation stays non-functional,
-      with no error reported. Switching to RTX - Minimal *after* the XR session has started and
-      teleoperation is confirmed working is not affected.
-
-      As a workaround, start under the default renderer before switching to RTX - Minimal:
-
-      #. Launch Isaac Lab with the default renderer and start the XR session.
-      #. Confirm that teleoperation is working (the robot responds to your hand motions).
-      #. Switch the viewport renderer to **RTX - Minimal** as described below.
-
-   To enable it, click the renderer dropdown at the top-left of the Isaac Lab viewport and
-   select **RTX - Minimal**:
-
-   .. figure:: ../_static/teleop/recommended-render-select.jpg
-      :width: 80%
-      :alt: Viewport renderer dropdown with RTX - Minimal selected
-
-      Selecting the **RTX - Minimal** renderer from the viewport dropdown.
-
-   For best results, open **Render Settings** from the top-right of the Isaac Lab UI, switch to
-   the **Minimal** tab, and set **Minimal Shading Mode** to **Diffuse/Glossy/Emission**:
-
-   .. figure:: ../_static/teleop/recommended-render-settings.jpg
-      :width: 80%
-      :alt: Render Settings panel showing the Minimal Shading Mode options
-
-      The **Render Settings** panel with the **Minimal Shading Mode** dropdown open
-      (recommended: **Diffuse/Glossy/Emission**).
-
-   .. note::
-
-      The RTX Minimal renderer currently only supports ``DistantLight`` prims for scene
-      illumination -- ``DomeLight`` prims are ignored. If your environment uses a ``DomeLight``,
-      swap (or supplement) it with a ``DistantLight`` so the scene is lit when running under
-      RTX Minimal:
-
-      .. code-block:: python
-
-         import isaaclab.sim as sim_utils
-         from isaaclab.assets import AssetBaseCfg
-
-         light = AssetBaseCfg(
-             prim_path="/World/light",
-             spawn=sim_utils.DistantLightCfg(color=(0.75, 0.75, 0.75), intensity=3000.0),
-         )
-
-      Depending on your environment, the default ``DistantLight`` orientation may cast shadows
-      that overlap the robot and reduce visibility during teleoperation. If you encounter this,
-      adjust the light's orientation via ``init_state`` on :class:`~isaaclab.assets.AssetBaseCfg`
-      to position the light source at an angle that gives clear visibility:
-
-      .. code-block:: python
-
-         import isaaclab.sim as sim_utils
-         from isaaclab.assets import AssetBaseCfg
-
-         light = AssetBaseCfg(
-             prim_path="/World/light",
-             spawn=sim_utils.DistantLightCfg(color=(0.75, 0.75, 0.75), intensity=3000.0),
-             init_state=AssetBaseCfg.InitialStateCfg(
-                 rot=(0.0, 0.0, 0.0, 1.0),  # quaternion (x, y, z, w); adjust to reduce shadow overlap
-             ),
-         )
-
-      Experiment with different orientations in your scene to find an angle that avoids
-      shadow overlap on the robot. A slight tilt away from the camera viewpoint is a good
-      starting point.
-
-.. dropdown:: Lower the XR render resolution (Kit XR)
-   :open:
-
-   The XR render resolution multiplier scales the size of the render buffers that are then
-   upscaled to the headset's recommended display resolution. Lowering it trades image
-   sharpness for substantially lower per-frame GPU cost, which can help sustain real-time
-   frame rates on lower-spec GPUs or in heavy scenes.
-
-   In the Isaac Lab UI, open the **XR** tab on the right-side panel, expand
-   **Advanced Settings -> Render Resolution**, and drag the **Resolution Multiplier** slider:
-
-   .. figure:: ../_static/teleop/xr-resolution-slider.jpg
-      :width: 80%
-      :alt: XR Render Resolution slider in the Advanced Settings panel
-
-      The **Resolution Multiplier** under **XR -> Advanced Settings -> Render Resolution**.
-      Values below ``1.0`` reduce the render-buffer size before upscaling to the headset.
-
-   A value around ``0.8`` is usually a good starting point: noticeable GPU savings with minimal
-   perceptible quality loss. Reduce further only if you still cannot hit the headset's display
-   rate.
-
 .. dropdown:: Disable external camera rendering
    :open:
 
@@ -1517,24 +1244,7 @@ Optimize XR Performance
 .. dropdown:: Run headless (skip the local viewport)
    :open:
 
-   OVXR opens no local window unless you pass ``--ovxr_desktop_mirror``. With Kit XR, passing
-   ``--visualizer kit`` opens the local Kit viewport, which renders a window on the host
-   in addition to the XR view. On a server or cloud instance -- or whenever you do not need the
-   local window -- run headless so only the XR view is rendered, freeing GPU for the headset:
-
-   .. code-block:: bash
-
-      uv run --extra teleop,isaacsim isaaclab teleop run \
-          --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
-          --xr physics=isaacsim_physx
-
-   In headless Kit XR the OpenXR/AR session **starts automatically** -- there is no local viewport to
-   click **Start XR**, so Isaac Lab begins streaming as soon as a CloudXR client connects.
-
-   .. note::
-
-      The ``--headless`` CLI flag was removed in Isaac Lab 3.0. Headless is now the **default**
-      (omit ``--visualizer``), or set ``HEADLESS=1`` in the environment.
+   OVXR opens no local window unless you pass ``--ovxr_desktop_mirror``.
 
 .. dropdown:: Configure retargeting execution
    :open:
@@ -1598,12 +1308,13 @@ How It Works
 :class:`~isaaclab_teleop.IsaacTeleopDevice` connects Isaac Capture to Isaac Lab
 through three components:
 
-* **XrAnchorManager** -- creates and synchronizes an XR anchor prim in the simulation, and
-  computes the ``world_T_anchor`` transform matrix that maps XR tracking data into the simulation
-  coordinate frame.
+* **XrAnchorManager** and **ExternalXrAnchor** -- create an XR anchor prim in the simulation and
+  compute the ``world_T_anchor`` transform matrix that maps XR tracking data into the simulation
+  coordinate frame. OVXR sessions use ``ExternalXrAnchor``, which can follow a reference prim; other
+  sessions use the static ``XrAnchorManager``.
 
 * **TeleopSessionLifecycle** -- builds the retargeting pipeline, acquires OpenXR handles from the
-  XR session that renders the scene (OVXR, or Isaac Sim's deprecated Kit XR bridge) or, in
+  XR session that renders the scene (OVXR) or, in
   standalone mode, creates its own OpenXR session through the CloudXR runtime (see
   :ref:`isaac-teleop-standalone`), creates the ``TeleopSession``, and steps it each frame to
   produce an action tensor.
@@ -1616,13 +1327,13 @@ through three components:
 .. dropdown:: Session lifecycle details
 
    The session uses **deferred creation**: until the XR session provides OpenXR handles (for example,
-   before the OVXR renderer is ready, or before "Start XR" is clicked in Kit XR), the session is not
+   before the OVXR renderer is ready), the session is not
    created. Instead, each call to ``advance()`` retries session creation until the handles become
    available. Once connected, ``advance()`` returns a
    flattened action tensor (``torch.Tensor``) on the configured device. It returns ``None`` when
    the session is not yet ready or has been torn down.
 
-   In standalone mode (:ref:`isaac-teleop-standalone`), creation is **not** gated on Kit XR
+   In standalone mode (:ref:`isaac-teleop-standalone`), creation is **not** gated on XR
    handles -- the session starts as soon as the CloudXR runtime is available.
 
 
@@ -1811,12 +1522,13 @@ Key ``IsaacTeleopCfg`` fields:
 * ``xr_cfg`` -- :class:`~isaaclab_teleop.XrCfg` for anchor configuration (see :ref:`isaac-teleop-xr-anchor`).
 * ``xr_camera_feeds`` -- ordered selection and per-feed panel settings for existing task cameras.
   The list is empty by default, so tasks opt in to PiP explicitly.
-* ``xr_camera_feed_layout`` -- viewer reference, fixed world pose, and manual, horizontal, vertical,
-  or grid panel packing.
+* ``xr_camera_feed_layout`` -- manual, horizontal, vertical, or grid packing of the head-locked
+  panels.
 * ``plugins`` -- list of Isaac Capture plugin configurations (e.g. Manus).
 * ``sim_device`` -- torch device string (default ``"cuda:0"``).
 * ``retargeting_execution`` -- Isaac Capture retargeting execution settings.
-  Defaults to ``RetargetingExecutionConfig(mode="pipelined")`` with
+  Defaults to ``RetargetingExecutionConfig(mode="sync")`` for an MCAP replay, otherwise
+  ``RetargetingExecutionConfig(mode="pipelined")`` with
   ``DeadlinePacingConfig(safety_margin_s=0.025)`` so retargeting can run on
   the Isaac Capture worker instead of blocking the simulation loop.
   The 25 ms safety margin staggers Isaac Capture's Python work behind Isaac
@@ -1853,7 +1565,7 @@ fallbacks. Prefer the Isaac Capture builders for new configs. For example, repla
 
 Code that constructed ``Se3Keyboard(cfg)`` directly should instead pass the Isaac Capture config to
 :func:`~isaaclab_teleop.create_isaac_teleop_device`, enter the returned context manager, and call
-``request_start()`` for a standalone session. Supply ``use_kit_xr_bridge=False`` and
+``request_start()`` for a standalone session. Supply
 ``cloudxr_env_file=CLOUDXR_STANDALONE_ENV`` for headset-free input, and pass
 ``visualizers=sim.visualizers`` for window keyboard input. The session keeps this live sequence so
 later windows can join; omitting it creates a session without window input. Replay and annotation
@@ -2017,10 +1729,6 @@ Known Issues
   Isaac Lab sets ``OXR_NO_PRINTING=true`` for teleoperation sessions. Set ``OXR_NO_PRINTING=false``
   before launching to see them when debugging an XR connection.
 
-* ``XR_ERROR_VALIDATION_FAILURE: xrWaitFrame(frameState->type == 0)`` when stopping AR Mode (Kit XR)
-
-  Can be safely ignored. Caused by a race condition in the exit handler.
-
 * ``XR_ERROR_INSTANCE_LOST in xrPollEvent``
 
   Occurs if the CloudXR runtime exits before Isaac Lab. Restart the runtime to resume.
@@ -2029,10 +1737,6 @@ Known Issues
 
   A CloudXR service from an earlier session is still running; see
   :ref:`cloudxr-teleoperation-troubleshooting`.
-
-* ``[omni.usd] TF_PYTHON_EXCEPTION`` when starting/stopping AR Mode (Kit XR)
-
-  Can be safely ignored. Caused by a race condition in the enter/exit handler.
 
 * ``Invalid version string in _ParseVersionString``
 

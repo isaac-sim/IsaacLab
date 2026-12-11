@@ -10,13 +10,9 @@ This script checks the functionality of scale randomization.
 
 from __future__ import annotations
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import pytest
 import torch
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 from pxr import Sdf
 
@@ -33,7 +29,10 @@ from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 ##
 # Custom action term
@@ -281,6 +280,7 @@ def test_scale_randomization(device):
     sim_utils.create_new_stage()
     env_cfg = CubeEnvCfg()
     env_cfg.sim.device = device
+    env_cfg.sim.physics = OvPhysxCfg()
     env = ManagerBasedEnv(cfg=env_cfg)
     prim_path = sim_utils.find_matching_prim_paths("/World/envs/env_[^/]+/cube1")[0]
     stage = sim_utils.get_current_stage()

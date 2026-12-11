@@ -16,9 +16,9 @@ SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 #==
 # Functions
 #==
-# Function to display warnings in red
+# Display warnings without terminal escape codes.
 display_warning() {
-    echo -e "\033[31mWARNING: $1\033[0m"
+    printf 'WARNING: %s\n' "$1"
 }
 
 # Helper function to compare version numbers

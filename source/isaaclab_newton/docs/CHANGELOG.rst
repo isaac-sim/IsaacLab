@@ -3,6 +3,95 @@ Changelog
 
 .. towncrier release notes start
 
+22.0.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added MJWarp capacity-overflow diagnostics in ``NewtonCfg.debug_mode`` that name the exhausted
+  ``nconmax``, ``njmax``, or collision-pipeline contact buffer, and each other MuJoCo Warp
+  overflow buffer, once per solver instance. Retained failures from every substep and checked them after
+  completed steps and outer CUDA graph replays.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed ``NewtonSolver.check_step(captured, debug)`` to ``check_step(debug)``; custom solvers must
+  remove the ``captured`` argument and capture guard because the manager checks only completed work. Changed
+  ``NewtonBackend.step()`` to return ``None`` rather than a capture flag. ``NewtonManager.step()`` now returns zero
+  during graph recording; outer graph callers must call ``SimulationContext.after_replay(num_steps)`` after every
+  replay, including the first. Backports require these caller updates alongside the diagnostics changes.
+* Changed :class:`~isaaclab_newton.actuators.DriveBam` to derive from Newton's
+  ``ActuatorControlBase`` and register as a ``ComponentKind.CONTROL`` component, following Newton
+  1.9's rename of actuator drives to actuator controls. Use ``actuator.control`` instead of
+  ``actuator.drive`` to reach a Newton actuator's BAM drive.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``margin_contact_area`` from :class:`~isaaclab_newton.physics.HydroelasticSDFCfg`.
+  Newton no longer accepts this option, so every hydroelastic configuration, including the default one,
+  raised a ``TypeError`` when the collision pipeline was built. Delete the argument from configurations
+  that set it.
+
+Fixed
+^^^^^
+
+* Fixed redundant Warp-NN compilation when Newton initializes neural actuators at different environment counts.
+
+
+21.0.2 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Newton joint effort-limit updates unnecessarily rebuilding MuJoCo's reference-pose constants.
+* Fixed Newton joint stiffness, damping, friction, viscous-friction, velocity-limit, and position-limit updates
+  unnecessarily rebuilding MuJoCo's model constants in every world, which slowed each step after
+  reset-time gain randomization such as :class:`~isaaclab.envs.mdp.randomize_actuator_gains`.
+* Fixed :class:`~isaaclab_newton.physics.MPMSolver` ignoring sparse-grid capacity overflows on eager steps; the rebuild
+  status is now checked after every step, so a run without CUDA graph capture raises the overflow too.
+* Fixed geometry synchronization for imported periodic cables so closed curves follow their simulated capsule segments,
+  including the closing seam. Cable bindings now carry each cable's ``(shape indices, closed)`` topology.
+* Fixed Newton volume deformables losing their authored visual topology and texture mapping during setup.
+* Fixed camera frame views to resolve regex source paths before binding Newton state.
+
+
+21.0.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the collision pipeline to be built once with the solver's contact capacity as its rigid contact capacity,
+  for solvers that copy the contacts into a buffer of their own (MuJoCo Warp with ``use_mujoco_contacts=False``),
+  unless an explicit pipeline or model contact capacity is larger, instead of
+  growing the contacts after construction. The solver copies at most its capacity, so the simulation is unchanged
+  while the contacts fit it.
+* Changed :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.njmax` to default to ``None``, which lets the solver
+  size the constraint capacity from the model, consistent with ``nconmax``. Set ``njmax=300`` to keep the
+  previous fixed capacity.
+
+
+21.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Register Newton camera captures with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.envs.mdp.randomize_physics_scene_gravity` on Newton accumulating repeated ``"add"`` and
+  ``"scale"`` calls, which could flip gravity upward. Each call now starts from ``env.sim.cfg.gravity``, as on PhysX.
+  Boolean environment masks are resolved before sampling, so the sample count matches the selected rows.
+
+
 20.0.0 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -22,7 +22,6 @@ import re
 import sys
 import tempfile
 import threading
-import uuid
 import weakref
 from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
@@ -33,6 +32,7 @@ import numpy as np
 import ovstage
 import warp as wp
 from isaaclab_ov.cloner import ovstage_replicate
+from isaaclab_ov.ovstage_compat import usd_population
 from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.renderers.ovrtx_usd import build_render_product_as_string
 from isaaclab_ov.stage import (
@@ -870,7 +870,7 @@ class _OvxrPanelCameras:
         if not scheduled_paths:
             scene.populate(usd)
             return
-        population = ovstage.population
+        population = usd_population()
         description = population.Desc(
             domains=scene.cfg.population_domains,
             selectors=[
@@ -1155,13 +1155,15 @@ class OvxrRenderer(BaseRenderer):
 
     # Only the session's camera panels are accepted; this renderer produces no camera images.
 
-    def create_render_data(self, spec: CameraRenderSpec) -> str:
+    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
         """Reserve a camera panel that the lease selected; its product is registered when the Stage is prepared.
 
         Raises:
             ValueError: If the camera does not use the simulation device.
             RuntimeError: If the camera is not a selected camera panel, or its render data already exists.
         """
+        if data_path in self._camera_render_data:
+            raise FileExistsError(f"Capture data path {data_path!r} already exists.")
         if str(wp.get_device(spec.device)) != self._device:
             raise ValueError("Camera panels must use the simulation device.")
         camera = self._panels.accept(spec)
@@ -1175,9 +1177,7 @@ class OvxrRenderer(BaseRenderer):
         data = _OvxrPanelRenderData(spec, f"RenderCamera_{self.scene.next_camera_id}", self._device)
         self.scene.next_camera_id += 1
         camera.render_data = data
-        path = f"/Render/rp_{uuid.uuid4().hex}"
-        self._camera_render_data[path] = data
-        return path
+        self._camera_render_data[data_path] = data
 
     def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
         """Do nothing: this renderer writes no camera outputs."""
@@ -1373,9 +1373,10 @@ class OvxrRenderer(BaseRenderer):
         scope, product_path = render_data.render_scope_name, render_data.render_product_path
         usd = self._panel_product_usd(spec, render_data)
         try:
-            reference = ovstage.population.add_usd_reference_from_string(scene.stage, usd, f"/{scope}")
+            population = usd_population()
+            reference = population.add_usd_reference_from_string(scene.stage, usd, f"/{scope}")
             render_data.resources.callback(_remove_usd_reference, scene, reference)
-            ovstage.population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
+            population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
             with scene.query([product_path]) as query:
                 # USD references drop external camera targets; author the relationship in Fabric.
                 scene.stage.write_attribute(
