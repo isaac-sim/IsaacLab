@@ -17,6 +17,7 @@ from unittest.mock import Mock
 import pytest
 
 
+@pytest.mark.ov
 @pytest.mark.parametrize("layout_mode", ["horizontal", "manual", None])
 def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
     """Head-locked panels keep the task packing, and the viewer receives the CLI rates."""

@@ -11,7 +11,6 @@ from unittest import mock
 
 import newton
 import numpy as np
-import pytest
 import warp as wp
 from isaaclab_newton.cloner import NewtonReplicateContext
 from isaaclab_newton.cloner import newton_clone_utils as newton_clone_utils_module
@@ -200,7 +199,6 @@ class TestVisualizationClonePlan(unittest.TestCase):
         self.assertEqual(builder.body_world, [-1, 0, 0, 1, 1])
         self.assertEqual(len(set(builder.body_label)), 5)
 
-    @pytest.mark.kitless
     def test_cable_import_keeps_physics_bindings_without_destination_prims(self):
         stage = self.sim.stage = Usd.Stage.CreateInMemory()
         source = "/Scene/copy_7/Rope"

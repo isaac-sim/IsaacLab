@@ -190,6 +190,7 @@ def test_ovxr_pacing_helper_skips_unthrottled_work_and_waits_out_paused_polling(
     assert sleeps == []  # Slow work needs no added delay.
 
 
+@pytest.mark.ov
 @pytest.mark.parametrize(
     "active,step_hz,step_dt,expected_polls",
     [(False, 0.0, 0.02, 6), (True, 25.0, 0.02, 3), (None, 25.0, 0.02, 3), (True, None, 0.04, 3)],
@@ -297,6 +298,7 @@ def test_kitless_loop_respects_control_rate_and_processes_reset(
             torch.testing.assert_close(value, torch.full((1, 36), 3.0 + index))
 
 
+@pytest.mark.ov
 def test_paused_loop_retries_the_latest_unaccepted_publication(monkeypatch, run_live_workflow):
     """A paused iteration retries the rejected latest state without another physics step."""
     from isaaclab_teleop.entrypoints import teleop_se3_agent as agent
@@ -354,6 +356,7 @@ def test_paused_loop_retries_the_latest_unaccepted_publication(monkeypatch, run_
     assert sleeps == [(0.02, 3)]  # Pacing follows the retried publication.
 
 
+@pytest.mark.ov
 @pytest.mark.parametrize("failure_at", ["startup", "publication"])
 def test_live_render_worker_failure_drains_without_hiding_loop_errors(run_live_workflow, failure_at):
     """Startup shutdown skips input; an in-loop publication error escapes after orderly cleanup."""
@@ -396,6 +399,7 @@ def test_live_render_worker_failure_drains_without_hiding_loop_errors(run_live_w
         assert events == ["env-reset", "advance", "xr-close", "env-close"]
 
 
+@pytest.mark.ov
 def test_live_prestart_signal_cancels_input_and_preserves_cleanup(run_live_workflow):
     """Cancellation during input entry prevents worker start; a second signal cannot interrupt drain."""
     from unittest.mock import Mock
@@ -460,6 +464,7 @@ def run_record_workflow(monkeypatch):
     return run
 
 
+@pytest.mark.ov
 def test_record_ovxr_loop_follows_live_presentation_and_shutdown_order(run_record_workflow):
     """Recording prepares OVXR first, fences input on reset publication, never renders, and drains XR first."""
     from isaaclab_teleop.entrypoints._ovxr_runtime import RENDERER_ATTACH_TIMEOUT_S
@@ -595,6 +600,7 @@ def test_record_ovxr_loop_follows_live_presentation_and_shutdown_order(run_recor
     assert {sig: signal.getsignal(sig) for sig in original} == original
 
 
+@pytest.mark.ov
 @pytest.mark.parametrize("failure_at", ["environment", "device", "signal"])
 def test_record_ovxr_startup_failure_drains_xr_before_releasing_the_environment(
     run_record_workflow, caplog, failure_at
@@ -649,6 +655,7 @@ def test_record_ovxr_startup_failure_drains_xr_before_releasing_the_environment(
     assert {sig: signal.getsignal(sig) for sig in original} == original
 
 
+@pytest.mark.ov
 def test_record_loop_applies_task_action_policy_like_live(run_record_workflow, caplog):
     """The recorder gates on initial hand tracking, conditions and validates actions, and clears that state."""
     import logging
@@ -1247,6 +1254,7 @@ def test_kitless_hand_guard_renders_without_step_and_next_valid_frame_resumes(mo
     assert haptics == {"update": 2, "stop": 1}
 
 
+@pytest.mark.ov
 @pytest.mark.parametrize("entrypoint", ["live", "replay"])
 @pytest.mark.parametrize(
     "flags, expected",
@@ -1388,6 +1396,7 @@ def _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, flags, calls
     return config, prepared
 
 
+@pytest.mark.ov
 @pytest.mark.parametrize("entrypoint", ["live", "replay"])
 def test_ovxr_camera_feed_cli_reaches_session_construction(monkeypatch, entrypoint):
     """The camera feed and mirror options of both workflows reach the OVXR session configuration."""
@@ -1415,6 +1424,7 @@ def test_ovxr_camera_feed_cli_reaches_session_construction(monkeypatch, entrypoi
     assert isinstance(renderer_cfg, OvxrRendererCfg) and renderer_cfg == config.scene.head_cam.renderer_cfg
 
 
+@pytest.mark.ov
 def test_ovxr_presentation_takes_one_renderer_configuration_source(monkeypatch):
     """Camera panels carry the session renderer; an additional explicit one is rejected before preparation."""
     pytest.importorskip("isaaccapture.ovxr_session_manager")
@@ -1434,6 +1444,7 @@ def test_ovxr_presentation_takes_one_renderer_configuration_source(monkeypatch):
         )
 
 
+@pytest.mark.ov
 @pytest.mark.parametrize("pip_camera", [False, True])
 def test_gpu_selection_cli_reaches_the_shared_xr_renderer(monkeypatch, pip_camera):
     """The GPU options reach the one renderer configuration of the stereo session and its PiP camera."""
@@ -1454,6 +1465,7 @@ def test_gpu_selection_cli_reaches_the_shared_xr_renderer(monkeypatch, pip_camer
     assert all(camera.camera_cfg.renderer_cfg == renderer_cfg for camera in xr_cfg.camera_feeds)
 
 
+@pytest.mark.ov
 @pytest.mark.parametrize(
     "arguments, message",
     [
@@ -1468,6 +1480,7 @@ def test_gpu_selection_cli_rejects_invalid_options_at_parse_time(monkeypatch, ca
     assert message in capsys.readouterr().err
 
 
+@pytest.mark.ov
 @pytest.mark.parametrize("entrypoint", ["live", "replay"])
 def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoint):
     """Both actual workflows finalize the selected config before OVXR allocates its context."""
@@ -1566,6 +1579,7 @@ def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
     assert parse("--ovxr", "--cloudxr_env", "none").cloudxr_env is None
 
 
+@pytest.mark.ov
 def test_rejected_ovxr_frame_does_not_render_on_the_control_thread(monkeypatch, run_live_workflow):
     """OVXR owns rendering, so a rejected frame holds the scene without a control-thread render or step."""
     from isaaclab_teleop.entrypoints import teleop_se3_agent as agent
@@ -1764,6 +1778,7 @@ def test_auto_reset_follows_the_teleoperated_environment(termination, done, expe
     assert agent._apply_teleop_frame(env, torch.zeros(3), None, None) == (True, expected)
 
 
+@pytest.mark.ov
 @pytest.mark.parametrize("termination", ["terminated", "truncated"])
 def test_live_auto_reset_rebases_dynamic_anchor_before_next_input(monkeypatch, run_live_workflow, termination):
     """Auto-reset changes the anchor epoch without resetting the environment twice."""

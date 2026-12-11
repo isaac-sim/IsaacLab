@@ -16,6 +16,13 @@ import pytest
 import tomllib
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """Register install-CI markers when pytest runs under the repo-root ``pyproject.toml``."""
+    config.addinivalue_line("markers", "gpu: exercises GPU training; enable with --run-gpu")
+    config.addinivalue_line("markers", "slow: installs dependencies in a fresh environment")
+    config.addinivalue_line("markers", "resolve: resolves the complete graph against live package indexes")
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--run-gpu", action="store_true", help="Run GPU training after installation.")
 

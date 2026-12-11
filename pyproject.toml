@@ -393,6 +393,7 @@ ignore-words-list = "aheared,collet,followng,haa,publically,rouines,slq,collapsa
 
 [tool.pytest.ini_options]
 
+addopts = ["--strict-markers"]
 markers = [
     "isaacsim_ci: mark test to run in isaacsim ci",
     "windows_ci: mark test to run on Windows platforms in CI",

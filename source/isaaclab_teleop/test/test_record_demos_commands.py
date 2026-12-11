@@ -103,6 +103,7 @@ def test_recording_notifies_teleop_when_environment_zero_resets_itself(terminate
     assert record_demos.notify_teleop_of_auto_reset(step_result, SimpleNamespace()) is False
 
 
+@pytest.mark.ov
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
@@ -211,6 +212,7 @@ def test_recording_ovxr_checks_launch_before_preparing_and_owns_context_cleanup(
     assert cfg.events.randomize_joint_state.params["std"] == 0.0
 
 
+@pytest.mark.ov
 @pytest.mark.parametrize(
     "task", ["IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", "IsaacContrib-PickPlace-GR1T2-Abs"]
 )

@@ -41,7 +41,6 @@ if "newton" in AVAILABLE:
 
 if "ovphysx" in AVAILABLE:
     import isaaclab_ov.assets as ovphysx_assets
-    from isaaclab_ov import tensor_types as TT
     from isaaclab_ov.test.fixtures.views import MockOvPhysxBindingSet
 
 _PHYSX_STORAGE = {
@@ -150,6 +149,8 @@ def _physx_articulation(N, J, B, FT, ST, device, is_fixed_base, joint_ordering, 
 
 
 def _ovphysx_articulation(N, J, B, FT, ST, device, is_fixed_base, joint_ordering, body_ordering, monkeypatch):
+    from isaaclab_ov import tensor_types as TT
+
     manager = ovphysx_manager()
     joint_names, body_names = _names("joint", J), _names("body", B)
     bindings = MockOvPhysxBindingSet(

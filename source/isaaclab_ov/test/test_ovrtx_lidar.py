@@ -147,7 +147,6 @@ def _mock_ovrtx_version(monkeypatch, raw_version: str):
         yield
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
     ("raw_version", "harmonized"),
     [
@@ -197,7 +196,6 @@ def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized
         assert prim.GetAttribute("omni:sensor:LidarWpm:tiledSubSampling").Get() == 0
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
     ("raw_version", "layout"),
     [
