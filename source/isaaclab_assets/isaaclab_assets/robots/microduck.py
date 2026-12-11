@@ -104,8 +104,8 @@ MICRODUCK_CFG = ArticulationCfg(
             kp_fw=200.0,
             vin=7.4,
             vin_range=(6.5, 8.2),
-            vin_drop_gain_range=(0.0, 0.2),
-            vin_min=6.0,
+            # 0.2 V per N.m of motor torque, as a resistance on the supply current (torque / kt).
+            supply_resistance_range=(0.0, 0.2 * _XL330_MOTOR_CFG.kt),
             min_delay=3,
             max_delay=6,
         ),

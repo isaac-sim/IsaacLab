@@ -780,7 +780,8 @@ staging.
         :class:`~isaaclab.actuators.ActuatorNetLSTMCfg`
       - ``NewtonNeuralControlAPI`` + ``NewtonEffortSpeedClampingAPI``
     * - :class:`~isaaclab.actuators.BamActuatorCfg`
-      - ``NewtonBamDriveAPI`` (Newton only; see :ref:`actuators-bam-paths`)
+      - ``NewtonPDControlAPI`` + ``NewtonCurrentDutyClampingAPI`` + ``NewtonDCMotorAPI`` with a
+        ``NewtonDCSource`` supply (Newton only; see :ref:`actuators-bam`)
 
 .. _actuators-usd-override:
 
@@ -789,8 +790,9 @@ an identified servo fit. Joints not covered by an explicit Lab actuator config k
 A prim drives only the first joint of its ``newton:targets`` and is ignored for joints listed later:
 a config treats such a joint as one without that prim, and changes the prim only when it covers the
 first joint. For a covered joint whose actuator prim has the config's drive schema
-(``NewtonPDControlAPI`` for the PD models, ``NewtonNeuralControlAPI`` for neural models,
-``NewtonBamDriveAPI`` for BAM), the config is authored onto that prim:
+(``NewtonPDControlAPI`` for the PD models, ``NewtonNeuralControlAPI`` for neural models), the config is
+authored onto that prim. BAM always replaces the prims, since its gearbox friction fit lives only in the
+configuration:
 
 * Only the values the config sets are written, in the stage's edit target. A value left as ``None``,
   or a joint that a regex mapping does not match, keeps the asset's value through USD composition.
@@ -836,12 +838,12 @@ produces no torque. A warning names the replaced joints. The
     ``min_delay`` is ignored. They do not randomize delay between resets as they do on the Isaac Lab path.
     :class:`~isaaclab.actuators.DelayedImplicitActuator` always uses Lab command processing and
     retains its per-environment reset sampling even when native execution is enabled for other groups.
-    :class:`~isaaclab.actuators.BamActuatorCfg` is the exception: its drive owns its own
-    delay, honors both bounds and resamples one lag per environment, shared by the group's joints.
+    :class:`~isaaclab.actuators.BamActuatorCfg` is the exception: its command lag honors both bounds and
+    resamples one lag per environment, shared by the group's joints.
 
 .. note::
 
-    Stateful native actuators, including the BAM drive, support CUDA graph capture at any
+    Stateful native actuators, including BAM with a delay, support CUDA graph capture at any
     positive decimation. For an odd decimation, Newton copies the final actuator state into the
     starting buffer so its history advances across graph replays.
 
@@ -856,19 +858,20 @@ ports `BAM (Better Actuator Models) <https://github.com/Rhoban/bam>`_, whose par
 identified from bench measurements. Use it when the servo's own dynamics matter for transfer: it
 cannot hold its target under load, its gearbox sticks, and its supply sags.
 
-BAM requires Newton with ``MJWarpSolverCfg`` and
+BAM requires Newton with ``MJWarpSolverCfg`` on MuJoCo Warp (``use_mujoco_cpu=False``) and
 :attr:`~isaaclab.sim.SimulationCfg.use_newton_actuators` set to ``True``; other backends and solvers
-raise an error. Its drive, :class:`~isaaclab_newton.actuators.DriveBam`, runs as Warp kernels on
-every physics step:
+raise an error. Each group is authored as Newton actuator components, which run every physics step:
 
-* the position command is delayed by a randomly resampled lag;
-* the supply sags with the summed torque of the drive's joints in that environment,
-  ``vin_eff = max(vin - sag_gain * sum_j |tau_j|, vin_min, 0)``;
-* the firmware law ``duty = (q_des - q) * kp_fw * error_gain`` is clipped by the current limiter
-  and the PWM range;
-* the DC motor gives ``tau = kt * vin_eff * duty / R - kt^2 * dq / R``, so damping is back-EMF;
-* the gearbox friction budget (Coulomb, Stribeck, and load-dependent terms selected by
-  ``m1``, ``m2``, ``m5``, or ``m6``) is applied by MJWarp as a friction constraint.
+* :class:`~isaaclab_newton.actuators.BamCommandLag`, a Newton command interface that Isaac Lab
+  registers, delays the position command by a lag drawn for each environment;
+* :class:`~newton.actuators.ActuatorControlPD` with duty output runs the firmware law
+  ``duty = (q_des - q) * kp_fw * error_gain``, which :class:`~newton.actuators.ClampingCurrentDuty`
+  bounds by the current limit and the PWM range;
+* :class:`~newton.actuators.MotorDC` gives ``tau = kt * (duty * V - kt * dq) / R``, so damping is back-EMF;
+* one :class:`~newton.actuators.PowerSupplyDCSource` per group and environment supplies
+  ``V = vin - supply_resistance * I``, where ``I`` is the current the group's motors draw;
+* Isaac Lab computes the gearbox friction budget (Coulomb, Stribeck, and load-dependent terms selected
+  by ``m1``, ``m2``, ``m5``, or ``m6``), which MJWarp applies as a friction constraint.
 
 .. code-block:: python
 
@@ -896,9 +899,8 @@ every physics step:
                 armature=0.00181,                  # reflected rotor inertia [kg.m^2]
                 kp_fw=200.0,                       # firmware proportional gain
                 vin=7.4,                           # nominal voltage [V]
-                vin_range=(7.0, 8.0),              # per-robot battery voltage [V]
-                vin_drop_gain_range=(0.0, 3.0),    # per-robot supply sag [V/(N*m)]
-                vin_min=6.0,                       # supply floor under sag [V]
+                vin_range=(7.0, 8.0),              # per-robot supply voltage [V]
+                supply_resistance_range=(0.0, 0.07),  # per-robot supply resistance [Ohm]
                 max_delay=2,                       # command lag [physics steps]
             ),
         },
@@ -906,29 +908,15 @@ every physics step:
 
 When the USD models gearbox play as a passive revolute hinge in series with each servo, set
 ``backlash_joint_template`` to the hinge name pattern, e.g. ``"passive_{}_backlash"``. The firmware
-then reads servo angle plus play angle; missing or non-revolute pairs raise before stepping. Leaving
-the template unset keeps the asset's backlash flag, which only the asset can clear: if its BAM
-actuators model backlash, start-up raises until the template is set.
+then reads servo angle plus play angle through Newton's :class:`~newton.actuators.ActuatorSensorEncoder`,
+while the motor and the current limiter keep the servo velocity; a missing or non-revolute hinge raises
+while the asset is spawned.
 
 ``stiffness`` and ``damping`` are unused; the firmware gain is ``kp_fw``. The ``motor`` values a
 group sets apply to every joint in it. Set the reflected rotor inertia through ``armature`` or on
-the joint.
-
-Like other explicit actuators, BAM is authored onto the joints' existing BAM actuator prims (see
-:ref:`Existing USD actuators <actuators-usd-override>`). A field left as ``None``, here or in
-``motor``, keeps the asset's value, so a task can change one setting of a fitted servo asset:
-
-.. code-block:: python
-
-    "servos": BamActuatorCfg(joint_names_expr=[".*"], kp_fw=150.0, motor=BamMotorCfg(friction_base=0.006))
-
-A joint without a BAM actuator gets a new one, which needs the motor fit (``model``, ``kt``,
-``resistance``, ``error_gain``, ``max_current``, and ``friction_base``), ``kp_fw``, and ``vin``.
-Only a new actuator gets the defaults in the table below. On an existing one, a value that neither
-the asset nor the config sets is left to the Newton drive: a missing ``model`` means ``m1`` friction,
-a missing ``max_current`` no current limit, and the drive raises if any other value it requires is
-missing. Without a ``vin_min`` or delay setting from the asset or the config, the supply has only
-its 0 V floor and commands are not delayed.
+the joint. BAM replaces the selected joints' USD actuators, so supply the complete motor fit
+(``model``, ``kt``, ``resistance``, ``error_gain``, ``max_current``, ``friction_base`` and
+``friction_viscous``), ``kp_fw``, and ``vin``.
 
 .. list-table:: BAM motor coefficients (rotational servo)
    :header-rows: 1
@@ -940,17 +928,13 @@ its 0 V floor and commands are not delayed.
      - ``m1`` (Coulomb), ``m2`` (adds Stribeck), ``m5`` (adds directional load dependence), or
        ``m6`` (adds quadratic load coupling).
    * - ``kt``, ``resistance``
-     - Torque/back-EMF constant [N.m/A or V.s/rad] and winding resistance [Ohm]. Required for a new
-       actuator.
+     - Torque/back-EMF constant [N.m/A or V.s/rad] and winding resistance [Ohm].
    * - ``error_gain``
-     - Position-error-to-duty-cycle factor per unit of firmware gain [1/rad]. Required for a new
-       actuator.
+     - Position-error-to-duty-cycle factor per unit of firmware gain [1/rad].
    * - ``max_pwm``, ``max_current``
-     - Maximum duty cycle [-], default 1, and current limit [A], required for a new actuator; 0
-       disables it.
+     - Maximum duty cycle [-], default 1, and current limit [A]; 0 disables it.
    * - ``friction_base``, ``friction_viscous``
-     - Coulomb friction [N.m], required for a new actuator, and viscous coefficient [N.m.s/rad]. None
-       keeps the joint's viscous friction.
+     - Coulomb friction [N.m] and viscous coefficient [N.m.s/rad].
    * - ``friction_stribeck``, ``dtheta_stribeck``, ``alpha``
      - Near-rest friction [N.m], decay velocity [rad/s], and exponent [-]. Defaults: 0, 1, and 1.
    * - ``load_friction_motor``, ``load_friction_external``
@@ -960,74 +944,47 @@ its 0 V floor and commands are not delayed.
    * - ``load_friction_motor_quad``, ``load_friction_external_quad``
      - Quadratic load-coupling coefficients [1/(N.m)]. Defaults: 0.
 
-Without an explicit ``actuator_effort_limit``, motor torque is capped at the stall torque
-``max(vin_range) * motor.kt / motor.resistance``, using ``vin`` when ``vin_range`` is unset. If the
-config leaves ``motor.kt``, ``motor.resistance``, or the voltage unset, the asset's authored cap
-applies, or the drive's ``vin * kt / resistance`` default when it has none, which ignores
-``vin_range``. Setting only some of the three logs a warning; set ``actuator_effort_limit`` to choose
-the cap. ``joint_effort_limit`` is unchanged; keep it at least as large as the actuator cap.
+Nothing clamps the motor torque after the motor: the current limit holds it near ``kt * max_current``
+unless the PWM range overrides it at high joint speed. ``actuator_effort_limit`` must stay unset.
+``joint_effort_limit`` is unchanged; keep it above ``kt * max_current``.
 
 .. _actuators-bam-paths:
 
 MJWarp coupling
 ^^^^^^^^^^^^^^^
 
-Each physics step the drive writes its friction budget into MuJoCo's ``dof_frictionloss``, so the
-solver resolves static friction with the other constraints. The external load is the previous
-solve's bias and constraint forces without the drive's own friction; applied body wrenches are not
-included. The viscous coefficient is applied once as passive joint damping and is visible through
-``data.joint_viscous_friction_coeff``. ``stiff_frictionloss=True`` uses a stiff friction-constraint
-reference to reduce creep, since MJWarp has no noslip solver.
+Before each actuator step, Isaac Lab writes the friction budget into the servos' joint friction, which
+the MuJoCo solver applies as ``dof_frictionloss``, so it resolves static friction with the other
+constraints. The budget follows from the servo velocity, the effort applied on the previous step, and
+the external load: the previous solve's bias and constraint forces without the servo's own friction
+loss, read from Newton's MuJoCo solver observables. Applied body wrenches are not included. The viscous
+coefficient is applied once as passive joint damping and is visible through
+``data.joint_viscous_friction_coeff``. ``stiff_frictionloss=True`` authors a stiff friction-constraint
+reference on the servo joints (``mjc:solreffriction`` and ``mjc:solimpfriction``) to reduce creep, since
+MJWarp has no noslip solver.
 
-:attr:`~isaaclab.actuators.ActuatorCollection.applied_effort` reports motor torque only, and
-``data.joint_friction`` reports the authored seed. Read the live budget with
-``robot.actuators["servos"].drive.friction_budget``.
+:attr:`~isaaclab.actuators.ActuatorCollection.applied_effort` and
+:attr:`~isaaclab.actuators.ActuatorCollection.computed_effort` report the motor torque; neither includes
+friction. ``data.joint_friction`` reports the budget of the last step on the servo joints.
 
-The drive draws one command lag per environment, shared by its joints, honoring ``min_delay``,
-``max_delay``, ``delay_hold_prob`` and ``delay_update_period``. Reset redraws the lag only for the
-selected environments, including during CUDA graph replay. The draws are seeded by the USD
-actuator's ``newton:delaySeed``, which has no config field and is 0 on a new actuator. To turn off an
-asset's lag, set ``min_delay=0`` together with ``max_delay=0``: the drive rejects a ``max_delay``
-below ``min_delay``.
+The command lag draws one lag per environment, shared by the joints of its Newton actuator, honoring
+``min_delay``, ``max_delay``, ``delay_hold_prob`` and ``delay_update_period``. Reset restarts the lag
+stream only for the selected environments, including during CUDA graph replay.
 
 Randomization hooks
 ^^^^^^^^^^^^^^^^^^^
 
-The drive exposes these fields through :func:`~isaaclab.actuators.newton.read_group_parameter`
-and :func:`~isaaclab.actuators.newton.write_group_parameter`:
-
-.. list-table::
-    :header-rows: 1
-    :widths: 20 50 30
-
-    * - Drive field
-      - Meaning
-      - Start-up range
-    * - ``vin``
-      - Supply voltage [V]
-      - ``vin_range``
-    * - ``sag_gain``
-      - Supply sag under load [V/(N·m)]
-      - ``vin_drop_gain_range``
-    * - ``friction_scale``
-      - Multiplier of the dry-friction budget [-]
-      - -- (defaults to 1)
-    * - ``kp_scale``
-      - Firmware gain multiplier [-]
-      - -- (defaults to 1)
-    * - ``kd_scale``
-      - Multiplier of the velocity the motor sees [-]
-      - -- (defaults to 1)
-
-Start-up ranges are sampled once per environment and kept across resets. A field without a range
-starts from the value authored on the joint's USD BAM actuator, or from its default on a new
-actuator. To resample friction every episode, add a reset event:
+``vin_range`` and ``supply_resistance_range`` are sampled once per environment at start-up and kept
+across resets. :func:`~isaaclab_newton.actuators.get_bam_friction_scale` returns a group's live
+multiplier of the friction budget, shape ``(num_envs, num_group_joints)``. To resample it every
+episode, add a reset event:
 
 .. code-block:: python
 
     import torch
+    import warp as wp
+    from isaaclab_newton.actuators import get_bam_friction_scale
 
-    from isaaclab.actuators.newton import write_group_parameter
     from isaaclab.envs import ManagerBasedEnv
     from isaaclab.managers import EventTermCfg
     from isaaclab.utils import configclass
@@ -1036,11 +993,9 @@ actuator. To resample friction every episode, add a reset event:
         rows = torch.arange(env.num_envs, device=env.device)
         if env_ids is not None:
             rows = rows[env_ids]
+        friction_scale = wp.to_torch(get_bam_friction_scale(env.scene["robot"], "servos"))
         scales = torch.empty((len(rows), 1), device=env.device).uniform_(0.8, 1.2)
-        write_group_parameter(
-            env.scene["robot"].actuators, "servos", "drive", "friction_scale",
-            values=scales, env_ids=rows,
-        )
+        friction_scale[rows] = scales.expand(-1, friction_scale.shape[1])
 
     @configclass
     class EventsCfg:
@@ -1049,13 +1004,9 @@ actuator. To resample friction every episode, add a reset event:
 Known constraints
 ^^^^^^^^^^^^^^^^^
 
-* **Supply and delay are per drive, not per robot.** Newton builds one drive per set of BAM joints
-  with the same friction ``model``, backlash on or off, ``vin_min``, delay settings, and delay seed;
-  the other coefficients are per joint. Separate drives sag and delay independently even on one
-  robot. Groups and robots that merge into one drive share its supply and delay within an
-  environment, and must use the same start-up ranges, ``stiff_frictionloss``, and
-  ``backlash_joint_template``.
-* **Friction feedback ignores extra clipping.** If a tighter solver joint limit clips the drive
+* **Lag is per Newton actuator.** Newton merges BAM joints with the same lag settings into one actuator,
+  which shares one lag per environment. Each group has its own supply.
+* **Friction feedback ignores extra clipping.** If a tighter solver joint limit clips the motor
   output, the load-dependent friction does not see it.
 
 .. _actuators-bam-microduck:

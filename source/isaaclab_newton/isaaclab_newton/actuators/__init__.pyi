@@ -4,7 +4,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
-    "DriveBam",
+    "BamCommandLag",
+    "get_bam_friction_scale",
 ]
 
-from .bam import DriveBam
+from .bam import BamCommandLag, get_bam_friction_scale
