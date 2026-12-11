@@ -56,7 +56,7 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
             from isaaclab_ov.stage import OVSTAGE_POINT_DTYPE
             from ovrtx import DataAccess
 
-            from pxr import Usd, UsdGeom, UsdShade
+            from pxr import UsdGeom, UsdShade
 
             self.rendering.update()
             queries = self._geometry_queries.setdefault(renderer, {})
@@ -77,7 +77,7 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
                     **{"primvars:displayColor": np.empty((0, 3), np.float32) if colors is None else colors},
                 )
             if not queries:
-                stage = Usd.Stage.CreateInMemory()
+                stage = sim_utils.create_new_stage(set_current=False)
                 stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/Coffee").GetPrim())
                 grains = UsdGeom.Points.Define(stage, "/Coffee/Grains")
                 grains.CreatePointsAttr(self.rendering._points.numpy())
