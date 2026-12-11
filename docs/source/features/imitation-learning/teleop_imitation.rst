@@ -48,7 +48,7 @@ The steps below explain each command.
 .. code:: bash
 
    mkdir -p datasets
-   wget -O datasets/dataset.hdf5 https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Mimic/franka_stack_datasets/dataset.hdf5
+   curl -fL -o datasets/dataset.hdf5 https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Mimic/franka_stack_datasets/dataset.hdf5
 
    # annotate subtask boundaries: 10 demos in, 10 annotated demos out
    uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
