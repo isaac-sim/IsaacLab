@@ -3,6 +3,32 @@ Changelog
 
 .. towncrier release notes start
 
+3.0.3 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated ``FRANKA_PANDA_LEGACY_CFG`` and ``FRANKA_PANDA_LEGACY_HIGH_PD_CFG``. They will be removed in 3.2.
+  Migrate to ``FRANKA_PANDA_CFG`` and ``FRANKA_PANDA_HIGH_PD_CFG`` respectively.
+  Select the flat asset's physics and collider variants, update arm actuator overrides to
+  ``panda_arm``, and revalidate controllers and saved policies with the new asset.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``ALLEGRO_HAND_FRICTION_REPLACEMENTS``, ``KUKA_ALLEGRO_FRICTION_REPLACEMENTS`` and
+  ``SHADOW_HAND_FRICTION_REPLACEMENTS``. The robots' actuator configurations declare these friction efforts, which
+  articulations write on every physics backend.
+
+Fixed
+^^^^^
+
+* Fixed the hip roll joint effort and velocity limits in ``G1_29DOF_CFG`` and ``G129_CFG_WITH_DEX3_BASE_FIX``
+  to 139 Nm and 20 rad/s to match the Unitree G1 rev 1.0 URDF. ``G1_INSPIRE_FTP_CFG`` clones ``G1_29DOF_CFG``
+  and inherits the same new limits.
+
+
 3.0.2 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~
 

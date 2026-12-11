@@ -58,9 +58,38 @@ def test_add_launcher_args_registers_every_launcher_option():
     parser = argparse.ArgumentParser()
     add_launcher_args(parser)
 
-    names = ("livestream", "xr", "device", "visualizer", "experience", "deterministic", "kit_args", "max_visible_envs")
+    names = ("device", "visualizer", "experience", "deterministic", "kit_args", "max_visible_envs")
     for name in names:
         assert parser._option_string_actions[f"--{name}"]
+
+
+@pytest.mark.parametrize(
+    ("configured", "options", "expected"),
+    [
+        ("cpu", [], "cpu"),
+        ("cuda:1", [], "cuda:1"),
+        ("cuda:1", ["--device", "cpu"], "cpu"),
+        ("cpu", ["--device", "cuda:1"], "cuda:1"),
+    ],
+)
+def test_device_override_applies_only_when_given(configured, options, expected):
+    """An omitted --device keeps the task's device; a given one overrides it."""
+    parser = argparse.ArgumentParser()
+    add_launcher_args(parser)
+    cfg = SimulationCfg(physics=PhysicsCfg(), device=configured)
+
+    sim_launcher.validate_launch(cfg, vars(parser.parse_args(options)))
+    assert cfg.device == expected
+
+
+def test_macos_without_a_device_runs_on_the_cpu(monkeypatch):
+    """macOS has no CUDA, so an omitted --device runs a CUDA task on the CPU."""
+    # Only the launcher sees macOS; the rest of the process keeps loading this platform's libraries.
+    monkeypatch.setattr(sim_launcher, "sys", SimpleNamespace(platform="darwin"))
+    cfg = SimulationCfg(physics=PhysicsCfg(), device="cuda:0")
+
+    with sim_launcher.launch_simulation(cfg, {"device": None}):
+        assert cfg.device == "cpu"
 
 
 @pytest.mark.parametrize("deprecated_arg", ["--headless", "--enable_cameras", "--cpu"])
@@ -130,13 +159,6 @@ def test_physics_selector_preserves_matching_configs_and_replaces_other_selectio
         expected = (physics if replacement is None else replacement).to_dict()
         sim_launcher.validate_launch(cfg, {"physics": selector})
         assert cfg.physics.to_dict() == expected
-
-
-def test_livestream_rejects_invalid_environment_value(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("LIVESTREAM", "3")
-
-    with pytest.raises(ValueError, match="Invalid livestream mode: 3"):
-        sim_launcher.validate_launch(PhysicsCfg(), {})
 
 
 def test_selection_rejects_negative_max_visible_envs():

@@ -132,6 +132,32 @@ def add_frontend_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def add_agent_arg(parser: argparse.ArgumentParser, *, agent_default: str | None, help: str) -> None:
+    """Add ``--agent``, which takes a full entry point key or a short name such as ``sac``.
+
+    A short name expands to ``<library>_<name>_cfg_entry_point``, with the library taken from
+    ``agent_default`` (``<library>_cfg_entry_point``). Without a default, the value passes through unchanged.
+
+    Args:
+        parser: The parser to add the argument to.
+        agent_default: Default agent config entry point.
+        help: Help text for the argument.
+    """
+    library = agent_default.removesuffix("_cfg_entry_point") if agent_default else None
+
+    def convert(agent: str) -> str:
+        if library is None or agent.endswith("_cfg_entry_point"):
+            return agent
+        return f"{library}_{agent}_cfg_entry_point"
+
+    parser.add_argument(
+        "--agent",
+        type=convert,
+        default=agent_default,
+        help=f"{help} Accepts a full entry point key or a short name, e.g. 'sac' for '<library>_sac_cfg_entry_point'.",
+    )
+
+
 def add_video_args(parser: argparse.ArgumentParser, *, action: str) -> None:
     """Add the video recording arguments shared by training and playback.
 
@@ -148,7 +174,7 @@ def add_video_args(parser: argparse.ArgumentParser, *, action: str) -> None:
         metavar="SOURCE",
         help=(
             f"Record videos during {action}. SOURCE defaults to 'viz': the first capture-capable visualizer --viz"
-            " selects, else a headless newton. 'viz:<type>' (kit, newton) records from that"
+            " selects, else a headless newton. 'viz:<type>' (newton) records from that"
             " visualizer (a bare type is shorthand for 'viz:<type>'), added headless when --viz does not select it;"
             " 'sensor:<name>[:<channel>]' records from a scene camera. Recorders declared in the environment config"
             " take precedence."
@@ -211,7 +237,7 @@ def add_common_train_args(
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
     add_frontend_args(parser)
     if include_agent:
-        parser.add_argument("--agent", type=str, default=agent_default, help=agent_help)
+        add_agent_arg(parser, agent_default=agent_default, help=agent_help)
     parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment.")
     if include_distributed:
         parser.add_argument(
@@ -291,7 +317,7 @@ def add_common_play_args(parser: argparse.ArgumentParser, *, agent_default: str 
     parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
     add_frontend_args(parser)
-    parser.add_argument("--agent", type=str, default=agent_default, help=agent_help)
+    add_agent_arg(parser, agent_default=agent_default, help=agent_help)
     parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment.")
     parser.add_argument("--real-time", action="store_true", default=False, help="Run in real-time, if possible.")
     parser.add_argument(

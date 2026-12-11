@@ -276,7 +276,7 @@ class MPMSolver(NewtonSolver):
         exact history reset call :func:`reset_mpm_solver_state` after authoring their state.
         """
 
-    def check_step(self, captured: bool, debug: bool) -> None:
+    def check_step(self, debug: bool) -> None:
         """Raise sparse-grid rebuild failures, which an eager rebuild records without raising, after every step."""
         self.native.check_sparse_grid_rebuild_status()
 

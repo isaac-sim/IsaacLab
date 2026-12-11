@@ -88,7 +88,6 @@ def create_sim_cfg():
 
     return sim_utils.SimulationCfg(
         dt=1.0 / FPS,
-        device=args_cli.device,
         gravity=GRAVITY,
         visualizer_cfgs=VisualizerCfg(
             backend=MultiBackendVisualizerCfg(newton_gl=NewtonGLBackendCfg(particle_color=PARTICLE_COLOR)),
@@ -211,7 +210,7 @@ def main() -> None:
 
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
-        scene = InteractiveScene(create_scene_cfg())
+        scene = InteractiveScene(create_scene_cfg(), sim)
         sim.reset()
         print(
             f"[INFO]: Isaac Lab Newton granular MPM example ready. Spawned {particle_count(scene)} particles.",

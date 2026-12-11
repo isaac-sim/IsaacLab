@@ -276,6 +276,16 @@ How-to Guides
 
       .. container:: guide-entry
 
+         :doc:`Training a MicroDuck motion-tracking policy </source/how-to/train_microduck_motion_tracking>`
+
+         Train the Shuffle reference with Newton and play or record its pretrained policy.
+
+         .. container:: guide-metadata
+
+            :guide-tag-newton:`Newton`
+
+      .. container:: guide-entry
+
          :doc:`Training MicroDuck </source/how-to/train_microduck>`
 
          Train flat or rough walking and scale its recipe for distributed training.

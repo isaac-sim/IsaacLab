@@ -3,6 +3,34 @@ Changelog
 
 .. towncrier release notes start
 
+5.0.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the ``__del__`` methods of the deprecated ``ManagerBase``, ``ActionTerm`` and ``CommandTerm``
+  in ``isaaclab_experimental.deprecated.managers``: a term's debug-visualization callback ends with the term, and the
+  manager registers nothing. Subclasses drop their ``super().__del__()`` calls.
+* Removed the Kit environment window and the ``manager_visualizers`` attribute from the deprecated Warp
+  environments, matching :mod:`isaaclab.envs`.
+
+Fixed
+^^^^^
+
+* Fixed the deprecation warning of ``rerender_on_reset`` containing ANSI color codes, which reached log files and
+  pipes.
+
+
+4.1.1 (2026-12-10)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Accounted for captured physics steps and checked asynchronous failures after the first graph replay as well as later replays.
+
+
 4.1.0 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~
 

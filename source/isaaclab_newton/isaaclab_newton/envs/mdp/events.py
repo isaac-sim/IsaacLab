@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Literal
 
 import torch
@@ -21,8 +22,82 @@ from isaaclab.utils import math as math_utils
 from ... import assets
 
 if TYPE_CHECKING:
+    from newton import Model
+
     from isaaclab.assets import Articulation, RigidObject
     from isaaclab.envs import ManagerBasedEnv, ManagerBasedRLEnv
+    from isaaclab.sim import SimulationContext
+
+
+def rigid_body_material_bindings(
+    asset: RigidObject | Articulation, body_ids: Sequence[int] | slice, model: Model
+) -> tuple[wp.array, wp.array, torch.Tensor]:
+    """Bind the friction and restitution of an asset's collision shapes in Newton's model.
+
+    Args:
+        asset: The asset.
+        body_ids: The bodies whose shapes to select, in public articulation order.
+        model: Newton's model.
+
+    Returns:
+        The friction and restitution of every shape of the asset, of shape ``(num_instances, num_shapes)``, and the
+        indices along their shape axis of the shapes of the ``body_ids`` bodies, on the CPU.
+    """
+    friction = asset.root_view.get_attribute("shape_material_mu", model)[:, 0]
+    restitution = asset.root_view.get_attribute("shape_material_restitution", model)[:, 0]
+    if isinstance(asset, assets.Articulation) and body_ids != slice(None):
+        # The view's shape axis follows the model's shape order, which is not grouped by body,
+        # so select each backend body's own shape indices.
+        body_shapes = asset.root_view.body_shapes
+        backend_body_ids = asset.map_body_ids_to_backend(body_ids)
+        shape_indices_list = [shape_id for body_id in backend_body_ids for shape_id in body_shapes[body_id]]
+        shape_indices = torch.tensor(shape_indices_list, dtype=torch.long)
+    else:
+        shape_indices = torch.arange(friction.shape[1], dtype=torch.long)
+    return friction, restitution, shape_indices
+
+
+class RigidBodyMaterialWriter:
+    """Masked writes of the friction and restitution of the collision shapes of an asset's bodies to Newton's model.
+
+    The writes take every world and select the masked ones on the device, so that CUDA graphs can capture them.
+    Solvers that share materials across worlds, like Kamino's own collision detection, are not supported.
+    """
+
+    def __init__(self, sim: SimulationContext, asset: RigidObject | Articulation, body_ids: Sequence[int]) -> None:
+        """Bind the materials of the shapes of the ``body_ids`` bodies.
+
+        Args:
+            sim: The simulation.
+            asset: The asset.
+            body_ids: The bodies whose shapes to write, in public articulation order.
+
+        Raises:
+            ValueError: If the solver shares materials across worlds.
+        """
+        self._manager = sim.backend_manager
+        if self._manager.shares_materials:
+            raise ValueError("The solver shares materials across worlds, so they cannot be randomized per world.")
+        friction, restitution, shape_indices = rigid_body_material_bindings(
+            asset, body_ids, self._manager.backend.model
+        )
+        self.num_shapes = friction.shape[1]
+        """The number of collision shapes of the asset."""
+        self._bindings = (wp.to_torch(friction), wp.to_torch(restitution))
+        self._shape_indices = shape_indices.to(asset.device)
+
+    def write_mask(self, friction: torch.Tensor, restitution: torch.Tensor, env_mask: torch.Tensor) -> None:
+        """Write the friction and restitution of the bodies' shapes in the masked worlds.
+
+        Args:
+            friction: The friction of every shape of the asset. Shape is (num_instances, num_shapes).
+            restitution: The restitution of every shape of the asset. Shape is (num_instances, num_shapes).
+            env_mask: The worlds to write. Shape is (num_instances,).
+        """
+        shapes = self._shape_indices
+        for binding, values in zip(self._bindings, (friction, restitution)):
+            binding[:, shapes] = torch.where(env_mask[:, None], values[:, shapes], binding[:, shapes])
+        self._manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
 
 
 class randomize_rigid_body_material(ManagerTermBase):
@@ -59,8 +134,9 @@ class randomize_rigid_body_material(ManagerTermBase):
         self._restitution_range = cfg.params["restitution_range"]
 
         model = self._newton_manager.backend.model
-        self._friction_binding = asset._root_view.get_attribute("shape_material_mu", model)[:, 0]  # type: ignore
-        self._restitution_binding = asset._root_view.get_attribute("shape_material_restitution", model)[:, 0]  # type: ignore
+        self._friction_binding, self._restitution_binding, self._shape_indices = rigid_body_material_bindings(
+            asset, asset_cfg.body_ids, model
+        )
 
         self._contact_bindings = []
         for parameter, attribute in (
@@ -71,16 +147,6 @@ class randomize_rigid_body_material(ManagerTermBase):
             if value_range is not None:
                 binding = asset._root_view.get_attribute(attribute, model)[:, 0]
                 self._contact_bindings.append((binding, value_range))
-
-        if isinstance(asset, assets.Articulation) and asset_cfg.body_ids != slice(None):
-            # The view's shape axis follows the model's shape order, which is not grouped by body,
-            # so select each backend body's own shape indices.
-            body_shapes = asset._root_view.body_shapes  # type: ignore
-            backend_body_ids = asset.map_body_ids_to_backend(asset_cfg.body_ids)
-            shape_indices_list = [shape_id for body_id in backend_body_ids for shape_id in body_shapes[body_id]]
-            self._shape_indices = torch.tensor(shape_indices_list, dtype=torch.long)
-        else:
-            self._shape_indices = torch.arange(self._friction_binding.shape[1], dtype=torch.long)
 
     def __call__(
         self,

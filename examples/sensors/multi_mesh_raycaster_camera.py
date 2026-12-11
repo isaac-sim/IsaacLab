@@ -269,14 +269,14 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
 def main() -> None:
     """Run the multi-mesh ray-caster camera example."""
 
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, device=args_cli.device, physics=PhysxCfg())
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=PhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view(eye=[3.5, 3.5, 3.5], target=[0.0, 0.0, 0.0])
         # design scene
         scene_cfg = RaycasterSensorSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
 
         if args_cli.asset_type == "objects":
             randomize_shape_color(scene_cfg.asset.prim_path.format(ENV_REGEX_NS="/World/envs/env_.*"))

@@ -3,6 +3,38 @@ Changelog
 
 .. towncrier release notes start
 
+5.7.1 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed RSL-RL LEAPP TorchScript deployment on CUDA by capturing the policy on the environment device instead of embedding a CPU transfer.
+
+
+5.7.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added short names to ``--agent`` for every RL library: ``--agent sac`` selects
+  ``<library>_sac_cfg_entry_point``. Full entry point keys still work.
+
+Changed
+^^^^^^^
+
+* Changed the RSL-RL, RL-Games, and Stable-Baselines3 command-line overrides to set the agent device only when
+  ``--device`` is given.
+
+Fixed
+^^^^^
+
+* Fixed the RL-Games wrapper bootstrapping episodes that terminated and timed out on the same step, and the
+  Stable-Baselines3 wrapper bootstrapping time-outs of finite-horizon tasks. All wrappers now bootstrap only
+  time-outs that did not terminate, and only for infinite-horizon tasks.
+
+
 5.6.0 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~
 

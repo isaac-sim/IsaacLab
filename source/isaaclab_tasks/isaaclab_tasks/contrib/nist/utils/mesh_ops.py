@@ -247,70 +247,14 @@ def sample_object_point_cloud(
     return merged.expand(num_envs if replicated_env else hasher.num_root, -1, -1) * root_scales
 
 
-def _triangulate_faces(prim) -> np.ndarray:
-    from pxr import UsdGeom
-
-    mesh = UsdGeom.Mesh(prim)
-    counts = mesh.GetFaceVertexCountsAttr().Get()
-    indices = mesh.GetFaceVertexIndicesAttr().Get()
-    faces = []
-    it = iter(indices)
-    for cnt in counts:
-        poly = [next(it) for _ in range(cnt)]
-        for k in range(1, cnt - 1):
-            faces.append([poly[0], poly[k], poly[k + 1]])
-    return np.asarray(faces, dtype=np.int64)
-
-
-def create_primitive_mesh(prim) -> trimesh.Trimesh:
-    import trimesh
-    from trimesh.transformations import rotation_matrix
-
-    from pxr import UsdGeom
-
-    prim_type = prim.GetTypeName()
-    if prim_type == "Cube":
-        size = UsdGeom.Cube(prim).GetSizeAttr().Get()
-        return trimesh.creation.box(extents=(size, size, size))
-    elif prim_type == "Sphere":
-        r = UsdGeom.Sphere(prim).GetRadiusAttr().Get()
-        return trimesh.creation.icosphere(subdivisions=3, radius=r)
-    elif prim_type == "Cylinder":
-        c = UsdGeom.Cylinder(prim)
-        return trimesh.creation.cylinder(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
-    elif prim_type == "Capsule":
-        c = UsdGeom.Capsule(prim)
-        tri_mesh = trimesh.creation.capsule(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
-        if c.GetAxisAttr().Get() == "X":
-            R = rotation_matrix(np.radians(-90), [0, 1, 0])
-            tri_mesh.apply_transform(R)
-        elif c.GetAxisAttr().Get() == "Y":
-            R = rotation_matrix(np.radians(90), [1, 0, 0])
-            tri_mesh.apply_transform(R)
-        return tri_mesh
-    elif prim_type == "Cone":
-        c = UsdGeom.Cone(prim)
-        radius = c.GetRadiusAttr().Get()
-        height = c.GetHeightAttr().Get()
-        mesh = trimesh.creation.cone(radius=radius, height=height)
-        mesh.apply_translation((0.0, 0.0, -height / 2.0))
-        return mesh
-    else:
-        raise KeyError(f"{prim_type} is not a valid primitive mesh type")
-
-
 def prim_to_trimesh(prim, relative_to_world=False) -> trimesh.Trimesh:
-    import trimesh
-
     from pxr import Usd, UsdGeom
 
-    if prim.GetTypeName() == "Mesh":
-        mesh = UsdGeom.Mesh(prim)
-        verts = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float32)
-        faces = _triangulate_faces(prim)
-        mesh_tm = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
-    else:
-        mesh_tm = create_primitive_mesh(prim)
+    from isaaclab.utils.mesh import create_trimesh_from_geom_mesh, create_trimesh_from_geom_shape
+
+    mesh_tm = (
+        create_trimesh_from_geom_mesh(prim) if prim.GetTypeName() == "Mesh" else create_trimesh_from_geom_shape(prim)
+    )
 
     if relative_to_world:
         tf = np.array(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())).T
@@ -349,13 +293,9 @@ def prim_to_warp_mesh(
     point_sets, triangle_sets = [], []
     vertex_offset = 0
     for source_prim in source_prims:
-        if source_prim.GetTypeName() == "Mesh":
-            points = np.asarray(UsdGeom.Mesh(source_prim).GetPointsAttr().Get(), dtype=np.float32)
-            indices = _triangulate_faces(source_prim).astype(np.int32)
-        else:
-            mesh = create_primitive_mesh(source_prim)
-            points = mesh.vertices.astype(np.float32)
-            indices = mesh.faces.astype(np.int32)
+        mesh = prim_to_trimesh(source_prim)
+        points = mesh.vertices.astype(np.float32)
+        indices = mesh.faces.astype(np.int32)
         if xform_cache is not None and source_prim != prim:
             transform = np.array(xform_cache.GetLocalToWorldTransform(source_prim) * target_inv).T
             points = (points @ transform[:3, :3].T) + transform[:3, 3]

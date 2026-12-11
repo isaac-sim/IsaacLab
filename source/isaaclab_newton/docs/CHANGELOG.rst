@@ -3,6 +3,90 @@ Changelog
 
 .. towncrier release notes start
 
+22.1.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added scene collision-group compilation to native clone assembly, preserving compact source-local
+  filter blocks, imported filtered pairs, and all generated convex shapes. With MuJoCo contacts, which
+  apply the first world's filters to every world, selectors that differ between worlds raise an error.
+
+Changed
+^^^^^^^
+
+* Changed the Newton step hooks to take an explicit ``owner``, and solver-output requests and
+  :meth:`~isaaclab_newton.physics.NewtonManager.add_imu_sensor` to reference their owner weakly. An owner's hooks,
+  IMU sensors and requests end together, at the next step that is not being captured after the owner is freed, or
+  through :meth:`~isaaclab.physics.PhysicsManager.deregister_owner`. The step graph is captured again only when a
+  hook or sensor ended, and outputs are selected again only when a request ended. Actuator controls register their
+  hooks with the articulation as owner.
+* **Breaking:** Changed :meth:`~isaaclab_newton.physics.NewtonManager.add_imu_sensor` to require ``owner``,
+  ``copy_newton_clone_source`` to require ``sim``, and
+  ``newton_physics_replicate`` to take the simulation instead of its stage.
+* **Breaking:** Changed the Newton assets and sensors to take the simulation they belong to as a required
+  constructor argument, ``Articulation(cfg, sim)``. :class:`~isaaclab_newton.assets.SurfaceGripper` takes it
+  positionally instead of as an optional keyword.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the ``__del__`` method of :class:`~isaaclab_newton.sim.views.NewtonSiteFrameView`, which only
+  ended the model-ready registration that now ends with the view.
+  :meth:`~isaaclab_newton.sim.views.NewtonSiteFrameView.close` still ends it early.
+* Removed the Kit Fabric mirror from :class:`~isaaclab_newton.sim.views.NewtonSiteFrameView`. Pose writes no longer
+  stamp site poses onto Kit's Fabric transforms, so the deprecated Kit visualizer viewport no longer follows them.
+
+Fixed
+^^^^^
+
+* Fixed Newton neural actuators running their network up to about twice as slowly at large environment counts. Their
+  Warp-NN kernels adapt to the actuator count again, and compile without libmathdx GEMMs so that a new environment
+  count still compiles quickly.
+* Fixed removed Newton articulations and IMU, PVA and joint-wrench sensors, with their GPU buffers, staying alive
+  after their scene dropped them: solver-output requests, native-actuator and post-step hooks, actuator controls and
+  tendon controls held them, some until the simulation was cleared.
+
+
+22.0.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added MJWarp capacity-overflow diagnostics in ``NewtonCfg.debug_mode`` that name the exhausted
+  ``nconmax``, ``njmax``, or collision-pipeline contact buffer, and each other MuJoCo Warp
+  overflow buffer, once per solver instance. Retained failures from every substep and checked them after
+  completed steps and outer CUDA graph replays.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed ``NewtonSolver.check_step(captured, debug)`` to ``check_step(debug)``; custom solvers must
+  remove the ``captured`` argument and capture guard because the manager checks only completed work. Changed
+  ``NewtonBackend.step()`` to return ``None`` rather than a capture flag. ``NewtonManager.step()`` now returns zero
+  during graph recording; outer graph callers must call ``SimulationContext.after_replay(num_steps)`` after every
+  replay, including the first. Backports require these caller updates alongside the diagnostics changes.
+* Changed :class:`~isaaclab_newton.actuators.DriveBam` to derive from Newton's
+  ``ActuatorControlBase`` and register as a ``ComponentKind.CONTROL`` component, following Newton
+  1.9's rename of actuator drives to actuator controls. Use ``actuator.control`` instead of
+  ``actuator.drive`` to reach a Newton actuator's BAM drive.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``margin_contact_area`` from :class:`~isaaclab_newton.physics.HydroelasticSDFCfg`.
+  Newton no longer accepts this option, so every hydroelastic configuration, including the default one,
+  raised a ``TypeError`` when the collision pipeline was built. Delete the argument from configurations
+  that set it.
+
+Fixed
+^^^^^
+
+* Fixed redundant Warp-NN compilation when Newton initializes neural actuators at different environment counts.
+
+
 21.0.2 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~~
 

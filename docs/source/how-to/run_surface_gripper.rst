@@ -122,7 +122,7 @@ In practice, the object is initialized when the play button is pressed.
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_surface_gripper.py
    :language: python
    :start-at: # Create separate groups called "Origin1", "Origin2"
-   :end-at: surface_gripper = SurfaceGripper(cfg=surface_gripper_cfg)
+   :end-at: surface_gripper = SurfaceGripper(cfg=surface_gripper_cfg, sim=sim)
 
 
 Running the simulation loop
@@ -186,7 +186,7 @@ To run the code and see the results, let's run the script from the terminal:
 
       .. code-block:: bash
 
-         uv run --extra isaacsim python scripts/tutorials/01_assets/run_surface_gripper.py --device cpu --viz kit
+         uv run --extra isaacsim python scripts/tutorials/01_assets/run_surface_gripper.py --device cpu --viz newton
 
 
 This command should open a stage with a ground plane, lights, and two pick-and-place robots.
@@ -202,7 +202,7 @@ In this tutorial, we learned how to create and interact with a surface gripper. 
 query the gripper state. We also saw how to update its buffers to read the latest state from the simulation.
 
 In addition to this tutorial, we also provide a few other scripts that spawn different robots. These are included
-through the packaged demo command. You can run it as:
+through the packaged demo command. The interactive pick-and-place demo uses Isaac Capture keyboard controls on Linux.
 
 .. tab-set::
 
@@ -211,4 +211,4 @@ through the packaged demo command. You can run it as:
       .. code-block:: bash
 
          # Spawn many pick-and-place robots and perform a pick-and-place task
-         uv run --extra isaacsim isaaclab demo pick-and-place --viz kit
+         uv run --extra isaacsim --extra teleop isaaclab demo pick-and-place --viz newton

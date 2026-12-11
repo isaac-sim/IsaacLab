@@ -85,7 +85,6 @@ else:
 class DeformableSceneCfg(InteractiveSceneCfg):
     """Soft cubes on a shared ground plane."""
 
-    filter_collisions = False
     clone_cfg = CloneCfg(clone_template="/World/env_{}")
 
     ground = AssetBaseCfg(prim_path="/World/defaultGroundPlane", spawn=sim_utils.GroundPlaneCfg())
@@ -178,7 +177,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
 
 def main():
     """Main function."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
     scene_cfg = DeformableSceneCfg(num_envs=4, env_spacing=0.5)
     with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli) as physics_cfg:
         if args_cli.backend == "newton_vbd":
@@ -187,7 +186,7 @@ def main():
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view(eye=[2.0, 2.0, 2.0], target=[0.0, 0.0, 0.75])
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

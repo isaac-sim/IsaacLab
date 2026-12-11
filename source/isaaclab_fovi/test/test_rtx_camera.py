@@ -33,7 +33,7 @@ def test_async_ovrtx_with_the_sensor_mask_is_rejected(monkeypatch) -> None:
     monkeypatch.setattr(FoveatedRTXCamera, "__del__", lambda self: None, raising=False)
     renderer = SimpleNamespace(renderer_type="ovrtx", async_rendering=True)
     with pytest.raises(ValueError, match="async_rendering"):
-        FoveatedRTXCamera(SimpleNamespace(renderer_cfg=renderer, mask_to_sensor_fov=True))
+        FoveatedRTXCamera(SimpleNamespace(renderer_cfg=renderer, mask_to_sensor_fov=True), sim=None)
 
 
 def test_near_clip_comes_from_spawn_or_else_the_camera_prim() -> None:
@@ -98,7 +98,7 @@ def test_construction_authors_the_lens_and_unlocks_cameras_without_changing_the_
     for prim in prims:
         prim.CreateAttribute("omni:kit:cameraLock", pxr.Sdf.ValueTypeNames.Bool).Set(True)
 
-    def construct(self, cfg):
+    def construct(self, cfg, sim):
         self.cfg = cfg
         self.stage = stage
         self._device = "cpu"
@@ -136,7 +136,7 @@ def test_construction_authors_the_lens_and_unlocks_cameras_without_changing_the_
         foveated_res=16,
     )
     assert cfg.spawn.lock_camera
-    camera = FoveatedRTXCamera(cfg)
+    camera = FoveatedRTXCamera(cfg, sim=None)
     for prim in prims:
         assert prim.GetAttribute("omni:kit:cameraLock").Get() is False
         assert prim.GetAttribute("omni:lensdistortion:model").Get() == "lut"

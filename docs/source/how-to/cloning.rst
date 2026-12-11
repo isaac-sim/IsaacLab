@@ -40,7 +40,7 @@ asset configurations and an active simulation context ``sim``:
 
     scene = instantiate(BananaFrankaSceneCfg(
         num_envs=16, env_spacing=2.0, clone_cfg=CloneCfg(clone_template="/Lab/Cell{}")
-    ))
+    ), sim)
     sim.reset()
 
 This creates sixteen environments at ``/Lab/Cell0`` through ``/Lab/Cell15``, each
@@ -124,8 +124,10 @@ explicitly. Set the asset paths to ``{ENV_REGEX_NS}/Banana`` and
     sim.reset()
 
 Pass a flat collection of asset and sensor cfgs, including shared assets such as
-ground and lights. Prefer ``InteractiveScene`` for maintained tasks and demos;
-it also handles backend-specific setup such as PhysX collision filtering.
+ground and lights. ``replicate`` isolates the cloned worlds; pass collision groups with
+``replicate(plan, collision_filter=...)``, declared as in the
+:ref:`scene collision relationships <scene-collision-relationships>`.
+Prefer ``InteractiveScene`` for maintained tasks and demos.
 
 See the :doc:`cloner API reference <../api/lab/isaaclab.cloner>` for individual
 functions, topology queries, and path utilities.

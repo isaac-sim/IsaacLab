@@ -19,6 +19,10 @@ from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
 
 
+class _Observer:
+    """Weakly referenceable stand-in for a sensor that requests body accelerations."""
+
+
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
 def test_transport_reset_rebind_and_close(device):
     """Real straight/pivot traction survives hard resets and leaves no eager or captured callbacks."""
@@ -54,7 +58,7 @@ def test_transport_reset_rebind_and_close(device):
                 builder.add_shape_box(body, hx=0.1, hy=0.1, hz=0.1, cfg=builder.ShapeConfig(mu=1.1e-5))
                 builder.add_articulation([builder.add_joint_free(body)])
             builder.end_world()
-        observer = object()
+        observer = _Observer()
         manager.request_solver_observables(SolverBase.ObservableKind.BODY_QDD, owner=observer)
         driver = Conveyor(
             ConveyorCfg(

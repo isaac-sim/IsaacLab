@@ -11,6 +11,7 @@ from __future__ import annotations
 import gc
 import logging
 import threading
+import weakref
 from functools import partial as P
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,10 +48,13 @@ from isaaclab_newton.physics.newton_scene_data import NewtonSceneDataBackend
 from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
 from isaaclab_newton.test.fixtures.mock_newton import backend_stub
 from newton import ModelFlags
-from newton.actuators import DrivePID
+from newton.actuators import ActuatorControlPID
 from newton.sensors import SensorContact
-from newton.solvers import SolverImplicitMPM, SolverKamino, SolverMuJoCo, SolverVBD
+from newton.solvers import SolverBase, SolverImplicitMPM, SolverKamino, SolverMuJoCo, SolverVBD
 
+import isaaclab.sim as sim_utils
+from isaaclab.actuators import IdealPDActuatorCfg, ImplicitActuatorCfg
+from isaaclab.assets import ArticulationCfg, RigidObjectCfg, RigidObjectCollectionCfg
 from isaaclab.managers import (
     EventManager,
     EventTermCfg,
@@ -61,10 +65,14 @@ from isaaclab.managers import (
     RewardTermCfg,
 )
 from isaaclab.physics import PhysicsEvent
+from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.scene_data import SceneDataFormat, SceneDataProvider
+from isaaclab.sensors import ContactSensorCfg, FrameTransformerCfg, ImuCfg, JointWrenchSensorCfg, PvaCfg, RayCasterCfg
+from isaaclab.sensors.ray_caster.patterns import GridPatternCfg
 from isaaclab.sim import SimulationCfg, SimulationContext, build_simulation_context
+from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.test.utils import DeviceScope, test_devices
-from isaaclab.utils import instantiate
+from isaaclab.utils import configclass, instantiate
 
 # ----- Configuration and lifecycle -------------------------------------------------------
 
@@ -357,7 +365,7 @@ def test_reset_lets_consumers_bind_each_new_backend_before_the_solver_exists(mon
         builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=sim.cfg.physics))
         builder.add_joint_revolute(parent=-1, child=builder.add_body(mass=1.0), axis=(0, 0, 1))
         monkeypatch.setattr(sim, "_prepare_newton_visualizer_for_capture", lambda: events.append("prepare"))
-        sim.backend_manager.register_callback(on_physics_ready, PhysicsEvent.PHYSICS_READY, wrap_weak_ref=False)
+        sim.backend_manager.register_callback(on_physics_ready, PhysicsEvent.PHYSICS_READY)
 
         sim.reset()
         assert isinstance(sim.backend_manager.backend.solver, SolverMuJoCo)
@@ -372,6 +380,7 @@ def test_reset_lets_consumers_bind_each_new_backend_before_the_solver_exists(mon
 @pytest.mark.parametrize(
     ("solver_cfg_factory", "solver_cls", "collision_pipeline"),
     [
+        pytest.param(P(MJWarpSolverCfg, use_mujoco_cpu=True), SolverMuJoCo, False, id="mujoco_cpu"),
         pytest.param(P(MJWarpSolverCfg, use_mujoco_contacts=True), SolverMuJoCo, False, id="mjwarp_internal"),
         pytest.param(P(MJWarpSolverCfg, use_mujoco_contacts=False), SolverMuJoCo, True, id="mjwarp_pipeline"),
         pytest.param(XPBDSolverCfg, newton.solvers.SolverXPBD, True, id="xpbd"),
@@ -387,7 +396,13 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
     """Every solver configuration builds its Newton solver through the manager and advances a step."""
     solver_cfg = solver_cfg_factory()
     sim_cfg = SimulationCfg(
-        dt=1.0 / 120.0, device="cuda:0", physics=NewtonCfg(solver_cfg=solver_cfg, use_cuda_graph=False)
+        dt=1.0 / 120.0,
+        device="cuda:0",
+        physics=NewtonCfg(
+            solver_cfg=solver_cfg,
+            use_cuda_graph=False,
+            debug_mode=isinstance(solver_cfg, MJWarpSolverCfg) and solver_cfg.use_mujoco_cpu,
+        ),
     )
 
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
@@ -516,9 +531,6 @@ def _recording_backend(
         def eval_fk(self, state, worlds, articulations):
             events.append(("fk",))
 
-        def check_step(self, captured, debug):
-            events.append(("check", captured))
-
     RecordingSolver.single_state = single_state
     RecordingSolver.ignored_model_changes = ignored_model_changes or {}
     physics_cfg = NewtonCfg(num_substeps=num_substeps, solver_cfg=NewtonSolverCfg(class_type=RecordingSolver), **cfg)
@@ -562,6 +574,157 @@ def _recording_backend(
     backend.init_solver()
     events.clear()
     return backend
+
+
+_ASSETS = Path(__file__).resolve().parents[1] / "assets" / "data"
+"""Directory holding the checked-in USD fixtures."""
+
+
+def _cube(prim_path: str, y: float, **spawn) -> RigidObjectCfg:
+    """Return a unit-mass cube with a collider at lateral offset ``y`` [m]."""
+    return RigidObjectCfg(
+        prim_path=prim_path,
+        spawn=sim_utils.CuboidCfg(
+            size=(0.2, 0.2, 0.2),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+            **spawn,
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, y, 0.5)),
+    )
+
+
+def _robot(name: str, usd: str, y: float, actuators: dict, **kwargs) -> ArticulationCfg:
+    """Return the articulation fixture ``usd`` at lateral offset ``y`` [m] inside every environment."""
+    return ArticulationCfg(
+        prim_path=f"{{ENV_REGEX_NS}}/{name}",
+        spawn=sim_utils.UsdFileCfg(usd_path=str(_ASSETS / usd)),
+        init_state=ArticulationCfg.InitialStateCfg(pos=(0.0, y, 1.0)),
+        actuators=actuators,
+        **kwargs,
+    )
+
+
+@configclass
+class _EveryEntitySceneCfg(InteractiveSceneCfg):
+    """One entity of each kind, with every feature that registers with the simulation."""
+
+    env_spacing = 12.0
+    terrain = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane")
+    cube = _cube("{ENV_REGEX_NS}/Cube", 0.0, activate_contact_sensors=True)
+    cubes = RigidObjectCollectionCfg(
+        rigid_objects={"a": _cube("{ENV_REGEX_NS}/A", 2.0), "b": _cube("{ENV_REGEX_NS}/B", 3.0)}
+    )
+    # Newton-native actuators add a post-actuator hook; joint wrenches request solver outputs.
+    pendulum = _robot(
+        "Pendulum",
+        "revolute_pendulum.usda",
+        6.0,
+        {"joint": IdealPDActuatorCfg(joint_names_expr=[".*"], stiffness=10.0, damping=1.0)},
+        enable_joint_wrench=True,
+    )
+    # A public joint order adds a post-step hook.
+    legs = _robot(
+        "Legs",
+        "floating_two_leg.usda",
+        8.0,
+        {"legs": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=10.0, damping=1.0)},
+        joint_ordering=("LF_KFE", "RH_HAA", "LF_HAA", "RH_KFE", "LF_HFE", "RH_HFE"),
+    )
+    # Fixed tendons build a solver tendon control.
+    hand = _robot(
+        "Hand",
+        "fixed_tendon_hand.usda",
+        10.0,
+        {"tendon_joints": ImplicitActuatorCfg(joint_names_expr=[".*J(1|2)"], stiffness=None, damping=None)},
+    )
+    imu = ImuCfg(prim_path="{ENV_REGEX_NS}/Cube")
+    pva = PvaCfg(prim_path="{ENV_REGEX_NS}/Cube")
+    contact = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Cube")
+    frames = FrameTransformerCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        target_frames=[FrameTransformerCfg.FrameCfg(name="arm", prim_path="{ENV_REGEX_NS}/Pendulum/Arm")],
+    )
+    wrench = JointWrenchSensorCfg(prim_path="{ENV_REGEX_NS}/Pendulum")
+    rays = RayCasterCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        pattern_cfg=GridPatternCfg(resolution=0.2, size=(0.4, 0.4)),
+        mesh_prim_paths=["/World/ground"],
+    )
+
+
+_LIFETIME_DEVICES = [
+    pytest.param("cpu", False, id="cpu"),
+    pytest.param("cuda:0", False, id="cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA")),
+    pytest.param(
+        "cuda:0", True, id="cuda-graph", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA")
+    ),
+]
+
+
+@pytest.mark.parametrize(("device", "use_cuda_graph"), _LIFETIME_DEVICES)
+def test_dropped_scene_frees_its_entities_and_ends_their_registrations(device, use_cuda_graph):
+    """A scene is the only owner of its entities: dropping it frees them, and the next step ends their callbacks,
+    step hooks, IMU sensors and solver-output requests and runs, even while an actuator collection is referenced."""
+    sim_cfg = SimulationCfg(
+        device=device, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), use_cuda_graph=use_cuda_graph)
+    )
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        manager = sim.backend_manager
+        callbacks = len(manager._callbacks)
+        scene = InteractiveScene(_EveryEntitySceneCfg(num_envs=2), sim)
+        sim.reset()
+        for _ in range(2):
+            scene.write_data_to_sim()
+            sim.step()
+            scene.update(sim.cfg.dt)
+        retained = scene.articulations["pendulum"].actuators
+        entities = {"scene": scene, **scene.articulations, **scene.rigid_objects, **scene.rigid_object_collections}
+        entities |= scene.sensors | {f"{name}.actuators": art.actuators for name, art in scene.articulations.items()}
+        alive = {name: weakref.ref(entity) for name, entity in entities.items() if entity is not retained}
+
+        gc.collect()
+        gc.disable()
+        try:
+            del scene, entities
+            # the scene and its entities are freed at once; adapters their hooks hold go when the next step ends them
+            assert [name for name, ref in alive.items() if ref() is not None and not name.endswith(".actuators")] == []
+            sim.step()
+            assert [name for name, ref in alive.items() if ref() is not None] == []
+        finally:
+            gc.enable()
+        backend = manager.backend
+        assert len(manager._callbacks) == callbacks
+        assert backend.post_actuator_callbacks == backend.post_step_callbacks == backend.imu_sensors == []
+        assert manager.get_solver_observables() is None
+        del retained
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="captures a CUDA graph")
+def test_freeing_an_owner_without_step_hooks_keeps_the_captured_step():
+    """Only ending a step hook, IMU sensor or solver-output request captures the step again."""
+    sim_cfg = SimulationCfg(device="cuda:0", physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), use_cuda_graph=True))
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        scene = InteractiveScene(_EveryEntitySceneCfg(num_envs=2), sim)
+        sim.reset()
+        for _ in range(2):
+            sim.step()
+        backend = sim.backend_manager.backend
+        graphs = dict(backend.graphs)
+        assert graphs
+
+        class Listener:
+            def on_stop(self, _event):
+                pass
+
+        listener = Listener()
+        sim.backend_manager.register_callback(listener.on_stop, PhysicsEvent.STOP, owner=listener)
+        del listener
+        sim.step()
+
+        assert backend.graphs == graphs
+        del scene
 
 
 # ----- Solver initialization and contacts ----------------------------------------------------
@@ -668,6 +831,58 @@ def test_hydroelastic_contacts_keep_per_contact_stiffness_when_nconmax_grows(dev
     assert np.any(backend.contacts.rigid_contact_stiffness.numpy()[:contact_count] > 0.0)
 
 
+class _Requester:
+    """Weakly referenceable stand-in for an asset or sensor that requests solver outputs."""
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+@pytest.mark.parametrize("replay", [False, True], ids=["eager", "replay"])
+def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, replay: bool, caplog) -> None:
+    """Diagnostics survive consumer release and a clean final substep, eagerly and on the first replay."""
+    cfg = NewtonCfg(
+        solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=1, iterations=1, ls_iterations=1),
+        collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=64),
+        num_substeps=2,
+        debug_mode=True,
+    )
+    with build_simulation_context(sim_cfg=SimulationCfg(dt=1.0 / 60.0, device=device, physics=cfg)) as sim:
+        manager = sim.backend_manager
+        owner = _Requester()
+        manager.request_solver_observables(SolverBase.ObservableKind.BODY_QDD, owner=owner)
+        builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=cfg))
+        builder.add_ground_plane()
+        for i in range(4):
+            body = builder.add_body(
+                xform=wp.transform((i * 0.1, 0.3, 0.0), wp.quat_identity()), mass=0.1, label=f"ball_{i}"
+            )
+            builder.add_shape_sphere(body, radius=0.05)
+        sim.reset()
+        backend = manager.backend
+        manager.register_post_solver_substep_callback(lambda contacts, *_: contacts.rigid_contact_count.zero_())
+        outputs = manager.get_solver_observables()
+        assert outputs.kinds == {SolverBase.ObservableKind.BODY_QDD}
+        assert manager.get_solver_observables() is outputs
+        backend.add_contact_sensor(body_names_expr="ball_.*")
+        manager.release_solver_observables(owner)
+        assert manager.get_solver_observables() is None
+        assert backend.solver_observables is None
+
+        with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.mjwarp_solver"):
+            if replay:
+                graph = manager.capture(lambda: sim.step(render=False))
+                assert sim.get_physics_step_count() == 0  # Recording does not advance time or inspect device data.
+                assert not caplog.records
+                wp.capture_launch(graph)
+                sim.after_replay(1)
+            else:
+                sim.step(render=False)
+            assert any("nconmax" in record.getMessage() for record in caplog.records)
+
+        # Newton correctly publishes the final native substep; Isaac Lab must retain the earlier failure.
+        assert not int(backend.step_observables.overflow.numpy()[-1]) & int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
+        assert sim.get_physics_step_count() == 1
+
+
 def test_collision_cfg_is_rejected_when_the_solver_does_not_use_the_collision_pipeline():
     backend = backend_stub(
         cfg=NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=True), collision_cfg=NewtonCollisionPipelineCfg()),
@@ -705,6 +920,7 @@ def test_late_contact_sensor_registration_allocates_observables_and_invalidates_
         solver=solver,
         contacts=contacts,
         solver_observables=existing,
+        step_observables=existing,
         graphs={"simulate": object()},
     )
     backend.add_contact_sensor(body_names_expr="foot")
@@ -749,7 +965,7 @@ def test_solver_observables_reach_contact_sensors_once_per_step(decimation, grap
         update=lambda state, contacts, *, observables: events.append(("sensor", contacts, observables))
     )
     if substep_consumer:
-        backend.solver_observables = backend.contact_observables
+        backend.solver_observables = backend.step_observables = backend.contact_observables
         backend.post_solver_substep_callbacks.append(
             lambda contacts, outputs, state, dt: events.append(("substep", outputs, state.name))
         )
@@ -789,7 +1005,7 @@ def test_state_forces_apply_before_every_substep_and_the_step_ends_in_state_0(si
             ("step", "state_1", "state_0"),
             ("clear", "state_0"),
         ]
-    assert events == [("pre_step", "state_0"), *substeps, ("post_step", "state_0"), ("check", False)]
+    assert events == [("pre_step", "state_0"), *substeps, ("post_step", "state_0")]
 
 
 @pytest.mark.parametrize("graphable", [True, False], ids=["captured_actuators", "eager_actuators"])
@@ -818,7 +1034,7 @@ def test_decimation_loop_runs_actuator_callbacks_per_physics_step_and_post_step_
         ("clear", "state_0"),
         ("post_step", "state_0"),
     ]
-    assert events == physics_step * 2 + [("post_physics_step",), ("check", False)]
+    assert events == physics_step * 2 + [("post_physics_step",)]
 
 
 @pytest.mark.parametrize(
@@ -872,12 +1088,11 @@ def test_step_runs_eagerly_once_then_replays_a_graph_only_when_the_solver_suppor
     monkeypatch.setattr(wp, "capture_launch", lambda segment: (replays.append(segment), segment()))
     backend = _recording_backend(events, device="cuda:0", captures=supported)
 
-    captured = [backend.step() for _ in range(2)]
+    for _ in range(2):
+        backend.step()
 
-    assert captured == [supported, supported]
     assert len(replays) == int(supported)
     assert events.count(("step", "state_0", "state_0")) == 2
-    assert [event for event in events if event[0] == "check"] == [("check", supported)] * 2
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -1106,12 +1321,17 @@ def _two_solver_configs() -> list[tuple[NewtonCfg, int]]:
 def test_backends_with_different_solvers_step_side_by_side(device, execution):
     """Each backend advances only its own model and matches a backend stepped alone.
 
-    An outer capture records each backend's step without running it or capturing a graph of its own. On the CPU,
-    both captures use Warp's CPU graph capture.
+    An outer capture records each backend's step without running it, and the backend releases the graph that it
+    captured of its own step before. On the CPU, both captures use Warp's CPU graph capture.
     """
     captured = execution != "eager"
     pair = [_pendulums(cfg, decimation, device, captured=captured) for cfg, decimation in _two_solver_configs()]
     alone = [_pendulums(cfg, decimation, device) for cfg, decimation in _two_solver_configs()]
+    if execution == "outer_capture":
+        for backend, reference in zip(pair, alone, strict=True):
+            backend.step()
+            reference.step()
+            assert backend.graphs
     start = [backend.state_0.joint_q.numpy().copy() for backend in pair]
     steps = [backend.step for backend in pair]
     if execution == "outer_capture":
@@ -1306,7 +1526,7 @@ def test_stateful_actuators_replay_like_eager_steps_across_decimation_changes(mo
             body = builder.add_link(mass=1.0)
             joint = builder.add_joint_prismatic(parent=-1, child=body, axis=(1.0, 0.0, 0.0))
             builder.add_articulation([joint])
-            builder.add_actuator(DrivePID, index=0, kp=1.0, kd=0.0, ki=0.5, delay_steps=2)
+            builder.add_actuator(ActuatorControlPID, index=0, kp=1.0, kd=0.0, ki=0.5, delay_steps=2)
             builder.end_world()
             sim.reset()
             manager = sim.backend_manager
