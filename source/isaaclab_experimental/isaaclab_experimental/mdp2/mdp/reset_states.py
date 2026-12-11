@@ -832,7 +832,7 @@ Params:
 - ``strata``: for shared states, the outputs that sort them into strata, by their number of categories, such as
   ``{"label": 8, "variant": 19}`` for a command that names the strategy that generated a state and an object's
   ``mesh_variant_ids``: the sampler draws the categories of each output equally often, as MDP1's AlphaNIST reset does,
-  see :attr:`~isaaclab.envs.reset.ResetStateSamplerCfg.balance_iterations`.
+  see :class:`~isaaclab.envs.reset.ResetStateSampler`.
 
 Inputs: ``succeeded``, the ended episode's success, credited to the slot it started from, required by a sampler
 with scores;

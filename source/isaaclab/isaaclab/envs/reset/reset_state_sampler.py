@@ -53,8 +53,12 @@ class ResetStateSampler:
             and ``episode_counts`` are supplied by the sampler.
         strata: Stratum of each catalog entry, shape [num_states], the flat index of its categories on the axes of
             ``strata_shape``, such as ``strategy * num_objects + object``. The draws are balanced over each axis, see
-            :attr:`ResetStateSamplerCfg.balance_iterations`. Needs one group.
+            ``balance_iterations``. Needs one group.
         strata_shape: Number of categories on each axis of the strata.
+        balance_iterations: Iterations of marginal balancing over the strata: each draws the strata of each axis,
+            such as the reset strategy and the object, equally often, while the weights of the entries within a
+            stratum, and the ratios of the strata where the axes cross, keep the scores'. Zero keeps the scores'
+            distribution.
 
     Attributes:
         state_ids: Borrowed catalog labels, shape [num_envs], with -1 for environments not yet assigned.
@@ -82,6 +86,7 @@ class ResetStateSampler:
         metrics: Mapping[str, wp.array | ProxyArray | torch.Tensor] | None = None,
         strata: wp.array | ProxyArray | torch.Tensor | None = None,
         strata_shape: Sequence[int] | None = None,
+        balance_iterations: int = 4,
     ) -> None:
         if any(type(value) is not int or value < 1 for value in (num_envs, num_states, num_groups, cfg.history_length)):
             raise ValueError("Environment, state, group, and history counts must be positive integers.")
@@ -162,18 +167,19 @@ class ResetStateSampler:
         if (strata is None) != (strata_shape is None):
             raise ValueError("strata and strata_shape go together.")
         if strata is not None:
-            self._init_strata(self._input(strata, num_states), tuple(strata_shape), num_groups)
+            self._init_strata(self._input(strata, num_states), tuple(strata_shape), num_groups, balance_iterations)
         self._update_probabilities()
 
-    def _init_strata(self, strata: wp.array, shape: tuple[int, ...], num_groups: int) -> None:
+    def _init_strata(self, strata: wp.array, shape: tuple[int, ...], num_groups: int, iterations: int) -> None:
         """Order the entries by stratum, so that each stratum sums its weights in a fixed order, and allocate the
         balancing's storage."""
         if num_groups != 1:
             raise ValueError("Strata balance one shared catalog, so they need one group.")
         if not shape or any(type(size) is not int or size < 1 for size in shape):
             raise ValueError("strata_shape must hold one positive category count per axis.")
-        if self.cfg.balance_iterations < 0:
+        if iterations < 0:
             raise ValueError("balance_iterations must be non-negative.")
+        self._balance_iterations = iterations
         labels = strata.numpy().astype(np.int64)
         num_strata = math.prod(shape)
         if strata.dtype not in (wp.int32, wp.int64) or np.any((labels < 0) | (labels >= num_strata)):
@@ -448,7 +454,7 @@ class ResetStateSampler:
                 self._stratum_weights,
                 self._axis_sizes,
                 self._axis_strides,
-                self.cfg.balance_iterations,
+                self._balance_iterations,
                 self._marginals,
                 self._stratum_scales,
                 self.stratum_probabilities.warp,

@@ -175,10 +175,18 @@ def test_strata_balance_each_axis_as_the_mdp1_accumulator_does(iterations):
     cfg = ResetStateSamplerCfg(
         scores=[BetaSamplingScoreCfg(metric="rate", target=target, kappa=kappa, weight=1.0)],
         uniform_weight=eps / peak,
-        balance_iterations=iterations,
     )
     metrics = {"rate": wp.from_torch(rates.contiguous())}
-    sampler = ResetStateSampler(cfg, 4, num_states, "cpu", metrics=metrics, strata=strata.int(), strata_shape=shape)
+    sampler = ResetStateSampler(
+        cfg,
+        4,
+        num_states,
+        "cpu",
+        metrics=metrics,
+        strata=strata.int(),
+        strata_shape=shape,
+        balance_iterations=iterations,
+    )
 
     mdp1_weights = rates.double() ** (kappa * target) * (1.0 - rates.double()) ** (kappa * (1.0 - target)) + eps
     expected, expected_strata = _balanced_reference(mdp1_weights, strata, shape, iterations)
