@@ -25,6 +25,7 @@ from newton.sensors import SensorContact, SensorIMU
 from newton.solvers import SolverBase
 
 from isaaclab.actuators.newton.adapter import without_mathdx_gemm
+from isaaclab.physics import OwnedCallback
 from isaaclab.sim import SimulationContext
 from isaaclab.utils import instantiate
 from isaaclab.utils.buffers import TimestampedBuffer
@@ -563,7 +564,7 @@ class NewtonBackend:
             requested.update(SensorContact.solver_observable_kinds)
         outputs = solver.observables(requested, contacts=self.contacts) if requested else None
         self.monitors = [instantiate(cfg, solver, outputs, step) for cfg in self.cfg.monitors]
-        self.post_solver_substep_callbacks.extend(monitor.sample for monitor in self.monitors)
+        self.post_solver_substep_callbacks.extend(OwnedCallback(monitor.sample) for monitor in self.monitors)
         self.contact_observables = outputs if self.contact_sensors else None
         self.select_observables(outputs, kinds)
         state_0 = self.state_0
