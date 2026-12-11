@@ -169,13 +169,13 @@ def test_renderer_selects_the_implementation() -> None:
     ):
         assert dispatch(CameraSelection(RendererSelection(renderer_type))) is expected
     with pytest.raises(ValueError, match="Unsupported foveated renderer"):
-        FoveatedCamera(CameraSelection(RendererSelection("unknown")))
+        FoveatedCamera(CameraSelection(RendererSelection("unknown")), sim=None)
 
 
 def test_cameras_that_turn_their_pose_by_the_gaze_need_per_frame_pose_updates(monkeypatch) -> None:
     """Newton and OVRTX turn the rendered pose by the gaze in each pose update, so without pose updates the renderer
     would never see the gaze; Isaac RTX writes the gaze into its camera prims instead."""
-    monkeypatch.setattr(Camera, "__init__", lambda self, cfg: setattr(self, "stage", None))
+    monkeypatch.setattr(Camera, "__init__", lambda self, cfg, sim: setattr(self, "stage", None))
     monkeypatch.setattr(Camera, "__del__", lambda self: None)
     monkeypatch.setattr(FoveatedRTXCamera, "_prepare_projection", lambda self: None)
     monkeypatch.setattr(sim_utils, "find_matching_prims", lambda *args: [])
@@ -185,7 +185,7 @@ def test_cameras_that_turn_their_pose_by_the_gaze_need_per_frame_pose_updates(mo
 
     for renderer in (NewtonWarpRendererCfg(), OVRTXRendererCfg()):
         with pytest.raises(ValueError, match="update_latest_camera_pose=True"):
-            FoveatedCamera(cfg(renderer))
+            FoveatedCamera(cfg(renderer), sim=None)
 
 
 IMPORT_BOUNDARY = """

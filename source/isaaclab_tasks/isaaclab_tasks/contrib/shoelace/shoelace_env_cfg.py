@@ -130,7 +130,6 @@ class ShoelaceSceneCfg(InteractiveSceneCfg):
     ground = AssetBaseCfg(
         prim_path="/World/Ground",
         spawn=sim_utils.GroundPlaneCfg(color=(0.08, 0.08, 0.08), size=(10.0, 10.0)),
-        collision_group=-1,
     )
     light = AssetBaseCfg(
         prim_path="/World/Light",
@@ -381,7 +380,6 @@ class ShoelaceEnvCfg(ManagerBasedRLEnvCfg):
     events: EventsCfg = EventsCfg()
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
-    ui_window_class_type = None
 
     cable_inertia_regularization: float = physics.CABLE_INERTIA_REGULARIZATION
     """Isotropic inertia added to each dynamic cable segment [kg*m^2], without changing its mass."""

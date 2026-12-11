@@ -5,6 +5,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import pytest
 import torch
@@ -20,6 +21,9 @@ from isaaclab.utils import configclass
 
 pytest.importorskip("ovphysx")
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+if TYPE_CHECKING:
+    pass
 
 pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
@@ -38,8 +42,8 @@ def increment_count_kernel(env_mask: wp.array(dtype=wp.bool), count: wp.array(dt
 
 
 class DummySensor(SensorBase):
-    def __init__(self, cfg):
-        super().__init__(cfg)
+    def __init__(self, cfg, sim):
+        super().__init__(cfg, sim)
         self._data = DummyData()
         self.backend_update_count = 0
 
@@ -83,9 +87,9 @@ class DummySensorCfg(SensorBaseCfg):
 class DummyVisSensor(DummySensor):
     """Dummy sensor whose debug visualization records the counts it displays."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, sim):
         self.visualized_counts = []
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         pass
@@ -146,8 +150,8 @@ def test_sensor_init(create_dummy_sensor, device, planned):
     sensor_cfg, sim, dt = create_dummy_sensor
     if planned:
         sim.set_clone_plan(make_clone_plan((sensor_cfg,), ((0,),), 5))
-    sensor = DummySensor(cfg=sensor_cfg)
-    global_sensor = DummySensor(cfg=sensor_cfg.replace(prim_path="/World/Light/dummy_sensor"))
+    sensor = DummySensor(cfg=sensor_cfg, sim=sim)
+    global_sensor = DummySensor(cfg=sensor_cfg.replace(prim_path="/World/Light/dummy_sensor"), sim=sim)
 
     # Play sim
     sim.step()
@@ -188,7 +192,7 @@ def test_sensor_update_rate(create_dummy_sensor, device):
     sensor_cfg, sim, dt = create_dummy_sensor
     sensor_cfg.update_period = 2 * dt
     sensor_cfg.debug_vis = True
-    sensor = DummyVisSensor(cfg=sensor_cfg)
+    sensor = DummyVisSensor(cfg=sensor_cfg, sim=sim)
 
     # Play sim
     sim.step()
@@ -221,7 +225,7 @@ def test_sensor_update_rate(create_dummy_sensor, device):
 def test_sensor_reset(create_dummy_sensor, device):
     """Test that sensor can be reset for all or partial env ids."""
     sensor_cfg, sim, dt = create_dummy_sensor
-    sensor = DummySensor(cfg=sensor_cfg)
+    sensor = DummySensor(cfg=sensor_cfg, sim=sim)
 
     # Play sim
     sim.step()
@@ -271,7 +275,7 @@ def test_sensor_reset(create_dummy_sensor, device):
 def test_reset_keeps_cleared_cache_and_pending_peer_updates(create_dummy_sensor, device):
     """Reset values remain valid until an update, without discarding pending work in other rows."""
     sensor_cfg, sim, dt = create_dummy_sensor
-    sensor = DummySensor(cfg=sensor_cfg)
+    sensor = DummySensor(cfg=sensor_cfg, sim=sim)
     sim.step()
     sim.reset()
 
@@ -312,7 +316,7 @@ def test_reset_keeps_cleared_cache_and_pending_peer_updates(create_dummy_sensor,
 def test_repeated_data_reads_are_graph_safe(create_dummy_sensor, device):
     """Test that CUDA graph capture records one backend refresh for repeated reads."""
     sensor_cfg, sim, dt = create_dummy_sensor
-    sensor = DummySensor(cfg=sensor_cfg)
+    sensor = DummySensor(cfg=sensor_cfg, sim=sim)
     sim.step()
     sim.reset()
 
@@ -333,7 +337,7 @@ def test_repeated_data_reads_are_graph_safe(create_dummy_sensor, device):
 @pytest.mark.parametrize("device", ("cpu",))
 def test_rigid_body_ancestor_expr_trims_only_terminal_suffix(create_dummy_sensor, device):
     """Test that ancestor expression trimming keeps repeated path segments above the sensor."""
-    sensor_cfg, _, _ = create_dummy_sensor
+    sensor_cfg, sim, _ = create_dummy_sensor
 
     parent_path = "/World/envs/env_00/Robot/link"
     child_path = parent_path + "/link"
@@ -342,7 +346,7 @@ def test_rigid_body_ancestor_expr_trims_only_terminal_suffix(create_dummy_sensor
     UsdPhysics.RigidBodyAPI.Apply(sim_utils.get_current_stage().GetPrimAtPath(parent_path))
 
     sensor_cfg.prim_path = "{ENV_REGEX_NS}/Robot/link/link"
-    sensor = DummySensor(cfg=sensor_cfg)
+    sensor = DummySensor(cfg=sensor_cfg, sim=sim)
 
     rigid_parent_expr, fixed_pos_b, fixed_quat_b = sensor._resolve_rigid_body_ancestor_expr()
 

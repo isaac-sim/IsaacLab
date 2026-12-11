@@ -248,12 +248,9 @@ def test_material_initialization_orders_paths_by_destination_world(monkeypatch: 
     )
     plan = make_clone_plan(assets, ((0,), (1,)), 3, weights=(2, 1))
     simulation = SimpleNamespace(get_clone_plan=lambda: plan)
-    monkeypatch.setattr(
-        "isaaclab.assets.visual_material.visual_material.SimulationContext",
-        SimpleNamespace(instance=lambda: simulation),
-    )
     registered = []
     material = SimpleNamespace(
+        _sim=simulation,
         _is_per_env=True,
         _source_material_path="/World/envs/env_42/Robot/Looks/test",
         _source_shader_path="/World/envs/env_42/Robot/Looks/test/Shader",
@@ -280,11 +277,8 @@ def test_material_initialization_orders_paths_by_destination_world(monkeypatch: 
 def test_material_initialization_rejects_assets_missing_from_some_worlds(monkeypatch: pytest.MonkeyPatch) -> None:
     plan = make_clone_plan((AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Robot"),), ((0,), ()), 4)
     simulation = SimpleNamespace(get_clone_plan=lambda: plan)
-    monkeypatch.setattr(
-        "isaaclab.assets.visual_material.visual_material.SimulationContext",
-        SimpleNamespace(instance=lambda: simulation),
-    )
     material = SimpleNamespace(
+        _sim=simulation,
         _is_per_env=True,
         _source_material_path="/World/envs/env_0/Robot/Looks/test",
         cfg=SimpleNamespace(prim_path="/World/envs/env_.*/Robot/Looks/test"),

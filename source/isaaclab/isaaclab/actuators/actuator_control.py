@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
@@ -280,7 +281,7 @@ class ActuatorControl(ABC):
 
         Returns:
             The Newton actuator selection produced by the backend's execution
-            setup (view, actuators, and joint ordering), or ``None`` when no
+            setup (actuators and the DOF of every joint), or ``None`` when no
             Newton actuators are active. The collection's parameter door
             consumes this; controls perform no parameter access themselves.
         """
@@ -326,11 +327,12 @@ class ArticulationActuatorControl(ActuatorControl):
     APIs differ.
 
     Args:
-        articulation: Articulation object that owns backend simulation handles.
+        articulation: Articulation object that owns backend simulation handles. The articulation owns its control,
+            so the control holds it weakly and the pair forms no reference cycle.
     """
 
     def __init__(self, articulation):
-        self._articulation = articulation
+        self._articulation = weakref.proxy(articulation)
         self._native_actuator_path_active = False
 
     @property
