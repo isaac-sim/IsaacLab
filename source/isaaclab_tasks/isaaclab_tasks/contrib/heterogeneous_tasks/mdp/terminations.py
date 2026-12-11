@@ -23,11 +23,11 @@ class task_success(ManagerTermBase):
     """Require a released object that rests in or on its selected target.
 
     Every object and every target that the instruction can refer to count (see :class:`~.events.reset_tabletop`).
-    The center of the object's collision bounds must lie inside the target's bounding rectangle, and the target
-    has to carry the object: the object touches the target and not the table, the gripper has let go, the object
-    is at rest and the target stands upright. Containment also requires the object's bottom below the rim and its
-    center above the container's bottom. Corners may overhang, and a rim may rise above the resting surface. An
-    object that passes over its target, bounces in it or leans on it from the table does not count.
+    The center of the object's collision bounds must lie inside the target's bounding rectangle, the object
+    touches the target, the gripper has let go and the object is at rest. Containment also requires the object's
+    center above the container's bottom. Corners may overhang, a rim may rise above the resting surface, the
+    target may be tilted, and the object may also touch the table: an object can reach the table through a thin
+    container floor. An object that passes over its target or bounces in it does not count.
     """
 
     def __init__(self, cfg: TerminationTermCfg, env: ManagerBasedRLEnv):
@@ -39,8 +39,6 @@ class task_success(ManagerTermBase):
         self._sensor_columns = torch.tensor(
             [self._sensor.filter_object_names.index(name) for name in bodies], device=env.device
         )
-        table = self._tabletop.table.cfg.prim_path.rsplit("/", 1)[-1]
-        self._table_column = self._sensor.filter_object_names.index(table)
         self._envs = torch.arange(env.num_envs, device=env.device)
 
     def __call__(self, env: ManagerBasedRLEnv, rest_speed: float = 0.05) -> torch.Tensor:
@@ -61,20 +59,17 @@ class task_success(ManagerTermBase):
         center = relative.mean(dim=3)
         over = ((center[..., :2] >= bounds[..., 0, :2]) & (center[..., :2] <= bounds[..., 1, :2])).all(dim=-1)
         # A corner of rotated bounds lies below a tilted object; the center of the bounds does not.
-        inside = (relative[..., 2].amin(dim=3) < bounds[..., 1, 2] - 0.002) & (center[..., 2] >= bounds[..., 0, 2])
+        inside = center[..., 2] >= bounds[..., 0, 2]
         forces = self._sensor.data.normal_force_matrix_w.torch[:, self._sensor_rows[:count]]
         touching = forces[:, :, self._sensor_columns[:count]].norm(dim=-1) >= 0.1
-        grounded = forces[:, :, self._table_column].norm(dim=-1) >= 0.1
         released = forces[:, :, self._sensor_columns[-1]].norm(dim=-1) < 0.1
         resting = state.objects.data.body_com_vel_w.torch[..., :3].norm(dim=-1) < rest_speed
-        upright = quat_apply(poses[..., 3:], poses.new_tensor([0.0, 0.0, 1.0]))[..., 2] > 0.98
         placed = (
             state.object_mask[:, :, None]
             & state.target_mask[:, None, :]
             & over
             & touching
-            & (~grounded & released & resting)[:, :, None]
-            & upright[:, None, :]
+            & (released & resting)[:, :, None]
             & (inside | ~state.in_container[:, None, None])
         )
         return (state.task_ids >= 0) & poses.isfinite().all(dim=(1, 2)) & placed.any(dim=(1, 2))

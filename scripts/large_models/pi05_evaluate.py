@@ -30,6 +30,10 @@ families; otherwise both registered families are evaluated. Ordinary task overri
 flags, for example ``env.episode_length_s=10``. The policy must output absolute arm joint positions
 and gripper closure in [0, 1]; the standard velocity-action DROID checkpoint is incompatible.
 
+``--task_file`` evaluates the tasks saved by ``scripts/tools/generate_tabletop_tasks.py`` instead.
+``--trials`` then counts trials per saved task: each trial replays the task's objects, table, start
+poses and instruction in any idle world, and the report adds the results of each task.
+
 Each active world gets one standard OpenPI request per action chunk (serial inference). A world
 that ends mid-chunk discards its remaining actions and holds its reset pose until the next query.
 Every success or timeout is counted, including one-step episodes. ``episodes.jsonl`` is flushed per
@@ -65,13 +69,16 @@ parser.add_argument(
     "--output", type=Path, default=Path("logs/pi05") / datetime.now().strftime("%Y%m%d_%H%M%S"), help="Reports."
 )
 parser.add_argument("--tasks", nargs="+", metavar="FAMILY", help="Task families; default: all declared families.")
-parser.add_argument("--trials", type=int, default=32, help="Trials per family across all environments.")
+parser.add_argument("--task_file", type=Path, help="Saved tasks to replay; default: sample a scene per trial.")
+parser.add_argument("--trials", type=int, default=32, help="Trials per family, or per task with --task_file.")
 parser.add_argument("--horizon", type=int, default=15, help="Control steps executed per policy query.")
 parser.add_argument("--seed", type=int, default=0)
-parser.add_argument("--max_steps", type=int, default=100000, help="Fail if evaluation exceeds this many control steps.")
+parser.add_argument(
+    "--max_steps", type=int, help="Fail beyond this many control steps; default: 100000, or more for a longer schedule."
+)
 add_launcher_args(parser)
 args, overrides = parser.parse_known_args()
-if min(args.num_envs, args.trials, args.horizon, args.max_steps) < 1:
+if min(args.num_envs, args.trials, args.horizon, 1 if args.max_steps is None else args.max_steps) < 1:
     parser.error("--num_envs, --trials, --horizon and --max_steps must be positive")
 if args.tasks and len(set(args.tasks)) != len(args.tasks):
     parser.error("--tasks must not repeat a family")
@@ -215,12 +222,22 @@ def query_policy(socket, observation: dict, trials: dict[int, dict], device: str
     return torch.tensor(np.stack(chunks), device=device)
 
 
-def evaluate(env, socket, report: dict, save) -> None:
-    """Distribute a finite family/trial schedule across worlds and account for each terminal result once."""
+def evaluate(env, socket, report: dict, save, recorded: list[dict] | None) -> None:
+    """Distribute a finite task/trial schedule across worlds and account for each terminal result once.
+
+    A task is a family, or one of the ``recorded`` tasks when they are given.
+    """
     families = list(env.cfg.tasks)
     selected = args.tasks or families
-    pending = deque((families.index(family), trial) for trial in range(args.trials) for family in selected)
+    if recorded is None:
+        tasks = [families.index(family) for family in selected]
+    else:
+        tasks = [index for index, task in enumerate(recorded) if task["family"] in selected]
+    pending = deque((task, trial) for trial in range(args.trials) for task in tasks)
     report["expected_trials"] = len(pending)
+    # Without a limit, allow every trial to time out: idle worlds take pending trials at each policy query.
+    longest = (len(pending) // env.num_envs + 1) * (env.max_episode_length + args.horizon)
+    max_steps = args.max_steps or max(100000, longest)
     active = {}
     observation, _ = env.reset(seed=args.seed)
     actions = torch.cat((observation["policy"]["arm_joint_pos"], torch.ones(env.num_envs, 1, device=env.device)), 1)
@@ -231,9 +248,10 @@ def evaluate(env, socket, report: dict, save) -> None:
             starting = idle[: len(pending)]
             if starting:
                 jobs = [pending.popleft() for _ in starting]
-                env.tabletop.set_task(starting, [family for family, _ in jobs])
+                env.tabletop.set_task(starting, [task if recorded is None else recorded[task] for task, _ in jobs])
                 observation, _ = env.reset(env_ids=torch.tensor(starting, device=env.device))
-                for slot, (family, trial) in zip(starting, jobs, strict=True):
+                for slot, (task, trial) in zip(starting, jobs, strict=True):
+                    family = int(env.tabletop.task_ids[slot])
                     active[slot] = {
                         "family": families[family],
                         "task_id": family,
@@ -246,6 +264,8 @@ def evaluate(env, socket, report: dict, save) -> None:
                         "steps": 0,
                         "queries": 0,
                     }
+                    if recorded is not None:
+                        active[slot]["recorded_task"] = task
             slots = list(active)
             before_query = time.perf_counter()
             chunks = query_policy(socket, observation["policy"], active, env.device)
@@ -255,8 +275,8 @@ def evaluate(env, socket, report: dict, save) -> None:
             for offset in range(args.horizon):
                 if not active:
                     break
-                if report["control_steps"] >= args.max_steps:
-                    raise TimeoutError(f"Evaluation exceeded {args.max_steps} control steps.")
+                if report["control_steps"] >= max_steps:
+                    raise TimeoutError(f"Evaluation exceeded {max_steps} control steps.")
                 running = list(active)
                 commands = chunks[[rows[slot] for slot in running], offset]
                 actions[running, :7] = commands[:, :7]
@@ -303,7 +323,22 @@ def evaluate(env, socket, report: dict, save) -> None:
             "success_rate": successes[family] / counts[family],
         }
         for family in selected
+        if counts[family]
     }
+    if recorded is not None:
+        results = [
+            [trial["success"] for trial in report["episodes"] if trial["recorded_task"] == task] for task in tasks
+        ]
+        report["task_results"] = [
+            {
+                "recorded_task": task,
+                "instruction": recorded[task]["instruction"],
+                "trials": len(result),
+                "successes": sum(result),
+                "success_rate": sum(result) / len(result),
+            }
+            for task, result in zip(tasks, results, strict=True)
+        ]
     report.update(phase="complete", rollout_seconds=time.perf_counter() - started)
 
 
@@ -313,6 +348,9 @@ def main() -> None:
     cfg.seed = args.seed
     if unknown := set(args.tasks or ()) - set(cfg.tasks):
         parser.error(f"Unknown task families: {sorted(unknown)}")
+    recorded = json.loads(args.task_file.read_text())["tasks"] if args.task_file else None
+    if recorded is not None and not any(task["family"] in (args.tasks or cfg.tasks) for task in recorded):
+        parser.error(f"No task in {args.task_file} belongs to the selected families.")
     camera_period = (args.horizon - 0.5) * cfg.decimation * cfg.sim.dt
     cfg.scene.over_shoulder_left_camera = cfg.scene.over_shoulder_left_camera.replace(update_period=camera_period)
     cfg.scene.wrist_cam = cfg.scene.wrist_cam.replace(update_period=camera_period)
@@ -330,10 +368,12 @@ def main() -> None:
         "policy_seconds": 0.0,
         "simulation_seconds": 0.0,
         "num_envs": args.num_envs,
-        "trials_per_family": args.trials,
+        ("trials_per_task" if recorded else "trials_per_family"): args.trials,
         "horizon": args.horizon,
         "overrides": overrides,
     }
+    if recorded is not None:
+        report["task_file"] = str(args.task_file)
 
     def save() -> None:
         report["wall_seconds"] = time.perf_counter() - started
@@ -350,7 +390,7 @@ def main() -> None:
             with launch_simulation(cfg, args):
                 with closing(gym.make(args.task, cfg=cfg).unwrapped) as env:
                     report.update(phase="running", scene_initialization_seconds=time.perf_counter() - started)
-                    evaluate(env, socket, report, save)
+                    evaluate(env, socket, report, save, recorded)
     except BaseException as error:
         report.update(phase="failed", error=repr(error))
         raise

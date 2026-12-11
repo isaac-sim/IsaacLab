@@ -148,6 +148,9 @@ class reset_tabletop(ManagerTermBase):
     gripper cannot pinch the object and above which it does not fit between the open fingers. A reset chooses one unless
     :meth:`set_task` requests a task family. Reset reserves a compatible pair for that family; geometrically
     infeasible compositions are retried at the same cardinality.
+
+    :meth:`recorded_tasks` returns the last reset of a world as a record of its objects, table, start poses and
+    instruction. :meth:`set_task` accepts such a record in place of a family and replays it on any world.
     """
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
@@ -248,6 +251,7 @@ class reset_tabletop(ManagerTermBase):
         self.target_mask = torch.zeros_like(self.active)
         self.in_container = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
         self._requested = [-1] * env.num_envs
+        self._start_poses = torch.zeros(*shape, 7, device=env.device)
         self._backend = env.sim.backend_manager.backend
         self._contacts = None
         object_bodies = []
@@ -257,15 +261,59 @@ class reset_tabletop(ManagerTermBase):
         self._object_bodies = torch.tensor(object_bodies, device=env.device)
         env.tabletop = self
 
-    def set_task(self, env_ids: list[int], task_ids: list[int]) -> None:
-        """Request a task-family index from ``env.cfg.tasks`` on any world; -1 samples a family each reset."""
+    def set_task(self, env_ids: list[int], task_ids: list[int | dict]) -> None:
+        """Request a task-family index from ``env.cfg.tasks`` on any world; -1 samples a family each reset.
+
+        A record from :meth:`recorded_tasks` in place of an index replays that reset on every reset of the world.
+        """
         if len(env_ids) != len(task_ids):
             raise ValueError("Each world requires one task index.")
         for world, task in zip(env_ids, task_ids, strict=True):
-            if not 0 <= world < len(self.available_tasks) or not -1 <= task < len(self.families):
+            if isinstance(task, dict):
+                # Validate schema, current catalog/table bounds, and finite poses upfront so malformed or
+                # stale task records fail immediately here instead of mid-reset in simulation or indexing.
+                required = {"family", "instruction", "objects", "table", "poses"}
+                poses = np.asarray(task["poses"], dtype=np.float32) if required <= task.keys() else np.empty(0)
+                valid = (
+                    required <= task.keys()
+                    and task["family"] in self.families
+                    and isinstance(task["instruction"], str)
+                    and bool(task["instruction"])
+                    and len(task["objects"]) == len(self.names)
+                    and set(task["objects"]) <= set(self._labels)
+                    and isinstance(task["table"], int)
+                    and not isinstance(task["table"], bool)
+                    and 0 <= task["table"] < len(self.table_variants)
+                    and poses.shape == (len(self.names), 7)
+                    and bool(np.isfinite(poses).all())
+                )
+            else:
+                valid = -1 <= task < len(self.families)
+            if not 0 <= world < len(self.available_tasks) or not valid:
                 raise ValueError(f"Unavailable task {task} for world {world}.")
         for world, task in zip(env_ids, task_ids, strict=True):
             self._requested[world] = task
+
+    def recorded_tasks(self, env_ids: list[int]) -> list[dict]:
+        """Return the last reset of each world as a record that :meth:`set_task` replays on any world.
+
+        A record holds the task family, the instruction, the catalog label of each slot, the table variant and
+        the start COM pose of each slot relative to the environment origin.
+        """
+        for world in env_ids:
+            if not 0 <= world < len(self.available_tasks) or int(self.task_ids[world]) < 0:
+                raise ValueError(f"World {world} has no recorded task.")
+        tables = self.table.mesh_variant_ids.torch.tolist()
+        return [
+            {
+                "family": tuple(self.families)[self.task_ids[world]],
+                "instruction": self.instructions[world],
+                "objects": list(self.object_names[world]),
+                "table": tables[world],
+                "poses": self._start_poses[world].tolist(),
+            }
+            for world in env_ids
+        ]
 
     def __call__(
         self,
@@ -319,6 +367,14 @@ class reset_tabletop(ManagerTermBase):
         variant_poses = workspace.new_tensor(
             [(*variant.init_state.pos, *variant.init_state.rot) for variant in self.table_variants]
         )
+        # Recorded tasks keep their table and start poses; only their collision screen is repeated.
+        requested = [self._requested[world] for world in ids.tolist()]
+        recorded_tables = torch.tensor(
+            [task["table"] if isinstance(task, dict) else -1 for task in requested], device=env.device
+        )
+        recorded_poses = workspace.new_tensor(
+            [task["poses"] if isinstance(task, dict) else [[0.0] * 7] * len(self.names) for task in requested]
+        )
         remaining_rows = torch.arange(len(ids), device=env.device)
         for _ in range(max_attempts):
             remaining = ids[remaining_rows]
@@ -330,6 +386,9 @@ class reset_tabletop(ManagerTermBase):
             eligible = occupied[:, None] < region_areas[None]
             if len(self.table_variants) > 1:
                 eligible[torch.arange(len(remaining), device=env.device), previous[remaining_rows]] = False
+            replayed = (recorded_tables[remaining_rows] >= 0).nonzero().flatten()
+            eligible[replayed] = False
+            eligible[replayed, recorded_tables[remaining_rows[replayed]]] = True
             possible = eligible.any(1)
             if not possible.any():
                 if not (region_areas > 0).any():
@@ -356,6 +415,12 @@ class reset_tabletop(ManagerTermBase):
             self._placement_edges[remaining] = table_edges[selected] + origins[:, None, None]
             self._placement_bounds[remaining] = region_bounds[selected] + origins[:, None]
             poses, placed = self._sample(remaining, workspace, clearance, min(max_attempts, 32))
+            replayed = (recorded_tables[remaining_rows] >= 0).nonzero().flatten()
+            poses[replayed] = recorded_poses[remaining_rows[replayed]]
+            poses[replayed, :, :3] += env.scene.env_origins[remaining[replayed], None]
+            placed[replayed] = True
+            self._start_poses[remaining] = poses
+            self._start_poses[remaining, :, :3] -= env.scene.env_origins[remaining, None]
             # Publish every pending world's new geometry and poses together. Unplaced slots stay apart
             # outside the workspace rather than inheriting overlapping poses from a previous composition.
             self.objects.write_body_com_pose_to_sim_index(body_poses=poses.contiguous(), env_ids=remaining)
@@ -365,6 +430,9 @@ class reset_tabletop(ManagerTermBase):
             if placed.any():
                 bad = self.penetrating_worlds()
                 placed &= ~bad[remaining]
+                if not placed[replayed].all():
+                    worlds = remaining[replayed][~placed[replayed]].tolist()
+                    raise RuntimeError(f"Recorded tasks penetrate in worlds {worlds}.")
             remaining_rows = torch.cat((pending_rows, remaining_rows[~placed]))
             if not len(remaining_rows):
                 break
@@ -380,6 +448,9 @@ class reset_tabletop(ManagerTermBase):
         selected = np.full((len(ids), width), self._empty, dtype=np.int32)
         for row, (world, count) in enumerate(zip(ids.tolist(), counts.tolist(), strict=True)):
             family = self._requested[world]
+            if isinstance(family, dict):
+                selected[row] = [self._labels.index(label) for label in family["objects"]]
+                continue
             if family < 0:
                 family = np.random.randint(len(self.families))
             groups = self._sources[family]
@@ -439,9 +510,13 @@ class reset_tabletop(ManagerTermBase):
                 )
             self.available_tasks[world], self._task_slots[world] = tuple(tasks), slots
             requested = self._requested[world]
-            choices = [
-                i for i, task in enumerate(tasks) if requested < 0 or task.family == tuple(self.families)[requested]
-            ]
+            if isinstance(requested, dict):
+                recorded = (requested["family"], requested["instruction"])
+                choices = [i for i, task in enumerate(tasks) if (task.family, task.instruction) == recorded]
+            else:
+                choices = [
+                    i for i, task in enumerate(tasks) if requested < 0 or task.family == tuple(self.families)[requested]
+                ]
             if not choices:
                 raise RuntimeError(f"No evaluable requested task after reset of world {world}.")
             task = choices[int(torch.randint(len(choices), (), device=self._env.device))]
