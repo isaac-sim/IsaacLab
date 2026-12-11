@@ -234,7 +234,7 @@ def build_lidar_render_product_as_string(
     *,
     render_scope_name: str,
     source_lidar_path: str,
-    products: Sequence,
+    products: Sequence[OVRTXRenderProduct],
     device_id: int,
 ) -> str:
     """Build a lidar render-product layer for one or more environment ranges.
