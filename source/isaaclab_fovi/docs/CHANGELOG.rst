@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+0.2.3 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed the foveated cameras to take the simulation they belong to as a required constructor argument,
+  ``FoveatedCamera(cfg, sim)``. The viewer eyeball draws into that simulation's viewer windows.
+
+
 0.2.2 (2026-12-05)
 ~~~~~~~~~~~~~~~~~~
 

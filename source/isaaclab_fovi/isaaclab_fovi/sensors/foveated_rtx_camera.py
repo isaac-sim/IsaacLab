@@ -43,6 +43,7 @@ from .native_grid import (
 from .pooling import build_pooler
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
     from isaaclab.utils.warp import ProxyArray
 
     from .foveated_camera_cfg import FoveatedCameraCfg
@@ -66,7 +67,7 @@ class FoveatedRTXCamera(FoveatedCamera):
 
     cfg: FoveatedCameraCfg
 
-    def __init__(self, cfg: FoveatedCameraCfg):
+    def __init__(self, cfg: FoveatedCameraCfg, sim: SimulationContext):
         ovrtx = cfg.renderer_cfg.renderer_type == "ovrtx"
         if ovrtx and cfg.renderer_cfg.async_rendering and cfg.mask_to_sensor_fov:
             raise ValueError(
@@ -84,7 +85,7 @@ class FoveatedRTXCamera(FoveatedCamera):
         self.cfg = cfg
         self._prepare_projection()
         # OVRTX uses the pose the camera hands it. Replicator reads the camera prims.
-        super().__init__(cfg, turns_pose_by_gaze=ovrtx)
+        super().__init__(cfg, sim, turns_pose_by_gaze=ovrtx)
         # The lens belongs to the camera prims from construction: OVRTX snapshots the stage when the renderer starts.
         for prim in sim_utils.find_matching_prims(self.cfg.prim_path, self.stage):
             # A locked camera may be treated as static, which skips the motion vectors that DLSS reprojection needs;
@@ -323,7 +324,5 @@ class FoveatedRTXCamera(FoveatedCamera):
     @staticmethod
     def _update_buffers_batch_impl(sensors: Sequence[FoveatedRTXCamera]) -> None:
         Camera._update_buffers_batch_impl(sensors)
-        if sim_utils.SimulationContext.instance() is None:
-            return  # The base implementation already invoked scalar capture.
         for sensor in sensors:
             sensor.process_rendered_frame()

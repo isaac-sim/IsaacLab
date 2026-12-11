@@ -3,6 +3,52 @@ Changelog
 
 .. towncrier release notes start
 
+22.1.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added scene collision-group compilation to native clone assembly, preserving compact source-local
+  filter blocks, imported filtered pairs, and all generated convex shapes. With MuJoCo contacts, which
+  apply the first world's filters to every world, selectors that differ between worlds raise an error.
+
+Changed
+^^^^^^^
+
+* Changed the Newton step hooks to take an explicit ``owner``, and solver-output requests and
+  :meth:`~isaaclab_newton.physics.NewtonManager.add_imu_sensor` to reference their owner weakly. An owner's hooks,
+  IMU sensors and requests end together, at the next step that is not being captured after the owner is freed, or
+  through :meth:`~isaaclab.physics.PhysicsManager.deregister_owner`. The step graph is captured again only when a
+  hook or sensor ended, and outputs are selected again only when a request ended. Actuator controls register their
+  hooks with the articulation as owner.
+* **Breaking:** Changed :meth:`~isaaclab_newton.physics.NewtonManager.add_imu_sensor` to require ``owner``,
+  ``copy_newton_clone_source`` to require ``sim``, and
+  ``newton_physics_replicate`` to take the simulation instead of its stage.
+* **Breaking:** Changed the Newton assets and sensors to take the simulation they belong to as a required
+  constructor argument, ``Articulation(cfg, sim)``. :class:`~isaaclab_newton.assets.SurfaceGripper` takes it
+  positionally instead of as an optional keyword.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the ``__del__`` method of :class:`~isaaclab_newton.sim.views.NewtonSiteFrameView`, which only
+  ended the model-ready registration that now ends with the view.
+  :meth:`~isaaclab_newton.sim.views.NewtonSiteFrameView.close` still ends it early.
+* Removed the Kit Fabric mirror from :class:`~isaaclab_newton.sim.views.NewtonSiteFrameView`. Pose writes no longer
+  stamp site poses onto Kit's Fabric transforms, so the deprecated Kit visualizer viewport no longer follows them.
+
+Fixed
+^^^^^
+
+* Fixed Newton neural actuators running their network up to about twice as slowly at large environment counts. Their
+  Warp-NN kernels adapt to the actuator count again, and compile without libmathdx GEMMs so that a new environment
+  count still compiles quickly.
+* Fixed removed Newton articulations and IMU, PVA and joint-wrench sensors, with their GPU buffers, staying alive
+  after their scene dropped them: solver-output requests, native-actuator and post-step hooks, actuator controls and
+  tendon controls held them, some until the simulation was cleared.
+
+
 22.0.0 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~~
 

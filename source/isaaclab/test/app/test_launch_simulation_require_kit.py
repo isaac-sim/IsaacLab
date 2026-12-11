@@ -52,7 +52,7 @@ def kit_branch_taken(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.parametrize(
     "launcher_args",
-    [{"require_kit": True}, argparse.Namespace(require_kit=True), {"visualizer": ["kit"], "require_kit": False}],
+    [{"require_kit": True}, argparse.Namespace(require_kit=True), {"experience": "custom.kit", "require_kit": False}],
     ids=["dict", "namespace", "false_preserves_kit_requirement"],
 )
 def test_require_kit_is_additive(kit_branch_taken, launcher_args):
@@ -287,8 +287,8 @@ def test_shared_view_recording_selects_its_producer_without_a_window(producer_co
             assert producer.window.size == (128, 96)
 
 
-@pytest.mark.parametrize("visualizers,source", [([], "newton"), (["newton"], "newton"), ([], "kit")])
-def test_legacy_recording_reuses_the_display_producer(kit_branch_taken, visualizers, source):
+@pytest.mark.parametrize("visualizers", [[], ["newton"]])
+def test_legacy_recording_reuses_the_display_producer(kit_branch_taken, visualizers):
     """Display and multiple legacy recorders create one producer when none was configured."""
     from types import SimpleNamespace
 
@@ -297,14 +297,13 @@ def test_legacy_recording_reuses_the_display_producer(kit_branch_taken, visualiz
 
     cfg = SimpleNamespace(
         sim=SimulationCfg(device="cpu", physics=sim_launcher.NewtonCfg()),
-        video_recorders=[VideoRecorderCfg(source=f"viz:{source}"), VideoRecorderCfg(source=f"viz:{source}")],
+        video_recorders=[VideoRecorderCfg(source="viz:newton"), VideoRecorderCfg(source="viz:newton")],
     )
     args = {"visualizer": visualizers}
     with launch_simulation(cfg, args):
         assert len(cfg.sim.visualizer_cfgs) == 1
         assert cfg.sim.visualizer_cfgs[0].headless == (not visualizers)
-        assert args.get("enable_cameras", False) == (source == "kit")
-    assert kit_branch_taken == [True] * (source == "kit")
+    assert kit_branch_taken == []
 
 
 def test_launching_kit_warns_with_the_reason_it_is_needed(kit_branch_taken):
@@ -338,14 +337,3 @@ def test_close_releases_files_lent_until_exit_before_kit_exits(monkeypatch: pyte
     launcher.close()
 
     assert existed_at_kit_close == [False, False]
-
-
-def test_livestream_launches_kit_without_the_deprecation_warning(kit_branch_taken):
-    with warnings.catch_warnings():
-        warnings.filterwarnings("error", message="Running on Isaac Sim")
-        with launch_simulation(
-            SimulationCfg(physics=PhysicsCfg(), device="cpu"), {"require_kit": True, "livestream": 1}
-        ):
-            pass
-
-    assert kit_branch_taken == [True]

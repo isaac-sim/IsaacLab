@@ -161,7 +161,7 @@ class DirectRLEnvWarp(DirectRLEnv):
         with Timer("[INFO]: Time taken for scene creation", "scene_creation"):
             # set the stage context for scene creation steps which use the stage
             with use_stage(self.sim.stage):
-                self.scene = instantiate(self.cfg.scene)
+                self.scene = instantiate(self.cfg.scene, self.sim)
                 self._setup_scene()
                 # attach_stage_to_usd_context()
         logger.info(f"Scene manager: {self.scene}")
@@ -195,16 +195,6 @@ class DirectRLEnvWarp(DirectRLEnv):
         # check if debug visualization is has been implemented by the environment
         source_code = inspect.getsource(self._set_debug_vis_impl)
         self.has_debug_vis_implementation = "NotImplementedError" not in source_code
-        self._debug_vis_handle = None
-
-        # extend UI elements
-        # we need to do this here after all the managers are initialized
-        # this is because they dictate the sensors and commands right now
-        if self.sim.has_gui and self.cfg.ui_window_class_type is not None:
-            self._window = self.cfg.ui_window_class_type(self, window_name="IsaacLab")
-        else:
-            # if no window, then we don't need to store the window
-            self._window = None
 
         # allocate dictionary to store metrics
         self.extras = {}
@@ -584,10 +574,6 @@ class DirectRLEnvWarp(DirectRLEnv):
 
             # self.sim.clear_all_callbacks()
             self.sim.clear_instance()
-
-            # destroy the window
-            if self._window is not None:
-                self._window = None
             # update closing status
             self._is_closed = True
 
@@ -610,13 +596,10 @@ class DirectRLEnvWarp(DirectRLEnv):
             return False
         # toggle debug visualization objects
         self._set_debug_vis_impl(debug_vis)
-        # toggle debug visualization handles
+        # toggle the debug visualization callback
         if debug_vis:
-            # create a subscriber for the post update event if it doesn't exist
-            if self._debug_vis_handle is None:
-                self._debug_vis_handle = self.sim.vis_marker_registry.add_debug_vis_callback(self)
+            self.sim.vis_marker_registry.add_debug_vis_callback(self)
         else:
-            # remove the subscriber if it exists
             self.sim.vis_marker_registry.clear_debug_vis_callback(self)
         # return success
         return True

@@ -3,15 +3,6 @@
 OvPhysX
 ========
 
-.. warning::
-
-    Do not combine OvPhysX with the Kit visualizer. Commands such as
-    ``physics=ovphysx --visualizer kit`` are unsupported because ovphysx
-    loads USD-dependent PhysX plugins from its own package, while Kit already
-    owns a separate USD/plugin stack in the same process. Use
-    ``--visualizer newton_gl``, ``--visualizer rerun``, ``--visualizer viser``,
-    or omit ``--visualizer`` for headless execution.
-
 OvPhysX runs PhysX without Omniverse Kit. It reads scene-level solver settings
 from the USD ``PhysicsScene`` prim. :class:`~isaaclab_ov.physics.OvPhysxCfg` holds
 GPU buffer settings that USD does not represent.
@@ -136,31 +127,15 @@ Authored modern values take precedence, and existing per-axis PhysX overrides
 remain intact. Source assets and the live stage are not edited, so other physics
 backends and older OVPhysX runtimes keep their previous behavior.
 
-Unmigrated nonzero legacy ``physxJoint:jointFriction`` is rejected with the joint path.
-The dimensionless coefficient has no exact conversion to the new effort-based
-friction model. Remove it and retune ``newton:friction`` / ``newton:damping`` or
-``PhysxJointAxisAPI`` friction efforts explicitly. Unsupported joint types and
-time-sampled legacy settings that cannot be represented also require migration.
-This compatibility layer does not promise identical trajectories across PhysX
-engine versions.
-
-For scene-time migration without republishing assets, set
-``OvPhysxCfg.legacy_joint_friction_replacements`` to a mapping from joint-name
-regular expressions to ``(static effort, dynamic effort, viscous coefficient)``.
-The values use SI force/torque and viscous units. Only matching revolute and
-prismatic joints with nonzero legacy friction are migrated in the private 0.7
-export: the legacy property is removed and modern ``PhysxJointAxisAPI`` values
-are authored. Existing modern friction opinions take precedence. Other runtimes,
-source USD files, and the live stage remain unchanged.
-
-The Allegro reorientation, Kuka-Allegro lift/reorientation, Shadow reorientation,
-and Shadow handover presets supply replacements for their affected hand joints.
-The profile is ``(0.01, 0.0, 0.0)``: 0.01 N*m static effort, zero dynamic effort,
-and zero viscous coefficient. These values match measured OVPhysX 0.6.4 runtime
-actuator settings, including the Shadow tendon joints; they are not a numeric
-conversion of the legacy asset coefficients. Actuator initialization and runtime
-friction randomization continue using effort-valued tensor properties. Merely
-copying a legacy coefficient into a modern effort property is not a valid migration.
+The legacy ``physxJoint:jointFriction`` coefficient has no equivalent in the effort-based
+friction model, so OVPhysX ignores it, as Newton does. Articulations write the friction efforts
+their actuator configuration declares (``friction``, ``dynamic_friction`` and
+``viscous_friction``) when they initialize; declare them there for an asset that authors the
+legacy coefficient. A joint whose actuator leaves friction unset keeps the effort-based friction
+authored in USD (``newton:friction`` or ``PhysxJointAxisAPI`` friction efforts), which defaults
+to zero. Time-sampled legacy velocity and armature settings, and settings on unsupported joint
+types, cannot be represented and require migration. This compatibility layer does not promise
+identical trajectories across PhysX engine versions.
 
 Testing the Installation
 ------------------------
@@ -254,9 +229,10 @@ using one native environment ID per destination world. This keeps a robot,
 table and object able to contact one another without destination placeholders.
 Only declared asset subtrees are copied; unrelated authored assets are retained.
 
-Keep :attr:`~isaaclab.scene.InteractiveSceneCfg.filter_collisions` enabled to
-isolate original worlds with USD collision groups. Native GPU physics copies additionally use
-native environment-ID filtering. When :ref:`shared OVStage cloning <ov-clone-routing>` is enabled,
+Original worlds are isolated with USD collision groups. Native GPU physics copies additionally use
+native environment-ID filtering. A scene collision filter, or authored collision groups across several
+worlds, instead imports the full stage without native environment IDs, so it cannot use shared OVStage
+cloning. When :ref:`shared OVStage cloning <ov-clone-routing>` is enabled,
 both backends attach to one OVStage and clone it once; these copies use the authored USD collision groups.
 Native physics cloning remains the default while shared-stage cold binding lookup is slow in OVPhysX 0.6.3.
 CPU has no native environment-ID filtering

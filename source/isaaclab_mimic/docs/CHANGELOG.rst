@@ -3,6 +3,17 @@ Changelog
 
 .. towncrier release notes start
 
+2.2.3 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed data generation progress output writing terminal escape codes into logs and pipes. Progress reports now
+  append plain text in both terminals and redirected output.
+* Fixed nested randomizable parameters being omitted from the list returned by ``interactive_update_randomizable_params()``.
+
+
 2.2.2 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~
 

@@ -899,6 +899,8 @@ class NewtonBackend:
     def _launch(self, key: str | tuple[str, int], fn: Callable[[], None]) -> None:
         """Replay ``fn`` from its captured graph, or run it and capture it; inside an enclosing capture, record it."""
         if self.device.is_capturing:
+            # The enclosing graph replays this work from now on, in place of a graph of its own.
+            self.graphs.pop(key, None)
             fn()
             return
         graph = self.graphs.get(key)
@@ -1084,5 +1086,5 @@ def _paused_gc():
         yield
     finally:
         if was_enabled:
+            # Collection resumes on its own schedule: a full collection here would walk the whole heap per capture.
             gc.enable()
-            gc.collect()
