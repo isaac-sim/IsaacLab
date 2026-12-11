@@ -314,7 +314,7 @@ def test_clear_instance_closes_renderers_before_native_backends(monkeypatch, ren
         with pytest.raises(RuntimeError, match=r"5 error\(s\) occurred during teardown") as exc_info:
             SimulationContext.clear_instance()
         assert str(exc_info.value) == (
-            "SimulationContext.clear_instance(): 5 error(s) occurred during teardown: "
+            "SimulationContext.close(): 5 error(s) occurred during teardown: "
             "RuntimeError: STOP failed; RuntimeError: physics close failed; OSError: renderer failed; "
             "ValueError: visualizer failed; LookupError: backend failed"
         )
@@ -360,7 +360,10 @@ def test_clear_instance_drops_owned_context_references_before_garbage_collection
         def close(self):
             pass
 
-    class Context:
+    class Context(SimulationContext):
+        def __init__(self):
+            pass
+
         def stop(self):
             pass
 
@@ -443,7 +446,7 @@ def test_deprecated_active_resolves_omitted_manager(monkeypatch):
 
 
 def test_simulations_coexist_and_close_on_their_own():
-    """Simulations built with no other current each keep their stage, and one closes while another stays current."""
+    """Each new simulation becomes the current one on a stage of its own, and one closes while another stays current."""
     from pxr import UsdUtils
 
     import isaaclab.sim as sim_utils
@@ -451,28 +454,24 @@ def test_simulations_coexist_and_close_on_their_own():
 
     simulations = []
     for _ in range(2):
-        with sim_utils.use_simulation(None):
-            sim_utils.create_new_stage()
-            simulations.append(SimulationContext(sim_utils.SimulationCfg(device="cpu")))
+        sim_utils.create_new_stage()
+        simulations.append(SimulationContext(sim_utils.SimulationCfg(device="cpu")))
     first, second = simulations
     cache = UsdUtils.StageCache.Get()
     try:
-        assert SimulationContext.instance() is None
+        assert SimulationContext.instance() is second
         assert first.stage is not second.stage
-        with sim_utils.use_simulation(second):
-            assert SimulationContext.instance() is second
-            assert sim_utils.get_current_stage() is second.stage
-            simulations.remove(first)
-            first.close()
-            # Closing another simulation leaves the current one, and its stage, as they are.
-            assert SimulationContext.instance() is second
-            assert sim_utils.get_current_stage() is second.stage
+        simulations.remove(first)
+        first.close()
+        # Closing another simulation leaves the current one, and its stage, as they are.
+        assert SimulationContext.instance() is second
+        assert sim_utils.get_current_stage() is second.stage
         assert cache.Contains(second.stage) and not first.stage
-        assert SimulationContext.instance() is None
     finally:
         for sim in simulations:
             sim.close()
     assert not second.stage
+    assert SimulationContext.instance() is None
 
 
 def test_clearing_a_simulation_closes_its_own_stage():
@@ -480,12 +479,11 @@ def test_clearing_a_simulation_closes_its_own_stage():
     import isaaclab.sim as sim_utils
     from isaaclab.sim import SimulationContext
 
-    with sim_utils.use_simulation(None):
-        sim_utils.create_new_stage()
-        sim = SimulationContext(sim_utils.SimulationCfg(device="cpu"))
-        stage = sim.stage
-        later = sim_utils.create_new_stage()
-        SimulationContext.clear_instance()
-        assert not stage
-        assert later and sim_utils.get_current_stage() == later
-        sim_utils.close_stage()
+    sim_utils.create_new_stage()
+    sim = SimulationContext(sim_utils.SimulationCfg(device="cpu"))
+    stage = sim.stage
+    later = sim_utils.create_new_stage()
+    SimulationContext.clear_instance()
+    assert not stage
+    assert later and sim_utils.get_current_stage() == later
+    sim_utils.close_stage()

@@ -79,10 +79,9 @@ class MDP2SplitEnv:
                 if cfg.seed is not None and cfg.seed >= 0:
                     group_cfg.seed = cfg.seed + k  # Equal groups draw different values
                 self.rows[name] = slice(start, start + shares[name])
-                # Each group's simulation is built with no other current, on a stage of its own, and binds its scene.
-                with sim_utils.use_simulation(None):
-                    sim_utils.create_new_stage()
-                    self.groups[name] = _GroupEnv(self, name, group_cfg, render_mode, **kwargs)
+                # Each group's simulation is built on a stage of its own, and is given to its scene.
+                sim_utils.create_new_stage()
+                self.groups[name] = _GroupEnv(self, name, group_cfg, render_mode, **kwargs)
                 start += shares[name]
             first = self.groups[names[0]]
             for name, env in self.groups.items():

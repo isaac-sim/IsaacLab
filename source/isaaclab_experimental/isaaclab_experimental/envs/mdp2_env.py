@@ -70,9 +70,6 @@ class MDP2Env:
         self.cfg = cfg
         # The MDP's random streams start from the seed that was set, also when -1 asks for a random one.
         self._seed = 0 if cfg.seed is None else configure_seed(cfg.seed)
-        if SimulationContext.instance() is not None:
-            raise RuntimeError("A simulation context already exists. Close the environment that created it first.")
-
         self.sim = SimulationContext(cfg.sim)
         try:
             self._init_sim()
