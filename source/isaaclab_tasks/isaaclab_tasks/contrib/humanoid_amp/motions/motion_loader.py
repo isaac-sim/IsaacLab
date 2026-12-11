@@ -117,9 +117,10 @@ class MotionLoader:
             First value indexes, Second value indexes, and blending time between 0 (first value) and 1 (second value).
         """
         phase = np.clip(times / self.duration, 0.0, 1.0)
-        index_0 = (phase * (self.num_frames - 1)).round(decimals=0).astype(int)
+        frame = phase * (self.num_frames - 1)
+        index_0 = np.floor(frame).astype(int)
         index_1 = np.minimum(index_0 + 1, self.num_frames - 1)
-        blend = ((times - index_0 * self.dt) / self.dt).round(decimals=5)
+        blend = (frame - index_0).round(decimals=5)
         return index_0, index_1, blend
 
     def sample_times(self, num_samples: int, duration: float | None = None) -> np.ndarray:
