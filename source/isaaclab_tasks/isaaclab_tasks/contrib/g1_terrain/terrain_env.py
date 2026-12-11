@@ -7,47 +7,27 @@
 
 from __future__ import annotations
 
-import torch
 from isaaclab_newton.physics import NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
 from isaaclab.envs import ManagerBasedRLEnv
-from isaaclab.sim import SimulationContext
-from isaaclab.terrains import TerrainImporter
 
 from .terrain_env_cfg import G1GranularEnvCfg, G1PlatformsEnvCfg
-
-
-class ParticleTerrainImporter(TerrainImporter):
-    """Load the particle USD and enable GPU simulation with host state buffers."""
-
-    def import_usd(self, name: str, usd_path: str) -> None:
-        from pxr import PhysxSchema  # noqa: PLC0415
-
-        super().import_usd(name, usd_path)
-        sim = SimulationContext.instance()
-        sim.set_setting("/physics/cudaDevice", torch.cuda.current_device())
-        sim.set_setting("/physics/suppressReadback", False)
-        scene = PhysxSchema.PhysxSceneAPI(sim.stage.GetPrimAtPath(sim.cfg.physics_prim_path))
-        scene.CreateEnableGPUDynamicsAttr(True)
-        scene.CreateBroadphaseTypeAttr("GPU")
 
 
 class G1TerrainEnv(ManagerBasedRLEnv):
     """A fixed course with explicit resets and absolute joint position actions."""
 
     def __init__(self, cfg: G1PlatformsEnvCfg, **kwargs) -> None:
-        """Use host buffers for PhysX particles only after the launcher selects the CUDA device."""
+        """Check that the selected physics supports the course before building the scene."""
         if cfg.scene.num_envs != 1:
             raise ValueError("The reconstructed courses support one robot per scene.")
         is_physx = isinstance(cfg.sim.physics, OvPhysxCfg)
         if not is_physx and not isinstance(cfg.sim.physics, NewtonCfg):
             raise ValueError("Select physics=physx or physics=newton_mjwarp.")
         if isinstance(cfg, G1GranularEnvCfg) and is_physx:
-            cfg.sim.device = "cpu"
+            raise ValueError("The granular course needs Newton MPM. Select physics=newton_mjwarp.")
         super().__init__(cfg, **kwargs)
-        if isinstance(cfg, G1GranularEnvCfg) and is_physx:
-            self.sim.set_setting("/physics/updateParticlesToUsd", True)
 
     def reset(self, **kwargs):
         """Initialize solver and sensor buffers with a neutral airborne step before resetting."""

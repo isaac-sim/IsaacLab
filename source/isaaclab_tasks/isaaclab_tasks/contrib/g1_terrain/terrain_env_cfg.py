@@ -181,55 +181,41 @@ class TerrainSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class GranularSceneCfg(TerrainSceneCfg):
-    """Authored PhysX particle beds or standard Newton MPM spawners, with SONIC gains."""
+    """Newton MPM sand and gravel beds, with SONIC gains."""
 
     terrain = replace(
         TerrainSceneCfg().terrain,
         usd_path=f"{TERRAIN_ASSET_DIR}/granular.usdc",
         class_type="isaaclab.terrains.terrain_importer:TerrainImporter",
     )
-    terrain = preset(
-        default=terrain,
-        physx=replace(
-            terrain,
-            usd_path=f"{TERRAIN_ASSET_DIR}/granular_physx.usdc",
-            class_type=f"{__package__}.terrain_env:ParticleTerrainImporter",
-        ),
-    )
     robot = TerrainSceneCfg().robot
     robot.actuators = _sonic_actuators(robot.actuators)
     depth_camera = None
-    sand = preset(
-        default=MPMObjectCfg(
-            prim_path="{ENV_REGEX_NS}/Sand",
-            spawn=MPMGridCfg(
-                lower=(8.25, -0.6, GRANULAR_TOP - 0.03),
-                upper=(11.5, 0.6, GRANULAR_TOP),
-                voxel_size=0.01,
-                particles_per_cell=2,
-                particle_placement="cell_center",
-                jitter=0.002,
-                material=MPMParticleMaterialCfg(density=1600.0, friction=0.6, yield_pressure=1e5),
-                visual_color=(0.70, 0.55, 0.32),
-            ),
+    sand = MPMObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Sand",
+        spawn=MPMGridCfg(
+            lower=(8.25, -0.6, GRANULAR_TOP - 0.03),
+            upper=(11.5, 0.6, GRANULAR_TOP),
+            voxel_size=0.01,
+            particles_per_cell=2,
+            particle_placement="cell_center",
+            jitter=0.002,
+            material=MPMParticleMaterialCfg(density=1600.0, friction=0.6, yield_pressure=1e5),
+            visual_color=(0.70, 0.55, 0.32),
         ),
-        physx=None,
     )
-    gravel = preset(
-        default=MPMObjectCfg(
-            prim_path="{ENV_REGEX_NS}/Gravel",
-            spawn=MPMGridCfg(
-                lower=(5.5, -0.6, GRANULAR_TOP - 0.03),
-                upper=(8.25, 0.6, GRANULAR_TOP),
-                voxel_size=0.01,
-                particles_per_cell=2,
-                particle_placement="cell_center",
-                jitter=0.002,
-                material=MPMParticleMaterialCfg(density=1800.0, friction=0.85, yield_pressure=1e6),
-                visual_color=(0.38, 0.37, 0.34),
-            ),
+    gravel = MPMObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Gravel",
+        spawn=MPMGridCfg(
+            lower=(5.5, -0.6, GRANULAR_TOP - 0.03),
+            upper=(8.25, 0.6, GRANULAR_TOP),
+            voxel_size=0.01,
+            particles_per_cell=2,
+            particle_placement="cell_center",
+            jitter=0.002,
+            material=MPMParticleMaterialCfg(density=1800.0, friction=0.85, yield_pressure=1e6),
+            visual_color=(0.38, 0.37, 0.34),
         ),
-        physx=None,
     )
 
 
@@ -330,7 +316,7 @@ class G1RampsEnvCfg(G1PlatformsEnvCfg):
 
 @configclass
 class G1GranularEnvCfg(G1PlatformsEnvCfg):
-    """SONIC traversal of gravel and sand using MPM or PhysX PBD."""
+    """SONIC traversal of gravel and sand using Newton MPM."""
 
     policy_repo: str = "nvidia/GEAR-SONIC"
     policy_revision: str = "6733128a3d8a523b1418b06bca3cdf61c8b0987f"
