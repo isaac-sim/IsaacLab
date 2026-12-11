@@ -534,7 +534,7 @@ def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, de
     sim.backend_manager._sim, sim.backend_manager._device = sim, device
     monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
     builder, _ = newton_physics_replicate(
-        stage=stage,
+        sim=sim,
         sources=(root_path,),
         destinations=("/World/envs/env_{}/Robot",),
         env_ids=np.array([0, 1], dtype=np.int64),
