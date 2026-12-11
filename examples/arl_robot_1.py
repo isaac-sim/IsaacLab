@@ -88,7 +88,7 @@ def main():
         print("[INFO] Starting example with Lee Position Controller. Press Ctrl+C to stop.")
 
         step_count = 0
-        # Step while a visualizer window is still open (or none exist, e.g. headless); works for kit and newton.
+        # Step while a visualizer window is still open (or none exist, e.g. headless).
         while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
             # Compute wrench from position controller
             wrench = controller.compute(pos_command)  # Shape: (1, 6)
