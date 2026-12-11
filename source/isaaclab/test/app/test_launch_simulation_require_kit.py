@@ -316,21 +316,28 @@ def test_launching_kit_warns_with_the_reason_it_is_needed(kit_branch_taken):
 
 
 def test_close_releases_files_lent_until_exit_before_kit_exits(monkeypatch: pytest.MonkeyPatch, tmp_path):
-    """Kit's close terminates the process without atexit handlers, so files lent until exit go first."""
+    """Kit's close terminates the process without atexit handlers, so files lent until exit go first, including those
+    lent by callbacks the closing simulation queued."""
     from isaaclab.utils import asset_cache
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    lent = asset_cache.process_lease().directory / "scene.usda"
-    lent.write_text("#usda 1.0\n")
+
+    def lend(name: str):
+        lent = asset_cache.process_lease().directory / name
+        lent.write_text("#usda 1.0\n")
+        return lent
+
+    lent = [lend("scene.usda")]
     existed_at_kit_close = []
     launcher = physx_app.KitLauncher.__new__(physx_app.KitLauncher)
     launcher._app = types.SimpleNamespace(
-        update=lambda: None, close=lambda exit_code: existed_at_kit_close.append(lent.exists())
+        update=lambda: lent.append(lend("queued.usda")),
+        close=lambda exit_code: existed_at_kit_close.extend(path.exists() for path in lent),
     )
 
     launcher.close()
 
-    assert existed_at_kit_close == [False]
+    assert existed_at_kit_close == [False, False]
 
 
 def test_livestream_launches_kit_without_the_deprecation_warning(kit_branch_taken):

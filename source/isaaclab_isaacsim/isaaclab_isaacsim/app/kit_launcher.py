@@ -220,12 +220,12 @@ class KitLauncher(SimulationLauncher):
         if self._app is not None:
             from isaaclab.utils.asset_cache import close_process_leases  # noqa: PLC0415
 
-            # Kit's close exits without running atexit handlers
-            close_process_leases()
             previous_handler = signal.signal(signal.SIGINT, signal.SIG_DFL)
             try:
                 # let callbacks queued by the closing simulation run before shutdown
                 self._app.update()
+                # Kit's close exits without running atexit handlers
+                close_process_leases()
                 self._app.close(exit_code=exit_code)
             finally:
                 signal.signal(signal.SIGINT, previous_handler)
