@@ -7,10 +7,12 @@
 
 import importlib.util
 import math
+import sys
 import threading
 import weakref
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -932,7 +934,7 @@ def test_stages_that_write_the_scene_are_seen_by_later_work():
         env.close()
 
 
-def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes(tmp_path):
+def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes(tmp_path, monkeypatch):
     """Camera images are observed and rendered by every replayed step, also with two cameras, and an episode budget
     records each episode, then stops the worlds. A concatenated group with a shape observes a channel-first image with
     its history as one stack of the camera's last two frames, scaled and shifted; play mode keeps the shape. Loggers
@@ -1014,6 +1016,17 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes(tmp
         image_interval=4,
         video_recorders=[VideoRecorderCfg(source="sensor:camera", video_length=3, output_dir=str(tmp_path))],
     )
+    # A clip that keeps the frames it is given stands in for moviepy, an optional extra.
+    clips = []
+
+    class Clip:
+        def __init__(self, frames, fps):
+            clips.append(frames)
+
+        def write_videofile(self, path, **kwargs):
+            pass
+
+    monkeypatch.setitem(sys.modules, "moviepy.video.io.ImageSequenceClip", SimpleNamespace(ImageSequenceClip=Clip))
     env = MDP2RLEnv(logged)
     try:
         env.reset()
@@ -1022,7 +1035,8 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes(tmp
             env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
             frames.append(env.scene.sensors["camera"].data.output["rgb"].torch.clone())
         assert all(not torch.equal(before, after) for before, after in zip(frames, frames[1:]))
-        assert len(list(tmp_path.glob("*.mp4"))) == 1
+        assert len(clips) == 1 and len(clips[0]) == 3
+        assert not np.array_equal(clips[0][0], clips[0][-1])
         image = env.read_images()["back"]
         back = env.scene.sensors["camera_back"].data.output["rgb"].torch
         assert image.dtype == torch.uint8 and image.amax() > 0
