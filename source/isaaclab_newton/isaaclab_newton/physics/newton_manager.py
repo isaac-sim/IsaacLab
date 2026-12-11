@@ -147,12 +147,12 @@ class NewtonManager(PhysicsManager):
         """
         self.end_freed_owners()
         if not soft:
-            self._close_backend()
+            self._close_backend(self._sim)
             self.start_simulation()
             self.initialize_solver()
 
-    def _close_backend(self, *, dispatch_stop: bool = True) -> None:
-        """Stop consumers, drop their views, and close the backend."""
+    def _close_backend(self, sim: SimulationContext, *, dispatch_stop: bool = True) -> None:
+        """Stop consumers, drop their views, and close the backend, which ``sim`` holds."""
         backend = self.backend
         if backend is None:
             return
@@ -161,7 +161,7 @@ class NewtonManager(PhysicsManager):
         self.views.clear()
         self._imu_sensors = []
         self.backend = None
-        self._sim.close_backend(backend)
+        sim.close_backend(backend)
 
     def forward(self) -> None:
         """Update articulation kinematics without stepping physics; see :meth:`NewtonBackend.forward`."""
@@ -221,14 +221,10 @@ class NewtonManager(PhysicsManager):
 
     def close(self) -> None:
         """Clean up Newton physics resources."""
-        sim = self._sim
+        sim = self._sim  # The base class lets go of the simulation, which holds the backend
         super().close()
-        # The simulation that the base class just let go of holds the backend's registration.
-        self._sim = sim
-        try:
-            self.clear()
-        finally:
-            self._sim = None
+        self._close_backend(sim, dispatch_stop=False)
+        self.clear()
         self.builder = None
 
     def get_scene_data_backend(self) -> SceneDataBackend | None:
@@ -245,7 +241,7 @@ class NewtonManager(PhysicsManager):
 
     def clear(self):
         """Clear all Newton-specific state (callbacks cleared by super().close())."""
-        self._close_backend(dispatch_stop=False)
+        self._close_backend(self._sim, dispatch_stop=False)
         self._decimation = 1
         # solver-output requests by owner; the owner is referenced weakly, so a removed asset or sensor is freed
         self._requested_solver_observables: list[tuple[weakref.ref, set[str]]] = []
