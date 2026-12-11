@@ -10,6 +10,9 @@ import numpy as np
 import torch
 import warp as wp
 
+from pxr import Usd, UsdPhysics
+
+import isaaclab.sim as sim_utils
 from isaaclab.envs import DirectRLEnv
 from isaaclab.utils.math import quat_apply
 
@@ -39,7 +42,7 @@ class HumanoidAmpEnv(DirectRLEnv):
         key_body_names = ["right_hand", "left_hand", "right_foot", "left_foot"]
         self.ref_body_index = self.robot.data.body_names.index(self.cfg.reference_body)
         self.key_body_indexes = [self.robot.data.body_names.index(name) for name in key_body_names]
-        self.motion_dof_indexes = self._motion_loader.get_dof_index(self.robot.data.joint_names)
+        self.motion_dof_indexes = self._motion_loader.get_dof_index(self._motion_dof_names())
         self.motion_ref_body_index = self._motion_loader.get_body_index([self.cfg.reference_body])[0]
         self.motion_key_body_indexes = self._motion_loader.get_body_index(key_body_names)
 
@@ -49,6 +52,24 @@ class HumanoidAmpEnv(DirectRLEnv):
         self.amp_observation_buffer = torch.zeros(
             (self.num_envs, self.cfg.num_amp_observations, self.cfg.amp_observation_space), device=self.device
         )
+
+    def _motion_dof_names(self) -> list[str]:
+        """Return the motion-file name of each robot DOF.
+
+        OVPhysX names the DOFs of a multi-axis joint ``<joint>:<n>``, with ``n`` indexing its ``rotX``, ``rotY`` and
+        ``rotZ`` axes. The asset stores the motion name of each axis as ``mjcf:<axis>:name`` on the joint.
+        """
+        robot_prim = sim_utils.find_first_matching_prim(self.robot.cfg.prim_path, self.sim.stage)
+        # bodies share names with joints, so keep only the joint prims
+        joints = {prim.GetName(): prim for prim in Usd.PrimRange(robot_prim) if prim.IsA(UsdPhysics.Joint)}
+        names = []
+        for name in self.robot.data.joint_names:
+            joint, _, axis_index = name.rpartition(":")
+            if joint:
+                axis = ("rotX", "rotY", "rotZ")[int(axis_index)]
+                name = joints[joint].GetAttribute(f"mjcf:{axis}:name").Get()
+            names.append(name)
+        return names
 
     def _pre_physics_step(self, actions: torch.Tensor):
         self.actions = actions.clone()
