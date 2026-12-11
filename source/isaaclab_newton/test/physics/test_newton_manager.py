@@ -387,8 +387,8 @@ def test_reset_lets_consumers_bind_each_new_backend_before_the_solver_exists(mon
         pytest.param(VBDSolverCfg, SolverVBD, True, id="vbd"),
         pytest.param(FeatherstoneSolverCfg, newton.solvers.SolverFeatherstone, True, id="featherstone"),
         pytest.param(SteelSolverCfg, newton.solvers.SolverSteel, True, id="steel"),
-        pytest.param(P(KaminoPADMMSolverCfg, use_collision_detector=True), SolverKamino, False, id="kamino_internal"),
-        pytest.param(P(KaminoPADMMSolverCfg, use_collision_detector=False), SolverKamino, True, id="kamino_pipeline"),
+        pytest.param(KaminoPADMMSolverCfg, SolverKamino, True, id="kamino"),
+        pytest.param(P(KaminoPADMMSolverCfg, integrator="moreau"), SolverKamino, False, id="kamino_moreau"),
         pytest.param(P(MPMSolverCfg, max_iterations=2, voxel_size=0.05), SolverImplicitMPM, False, id="mpm"),
     ],
 )
@@ -437,9 +437,6 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
             body = builder.add_link(mass=1.0)
             joint = builder.add_joint_revolute(parent=-1, child=body, axis=(0, 0, 1))
             builder.add_articulation([joint])
-            if solver_cls is SolverKamino and solver_cfg.use_collision_detector:
-                builder.add_shape_sphere(body=body, radius=0.05)
-                builder.add_ground_plane()
 
         sim.reset()
         sim.step(render=False)
@@ -448,6 +445,9 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
         assert isinstance(sim.backend_manager, NewtonManager)
         assert isinstance(backend.solver, solver_cls)
         assert (backend.collision_pipeline is not None) is collision_pipeline
+        # Kamino's Moreau integrator owns its pipeline instead of the backend.
+        moreau = getattr(solver_cfg, "integrator", None) == "moreau"
+        assert (backend.solver.collision_pipeline is not None) is moreau
 
 
 def test_step_after_a_hard_reset_never_reads_the_old_model():
@@ -509,7 +509,9 @@ def _recording_backend(
 
     class RecordingSolver(NewtonSolver):
         def build(self, model, mode, env_template):
-            return SimpleNamespace(notify_model_changed=lambda flags: events.append(("notify", flags)))
+            return SimpleNamespace(
+                collision_pipeline=None, notify_model_changed=lambda flags: events.append(("notify", flags))
+            )
 
         def supports_capture(self):
             return captures
@@ -887,7 +889,7 @@ def test_collision_cfg_is_rejected_when_the_solver_does_not_use_the_collision_pi
     backend = backend_stub(
         cfg=NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=True), collision_cfg=NewtonCollisionPipelineCfg()),
         model=None,
-        solver=None,
+        solver=SimpleNamespace(collision_pipeline=None),
         solver_ops=SimpleNamespace(uses_collision_pipeline=lambda: False),
     )
 

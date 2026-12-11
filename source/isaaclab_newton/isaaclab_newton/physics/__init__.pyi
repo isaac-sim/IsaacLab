@@ -8,7 +8,6 @@ __all__ = [
     "FeatherstoneSolver",
     "FeatherstoneSolverCfg",
     "HydroelasticSDFCfg",
-    "KaminoCollisionDetectorCfg",
     "KaminoConstraintsCfg",
     "KaminoDVICfg",
     "KaminoDVISolverCfg",
@@ -50,7 +49,6 @@ from .featherstone_solver import FeatherstoneSolver
 from .featherstone_solver_cfg import FeatherstoneSolverCfg
 from .kamino_solver import KaminoSolver
 from .kamino_solver_cfg import (
-    KaminoCollisionDetectorCfg,
     KaminoConstraintsCfg,
     KaminoDVICfg,
     KaminoDVISolverCfg,
