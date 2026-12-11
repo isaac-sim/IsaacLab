@@ -461,7 +461,8 @@ def resolve_matching_prims_from_source(
     stage = get_current_stage()
     plan = SimulationContext.instance().get_clone_plan()
     matches = []
-    if plan is not None:
+    # Only replicated memberships can remap a path. The first slice contains shared assets.
+    if plan is not None and plan.topology.world_prototype_starts[-1] > plan.topology.world_prototype_starts[1]:
         sources = cloner.path.get_asset_prototype_paths(plan)
         templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
             plan, include_world_indices=True
