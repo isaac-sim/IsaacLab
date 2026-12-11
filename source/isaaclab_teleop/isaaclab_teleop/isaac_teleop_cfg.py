@@ -169,7 +169,7 @@ class IsaacTeleopCfg:
     it is not installed). When ``None``, Isaac Lab resolves it at session start to
     Isaac Capture's pipelined, deadline-paced default
     (``RetargetingExecutionConfig(mode="pipelined", pacing=DeadlinePacingConfig(safety_margin_s=0.025))``),
-    where ``isaacteleop`` is guaranteed to be available. An MCAP replay without Kit resolves it to
+    where ``isaacteleop`` is guaranteed to be available. An MCAP replay resolves it to
     ``RetargetingExecutionConfig(mode="sync")`` instead, so that every step consumes exactly the next
     recorded frame. Set this explicitly to
     ``RetargetingExecutionConfig(mode="sync")`` for exact current-frame
@@ -222,13 +222,10 @@ class IsaacTeleopCfg:
     """Optional USD prim path whose world frame becomes the target coordinate
     frame for all output poses.
 
-    The prim must exist when entering the device context. Its Fabric attribute is bound
-    once at that point; a missing prim raises :class:`ValueError` before the session starts.
-    Each frame reads its current world transform and uses its inverse as the
-    ``target_T_world`` rebase matrix in
-    :meth:`~isaaclab_teleop.IsaacTeleopDevice.advance`.  An explicit
-    ``target_T_world`` argument to :meth:`~isaaclab_teleop.IsaacTeleopDevice.advance`
-    takes precedence over this config.
+    The frame is read through the OVXR session (``--ovxr``); a device without one raises
+    :class:`ValueError` when entering its context. Each frame the caller passes the inverse of
+    the prim's world transform as the ``target_T_world`` argument of
+    :meth:`~isaaclab_teleop.IsaacTeleopDevice.advance`.
 
     Typical usage: set to the robot base link prim path so that an IK
     controller receives end-effector poses in the robot's base frame.

@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import warnings
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -33,6 +34,9 @@ from isaaclab_ov.assets.kernels import _body_wrench_to_world
 
 from ...sim.views.ovphysx_view import OvPhysxView
 from .rigid_object_data import RigidObjectData
+
+if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
 
 
 class RigidObject(BaseRigidObject):
@@ -58,13 +62,14 @@ class RigidObject(BaseRigidObject):
     __backend_name__: str = "ovphysx"
     """The name of the backend for the rigid object."""
 
-    def __init__(self, cfg: RigidObjectCfg):
+    def __init__(self, cfg: RigidObjectCfg, sim: SimulationContext):
         """Initialize the rigid object.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         # The binding manager is created in ``_initialize_impl``; it owns all
         # TensorBinding creation, caching, and the CPU/GPU device policy.
         self._root_view: OvPhysxView | None = None

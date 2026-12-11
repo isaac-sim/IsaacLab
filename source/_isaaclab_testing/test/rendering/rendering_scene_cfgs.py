@@ -469,7 +469,6 @@ _KUKA_TABLE = RigidObjectCfg(
 _KUKA_GROUND = AssetBaseCfg(
     prim_path="/World/GroundPlane",
     spawn=sim_utils.GroundPlaneCfg(color=(1.0, 1.0, 1.0)),
-    collision_group=-1,
 )
 _KUKA_CAMERA = CameraCfg(
     prim_path="{ENV_REGEX_NS}/Camera",
