@@ -9,7 +9,6 @@ isaaclab_contrib.terrains
 
     trail_terrain
     sweep
-    spawn_trail_material
 
   .. rubric:: Classes
 
@@ -22,7 +21,6 @@ isaaclab_contrib.terrains
     TrailFeatureCfg
     TrailColorCfg
     TrailColorsCfg
-    TrailMaterialCfg
     TrailWallsCfg
     TrailDecorationsCfg
 
@@ -105,11 +103,6 @@ Features
   :show-inheritance:
   :exclude-members: __init__, function
 
-.. autoclass:: TrailLoopsCfg
-  :members:
-  :show-inheritance:
-  :exclude-members: __init__, function
-
 .. autoclass:: TrailStairsCfg
   :members:
   :show-inheritance:
@@ -162,9 +155,3 @@ Shape and Appearance
 .. autoclass:: TrailColorsCfg
   :members:
   :exclude-members: __init__
-
-.. autoclass:: TrailMaterialCfg
-  :members:
-  :exclude-members: __init__, func
-
-.. autofunction:: spawn_trail_material

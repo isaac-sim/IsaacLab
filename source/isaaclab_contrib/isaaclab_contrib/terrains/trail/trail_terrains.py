@@ -21,9 +21,7 @@ from .decorations import decorate
 from .trail_terrains_cfg import Curriculum
 
 if TYPE_CHECKING:
-    from pxr import Usd
-
-    from .trail_terrains_cfg import TrailColorCfg, TrailMaterialCfg, TrailTerrainCfg, TrailWallsCfg, Value
+    from .trail_terrains_cfg import TrailColorCfg, TrailTerrainCfg, TrailWallsCfg, Value
 
 _EPS = 0.01
 """Smallest resolved distance [m]."""
@@ -232,13 +230,8 @@ def _layout(
             break
         segment = feature.function(feature, sample, feature_length, width, wall_width)
         offset = np.array([x, y, z])
-        if segment.path is not None:
-            local = segment.path
-            if np.any(np.diff(local[:, 0]) < 0.0):
-                raise ValueError(f"{type(feature).__name__} drew a path that turns back along the trail.")
-        else:
-            extent = segment.mesh.bounds[:, 0] if segment.mesh is not None else [0.0, feature_length]
-            local = np.array([[extent[0], 0.0, 0.0], [extent[1], 0.0, 0.0]])
+        extent = segment.mesh.bounds[:, 0] if segment.mesh is not None else [0.0, feature_length]
+        local = segment.path if segment.path is not None else np.array([[extent[0], 0.0, 0.0], [extent[1], 0.0, 0.0]])
         if segment.mesh is not None:
             segment.mesh.apply_translation(offset)
             segment.mesh.visual.vertex_colors = _paint(feature.color, field(segment.mesh.vertices), sample)
@@ -333,22 +326,6 @@ def _wall(walls: TrailWallsCfg, sample: Sampler) -> tuple[np.ndarray, np.ndarray
         return wall_width * s, wall_height * rise / rise[-1], False
     rise = {"linear": s, "half_cosine": 1.0 - np.cos(0.5 * np.pi * s), "cosine": 0.5 * (1.0 - np.cos(np.pi * s))}
     return wall_width * s, wall_height * rise[shape], True
-
-
-def spawn_trail_material(prim_path: str, cfg: TrailMaterialCfg, **kwargs) -> Usd.Prim:
-    """Create a preview surface whose diffuse color reads the mesh's ``displayColor``, its vertex colors."""
-    from pxr import Sdf, UsdShade
-
-    from isaaclab.sim import spawn_preview_surface
-
-    prim = spawn_preview_surface(prim_path, cfg)
-    reader = UsdShade.Shader.Define(prim.GetStage(), f"{prim_path}/DisplayColor")
-    reader.CreateIdAttr("UsdPrimvarReader_float3")
-    reader.CreateInput("varname", Sdf.ValueTypeNames.String).Set("displayColor")
-    shader = UsdShade.Shader(prim.GetStage().GetPrimAtPath(f"{prim_path}/Shader"))
-    color = shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f)
-    color.ConnectToSource(reader.CreateOutput("result", Sdf.ValueTypeNames.Float3))
-    return prim
 
 
 def _color_field(sample: Sampler) -> Callable[[np.ndarray], np.ndarray]:

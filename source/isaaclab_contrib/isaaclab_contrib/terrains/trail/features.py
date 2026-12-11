@@ -122,8 +122,6 @@ def wings(cfg: features_cfg.TrailWingsCfg, sample: Sampler, length: float, width
     slope = sample(cfg.slope)
     max_wing_length = sample(cfg.max_wing_length)
     side = sample.sign()
-    if not 0.0 <= angle <= 0.5 * np.pi:
-        raise ValueError(f"Wing angle must be a fraction of 90 degrees in [0, 1], got {angle / (0.5 * np.pi)}.")
     if 2.0 * radius > max_wing_length:
         raise ValueError(f"Wing radius {radius} exceeds half the maximum wing length {max_wing_length}.")
 
@@ -147,8 +145,6 @@ def wings(cfg: features_cfg.TrailWingsCfg, sample: Sampler, length: float, width
 
 def skinny(cfg: features_cfg.TrailSkinnyCfg, sample: Sampler, length: float, width: float, wall_width: float):
     beam_width, thickness, knot = sample(cfg.beam_width), sample(cfg.beam_thickness), sample(cfg.knot)
-    if not 0.0 <= knot <= 0.5:
-        raise ValueError(f"Skinny knot must be in [0, 0.5], got {knot}.")
     zig_zag = np.array(
         [
             [0.0, 0.0, 0.0],
@@ -167,18 +163,6 @@ def skinny(cfg: features_cfg.TrailSkinnyCfg, sample: Sampler, length: float, wid
     half = _cosine_drop(0.5 * (length - flat), -sample(cfg.depth), 1, cfg.resolution)
     rise = half[::-1] * [-1.0, 1.0, 1.0] + [length, 0.0, 0.0]
     return TrailSegment(path=np.vstack([half, rise]), mesh=beam)
-
-
-def loops(cfg: features_cfg.TrailLoopsCfg, sample: Sampler, length: float, width: float, wall_width: float):
-    loop_width = sample(cfg.loop_width)
-    rise = sample.sign() * loop_width
-    s = np.linspace(0.0, 1.0, cfg.resolution)
-    radius = 0.5 * length
-    path = np.stack([-radius * np.sin(2.0 * np.pi * s), radius * (1.0 - np.cos(2.0 * np.pi * s)), rise * (s - 0.5)], 1)
-    loop = sweep(_box_profile(cfg.thickness, loop_width), path)
-    loop.apply_transform(trimesh.transformations.rotation_matrix(0.5 * np.pi, [1.0, 0.0, 0.0]))
-    loop.apply_translation([0.0, 0.5 * loop_width, -cfg.thickness])
-    return TrailSegment(mesh=loop)
 
 
 def stairs(cfg: features_cfg.TrailStairsCfg, sample: Sampler, length: float, width: float, wall_width: float):

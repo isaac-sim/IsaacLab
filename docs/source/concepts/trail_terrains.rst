@@ -87,9 +87,9 @@ difficulty increasing along the rows.
 
 The features are :class:`TrailWavesCfg`, :class:`TrailJumpsCfg`, :class:`TrailStonesCfg`, :class:`TrailRootsCfg`,
 :class:`TrailRampsCfg`, :class:`TrailParallelRampsCfg`, :class:`TrailSineCurvesCfg`, :class:`TrailDropsCfg`,
-:class:`TrailWingsCfg`, :class:`TrailSkinnyCfg`, :class:`TrailLoopsCfg`, :class:`TrailStairsCfg`, and
-:class:`TrailSlalomCfg`. To add a feature, subclass :class:`TrailFeatureCfg` with a function that returns a
-:class:`TrailSegment`: a ground path, a mesh placed on the trail, or heights added to the trail surface.
+:class:`TrailWingsCfg`, :class:`TrailSkinnyCfg`, :class:`TrailStairsCfg`, and :class:`TrailSlalomCfg`. To add a
+feature, subclass :class:`TrailFeatureCfg` with a function that returns a :class:`TrailSegment`: a ground path, a mesh
+placed on the trail, or heights added to the trail surface.
 
 .. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/contrib/trails/curriculum.jpeg
    :align: center
@@ -107,9 +107,9 @@ Semantics
 display: the start shares the trail's brown, the goal is gravel, the trail fades into the floor across a
 :attr:`~TrailColorsCfg.verge`, and decorations keep their asset colors. Colors vary smoothly over a few meters. To decode
 regions from the mesh, for example with a color-sensitive ray caster, give each region a distinct uniform color and set
-the verge to zero. To render the vertex colors with RTX, set ``visual_material=TrailMaterialCfg()`` in the
-:class:`~isaaclab.terrains.TerrainImporterCfg`, a matte material that reads them; the Newton viewer draws each mesh in
-a single color.
+the verge to zero. To render the vertex colors with RTX, set
+``visual_material=PreviewSurfaceCfg(diffuse_color_primvar="displayColor")`` in the
+:class:`~isaaclab.terrains.TerrainImporterCfg`; the Newton viewer draws each mesh in a single color.
 
 Robots spawn on the start platform, and the trail leads along +x to the goal platform. With
 :attr:`~TrailTerrainCfg.downhill`, the default, the terrain is turned so that its slope descends towards the goal,

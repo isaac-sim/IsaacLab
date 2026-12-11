@@ -11,11 +11,10 @@ from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionP
 from isaaclab_newton.sensors.ray_caster import NewtonRaycastSensorCfg
 
 from isaaclab.sensors import patterns
-from isaaclab.sim import SimulationCfg
+from isaaclab.sim import PreviewSurfaceCfg, SimulationCfg
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_contrib.terrains import TrailMaterialCfg
 from isaaclab_contrib.terrains.config import TRAIL_TERRAINS_CFG
 
 from isaaclab_tasks.utils import PresetCfg
@@ -144,7 +143,8 @@ class TrailSceneCfg(FlatVelocitySceneCfg):
         terrain_type="generator",
         terrain_generator=TRAIL_TERRAINS_CFG,
         physics_material=GROUND_MATERIAL,
-        visual_material=TrailMaterialCfg(),
+        # Matte, colored by the trail's vertex colors.
+        visual_material=PreviewSurfaceCfg(diffuse_color_primvar="displayColor", roughness=1.0),
         max_init_terrain_level=1,
     )
     height_scanner = NewtonRaycastSensorCfg(

@@ -10,7 +10,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import MISSING
 
-from isaaclab.sim import PreviewSurfaceCfg
 from isaaclab.terrains import SubTerrainBaseCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
@@ -68,16 +67,6 @@ class TrailColorsCfg:
 
     verge: float = 0.5
     """Width beyond the walls across which the trail fades into the floor [m]. Zero colors each region distinctly."""
-
-
-@configclass
-class TrailMaterialCfg(PreviewSurfaceCfg):
-    """Matte material that renders the vertex colors of trails, for
-    :attr:`~isaaclab.terrains.TerrainImporterCfg.visual_material`."""
-
-    func: Callable | str = "{DIR}.trail_terrains:spawn_trail_material"
-
-    roughness: float = 1.0
 
 
 @configclass

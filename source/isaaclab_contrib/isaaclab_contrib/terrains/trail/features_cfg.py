@@ -163,18 +163,6 @@ class TrailSkinnyCfg(TrailFeatureCfg):
 
 
 @configclass
-class TrailLoopsCfg(TrailFeatureCfg):
-    """Vertical 360-degree loops."""
-
-    function: str = "{DIR}.features:loops"
-    loop_width: Value = MISSING
-    """Width of the loop track [m]."""
-    thickness: float = 0.2
-    """Thickness of the loop track [m]."""
-    color: TrailColorCfg = TrailColorCfg(hsv=BROWN.hsv, uniform=True)
-
-
-@configclass
 class TrailStairsCfg(TrailFeatureCfg):
     """Stair cases climbing along the trail."""
 

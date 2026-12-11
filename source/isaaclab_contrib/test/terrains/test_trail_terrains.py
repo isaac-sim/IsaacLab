@@ -18,7 +18,6 @@ from isaaclab_contrib.terrains import (
     TrailColorsCfg,
     TrailConstantRollCfg,
     TrailDecorationsCfg,
-    TrailLoopsCfg,
     TrailRootsCfg,
     TrailSlalomCfg,
     TrailStairsCfg,
@@ -52,10 +51,6 @@ def _terrains(decorations: TrailDecorationsCfg) -> dict[str, TrailTerrainCfg]:
         name: replace(cfg, decorations=replace(cfg.decorations, asset_dir=decorations.asset_dir))
         for name, cfg in TRAIL_TERRAINS_CFG.sub_terrains.items()
     }
-    terrains["loops"] = TrailTerrainCfg(
-        features={"loops": TrailLoopsCfg(length=(4.0, 5.0), spacing=(2.0, 3.0), loop_width=Curriculum(1.0, 1.5))},
-        decorations=decorations,
-    )
     terrains["stairs"] = TrailTerrainCfg(
         features={"stairs": TrailStairsCfg(length=(2.0, 3.0), height=Curriculum(0.0, 0.5), step_width=0.3)},
         decorations=decorations,
