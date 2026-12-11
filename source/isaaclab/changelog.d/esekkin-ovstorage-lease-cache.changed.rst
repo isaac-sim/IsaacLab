@@ -1,8 +1,8 @@
 * **Breaking:** Changed :func:`~isaaclab.utils.assets.retrieve_file_path` without a ``download_dir`` to return a file
   lent from the asset cache until the process or Kit exits, instead of a copy in the temporary directory that outlived
   the process. Do not modify the returned file; copy it, pass a ``download_dir`` to keep independent copies, or use
-  :func:`~isaaclab.utils.assets.lease_file_path` to release the files earlier. Copies earlier versions left in the
-  temporary directory are no longer used and can be deleted.
+  :func:`~isaaclab.utils.assets.lease_file_path` to release the files earlier. Copies that earlier Isaac Lab versions
+  left in the temporary directory are no longer used and can be deleted.
 * **Breaking:** Changed :func:`~isaaclab.utils.assets.check_file_path`, :func:`~isaaclab.utils.assets.retrieve_file_path`
   and :func:`~isaaclab.utils.assets.read_file` to treat a remote file the reachable server reports missing as missing,
   instead of serving a cached copy of the deleted file. Cached files are still served while the server cannot be
