@@ -15,15 +15,22 @@ import pytest
 import torch
 
 from isaaclab.benchmark.stepping import (
+    ENVIRONMENT_STEP_PROFILE_SCOPE,
+    LIDAR_PROFILE_SCOPE,
     PHYSICS_PROFILE_SCOPE,
+    PROFILE_SCOPE_PREFIXES,
     RENDER_PROFILE_SCOPE,
+    TRANSFORMS_PROFILE_SCOPE,
     EnvironmentStepTimingRecorder,
+    lidar_valid_return_fractions,
+    profile_environment_steps,
     profile_physics_steps,
     profile_renderers,
     run_runtime_loop,
     run_runtime_warmup,
     sample_random_actions,
 )
+from isaaclab.sensors import CameraCfg, LidarCfg
 
 
 @pytest.mark.parametrize(
@@ -140,6 +147,122 @@ def test_profile_renderers_wraps_each_renderer(monkeypatch, capsys):
         assert [first.render_batch, second.render_batch] == originals
         assert "render_batch" not in vars(second)
     assert synchronize.call_count == 8
+
+
+def test_profile_renderers_times_lidar_and_transform_updates_once_per_renderer(monkeypatch):
+    """Optional renderer methods get their own scopes, and a renderer shared by two configs is wrapped once."""
+    import warp as wp
+
+    calls = []
+
+    class Renderer:
+        def render_batch(self, render_data):
+            calls.append(("render_batch", render_data))
+
+        def render_lidar(self, render_data, lidar_data, *, env_mask):
+            calls.append(("render_lidar", render_data, lidar_data, env_mask))
+
+        def update_transforms(self):
+            calls.append(("update_transforms",))
+
+    renderer = Renderer()
+    context = SimpleNamespace(_renderer_entries=[("camera_cfg", renderer), ("lidar_cfg", renderer)])
+    monkeypatch.setattr(wp, "synchronize", Mock())
+
+    with profile_renderers(context) as timings:
+        renderer.update_transforms()
+        renderer.render_lidar("lidar", "points", env_mask="mask")
+        renderer.render_batch(["camera"])
+
+    assert calls == [
+        ("update_transforms",),
+        ("render_lidar", "lidar", "points", "mask"),
+        ("render_batch", ["camera"]),
+    ]
+    assert [scope for scope, _ in timings] == [TRANSFORMS_PROFILE_SCOPE, LIDAR_PROFILE_SCOPE, RENDER_PROFILE_SCOPE]
+    assert not {"render_batch", "render_lidar", "update_transforms"} & vars(renderer).keys()
+
+
+@pytest.mark.parametrize("instance_override", [False, True])
+@pytest.mark.parametrize("fail", [False, True])
+def test_profile_environment_steps_closes_each_step_after_its_inner_scopes(monkeypatch, fail, instance_override):
+    """An environment-step sample follows the samples of the work its step ran, and the step is restored."""
+    import warp as wp
+
+    monkeypatch.setattr(wp, "synchronize", Mock())
+    renderer = SimpleNamespace(render_batch=Mock())
+    context = SimpleNamespace(_renderer_entries=[(None, renderer)])
+    stepped = Mock()
+
+    def step(actions):
+        renderer.render_batch(["first"])
+        renderer.render_batch(["second"])
+        stepped(actions)
+        if fail:
+            raise ValueError("step failed")
+
+    class Env:
+        def step(self, actions):
+            return step(actions)
+
+    env = SimpleNamespace(step=step) if instance_override else Env()
+    original_step = env.step
+    timings = []
+    with pytest.raises(ValueError, match="step failed") if fail else nullcontext():
+        with (
+            profile_renderers(context, timings=timings),
+            profile_environment_steps(env, timings=timings) as collected,
+        ):
+            assert collected is timings
+            env.step("actions")
+
+    stepped.assert_called_once_with("actions")
+    assert [scope for scope, _ in timings] == [RENDER_PROFILE_SCOPE] * 2 + [ENVIRONMENT_STEP_PROFILE_SCOPE]
+    assert env.step == original_step
+    assert ("step" in vars(env)) == instance_override
+
+    fail = False  # ``step`` reads ``fail`` when called, so the unprofiled step below returns.
+    with profile_environment_steps(env, active=False) as later_timings:
+        env.step("unprofiled")
+    assert later_timings == []
+    assert env.step == original_step
+
+
+def test_profile_scope_prefixes_name_every_scope_once():
+    """Bundle summary keys come from one prefix per scope, so two scopes never share keys."""
+    assert len(set(PROFILE_SCOPE_PREFIXES.values())) == len(PROFILE_SCOPE_PREFIXES)
+    assert set(PROFILE_SCOPE_PREFIXES.values()) == {
+        PHYSICS_PROFILE_SCOPE,
+        RENDER_PROFILE_SCOPE,
+        LIDAR_PROFILE_SCOPE,
+        TRANSFORMS_PROFILE_SCOPE,
+        ENVIRONMENT_STEP_PROFILE_SCOPE,
+    }
+
+
+def test_lidar_valid_return_fractions_reads_only_lidars():
+    """Each lidar reports its share of slots with a return; other sensors' data is never read."""
+
+    class Camera:
+        cfg = CameraCfg()
+
+        @property
+        def data(self):
+            raise AssertionError("A camera read would render it.")
+
+    def lidar(valid: list[list[bool]]) -> SimpleNamespace:
+        return SimpleNamespace(cfg=LidarCfg(), data=SimpleNamespace(valid=SimpleNamespace(torch=torch.tensor(valid))))
+
+    sensors = {
+        "camera": Camera(),
+        "front_lidar": lidar([[True, False], [True, True]]),
+        "rear_lidar": lidar([[False, False]]),
+    }
+
+    assert lidar_valid_return_fractions(sensors) == {
+        "front_lidar_valid_return_fraction": 0.75,
+        "rear_lidar_valid_return_fraction": 0.0,
+    }
 
 
 class _Space:

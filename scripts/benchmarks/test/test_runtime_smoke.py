@@ -101,13 +101,14 @@ def test_runtime_api_returns_profile_summary(tmp_path, monkeypatch):
     script = tmp_path / "run_profile.py"
     script.write_text("""
 import json
+import math
 import statistics
 import sys
 from dataclasses import asdict
 from pathlib import Path
 
 from isaaclab.benchmark import BenchmarkOutputConfig, BenchmarkRuntimeRequest, run_runtime_benchmark
-from isaaclab.benchmark.stepping import PHYSICS_PROFILE_SCOPE, RENDER_PROFILE_SCOPE
+from isaaclab.benchmark.stepping import PROFILE_SCOPE_PREFIXES
 from isaaclab.benchmark.schema import SCHEMA_VERSION
 
 result = run_runtime_benchmark(BenchmarkRuntimeRequest(
@@ -130,8 +131,10 @@ assert "scope_timings" not in schema["runtime"]
 omniperf_path = next(path for path in result.output_paths if path.name.endswith("_omniperf.json"))
 metrics = json.loads(omniperf_path.read_text())["runtime"]
 expected = {}
-for prefix, scope in (("physics", PHYSICS_PROFILE_SCOPE), ("render", RENDER_PROFILE_SCOPE)):
+for prefix, scope in PROFILE_SCOPE_PREFIXES.items():
     samples = [elapsed_ms for name, elapsed_ms in timings if name == scope]
+    if not samples:
+        continue
     expected.update({
         f"{prefix}_mean_ms": statistics.mean(samples),
         f"{prefix}_std_ms": statistics.stdev(samples),
@@ -140,7 +143,14 @@ for prefix, scope in (("physics", PHYSICS_PROFILE_SCOPE), ("render", RENDER_PROF
     })
     assert metrics[f"{scope} Calls"] == expected[f"{prefix}_calls"]
     assert metrics[f"Mean {scope} Time per Call"] == expected[f"{prefix}_mean_ms"]
-assert result.bundle.extra == expected
+# Newton Warp captures no lidars, and each measured step closes one environment-step sample.
+assert {"physics_calls", "render_calls", "update_transforms_calls"} <= expected.keys()
+assert "render_lidar_calls" not in expected
+assert expected["environment_step_calls"] == 2
+extra = dict(result.bundle.extra)
+assert math.isclose(extra.pop("environment_step_dt_s"), 2 / 120)
+assert extra.pop("renderer_count") == 1
+assert extra == expected
 """)
     res = subprocess.run(
         [sys.executable, str(script), str(tmp_path)], cwd=ROOT, capture_output=True, text=True, timeout=900

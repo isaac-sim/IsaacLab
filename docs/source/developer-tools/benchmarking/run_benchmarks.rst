@@ -107,15 +107,23 @@ Set ``ISAACLAB_PHYSICS_PROFILE=1`` to time physics steps with
 :func:`~isaaclab.benchmark.stepping.profile_physics_steps`.
 ``ISAACLAB_RENDER_PROFILE=1`` uses
 :func:`~isaaclab.benchmark.stepping.profile_renderers` to time renderer ``render()``
-calls, excluding scene updates and output readback. Wrappers are installed after
-warmup and removed when measurement ends, including on failure.
+calls, excluding scene updates and output readback. On renderers that have them, it
+also times lidar captures and transform uploads. With either flag,
+:func:`~isaaclab.benchmark.stepping.profile_environment_steps` times each ``env.step()``:
+the samples recorded after one step sample belong to the next step. Wrappers are
+installed after warmup and removed when measurement ends, including on failure.
 
 The render sweep enables both flags and requires ``BENCHMARK_MODE=render`` or
 ``BENCHMARK_MODE=physics_render``. Ordered ``[scope, elapsed_ms]`` samples are saved
-under ``timings_ms`` in ``<output_path>/profile_timings.json``. The bundle's ``extra``
-dictionary stores ``physics_mean_ms``, ``physics_std_ms``, ``physics_max_ms``,
-``physics_calls``, and corresponding ``render_*`` summaries. Disabled scopes add
-no keys. Schema version 1.5 also records active physics solvers and their coupling method.
+under ``timings_ms`` in ``<output_path>/profile_timings.json``. For each scope that
+recorded samples, the bundle's ``extra`` dictionary stores ``<prefix>_mean_ms``,
+``<prefix>_std_ms``, ``<prefix>_max_ms``, and ``<prefix>_calls``, where ``<prefix>`` is
+``physics``, ``render``, ``render_lidar``, ``update_transforms``, or ``environment_step``.
+Profiling also stores ``environment_step_dt_s``, the simulated time of one
+environment step [s]. Render profiling stores ``renderer_count``, the number of
+renderer instances, and ``<sensor>_valid_return_fraction``, the share of each lidar's
+ray slots that hold a return in its last scan. Disabled scopes add no keys. Schema
+version 1.5 also records active physics solvers and their coupling method.
 OmniPerf output includes the same profiling summaries.
 
 These statistics describe individual calls after warmup. The render sweep reads
@@ -181,6 +189,49 @@ What not to infer
 Do not infer policy-serving or training performance from a runtime result. It
 contains neither policy inference nor a policy update. Do not compare its FPS
 against a rendered, differently sized, or differently instrumented workload.
+
+Sweep camera and lidar timing
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``scripts/benchmarks/benchmark_sensor_timing.py`` runs ``Isaac-RenderBenchmark-Franka-Cabinet``
+with OVRTX cameras, a lidar, or both, and reports what each environment step spends on
+them. Run it without arguments to list the scenarios, then pass names or globs:
+
+.. code-block:: bash
+
+   uv run --extra ovrtx python scripts/benchmarks/benchmark_sensor_timing.py "1cam_*_lazy_every"
+
+Scenario names read ``<sensors>[_<engines>]_<update>_<rates>``:
+
+* ``<sensors>``: ``1cam``, ``2cam``, or ``4cam`` (the task's ``num_cameras``); ``rotary``, a
+  16-channel lidar that spreads its rays across each 0.1 s scan (``presets=lidar_rotary``),
+  or ``solid``, an 81 by 25 grid that fires at once (``presets=lidar_solid_state``); or a
+  camera count and a lidar, such as ``2cam_rotary``.
+* ``<engines>``, when cameras and a lidar run together: ``split`` keeps the lidar on its own
+  OVRTX engine, as by default. ``shared`` gives the cameras the lidar's renderer
+  configuration, so both use one engine. ``ovstage`` also shares one OVStage between that
+  engine and OvPhysX physics.
+* ``<update>``: ``lazy`` renders a sensor when its data is read; ``eager`` sets
+  ``scene.lazy_sensor_update=False``.
+* ``<rates>``: ``every`` lets each sensor update whenever it is asked; ``staggered`` sets
+  camera and lidar update periods of 1/30 s and 0.1 s.
+
+Each run uses ``BENCHMARK_MODE=physics_render`` with both profiling flags and discards five
+steps at each end. For each scenario, the report gives the mean environment-step wall
+time and wall time per simulated second. Per step, it also gives the time and calls of
+camera renders, lidar captures, transform uploads, and physics steps. It adds the
+renderer count, environment creation time, peak GPU memory, and the share of lidar ray
+slots that hold a return. ``--json`` writes the same values as JSON. Logs and outputs are
+written under ``benchmarks/sensor_timing``. A failed scenario is reported and the sweep
+continues.
+
+Profiling waits for the device around every timed call, so compare scenarios with each
+other rather than with unprofiled throughput. A lidar that hits nothing is cheap to trace,
+so the report warns when one returns no hits. Each lidar capture advances its scan by the
+lidar's ``update_period``, or by one physics step when the period is 0. In ``lazy`` scenarios
+with ``every`` rates, the lidar is read once per environment step, which spans two physics
+steps, so a ``rotary`` lidar traces half of the scan that elapsed. Its timings there
+describe that shorter capture.
 
 Play
 ----
