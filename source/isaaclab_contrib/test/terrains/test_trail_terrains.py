@@ -99,12 +99,14 @@ def test_generation_is_reproducible_through_the_cache(decorations, tmp_path):
 @pytest.mark.parametrize("downhill", [True, False])
 @pytest.mark.parametrize("difficulty", [0.0, 1.0])
 def test_trail_leads_from_spawn_to_goal(decorations, difficulty, downhill):
-    """Each terrain spawns on the ground of the start platform and leads along +x to the goal platform."""
+    """Each terrain fills its tile, spawns on the ground of the start platform, and leads along +x to the goal."""
     for name, cfg in _terrains(decorations).items():
         cfg = replace(cfg, size=SIZE, seed=0, downhill=downhill)
         (mesh,), origin = cfg.function(difficulty, cfg)
 
-        np.testing.assert_allclose(mesh.bounds[:, :2], [[0.0, 0.0], SIZE], atol=1e-6, err_msg=name)
+        # Without a border, the block above the ground reaches every edge of the tile, to meet its neighbors.
+        block = mesh.vertices[mesh.vertices[:, 2] > cfg.ground_height + 1e-6]
+        np.testing.assert_allclose([block.min(0)[:2], block.max(0)[:2]], [[0.0, 0.0], SIZE], atol=1e-6, err_msg=name)
         ground = mesh.ray.intersects_location([origin + [0.0, 0.0, 50.0]], [[0.0, 0.0, -1.0]])[0][:, 2]
         assert np.min(np.abs(ground - origin[2])) < 0.1, name
         goal = mesh.vertices[np.all(mesh.visual.vertex_colors[:, :3] == GOAL, axis=1)]
@@ -166,7 +168,7 @@ def test_presets_all_appear_in_the_terrain_grid(monkeypatch):
 
 def test_terrain_too_short_for_a_trail_is_rejected():
     """A terrain no longer than its platforms and borders raises instead of building a trail without features."""
-    cfg = TrailTerrainCfg(size=(24.0, 40.0))
+    cfg = TrailTerrainCfg(size=(20.0, 40.0))
     with pytest.raises(ValueError, match="platform_length"):
         cfg.function(0.5, cfg)
 

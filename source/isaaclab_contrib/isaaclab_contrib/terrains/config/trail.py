@@ -38,7 +38,7 @@ _DECORATIONS = TrailDecorationsCfg()
 _TALL_CLEARANCE = TrailDecorationsCfg(overhang_clearance=10.0)
 
 TRAIL_TERRAINS_CFG = TerrainGeneratorCfg(
-    size=(50.0, 40.0),
+    size=(46.0, 24.0),
     border_height=0.0,
     curriculum=True,
     num_rows=5,

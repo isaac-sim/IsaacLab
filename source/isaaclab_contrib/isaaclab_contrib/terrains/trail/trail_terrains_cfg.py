@@ -282,12 +282,12 @@ class TrailTerrainCfg(SubTerrainBaseCfg):
     platform_width: float = 3.0
     """Width of the platform surfaces, narrowing to the trail over their first meter [m]."""
 
-    border_width: float = 2.0
-    """Margin around the terrain, filled by the ground [m]."""
+    border_width: float = 0.0
+    """Margin around the terrain, filled by the ground [m]. Zero lets neighboring terrains meet edge to edge."""
 
     ground_height: float = -3.0
-    """Height of the ground that the terrain stands on [m]. Keep it below the trail, and equal across terrains, so
-    that neighboring terrains meet on level ground."""
+    """Height of the ground that the terrain stands on and that fills its border [m]. Keep it below the trail, and
+    equal across terrains, so that terrains with a border meet on level ground."""
 
     path_resolution: float = 0.5
     """Maximum horizontal distance between consecutive cross-sections [m]."""
