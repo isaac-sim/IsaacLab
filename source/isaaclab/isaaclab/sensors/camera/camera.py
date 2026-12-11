@@ -764,15 +764,15 @@ class Camera(SensorBase):
         # World cameras have no per-environment rows; any scene reset refreshes the whole camera.
         if self._is_global:
             env_ids = env_mask = None
-        # The hook takes plain id sequences, so a slice resolves to its range. A mask-only call
-        # passes None, which means all environments: the hook permits resetting more than asked.
+        # The hook takes plain id sequences, so a slice resolves to its range.
         if isinstance(env_ids, slice):
             env_ids = range(*env_ids.indices(self._num_envs))
-        self._renderer.reset(self._render_data, env_ids)
+        reset_mask = self._resolve_indices_and_mask(env_ids, env_mask)
+        # A mask takes priority over ids, so ids reach the renderer only when the caller gave no mask.
+        self._renderer.reset_mask(self._render_data, reset_mask, env_ids=env_ids if env_mask is None else None)
         for processor in self._tensor_processors:
             processor.reset(env_ids=env_ids, env_mask=env_mask)
         # reset the timestamps
-        reset_mask = self._resolve_indices_and_mask(env_ids, env_mask)
         super().reset(env_mask=reset_mask)
         self._invalidate_buffers(reset_mask)
         # Reset events can move cameras after sensors reset. Read poses at the next capture.

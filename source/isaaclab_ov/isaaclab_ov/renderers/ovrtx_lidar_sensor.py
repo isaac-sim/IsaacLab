@@ -262,7 +262,7 @@ class OVRTXLidar(SensorBase):
         return True
 
     def reset(self, env_ids=None, env_mask=None) -> None:
-        """Clear returns for the reset environments until a step of simulated time completes a new scan.
+        """Clear returns for the reset environments until a scan from after the reset completes.
 
         A global lidar has one buffer row. Scene environment IDs and masks therefore
         clear the whole scan instead of indexing that row as if it were a replicated tile.
@@ -287,6 +287,9 @@ class OVRTXLidar(SensorBase):
                 inputs=[reset_mask, data.points.warp, data.intensity.warp, data.valid.warp],
                 device=self._device,
             )
+        # An instant scan fires every ray at the end of its step, so the first scan after the reset is already clean.
+        if self._render_data is not None and not self.cfg.instant_lidar:
+            self._renderer.reset_lidar(self._render_data, reset_mask)
 
     def _initialize_impl(self):
         """Allocate the return buffers and register the tiled lidar product."""

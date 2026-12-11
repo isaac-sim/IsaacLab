@@ -68,7 +68,7 @@ from isaaclab.sensors.lidar.lidar_data import LidarData
 from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, create_new_stage, use_stage
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp import ProxyArray
-from isaaclab.utils.warp.memory import make_masked_copy
+from isaaclab.utils.warp.memory import make_masked_copy, make_masked_fill, resolve_1d_mask
 
 from isaaclab_ov.cloner import ovrtx_replicate
 from isaaclab_ov.renderers.ovrtx_annotator_utils import (
@@ -84,6 +84,7 @@ from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
+    clear_reset_motion_vectors_kernel,
     create_camera_transforms_kernel,
     create_lidar_transforms_kernel,
     create_marker_transforms_kernel,
@@ -92,6 +93,8 @@ from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     hide_environment_bodies_kernel,
     normalize_mesh_normals,
     remap_semantic_colors_kernel,
+    select_sweep_envs_kernel,
+    start_reset_sweeps_kernel,
 )
 from isaaclab_ov.renderers.ovrtx_shader_cache import acquire_settings_applier, redirect_shader_cache
 from isaaclab_ov.renderers.ovrtx_usd import (
@@ -560,6 +563,12 @@ class OVRTXCameraRenderData:
         self.kept: tuple[Operation[PendingFetch[RenderProductSetOutputs]], int, int, int] | None = None
         # Pose version last written to the engine, so a camera whose poses do not move writes them once.
         self.written_pose_version: int | None = None
+        # Capture time [s] of the motion vectors in the camera data, and that time at the last reset. A render at the
+        # time of the reset moves nothing, so it keeps the motion vectors that led up to the reset.
+        self.motion_time: float | None = None
+        self.motion_reset_time: float | None = None
+        # Environments reset since the last image. Their next image has no earlier image to measure motion from.
+        self.motion_reset: wp.array | None = None
         # Per-output metadata collected during render() and copied into CameraData.info by read_output().
         # Populated for "semantic_segmentation" (with an "idToLabels" mapping) and
         # "instance_segmentation" (with "idToLabels" and "idToSemantics" mappings).
@@ -640,6 +649,14 @@ class OVRTXLidarRenderData:
         """Newest complete scan of every environment. Any sensor on the engine can take the timed step, so the scan
         waits here until this lidar publishes it."""
         self.all_envs = wp.ones(len(lidar_paths), dtype=wp.bool, device=scan.points.warp.device)
+        self.sweep_starts = wp.full(len(lidar_paths), -math.inf, dtype=wp.float64, device=scan.points.warp.device)
+        """Per environment, the earliest start time [s] of a sweep that its scan may take. Infinite after a reset
+        until the next timed step ends, because that step moves the lidar from its pose before the reset."""
+        self.latest_sweep_start = -math.inf
+        """Latest of :attr:`sweep_starts`, or infinity while a reset waits for its timed step. A sweep that starts at
+        this time or later is taken by every environment."""
+        self.stepped = False
+        """Whether a timed step scanned this lidar. Before that, no sweep started before a reset."""
 
     def cleanup(self) -> None:
         """Release the pose writes before releasing the binding."""
@@ -1160,10 +1177,7 @@ class OVRTXRenderer(BaseRenderer):
         # ovrtx 1.0 and above (0.8.0.dev on main) will not return incomplete lidar scans.
         if uses_ovrtx_08():
             if frames:
-                frame = max(frames, key=lambda frame: frame.end_time)
-                self._copy_mapped_lidar_point_cloud(
-                    frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA, env_mask=env_mask
-                )
+                self._copy_lidar_frame(render_data, max(frames, key=lambda frame: frame.end_time), lidar_data, env_mask)
 
             return
 
@@ -1176,9 +1190,7 @@ class OVRTXRenderer(BaseRenderer):
 
         for i in range(len(frames)):
             try:
-                self._copy_mapped_lidar_point_cloud(
-                    frames[i].render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA, env_mask=env_mask
-                )
+                self._copy_lidar_frame(render_data, frames[i], lidar_data, env_mask)
 
                 # A complete lidar scan was produced in this step. Break the loop.
                 break
@@ -1190,6 +1202,26 @@ class OVRTXRenderer(BaseRenderer):
                     "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV"
                 ):
                     raise
+
+    def _copy_lidar_frame(
+        self, render_data: OVRTXLidarRenderData, frame: FrameOutput, lidar_data: LidarData, env_mask: wp.array
+    ) -> None:
+        """Copy the sweep of ``frame`` into the environments of ``env_mask`` whose scans may take a sweep that started
+        at its start time. See :attr:`OVRTXLidarRenderData.sweep_starts`."""
+        # OVRTX rounds frame times to nanoseconds, but not the step times that the sweep starts come from.
+        start_time = frame.start_time + 0.5e-9
+        if start_time < render_data.latest_sweep_start:
+            selected = wp.empty_like(env_mask)
+            wp.launch(
+                select_sweep_envs_kernel,
+                dim=env_mask.shape,
+                inputs=[render_data.sweep_starts, start_time, env_mask, selected],
+                device=env_mask.device,
+            )
+            env_mask = selected
+        self._copy_mapped_lidar_point_cloud(
+            frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA, env_mask=env_mask
+        )
 
     def _copy_mapped_lidar_point_cloud(
         self, point_cloud: RenderVarOutput, lidar_data: LidarData, device: Device, *, env_mask: wp.array
@@ -1256,6 +1288,27 @@ class OVRTXRenderer(BaseRenderer):
             operation = render_data.pose_writes.submit(binding, matrices, stream)
             if not self.cfg.async_rendering:
                 operation.wait()
+
+    def reset_lidar(self, render_data: OVRTXLidarRenderData, env_mask: wp.array) -> None:
+        """Keep sweeps that started before a reset out of the scans of the reset environments.
+
+        A sweep fires its beams over time, and the first timed step after the reset moves the lidar from its pose before
+        the reset to its new pose. The scan of a reset environment therefore takes the first sweep that starts at the
+        end of that step or later. The other environments keep taking every sweep.
+
+        Args:
+            render_data: The lidar's render data from :meth:`create_lidar_render_data`.
+            env_mask: The reset environments.
+        """
+        if not render_data.stepped:
+            return
+        wp.launch(
+            make_masked_fill(wp.float64, 1),
+            dim=env_mask.shape,
+            inputs=[math.inf, env_mask, None, render_data.sweep_starts],
+            device=env_mask.device,
+        )
+        render_data.latest_sweep_start = math.inf
 
     def cleanup_lidar(self, render_data: OVRTXLidarRenderData | None) -> None:
         """Release one lidar's native resources."""
@@ -1802,21 +1855,46 @@ class OVRTXRenderer(BaseRenderer):
         error.add_note("\n".join(paragraphs))
 
     def reset(self, render_data: str, env_ids: Sequence[int] | None = None) -> None:
-        """Retire pre-reset frames. The next capture primes every tiled render product of this sensor.
+        """Reset the environments of ``env_ids``, or every environment, as :meth:`reset_mask` does."""
+        self._reset_camera(render_data, env_ids=env_ids)
 
-        Pending captures cover every environment tile, so they are not separable per environment
-        and ``env_ids`` is not consulted. The image of the last step is pre-reset too, so a capture before the next
-        step renders again.
+    def reset_mask(self, render_data: str, env_mask: wp.array, *, env_ids: Sequence[int] | None = None) -> None:
+        """Retire pre-reset frames, and zero the motion vectors of the environments of ``env_mask`` in the next image.
+
+        Pending captures cover every environment tile, so they are not separable per environment. The image of the
+        last step is pre-reset too, so a capture before the next step renders again. A reset environment has no earlier
+        image in its episode to measure motion from. A render at the time of the reset moves nothing, so the other
+        environments keep their motion vectors until the next step. See
+        :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.reset_mask` for the arguments.
         """
+        self._reset_camera(render_data, env_mask=env_mask)
+
+    def _reset_camera(
+        self, render_data: str, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None
+    ) -> None:
+        """Reset the environments of ``env_mask``, else of ``env_ids``, else every environment."""
         path = find_camera_capture_path(self._camera_render_data, render_data)
         if path is None:
             raise KeyError(render_data)
         data = self._camera_render_data[path]
-        del env_ids
         errors = self.drain_pending_renders((path,))
         data.pending = data.ready = None
         data.capture = {}
         data.kept = None
+        motion = data.warp_buffers.get("motion_vectors")
+        if motion is not None:
+            data.motion_reset_time = data.motion_time
+            if env_mask is None:
+                all_envs = wp.ones(data.num_envs, dtype=wp.bool, device=motion.device)
+                env_mask = resolve_1d_mask(ids=env_ids, all_mask=all_envs, scratch_mask=wp.empty_like(all_envs))
+            if data.motion_reset is None:
+                data.motion_reset = wp.zeros(data.num_envs, dtype=wp.bool, device=motion.device)
+            wp.launch(
+                make_masked_fill(wp.bool, 1),
+                dim=env_mask.shape,
+                inputs=[True, env_mask.to(motion.device), None, data.motion_reset],
+                device=motion.device,
+            )
         if errors:
             raise ExceptionGroup("OVRTX renders failed during camera reset", errors)
 
@@ -1835,7 +1913,21 @@ class OVRTXRenderer(BaseRenderer):
                 # camera outputs on the latest capture without assuming the returned list's order.
                 captures = products[path].frames
                 frames.append(captures[0] if len(captures) == 1 else max(captures, key=lambda frame: frame.end_time))
-            self._process_render_frames(data, frames, data.warp_buffers)
+            buffers = data.warp_buffers
+            motion = buffers.get("motion_vectors")
+            if motion is not None and frames[0].end_time == data.motion_reset_time:
+                buffers = {name: buffer for name, buffer in buffers.items() if name != "motion_vectors"}
+            self._process_render_frames(data, frames, buffers)
+            if motion is not None:
+                data.motion_time = frames[0].end_time
+                if data.motion_reset is not None:
+                    wp.launch(
+                        clear_reset_motion_vectors_kernel,
+                        dim=motion.shape[:3],
+                        inputs=[motion, data.motion_reset],
+                        device=motion.device,
+                    )
+                    data.motion_reset = None
 
     def set_environment_visibility(self, visible: Sequence[bool]) -> None:
         """Show or hide whole cloned environments' bodies and markers in every camera that renders the scene.
@@ -2422,8 +2514,22 @@ class OVRTXRenderer(BaseRenderer):
     def _keep_lidar_scans(
         products: RenderProductSetOutputs, lidars: Sequence[tuple[OVRTXLidarRenderData, OVRTXRenderer]]
     ) -> None:
-        """Keep each lidar's newest scan in its render data before the next step replaces the native output."""
+        """Keep each lidar's newest scan in its render data before the next step replaces the native output.
+
+        The lidars are given only for a timed step. The first timed step after a reset ends with the lidar at its reset
+        pose, so the sweeps of the reset environments may start from the end of that step.
+        """
         for data, renderer in lidars:
+            data.stepped = True
+            if data.latest_sweep_start == math.inf:
+                end_time = products.simulation_end_time
+                wp.launch(
+                    start_reset_sweeps_kernel,
+                    dim=data.sweep_starts.shape,
+                    inputs=[data.sweep_starts, end_time],
+                    device=data.sweep_starts.device,
+                )
+                data.latest_sweep_start = end_time
             renderer._publish_lidar_output(data, products, data.scan, env_mask=data.all_envs)
 
     def cleanup(self, render_data: str) -> None:

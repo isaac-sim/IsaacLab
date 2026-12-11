@@ -803,7 +803,7 @@ def test_async_camera_keeps_current_lidar_scan_and_publishes_previous_frame(monk
     sim = SimulationContext.instance()
     for step, published in ((1, 1), (2, 1), (3, 2)):
         sim.physics_step_count = step
-        frame = types.SimpleNamespace(end_time=step, render_vars={lidar.point_cloud_path: step})
+        frame = types.SimpleNamespace(start_time=step, end_time=step, render_vars={lidar.point_cloud_path: step})
         products = {
             product: types.SimpleNamespace(frames=[frame])
             for product in (*camera.render_product_paths, lidar.render_product_path)
@@ -915,9 +915,9 @@ def test_lidar_output_readback(monkeypatch):
 
     # The newest complete lidar scan is returned.
     frames = [
-        types.SimpleNamespace(end_time=0.3, render_vars={lidar.point_cloud_path: "newest"}),
-        types.SimpleNamespace(end_time=0.2, render_vars={lidar.point_cloud_path: "middle"}),
-        types.SimpleNamespace(end_time=0.1, render_vars={lidar.point_cloud_path: "oldest"}),
+        types.SimpleNamespace(start_time=0.3, end_time=0.3, render_vars={lidar.point_cloud_path: "newest"}),
+        types.SimpleNamespace(start_time=0.2, end_time=0.2, render_vars={lidar.point_cloud_path: "middle"}),
+        types.SimpleNamespace(start_time=0.1, end_time=0.1, render_vars={lidar.point_cloud_path: "oldest"}),
     ]
     products = {lidar.render_product_path: types.SimpleNamespace(frames=frames)}
     renderer._publish_lidar_output(lidar, products, new_lidar_data(), env_mask=env_mask)
@@ -961,7 +961,9 @@ def test_lidar_output_readback(monkeypatch):
 
     # If the point cloud is missing in the lidar frames , an error is raised.
     missing = {
-        lidar.render_product_path: types.SimpleNamespace(frames=[types.SimpleNamespace(end_time=0.1, render_vars={})])
+        lidar.render_product_path: types.SimpleNamespace(
+            frames=[types.SimpleNamespace(start_time=0.1, end_time=0.1, render_vars={})]
+        )
     }
     with pytest.raises(KeyError):
         renderer._publish_lidar_output(lidar, missing, new_lidar_data(), env_mask=env_mask)
@@ -969,9 +971,9 @@ def test_lidar_output_readback(monkeypatch):
     # OVRTX 0.8+ does not return incomplete scans: it selects the newest frame directly and raises any map failure.
     monkeypatch.setattr(ovrtx_compat, "OVRTX_VERSION", Version("0.8.0.dev1796300399+main.a8c1467e"))
     unordered = [
-        types.SimpleNamespace(end_time=0.2, render_vars={lidar.point_cloud_path: "middle"}),
-        types.SimpleNamespace(end_time=0.3, render_vars={lidar.point_cloud_path: "newest"}),
-        types.SimpleNamespace(end_time=0.1, render_vars={lidar.point_cloud_path: "oldest"}),
+        types.SimpleNamespace(start_time=0.2, end_time=0.2, render_vars={lidar.point_cloud_path: "middle"}),
+        types.SimpleNamespace(start_time=0.3, end_time=0.3, render_vars={lidar.point_cloud_path: "newest"}),
+        types.SimpleNamespace(start_time=0.1, end_time=0.1, render_vars={lidar.point_cloud_path: "oldest"}),
     ]
     copied.clear()
     renderer._publish_lidar_output(
@@ -2621,6 +2623,49 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
     renderer.cleanup(paths[1])
     assert all(operation.wait.called for operation in operations)
     assert not renderer._camera_render_data
+
+
+@pytest.mark.parametrize("mask_device", [None, "cpu", "cuda:0"], ids=["env_ids", "env_mask", "env_mask_on_cuda"])
+@pytest.mark.parametrize("same_time", [False, True], ids=["next_step", "reset_time"])
+def test_camera_reset_zeroes_the_motion_of_reset_environments(monkeypatch, same_time, mask_device):
+    """The first image after a reset has no motion in the reset environment. A render at the time of the reset keeps
+    the motion of the other environment, and the next step publishes the motion of every environment. A reset given
+    by a mask that the caller reuses afterwards resets only the environments of the mask at the reset."""
+    if mask_device == "cuda:0" and not wp.is_cuda_available():
+        pytest.skip("A mask on another device than the motion vectors needs CUDA")
+    renderer = _make_ovrtx_renderer_without_backend()
+    camera = _make_ovrtx_camera_render_data()
+    path = "/Render/Camera"
+    renderer._camera_render_data[path] = camera
+    motion = camera.warp_buffers["motion_vectors"] = wp.zeros((2, 2, 2, 2), dtype=wp.float32, device="cpu")
+
+    def extract(data, frames, buffers):
+        # Each frame moves every pixel by its value.
+        if "motion_vectors" in buffers:
+            buffers["motion_vectors"].fill_(frames[0].value)
+
+    def publish(time, value):
+        frame = types.SimpleNamespace(end_time=time, value=value)
+        renderer._process_render_products(
+            (camera,), {path: types.SimpleNamespace(frames=[frame]) for path in camera.render_product_paths}
+        )
+        return motion.numpy()[:, 0, 0, 0]
+
+    monkeypatch.setattr(renderer, "_process_render_frames", extract)
+    publish(1.0, 3.0)
+    if mask_device is not None:
+        # A mask may be shorter than the environments, and on another device than the motion vectors.
+        env_mask = wp.array([True], dtype=wp.bool, device=mask_device)
+        renderer.reset_mask(path, env_mask)
+        env_mask.fill_(True)
+    else:
+        renderer.reset(path, env_ids=[0])
+    reset_time = 1.0 if same_time else 2.0
+    expected = [0.0, 3.0 if same_time else 7.0]
+    np.testing.assert_array_equal(publish(reset_time, 7.0), expected)
+    if same_time:
+        np.testing.assert_array_equal(publish(reset_time, 9.0), expected)
+    np.testing.assert_array_equal(publish(3.0, 2.0), [2.0, 2.0])
 
 
 def test_ovrtx_set_outputs_wraps_caller_torch_zero_copy():

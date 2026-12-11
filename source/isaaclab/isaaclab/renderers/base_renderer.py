@@ -261,6 +261,22 @@ class BaseRenderer(ABC):
                 more than the given environments when its state is not separable per environment.
         """
 
+    def reset_mask(self, render_data: str, env_mask: wp.array, *, env_ids: Sequence[int] | None = None) -> None:
+        """Reset the renderer-owned state of a camera for the environments of a mask.
+
+        :class:`~isaaclab.sensors.Camera` calls this on every reset. The default calls :meth:`reset` with
+        ``env_ids``, which is ``None`` for all environments when the caller has only the mask, so a renderer that
+        implements only :meth:`reset` keeps working. A renderer whose state is separable per environment overrides
+        this to reset only the environments of the mask.
+
+        Args:
+            render_data: The capture data path from :meth:`create_render_data`.
+            env_mask: Boolean mask of the environments being reset. The caller owns it, so an implementation copies
+                it to keep it.
+            env_ids: The same environments as indices, when the caller has them.
+        """
+        self.reset(render_data, env_ids)
+
     def close(self) -> None:
         """Release resources owned by the renderer itself rather than by a render data.
 

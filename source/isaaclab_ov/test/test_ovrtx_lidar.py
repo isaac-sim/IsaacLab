@@ -490,6 +490,106 @@ def test_cameras_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monk
 @pytest.mark.rendering
 @pytest.mark.ov
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
+def test_reset_environment_publishes_no_scan_or_motion_from_before_its_reset():
+    """After environment 0 resets and its target drops, its camera image has no motion and its lidar publishes no sweep
+    that started before the reset. Environment 1 keeps its motion and its scans."""
+    import isaaclab_ov.renderers as ovrtx_renderers
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.assets import RigidObjectCfg
+    from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.sensors import CameraCfg
+    from isaaclab.utils import configclass, instantiate, replace
+
+    @configclass
+    class SceneCfg(InteractiveSceneCfg):
+        target = RigidObjectCfg(
+            prim_path="{ENV_REGEX_NS}/Target",
+            spawn=sim_utils.CuboidCfg(
+                size=(4.0, 4.0, 1.0),
+                rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+                collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+                mass_props=sim_utils.MassCfg(mass=1.0),
+            ),
+        )
+        # A level rotary lidar 2.5 m above the top face of the target. The rotation turns the lidar's downward-looking
+        # mount level. Its 36 rays point 60 degrees down, and at 10 Hz a sweep lasts six physics steps.
+        sweep = _lidar_cfg(
+            prim_path="{ENV_REGEX_NS}/Sweep",
+            rot_pattern_firing_res_deg=10.0,
+            elevation_deg=[-60.0],
+            offset=OVRTXLidarCfg.OffsetCfg(pos=(0.0, 0.0, 3.0), rot=(0.5, -0.5, -0.5, 0.5)),
+        )
+        instant = replace(sweep, prim_path="{ENV_REGEX_NS}/Instant", instant_lidar=True)
+        camera = CameraCfg(
+            prim_path="{ENV_REGEX_NS}/Camera",
+            height=16,
+            width=16,
+            data_types=["motion_vectors"],
+            spawn=sim_utils.PinholeCameraCfg(clipping_range=(0.1, 20.0)),
+            offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 6.0), rot=(0.0, 0.0, 0.0, 1.0), convention="opengl"),
+            renderer_cfg=ovrtx_renderers.OVRTXRendererCfg(),
+        )
+
+    if requires_ovstage():
+        from isaaclab_newton.physics import NewtonCfg
+
+        physics = NewtonCfg()
+    else:
+        from isaaclab_ov.physics import OvPhysxCfg
+
+        physics = OvPhysxCfg()
+
+    with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=physics)) as sim:
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
+        sim.register_interactive_scene(scene)
+        sim.reset()
+        target, camera, sweep, instant = scene["target"], scene["camera"], scene["sweep"], scene["instant"]
+
+        def step():
+            # The target moves back and forth along x, so every image has motion and the lidars see its top face.
+            pose = target.data.root_link_pose_w.torch.clone()
+            pose[:, 0] += 0.1 if sim.get_physics_step_count() % 2 else -0.1
+            target.write_root_pose_to_sim_index(root_pose=pose)
+            sim.step()
+            scene.update(sim.get_physics_dt())
+            return camera.data.output["motion_vectors"].torch, sweep.data, instant.data
+
+        def assert_depth(data, env, depth):
+            assert data.valid.torch[env].all()
+            heights = data.points.torch[env, :, 2]
+            torch.testing.assert_close(heights, torch.full_like(heights, -depth), atol=1e-3, rtol=0.0)
+
+        # The camera reads step 15, in the middle of the third sweep. Then environment 0 resets, and its target drops.
+        for _ in range(15):
+            motion, *_ = step()
+        before = motion.clone()
+        scene.reset(env_ids=[0])
+        pose = target.data.root_link_pose_w.torch[:1].clone()
+        pose[:, 2] -= 0.5
+        target.write_root_pose_to_sim_index(root_pose=pose, env_ids=torch.tensor([0], device=sim.device))
+        motion = camera.data.output["motion_vectors"].torch
+        assert not motion[0].any()
+        torch.testing.assert_close(motion[1], before[1], atol=0.0, rtol=0.0)
+
+        for count in range(1, 10):
+            motion, swept, scanned = step()
+            assert (motion.abs().amax(dim=(1, 2, 3)) > 0.01).all()
+            # An instant scan fires every ray at the end of its step, so the first scan after the reset is clean.
+            assert_depth(scanned, 0, 3.0)
+            assert_depth(scanned, 1, 2.5)
+            assert_depth(swept, 1, 2.5)
+            # The first step after the reset ends at step 16, so the first clean sweep of environment 0 is the one from
+            # step 18 to step 24.
+            if count < 9:
+                assert not swept.valid.torch[0].any()
+        assert_depth(swept, 0, 3.0)
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
+@pytest.mark.ov
+@pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
 def test_referenced_lidar_follows_authored_mount():
     """A referenced lidar scans from its translated and tilted mount as the parent moves."""
     from isaaclab_ov.physics import OvPhysxCfg
