@@ -5,7 +5,7 @@
 
 """Package for externally contributed components for Isaac Lab.
 
-This package provides externally contributed components for Isaac Lab, such as multirotors.
+This package provides externally contributed components for Isaac Lab, such as tactile sensors.
 These components are not part of the core Isaac Lab framework yet, but are planned to be added
 in the future. They are contributed by the community to extend the capabilities of Isaac Lab.
 """
