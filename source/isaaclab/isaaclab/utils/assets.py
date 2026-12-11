@@ -35,6 +35,7 @@ from typing import Any, Literal, NotRequired, TypedDict
 from urllib.parse import urlparse
 
 import ovstorage
+from filelock import FileLock
 
 from ..paths import ISAACLAB_ROOT
 from . import asset_cache
@@ -588,29 +589,45 @@ def _fetch(url: str) -> ovstorage.LocalDelegate | asset_cache.DownloadedFile:
 def _save(url: str, download_dir: str, force_download: bool) -> str:
     """Save an independent copy of ``url`` in ``download_dir``, keeping a saved copy of the server's version.
 
+    Saves of one copy, in this process or in others, take turns, so the copy holds the latest version fetched.
+
     Raises:
         FileNotFoundError: When the server does not have the file.
-        RuntimeError: When the download fails and no copy was saved before.
+        RuntimeError: When the download fails, unless the server cannot be reached and a copy was saved before.
     """
     target = os.path.join(download_dir, _mirror_path(url))
-    try:
-        content = asset_cache.fetch(url, _connection(url))
-    except ovstorage.NotFoundError as exc:
-        raise FileNotFoundError(f"Unable to find the file: {url}") from exc
-    except ovstorage.Error as exc:
-        if not os.path.isfile(target):
-            raise RuntimeError(f"Unable to copy file: '{url}' ({exc})") from exc
-        logger.warning(
-            "Asset server did not respond for '%s'. Using the saved copy at '%s', which may be out of date.",
-            url,
-            target,
-        )
-    else:
-        with content:
-            if force_download or not os.path.isfile(target) or not filecmp.cmp(target, content.path, shallow=False):
-                _copy_atomically(content.path, target)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with FileLock(f"{target}.lock"):
+        try:
+            content = asset_cache.fetch(url, _connection(url))
+        except ovstorage.NotFoundError as exc:
+            raise FileNotFoundError(f"Unable to find the file: {url}") from exc
+        except ovstorage.Error as exc:
+            # a saved copy stands in for the server only while the server cannot be reached
+            if not os.path.isfile(target) or not _server_unreachable(url):
+                raise RuntimeError(f"Unable to copy file: '{url}' ({exc})") from exc
+            logger.warning(
+                "Asset server did not respond for '%s'. Using the saved copy at '%s', which may be out of date.",
+                url,
+                target,
+            )
+        else:
+            with content:
+                if force_download or not os.path.isfile(target) or not filecmp.cmp(target, content.path, shallow=False):
+                    _copy_atomically(content.path, target)
     _ASSET_SOURCES[os.path.abspath(target)] = (url, download_dir)
     return target
+
+
+def _server_unreachable(url: str) -> bool:
+    """Whether the server holding ``url`` cannot be reached at the moment."""
+    try:
+        asset_cache.stat(url, _connection(url))
+    except ovstorage.TransientBucketError:
+        return True
+    except ovstorage.Error:
+        return False
+    return False
 
 
 def _copy_atomically(source: str, target: str) -> None:

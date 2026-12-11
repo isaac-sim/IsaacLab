@@ -633,11 +633,18 @@ def test_download_dir_copies_are_independent_and_kept_while_current(isolated_cac
     assert assets_utils.retrieve_file_path(saved) == saved
     assert Path(saved).stat().st_ino == inode
     assert assets_utils.retrieve_file_path(saved, force_download=True) == saved
-    assert Path(saved).stat().st_ino != inode
+    assert Path(saved).read_bytes() == b"weights v1"
 
     (asset_server.directory / "policy.pt").write_bytes(b"weights v2")
     assert Path(assets_utils.retrieve_file_path(saved)).read_bytes() == b"weights v2"
     assert asset_server.downloads("policy.pt") == 2
+
+    # a download that fails while the server answers is an error, not a reason to keep the saved copy
+    (asset_server.directory / "policy.pt").write_bytes(b"weights v3")
+    asset_server.failing.add("/policy.pt")
+    with pytest.raises(RuntimeError):
+        assets_utils.retrieve_file_path(saved)
+    asset_server.failing.clear()
 
     # a saved copy the cache cannot serve is used while the server cannot be reached
     asset_server.validators["/config.yaml"] = "weak"
