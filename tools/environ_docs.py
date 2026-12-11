@@ -160,43 +160,10 @@ class EnvironmentDocRow:
     workflow: str
     rl_libraries: dict[str, list[str]]
     presets: dict[PresetTarget, list[str]] | None
-    supports_warp_frontend: bool = False
     pretrained_checkpoint_preset_compatibility: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # Each launchable selector combination carries the extras required by its resolved config.
     run_extras: dict[tuple[str | None, str | None, str | None], tuple[str, ...]] = field(default_factory=dict)
-    # None reuses all domain presets; an empty tuple allows only the default.
-    warp_presets: tuple[str, ...] | None = None
     training_checkpoint_libraries: tuple[str, ...] = ()
-
-
-def _supports_warp_frontend(
-    task_name: str,
-    workflow: str,
-    presets: dict[PresetTarget, list[str]] | None,
-    domain_preset: str | None = None,
-) -> bool:
-    """Return whether a task configuration can run through ``--frontend warp``."""
-    # MDP2 environments compile their own Warp step; the frontend builds manager-based and direct environments.
-    if workflow == "MDP2" or presets is None or "newton_mjwarp" not in presets.get(PresetTarget.PHYSICS, []):
-        return False
-
-    try:
-        from isaaclab_experimental.deprecated.envs.frontend import FrontendIncompatibleError, WarpFrontend
-
-        from isaaclab_tasks.utils import resolve_task_config
-
-        overrides = ("physics=newton_mjwarp",)
-        if domain_preset is not None:
-            overrides += (f"presets={domain_preset}",)
-        cfg, _ = resolve_task_config(task_name, "", overrides=overrides)
-        if workflow == "Direct":
-            try:
-                return WarpFrontend._resolve_direct_warp_class(task_name, cfg) is not None
-            except FrontendIncompatibleError:
-                return False
-        return WarpFrontend.check_compatibility(cfg) is None
-    except (ImportError, gym.error.Error):
-        return False
 
 
 def is_training_task(task_id: str) -> bool:
@@ -740,26 +707,14 @@ def collect_environment_doc_rows(
         if default_checkpoint_presets:
             checkpoint_preset_compatibility["*"] = default_checkpoint_presets
 
-        workflow = get_workflow(spec.entry_point)
-        supports_warp_frontend = _supports_warp_frontend(spec.id, workflow, preset_map)
-        warp_presets = None
-        if supports_warp_frontend and visible_domain_presets:
-            domain_presets = tuple(sorted(visible_domain_presets))
-            compatible_presets = tuple(
-                name for name in domain_presets if _supports_warp_frontend(spec.id, workflow, preset_map, name)
-            )
-            if compatible_presets != domain_presets:
-                warp_presets = compatible_presets
         rows.append(
             EnvironmentDocRow(
                 task_name=spec.id,
-                workflow=workflow,
+                workflow=get_workflow(spec.entry_point),
                 rl_libraries=agents,
                 presets=preset_map,
-                supports_warp_frontend=supports_warp_frontend,
                 pretrained_checkpoint_preset_compatibility=checkpoint_preset_compatibility,
                 run_extras=run_extras,
-                warp_presets=warp_presets,
                 training_checkpoint_libraries=training_checkpoint_libraries,
             )
         )
@@ -849,14 +804,12 @@ def render_environment_browser_task_rows(
         default_algorithms = {"skrl": "MAPPO"} if "MAPPO" in row.rl_libraries.get("skrl", []) else {}
         optional_values = [
             preview_image,
-            row.supports_warp_frontend,
             row.pretrained_checkpoint_preset_compatibility,
             default_algorithms,
             {"|".join(name or "" for name in run): extras for run, extras in row.run_extras.items()},
-            row.warp_presets,
             row.training_checkpoint_libraries,
         ]
-        optional_defaults = ["", False, {}, {}, {}, None, ()]
+        optional_defaults = ["", {}, {}, {}, ()]
         last_value = next(
             (
                 index
