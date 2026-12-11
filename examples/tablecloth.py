@@ -1354,7 +1354,7 @@ def main() -> None:
             if isinstance(cfg, CameraCfg):
                 scene.sensors[name] = instantiate(cfg, sim)
             elif name not in ("robot", "cloth", "bowl", "glass", "fork"):
-                scene.extras[name] = instantiate(cfg)
+                scene.extras[name] = instantiate(cfg, sim)
         contact_hook = partial(_prepare_contacts, device=sim.device, mesh_sdf_cache={})
         with newton_builder_world_hook(contact_hook):
             cloner.replicate(plan)

@@ -146,8 +146,8 @@ def test_directly_spawned_camera_drives_rtx_window():
     with launch_simulation(sim_cfg, {"visualizer": ["newton"], "device": "cuda:0"}):
         sim = sim_utils.SimulationContext(sim_cfg)
         with ReplicateSession((target_cfg, light_cfg, camera_cfg), num_clones=3, env_spacing=0.0):
-            instantiate(target_cfg)
-            instantiate(light_cfg)
+            instantiate(target_cfg, sim)
+            instantiate(light_cfg, sim)
             camera = instantiate(camera_cfg, sim)
         sim.reset()
         visualizer = sim.visualizers[0]

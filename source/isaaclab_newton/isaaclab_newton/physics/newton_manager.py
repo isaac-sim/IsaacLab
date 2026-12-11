@@ -561,7 +561,7 @@ class NewtonManager(PhysicsManager):
 
     def end_freed_owners(self) -> None:
         """End the registrations of freed owners, except while a step is captured; the next step ends them then."""
-        if self.backend is None or not self.backend.device.is_capturing:
+        if self._owners_freed and (self.backend is None or not self.backend.device.is_capturing):
             super().end_freed_owners()
 
     def _end_registrations(self, ends: Callable[[weakref.ref], bool]) -> None:
