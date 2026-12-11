@@ -139,7 +139,8 @@ COPY --parents source/*/pyproject.toml ${ISAACLAB_PATH}/
 # The image's package set. Kit ships in the base image, so the teleop stack comes without the
 # ``isaacsim`` wheel; ``teleop`` itself is left exactly as tuned. ``optix`` adds the OptiX backend
 # of ``renderer=newton_optix`` on x86-64 and arm64; it needs NVIDIA driver R590 or newer.
-ARG IMAGE_EXTRAS="--extra sb3 --extra skrl --extra rl-games --extra rsl-rl --extra viser --extra rerun --extra mimic --extra teleop --extra test --extra tetrahedralization --extra ov --extra fovi --extra newton-neural --extra optix"
+# Release multi-GPU unit tests use this Kit image and exercise LEAPP export on non-default GPUs.
+ARG IMAGE_EXTRAS="--extra sb3 --extra skrl --extra rl-games --extra rsl-rl --extra viser --extra rerun --extra mimic --extra teleop --extra test --extra tetrahedralization --extra ov --extra fovi --extra newton-neural --extra optix --extra leapp"
 
 # The venv is group-writable, not world-writable: CI runs the image as the runner's uid with
 # ``--group-add 1000`` (the isaaclab group) and installs test-only packages into the venv.
