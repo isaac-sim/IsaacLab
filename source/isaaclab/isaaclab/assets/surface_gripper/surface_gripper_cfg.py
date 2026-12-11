@@ -43,10 +43,17 @@ class SurfaceGripperCfg(AssetBaseCfg):
     """Newton payload-body expression. All eligible boxes are candidates by default."""
 
     tool_offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    """Newton pad-center translation in the tool frame [m]; local +Z points toward payloads."""
+    """Newton pad-center translation in the tool frame [m]."""
 
     pad_spacing: float = 0.007
     """Newton pad-center offsets from the tool center along local X and Y [m]."""
 
     pad_radius: float = 0.004
     """Newton pad radius [m]."""
+
+    tool_rotation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    """Newton pad-frame rotation (x, y, z, w) relative to the tool frame.
+
+    Pads face the pad frame's local +Z, which is the tool's local +Z by default. :attr:`tool_offset` is
+    not rotated.
+    """

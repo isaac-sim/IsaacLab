@@ -219,6 +219,12 @@ class SurfaceGripper(BaseSurfaceGripper):
                 raise ValueError(f"Surface-gripper {name} must be finite and positive.")
         if len(cfg.tool_offset) != 3 or not all(math.isfinite(value) for value in cfg.tool_offset):
             raise ValueError("Surface-gripper tool_offset must contain three finite values.")
+        if (
+            len(cfg.tool_rotation) != 4
+            or not all(math.isfinite(value) for value in cfg.tool_rotation)
+            or not math.isclose(math.hypot(*cfg.tool_rotation), 1.0, abs_tol=1e-4)
+        ):
+            raise ValueError("Surface-gripper tool_rotation must be a unit quaternion (x, y, z, w).")
         if cfg.spawn is not None:
             raise NotImplementedError(
                 "Newton surface grippers attach to existing tool bodies; configure robot spawning separately."
@@ -423,7 +429,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         builder = SurfaceGripperBuilder()
         for world, bodies in enumerate(tool_bodies):
             gripper = NewtonSurfaceGripper(
-                bodies[0], wp.transform(self.cfg.tool_offset, wp.quat_identity()), world=world
+                bodies[0], wp.transform(self.cfg.tool_offset, wp.quat(*self.cfg.tool_rotation)), world=world
             )
             # Four compliant pads share each payload. These fixed hardware gains
             # keep the 30 g / 40 mm parcel stable at 120 Hz; the 200 g parcel's
