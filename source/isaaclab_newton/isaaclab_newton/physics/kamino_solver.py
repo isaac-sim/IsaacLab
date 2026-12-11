@@ -11,7 +11,7 @@ import logging
 from typing import TYPE_CHECKING
 
 import warp as wp
-from newton import CollisionPipeline, Contacts, Model, State
+from newton import CollisionPipeline, Model, State
 from newton.solvers import SolverKamino
 
 from .newton_solver import NewtonSolver
@@ -72,12 +72,6 @@ class KaminoSolver(NewtonSolver):
         # Moreau detects contacts at the mid-point of every step, so Kamino owns and drives the pipeline.
         pipeline = CollisionPipeline(model, **self.collision_args) if cfg.integrator == "moreau" else None
         return self.solver_class(model, cfg.to_solver_config(), collision_pipeline=pipeline)
-
-    def uses_collision_pipeline(self) -> bool:
-        return self.native.collision_pipeline is None
-
-    def create_contacts(self) -> Contacts | None:
-        return self.native.contacts
 
     def init_state(self, state: State) -> None:
         """Initialize the output state's persistent Kamino buffers; FK initializes the input state."""

@@ -872,8 +872,11 @@ class NewtonBackend:
         self.invalidate_graph()
         model, solver, ops = self.model, self.solver, self.solver_ops
         collision_cfg = self.cfg.collision_cfg
-        if not ops.uses_collision_pipeline():
-            if collision_cfg is not None and solver.collision_pipeline is None:
+        if solver.collision_pipeline is not None:
+            # The solver owns its pipeline, e.g. Kamino's Moreau integrator, and detects into its own contacts.
+            self.contacts = solver.contacts
+        elif not ops.uses_collision_pipeline():
+            if collision_cfg is not None:
                 raise ValueError(
                     f"NewtonCfg.collision_cfg cannot be set while {type(solver).__name__} does not use Newton's"
                     " collision pipeline. Remove collision_cfg, or configure the solver to use the pipeline (e.g."
@@ -887,9 +890,9 @@ class NewtonBackend:
                     soft_contact_max=0,
                     device=self.device,
                 )
-        elif self.collision_pipeline is None:
-            self.collision_pipeline = ops.create_collision_pipeline(**self._collision_args())
-        if self.collision_pipeline is not None:
+        else:
+            if self.collision_pipeline is None:
+                self.collision_pipeline = ops.create_collision_pipeline(**self._collision_args())
             self.contacts = self.collision_pipeline.contacts()
         if self.contacts is not None:
             ops.prepare_contacts(self.contacts, self.collision_pipeline)

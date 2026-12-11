@@ -388,7 +388,7 @@ def test_reset_lets_consumers_bind_each_new_backend_before_the_solver_exists(mon
         pytest.param(FeatherstoneSolverCfg, newton.solvers.SolverFeatherstone, True, id="featherstone"),
         pytest.param(SteelSolverCfg, newton.solvers.SolverSteel, True, id="steel"),
         pytest.param(KaminoPADMMSolverCfg, SolverKamino, True, id="kamino"),
-        pytest.param(P(KaminoPADMMSolverCfg, integrator="moreau"), SolverKamino, True, id="kamino_moreau"),
+        pytest.param(P(KaminoPADMMSolverCfg, integrator="moreau"), SolverKamino, False, id="kamino_moreau"),
         pytest.param(P(MPMSolverCfg, max_iterations=2, voxel_size=0.05), SolverImplicitMPM, False, id="mpm"),
     ],
 )
@@ -444,8 +444,10 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
         backend = sim.backend_manager.backend
         assert isinstance(sim.backend_manager, NewtonManager)
         assert isinstance(backend.solver, solver_cls)
-        # Kamino's Moreau integrator owns its pipeline; other solvers use the backend's.
-        assert ((backend.collision_pipeline or backend.solver.collision_pipeline) is not None) is collision_pipeline
+        assert (backend.collision_pipeline is not None) is collision_pipeline
+        # Kamino's Moreau integrator owns its pipeline instead of the backend.
+        moreau = getattr(solver_cfg, "integrator", None) == "moreau"
+        assert (backend.solver.collision_pipeline is not None) is moreau
 
 
 def test_step_after_a_hard_reset_never_reads_the_old_model():
@@ -507,7 +509,9 @@ def _recording_backend(
 
     class RecordingSolver(NewtonSolver):
         def build(self, model, mode, env_template):
-            return SimpleNamespace(notify_model_changed=lambda flags: events.append(("notify", flags)))
+            return SimpleNamespace(
+                collision_pipeline=None, notify_model_changed=lambda flags: events.append(("notify", flags))
+            )
 
         def supports_capture(self):
             return captures

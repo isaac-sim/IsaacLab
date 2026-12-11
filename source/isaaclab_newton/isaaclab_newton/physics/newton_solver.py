@@ -147,7 +147,7 @@ class NewtonSolver:
         mode: wp.DeterministicMode,
         env_template: str | None = None,
         collision_args: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         """Build Newton's solver.
 
         Args:

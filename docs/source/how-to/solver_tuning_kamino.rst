@@ -78,8 +78,8 @@ Choose and size collision handling
 Kamino takes its contacts from Newton's collision pipeline, which
 :class:`~isaaclab_newton.physics.NewtonCollisionPipelineCfg` configures. Size
 it only from observed capacity failures, missing contacts, or warnings, and use
-that generated API for the exact controls. Collision capacity cannot correct invalid geometry or reset
-penetration.
+that generated API for the exact controls. Collision capacity cannot correct
+invalid geometry or reset penetration.
 
 Tune timestep and substeps
 --------------------------
