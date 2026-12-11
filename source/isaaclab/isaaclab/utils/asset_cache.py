@@ -321,7 +321,7 @@ class AssetLease(contextlib.ExitStack):
         A delegate's cached copy is linked, and the lease takes over the delegate. A downloaded file is linked or copied
         and then closed. Presenting the cached copy a source already has in this lease closes the delegate and returns
         the earlier file; another revision of the source, or a file whose path is taken, is presented in a directory of
-        its own.
+        its own. When the file cannot be presented, the delegate or download is closed.
 
         Args:
             content: Delegate leasing the cached copy, or a downloaded file the cache does not keep.
@@ -341,17 +341,20 @@ class AssetLease(contextlib.ExitStack):
             if presented is not None and cached and presented[1] == cached:
                 content.close()
                 return presented[0]
-            path = self._get_directory() / relative_path
-            # never write over a presented file: it may be a link to a cached copy
-            if presented is not None or os.path.lexists(path):
-                path = self._get_directory() / uuid.uuid4().hex / relative_path
-            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                path = self._get_directory() / relative_path
+                # never write over a presented file: it may be a link to a cached copy
+                if presented is not None or os.path.lexists(path):
+                    path = self._get_directory() / uuid.uuid4().hex / relative_path
+                path.parent.mkdir(parents=True, exist_ok=True)
+                _link_or_copy(content.path, path)
+            except BaseException:
+                content.close()
+                raise
             if cached:
                 self.enter_context(content)
-                _link_or_copy(cached, path)
             else:
-                with content:
-                    _link_or_copy(content.path, path)
+                content.close()
             self._presented[source] = (str(path), cached)
         self.register(str(path), source)
         return str(path)

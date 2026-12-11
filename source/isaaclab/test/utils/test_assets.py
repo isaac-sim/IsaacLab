@@ -616,6 +616,24 @@ def test_presenting_a_file_never_writes_over_a_cached_copy(isolated_cache, asset
         assert not Path(download.path).exists()
 
 
+def test_a_file_that_cannot_be_presented_is_released(isolated_cache, asset_server, tmp_path, monkeypatch):
+    """A download the lease fails to present does not stay behind."""
+    spool = tmp_path / "spool"
+    spool.mkdir()
+    monkeypatch.setenv("TMPDIR", str(spool))
+    (asset_server.directory / "robot.urdf").write_text("<robot/>")
+    asset_server.validators["/robot.urdf"] = "weak"
+    url = f"{asset_server.url}/robot.urdf"
+    connection = ("http", {"prefix": f"{asset_server.url}/", "root_url": f"{asset_server.url}/"})
+
+    with asset_cache.AssetLease() as lease:
+        lease.present(asset_cache.fetch(url, connection), "robot.urdf", url)
+        # the presented file takes the place of the directory the second file needs
+        with pytest.raises(OSError):
+            lease.present(asset_cache.fetch(url, connection), "robot.urdf/inner.urdf", f"{url}?inner")
+        assert list(spool.iterdir()) == []
+
+
 def test_download_dir_copies_are_independent_and_kept_while_current(isolated_cache, asset_server, tmp_path, caplog):
     """Copies saved in a download directory are the caller's own files, refreshed only when the server's differs."""
     (asset_server.directory / "policy.pt").write_bytes(b"weights v1")
