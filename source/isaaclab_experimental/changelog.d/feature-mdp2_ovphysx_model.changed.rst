@@ -44,5 +44,6 @@
   :func:`~isaaclab.envs.mdp.events.actuator_group_gains`, as MDP1 does, and so to leave the joints of groups without
   PD gains, such as actuator networks, unchanged instead of raising.
 * Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_material` to write through the physics
-  backend's ``RigidBodyMaterialWriter``, which MDP1's backend event implementations share, and to take the simulation
-  from the scene data's new :attr:`~isaaclab_experimental.mdp2.SceneData.sim` instead of the simulation singleton.
+  backend's ``RigidBodyMaterialWriter``, which it selects with :func:`~isaaclab.envs.mdp.events.get_backend_events`
+  as MDP1 does, and to take the simulation from the new ``sim`` of :class:`~isaaclab_experimental.mdp2.SceneData`
+  instead of the simulation singleton.

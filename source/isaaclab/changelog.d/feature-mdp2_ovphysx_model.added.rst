@@ -12,3 +12,5 @@
   :func:`~isaaclab.envs.mdp.events.actuator_group_gains`, which resolve the actuator groups that have PD gains and
   read each group's gains where it keeps them, for :class:`~isaaclab.envs.mdp.events.randomize_actuator_gains` and
   its MDP2 counterpart.
+* Added :func:`~isaaclab.envs.mdp.events.get_backend_events`, which selects the physics backend's event
+  implementations from a simulation, for MDP1's backend-dispatched events and MDP2's.

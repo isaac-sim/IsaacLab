@@ -19,7 +19,7 @@ import torch
 import warp as wp
 
 from isaaclab.actuators import ActuatorBase
-from isaaclab.envs.mdp.events import _get_backend_events, actuator_gain_groups, actuator_group_gains
+from isaaclab.envs.mdp.events import actuator_gain_groups, actuator_group_gains, get_backend_events
 from isaaclab.utils import math as math_utils
 
 from ..eager import TermContext
@@ -556,7 +556,7 @@ def _init_rigid_body_material(ctx: TermContext, **params) -> None:
     backend's event implementations."""
     sim = ctx.scene_data.sim
     body_ids = ctx.inputs["body_ids"].tolist()
-    ctx.cache["writer"] = _get_backend_events(sim).RigidBodyMaterialWriter(sim, ctx.entity("body_ids"), body_ids)
+    ctx.cache["writer"] = get_backend_events(sim).RigidBodyMaterialWriter(sim, ctx.entity("body_ids"), body_ids)
 
 
 def _randomize_rigid_body_material(

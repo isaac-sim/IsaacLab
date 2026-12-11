@@ -242,7 +242,7 @@ class randomize_rigid_body_material(ManagerTermBase):
                 "Contact stiffness must be positive: zero means rigid contact on PhysX and zero spring stiffness "
                 "on Newton. Use a custom event for engine-specific zero stiffness."
             )
-        self._impl = _get_backend_events(env.sim).randomize_rigid_body_material(cfg, env)
+        self._impl = get_backend_events(env.sim).randomize_rigid_body_material(cfg, env)
 
     def __call__(
         self,
@@ -599,7 +599,7 @@ class randomize_rigid_body_collider_offsets(ManagerTermBase):
                 f" '{self.asset_cfg.name}' with type: '{type(self.asset)}'."
             )
 
-        self._impl = _get_backend_events(env.sim).randomize_rigid_body_collider_offsets(cfg, env)
+        self._impl = get_backend_events(env.sim).randomize_rigid_body_collider_offsets(cfg, env)
 
     def __call__(
         self,
@@ -650,7 +650,7 @@ class randomize_physics_scene_gravity(ManagerTermBase):
             env: Environment owning this term.
         """
         super().__init__(cfg, env)
-        self._impl = _get_backend_events(env.sim).randomize_physics_scene_gravity(cfg, env)
+        self._impl = get_backend_events(env.sim).randomize_physics_scene_gravity(cfg, env)
 
     def __call__(
         self,
@@ -2001,8 +2001,18 @@ def _validate_randomization_params(
             raise ValueError(f"{name}: {first_name} must be {bound} when using the 'scale' operation (got {first}).")
 
 
-def _get_backend_events(sim: SimulationContext) -> ModuleType:
-    """Select event implementations from the simulation's resolved physics configuration."""
+def get_backend_events(sim: SimulationContext) -> ModuleType:
+    """Select event implementations from the simulation's resolved physics configuration.
+
+    Args:
+        sim: The simulation.
+
+    Returns:
+        The physics backend's event module, such as :mod:`isaaclab_newton.envs.mdp.events`.
+
+    Raises:
+        NotImplementedError: If the physics backend has no event implementations.
+    """
     physics_cfg = sim.cfg.physics
     # Task-specific subclasses may live outside the backend package.
     physics_cfg_modules = {cls.__module__.split(".")[0] for cls in type(physics_cfg).__mro__}
