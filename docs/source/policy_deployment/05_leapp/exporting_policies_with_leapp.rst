@@ -214,9 +214,8 @@ backend-specific and launcher arguments (see :func:`~isaaclab.app.add_launcher_a
      - Name for the exported graph and output directory.
    * - ``--export_method``
      - ``onnx-dynamo``
-     - Select the export backend based on the artifact format you need. ``onnx-dynamo`` is the
-       recommended default; the other choices are optional. If one backend does not support your
-       model, try another. see the
+     - Use ``onnx-dynamo`` by default, or ``onnx-torchscript`` for the alternative ONNX exporter.
+       For other artifact formats, see the
        `LEAPP export guide <https://nvidia-isaac.github.io/leapp/guides/export.html>`__
        for options and guidance.
    * - ``--export_save_path``
@@ -317,7 +316,7 @@ Use the default ``onnx-dynamo`` backend unless your
 downstream runtime or workflow requires another format. Backend support can vary by model, so if
 one backend fails, try another backend that produces an acceptable artifact format.
 
-For details on ONNX, JIT, and PT2 export formats, see the
+For details on ONNX and PT2 export formats, see the
 `LEAPP export guide <https://nvidia-isaac.github.io/leapp/guides/export.html>`__.
 
 
