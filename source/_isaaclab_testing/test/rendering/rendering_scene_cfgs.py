@@ -57,11 +57,7 @@ from isaaclab.utils.math import (
 from isaaclab_assets.robots.cartpole import CARTPOLE_CFG
 from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG
 from isaaclab_assets.robots.kuka_allegro import KUKA_ALLEGRO_CFG
-from isaaclab_assets.robots.shadow_hand import (
-    SHADOW_HAND_FRICTION_REPLACEMENTS,
-    SHADOW_HAND_NEWTON_CFG,
-    SHADOW_HAND_PHYSX_CFG,
-)
+from isaaclab_assets.robots.shadow_hand import SHADOW_HAND_NEWTON_CFG, SHADOW_HAND_PHYSX_CFG
 
 
 @configclass
@@ -469,7 +465,6 @@ _KUKA_TABLE = RigidObjectCfg(
 _KUKA_GROUND = AssetBaseCfg(
     prim_path="/World/GroundPlane",
     spawn=sim_utils.GroundPlaneCfg(color=(1.0, 1.0, 1.0)),
-    collision_group=-1,
 )
 _KUKA_CAMERA = CameraCfg(
     prim_path="{ENV_REGEX_NS}/Camera",
@@ -942,11 +937,7 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
         return RenderingSceneSpec(
             cfg=cfg,
             expected_instances={f"/World/envs/env_{env_id}/object": "cube" for env_id in range(4)},
-            physics_cfg=(
-                OvPhysxCfg(legacy_joint_friction_replacements=SHADOW_HAND_FRICTION_REPLACEMENTS)
-                if physics == "ovphysx"
-                else None
-            ),
+            physics_cfg=OvPhysxCfg() if physics == "ovphysx" else None,
             image_max_diff_pct=5.0,
             dt=1.0 / 120.0,
         )

@@ -281,6 +281,13 @@ class NewtonWarpRenderer(BaseRenderer):
         sim.requires_usd_stage |= requires_stage
         sim.requires_newton_model |= requires_model
 
+    is_reset_graphable = True
+
+    @property
+    def is_graphable(self) -> bool:
+        """Whether a CUDA graph can record :meth:`render`: OptiX refits on the host."""
+        return not isinstance(self.cfg, NewtonOptixRendererCfg)
+
     def initialize(self) -> None:
         """Acquire the clone-built native resource and bind its SDP layout."""
         self.backend = self._sim.get_or_create_backend(self.newton_cfg)

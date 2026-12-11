@@ -85,36 +85,16 @@ End-of-replay termination:
     again. The USD stage is loaded only once.
 
 Stats output:
-    For Kit, the wall-clock deltas between successive ``env.sim.render()`` calls
-    produced during the active window are recorded as a per-rendered-frame
-    interval series (N gated renders produce N-1 samples). Pre-START
-    render-only frames, warmup ticks, and post-quit render-only
-    spin-down are excluded so the numbers reflect the steady-state
-    replay workload rather than agent bookkeeping overhead. Per-run samples are summarised into mean / p50 / p90 /
-    p95 / p99 / min / max / stddev (under ``cpu_frame_time_ms``) plus
-    derived FPS metrics (under ``fps``). Both blocks are reported on
-    a **per-render** basis -- ``cpu_frame_time_ms`` is the wall time
-    between rendered frames and ``fps`` is the render rate, matching
-    what the simulator's HUD shows and what the headset wearer /
-    spectator actually perceives during real-time teleop. The two
-    blocks stay self-consistent: ``fps.mean`` equals ``1000 /
-    cpu_frame_time_ms.mean`` (harmonic mean of FPS = total frames /
-    total step time). Each interval is the wall-clock delta between
-    successive ``env.sim.render`` calls, so a run needs at least two
-    rendered frames during the active window to contribute. The agent
-    asserts this per-run inside :func:`_run_single_replay`: if a run
-    stepped the env but produced no usable intervals (0 or 1 renders
-    -- typically the sim is not rendering, or the active window closed
-    too quickly), it raises ``RuntimeError`` immediately, so the
-    remaining replays never start and no stdout summary or JSON file
-    is written. Partial reports are never emitted: CI relies on
-    "no JSON output" as an unambiguous failure signal.
-    Every replay reports ``control_frame_time_ms``, measured between
-    successive completed control steps. OVXR replay also reports
-    ``render_frame_time_ms``, measured between successful frame submissions
-    on the render worker during the active replay window. Kitless replay
-    leaves Kit's ``cpu_frame_time_ms`` and ``fps`` series empty. Without
-    ``--ovxr``, the OVXR render series is also empty.
+    Every replay reports ``control_frame_time_ms``, measured between successive
+    completed control steps. OVXR replay also reports ``render_frame_time_ms``,
+    measured between successful submissions on the render worker during the
+    active replay window. Replays without OVXR leave that series empty.
+
+    The existing ``cpu_frame_time_ms`` and ``fps`` fields describe the cadence of
+    application render calls during active replay. Replays without an application
+    render loop leave those fields empty. Each timing series needs at least two
+    events to produce an interval. Per-run summaries include the mean, percentiles,
+    minimum, maximum, standard deviation, and sample count.
 
     Each active iteration also emits one ``GpuStatsProvider.sample()``
     call. The default :class:`NvmlGpuStatsProvider` snapshots GPU
@@ -216,15 +196,9 @@ Exit codes:
     * ``2`` -- one or more runs hit ``--max_replay_duration_s``.
 
 Warmup:
-    Before stepping the env, the agent waits deterministically for the
-    simulator to finish loading the USD stage by polling
-    ``omni.usd.UsdContext.get_stage_loading_status()`` until no assets
-    are pending (bounded by ``--max_stage_load_wait_s`` as a safety net).
-    It then pumps a fixed number of additional renderer-settle frames so
-    shaders / articulation views finish warming up before any action
-    lands. ``--replay_start_delay_s`` is available as an optional
-    wall-clock buffer on top of the deterministic wait for hardware
-    that needs more grace. During warmup the agent does not call
+    ``--replay_start_delay_s`` is available as an optional wall-clock
+    buffer, rendered before the first run consumes MCAP frames, for
+    hardware that needs more grace. During warmup the agent does not call
     :meth:`IsaacTeleopDevice.advance`, so ``ReplaySession.update()``
     does not advance through the MCAP.
 
@@ -253,14 +227,11 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import gymnasium as gym
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
 from isaaclab.cli import load_external_tasks
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.envs.utils._manual_success import _prepare_success_term
-from isaaclab.utils import replace
-from isaaclab.utils.version import has_kit
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import parse_env_cfg, setup_preset_cli
@@ -297,8 +268,7 @@ if TYPE_CHECKING:
 def create_isaac_teleop_device(*args, **kwargs) -> "IsaacTeleopDevice":
     """Create the replay's Isaac Capture device.
 
-    The device modules are imported on first use, as in the live agent, so that importing this
-    entrypoint does not load ``omni`` packages before the launcher bootstraps Kit.
+    The device modules are imported on first use, as in the live agent.
     """
     from .. import create_isaac_teleop_device as create
 
@@ -403,22 +373,9 @@ def _build_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.0,
         help=(
-            "Optional wall-clock buffer added on top of the deterministic stage-load wait."
-            " The agent always blocks until omni.usd reports no assets pending and then renders a"
-            " fixed number of settle frames before consuming MCAP frames; this flag inserts an"
-            " additional render-only window after that if the deterministic check is not enough"
-            " for a given hardware/asset combination. Default is 0s -- bump it if you still see"
-            " a race after the deterministic wait."
-        ),
-    )
-    parser.add_argument(
-        "--max_stage_load_wait_s",
-        type=float,
-        default=300.0,
-        help=(
-            "Safety cap on how long to wait for omni.usd to finish loading the stage before"
-            " proceeding anyway. Hit only when something is misconfigured (missing asset, slow"
-            " Nucleus, etc.); a warning is logged and replay continues. Default is 300s."
+            "Optional wall-clock buffer before the first run consumes MCAP frames. This flag inserts a"
+            " render-only window if a given hardware/asset combination needs more time before replay"
+            " starts. Default is 0s."
         ),
     )
     parser.add_argument(
@@ -475,11 +432,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # Enable external camera rendering by default so the replay mimics the production teleop env (perf
     # parity with live camera rendering); ``--disable_external_cameras`` turns it off. The
     # ``--enable_cameras`` CLI flag was removed in Isaac Lab 3.0 (see #6656), so pass the intent to
-    # the launcher; this selects a camera-rendering experience that provides RTX/DLSS.
+    # the launcher.
     # Everywhere else we read ``args_cli.disable_external_cameras`` directly.
     args_cli.enable_cameras = not args_cli.disable_external_cameras
-    # The task's physics, cameras and visualizers decide whether Kit runs; the stage-load wait and the RTX
-    # settings below run only when it does, so headless replay also works on kitless backends.
 
     # Resolve CLI profile names once; runtime construction receives a path or None.
     if args_cli.ovxr and args_cli.cloudxr_env is None:
@@ -547,13 +502,6 @@ class _RunStats:
 
     ``active_iterations`` counts ``env.step`` calls during the active
     window and backs the same-named field in the JSON report.
-
-    ``active_render_calls`` counts gated ``env.sim.render`` invocations.
-    :func:`_assert_run_measured` uses it in its diagnostic message to
-    distinguish "shim never fired" (0 calls) from "rendered only once"
-    (1 call); both are measurement failures because at least two
-    renders are required to produce a usable interval (N renders yield
-    N-1 intervals).
     """
 
     outcome: str = "incomplete"  # "success" | "failure" | "incomplete" | "timeout"
@@ -563,7 +511,6 @@ class _RunStats:
     active_iterations: int = 0
     rejected_action_frames: int = 0
     last_action_rejection: str | None = None
-    active_render_calls: int = 0
     active_duration_s: float = 0.0
     success_step_count: int = 0  # final consecutive-success counter at terminator
     # Filled in at run end from ``GpuStatsProvider.summary()``.
@@ -868,22 +815,6 @@ def _extract_env_perf_cfg(env_cfg) -> dict:
     }
 
 
-def _assert_run_measured(stats: _RunStats, run_index: int) -> None:
-    """Raise ``RuntimeError`` if ``stats`` produced no usable per-render
-    interval samples. See the module docstring for the no-partial-reports
-    rationale; called at the end of :func:`_run_single_replay`.
-    """
-    if stats.active_iterations and not stats.active_frame_times_ms:
-        raise RuntimeError(
-            f"Run {run_index} produced no usable frame intervals: "
-            f"{stats.active_iterations} env.step iterations and "
-            f"{stats.active_render_calls} env.sim.render call(s) -- at least 2 "
-            "renders are required per run. Check that the sim is rendering "
-            "(headless mode with rendering disabled is unsupported). Aborting "
-            "the batch without writing a report."
-        )
-
-
 def _build_report(args, env_cfg, all_runs: list[_RunStats]) -> dict:
     """Build the structured JSON report dict from a list of completed runs."""
     outcomes_count = {"success": 0, "failure": 0, "incomplete": 0, "timeout": 0}
@@ -1156,9 +1087,9 @@ def _prepare_env_cfg(
     sensors other than the selected PiP cameras and rejects a launch that needs
     more than one environment, a stage path other than OVStage, Kit or a local
     visualizer.
-    Without ``--ovxr`` it rejects a launch without Kit for a task that sets
+    Without ``--ovxr`` it rejects a task that sets
     :attr:`~isaaclab_teleop.IsaacTeleopCfg.target_frame_prim_path`, because only
-    Kit or the OVXR session reads that frame.
+    the OVXR session reads that frame.
 
     Args:
         task: Registered task name to load the env config for.
@@ -1203,12 +1134,11 @@ def _prepare_env_cfg(
     configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
     if args_cli.ovxr:
         reject_ovxr_runtime_conflicts(configs, kit_sources)
-    elif not kit_sources and env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.target_frame_prim_path:
+    elif env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.target_frame_prim_path:
         raise ValueError(
             f"Task '{task}' sets isaac_teleop.target_frame_prim_path"
-            f" ({env_cfg.isaac_teleop.target_frame_prim_path!r}), which a replay without Kit can read only"
-            " through the OVXR session. Add --ovxr, or replay this task with Kit (for example with Isaac Sim"
-            " PhysX)."
+            f" ({env_cfg.isaac_teleop.target_frame_prim_path!r}), which only the OVXR session reads."
+            " Add --ovxr."
         )
     if env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.prepare_environment is not None:
         env_cfg.isaac_teleop.prepare_environment(env_cfg)
@@ -1341,43 +1271,12 @@ def _process_success_condition(
     return success_step_count, False
 
 
-_RENDERER_SETTLE_FRAMES: int = 30
-"""Number of additional render frames pumped after the USD stage finishes loading.
-
-The stage-load status flips to ``count_loading == 0`` as soon as every referenced asset
-has been resolved, but the renderer pipeline (shader compilation, articulation-view
-binding, material warm-up) typically needs a few more event-loop ticks to converge. Thirty
-frames at the default render cadence is ~0.5 s on most machines and is deterministic
-per-machine -- unlike a wall-clock delay it does not have to be tuned for hardware.
-Used only when Kit is active.
-"""
-
-
 def _warmup_replay(env: gym.Env, run_index: int, presentation: OvxrPresentation | None) -> None:
-    """Wait for Kit assets or pump the independently owned viewer before input."""
-    # Deterministic warmup is only required on the first run -- once the
-    # stage has been streamed in and the renderer settled, subsequent
-    # runs share the same stage and only need the per-run reset in
-    # ``_run_single_replay``. Skipping it on later runs saves the
-    # renderer-settle frames at the cost of doing nothing measurable (the
-    # wait returns immediately on a fully-loaded stage anyway).
+    """Render the optional ``--replay_start_delay_s`` buffer, through the OVXR viewer if any, before input."""
+    # Only the first run waits; later runs share the same stage and only need the per-run reset.
     if run_index == 0:
-        # Only an active Kit application owns the asynchronous USD loader.
-        # Kitless environments finish their stage construction before this call.
-        if has_kit():
-            from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import wait_for_stage_load
-
-            print("Waiting for USD stage to finish loading...")
-            wait_for_stage_load(args_cli.max_stage_load_wait_s, settle_frames=_RENDERER_SETTLE_FRAMES)
-
-        # Optional extra wall-clock buffer on top of the deterministic
-        # wait. Useful as an escape hatch when the deterministic check
-        # is not enough (e.g. very slow shader compilation paths).
         if args_cli.replay_start_delay_s > 0:
-            print(
-                f"Additional warmup buffer: rendering for {args_cli.replay_start_delay_s:.1f}s"
-                " before consuming MCAP frames."
-            )
+            print(f"Warmup buffer: rendering for {args_cli.replay_start_delay_s:.1f}s before consuming MCAP frames.")
             buffer_start_s = time.monotonic()
             while env.sim.is_running() and time.monotonic() - buffer_start_s < args_cli.replay_start_delay_s:
                 if presentation is not None and presentation.session.shutdown_requested:
@@ -1441,8 +1340,8 @@ def _run_single_replay(  # noqa: C901
         success_term: The original ``success`` termination term (or ``None``);
             forwarded to :func:`_process_success_condition` each frame.
         run_index: Zero-indexed run number within the multi-run batch.
-            Used to gate one-time work (the deterministic stage-load wait
-            only runs on ``run_index == 0``).
+            Used to gate one-time work (the ``--replay_start_delay_s``
+            buffer only runs on ``run_index == 0``).
         total_runs: Total number of runs in the batch; used only for log
             framing ("Replay 1/5: ...").
         teleop_interface: Fresh input device retained by the batch cleanup owner.
@@ -1482,7 +1381,6 @@ def _run_single_replay(  # noqa: C901
     def _timed_sim_render(*args, **kwargs):
         result = _orig_sim_render(*args, **kwargs)
         if sampling_active[0]:
-            stats.active_render_calls += 1
             now = time.perf_counter()
             if last_gated_render_ts[0] is not None:
                 stats.active_frame_times_ms.append((now - last_gated_render_ts[0]) * 1000.0)
@@ -1743,12 +1641,6 @@ def _run_single_replay(  # noqa: C901
         stats.render_frame_times_ms = submitted_frame_timings.finish(last_active_end_s)
     stats.success_step_count = success_step_count
     stats.gpu_stats = gpu_stats_provider.summary()
-
-    # Fail loud before returning so the next replay never starts and
-    # the batch produces no partial report. See _assert_run_measured.
-    # Only Kit runs an application render loop to time.
-    if presentation is None and has_kit():
-        _assert_run_measured(stats, run_index)
     return stats
 
 
@@ -1762,13 +1654,9 @@ def main() -> int:
     multi-run batches start essentially instantly.
 
     Per-replay control flow (see :func:`_run_single_replay` for details):
-        * Pre-loop warmup: ``wait_for_stage_load`` polls
-          ``omni.usd.UsdContext.get_stage_loading_status`` until the
-          simulator reports zero pending assets, then renders a fixed number of
-          settle frames (only on ``run_index == 0`` and only when Kit is
-          active; kitless runs do not import Kit's asset loader). An optional
-          ``--replay_start_delay_s`` buffer can be appended for hardware
-          that needs more grace. ``advance()`` is not called during
+        * Pre-loop warmup: an optional ``--replay_start_delay_s`` buffer
+          (only on ``run_index == 0``) for hardware that needs more
+          grace. ``advance()`` is not called during
           warmup so ``ReplaySession.update`` does not consume MCAP
           frames yet.
         * Main loop: :meth:`IsaacTeleopDevice.advance` returns an action
@@ -1921,26 +1809,15 @@ def _run_replay_batch(
         else:
             cloudxr_launcher = _maybe_launch_cloudxr(args_cli.cloudxr_env, args_cli.auto_launch_cloudxr)
 
-        if has_kit() and (not args_cli.disable_external_cameras or args_cli.kit_visualizer):
-            from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import apply_isaac_rtx_global_settings
-
-            apply_isaac_rtx_global_settings(IsaacRtxRendererGlobalSettingsCfg(antialiasing_mode="DLSS"))
-
         env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
-
-        teleop_cfg = env_cfg.isaac_teleop
-        if recorded_hand_frames is not None and teleop_cfg.retargeting_execution is None:
-            # The frame count ends a run only if every input read consumes exactly one recorded frame,
-            # also with Kit, where a replay otherwise retargets in a pipeline.
-            from isaacteleop.teleop_session_manager import RetargetingExecutionConfig
-
-            teleop_cfg = replace(teleop_cfg, retargeting_execution=RetargetingExecutionConfig(mode="sync"))
 
         for run_idx in range(args_cli.num_replays):
             # Keep the input owner visible to batch cleanup even when its drain fails.
             # CloudXR stays batch-owned so its IPC survives between replay devices.
+            # Unless the task sets ``retargeting_execution``, the replay session retargets
+            # synchronously, so the frame count can end a run.
             teleop_interface = create_isaac_teleop_device(
-                teleop_cfg,
+                env_cfg.isaac_teleop,
                 env_prim_path=env.scene.env_prim_paths[0],
                 sim_device=env.device,
                 callbacks={},

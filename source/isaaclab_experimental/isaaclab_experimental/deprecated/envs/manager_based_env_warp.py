@@ -145,7 +145,7 @@ class ManagerBasedEnvWarp:
         with Timer("[INFO]: Time taken for scene creation", "scene_creation"):
             # set the stage context for scene creation steps which use the stage
             with use_stage(self.sim.stage):
-                self.scene = InteractiveScene(self.cfg.scene)
+                self.scene = InteractiveScene(self.cfg.scene, self.sim)
                 # attach_stage_to_usd_context()
         logger.info(f"Scene manager: {self.scene}")
 
@@ -202,17 +202,8 @@ class ManagerBasedEnvWarp:
         # add timeline event to load managers
         self.load_managers()
 
-        # Wire live plots into all active visualizers and build Kit omni.ui panels when present.
+        # Wire live plots into all active visualizers.
         self.setup_manager_visualizers()
-
-        # extend UI elements
-        # we need to do this here after all the managers are initialized
-        # this is because they dictate the sensors and commands right now
-        if self.sim.has_gui and self.cfg.ui_window_class_type is not None:
-            self._window = self.cfg.ui_window_class_type(self, window_name="IsaacLab")
-        else:
-            # if no window, then we don't need to store the window
-            self._window = None
 
         # initialize observation buffers
         self.obs_buf = {}
@@ -405,9 +396,6 @@ class ManagerBasedEnvWarp:
         }
         for viz in self.sim.visualizers:
             viz.add_live_plots(managers)
-        self.manager_visualizers = {
-            name: mlv for v in self.sim.visualizers for name, mlv in getattr(v, "kit_manager_visualizers", {}).items()
-        }
 
     """
     Operations - MDP.
@@ -611,10 +599,6 @@ class ManagerBasedEnvWarp:
 
             # self.sim.clear_all_callbacks()
             self.sim.clear_instance()
-
-            # destroy the window
-            if self._window is not None:
-                self._window = None
             # update closing status
             self._is_closed = True
 

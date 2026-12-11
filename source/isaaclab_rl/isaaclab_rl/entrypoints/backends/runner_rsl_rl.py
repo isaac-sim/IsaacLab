@@ -32,6 +32,25 @@ class CheckpointedEnv(Protocol):
     def restore(self, saved: dict[str, torch.Tensor]) -> None: ...
 
 
+@runtime_checkable
+class LoggedEnv(Protocol):
+    """An environment whose logs a logger reads once per iteration, as :class:`~isaaclab_experimental.envs.MDP2RLEnv`
+    does: the means of its ``extras["log"]`` over the iteration's steps, and the images that are due."""
+
+    def read_logs(self) -> dict[str, torch.Tensor]: ...
+
+    def read_images(self) -> dict[str, torch.Tensor]: ...
+
+
+def _log_env(runner: OnPolicyRunner, it: int, loss_dict: dict, stats_dict: dict) -> None:
+    """Replace the step logs that the runner's logger kept by their means over the iteration, and add the images."""
+    env = runner.env.unwrapped
+    logs = env.read_logs()
+    if runner.logger.writer is not None:
+        runner.logger.ep_extras[:] = [logs]
+        runner.logger.images.update(env.read_images())
+
+
 class _EnvStateRunner:
     """Runner mixin that keeps the environment's training progress in its checkpoints, as ``infos["env_state"]``."""
 
@@ -80,7 +99,8 @@ def create_rsl_rl_runner(
 
     A cosine learning-rate schedule without ``num_schedule_updates`` spans this run's
     ``max_iterations`` times ``num_updates`` critic updates. For training, the checkpoints of a
-    :class:`CheckpointedEnv` keep its training progress, which loading one restores.
+    :class:`CheckpointedEnv` keep its training progress, which loading one restores, and the logger
+    reads the logs and images of a :class:`LoggedEnv` once per iteration.
 
     Args:
         env: Wrapped RSL-RL vector environment.
@@ -102,7 +122,10 @@ def create_rsl_rl_runner(
     runner_class = resolve_callable(agent_cfg.class_name)
     if not inference and isinstance(env.unwrapped, CheckpointedEnv):
         runner_class = type(runner_class.__name__, (_EnvStateRunner, runner_class), {})
-    return runner_class(env, cfg, log_dir=log_dir, device=agent_cfg.device)
+    runner = runner_class(env, cfg, log_dir=log_dir, device=agent_cfg.device)
+    if not inference and isinstance(env.unwrapped, LoggedEnv):
+        runner.iteration_callbacks.append(_log_env)
+    return runner
 
 
 def rsl_rl_load_cfg(runner: OnPolicyRunner, resume_optimizer_state: bool) -> dict | None:

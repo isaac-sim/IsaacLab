@@ -12,6 +12,7 @@ import logging
 import re
 import warnings
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -48,6 +49,9 @@ from .kernels import (
     write_joint_state_with_sim_ids_kernel,
     write_joint_velocity_with_sim_ids_kernel,
 )
+
+if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
 
 # import logger
 logger = logging.getLogger(__name__)
@@ -88,13 +92,14 @@ class Articulation(BaseArticulation):
     __backend_native_orderings__: tuple[str, ...] = ("physx",)
     """OVPhysX tensor-view order already matches the ``"physx"`` convention."""
 
-    def __init__(self, cfg: ArticulationCfg):
+    def __init__(self, cfg: ArticulationCfg, sim: SimulationContext):
         """Initialize the articulation.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         # the binding manager is created in ``_initialize_impl``; it owns all
         # TensorBinding creation, caching, and the CPU/GPU device policy.
         self._root_view: OvPhysxView | None = None
@@ -521,7 +526,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_link_pose_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
             inputs=[root_pose, env_ids],
-            outputs=[self.data.root_link_pose_w, sim_env_ids],
+            outputs=[self.data._root_link_pose_w.data, sim_env_ids],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -560,7 +565,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_link_pose_to_sim_mask,
             dim=self._num_instances,
             inputs=[root_pose, env_mask_wp],
-            outputs=[self.data.root_link_pose_w],
+            outputs=[self.data._root_link_pose_w.data],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -603,7 +608,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_com_pose_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
             inputs=[root_pose, self.data._backend_body_com_pose_b, env_ids],
-            outputs=[self.data.root_com_pose_w, self.data.root_link_pose_w, sim_env_ids],
+            outputs=[self.data.root_com_pose_w, self.data._root_link_pose_w.data, sim_env_ids],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -643,7 +648,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_com_pose_to_sim_mask,
             dim=self._num_instances,
             inputs=[root_pose, self.data._backend_body_com_pose_b, env_mask_wp],
-            outputs=[self.data.root_com_pose_w, self.data.root_link_pose_w],
+            outputs=[self.data.root_com_pose_w, self.data._root_link_pose_w.data],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -747,7 +752,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_com_velocity_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
             inputs=[root_velocity, env_ids, self._num_bodies],
-            outputs=[self.data.root_com_vel_w, self.data.body_com_acc_w, sim_env_ids],
+            outputs=[self.data._root_com_vel_w.data, self.data.body_com_acc_w, sim_env_ids],
             device=self._device,
         )
         # Let the data class handle the invalidation of velocity-dependent properties.
@@ -791,7 +796,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_com_velocity_to_sim_mask,
             dim=self._num_instances,
             inputs=[root_velocity, env_mask_wp, self._num_bodies],
-            outputs=[self.data.root_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._root_com_vel_w.data, self.data.body_com_acc_w],
             device=self._device,
         )
         # Let the data class handle the invalidation of velocity-dependent properties.
@@ -842,7 +847,12 @@ class Articulation(BaseArticulation):
                 env_ids,
                 self._num_bodies,
             ],
-            outputs=[self.data.root_link_vel_w, self.data.root_com_vel_w, self.data.body_com_acc_w, sim_env_ids],
+            outputs=[
+                self.data.root_link_vel_w,
+                self.data._root_com_vel_w.data,
+                self.data.body_com_acc_w,
+                sim_env_ids,
+            ],
             device=self._device,
         )
         # Let the data class handle the invalidation of velocity-dependent properties.
@@ -892,7 +902,7 @@ class Articulation(BaseArticulation):
                 env_mask_wp,
                 self._num_bodies,
             ],
-            outputs=[self.data.root_link_vel_w, self.data.root_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data.root_link_vel_w, self.data._root_com_vel_w.data, self.data.body_com_acc_w],
             device=self._device,
         )
         # Let the data class handle the invalidation of velocity-dependent properties.
@@ -1257,6 +1267,16 @@ class Articulation(BaseArticulation):
         self._backend_manager.kinematics_dirty = True
         self._backend_manager._scene_data_backend.transforms_timestamp += 1
         self._root_view.set_attribute(TT.DOF_VELOCITY, joint_vel_backend, mask=env_mask_wp)
+
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate the cached data derived from the root and joint state. The caches hold every instance, so the mask
+        does not narrow it.
+
+        Args:
+            env_mask: Environment mask. Shape is (num_instances,).
+        """
+        self._data._reset_pose()
+        self._data._reset_velocity()
 
     """
     Operations - Simulation Parameters Writers.

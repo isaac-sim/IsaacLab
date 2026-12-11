@@ -19,6 +19,8 @@ from ...utils.wrench_composer import WrenchComposer
 from ..asset_base import AssetBase
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .rigid_object_collection_cfg import RigidObjectCollectionCfg
     from .rigid_object_collection_data import RigidObjectCollectionData
 
@@ -53,11 +55,12 @@ class BaseRigidObjectCollection(AssetBase):
     __backend_name__: str = "base"
     """The name of the backend for the rigid object."""
 
-    def __init__(self, cfg: RigidObjectCollectionCfg):
+    def __init__(self, cfg: RigidObjectCollectionCfg, sim: SimulationContext):
         """Initialize the rigid object.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
         pass
 

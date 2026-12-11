@@ -7,12 +7,12 @@
 
 import math
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg
+from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
 import isaaclab.sim as sim_utils
@@ -120,7 +120,7 @@ class DepthPolicyCfg:
 class TerrainPhysicsCfg(PresetCfg):
     """Rigid-body backends at a 2.5 ms solver cadence."""
 
-    physx = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
+    physx = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
     newton_mjwarp = NewtonCfg(
         num_substeps=2,
         solver_cfg=MJWarpSolverCfg(
@@ -142,7 +142,6 @@ class TerrainSceneCfg(InteractiveSceneCfg):
         usd_path=f"{TERRAIN_ASSET_DIR}/platforms.usdc",
         use_terrain_origins=False,
         visual_material=None,
-        collision_group=-1,
         physics_material=sim_utils.PhysxRigidBodyMaterialCfg(
             static_friction=1.0,
             dynamic_friction=1.0,
@@ -182,55 +181,41 @@ class TerrainSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class GranularSceneCfg(TerrainSceneCfg):
-    """Authored PhysX particle beds or standard Newton MPM spawners, with SONIC gains."""
+    """Newton MPM sand and gravel beds, with SONIC gains."""
 
     terrain = replace(
         TerrainSceneCfg().terrain,
         usd_path=f"{TERRAIN_ASSET_DIR}/granular.usdc",
         class_type="isaaclab.terrains.terrain_importer:TerrainImporter",
     )
-    terrain = preset(
-        default=terrain,
-        physx=replace(
-            terrain,
-            usd_path=f"{TERRAIN_ASSET_DIR}/granular_physx.usdc",
-            class_type=f"{__package__}.terrain_env:ParticleTerrainImporter",
-        ),
-    )
     robot = TerrainSceneCfg().robot
     robot.actuators = _sonic_actuators(robot.actuators)
     depth_camera = None
-    sand = preset(
-        default=MPMObjectCfg(
-            prim_path="{ENV_REGEX_NS}/Sand",
-            spawn=MPMGridCfg(
-                lower=(8.25, -0.6, GRANULAR_TOP - 0.03),
-                upper=(11.5, 0.6, GRANULAR_TOP),
-                voxel_size=0.01,
-                particles_per_cell=2,
-                particle_placement="cell_center",
-                jitter=0.002,
-                material=MPMParticleMaterialCfg(density=1600.0, friction=0.6, yield_pressure=1e5),
-                visual_color=(0.70, 0.55, 0.32),
-            ),
+    sand = MPMObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Sand",
+        spawn=MPMGridCfg(
+            lower=(8.25, -0.6, GRANULAR_TOP - 0.03),
+            upper=(11.5, 0.6, GRANULAR_TOP),
+            voxel_size=0.01,
+            particles_per_cell=2,
+            particle_placement="cell_center",
+            jitter=0.002,
+            material=MPMParticleMaterialCfg(density=1600.0, friction=0.6, yield_pressure=1e5),
+            visual_color=(0.70, 0.55, 0.32),
         ),
-        physx=None,
     )
-    gravel = preset(
-        default=MPMObjectCfg(
-            prim_path="{ENV_REGEX_NS}/Gravel",
-            spawn=MPMGridCfg(
-                lower=(5.5, -0.6, GRANULAR_TOP - 0.03),
-                upper=(8.25, 0.6, GRANULAR_TOP),
-                voxel_size=0.01,
-                particles_per_cell=2,
-                particle_placement="cell_center",
-                jitter=0.002,
-                material=MPMParticleMaterialCfg(density=1800.0, friction=0.85, yield_pressure=1e6),
-                visual_color=(0.38, 0.37, 0.34),
-            ),
+    gravel = MPMObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Gravel",
+        spawn=MPMGridCfg(
+            lower=(5.5, -0.6, GRANULAR_TOP - 0.03),
+            upper=(8.25, 0.6, GRANULAR_TOP),
+            voxel_size=0.01,
+            particles_per_cell=2,
+            particle_placement="cell_center",
+            jitter=0.002,
+            material=MPMParticleMaterialCfg(density=1800.0, friction=0.85, yield_pressure=1e6),
+            visual_color=(0.38, 0.37, 0.34),
         ),
-        physx=None,
     )
 
 
@@ -310,6 +295,13 @@ class G1PlatformsEnvCfg(ManagerBasedRLEnvCfg):
         self.scene.robot.init_state.pos = (3.25, 2.15, 1.340)
         self.scene.robot.init_state.rot = (0.0, 0.0, 1.0, 0.0)
 
+    def validate_config(self) -> None:
+        """Check the robot count and the selected physics backend."""
+        if self.scene.num_envs != 1:
+            raise ValueError("The reconstructed courses support one robot per scene.")
+        if not isinstance(self.sim.physics, (OvPhysxCfg, NewtonCfg)):
+            raise ValueError("Select physics=physx or physics=newton_mjwarp.")
+
 
 @configclass
 class G1RampsEnvCfg(G1PlatformsEnvCfg):
@@ -331,7 +323,7 @@ class G1RampsEnvCfg(G1PlatformsEnvCfg):
 
 @configclass
 class G1GranularEnvCfg(G1PlatformsEnvCfg):
-    """SONIC traversal of gravel and sand using MPM or PhysX PBD."""
+    """SONIC traversal of gravel and sand using Newton MPM."""
 
     policy_repo: str = "nvidia/GEAR-SONIC"
     policy_revision: str = "6733128a3d8a523b1418b06bca3cdf61c8b0987f"
@@ -387,6 +379,12 @@ class G1GranularEnvCfg(G1PlatformsEnvCfg):
         collision_cfg=replace(sim.physics.newton_mjwarp.collision_cfg, soft_contact_max=0),
     )
     sim.physics.default = sim.physics.newton_mjwarp
+
+    def validate_config(self) -> None:
+        """Check that Newton MPM simulates the granular beds."""
+        super().validate_config()
+        if not isinstance(self.sim.physics, NewtonCfg):
+            raise ValueError("The granular course needs Newton MPM. Select physics=newton_mjwarp.")
 
     def __post_init__(self) -> None:
         self.scene.robot.init_state.pos = (5.1, 0.0, 1.234)

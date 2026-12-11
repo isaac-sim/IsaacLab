@@ -375,6 +375,10 @@ def find_matching_prims(prim_path_regex: str, stage: Usd.Stage | None = None) ->
         ValueError: If the prim path is not global (i.e: does not start with '/').
     """
     stage = get_current_stage() if stage is None else stage
+    if prim_path_regex.startswith("/") and re.escape(prim_path_regex) == prim_path_regex:
+        # a literal path names at most one prim; look it up instead of walking the stage
+        prim = stage.GetPrimAtPath(prim_path_regex)
+        return [prim] if prim.IsValid() else []
     return list(_iter_matching_prims_in_subtree(prim_path_regex, stage.GetPseudoRoot()))
 
 
@@ -390,7 +394,7 @@ def resolve_prim_path_mapping(
     Source and destination share the relative hierarchy expression; the destination can
     additionally carry an environment selector or occurrence suffix. This is not an arbitrary
     regex-replacement API. Matching uses the whole-path Python regex semantics of
-    :func:`find_matching_prims`; literal sources use an exact lookup. No clone plan is selected.
+    :func:`find_matching_prims`. No clone plan is selected.
 
     Args:
         source_path_regex: Absolute source-root expression to match against the stage.
@@ -410,11 +414,9 @@ def resolve_prim_path_mapping(
     while re.escape(prefix) != prefix:
         prefix = prefix.rpartition("/")[0] or "/"
     expression = source_path_regex[len(prefix) :]
-    sources = find_matching_prims(source_path_regex, stage) if expression else [stage.GetPrimAtPath(prefix)]
+    sources = find_matching_prims(source_path_regex, stage)
     matches = {}
     for source in sources:
-        if not source.IsValid():
-            continue
         source_path = source.GetPath().pathString
         target = destination_path_expr.replace(expression, source_path[len(prefix) :], 1)
         prims = (source,)
@@ -461,7 +463,8 @@ def resolve_matching_prims_from_source(
     stage = get_current_stage()
     plan = SimulationContext.instance().get_clone_plan()
     matches = []
-    if plan is not None:
+    # Only replicated memberships can remap a path. The first slice contains shared assets.
+    if plan is not None and plan.topology.world_prototype_starts[-1] > plan.topology.world_prototype_starts[1]:
         sources = cloner.path.get_asset_prototype_paths(plan)
         templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
             plan, include_world_indices=True
