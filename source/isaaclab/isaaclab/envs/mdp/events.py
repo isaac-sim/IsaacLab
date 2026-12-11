@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Mapping
 from types import ModuleType
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
     from pxr import Usd
 
     from ...assets import Articulation, RigidObject
+    from ...sim import SimulationContext
     from ...terrains import TerrainImporter
     from .. import ManagerBasedEnv
 
@@ -240,7 +242,7 @@ class randomize_rigid_body_material(ManagerTermBase):
                 "Contact stiffness must be positive: zero means rigid contact on PhysX and zero spring stiffness "
                 "on Newton. Use a custom event for engine-specific zero stiffness."
             )
-        self._impl = _get_backend_events(env).randomize_rigid_body_material(cfg, env)
+        self._impl = get_backend_events(env.sim).randomize_rigid_body_material(cfg, env)
 
     def __call__(
         self,
@@ -597,7 +599,7 @@ class randomize_rigid_body_collider_offsets(ManagerTermBase):
                 f" '{self.asset_cfg.name}' with type: '{type(self.asset)}'."
             )
 
-        self._impl = _get_backend_events(env).randomize_rigid_body_collider_offsets(cfg, env)
+        self._impl = get_backend_events(env.sim).randomize_rigid_body_collider_offsets(cfg, env)
 
     def __call__(
         self,
@@ -648,7 +650,7 @@ class randomize_physics_scene_gravity(ManagerTermBase):
             env: Environment owning this term.
         """
         super().__init__(cfg, env)
-        self._impl = _get_backend_events(env).randomize_physics_scene_gravity(cfg, env)
+        self._impl = get_backend_events(env.sim).randomize_physics_scene_gravity(cfg, env)
 
     def __call__(
         self,
@@ -659,6 +661,54 @@ class randomize_physics_scene_gravity(ManagerTermBase):
         distribution: Literal["uniform", "log_uniform", "gaussian"] = "uniform",
     ) -> None:
         self._impl(env, env_ids, gravity_distribution_params, operation, distribution)
+
+
+def actuator_gain_groups(collection: Mapping[str, Any]) -> dict[str, slice | torch.Tensor]:
+    """Return the joint indices of the actuator groups that have PD gains, by group name.
+
+    These are the implicit groups, whose gains the articulation keeps, the groups that Newton executes, whose gains
+    their drives keep, and the :class:`~isaaclab.actuators.IdealPDActuator` groups, which keep their own. Other groups,
+    such as actuator networks, have none.
+
+    Args:
+        collection: The articulation's actuators.
+
+    Returns:
+        The joint indices of each group with PD gains, in the collection's order.
+    """
+    from ...actuators import IdealPDActuator  # noqa: PLC0415
+
+    native_group_names = getattr(collection, "_native_group_names", set())
+    group_joint_indices = getattr(collection, "_group_joint_indices", None)
+    return {
+        name: group_joint_indices[name] if group_joint_indices is not None else actuator.joint_indices
+        for name, actuator in collection.items()
+        if name in native_group_names
+        or getattr(actuator, "is_implicit_model", False)
+        or isinstance(actuator, IdealPDActuator)
+    }
+
+
+def actuator_group_gains(collection: Mapping[str, Any], name: str, attr: Literal["kp", "kd"]) -> torch.Tensor:
+    """Return the live stiffness (``"kp"``) or damping (``"kd"``) of a group of :func:`actuator_gain_groups`.
+
+    Args:
+        collection: The articulation's actuators.
+        name: The group's name.
+        attr: ``"kp"`` for the stiffness, ``"kd"`` for the damping.
+
+    Returns:
+        The gains of the group's joints, of shape ``(num_instances, group joints)``: the actuator's own tensor, or a
+        copy of the drive's for groups that Newton executes.
+    """
+    from ...actuators import ActuatorBase  # noqa: PLC0415
+
+    actuator = collection[name]
+    if isinstance(actuator, ActuatorBase):
+        return actuator.stiffness if attr == "kp" else actuator.damping
+    from ...actuators.newton import read_group_parameter  # noqa: PLC0415
+
+    return read_group_parameter(collection, name, "drive", attr)
 
 
 class randomize_actuator_gains(ManagerTermBase):
@@ -695,37 +745,16 @@ class randomize_actuator_gains(ManagerTermBase):
         self.default_joint_stiffness = self.asset.data.joint_stiffness.torch.clone()
         self.default_joint_damping = self.asset.data.joint_damping.torch.clone()
 
-        # Ownership decides the gain source and write path per group: implicit groups are
-        # articulation-owned, Newton-executed groups are controller-owned (their mapping
-        # entries are the Newton actuator objects), and Lab explicit groups own their tensors.
-        from ...actuators import IdealPDActuator  # noqa: PLC0415
-
         collection = self.asset.actuators
         self._native_group_names = getattr(collection, "_native_group_names", set())
-        self._gain_actuators = {
-            name: actuator
-            for name, actuator in collection.items()
-            if name in self._native_group_names
-            or getattr(actuator, "is_implicit_model", False)
-            or isinstance(actuator, IdealPDActuator)
-        }
-        group_joint_indices = getattr(collection, "_group_joint_indices", None)
-        self._group_joint_indices = {
-            name: (group_joint_indices[name] if group_joint_indices is not None else actuator.joint_indices)
-            for name, actuator in self._gain_actuators.items()
-        }
+        self._group_joint_indices = actuator_gain_groups(collection)
+        self._gain_actuators = {name: collection[name] for name in self._group_joint_indices}
         self.default_actuator_stiffness: dict[str, torch.Tensor] = {}
         self.default_actuator_damping: dict[str, torch.Tensor] = {}
-        from ...actuators.newton import read_group_parameter  # noqa: PLC0415
-
         for name, actuator in self._gain_actuators.items():
             joint_ids = self._group_joint_indices[name]
-            if name in self._native_group_names:
-                stiffness = read_group_parameter(collection, name, "drive", "kp")
-                damping = read_group_parameter(collection, name, "drive", "kd")
-            else:
-                stiffness = actuator.stiffness
-                damping = actuator.damping
+            stiffness = actuator_group_gains(collection, name, "kp")
+            damping = actuator_group_gains(collection, name, "kd")
             if not getattr(actuator, "is_implicit_model", False):
                 # Explicit and Newton PD gains replace the zeroed solver gains in the defaults.
                 self.default_joint_stiffness[:, joint_ids] = stiffness
@@ -1972,9 +2001,19 @@ def _validate_randomization_params(
             raise ValueError(f"{name}: {first_name} must be {bound} when using the 'scale' operation (got {first}).")
 
 
-def _get_backend_events(env: ManagerBasedEnv) -> ModuleType:
-    """Select event implementations from the simulation's resolved physics configuration."""
-    physics_cfg = env.sim.cfg.physics
+def get_backend_events(sim: SimulationContext) -> ModuleType:
+    """Select event implementations from the simulation's resolved physics configuration.
+
+    Args:
+        sim: The simulation.
+
+    Returns:
+        The physics backend's event module, such as :mod:`isaaclab_newton.envs.mdp.events`.
+
+    Raises:
+        NotImplementedError: If the physics backend has no event implementations.
+    """
+    physics_cfg = sim.cfg.physics
     # Task-specific subclasses may live outside the backend package.
     physics_cfg_modules = {cls.__module__.split(".")[0] for cls in type(physics_cfg).__mro__}
     if "isaaclab_newton" in physics_cfg_modules:
