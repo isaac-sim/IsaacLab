@@ -793,6 +793,27 @@ def test_ovrtx_renderer_rejects_a_wrong_max_envs_per_render_product_at_construct
         _make_ovrtx_renderer_without_backend()
 
 
+@pytest.mark.parametrize("limit", [0, -1, 2.5], ids=["zero", "negative", "non-integer"])
+def test_ovrtx_renderer_rejects_an_invalid_initial_render_product_limit(limit):
+    """Reject invalid automatic layout limits before constructing a native backend."""
+    cfg = OVRTXRendererCfg(initial_max_envs_per_render_product=limit)
+    with pytest.raises(ValueError, match="initial_max_envs_per_render_product must be a positive integer"):
+        OVRTXRenderer(cfg, sim=SimulationContext.instance())
+
+
+@pytest.mark.parametrize("override, sizes", [("4", [4, 1]), ("all", [5])])
+def test_ovrtx_explicit_layout_overrides_the_initial_render_product_limit(monkeypatch, override, sizes):
+    """An explicit environment override determines the registered layout for the camera."""
+    monkeypatch.setenv(_MAX_ENVS_PER_RENDER_PRODUCT_ENV, override)
+    env_paths = [f"/World/envs/env_{index}" for index in range(5)]
+    camera_paths = tuple(f"{path}/Camera" for path in env_paths)
+    cfg = OVRTXRendererCfg(initial_max_envs_per_render_product=2)
+    renderer = _make_mocked_scene_renderer(monkeypatch, False, env_paths, cfg=cfg)
+    spec = CameraRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 5, camera_paths, 5)
+    data = _register_camera(renderer, spec)
+    assert [product.num_envs for product in data.products] == sizes
+
+
 _FAILED_FRAME = (
     "Operation 'step(dt=0.0)' failed:\n  Failed to step the stage: The renderer failed to produce a frame"
     " (render_products='/RenderCamera_0/RenderProduct'). See the preceding errors."
