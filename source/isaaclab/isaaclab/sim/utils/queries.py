@@ -360,9 +360,9 @@ def find_matching_prims(prim_path_regex: str, stage: Usd.Stage | None = None) ->
     The expression is a plain Python regular expression matched against the *whole* prim path.
     Standard regex semantics apply: ``.`` matches any character including ``/``, so
     ``/World/Robot/.*`` selects every descendant at any depth, while ``[^/]+`` confines a
-    wildcard to a single path segment. Every prim on the stage is tested; the expression does not
-    imply a traversal root or depth limit. The traversal includes inactive and undefined prims
-    as well as instance proxies.
+    wildcard to a single path segment. The expression applies across the stage at every depth.
+    Matching includes inactive prims, undefined prims, and instance proxies. It excludes backing
+    prototypes.
 
     Args:
         prim_path_regex: The regex expression for prim path.
@@ -375,6 +375,18 @@ def find_matching_prims(prim_path_regex: str, stage: Usd.Stage | None = None) ->
         ValueError: If the prim path is not global (i.e: does not start with '/').
     """
     stage = get_current_stage() if stage is None else stage
+    if (
+        isinstance(prim_path_regex, str)
+        and prim_path_regex.startswith("/")
+        and re.escape(prim_path_regex) == prim_path_regex
+    ):
+        from pxr import Sdf  # noqa: PLC0415
+
+        if not Sdf.Path.IsValidPathString(prim_path_regex):
+            return []
+        prim = stage.GetPrimAtPath(prim_path_regex)
+        # USD can look up backing prototypes, which stage traversal does not visit.
+        return [prim] if prim.IsValid() and not prim.IsInPrototype() else []
     return list(_iter_matching_prims_in_subtree(prim_path_regex, stage.GetPseudoRoot()))
 
 
@@ -461,7 +473,8 @@ def resolve_matching_prims_from_source(
     stage = get_current_stage()
     plan = SimulationContext.instance().get_clone_plan()
     matches = []
-    if plan is not None:
+    # Only replicated memberships can remap a path. The first slice contains shared assets.
+    if plan is not None and plan.topology.world_prototype_starts[-1] > plan.topology.world_prototype_starts[1]:
         sources = cloner.path.get_asset_prototype_paths(plan)
         templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
             plan, include_world_indices=True
