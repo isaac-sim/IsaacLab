@@ -18,6 +18,8 @@ import sys
 from contextlib import contextmanager
 from typing import Literal, TextIO
 
+from ..utils.logger import ColoredFormatter, _supports_color
+
 _INFO_HANDLER_NAME = "isaaclab_info_stream"
 _FALLBACK_HANDLER_NAME = "isaaclab_fallback_stream"
 
@@ -78,6 +80,9 @@ def resolve_python_logging_level(args: dict | None = None) -> int:
 def ensure_console_handlers(level: int, fallback: bool = True) -> None:
     """Print Isaac Lab INFO records on stdout and, when no other handler does, warnings on stderr.
 
+    On a terminal, the warnings print in yellow and the errors in red, so they stand out from the output of native
+    libraries. Redirected output stays plain, and the ``NO_COLOR`` environment variable turns the colors off.
+
     Lowers the root logger to INFO so that Isaac Lab INFO records are created. Pass ``fallback=False`` once
     another handler prints warnings, such as Kit's log bridge. Safe to call repeatedly.
 
@@ -107,7 +112,8 @@ def ensure_console_handlers(level: int, fallback: bool = True) -> None:
             fallback_handler = StdStreamHandler("stderr")
             fallback_handler.name = _FALLBACK_HANDLER_NAME
             fallback_handler.addFilter(lambda record: not _is_isaaclab_info(record))
-            fallback_handler.setFormatter(logging.Formatter("[%(levelname)s]: %(message)s"))
+            formatter = ColoredFormatter if _supports_color(fallback_handler.stream) else logging.Formatter
+            fallback_handler.setFormatter(formatter("[%(levelname)s]: %(message)s"))
             root.addHandler(fallback_handler)
         fallback_handler.setLevel(level)
     root.setLevel(min(level, logging.INFO))

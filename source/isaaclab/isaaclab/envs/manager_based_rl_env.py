@@ -143,9 +143,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         registered with the simulation context.  In addition to manager terms, registers
         ``episode/mean_reward`` and ``episode/episode_length`` as direct scalar sources so
         that top-level training metrics are always visible alongside per-term breakdowns.
-        For the Kit backend this also populates :attr:`manager_visualizers` with
-        :class:`~isaaclab.ui.widgets.ManagerLiveVisualizer` instances so that
-        :class:`~isaaclab.envs.ui.BaseEnvWindow` can build the omni.ui panels.
         """
         managers = {
             "action_manager": self.action_manager,
@@ -165,10 +162,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         }
         for viz in self.sim.visualizers:
             viz.add_live_plots(managers, scalars=scalars)
-        # Populate manager_visualizers for the Kit window (BaseEnvWindow reads this attribute).
-        self.manager_visualizers = {
-            name: mlv for v in self.sim.visualizers for name, mlv in getattr(v, "kit_manager_visualizers", {}).items()
-        }
 
     """
     Operations - MDP

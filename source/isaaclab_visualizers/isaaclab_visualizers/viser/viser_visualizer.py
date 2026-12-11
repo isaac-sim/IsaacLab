@@ -202,8 +202,8 @@ class NewtonViewerViser(ViewerViser):
         """Create one collapsible folder per term, with one multi-series chart per term.
 
         Components of the same term (e.g. ``joint_pos[0]``, ``joint_pos[1]``) are grouped
-        onto a single uPlot chart as separate series, matching the Kit visualizer's per-term
-        grouping.  Single-value terms get a chart with one data series.
+        onto a single uPlot chart as separate series.  Single-value terms get a chart with one
+        data series.
 
         Relies on private ViewerViser attributes (_plot_history_size, _scalar_buffers,
         _scalar_dirty, _plot_handles, _plot_folder).  If Newton refactors these internals

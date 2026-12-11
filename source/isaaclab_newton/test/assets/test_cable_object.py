@@ -97,7 +97,8 @@ def test_cable_collides_with_ground():
                     collision_props=[UsdPhysicsCollisionCfg(collision_enabled=True)],
                 ),
                 init_state=CableObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 0.8)),
-            )
+            ),
+            sim,
         )
         clone_cfg = cloner.CloneCfg(clone_template="/World/Env_{}")
         asset_cfgs = cable.cfg, AssetBaseCfg(prim_path="/World/Ground")
@@ -144,7 +145,7 @@ def test_interactive_scene_manages_newton_cables():
     )
 
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(_CableSceneCfg(num_envs=2, env_spacing=1.0))
+        scene = InteractiveScene(_CableSceneCfg(num_envs=2, env_spacing=1.0), sim)
         sim.reset()
         scene.update(0.0)
 
@@ -255,7 +256,7 @@ def test_cable_mask_writes_update_selected_environments():
     )
 
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(_CableSceneCfg(num_envs=3, env_spacing=1.0))
+        scene = InteractiveScene(_CableSceneCfg(num_envs=3, env_spacing=1.0), sim)
         sim.reset()
         sim.backend_manager.forward()
         scene.update(0.0)
@@ -323,7 +324,7 @@ def test_proxy_coupler_runs_cable_in_vbd_entry():
     )
 
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(_ProxyCableSceneCfg(num_envs=1, env_spacing=1.0))
+        scene = InteractiveScene(_ProxyCableSceneCfg(num_envs=1, env_spacing=1.0), sim)
         sim.reset()
         scene.update(0.0)
 
@@ -348,7 +349,7 @@ def test_cable_mask_writes_are_cuda_graph_capturable(device):
     )
 
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(_CableSceneCfg(num_envs=3, env_spacing=1.0))
+        scene = InteractiveScene(_CableSceneCfg(num_envs=3, env_spacing=1.0), sim)
         sim.reset()
         scene.update(0.0)
         cable = scene["cable"]
@@ -397,7 +398,7 @@ def test_cable_callback_does_not_retain_asset():
     )
 
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(_CableSceneCfg(num_envs=1, env_spacing=1.0))
+        scene = InteractiveScene(_CableSceneCfg(num_envs=1, env_spacing=1.0), sim)
         sim.reset()
         cable = scene["cable"]
         cable_ref = weakref.ref(cable)
@@ -432,7 +433,7 @@ def test_authored_cable_topology_and_state(tmp_path, periodic):
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
         scene_cfg = _CableSceneCfg(num_envs=2, env_spacing=1.0)
         scene_cfg.cable.spawn = sim_utils.UsdFileCfg(usd_path=usd_path)
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.update(0.0)
         cable = scene["cable"]

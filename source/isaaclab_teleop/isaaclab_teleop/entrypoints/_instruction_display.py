@@ -19,34 +19,24 @@ logger = logging.getLogger(__name__)
 
 
 class InstructionDisplay:
-    """Handles instruction display for different teleop devices."""
+    """Logs subtask and demo instructions when their text changes."""
 
     def __init__(self) -> None:
-        # without labels (no Kit window) each new message is logged instead
-        self.subtask_label = None
-        self.demo_label = None
         self._logged_text = {}
 
-    def _set_text(self, slot: str, label, text: str) -> None:
-        if label is not None:
-            label.text = text
-        elif self._logged_text.get(slot) != text:
+    def _set_text(self, slot: str, text: str) -> None:
+        if self._logged_text.get(slot) != text:
             # Subtask instructions repeat every step; log each message once when it changes.
             self._logged_text[slot] = text
             logger.info(text)
 
-    def set_labels(self, subtask_label, demo_label):
-        """Set the instruction labels for non-handtracking displays."""
-        self.subtask_label = subtask_label
-        self.demo_label = demo_label
-
     def show_subtask(self, text):
         """Display subtask instruction."""
-        self._set_text("subtask", self.subtask_label, text)
+        self._set_text("subtask", text)
 
     def show_demo(self, text):
         """Display demo completion message."""
-        self._set_text("demo", self.demo_label, text)
+        self._set_text("demo", text)
 
 
 def show_subtask_instructions(

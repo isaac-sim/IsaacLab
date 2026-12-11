@@ -35,6 +35,7 @@ from .kernels import (
 
 if TYPE_CHECKING:
     from isaaclab.sensors.contact_sensor import ContactSensorCfg
+    from isaaclab.sim import SimulationContext
 
 logger = logging.getLogger(__name__)
 
@@ -66,14 +67,15 @@ class ContactSensor(BaseContactSensor):
     __backend_name__: str = "physx"
     """The name of the backend for the contact sensor."""
 
-    def __init__(self, cfg: ContactSensorCfg):
+    def __init__(self, cfg: ContactSensorCfg, sim: SimulationContext):
         """Initializes the contact sensor object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
         # initialize base class
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         # Enable contact processing
         get_settings_manager().set("/physics/disableContactProcessing", False)
