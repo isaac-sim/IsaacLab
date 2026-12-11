@@ -98,6 +98,7 @@ Guidelines for modifications:
 * Donguk Kim
 * Dongxuan Fan
 * Dorsa Rohani
+* Dundy Pasupuleti
 * Ege Sekkin
 * Elle Miller
 * Emily Sturman
@@ -227,6 +228,7 @@ Guidelines for modifications:
 * Song Yi
 * Stefan Van de Mosselaer
 * Stephan Pleines
+* StriverAlex
 * Sujal
 * Sylvester Kaczmarek
 * Tiffany Chen

@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+15.1.1 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed stale PhysX asset and sensor callbacks after their USD prims were deleted during scene rebuilds.
+* Fixed articulation-root relocation leaving authored properties on the former root by using the shared relocation operation.
+
+
 15.1.0 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~~
 
