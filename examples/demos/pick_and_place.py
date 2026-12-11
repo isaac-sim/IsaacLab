@@ -43,11 +43,29 @@ from isaaclab.visualizers import VisualizerCfg, add_key_callbacks
 from isaaclab_assets.robots.pick_and_place import PICK_AND_PLACE_CFG
 
 
+def spawn_without_suction_cup_joints(
+    prim_path: str,
+    cfg: sim_utils.UsdFileCfg,
+    translation: tuple[float, float, float] | None = None,
+    orientation: tuple[float, float, float, float] | None = None,
+    **kwargs,
+):
+    """Spawn the robot without the joints of Isaac Sim's suction gripper, which Newton would load as robot joints."""
+    robot_prim = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
+    for root_prim in sim_utils.find_matching_prims(prim_path, stage=robot_prim.GetStage()):
+        root_prim.GetChild("suction_cups_joints").SetActive(False)
+    return robot_prim
+
+
 @configclass
 class PickAndPlaceSceneCfg(InteractiveSceneCfg):
     """Assets for the pick-and-place example."""
 
-    robot: ArticulationCfg = replace(PICK_AND_PLACE_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    robot: ArticulationCfg = replace(
+        PICK_AND_PLACE_CFG,
+        prim_path="{ENV_REGEX_NS}/Robot",
+        spawn=replace(PICK_AND_PLACE_CFG.spawn, func=spawn_without_suction_cup_joints),
+    )
     cube: RigidObjectCfg = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Cube",
         spawn=sim_utils.CuboidCfg(
@@ -162,11 +180,6 @@ class PickAndPlaceEnv(DirectRLEnv):
         """Make all grippers track the cube (``cube=True``) or the target position."""
         self.go_to_cube[:] = cube
         self.go_to_target[:] = not cube
-
-    def _setup_scene(self) -> None:
-        # The robot USD holds the joints of Isaac Sim's suction gripper, which Newton would load as robot joints.
-        for prim in sim_utils.find_matching_prims(f"{self.scene.env_regex_ns}/Robot/suction_cups_joints"):
-            prim.SetActive(False)
 
     def _pre_physics_step(self, actions: torch.Tensor) -> None:
         # Store the actions
