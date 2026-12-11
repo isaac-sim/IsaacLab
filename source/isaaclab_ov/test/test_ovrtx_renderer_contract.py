@@ -740,8 +740,11 @@ def test_lidar_output_readback(monkeypatch):
     assert unchanged.valid.torch.all()
 
 
-@pytest.mark.parametrize("missing", ["product", "renderer", "backend"])
-def test_lidar_capture_fails_when_unavailable(monkeypatch, missing):
+@pytest.mark.parametrize(
+    ("missing", "message"),
+    [("product", "not registered"), ("renderer", "unavailable"), ("backend", "unavailable")],
+)
+def test_lidar_capture_fails_when_unavailable(monkeypatch, missing, message):
     from isaaclab_ov.renderers import OVRTXLidarCfg
 
     from isaaclab.sensors import LidarData
@@ -758,7 +761,7 @@ def test_lidar_capture_fails_when_unavailable(monkeypatch, missing):
     else:
         renderer.backend = None
 
-    with pytest.raises(RuntimeError, match="Lidar"):
+    with pytest.raises(RuntimeError, match=message):
         renderer.render_lidar(lidar, LidarData(1, 1, "cpu"), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
 
 

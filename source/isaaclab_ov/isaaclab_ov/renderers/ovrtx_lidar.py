@@ -244,8 +244,6 @@ def copy_tiled_point_cloud(
             flags = flags[stride:]
             signal = signal[stride:]
             tile_count -= 1
-        if tile_count != num_envs:
-            raise RuntimeError(f"OVRTX lidar returned {tile_count} tiles for {num_envs} environments.")
 
         coords_type = _scalar(mapped, "coordsType")
         if coords_type not in (0, _SPHERICAL):

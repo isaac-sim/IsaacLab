@@ -574,7 +574,7 @@ class OVRTXLidarRenderData:
         sample_dt: float,
         lidar_paths: list[str],
         max_tiles_per_rp: int,
-    ):
+    ) -> None:
         """Record one lidar and its first product layout.
 
         Args:
