@@ -23,8 +23,8 @@ class DelayBufferWarp:
     stay in order: a lower lag applies at once, while a higher lag rises by at most one per sample and repeats the
     previous sample meanwhile, so no read is older than the previous one. The
     storage is a ring of ``history_length + 1`` samples of ``sample_shape`` and ``dtype`` over a write index kept on the
-    device, allocated at construction. Samples are arrays of shape (batch_size, *sample_shape); a strided input, such as
-    a slice of a wider array, is read through its strides.
+    device, allocated at construction. Samples are arrays of shape ``(batch_size, *sample_shape)``; a strided input,
+    such as a slice of a wider array, is read through its strides.
 
     Lags are written into :attr:`time_lags` by the caller, or, with ``hold_prob`` set, drawn by the buffer from
     ``[min_lag, history_length]``. The buffer draws on the device from one Warp random state per batch, seeded at
