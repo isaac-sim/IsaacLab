@@ -178,7 +178,11 @@ class ExternalWorker:
         if value is None:
             return
         value = torch.as_tensor(value).to(self.value.device, self.value.dtype, non_blocking=True)
-        value = value.reshape(self.value.shape)
+        if value.shape != self.value.shape:
+            raise ValueError(
+                f"The external term '{self._name}' returned shape {tuple(value.shape)},"
+                f" expected {tuple(self.value.shape)}."
+            )
         current = episode == self.episode
         self.value.copy_(torch.where(current.view(-1, *[1] * (value.ndim - 1)), value, self.value))
         self.fresh.logical_or_(current)

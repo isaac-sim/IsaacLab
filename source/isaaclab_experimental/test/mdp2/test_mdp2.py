@@ -3324,11 +3324,25 @@ def test_external_action_gives_the_columns_of_the_actions_it_names():
     with pytest.raises(TimeoutError, match="waited more than"):
         worker.sync(actions)
 
-    # The task says which actions an external action gives: one that does not is rejected with the task.
-    for outputs in ({"effort": robot.joint_effort_target}, {"effort": mdp2.actions.typo}):
+    # A result of the right size but another shape, such as a channels-last image, raises instead of being reshaped.
+    flipped = mdp2.ExternalTerm(compute=lambda: torch.zeros(1, 2), shape=("worlds", 0), executor=mdp2.Executor.INLINE)
+    flipped = mdp2.Action(flipped, outputs={"effort": mdp2.actions.joint_effort})
+    _, _, _, _, (worker,), _ = external_mdp("torch", actions={"joint_effort": effort, "teleop": flipped})
+    with pytest.raises(ValueError, match=r"returned shape \(1, 2\), expected \(2, 1\)"):
+        worker.sync(actions)
+
+    # The task says which actions an external action gives: one that does not is rejected with the task, and so is
+    # a second one that gives the same action.
+    other = mdp2.Action(device, outputs={"effort": mdp2.actions.joint_effort})
+    for outputs, match in (
+        ({"effort": robot.joint_effort_target}, "actions.teleop: an external action"),
+        ({"effort": mdp2.actions.typo}, "actions.teleop: .*gives the columns"),
+        ({"effort": mdp2.actions.joint_effort}, "already gives the columns of action 'joint_effort'"),
+    ):
         builder = mdp2.MDPBuilder(PointMassScene(2).schema)
-        builder.add_task(mdp2.TaskCfg(actions={"joint_effort": effort, "teleop": mdp2.Action(device, outputs=outputs)}))
-        with pytest.raises(ValueError, match="actions.teleop: (an external action|gives the columns)"):
+        teleop = mdp2.Action(device, outputs=outputs)
+        builder.add_task(mdp2.TaskCfg(actions={"joint_effort": effort, "other": other, "teleop": teleop}))
+        with pytest.raises(ValueError, match=match):
             builder.finalize(device="cpu", backend="torch")
 
 

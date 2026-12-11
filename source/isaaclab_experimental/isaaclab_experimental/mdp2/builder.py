@@ -186,6 +186,7 @@ class CompileContext:
     staged: dict[str, bool] = field(default_factory=dict)  # Whether the uses of each task start during an episode
     renamed: dict[str, str] = field(default_factory=dict)  # Uses merged into others, see _share_across_stages
     compiled: set[tuple[str, ...]] = field(default_factory=set)  # Uses compiled early, for the actions that read them
+    supplied: dict[str, ScheduleEntry] = field(default_factory=dict)  # External actions by the action they give
 
 
 class MDPBuilder:
@@ -868,7 +869,7 @@ class MDPBuilder:
         if output_shape and isinstance(cfg, (Reward, Termination)):
             errors.append(f"{entry}: {type(cfg).__name__} outputs must have shape ('worlds',), got {output_shape}.")
         if isinstance(cfg, Action):
-            _check_action(entry, output_shape, outputs, supplies, errors)
+            _check_action(entry, output_shape, outputs, supplies, context.supplied, errors)
         dtype = wp.bool if isinstance(cfg, Termination) else term.dtype or wp.float32
         _check_output_type(entry, dtype, errors)
         # State without the world dimension is one buffer for every world.
@@ -1183,9 +1184,11 @@ def _check_action(
     output_shape: tuple[int, ...] | None,
     outputs: Mapping[str, FieldSelector | Entity],
     supplies: tuple[str, ...],
+    supplied: dict[str, ScheduleEntry],
     errors: list[str],
 ) -> None:
-    """Record why an action term cannot be compiled: its shape, its hooks, or what it writes.
+    """Record why an action term cannot be compiled: its shape, its hooks, or what it writes. ``supplied`` holds the
+    external actions compiled so far by the action whose columns each gives; a second one for an action is rejected.
 
     Actions write their fields in schedule order, so an action term may write elements of a field that other actions
     also write, such as other joints of a joint target. An external action writes no field: it gives the columns of
@@ -1203,6 +1206,10 @@ def _check_action(
         )
     elif supplies and not isinstance(term, ExternalTerm):
         errors.append(f"{entry}: only an ExternalTerm gives the columns of other actions, {supplies}.")
+    for name in supplies:
+        other = supplied.setdefault(name, entry)
+        if other is not entry:
+            errors.append(f"{entry}: the external action {other} already gives the columns of action '{name}'.")
 
 
 def _check_output_type(entry: ScheduleEntry, dtype: type, errors: list[str]) -> None:
