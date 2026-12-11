@@ -77,7 +77,7 @@ def event_env(request, tmp_path_factory):
         )
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0.0, 0.0, 0.0))
     with build_simulation_context(device=device, sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         yield SimpleNamespace(sim=sim, scene=scene, num_envs=scene.num_envs, device=sim.device)
 

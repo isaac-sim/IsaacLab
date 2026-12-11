@@ -97,10 +97,6 @@ def test_lidar_scan_slot_count(overrides, expected):
 def _lidar_without_runtime(*, num_envs: int, is_global: bool = False) -> OVRTXLidar:
     """Build a lidar without spawning a prim or renderer."""
     lidar = OVRTXLidar.__new__(OVRTXLidar)
-    lidar._initialize_handle = None
-    lidar._invalidate_initialize_handle = None
-    lidar._prim_deletion_handle = None
-    lidar._debug_vis_handle = None
     lidar._renderer = None
     lidar._render_data = None
     lidar._parent_view = None
@@ -259,6 +255,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
     from isaaclab.assets import RigidObjectCfg
     from isaaclab.scene import InteractiveSceneCfg
     from isaaclab.utils import configclass, instantiate, replace
+    from isaaclab.visualizers import VisualizerCfg
 
     @configclass
     class SceneCfg(InteractiveSceneCfg):
@@ -298,11 +295,13 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
 
         physics = OvPhysxCfg()
 
-    with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=physics)) as sim:
-        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+    sim_cfg = sim_utils.SimulationCfg(physics=physics)
+    sim_cfg.visualizer_cfgs = VisualizerCfg(headless=True)
+    with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
-        sim.step()
+        sim.step(render=False)
         scene.update(sim.get_physics_dt())
         lidar = scene["lidar"]
         data = lidar.data
@@ -340,7 +339,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         pose = target.data.root_link_pose_w.torch.clone()
         pose[1, :3] += pose.new_tensor([0.3, 0.3, -0.3])
         target.write_root_pose_to_sim_index(root_pose=pose)
-        sim.step()
+        sim.step(render=False)
         scene.update(sim.get_physics_dt())
         assert not torch.allclose(lidar.data.points.torch[1], kept, atol=1e-3)
         assert periodic.data.valid.torch[0].all()
@@ -394,7 +393,7 @@ def test_referenced_lidar_follows_authored_mount():
         )
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
-        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         platform = scene["platform"]
@@ -469,7 +468,7 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
         )
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
-        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         dt = sim.get_physics_dt()

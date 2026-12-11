@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 
 from .. import sim as sim_utils
+from ..physics.collision_filter import CollisionGroupCfg, compile_collision_filter
 from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.lidar.lidar_cfg import LidarCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
@@ -38,7 +39,12 @@ def num_spawn_variants(spawn_cfg: Any) -> int:
     return 1
 
 
-def replicate(plan: ClonePlan, *, replicate_physics: bool | None = None) -> None:
+def replicate(
+    plan: ClonePlan,
+    *,
+    collision_filter: dict[str, CollisionGroupCfg] | None = None,
+    replicate_physics: bool | None = None,
+) -> None:
     """Execute one topology through its declared clone contexts.
 
     Each context implements ``prepare(sim, routing)`` to resolve shared representations and
@@ -46,6 +52,7 @@ def replicate(plan: ClonePlan, *, replicate_physics: bool | None = None) -> None
 
     Args:
         plan: The active simulation's topology.
+        collision_filter: Collision groups to apply during assembly, keyed by name.
         replicate_physics: Deprecated and ignored; clone contexts are selected per asset.
     """
     if replicate_physics is not None:
@@ -95,7 +102,14 @@ def replicate(plan: ClonePlan, *, replicate_physics: bool | None = None) -> None
     for context in routing:
         if context not in sim.clone_contexts:
             sim.clone_contexts[context] = context(sim)
-    for context in sorted(routing, key=lambda context: context.replicate_priority):
+    contexts = sorted(routing, key=lambda context: context.replicate_priority)
+    # collision filtering reads the stage that USD contexts assembled, before native contexts build from it
+    split = sum(context.replicate_priority < 0 for context in contexts)
+    for context in contexts[:split]:
+        sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
+    policy = compile_collision_filter(collision_filter, plan.env_template) if collision_filter else None
+    sim.backend_manager.apply_collision_filter(plan, policy)
+    for context in contexts[split:]:
         sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
     root = sim.cfg.physics.mesh_variant_source_root
     if root and sim.stage.GetPrimAtPath(root):
@@ -149,10 +163,12 @@ class ReplicateSession:
         weights: Sequence[float] | None = None,
         replicate_physics: bool | None = None,
         env_template: str = DEFAULT_ENV_TEMPLATE,
+        collision_filter: dict[str, CollisionGroupCfg] | None = None,
     ):
         """Capture prototype declarations, composition choices, and USD authoring inputs."""
         if replicate_physics is not None:
             warnings.warn("replicate_physics is deprecated and ignored.", DeprecationWarning, stacklevel=2)
+        self._collision_filter = collision_filter
         self._args = cfgs, num_clones, env_spacing
         self._kwargs = dict(env_template=env_template, clone_strategy=clone_strategy)
         self._kwargs.update(world_prototypes=world_prototypes, weights=weights)
@@ -164,7 +180,7 @@ class ReplicateSession:
 
     def __exit__(self, exc_type, exc_value, traceback) -> None:
         if exc_type is None:
-            replicate(self.plan)
+            replicate(self.plan, collision_filter=self._collision_filter)
         else:
             sim_utils.SimulationContext.instance().set_clone_plan(None)
 

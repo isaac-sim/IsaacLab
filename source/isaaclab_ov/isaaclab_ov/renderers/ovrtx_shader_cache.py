@@ -7,7 +7,7 @@
 
 Kept apart from ``ovrtx_renderer`` so the redirect policy imports without the
 ovrtx runtime and can be tested on any runner; the runtime is only touched
-inside :func:`_acquire_settings_applier`, which imports the bindings lazily.
+inside :func:`acquire_settings_applier`, which imports the bindings lazily.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ SHADER_CACHE_SETTINGS = (
 )
 
 
-def _acquire_settings_applier(config: RendererConfig) -> Callable[[str], bool] | None:
+def acquire_settings_applier(config: RendererConfig) -> Callable[[str], bool] | None:
     """Return a callable that applies one ``--/setting=value`` string, or ``None``.
 
     ``None`` means this runtime does not ship the settings extension;
@@ -118,7 +118,7 @@ def redirect_shader_cache(config: RendererConfig) -> None:
 
     Args:
         config: The configuration the renderer will be constructed with, forwarded
-            to :func:`_acquire_settings_applier`.
+            to :func:`acquire_settings_applier`.
 
     Raises:
         RuntimeError: The variable is set but the redirect could not be applied, either
@@ -133,7 +133,7 @@ def redirect_shader_cache(config: RendererConfig) -> None:
     if not cache_path:
         return
 
-    apply_setting = _acquire_settings_applier(config)
+    apply_setting = acquire_settings_applier(config)
     if apply_setting is None:
         raise RuntimeError(
             f"{SHADER_CACHE_PATH_ENV} requested {cache_path!r}, but this ovrtx runtime has no"

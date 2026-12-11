@@ -334,7 +334,8 @@ segment is free-floating.
                 collision_props=[sim_utils.UsdPhysicsCollisionCfg(collision_enabled=True)],
             ),
             init_state=CableObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 0.5)),
-        )
+        ),
+        sim=sim,
     )
 
 This authors a straight 0.9 m red cable along the cable-local x-axis: 9 capsule segments (0.1 m
@@ -466,7 +467,7 @@ prim before construction.
 Cable rendering
 ^^^^^^^^^^^^^^^
 
-Cables render in the Kit viewport as ``UsdGeom.BasisCurves``. At render cadence the curve points are
+Cables render as ``UsdGeom.BasisCurves``. At render cadence the curve points are
 refreshed from the cable segment endpoints so the rendered shape always matches the simulation.
 The curve points stay on the simulation device. Periodic curves are skipped by the sync.
 

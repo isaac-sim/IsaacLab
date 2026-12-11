@@ -180,7 +180,7 @@ class LeappDeploymentEnv:
             torch.cuda.set_device(self.sim.device)
 
         with use_stage(self.sim.stage):
-            self.scene = InteractiveScene(cfg.scene)
+            self.scene = InteractiveScene(cfg.scene, self.sim)
         with use_stage(self.sim.stage):
             self.sim.reset()
         self.scene.update(dt=self.physics_dt)
@@ -211,11 +211,6 @@ class LeappDeploymentEnv:
             len(self._input_mapping),
             len(self._output_mapping),
         )
-
-        if self.sim.has_gui and getattr(self.cfg, "ui_window_class_type", None) is not None:
-            self._window = self.cfg.ui_window_class_type(self, window_name="IsaacLab")
-        else:
-            self._window = None
 
     # ── Properties ────────────────────────────────────────────────
 
@@ -436,6 +431,4 @@ class LeappDeploymentEnv:
                 del self.event_manager
             del self.scene
             self.sim.clear_instance()
-            if self._window is not None:
-                self._window = None
             self._is_closed = True

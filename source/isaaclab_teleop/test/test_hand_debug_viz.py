@@ -14,8 +14,8 @@ and :func:`~isaaclab_teleop.visualizers.controller_aim_visualizer._aim_world_pos
 (anchor-to-world transform math, including regressions for markers staying
 world-frame correct under a ``target_T_world`` rebase).
 
-All heavy dependencies (isaacteleop, carb, omni.kit, isaacsim) are stubbed
-out via ``sys.modules`` so these tests run in a plain Python environment.
+``isaacteleop`` is stubbed out via ``sys.modules`` so these tests run in a
+plain Python environment.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ import pytest
 import torch
 
 # ---------------------------------------------------------------------------
-# Stub out isaacteleop and Kit modules before any isaaclab_teleop imports.
+# Stub out isaacteleop before any isaaclab_teleop imports.
 # ---------------------------------------------------------------------------
 
 _MODULES_TO_STUB = [
@@ -48,14 +48,6 @@ _MODULES_TO_STUB = [
     "isaacteleop.teleop_session_manager",
     "isaacteleop.teleop_session_manager.teleop_state_manager_retargeter",
     "isaacteleop.teleop_session_manager.teleop_state_manager_types",
-    "isaacsim",
-    "isaacsim.kit",
-    "carb",
-    "carb.settings",
-    "carb.eventdispatcher",
-    "omni",
-    "omni.kit",
-    "omni.kit.app",
 ]
 
 _stubs_installed: dict[str, ModuleType | MagicMock] = {}

@@ -28,6 +28,8 @@ from . import kernels as ray_caster_kernels
 from .ray_caster_data import RayCasterData
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .ray_caster_cfg import RayCasterCfg
 
 logger = logging.getLogger(__name__)
@@ -66,14 +68,15 @@ class BaseRayCaster(SensorBase):
     _instance_count: ClassVar[int] = 0
     """A counter to track the number of RayCaster instances, used to manage class variable lifecycle."""
 
-    def __init__(self, cfg: RayCasterCfg):
+    def __init__(self, cfg: RayCasterCfg, sim: SimulationContext):
         """Initializes the ray-caster object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
         BaseRayCaster._instance_count += 1
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         self._data = RayCasterData()
         self._drift_sampled = False
         # Drift random states, allocated and seeded when the rays initialize.
