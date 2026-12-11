@@ -51,9 +51,7 @@ def configure_hydroelastic_physics(physics: NewtonCfg) -> None:
             )
         ],
     )
-    physics.collision_cfg = NewtonCollisionPipelineCfg(
-        sdf_hydroelastic_config=HydroelasticSDFCfg(output_contact_surface=True)
-    )
+    physics.collision_cfg = NewtonCollisionPipelineCfg(sdf_hydroelastic_config=HydroelasticSDFCfg())
     physics.collision_decimation = 1
 
 

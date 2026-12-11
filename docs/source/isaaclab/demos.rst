@@ -281,7 +281,9 @@ Focused examples
 
          uv run isaaclab example sharpa-rj45
 
-      The Newton visualizer displays one GB300 rack; a Newton window that starts in RTX
-      (``initial_renderer="rtx"``) loads the full render-only data center without adding physics geometry.
+      The Newton visualizer starts in OpenGL with the detailed switch front and all RJ45 ports.
+      Add ``--backdrop datacenter`` for one full rack. A Newton window that starts in RTX
+      (``initial_renderer="rtx"``) loads the full render-only data center
+      without adding physics geometry.
       Requires the external Rizon/SHARPA robot asset bundle; see the
       :download:`asset and recording setup <../../../source/isaaclab_tasks/isaaclab_tasks/contrib/gb300_sharpa_insertion/README.md>`.
