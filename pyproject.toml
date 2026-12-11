@@ -233,7 +233,7 @@ rlinf = [
     "pandas",
 ]
 leapp = [
-    "leapp @ git+https://github.com/nvidia-isaac/leapp.git@e43b3645edf66f34217ecafd26a11e56f7ac7870",
+    "leapp==0.9.0",
 ]
 # Foveated camera sensors.
 fovi = [
@@ -480,6 +480,7 @@ package = false
 egl-probe = { CMAKE_POLICY_VERSION_MINIMUM = "3.5" }
 
 [tool.uv.sources]
+leapp = { index = "pypi-public" }
 newton-neural = { index = "pypi-public" }
 ovstorage = { index = "pypi-public" }
 ovphysx = { index = "pypi-public" }
