@@ -37,6 +37,43 @@ Collect Franka stacking demonstrations, generate additional trajectories with Mi
 then train a stacking policy.
 
 
+.. _teleop-imitation-quick-path:
+
+Quick Path: Pinned Dataset to Policy
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+These commands run the state-based workflow end to end from the pinned human dataset, without teleoperation.
+The steps below explain each command.
+
+.. code:: bash
+
+   mkdir -p datasets
+   wget -O datasets/dataset.hdf5 https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Mimic/franka_stack_datasets/dataset.hdf5
+
+   # annotate subtask boundaries: 10 demos in, 10 annotated demos out
+   uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+   --task Isaac-Stack-Cube-Franka-IK-Rel-Mimic-v0 physics=isaacsim_physx --auto \
+   --input_file ./datasets/dataset.hdf5 --output_file ./datasets/annotated_dataset.hdf5
+
+   # generate 1000 successful demos
+   uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+   physics=isaacsim_physx --num_envs 1000 --generation_num_trials 1000 \
+   --input_file ./datasets/annotated_dataset.hdf5 --output_file ./datasets/generated_dataset.hdf5
+
+   # train BC RNN; checkpoints are saved every 100 epochs under logs/robomimic/
+   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+   --task IsaacContrib-Stack-Cube-Franka-IK-Rel --algo bc --epochs 1000 \
+   --dataset ./datasets/generated_dataset.hdf5
+
+   # evaluate a checkpoint; the script prints "Success rate: ..." after the rollouts
+   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+   --task IsaacContrib-Stack-Cube-Franka-IK-Rel --viz kit physics=isaacsim_physx --num_rollouts 50 \
+   --checkpoint "$(ls -t logs/robomimic/IsaacContrib-Stack-Cube-Franka-IK-Rel/*/*/models/model_epoch_1000.pth | head -1)"
+
+Expected success rates and run times are listed in the notes at the end of
+:ref:`generate-additional-demonstrations` and :ref:`teleop-imitation-step-3-policy-training`.
+
+
 .. _teleop-imitation-step-1-human-data-collection:
 
 Step 1: Human Data Collection
@@ -378,6 +415,8 @@ You may need to adjust the number of environments to fit your VRAM if you are us
 
    *Numbers are based on using an RTX PRO 6000 Blackwell GPU with the provided commands.*
 
+
+.. _teleop-imitation-step-3-policy-training:
 
 Step 3: Policy Training
 ~~~~~~~~~~~~~~~~~~~~~~~
