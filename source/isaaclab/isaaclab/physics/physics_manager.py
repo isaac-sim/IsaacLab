@@ -76,11 +76,13 @@ class CallbackHandle:
 
 
 class OwnedCallback:
-    """A registered callback that ends with its owner, without keeping the owner alive.
+    """A callback registration that does not extend its owner's lifetime.
 
-    The owner is held weakly. A method of the owner is held weakly too, since holding it would keep the owner alive;
-    any other callable is held until the owner ends. Calling it once the owner is freed does nothing. Without an owner,
-    the callback is held until it is deregistered.
+    The owner is held weakly, and so is a method of the owner, since holding the method would keep the owner alive.
+    Any other callable is held until the owner is garbage collected. From then on, calling the callback does nothing,
+    and the manager removes the registration in its next :meth:`~PhysicsManager.end_freed_owners`, or when
+    :meth:`~PhysicsManager.deregister_owner` ends it earlier. Without an owner, the callback is held until it is
+    deregistered.
     """
 
     __slots__ = ("owner_ref", "_callback")
