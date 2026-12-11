@@ -160,6 +160,21 @@ root_pos_w = Term(
 
 
 @wp.func
+def _distance_from_origin(
+    world: int, root_link_pose_w: wp.array(dtype=wp.transformf), env_origins: wp.array(dtype=wp.vec3f)
+) -> float:
+    position, origin = wp.transform_get_translation(root_link_pose_w[world]), env_origins[world]
+    return wp.length(wp.vec2f(position[0] - origin[0], position[1] - origin[1]))
+
+
+distance_from_origin = Term(
+    torch=lambda root_link_pose_w, env_origins: (root_link_pose_w[:, :2] - env_origins[:, :2]).norm(dim=1),
+    warp=_distance_from_origin,
+)
+"""Horizontal distance [m] of the root from the world's environment origin, such as the distance a robot walked."""
+
+
+@wp.func
 def _root_quat_w(
     world: int, element: int, root_link_pose_w: wp.array(dtype=wp.transformf), make_quat_unique: bool
 ) -> float:
@@ -266,6 +281,22 @@ body_incoming_wrench = Term(
 ``(worlds, bodies, 6)``."""
 
 
+@wp.func
+def _height_scan(
+    world: int, ray: int, pos_w: wp.array(dtype=wp.vec3f), ray_hits_w: wp.array2d(dtype=wp.vec3f), offset: float
+) -> float:
+    return pos_w[world][2] - ray_hits_w[world, ray][2] - offset
+
+
+height_scan = Term(
+    torch=lambda pos_w, ray_hits_w, *, offset: pos_w[:, 2:3] - ray_hits_w[..., 2] - offset,
+    warp=_height_scan,
+    shape=("worlds", "rays"),
+)
+"""Height [m] of a ray caster above each of its hits, less ``offset`` [m], bound as
+``pos_w=scanner.pos_w, ray_hits_w=scanner.ray_hits_w``. Misses give minus infinity, so clip the observation."""
+
+
 # Actions.
 
 
@@ -311,15 +342,29 @@ one_hot = Term(torch=_one_hot_torch, warp=_one_hot, shape=("worlds", "size"))
 
 
 @wp.func
-def _image_rgb(world: int, row: int, column: int, channel: int, image: wp.array4d(dtype=wp.uint8)) -> wp.uint8:
-    return image[world, row, column, channel]
+def _image_rgb(
+    world: int,
+    channel: int,
+    row: int,
+    column: int,
+    image: wp.array4d(dtype=wp.uint8),
+    mean: wp.vec3f,
+    std: wp.vec3f,
+) -> float:
+    return (float(image[world, row, column, channel]) / 255.0 - mean[channel]) / std[channel]
+
+
+def _image_rgb_torch(image: torch.Tensor, *, mean: tuple[float, ...], std: tuple[float, ...]) -> torch.Tensor:
+    image = image.permute(0, 3, 1, 2).float() / 255.0
+    return torch.stack([(image[:, channel] - mean[channel]) / std[channel] for channel in range(3)], dim=1)
 
 
 image_rgb = Term(
-    torch=lambda image: image,
+    torch=_image_rgb_torch,
     warp=_image_rgb,
-    shape=("worlds", "height", "width", "rgb_channels"),
-    dtype=wp.uint8,
+    shape=("worlds", "rgb_channels", "height", "width"),
+    params={"mean": (0.0, 0.0, 0.0), "std": (1.0, 1.0, 1.0)},
 )
-"""A camera's ``rgb`` image, ``uint8`` of shape ``(height, width, 3)``, bound as ``image=camera.rgb``. It goes in a
-group that is not concatenated: ``ObservationGroup(..., concatenate=False)``."""
+"""A camera's ``rgb`` image, bound as ``image=camera.rgb``, channel first as ``(3, height, width)``: scaled to [0, 1],
+then normalized per channel as ``(value - mean) / std``. In a concatenated group with ``shape=(3 * frames, height,
+width)`` and ``history_length=frames``, it stacks the last frames, as a convolutional policy takes them."""

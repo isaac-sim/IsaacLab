@@ -34,7 +34,7 @@ import warnings
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import is_dataclass
 from types import SimpleNamespace
-from typing import ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import hydra
 from hydra.core.config_store import ConfigStore
@@ -172,8 +172,15 @@ def _kit_selectors_in_use(env_cfg) -> set[str]:
     return in_use
 
 
+# Type checkers take a preset for the config that it resolves to, such as ``physics=ReachPhysicsCfg()``.
+if TYPE_CHECKING:
+    _Resolved = Any
+else:
+    _Resolved = object
+
+
 @configclass
-class PresetCfg:
+class PresetCfg(_Resolved):
     """Base class for declarative preset definitions.
 
     Subclass this and define fields as preset options.
