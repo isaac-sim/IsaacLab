@@ -630,11 +630,15 @@
     };
 
     const updateSelection = () => {
-        fields.task.value = state.task;
         updateTaskControls();
         updateModeControls();
         updateCommand();
         updatePreview();
+        refreshTaskCards();
+    };
+
+    const refreshTaskCards = () => {
+        fields.task.value = state.task;
         for (const card of taskList.querySelectorAll(".environment-task-card")) {
             taskCardRefreshers.get(card)?.();
         }
@@ -1079,13 +1083,18 @@
                 scopeButton.classList.toggle("is-active", isActive);
                 scopeButton.setAttribute("aria-pressed", String(isActive));
             }
-            if (!scopedTasks.some((task) => task.task === state.task)) {
+            // A tab only filters the list: a task it keeps keeps its selectors and command.
+            const keepsTask = scopedTasks.some((task) => task.task === state.task);
+            if (!keepsTask) {
                 state.task = scopedTasks[0].task;
             }
             fields.task.replaceChildren(...scopedTasks.map((task) => new Option(task.task, task.task)));
-            updateModeControls();
             renderTasks();
-            updateSelection();
+            if (keepsTask) {
+                refreshTaskCards();
+            } else {
+                updateSelection();
+            }
         });
     }
     fields.checkpoint.addEventListener("change", () => {

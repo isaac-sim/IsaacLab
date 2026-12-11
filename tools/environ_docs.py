@@ -5,8 +5,8 @@
 
 """Internal helpers for generating environment documentation from the Gym registry.
 
-These utilities collect RL-library entry points, preset selectors, workflow
-types, and inference-task mappings for each registered Isaac Lab task. They
+These utilities collect RL-library entry points, preset selectors, and
+inference-task mappings for each registered Isaac Lab task. They
 are used by :mod:`tools.update_environments_rst` to keep
 the environment browser in sync with the codebase.
 """
@@ -20,7 +20,6 @@ import json
 import multiprocessing
 import os
 import re
-from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
@@ -157,7 +156,6 @@ class EnvironmentDocRow:
     """One task row in the generated environment browser."""
 
     task_name: str
-    workflow: str
     rl_libraries: dict[str, list[str]]
     presets: dict[PresetTarget, list[str]] | None
     pretrained_checkpoint_preset_compatibility: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -579,28 +577,6 @@ def _render_grid_row(cells: list[list[str]], widths: list[int], indent: str) -> 
     return output
 
 
-def get_workflow(entry_point: str | Callable[..., object]) -> str:
-    """Return the human-readable workflow label for a Gym entry point."""
-    if isinstance(entry_point, str) and "ManagerBasedRLEnv" in entry_point:
-        return "Manager Based"
-
-    env_creator = entry_point
-    if isinstance(entry_point, str):
-        with contextlib.suppress(ImportError, AttributeError, ValueError):
-            env_creator = gym.envs.registration.load_env_creator(entry_point)
-
-    if isinstance(env_creator, type):
-        from isaaclab_experimental.envs import MDP2Env
-
-        from isaaclab.envs import ManagerBasedRLEnv
-
-        if issubclass(env_creator, ManagerBasedRLEnv):
-            return "Manager Based"
-        if issubclass(env_creator, MDP2Env):
-            return "MDP2"
-    return "Direct"
-
-
 def _task_sort_key(row) -> tuple:
     """Order tasks by base name, then state before vision, then Direct before manager.
 
@@ -710,7 +686,6 @@ def collect_environment_doc_rows(
         rows.append(
             EnvironmentDocRow(
                 task_name=spec.id,
-                workflow=get_workflow(spec.entry_point),
                 rl_libraries=agents,
                 presets=preset_map,
                 pretrained_checkpoint_preset_compatibility=checkpoint_preset_compatibility,
@@ -722,38 +697,6 @@ def collect_environment_doc_rows(
     pool.shutdown()
     rows.sort(key=_task_sort_key)
     return rows
-
-
-def _render_list_table_cell(value: str, indent: str = "      ") -> str:
-    """Render one ``list-table`` cell, using a blank cell instead of a dash placeholder."""
-    if not value:
-        return f"{indent}-"
-    return f"{indent}- {value}"
-
-
-def render_comprehensive_list_table(rows: list[EnvironmentDocRow]) -> str:
-    """Render the comprehensive environment ``list-table`` block as RST."""
-    lines = [
-        ".. list-table::",
-        "    :widths: 22 12 30 36",
-        "",
-        "    * - **Task Name**",
-        "      - **Workflow**",
-        "      - **RL Library**",
-        "      - **Presets**",
-    ]
-
-    for row in rows:
-        lines.extend(
-            [
-                f"    * - {row.task_name}",
-                _render_list_table_cell(row.workflow),
-                _render_list_table_cell(format_rl_libraries(row.rl_libraries)),
-                _render_list_table_cell(format_presets_rst(row.presets)),
-            ]
-        )
-
-    return "\n".join(lines)
 
 
 def collect_environment_browser_preview_images(content: str) -> dict[str, str]:
