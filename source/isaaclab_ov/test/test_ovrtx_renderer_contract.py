@@ -619,7 +619,7 @@ def test_lidar_output_readback(monkeypatch):
         valid[due] = True
 
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    monkeypatch.setattr(renderer, "_map_lidar_point_cloud", open_cloud)
+    monkeypatch.setattr(renderer, "_map_render_var", open_cloud)
     monkeypatch.setattr(ovrtx_renderer_module, "copy_tiled_point_cloud", copy_cloud)
 
     lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", 0.1, ["/Lidar"], 1)
@@ -946,12 +946,12 @@ def _assert_repeated_source_tile_is_dropped(renderer, lidar_render_data) -> None
 
     lidar_data = LidarData(num_envs, num_rays, "cpu")
     env_mask = wp.ones(num_envs, dtype=wp.bool, device="cpu")
-    original_map = renderer._map_lidar_point_cloud
-    renderer._map_lidar_point_cloud = open_cloud
+    original_map = renderer._map_render_var
+    renderer._map_render_var = open_cloud
     try:
         renderer._publish_lidar_output(lidar_render_data, products, lidar_data, env_mask=env_mask)
     finally:
-        renderer._map_lidar_point_cloud = original_map
+        renderer._map_render_var = original_map
 
     # Environment i must keep marker i. A same-length slice that drops another tile writes the
     # source marker or the previous environment into these rows.
@@ -3664,7 +3664,7 @@ def test_ovrtx_lidar_map_orders_the_copy_against_map_release(
 
     # The consumer error must propagate. The context manager's finally block must still unmap.
     with pytest.raises(ValueError, match="consumer failed") if consumer_fails else contextlib.nullcontext():
-        with renderer._map_lidar_point_cloud(point_cloud, ovrtx_renderer_module.Device.CUDA) as mapped_cloud:
+        with renderer._map_render_var(point_cloud, ovrtx_renderer_module.Device.CUDA) as mapped_cloud:
             consume(mapped_cloud)
 
     assert point_cloud.map.call_args.kwargs["sync_stream"] == (expected_stream if gpu_side else 0)
