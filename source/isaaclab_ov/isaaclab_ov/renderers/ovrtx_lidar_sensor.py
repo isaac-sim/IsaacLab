@@ -168,6 +168,14 @@ class OVRTXLidarPose:
     pos_w: ProxyArray
     quat_w: ProxyArray
 
+    @property
+    def version(self) -> int | None:
+        """Version of :meth:`world_poses`, or ``None`` when the parent can move at any time.
+
+        Fallback parent poses and the local mounts are fixed for the lifetime of the lidar.
+        """
+        return 0 if isinstance(self.parent, tuple) else self.parent.world_pose_version
+
     def world_poses(self) -> tuple[ProxyArray, ProxyArray]:
         """Compose the current parent poses with the local mounts on the simulation device."""
         if isinstance(self.parent, tuple):

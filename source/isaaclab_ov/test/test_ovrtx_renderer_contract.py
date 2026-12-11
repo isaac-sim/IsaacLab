@@ -583,6 +583,32 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         assert not published_ordinals
 
 
+def test_lidar_writes_its_pose_when_its_pose_version_changes(monkeypatch):
+    """A lidar whose pose version stays the same writes its pose once. A lidar without a version writes it at every
+    timed step."""
+    from isaaclab_ov.renderers import OVRTXLidarCfg
+
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer._needs_transform_initialization = False
+    cfg = OVRTXLidarCfg(prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0])
+    lidar = renderer.create_lidar_render_data(cfg, ["/Lidar"], 1)
+    lidar.pose = types.SimpleNamespace(version=0, world_poses=lambda: ("positions", "orientations"))
+    writes = []
+    monkeypatch.setattr(renderer, "update_lidar", lambda data, *poses: writes.append(poses))
+    monkeypatch.setattr(renderer, "_publish_lidar_output", lambda *args, **kwargs: None)
+    renderer.backend.renderer.step_async.return_value = _finished({})
+    sim = SimulationContext.instance()
+
+    def step(version):
+        lidar.pose.version = version
+        sim.physics_step_count += 1
+        renderer.render_batch((lidar.render_product_path,))
+        return len(writes)
+
+    assert [step(version) for version in (0, 0, 1, 1, None, None)] == [1, 1, 2, 2, 3, 4]
+    assert writes[0] == ("positions", "orientations")
+
+
 def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     """Each physics step gets one timed step with every product; the other reads in that step reuse its scans."""
     from isaaclab_ov.renderers import OVRTXLidarCfg

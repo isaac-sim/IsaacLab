@@ -375,9 +375,10 @@ def test_cameras_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monk
     def record(self, render_products, delta_time, **kwargs):
         steps.append((delta_time, frozenset(render_products)))
         if delta_time > 0.0:
-            # Every lidar and the tracking camera must have written its pose in this physics step.
+            # The tracking camera must have written its pose in this physics step. The lidars' parents, the
+            # environments, do not move, so each lidar wrote its pose once, before its first scan.
             step = sim_utils.SimulationContext.instance().get_physics_step_count()
-            assert all(posed.get(lidar._render_data) == step for lidar in lidars), "a lidar scanned at an old pose"
+            assert all(lidar._render_data in posed for lidar in lidars), "a lidar scanned before its pose"
             assert all(posed.get(data) == step for data in tracking), "a camera rendered at an old pose"
         return native_step_async(self, render_products, delta_time, **kwargs)
 
@@ -386,6 +387,7 @@ def test_cameras_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monk
     native_write_camera_pose = OVRTXRenderer._write_camera_pose
 
     def update_lidar(self, data, positions, orientations):
+        assert data not in posed, "a lidar whose parent does not move wrote its pose again"
         posed[data] = self._sim.get_physics_step_count()
         native_update_lidar(self, data, positions, orientations)
 

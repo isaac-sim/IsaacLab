@@ -639,6 +639,8 @@ class OVRTXLidarRenderData:
 
     def __init__(self, scope: str, lidar_paths: list[str], scan: LidarData):
         self.pose: OVRTXLidarPose | None = None
+        # Pose version last written to the engine, so a lidar whose parent does not move writes its poses once.
+        self.written_pose_version: int | None = None
         self.lidar_paths = lidar_paths
         self.render_product_path = f"/{scope}/RenderProduct"
         self.point_cloud_path = f"/{scope}/Vars/PointCloud"
@@ -2433,9 +2435,10 @@ class OVRTXRenderer(BaseRenderer):
         whichever renderer took that step. A later step at the same simulated time steps by zero and still renders the
         cameras. A timed step scans every lidar on the engine and keeps each scan in its render data. Every lidar
         product is submitted on every step, because a product left out of a timed step loses that time. The timed step
-        samples each lidar's current parent pose immediately before submission. Each camera in ``render_data`` is posed
-        from its camera data, which its capture prepared. A timed step also poses every other camera from its pose
-        source, as its capture will, and keeps that image until its capture at the same physics step.
+        samples each lidar's current parent pose immediately before submission, unless the pose version of the lidar
+        is the one it wrote. Each camera in ``render_data`` is posed from its camera data, which its capture prepared.
+        A timed step also poses every other camera from its pose source, as its capture will, and keeps that image
+        until its capture at the same physics step.
         """
         products = self.backend.render_products.copy()
         products.update(data.render_product_path for data in self.backend.lidars)
@@ -2452,8 +2455,10 @@ class OVRTXRenderer(BaseRenderer):
                 self.backend.renderer.step(render_products=products, delta_time=0.0)
                 self._needs_transform_initialization = False
             for data, renderer in lidars:
-                if data.pose is not None:
-                    renderer.update_lidar(data, *data.pose.world_poses())
+                pose = data.pose
+                if pose is not None and (pose.version is None or data.written_pose_version != pose.version):
+                    renderer.update_lidar(data, *pose.world_poses())
+                    data.written_pose_version = pose.version
             for data, renderer in tuple(self.backend.cameras.items()):
                 pose = data.spec.pose
                 if pose is None or pose.data is None:

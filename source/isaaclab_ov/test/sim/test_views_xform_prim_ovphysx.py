@@ -43,6 +43,31 @@ def test_view_raises_before_physics_ready():
         assert not hasattr(view, "_site_body")
         with pytest.raises(RuntimeError, match="used before initialization"):
             view.get_world_poses()
+        assert view.world_pose_version is None
+
+
+def test_frame_pose_version_changes_with_each_pose_write():
+    """The poses of frames without a rigid body change only through the view's writes, so each write is a new
+    version and a read is not."""
+    device = "cpu"
+    OVPHYSX_SIM_CFG.device = device
+    with build_simulation_context(device=device, sim_cfg=OVPHYSX_SIM_CFG, add_ground_plane=False) as sim:
+        stage = sim_utils.get_current_stage()
+        prim = stage.DefinePrim("/World/marker", "Xform")
+        sim_utils.standardize_xform_ops(prim)
+        sim.reset()
+        view = FrameView("/World/marker", device=device)
+        for read, writer in (
+            (view.get_world_poses, view.xform_world_space_writer),
+            (view.get_local_poses, view.xform_local_space_writer),
+        ):
+            version = view.world_pose_version
+            positions, orientations = read()
+            assert version is not None and view.world_pose_version == version
+            with writer() as write:
+                write.set_poses(positions.warp, orientations.warp)
+            assert view.world_pose_version != version
+        view.close()
 
 
 @pytest.mark.parametrize(
@@ -162,6 +187,8 @@ def test_body_frame_reads_native_pose():
         pose = scene["cube"].data.root_link_pose_w.torch.clone()
         torch.testing.assert_close(view.get_world_transforms().torch, pose)
         torch.testing.assert_close(view.get_world_poses()[0].torch, pose[:, :3])
+        # Physics moves the bodies without a write through the view.
+        assert view.world_pose_version is None
         pose[:, 0] += 0.75
         scene["cube"].write_root_pose_to_sim_index(root_pose=pose)
         torch.testing.assert_close(view.get_world_poses()[0].torch, pose[:, :3])
