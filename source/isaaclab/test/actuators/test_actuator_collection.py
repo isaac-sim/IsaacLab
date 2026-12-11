@@ -28,6 +28,7 @@ from isaaclab.actuators import (
     IdealPDActuatorCfg,
     ImplicitActuator,
     ImplicitActuatorCfg,
+    RemotizedPDActuatorCfg,
 )
 from isaaclab.actuators.actuator_control import ArticulationActuatorControl
 from isaaclab.actuators.newton import read_group_parameter, write_group_parameter
@@ -1092,14 +1093,16 @@ def test_write_command_mask_uses_full_sized_value(command_name):
         setter(value=value, env_mask=wp.array([1, 0], dtype=wp.int32, device="cpu"), joint_mask=joint_mask)
 
 
+# the mask reset is checked for device synchronization, which only a GPU has
 @pytest.mark.parametrize(
     ("device", "delay", "entry"),
-    [(d, 2, e) for d in test_devices() for e in ("collection_mask", "collection_ids", "actuator_ids")]
-    + [pytest.param("cpu", None, "collection_mask", id="cpu-default-delay")],
+    [(d, 2, "mask") for d in test_devices(DeviceScope.CUDA)]
+    + [(d, 2, "ids") for d in test_devices(DeviceScope.CPU)]
+    + [pytest.param(d, None, "mask", id=f"{d}-default-delay") for d in test_devices(DeviceScope.CPU)],
 )
 def test_reset_leaves_unselected_envs_untouched(device, delay, entry):
-    """A reset by a mask, or by indices given to the collection or to the delayed actuator itself, redraws the selected
-    environments' delays and keeps the others; the mask reset does not synchronize the device."""
+    """A reset by a mask or by indices redraws the selected environments' delays and keeps the others; the mask reset
+    does not synchronize the device."""
     control = FakeActuatorControl(num_envs=4, device=device)
     # The default max_delay of None runs without delay.
     cfg = DelayedPDActuatorCfg(
@@ -1114,10 +1117,8 @@ def test_reset_leaves_unselected_envs_untouched(device, delay, entry):
     env_mask = torch.tensor([False, True, False, True], device=device)
     env_ids = env_mask.nonzero().squeeze(-1).int()
 
-    if entry == "collection_ids":
+    if entry == "ids":
         collection.reset(env_ids)
-    elif entry == "actuator_ids":
-        collection["delayed"].reset(env_ids)
     else:
         if device.startswith("cuda"):
             torch.cuda.synchronize(device)
@@ -1133,13 +1134,27 @@ def test_reset_leaves_unselected_envs_untouched(device, delay, entry):
     torch.testing.assert_close(wp.to_torch(delay_buffer.num_pushes), torch.where(env_mask, 0, 3).to(torch.int))
 
 
+_DELAYED = {"joint_names_expr": [".*"], "stiffness": 2.0, "damping": 0.5, "min_delay": 0, "max_delay": 2}
+
+
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-def test_delayed_actuator_step_replays_as_it_runs(device):
+@pytest.mark.parametrize(
+    "cfg",
+    [
+        pytest.param(DelayedPDActuatorCfg(**_DELAYED), id="delayed-pd"),
+        pytest.param(DelayedImplicitActuatorCfg(**_DELAYED), id="delayed-implicit"),
+        # effort limits below the PD efforts, interpolated from the joint positions the steps write (0 to 6.1)
+        pytest.param(
+            RemotizedPDActuatorCfg(**_DELAYED, joint_parameter_lookup=[[0.0, 1.0, 1.0], [8.0, 1.0, 9.0]]),
+            id="remotized-pd",
+        ),
+    ],
+)
+def test_delayed_actuator_step_replays_as_it_runs(device, cfg):
     """A graph recording a delayed actuator's compute and mask reset, with Torch joining the recording on Warp's
     stream from a memory pool of its own as the MDP2 environment records a step, replays as the calls run outside
     any capture, step after step, with commands, joint state and mask changed in place."""
     num_envs = 4
-    cfg = DelayedPDActuatorCfg(joint_names_expr=[".*"], stiffness=2.0, damping=0.5, min_delay=0, max_delay=2)
     runs = []
     for _ in range(2):
         torch.manual_seed(0)

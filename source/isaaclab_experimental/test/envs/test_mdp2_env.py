@@ -290,7 +290,7 @@ def lab_delayed_cart(cfg: MDP2RLEnvCfg, tmp_path: Path | None = None) -> None:
 
 
 class HostPDActuator(IdealPDActuator):
-    """An ideal PD actuator that a CUDA graph cannot replay, as one that reads values on the host."""
+    """An ideal PD actuator declared not capturable, as an actuator that reads values on the host declares itself."""
 
     capturable = False
 

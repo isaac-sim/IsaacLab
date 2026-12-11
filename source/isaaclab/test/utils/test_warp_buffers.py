@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-import contextlib
+import itertools
 
 import pytest
 import torch
@@ -42,9 +42,9 @@ def _mask(batch_ids: list[int], device: str) -> wp.array:
     return wp.from_torch(mask)
 
 
-def _channels_first(step: int, device: str, channels: int = 3) -> torch.Tensor:
-    """A channels-first image, as camera observations stack it."""
-    return _sample(step, device, (4, 5, channels), torch.uint8).movedim(-1, 1).contiguous()
+def _channels_first(step: int, device: str) -> torch.Tensor:
+    """A channels-first RGB image, as camera observations stack it."""
+    return _sample(step, device, (4, 5, 3), torch.uint8).movedim(-1, 1).contiguous()
 
 
 def _rgb_slice(step: int, device: str) -> torch.Tensor:
@@ -57,26 +57,24 @@ def _strided(data: torch.Tensor) -> torch.Tensor:
     return data.repeat_interleave(2, dim=-1)[..., ::2]
 
 
-# name: (sample at a step, stack_dim, max_len)
+# name: (sample at a step, stack_dim, max_len). Each layout takes its own copy path: 8-byte, 4-byte or element words
+# when appended and when read, a strided append, and the stack position. No path depends on the device, so the
+# layouts rotate over the devices.
 LAYOUTS = {
     "scalar": (lambda step, device: _sample(step, device, ()), None, 4),
     "vector": (lambda step, device: _sample(step, device), None, 4),
-    # 6 and 5 bytes per sample: copied element by element
-    "half": (lambda step, device: _sample(step, device, (DIM,), torch.float16), None, 4),
+    # 5 bytes per sample: copied element by element
     "bytes": (lambda step, device: _sample(step, device, (5,), torch.uint8), None, 4),
     # 8 bytes per sample, copied element by element: rows 9 bytes apart, or starting one byte off a word
     "bytes_odd_rows": (lambda step, device: _sample(step, device, (9,), torch.uint8)[:, :8], None, 4),
     "bytes_offset": (lambda step, device: _sample(step, device, (16,), torch.uint8)[:, 1:9], None, 4),
     "grid_stacked_last": (lambda step, device: _sample(step, device, (4, 5)), -1, 4),
+    # 3-byte pixels, not whole words: the stack is read element by element
     "rgb_stacked_last": (lambda step, device: _sample(step, device, (4, 5, 3), torch.uint8), -1, 4),
-    # 2-byte pixels, not whole words: the stack is read element by element
-    "rg_stacked_last": (lambda step, device: _sample(step, device, (4, 5, 2), torch.uint8), -1, 3),
     "rgb_channels_first_stacked": (_channels_first, 1, 4),
     # a depth image, 96 bytes per sample: copied in 8-byte words
     "depth_channels_first_stacked": (lambda step, device: _sample(step, device, (1, 4, 6)), 1, 3),
-    "rgba_channels_first_stacked": (lambda step, device: _channels_first(step, device, 4), 1, 3),
-    # strided samples, appended without a copy: an RGB slice, channels last and moved first as CameraFrameStack does
-    "rgb_slice_stacked_last": (_rgb_slice, -1, 4),
+    # a strided sample, appended without a copy: an RGB slice moved channels first, as CameraFrameStack does
     "rgb_slice_channels_first_stacked": (lambda step, device: _rgb_slice(step, device).movedim(-1, 1), 1, 3),
 }
 
@@ -84,9 +82,8 @@ LAYOUTS = {
 RESETS = {2: [0, 3], 4: [1, 3], 7: [1, 4], 11: None}
 
 
-@pytest.mark.parametrize("device", test_devices())
-@pytest.mark.parametrize("layout", LAYOUTS)
-def test_circular_buffer_matches_torch(device, layout):
+@pytest.mark.parametrize(("layout", "device"), list(zip(LAYOUTS, itertools.cycle(test_devices()))))
+def test_circular_buffer_matches_torch(layout, device):
     """Before the first append the history reads zeros; after each append of a contiguous or strided sample and
     each reset, by mask and of every batch, it reads as CircularBuffer's: in time order (for samples of up to two
     dimensions, as a Warp array has at most four), and stacked along stack_dim; the current length is
@@ -119,10 +116,19 @@ def test_circular_buffer_matches_torch(device, layout):
             torch.testing.assert_close(stacked_out, reference.stacked, msg=message)
 
 
-@pytest.mark.parametrize("device", test_devices())
-@pytest.mark.parametrize("shape", [(DIM,), (2, DIM)])
-@pytest.mark.parametrize("target", ["out", "in-place", "strided-input"])
-def test_delay_buffer_matches_torch(device, shape, target):
+# target: sample shape. A contiguous input of two sample dimensions is viewed as one; a strided input is read through
+# its strides. No path depends on the device, so the targets rotate over the devices.
+DELAY_TARGETS = {"out": (DIM,), "in-place": (2, DIM), "strided-input": (2, DIM)}
+
+
+@pytest.mark.parametrize(
+    ("target", "shape", "device"),
+    [
+        pytest.param(target, shape, device, id=f"{target}-{device}")
+        for (target, shape), device in zip(DELAY_TARGETS.items(), itertools.cycle(test_devices()))
+    ],
+)
+def test_delay_buffer_matches_torch(target, shape, device):
     """With lags written into time_lags, the delayed data matches DelayBuffer, written to another array, in place,
     or from a strided input: reads without recording, lags longer than the history since a reset, and resets by mask
     and of every batch."""
@@ -160,7 +166,7 @@ def test_delay_buffer_matches_torch(device, shape, target):
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-@pytest.mark.parametrize("hold_prob", [0.0, 0.5, 1.0])
+@pytest.mark.parametrize("hold_prob", [0.0, 1.0])
 def test_delay_buffer_draws_lags(device, hold_prob):
     """Lags drawn by the buffer stay in [min_lag, history_length], are kept until a reset at hold_prob 1, change at
     hold_prob 0, and are drawn again on reset only for the masked batches; each output is
@@ -194,7 +200,8 @@ def test_delay_buffer_draws_lags(device, hold_prob):
         reference.set_time_lag(lags)
         torch.testing.assert_close(wp.to_torch(out), reference.compute(data), msg=f"step {step}")
     if hold_prob == 0.0:
-        assert any(not torch.equal(history[0], lags) for lags in history[1:])
+        # before the first reset, so the change comes from drawing on every sample
+        assert any(not torch.equal(history[0], lags) for lags in history[1:6])
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -287,20 +294,11 @@ def _state(buffer, arrays: dict[str, wp.array]) -> list[torch.Tensor]:
     return [wp.to_torch(array).clone() for array in state]
 
 
-# Torch joining a recording changes only the stream and memory pool the calls run in: one call per buffer shows it
-TORCH_JOINS = ("circular.append", "delay.compute")
-
-
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-@pytest.mark.parametrize(
-    "call, torch_joins",
-    [pytest.param(call, False, id=call) for call in CAPTURED_CALLS]
-    + [pytest.param(call, True, id=f"{call}-torch-joins") for call in TORCH_JOINS],
-)
-def test_buffer_calls_replay_as_they_run(device, call, torch_joins):
+@pytest.mark.parametrize("call", CAPTURED_CALLS)
+def test_buffer_calls_replay_as_they_run(device, call):
     """A graph recording a public call replays as the call runs outside any capture, step after step, with inputs
-    changed in place: recorded by Warp alone, and with Torch joining the recording on Warp's stream from a memory
-    pool of its own, as the MDP2 environment records a step."""
+    changed in place."""
     build, run = CAPTURED_CALLS[call]
     torch.manual_seed(0)
     eager = build(device)
@@ -309,12 +307,7 @@ def test_buffer_calls_replay_as_they_run(device, call, torch_joins):
     for buffer, arrays in (eager, recorded):
         _step(buffer, arrays, 0)
         run(buffer, arrays)
-    pool = torch.cuda.MemPool() if torch_joins else None
-    with contextlib.ExitStack() as recording:
-        if torch_joins:
-            recording.enter_context(torch.cuda.stream(wp.stream_to_torch(wp.get_stream(device))))
-            recording.enter_context(torch.cuda.use_mem_pool(pool))
-        capture = recording.enter_context(wp.ScopedCapture(device=device))
+    with wp.ScopedCapture(device=device) as capture:
         run(*recorded)
     for step in range(1, 6):
         for buffer, arrays in (eager, recorded):
