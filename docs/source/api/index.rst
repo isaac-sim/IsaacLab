@@ -38,7 +38,6 @@ The following modules are available in the ``isaaclab`` extension:
 
    lab/isaaclab.envs.mdp
    lab/isaaclab.envs.reset
-   lab/isaaclab.envs.ui
    lab/isaaclab.sensors.patterns
    lab/isaaclab.sim.converters
    lab/isaaclab.sim.schemas
@@ -235,7 +234,6 @@ The following modules are available in the ``isaaclab_visualizers`` extension:
 .. autosummary::
    :toctree: lab_visualizers
 
-   kit
    newton
    rerun
    viser
@@ -276,8 +274,6 @@ The following public modules provide additional specialized APIs:
    lab/isaaclab.benchmark.recorders
    lab/isaaclab.sensors.camera
    lab/isaaclab.sensors.ray_caster
-   lab/isaaclab.ui.widgets
-   lab/isaaclab.ui.xr_widgets
    lab/isaaclab.utils.leapp
    lab_experimental/isaaclab_experimental.deprecated.envs.mdp.actions
    lab_experimental/isaaclab_experimental.mdp2.mdp

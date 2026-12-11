@@ -3,25 +3,31 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for USD cloner utilities (no PhysX dependency)."""
+"""Clone topology contracts and OVPhysX collision-filter routing."""
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 import pytest
 
-from pxr import Sdf, Usd, UsdGeom
+from pxr import Sdf, Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.assets import AssetBaseCfg
-from isaaclab.cloner import UsdReplicateContext, grid_transforms, make_clone_plan, usd_replicate
+from isaaclab.cloner import (
+    UsdReplicateContext,
+    grid_transforms,
+    make_clone_plan,
+    usd_replicate,
+)
 from isaaclab.sim import SimulationCfg, SpawnerCfg, build_simulation_context
 from isaaclab.sim.utils import queries
 from isaaclab.test.utils import resolve_test_sim_device
 
 pytest.importorskip("ovphysx")
-from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+from isaaclab_ov.physics import OvPhysxCfg, OvPhysxManager  # noqa: E402
 
 pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
@@ -292,6 +298,25 @@ def test_resolve_matching_prims_from_source(sim, with_clone_plan):
     # Literal environment selectors must not broaden to every planned environment.
     matches = queries.resolve_matching_prims_from_source(env_template.format(0) + "/Robot/foo")
     assert [expr for _, expr in matches] == [env_template.format(0) + "/Robot/foo"]
+
+
+@pytest.mark.parametrize("authored_group", [False, True])
+def test_ovphysx_keeps_native_cloning_unless_isolation_meets_authored_groups(authored_group):
+    """Isolation alone keeps native clone IDs; authored groups that isolation would change select the full stage."""
+    stage = Usd.Stage.CreateInMemory()
+    UsdPhysics.Scene.Define(stage, "/physicsScene")
+    for env_id in (0, 1):
+        UsdPhysics.CollisionAPI.Apply(UsdGeom.Cube.Define(stage, f"/World/envs/env_{env_id}/Robot/shape").GetPrim())
+    if authored_group:
+        UsdPhysics.CollisionGroup.Define(stage, "/World/envs/env_0/Robot/group")
+    plan = make_clone_plan((AssetBaseCfg(prim_path="/World/envs/env_.*/Robot"),), ((0,),), 2)
+    manager = OvPhysxManager(OvPhysxCfg())
+    manager._sim = SimpleNamespace(stage=stage, cfg=SimpleNamespace(physics_prim_path="/physicsScene"))
+
+    manager.apply_collision_filter(plan, None)
+
+    assert manager._requires_full_stage == authored_group
+    assert stage.GetPrimAtPath("/World/collisions").IsValid() != authored_group
 
 
 @pytest.mark.parametrize(

@@ -38,10 +38,6 @@ class _TestAsset(AssetBase):
 def _make_asset() -> _TestAsset:
     asset = object.__new__(_TestAsset)
     asset._device = "cpu"
-    asset._initialize_handle = None
-    asset._invalidate_initialize_handle = None
-    asset._prim_deletion_handle = None
-    asset._debug_vis_handle = None
     return asset
 
 

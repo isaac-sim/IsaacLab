@@ -46,7 +46,7 @@ from isaaclab.sim import SimulationContext
 from isaaclab_assets import CARTPOLE_CFG  # isort:skip
 
 
-def design_scene() -> tuple[dict, list[list[float]]]:
+def design_scene(sim: SimulationContext) -> tuple[dict, list[list[float]]]:
     """Designs the scene."""
     # Ground-plane
     cfg = sim_utils.GroundPlaneCfg()
@@ -66,7 +66,7 @@ def design_scene() -> tuple[dict, list[list[float]]]:
     # Articulation
     cartpole_cfg = clone(CARTPOLE_CFG)
     cartpole_cfg.prim_path = "/World/Origin.*/Robot"
-    cartpole = Articulation(cfg=cartpole_cfg)
+    cartpole = Articulation(cfg=cartpole_cfg, sim=sim)
 
     # return the scene information
     scene_entities = {"cartpole": cartpole}
@@ -128,7 +128,6 @@ def main():
     # Configure the simulation
     sim_cfg = sim_utils.SimulationCfg(
         physics=OvPhysxCfg(),
-        device=args_cli.device,
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=0.0)
@@ -139,9 +138,9 @@ def main():
         # Set main camera
         sim.set_camera_view([2.5, 0.0, 4.0], [0.0, 0.0, 2.0])
         # Design scene
-        scene_entities, scene_origins = design_scene()
+        scene_entities, scene_origins = design_scene(sim)
         scene_origins = torch.tensor(scene_origins, device=sim.device)
-        _scene = instantiate(scene_cfg)
+        _scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

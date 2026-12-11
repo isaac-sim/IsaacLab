@@ -502,7 +502,6 @@ def create_sim_cfg():
 
     cfg = sim_utils.SimulationCfg(
         dt=1.0 / SIMULATION_HZ,
-        device=args_cli.device,
         gravity=(0.0, 0.0, -9.81),
         visualizer_cfgs=VisualizerCfg(
             eye=CAMERA_EYE,
@@ -731,7 +730,7 @@ def create_scene_cfg(container_usd: str, island_usd: str, bowl_usd: str):
             ),
             init_state=AssetBaseCfg.InitialStateCfg(pos=(*ROBOT_BASE_POS[:2], 0.5 * ROBOT_BASE_POS[2])),
         )
-        if {"kit", "newton", "newton_gl"}.intersection(args_cli.visualizer or []):
+        if {"newton", "newton_gl"}.intersection(args_cli.visualizer or []):
             cfg.room = AssetBaseCfg(
                 prim_path="/World/Room",
                 spawn=sim_utils.UsdFileCfg(
@@ -806,7 +805,7 @@ def main() -> None:
         from isaaclab.scene import InteractiveScene
 
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = InteractiveScene(create_scene_cfg(container_usd, island_usd, bowl_usd))
+        scene = InteractiveScene(create_scene_cfg(container_usd, island_usd, bowl_usd), sim)
         sim.reset()
         robot_motion = None
         if ROBOT_ENABLED:

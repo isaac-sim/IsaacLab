@@ -62,7 +62,7 @@ def _render_center_pixels(device, num_envs, rotation=(0.0, 0.0, 0.0, 1.0), visib
                 if lighting == "unsupported"
                 else None
             )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         camera = scene["camera"]
         camera.update(cfg.dt, force_recompute=True)

@@ -193,7 +193,7 @@ def _run(mdp: MDP, step: Step, call: Call, stepping: bool, everywhere: bool = Fa
         case StepKind.RESET_TIMER:
             _restart(op, state, mask)
         case StepKind.COMMIT:
-            call.commit()
+            call.commit(step.writes)
         case StepKind.RESET_STATE if op.reset is not None:
             op.reset(mask=mask, **hook_arguments(op.reset, state.arguments[op.name]))
         case StepKind.RESET_STATE:
@@ -240,7 +240,8 @@ def _compute(mdp: MDP, op: TermOp, call: Call, mask: torch.Tensor | None, steppi
     if op.phase is Phase.REWARDS:
         value = value * (state.reward_weights.torch[:, op.index] * mdp.step_dt)
         if op.scale is not None:
-            value = value * state.arrays[op.scale].torch
+            scale = state.arrays[op.scale].torch
+            value = torch.where(scale == 0.0, 0.0, scale * value)
         transition.rewards.torch.add_(value)
         if mdp.diagnostics:
             transition.reward_terms.torch[:, op.index] = value

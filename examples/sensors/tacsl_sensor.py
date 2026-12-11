@@ -376,7 +376,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
 
 def main() -> None:
     """Run the tactile-sensor example."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, device=args_cli.device, physics=PhysxCfg())
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=PhysxCfg())
     with launch_simulation(sim_cfg, args_cli) as physics_cfg:
         # Note: We set the gpu_collision_stack_size to prevent buffer overflow in contact-rich environments.
         physics_cfg.gpu_collision_stack_size = 2**30
@@ -403,16 +403,9 @@ def main() -> None:
                 f"Invalid contact object type: '{args_cli.contact_object_type}'. Must be 'none', 'cube', or 'nut'."
             )
 
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
 
         sim.reset()
-
-        # The tactile RGB path internally uses an RTX camera that may request only non-color render products.
-        # Isaac RTX can disable color rendering for that case, which makes the Kit viewport black even though
-        # the sensor images are produced correctly. Keep color rendering enabled when a Kit viewport is active.
-        if args_cli.use_tactile_rgb and any(cfg.backend.visualizer_type == "kit" for cfg in sim.cfg.visualizer_cfgs):
-            print("[INFO]: Keeping RTX color rendering enabled for Kit viewport visualization.")
-            sim.set_setting("/rtx/sdg/force/disableColorRender", False)
 
         print("[INFO]: Setup complete...")
 

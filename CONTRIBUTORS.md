@@ -47,6 +47,7 @@ Guidelines for modifications:
 
 ## Contributors
 
+* Abrar Anwar
 * Achintya Paningapalli
 * Advait Jayant
 * Agon Serifi
@@ -98,6 +99,7 @@ Guidelines for modifications:
 * Donguk Kim
 * Dongxuan Fan
 * Dorsa Rohani
+* Dundy Pasupuleti
 * Ege Sekkin
 * Elle Miller
 * Emily Sturman
@@ -149,6 +151,7 @@ Guidelines for modifications:
 * Kousheek Chakraborty
 * Kris Wilson
 * Krishna Lakhi
+* Kunal Dabbe
 * Lin He
 * Lionel Gulich
 * Lior Ben Horin

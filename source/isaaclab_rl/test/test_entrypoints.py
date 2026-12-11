@@ -939,7 +939,7 @@ def test_rsl_registers_external_task_before_agent_discovery(monkeypatch, mode) -
     task_name = "Isaac-ExternalCallbackOrderTest"
     callback_module_name = "_external_callback_order_test"
     callback_module = types.ModuleType(callback_module_name)
-    selections = ["--physics", "newton_mjwarp", "--renderer", "newton_warp", "--viz", "kit"]
+    selections = ["--physics", "newton_mjwarp", "--renderer", "newton_warp", "--viz", "newton"]
 
     def register_task() -> list[str]:
         gym.register(
@@ -966,7 +966,7 @@ def test_rsl_registers_external_task_before_agent_discovery(monkeypatch, mode) -
     assert args.task == task_name
     if mode == "train":
         assert not args.resume_optimizer_state
-    assert sys.argv[1:] == ["physics=newton_mjwarp", "renderer=newton_warp", "visualizer=kit"]
+    assert sys.argv[1:] == ["physics=newton_mjwarp", "renderer=newton_warp", "visualizer=newton"]
     assert not {"physics", "renderer", "visualizer"}.intersection(vars(args))
 
 
@@ -998,6 +998,7 @@ def test_skrl_agent_config_selection_is_explicit() -> None:
     assert resolve(None, None) == resolve(None, "PPO") == "skrl_cfg_entry_point"
     assert resolve(None, "AMP") == "skrl_amp_cfg_entry_point"
     assert resolve("skrl_custom_cfg_entry_point", None) == "skrl_custom_cfg_entry_point"
+    assert resolve("sac", None) == "skrl_sac_cfg_entry_point"
 
 
 def test_skrl_algorithm_comes_from_resolved_config() -> None:
@@ -1060,6 +1061,58 @@ def test_skrl_play_restores_jax_backend(monkeypatch) -> None:
         play_skrl.run([])
 
     assert not hasattr(skrl.config.jax, "backend")
+
+
+def test_rsl_rl_logger_records_the_iteration_logs_and_images_of_a_logged_env(tmp_path) -> None:
+    """The logger records the means that an environment reads out for the iteration instead of its step logs, and its
+    images."""
+    pytest.importorskip("rsl_rl")
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+    from tensordict import TensorDict
+
+    from isaaclab_rl.entrypoints.backends.runner_rsl_rl import create_rsl_rl_runner
+
+    obs = TensorDict({"obs": torch.ones(1, 2)}, batch_size=[1])
+
+    class LoggedEnv:
+        """Step logs of 1, whose mean over the iteration the environment reads out as 5."""
+
+        def read_logs(self) -> dict[str, torch.Tensor]:
+            return {"Metrics/value": torch.tensor(5.0)}
+
+        def read_images(self) -> dict[str, torch.Tensor]:
+            return {"env/image": torch.full((4, 4, 3), 255, dtype=torch.uint8)}
+
+    env = SimpleNamespace(
+        get_observations=lambda: obs,
+        step=lambda actions: (obs, torch.zeros(1), torch.zeros(1), {"log": {"Metrics/value": torch.tensor(1.0)}}),
+        num_envs=1,
+        num_actions=1,
+        device="cpu",
+        cfg={},
+        unwrapped=LoggedEnv(),
+    )
+    cfg = {
+        "num_steps_per_env": 2,
+        "save_interval": 10,
+        "obs_groups": {"actor": ["obs"], "critic": ["obs"]},
+        "algorithm": {"class_name": "PPO", "num_mini_batches": 1},
+        "actor": {
+            "class_name": "MLPModel",
+            "hidden_dims": [4],
+            "distribution_cfg": {"class_name": "GaussianDistribution", "init_std": 1.0},
+        },
+        "critic": {"class_name": "MLPModel", "hidden_dims": [4]},
+    }
+    agent_cfg = SimpleNamespace(**cfg, class_name="rsl_rl.runners:OnPolicyRunner", device="cpu")
+    runner = create_rsl_rl_runner(env, agent_cfg, log_dir=str(tmp_path))
+    runner.learn(num_learning_iterations=1)
+    runner.logger.writer.flush()
+
+    events = EventAccumulator(str(tmp_path))
+    events.Reload()
+    assert [event.value for event in events.Scalars("Metrics/value")] == [5.0]
+    assert events.Tags()["images"] == ["env/image"]
 
 
 @pytest.mark.parametrize("resume_optimizer_state", [False, True])

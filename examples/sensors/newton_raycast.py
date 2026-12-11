@@ -261,9 +261,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene, sce
 
 def main() -> None:
     """Launch the selected Newton ray-cast scene."""
-    sim_cfg = sim_utils.SimulationCfg(
-        dt=1 / 100, device=args_cli.device, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg())
-    )
+    sim_cfg = sim_utils.SimulationCfg(dt=1 / 100, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         if args_cli.scene == "heightfield":
@@ -272,7 +270,7 @@ def main() -> None:
         else:
             scene_cfg = MovingGeometrySceneCfg(num_envs=1, env_spacing=1.0)
             sim.set_camera_view(eye=[6.0, 6.0, 4.5], target=[0.0, 0.0, 1.0])
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         print("[INFO]: Setup complete...")
         run_simulator(sim, scene, args_cli.scene, args_cli.max_steps)

@@ -36,7 +36,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.rendering]
 @pytest.mark.parametrize(
     "module_name,cfg_name,implementation",
     [
-        ("isaaclab_visualizers.kit", "KitBackendCfg", "KitVisualizer"),
         ("isaaclab_visualizers.newton", "NewtonGLBackendCfg", "NewtonGLVisualizer"),
         ("isaaclab_visualizers.rerun", "RerunBackendCfg", "RerunVisualizer"),
         ("isaaclab_visualizers.viser", "ViserBackendCfg", "ViserVisualizer"),

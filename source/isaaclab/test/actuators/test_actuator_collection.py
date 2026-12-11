@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 import warp as wp
-from newton.actuators import Actuator, DrivePD
+from newton.actuators import Actuator, ActuatorControlPD, ClampingPositionBased, TransmissionFixed
 
 import isaaclab.actuators as actuator_api
 from isaaclab.actuators import (
@@ -283,7 +283,7 @@ class NativeFakeActuatorControl(FakeActuatorControl):
         super().__init__(*args, **kwargs)
         size = self.num_instances * self.num_joints
         self.newton_actuator = Actuator(
-            drive=DrivePD(kp=wp.zeros(size, device=self.device), kd=wp.zeros(size, device=self.device)),
+            control=ActuatorControlPD(kp=wp.zeros(size, device=self.device), kd=wp.zeros(size, device=self.device)),
             indices=wp.array(list(range(size)), dtype=wp.uint32, device=self.device),
         )
 
@@ -298,18 +298,18 @@ class NativeFakeActuatorControl(FakeActuatorControl):
         return True
 
     def finalize_native_actuators(self, collection):
-        from isaaclab.actuators.newton.adapter import LightArticulationView, NewtonActuatorSelection
+        from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
 
         return NewtonActuatorSelection(
-            view=LightArticulationView(self.num_instances, self.num_joints, self.device),
             actuators=[self.newton_actuator],
+            joint_dof_indices=torch.arange(self.num_instances * self.num_joints).view(self.num_instances, -1),
         )
 
     @property
     def native_gains(self) -> dict[str, torch.Tensor]:
         """Live torch views over the drive-owned gain storage."""
         shape = (self.num_instances, self.num_joints)
-        drive = self.newton_actuator.drive
+        drive = self.newton_actuator.control
         return {"kp": wp.to_torch(drive.kp).view(shape), "kd": wp.to_torch(drive.kd).view(shape)}
 
 
@@ -497,7 +497,7 @@ def test_articulation_control_projects_warp_joint_property_selectors():
 
 def test_native_explicit_groups_zero_solver_drives_and_build_no_lab_model(monkeypatch):
     """Zero the solver drives of a native explicit group and expose the Newton actuator."""
-    from isaaclab.actuators.newton.adapter import LightArticulationView, NewtonActuatorSelection
+    from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
 
     articulation = FakeArticulation()
     articulation.data.joint_stiffness.torch.fill_(17.0)
@@ -505,7 +505,9 @@ def test_native_explicit_groups_zero_solver_drives_and_build_no_lab_model(monkey
     control = FakeArticulationActuatorControl(articulation)
     size = articulation.num_instances * articulation.num_joints
     newton_actuator = Actuator(
-        drive=DrivePD(kp=wp.zeros(size, device=articulation.device), kd=wp.zeros(size, device=articulation.device)),
+        control=ActuatorControlPD(
+            kp=wp.zeros(size, device=articulation.device), kd=wp.zeros(size, device=articulation.device)
+        ),
         indices=wp.array(
             list(range(size)),
             dtype=wp.uint32,
@@ -518,8 +520,7 @@ def test_native_explicit_groups_zero_solver_drives_and_build_no_lab_model(monkey
         control,
         "finalize_native_actuators",
         lambda collection: NewtonActuatorSelection(
-            view=LightArticulationView(articulation.num_instances, articulation.num_joints, articulation.device),
-            actuators=[newton_actuator],
+            actuators=[newton_actuator], joint_dof_indices=torch.arange(size).view(articulation.num_instances, -1)
         ),
     )
 
@@ -564,9 +565,9 @@ def test_native_group_parameters_route_through_the_collection_door(env_ids):
     # and direct modification of the drive storage is observed by the door reads.
     group = collection["native"]
     assert group is control.newton_actuator
-    wp.to_torch(group.drive.kp).view(2, 3)[0, 0] = 21.0
+    wp.to_torch(group.control.kp).view(2, 3)[0, 0] = 21.0
     assert read_group_parameter(collection, "native", "drive", "kp")[0, 0] == 21.0
-    wp.to_torch(group.drive.kp).view(2, 3)[0, 0] = 2.0
+    wp.to_torch(group.control.kp).view(2, 3)[0, 0] = 2.0
 
     # The single write path patches the drive storage in place over an env/joint selection.
     write_group_parameter(
@@ -593,7 +594,7 @@ def test_native_group_parameters_route_through_the_collection_door(env_ids):
 
     # A parameter the drives do not expose raises instead of falling back to stale values.
     unsupported_control = NativeFakeActuatorControl()
-    del unsupported_control.newton_actuator.drive.kd
+    del unsupported_control.newton_actuator.control.kd
     unsupported = ActuatorCollection(
         {"native": _ideal_cfg([".*"], stiffness=11.0, damping=1.1, effort_limit=100.0)}, unsupported_control
     )
@@ -608,6 +609,107 @@ def test_native_group_parameters_route_through_the_collection_door(env_ids):
     torch.testing.assert_close(plain["plain"].stiffness, torch.full((2, 3), 11.0))
     with pytest.raises(ValueError, match=r"'plain' is not executed by Newton actuators"):
         read_group_parameter(plain, "plain", "drive", "kp")
+
+
+@pytest.mark.parametrize("device", test_devices())
+def test_native_group_parameters_index_shared_and_split_newton_actuators(device):
+    """Address the right storage entries when groups, environments and Newton actuators do not line up."""
+    from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
+
+    def actuator(dofs: list, kp: list[float], **kwargs) -> Actuator:
+        control = ActuatorControlPD(
+            kp=wp.array(kp, dtype=wp.float32, device=device), kd=wp.zeros(len(kp), device=device)
+        )
+        return Actuator(control=control, indices=wp.array(dofs, dtype=wp.uint32, device=device), **kwargs)
+
+    def expected(values: list) -> torch.Tensor:
+        return torch.tensor(values, device=device)
+
+    # Model DOFs start at 4, stride 5 per environment, and are permuted against the public joint order.
+    joint_dofs = torch.tensor([[6, 4, 5], [11, 9, 10]])
+    # Joints 2 and 0; the last of two entries for DOF 6 owns it, as in Newton's selection.
+    # The lookup table is shared although it holds one value per actuator.
+    table = (0.0, 1.0, 2.0, 3.0, 4.0)
+    outer = actuator(
+        [5, 6, 10, 11, 6],
+        [10.0, 11.0, 12.0, 13.0, 14.0],
+        clamping=[ClampingPositionBased(lookup_positions=table, lookup_efforts=table)],
+    )
+    # Joint 1 in environment 1 only, through a transmission whose second joint (DOF 8) owns no entry.
+    middle = actuator(
+        [[9], [8]],
+        [20.0],
+        transmission=TransmissionFixed(gear=wp.ones((2, 1), dtype=wp.float32, device=device)),
+        actuator_indices=wp.array([0], dtype=wp.uint32, device=device),
+    )
+    empty = actuator([], [])
+    control = NativeFakeActuatorControl(device=device)
+    control.finalize_native_actuators = lambda collection: NewtonActuatorSelection(
+        actuators=[outer, middle, empty], joint_dof_indices=joint_dofs
+    )
+    collection = ActuatorCollection(
+        {
+            "first": _ideal_cfg(["joint_0"], stiffness=1.0, damping=0.1, effort_limit=100.0),
+            "span": _ideal_cfg(["joint_1", "joint_2"], stiffness=1.0, damping=0.1, effort_limit=100.0),
+        },
+        control,
+    )
+
+    assert collection["first"] is outer
+    assert collection["span"] == (outer, middle)
+    torch.testing.assert_close(read_group_parameter(collection, "first", "drive", "kp"), expected([[14.0], [13.0]]))
+    torch.testing.assert_close(
+        read_group_parameter(collection, "span", "drive", "kp"), expected([[0.0, 10.0], [20.0, 12.0]])
+    )
+
+    write_group_parameter(
+        collection,
+        "span",
+        "drive",
+        "kp",
+        expected([[99.0]]),
+        env_ids=expected([1]),
+        joint_ids=expected([1]),
+    )
+    torch.testing.assert_close(wp.to_torch(outer.control.kp), expected([10.0, 11.0, 99.0, 13.0, 14.0]))
+    torch.testing.assert_close(wp.to_torch(middle.control.kp), expected([20.0]))
+
+    write_group_parameter(collection, "span", "drive", "kp", expected([[1.0, 2.0], [3.0, 4.0]]))
+    write_group_parameter(collection, "first", "drive", "kp", expected([[7.0]]))
+    torch.testing.assert_close(wp.to_torch(outer.control.kp), expected([2.0, 11.0, 4.0, 7.0, 7.0]))
+    torch.testing.assert_close(wp.to_torch(middle.control.kp), expected([3.0]))
+
+    with pytest.raises(ValueError, match="not stored per actuator DOF"):
+        write_group_parameter(collection, "first", "clamping", "lookup_efforts", expected([[99.0]]))
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_native_group_parameters_are_captured_without_host_syncs(device):
+    """Group parameter reads and writes record into a CUDA graph and replay with the current inputs."""
+    control = NativeFakeActuatorControl(device=device)
+    collection = ActuatorCollection(
+        {"native": _ideal_cfg([".*"], stiffness=1.0, damping=0.1, effort_limit=100.0)}, control
+    )
+    values = torch.zeros((1, 1), device=device)
+    env_ids = torch.tensor([1], device=device)
+    # Load the kernels before capturing.
+    write_group_parameter(collection, "native", "drive", "kp", values, env_ids=env_ids)
+    wp.synchronize_device(device)
+
+    torch.cuda.set_sync_debug_mode("error")
+    try:
+        with torch.cuda.stream(wp.stream_to_torch(wp.get_stream(device))), wp.ScopedCapture(device) as capture:
+            write_group_parameter(collection, "native", "drive", "kp", values, env_ids=env_ids)
+            read = read_group_parameter(collection, "native", "drive", "kp")
+    finally:
+        torch.cuda.set_sync_debug_mode("default")
+    values.fill_(5.0)
+    wp.capture_launch(capture.graph)
+    wp.synchronize_device(device)
+
+    expected = torch.tensor([[0.0, 0.0, 0.0], [5.0, 5.0, 5.0]], device=device)
+    torch.testing.assert_close(control.native_gains["kp"], expected)
+    torch.testing.assert_close(read, expected)
 
 
 def test_overlapping_groups_are_rejected():

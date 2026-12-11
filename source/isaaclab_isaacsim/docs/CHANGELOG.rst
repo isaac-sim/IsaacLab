@@ -3,6 +3,67 @@ Changelog
 
 .. towncrier release notes start
 
+20.0.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added scene collision-group compilation before native PhysX replication, composing authored USD
+  groups with environment isolation and preserving explicit filtered pairs. A scene collision filter,
+  or authored groups combined with environment isolation, makes PhysX parse every environment from USD
+  instead of replicating natively, and logs a warning.
+
+Changed
+^^^^^^^
+
+* Changed the PhysX manager to register Isaac events through
+  :meth:`~isaaclab.physics.PhysicsManager.register_callback`, so those registrations also end with their owner, and
+  to store the exception of every subscribed callback, which the carb event bus would otherwise swallow.
+* **Breaking:** Changed the Isaac Sim assets and sensors to take the simulation they belong to as a required
+  constructor argument, ``Articulation(cfg, sim)``. :class:`~isaaclab_isaacsim.assets.SurfaceGripper` takes it
+  positionally instead of as an optional keyword.
+
+Removed
+^^^^^^^
+
+* Removed the windowed Kit app from :class:`~isaaclab_isaacsim.app.KitLauncher`: Kit always starts headless, and the
+  ``--livestream`` option and the ``HEADLESS``, ``LIVESTREAM`` and ``PUBLIC_IP`` environment variables are removed.
+* Removed animation recording, which needed the windowed Kit app: the ``--anim_recording_enabled``,
+  ``--anim_recording_start_time`` and ``--anim_recording_stop_time`` launcher options and the PhysX
+  ``AnimationRecorder``.
+* Removed ``isaaclab_isaacsim.renderers.visual_material``, whose Fabric material writer only the Kit visualizer used.
+* Removed ``isaaclab_isaacsim.renderers.kit_viewport_utils``, which only the Kit visualizer used.
+* Removed ``wait_for_stage_load`` from ``isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils``. Only the removed
+  Kit stage-load wait of ``teleop_replay_agent.py`` called it.
+
+Fixed
+^^^^^
+
+* Removed the obsolete headless-video render callback and its frame cache; Kit viewport capture owns its app updates.
+* Fixed removed articulations staying alive in a reference cycle with their actuator control.
+
+
+19.0.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :meth:`~isaaclab_isaacsim.app.KitLauncher.add_launcher_args` to add only the Kit options
+  (``--livestream``, ``--experience``, ``--kit_args`` and the animation recording options). Use
+  :func:`isaaclab.app.add_launcher_args`, which adds these and the device, logging, reproducibility and
+  visualizer options.
+* Changed the Kit launcher to use ``cuda:0`` when neither ``--device`` nor a simulation configuration selects a device.
+
+Removed
+^^^^^^^
+
+* Removed the Kit XR launch mode: the ``--xr`` launcher option, the ``XR`` environment variable and the
+  ``isaaclab.python.xr.openxr`` experience files. Use ``--ovxr`` on the teleoperation commands. Setting ``XR``
+  now logs a warning.
+
+
 18.0.1 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~~
 
