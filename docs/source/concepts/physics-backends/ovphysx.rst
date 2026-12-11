@@ -309,6 +309,59 @@ readiness predicate for the current simulation context. Manager teardown release
 and clears this handle. Initialize and reset the current context before access, and always
 reacquire the handle before creating new bindings or views.
 
+.. _ovphysx-live-ovd-recording:
+
+Record OVD during a running simulation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+OVD recording capability is a process-wide OvPhysX setting, fixed while any native instance is
+alive. Set ``OvPhysxCfg(ovd_recording_capable=True)`` before the first instance is created. The
+default, ``None``, keeps the SDK setting, which is off in a fresh process. An explicit ``True`` or
+``False`` must match any live native instance; to change it, close every instance or start a new
+process. Enabling capability provisions recording resources and can affect simulation performance
+while no capture is running.
+
+After the lifecycle prerequisite above, start and stop captures on the native handle from the
+stepping thread, between completed steps. A late start snapshots the current scene. One capture can
+be active per process: stop it on the instance that started it, and stop it explicitly before
+teardown to receive recording errors. A forced re-warm or a context close ends the active capture.
+After a stop, the simulation keeps stepping and can start another capture.
+
+This headless example takes several steps before starting a file capture.
+
+.. code-block:: python
+
+   from ovphysx import OmniPvdDestination
+   from pxr import UsdGeom, UsdPhysics
+
+   from isaaclab.sim import SimulationCfg, build_simulation_context
+   from isaaclab_ov.physics import OvPhysxCfg
+
+   cfg = SimulationCfg(device="cpu", physics=OvPhysxCfg(ovd_recording_capable=True))
+   with build_simulation_context(sim_cfg=cfg) as sim:
+       cube = UsdGeom.Cube.Define(sim.stage, "/World/Cube")
+       cube.AddTranslateOp().Set((0.0, 0.0, 2.0))
+       UsdPhysics.RigidBodyAPI.Apply(cube.GetPrim())
+       UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
+       sim.reset()
+
+       for _ in range(10):
+           sim.step(render=False)
+
+       physx = sim.backend_manager.get_physx_instance()
+       physx.start_recording(OmniPvdDestination.file("captures/late.ovd"))
+       try:
+           for _ in range(20):
+               sim.step(render=False)
+       finally:
+           physx.stop_recording()
+
+       for _ in range(10):
+           sim.step(render=False)
+
+See the `OVPhysX recording guide <https://nvidia-omniverse.github.io/PhysX/ovphysx/0.8.0/tutorials/omnipvd_recording.html>`_
+for file, directory, and TCP destinations and the runtime's performance details.
+
 Reuse Isaac Lab-owned access
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
