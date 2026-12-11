@@ -589,11 +589,7 @@ def split(worlds: dict[str, int] | None = None, **subtasks: TaskCfg) -> TaskCfg:
     """Run each subtask in its own worlds, ``worlds[name]`` of them, or an even share if ``worlds`` is None; the first
     subtasks get one more world when the worlds do not split evenly. A split may be anywhere in a task, such as a step
     of a sequence, and several subtasks that split divide the same worlds: a world runs, of each, the subtask of its
-    share.
-
-    The subtasks step together, in one simulation. An :class:`~isaaclab_experimental.envs.MDP2SplitEnv` runs a task
-    that is a split with a simulation per subtask, so that the worlds of some can step while the others stay as they
-    are."""
+    share."""
     return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SPLIT, worlds=worlds)
 
 

@@ -70,11 +70,14 @@ class MDP2Env:
         self.cfg = cfg
         # The MDP's random streams start from the seed that was set, also when -1 asks for a random one.
         self._seed = 0 if cfg.seed is None else configure_seed(cfg.seed)
+        if SimulationContext.instance() is not None:
+            raise RuntimeError("A simulation context already exists. Close the environment that created it first.")
+
         self.sim = SimulationContext(cfg.sim)
         try:
             self._init_sim()
         except Exception:
-            self.sim.close()
+            self.sim.clear_instance()
             raise
         self._is_closed = False
 
@@ -322,7 +325,7 @@ class MDP2Env:
             self.sim.stop()
             self.scene.close()
             del self.state, self.transition, self.scene_data, self.scene
-            self.sim.close()
+            self.sim.clear_instance()
             self._is_closed = True
 
     def _step_or_replay(self, action: torch.Tensor) -> None:

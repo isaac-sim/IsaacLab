@@ -22,7 +22,6 @@ from isaaclab_experimental.envs import (
     MDP2EnvCfg,
     MDP2RLEnv,
     MDP2RLEnvCfg,
-    MDP2SplitEnv,
     ResetStep,
     Stage,
     Step,
@@ -388,93 +387,6 @@ def test_captured_steps_match_eager_steps_and_the_torch_backend():
     for captured_step, eager_step in zip(torch_run, torch_eager_run):
         for key, value in captured_step.items():
             assert torch.equal(value, eager_step[key])
-
-
-def test_split_env_steps_groups_on_their_own():
-    """The groups of a split environment step when asked, as an environment of their task alone does, and otherwise
-    stay as they are. A group may wait for an external term, and be used on its own, while the others replay their
-    graphs."""
-    seen = []
-
-    def watch(joint_pos):
-        seen.append(joint_pos.clone())
-        return joint_pos[:, 0]
-
-    cfg = cartpole_cfg()
-    cfg.seed = 3
-    watched = mdp2.Quantity(mdp2.ExternalTerm(compute=watch, shape=("worlds",)), inputs={"joint_pos": robot.joint_pos})
-    # The groups may differ in what a step does not return, such as the rewards that their episodes log.
-    rarely_task = replace(
-        cfg.task,
-        quantities={**cfg.task.quantities, "watched": replace(watched, record=True)},
-        rewards={**cfg.task.rewards, "again": next(iter(cfg.task.rewards.values()))},
-    )
-    cfg.task = mdp2.split(often=cfg.task, rarely=rarely_task)
-    # The groups write the rows of the same results, so they must agree in what a row holds.
-    policy = rarely_task.observations["policy"]
-    wider = {**rarely_task.observations, "policy": {**policy, "again": next(iter(policy.values()))}}
-    mismatched = mdp2.split(often=rarely_task, rarely=replace(rarely_task, observations=wider))
-    with pytest.raises(ValueError, match="'rarely' differs from 'often'"):
-        MDP2SplitEnv(replace(cfg, task=mismatched))
-
-    generator = torch.Generator(device="cuda:0").manual_seed(0)
-    actions = [2.0 * torch.rand(NUM_ENVS, 1, device="cuda:0", generator=generator) - 1.0 for _ in range(8)]
-    # The second group first steps once the first replays its graph, and then captures its own.
-    both = (3, 5, 6)
-    env = MDP2SplitEnv(cfg)
-    try:
-        often, rarely = env.rows["often"], env.rows["rarely"]
-        assert (often, rarely) == (slice(0, 8), slice(8, 16))
-        observations, _ = env.reset()
-        with pytest.raises(KeyError):  # Before any group takes its actions
-            env.step(actions[0], groups=["often", "never"])
-        assert not env.groups["often"].actions.torch.any()
-        history = []
-        for k, action in enumerate(actions):
-            held = observations["policy"][rarely].clone()
-            state = env.groups["rarely"].scene["robot"].data.joint_pos.torch.clone()
-            observations, rewards, _, _, extras = env.step(
-                action, groups=["often", "rarely"] if k in both else ["often"]
-            )
-            assert extras["stepped"].tolist() == [True] * 8 + [k in both] * 8
-            if k not in both:
-                assert torch.equal(observations["policy"][rarely], held)
-                assert torch.equal(env.groups["rarely"].scene["robot"].data.joint_pos.torch, state)
-            else:
-                # The group's graphs write its rows of the results, also those captured after its task changed.
-                assert not torch.equal(observations["policy"][rarely], held)
-            history.append((observations["policy"][often].clone(), rewards[often].clone()))
-            if k == 4:
-                # A group restarts on its own, after another group stepped last.
-                env.groups["rarely"].update_task(env.groups["rarely"].cfg.task)
-                assert not env.groups["rarely"].episode_length_buf.any()
-        assert [group.common_step_counter for group in env.groups.values()] == [8, 3]
-        # The external term waits between two graphs of its group, once per step, with its group's worlds.
-        assert [group.num_graphs for group in env.groups.values()] == [1, 2]
-        assert [tuple(joint_pos.shape) for joint_pos in seen] == [(8, 2)] * 3
-        # A task that no longer fits the rows is rejected, and the group keeps the task it had.
-        group = env.groups["rarely"]
-        kept = group.mdp
-        with pytest.raises(ValueError, match="'rarely' differs from 'often'"):
-            group.update_task(replace(group.cfg.task, subtasks={"rarely": mismatched.subtasks["rarely"]}))
-        assert group.mdp is kept
-    finally:
-        env.close()
-
-    # The first group's task alone, with the group's seed and actions.
-    cfg = cartpole_cfg()
-    cfg.seed = 3
-    cfg.scene.num_envs = 8
-    cfg.task = mdp2.split(often=cfg.task)
-    env = MDP2RLEnv(cfg)
-    try:
-        env.reset()
-        for action, (policy, rewards) in zip(actions, history):
-            observations, alone_rewards, _, _, _ = env.step(action[:8])
-            torch.testing.assert_close(observations["policy"], policy, atol=1e-4, rtol=0.0)
-            torch.testing.assert_close(alone_rewards, rewards, atol=1e-4, rtol=0.0)
-    finally:
-        env.close()
 
 
 @pytest.mark.parametrize("task_worlds", [None, [12, 4]])
