@@ -313,8 +313,8 @@ class RateLimiter:
 def setup_output_directories() -> tuple[str, str]:
     """Set up output directories for saving demonstrations.
 
-    Creates the output directory if it doesn't exist and extracts the file name
-    from the dataset file path.
+    Splits the dataset file path into the export directory and file name. The dataset file
+    handler creates the directory when it writes the dataset.
 
     Returns:
         tuple[str, str]: A tuple containing:
@@ -324,12 +324,6 @@ def setup_output_directories() -> tuple[str, str]:
     # get directory path and file name (without extension) from cli arguments
     output_dir = os.path.dirname(args_cli.dataset_file)
     output_file_name = os.path.splitext(os.path.basename(args_cli.dataset_file))[0]
-
-    # create directory if it does not exist
-    if not os.path.exists(output_dir):
-        os.makedirs(output_dir)
-        print(f"Created output directory: {output_dir}")
-
     return output_dir, output_file_name
 
 
