@@ -205,7 +205,7 @@ The following shows the steps to clone the repository and run the converter:
       .. code-block:: bash
 
          # clone a repository with URDF files
-         git clone git@github.com:isaac-orbit/anymal_d_simple_description.git
+         git clone https://github.com/isaac-orbit/anymal_d_simple_description.git
 
          # go to top of the Isaac Lab repository
          cd IsaacLab
@@ -226,7 +226,7 @@ The following shows the steps to clone the repository and run the converter:
       .. code-block:: batch
 
          :: clone a repository with URDF files
-         git clone git@github.com:isaac-orbit/anymal_d_simple_description.git
+         git clone https://github.com/isaac-orbit/anymal_d_simple_description.git
 
          :: go to top of the Isaac Lab repository
          cd IsaacLab
@@ -370,7 +370,7 @@ The following shows the steps to clone the repository and run the converter:
       .. code-block:: bash
 
          # clone a repository with MJCF files
-         git clone git@github.com:google-deepmind/mujoco_menagerie.git
+         git clone https://github.com/google-deepmind/mujoco_menagerie.git
 
          # go to top of the Isaac Lab repository
          cd IsaacLab
@@ -387,7 +387,7 @@ The following shows the steps to clone the repository and run the converter:
       .. code-block:: batch
 
          :: clone a repository with MJCF files
-         git clone git@github.com:google-deepmind/mujoco_menagerie.git
+         git clone https://github.com/google-deepmind/mujoco_menagerie.git
 
          :: go to top of the Isaac Lab repository
          cd IsaacLab
@@ -496,7 +496,7 @@ the steps to clone the repository and run the converter:
       .. code-block:: bash
 
          # clone a repository with mesh files
-         git clone git@github.com:NVIDIA-Omniverse/IsaacGymEnvs.git
+         git clone https://github.com/NVIDIA-Omniverse/IsaacGymEnvs.git
 
          # go to top of the Isaac Lab repository
          cd IsaacLab
@@ -515,7 +515,7 @@ the steps to clone the repository and run the converter:
       .. code-block:: batch
 
          :: clone a repository with mesh files
-         git clone git@github.com:NVIDIA-Omniverse/IsaacGymEnvs.git
+         git clone https://github.com/NVIDIA-Omniverse/IsaacGymEnvs.git
 
          :: go to top of the Isaac Lab repository
          cd IsaacLab
