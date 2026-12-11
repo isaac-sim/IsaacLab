@@ -1113,22 +1113,17 @@ class OVRTXRenderer(BaseRenderer):
             mapping.unmap(stream=stream)
 
     def render_lidar(self, render_data: OVRTXLidarRenderData, lidar_data: LidarData, *, env_mask: wp.array) -> None:
-        """Publish one lidar's newest scan, after stepping the engine if simulated time advanced since its last step.
-
-        The engine has one clock, so each timed step scans every lidar on it and renders every camera product. A camera
-        or another lidar may have taken that step first; this lidar's scan then waits in its render data. The product
-        traces every tile; only the tiles in ``env_mask`` are written.
-        """
-        if not self._initialized_scene:
-            raise RuntimeError("Scene not initialized. Call initialize() first.")
-
-        if self.backend is None or self.backend.renderer is None:
-            raise RuntimeError(f"Cannot capture {render_data.render_product_path!r}: OvRTX renderer is unavailable.")
+        """Deprecated method. Pass the lidar's render product path to :meth:`render_batch` instead, then copy the
+        environments in ``env_mask`` from ``render_data.scan``."""
+        warnings.warn(
+            "OVRTXRenderer.render_lidar is deprecated. Pass the lidar's render product path to render_batch, then copy"
+            " the newest scan from the lidar render data.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         if render_data not in self._lidars:
             raise RuntimeError(f"OvRTX lidar product {render_data.render_product_path!r} is not registered.")
-
-        if self.backend.pending_steps():
-            self._render_with_retry(())
+        self.render_batch((render_data.render_product_path,))
         for name in ("points", "intensity", "valid"):
             source, target = getattr(render_data.scan, name).warp, getattr(lidar_data, name).warp
             wp.launch(
@@ -2109,7 +2104,7 @@ class OVRTXRenderer(BaseRenderer):
         self.backend.scene_version += 1
 
     def render_batch(self, render_data: Sequence[str]) -> None:
-        """Render all requested camera products in one native submission.
+        """Render all requested camera and lidar products in one native submission.
 
         Every registered render product is submitted, not just the requested ones: OVRTX
         batches products within a step, and naming only a subset makes each product that
@@ -2122,22 +2117,29 @@ class OVRTXRenderer(BaseRenderer):
         geometry, materials, markers and meshes. A direct write to the OVRTX scene or its USD stage is not one. Every
         other capture renders.
 
+        A lidar is requested by its render product path and reads nothing back: each timed step keeps every lidar's
+        newest scan in its render data. Its request steps the engine only if simulated time advanced since the last
+        step.
+
         If the first frame fails, the renderer can move a camera sensor to smaller render products and render again.
 
         Args:
-            render_data: Cameras whose poses and output buffers have been prepared. An empty
-                sequence performs no work.
+            render_data: Cameras whose poses and output buffers have been prepared, and lidar render product paths.
+                An empty sequence performs no work.
 
         Raises:
-            RuntimeError: If the scene is uninitialized, if a requested product returns no frame, or if the
-                first frame fails and the search gives up.
+            RuntimeError: If the scene is uninitialized, if a requested product returns no frame, if the
+                first frame fails and the search gives up, or if a lidar is requested without a running engine.
             Exception: If a scene write of the search fails.
         """
         if not render_data:
             return
         if not self._initialized_scene:
             raise RuntimeError("Scene not initialized. Call initialize() first.")
-        cameras = [get_camera_capture_data(self._camera_render_data, path) for path in render_data]
+        lidars = {data.render_product_path for data in self._lidars}
+        cameras = [
+            get_camera_capture_data(self._camera_render_data, path) for path in render_data if path not in lidars
+        ]
         failed = next((data for data in cameras if data.first_frame_error is not None), None)
         if failed is not None:
             raise RuntimeError(
@@ -2145,7 +2147,10 @@ class OVRTXRenderer(BaseRenderer):
                 " because its first frame failed and no smaller group of environments rendered."
                 " The error above gives the cause."
             ) from failed.first_frame_error
-        if self.backend.renderer is None or not self._camera_render_data:
+        if self.backend is None or self.backend.renderer is None:
+            lidar = next((path for path in render_data if path in lidars), None)
+            if lidar is not None:
+                raise RuntimeError(f"Cannot capture {lidar!r}: OvRTX renderer is unavailable.")
             return
         kept = {}
         for data in cameras:
@@ -2156,6 +2161,9 @@ class OVRTXRenderer(BaseRenderer):
                 self._deliver(current, operation)
         if None in kept:
             self._render_with_retry(kept[None])
+        elif self.backend.pending_steps():
+            # Only lidars were requested. The timed step keeps their scans.
+            self._render_with_retry(())
 
     def _deliver(self, render_data: Sequence[OVRTXCameraRenderData], operation: Operation) -> None:
         """Publish the images of ``operation`` into ``render_data``, or queue them behind each camera's earlier capture

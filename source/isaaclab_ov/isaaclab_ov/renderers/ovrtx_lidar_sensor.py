@@ -29,6 +29,7 @@ from isaaclab.sim.utils.prims import clone, get_current_stage
 from isaaclab.sim.views import FrameView
 from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
+from isaaclab.utils.warp.memory import make_masked_copy
 
 from .ovrtx_compat import uses_ovrtx_08
 
@@ -326,15 +327,27 @@ class OVRTXLidar(SensorBase):
         A tiled product cannot render one tile. A forced capture still publishes when the sampling
         period has not expired. ``update`` marks the buffers dirty without filling ``_is_outdated``,
         so a forced capture, like ``update_period == 0``, writes every environment.
+
+        The read steps the engine through :meth:`~isaaclab_ov.renderers.OVRTXRenderer.render_batch`, as a camera read
+        does, when simulated time advanced since the engine's last step. Each timed step keeps every lidar's newest scan
+        in its render data, so a camera or another lidar may have taken the step first.
         """
         due_envs_only = self.cfg.update_period > 0.0 and not self._force_capture
         if due_envs_only and not bool(env_mask.numpy().any()):
             return
 
         self._sim.render_context.update_scene_state(self._sim.get_physics_step_count())
-        self._renderer.render_lidar(
-            self._render_data, self._data, env_mask=env_mask if due_envs_only else self._ALL_ENV_MASK
-        )
+        self._renderer.render_batch((self._render_data.render_product_path,))
+        env_mask = env_mask if due_envs_only else self._ALL_ENV_MASK
+        for name in ("points", "intensity", "valid"):
+            source, target = getattr(self._render_data.scan, name).warp, getattr(self._data, name).warp
+            wp.launch(
+                make_masked_copy(target.dtype, target.ndim),
+                dim=target.shape,
+                inputs=[source, env_mask, None],
+                outputs=[target],
+                device=self._device,
+            )
 
     def _read_authored_mounts(self, authored_paths: list[str], tile_paths: list[str]) -> tuple[list, list]:
         """Read local USD transforms once and order them like the tiled render product."""

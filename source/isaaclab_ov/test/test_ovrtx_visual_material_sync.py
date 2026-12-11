@@ -147,6 +147,7 @@ def _renderer(*, use_ovstage: bool = False):
     renderer.cfg = OVRTXRendererCfg()
     renderer._sim = SimpleNamespace(get_physics_dt=lambda: 1.0 / 60.0)
     renderer._camera_render_data = {}
+    renderer._lidars = []
     if use_ovstage:
         from isaaclab_ov.stage import OvstageBackend
 
