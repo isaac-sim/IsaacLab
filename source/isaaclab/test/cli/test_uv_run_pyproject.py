@@ -189,12 +189,13 @@ def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
     for package in ("torch", "torchvision"):
         assert f"{package}=={versions[package]}" in dependencies
 
-    # Newton source and wheel installations use the locked commit until its next release.
+    # Newton source and wheel installations use the same published release.
     lock = tomllib.loads((source_checkout_root / "uv.lock").read_text(encoding="utf-8"))
     newton = next(package for package in lock["package"] if package["name"] == "newton")
     assert newton["version"] == versions["newton"]
-    commit = newton["source"]["git"].rsplit("#", 1)[1]
-    newton_spec = f"newton[sim] @ git+https://github.com/newton-physics/newton.git@{commit}"
+    assert newton["source"] == {"registry": "https://pypi.org/simple"}
+    assert newton["wheels"]
+    newton_spec = f"newton[sim]=={versions['newton']}"
     assert newton_spec in dependencies
     assert f"{newton_spec} ; extra != 'optix'" in overrides
     assert f"{newton_spec.replace('[sim]', '[sim,optix]')} ; extra == 'optix'" in overrides
