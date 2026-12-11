@@ -50,7 +50,7 @@ def spawn_pick_and_place_robot(
     orientation: tuple[float, float, float, float] | None = None,
     **kwargs,
 ):
-    """Spawn the robot for Newton: drop Isaac Sim's suction-cup joints and damp the head's height limit."""
+    """Spawn the robot for Newton: drop Isaac Sim's suction-cup joints and stiffen the head's height limit."""
     robot_prim = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
     for root_prim in sim_utils.find_matching_prims(prim_path, stage=robot_prim.GetStage()):
         # Newton would load these joints of Isaac Sim's suction gripper as robot joints.
@@ -58,7 +58,7 @@ def spawn_pick_and_place_robot(
             joints.SetActive(False)
         # Newton's default height limit (1e4 N/m, 10 N*s/m) lets the 6 kg head run 0.25 m past it and bounce.
         for joint in sim_utils.get_all_matching_child_prims(
-            root_prim.GetPath(), lambda prim: prim.GetName() == "z_axis"
+            root_prim.GetPath(), lambda prim: prim.GetName() == "z_axis", expected_num_matches=1
         ):
             sim_utils.safe_set_attribute_on_usd_prim(joint, "newton:limitStiffness", 1.0e5, camel_case=False)
             sim_utils.safe_set_attribute_on_usd_prim(joint, "newton:limitDamping", 3.0e3, camel_case=False)

@@ -43,7 +43,8 @@ implementation the scene creates.
              )
 
       The example models four suction pads. Contact must be within 6 mm to acquire and
-      breaks at 25 mm. Each pad has a maximum force of 4 N.
+      breaks at 25 mm. Each pad has a maximum force of 4 N; set ``pad_force_limit`` to grip
+      heavier payloads, which also stiffens the pads.
 
    .. tab-item:: PhysX
 

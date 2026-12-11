@@ -38,6 +38,8 @@ def test_box_acquisition_lift_release_and_rebind(device, rotate_pads):
         PhysxSurfaceGripper(legacy_cfg.replace(pad_radius=0.02), sim=None)
     with pytest.raises(NotImplementedError, match="Newton property 'tool_rotation'"):
         PhysxSurfaceGripper(legacy_cfg.replace(tool_rotation=(1.0, 0.0, 0.0, 0.0)), sim=None)
+    with pytest.raises(NotImplementedError, match="Newton property 'pad_force_limit'"):
+        PhysxSurfaceGripper(legacy_cfg.replace(pad_force_limit=40.0), sim=None)
     cfg = SimulationCfg(
         device=device,
         dt=1 / 120,

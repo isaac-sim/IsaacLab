@@ -61,5 +61,6 @@ class SurfaceGripperCfg(AssetBaseCfg):
     pad_force_limit: float = 4.0
     """Newton grip force limit of each pad [N].
 
-    Pad stiffness and damping scale with it, so pads stretch the same distance at the limit.
+    Pad stiffness and damping scale with it, so the normal and shear stretch at the limit stays the same.
+    Raise it only for heavier payloads: the stiffer pads can make a light payload unstable.
     """
