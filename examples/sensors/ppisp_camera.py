@@ -162,7 +162,8 @@ def make_sim_cfg() -> sim_utils.SimulationCfg:
 
     return sim_utils.SimulationCfg(
         dt=0.005,
-        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1),
+        # The cameras are created after the scene is cloned, so request the visual-only shapes (the Gaussians).
+        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1, load_visual_shapes=True),
         use_fabric=not args_cli.disable_fabric,
     )
 
