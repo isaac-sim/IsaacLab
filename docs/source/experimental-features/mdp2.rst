@@ -75,7 +75,10 @@ uses by role, and :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the ta
   they ran, and after all reset events, the scene makes the simulation see the written fields: joint and root state,
   fixed-base root poses, and gravity. It also does before a reset event that reads a field derived from written
   ones, such as body poses after joint writes, or that takes an entity whose fields were written; ``commit=True``
-  forces it and ``commit=False`` skips it. Where a field is the solver's own state, as Newton's joint positions and
+  forces it and ``commit=False`` skips it. Each commit takes the fields written since the last, so the commit after
+  the reset events takes only those written after the last inferred one: a commit can reload what a later event
+  changed, as selecting a rigid object's ``mesh_variant_ids`` reloads the masses that an event then randomizes.
+  Where a field is the solver's own state, as Newton's joint positions and
   root state usually are, the commit only tells the solver which worlds changed; otherwise it passes them through the
   asset's ``write_*_to_sim_mask`` methods, which also update what the asset derives from them, such as the previous
   joint velocities of joint accelerations. Fields that the simulation computes, such as body
@@ -209,8 +212,10 @@ so it must not copy data from the host or draw from Torch's random generators; u
 **Python hooks** can do anything Python can. A hook can take scene entities bound as inputs, such as
 ``inputs={"robot": robot}``, and call any of their methods (writers, setters) or launch its own kernels, and it can
 keep host objects in ``cache``. It runs inside the graphs unless the term is ``capturable=False``, for code that reads
-values on the host: the environment then captures the work before and after it, physics included, and runs it
-between the graphs. An event that writes through an entity's methods declares it as an output,
+values on the host, or the hook takes entities of a scene whose commit cannot be captured, such as OvPhysX's: the
+environment then captures the work before and after it, physics included, and runs it between the graphs. The
+physical property events write through the assets' masked setters, so on Newton they run inside the graphs, also on
+reset. An event that writes through an entity's methods declares it as an output,
 ``outputs={"robot": robot}``, so that the builder orders and commits around it. ``Term(init=fn)`` fills a term's
 state once at startup, on the host, with ``fn(ctx, **params)``.
 
@@ -426,8 +431,8 @@ A group steps as a whole: worlds that must step on their own each need a group. 
 :class:`~isaaclab_experimental.envs.MDP2RLEnv` with its own simulation, scene, Newton model, and CUDA graph, in
 ``env.groups``, built from the config with its share of the worlds, so the groups cannot interact. The groups share the
 rows of the same tensors, so their actions and observations must have the same shapes. The graphs of a group write its
-rows of the results, so a step copies none of them: it returns views that the next step overwrites. A group computes
-its episode logs when asked, with ``env.groups[name].episode_log()``. Only Newton physics runs several simulations in
+rows of the results, so a step copies none of them: it returns views that the next step overwrites. A group's logs
+are read with ``env.groups[name].read_logs()``. Only Newton physics runs several simulations in
 one process, and the viewer and the RL library wrappers are not supported yet.
 
 The graphs of the groups replay side by side on up to 8 CUDA streams, since a graph costs about the same for 64 worlds
@@ -507,6 +512,31 @@ An :class:`~isaaclab_experimental.mdp2.ExternalTerm` works in a group as in any 
 runs between its graphs while the others replay theirs. ``verify_capture`` is not supported in an ``MDP2SplitEnv`` yet.
 
 
+Logging
+-------
+
+``MDP2RLEnv`` logs under MDP1's tags, so the curves of a task compare across the two:
+``Episode_Reward/<term>`` and ``Episode_Termination/<term>`` over the episodes that ended, and recorded quantities.
+A ``Quantity(record=True)`` logs under ``Metrics/<name>``, and ``record="<tag>"`` under that tag, such as
+``Metrics/base_velocity/error_vel_xy`` or ``Curriculum/adr``; two quantities may not log under one tag. Each task's
+``Metrics/success_rate`` is a recorded quantity. :mod:`~isaaclab_experimental.mdp2.mdp.metrics` holds MDP1's metrics as
+terms: :data:`~isaaclab_experimental.mdp2.mdp.episode_mean` averages a quantity over the episode, and
+:data:`~isaaclab_experimental.mdp2.mdp.reached` holds whether it was ever reached.
+
+The environment reduces its logs inside the step's CUDA graph, and adds them up over the steps, so that logging
+neither syncs the host nor copies per step:
+
+- ``extras["log"]`` holds views of the last step's values, as MDP1 logs them.
+- :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs` returns their mean over the steps since the last read. The
+  RSL-RL runner reads them once per iteration, in place of the logs of each step.
+- :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_images` renders the camera images of
+  :attr:`~isaaclab_experimental.envs.MDP2RLEnvCfg.images`, tiled by an :class:`~isaaclab.visualizers.ImageViewCfg`,
+  at most once per ``image_interval`` steps; the RSL-RL runner logs them as ``images``. A camera renders for them only
+  when they are read.
+- ``video_recorders`` record videos as MDP1's do. A camera they record renders every step, so the step needs
+  ``Step.RENDER``.
+
+
 Changing a task while it trains
 -------------------------------
 
@@ -584,9 +614,9 @@ Porting from Arena
 Limitations
 -----------
 
-- OvPhysX reads and writes the scene with synchronizing calls, so its scene writes and the renders run between the
-  graphs of a step, and terms that write Newton's model, such as ``randomize_rigid_body_material`` and gravity
-  events, run on Newton only.
+- OvPhysX reads and writes the scene with synchronizing calls, so its scene writes, the hooks that take scene
+  entities, and the renders run between the graphs of a step. Its gravity is scene-wide: a commit of ``gravity_w``
+  sets every world's to that of the first committed world.
 - Different robots in different worlds are not supported, since Newton's articulation views need homogeneous worlds;
   different task configs on the same robot are.
 - The environments support Isaac Lab actuators with :attr:`~isaaclab.actuators.ActuatorBase.capturable`, and

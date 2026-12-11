@@ -45,7 +45,7 @@ class MDP2SplitEnv:
     rewards, they may differ. The graphs of a group write its rows, so a step copies no results: what it returns are
     views that the next step overwrites. ``groups`` holds the environment of each group by the name of its subtask,
     for what applies to one, such as :meth:`MDP2Env.tune`, :meth:`MDP2Env.update_task` or
-    :meth:`MDP2RLEnv.episode_log`, and ``rows`` the worlds of each as a slice of the rows.
+    :meth:`MDP2RLEnv.read_logs`, and ``rows`` the worlds of each as a slice of the rows.
 
     Each group builds the config's scene with its share of the worlds, so the groups cost their simulations' build
     time and memory. Only Newton physics can run several simulations in a process, and only without a viewer. A step

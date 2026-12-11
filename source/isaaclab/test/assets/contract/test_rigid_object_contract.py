@@ -235,6 +235,22 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
         assert buffer.timestamp < data._sim_timestamp, name
 
 
+def test_invalidate_state_does_the_forward_that_skipping_writes_leave(monkeypatch, backend):
+    obj, _, _, _ = _create("object", backend, monkeypatch)
+    data = obj.data
+    data.update(dt=0.01)
+    names = ["root_link_vel_w", "projected_gravity_b", "root_com_lin_vel_b", "root_link_ang_vel_b"]
+    obj.write_root_link_pose_to_sim_mask(root_pose=_payload((_NUM_INSTANCES,), (7,)), skip_forward=True)
+    buffers = {}
+    for name in names:
+        getattr(data, name)
+        buffers[name] = getattr(data, "_" + name)
+        buffers[name].timestamp = data._sim_timestamp
+    obj.invalidate_state_mask()
+    for name, buffer in buffers.items():
+        assert buffer.timestamp < data._sim_timestamp, name
+
+
 @pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
 @pytest.mark.parametrize("selection", ["index", "mask"])
 @pytest.mark.parametrize("asset", _ASSETS)

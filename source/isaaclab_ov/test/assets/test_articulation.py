@@ -1600,6 +1600,29 @@ def test_floating_articulation_root_state_dynamics_wrench_and_reset(scene: _Arti
 
 
 @pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)
+def test_root_writes_from_stale_data_buffers(scene: _ArticulationScene) -> None:
+    """Root states written in place into the data's own buffers, after a step left them stale, reach the solver."""
+    articulation = scene.islands["floating"]
+    device = scene.device
+    pose, velocity = articulation.data.root_link_pose_w, articulation.data.root_com_vel_w
+    scene.step(articulation)
+    mask = torch.zeros(articulation.num_instances, dtype=torch.bool, device=device)
+    mask[-1] = True
+    sim_pose = _read_binding_to_torch(articulation, TT.ROOT_POSE, device)
+    sim_velocity = _read_binding_to_torch(articulation, TT.ROOT_VELOCITY, device)
+    pose.torch[-1] = sim_pose[-1] + torch.tensor([0.1, 0.2, 0.3, 0.0, 0.0, 0.0, 0.0], device=device)
+    velocity.torch[-1] = torch.tensor([0.5, -0.5, 0.25, 0.1, 0.2, 0.3], device=device)
+    expected_pose, expected_velocity = sim_pose.clone(), sim_velocity.clone()
+    expected_pose[-1], expected_velocity[-1] = pose.torch[-1], velocity.torch[-1]
+
+    articulation.write_root_link_pose_to_sim_mask(root_pose=pose.warp, env_mask=wp.from_torch(mask))
+    articulation.write_root_com_velocity_to_sim_mask(root_velocity=velocity.warp, env_mask=wp.from_torch(mask))
+    torch.testing.assert_close(_read_binding_to_torch(articulation, TT.ROOT_POSE, device), expected_pose)
+    torch.testing.assert_close(_read_binding_to_torch(articulation, TT.ROOT_VELOCITY, device), expected_velocity)
+    articulation.reset()
+
+
+@pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)
 def test_tendon_properties_and_position_targets(scene: _ArticulationScene) -> None:
     """Prove locally authored spatial and fixed tendons are discovered and writable.
 
