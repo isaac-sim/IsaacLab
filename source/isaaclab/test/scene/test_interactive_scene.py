@@ -106,7 +106,7 @@ def setup_scene(request):
 def test_relative_flag(device, setup_scene):
     make_scene, sim = setup_scene
     scene_cfg = make_scene(num_envs=4)
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     sim.reset()
 
     # test relative == False produces different result than relative == True
@@ -212,7 +212,7 @@ def test_scene_publishes_plan_before_replicate(monkeypatch: pytest.MonkeyPatch):
 
     with build_simulation_context(device="cpu", auto_add_lighting=False, add_ground_plane=False) as sim:
         sim._app_control_on_stop_handle = None
-        InteractiveScene(MySceneCfg(num_envs=4, env_spacing=1.0))
+        InteractiveScene(MySceneCfg(num_envs=4, env_spacing=1.0), sim)
 
     assert len(captured) == 1
     plan, published = captured[0]
@@ -231,8 +231,8 @@ def test_scene_publishes_plan_before_replicate(monkeypatch: pytest.MonkeyPatch):
 
 def test_scene_constructs_authoring_only_assets():
     """Bare AssetBaseCfg entries follow the same class_type construction contract as runtime assets."""
-    with build_simulation_context(device="cpu", auto_add_lighting=False, add_ground_plane=False):
-        scene = InteractiveScene(StaticSceneCfg(num_envs=1, env_spacing=1.0))
+    with build_simulation_context(device="cpu", auto_add_lighting=False, add_ground_plane=False) as sim:
+        scene = InteractiveScene(StaticSceneCfg(num_envs=1, env_spacing=1.0), sim)
 
         assert isinstance(scene["light"], Asset)
         assert scene["light"].cfg.prim_path == "/World/Light"
@@ -245,7 +245,7 @@ def test_scene_constructs_plan_owned_markers():
     A marker declared on a disabled debug owner still belongs to the immutable plan.
     """
     with build_simulation_context(device="cpu", auto_add_lighting=False, add_ground_plane=False) as sim:
-        scene = InteractiveScene(MarkerSceneCfg(num_envs=1, env_spacing=1.0))
+        scene = InteractiveScene(MarkerSceneCfg(num_envs=1, env_spacing=1.0), sim)
 
         assert isinstance(scene["goal"], VisualizationMarkers)
         plan = sim.get_clone_plan()
@@ -262,7 +262,7 @@ def test_empty_scene_leaves_clone_lifecycle_to_caller():
     """An empty scene authors one prototype and leaves its replication to the direct task."""
     with build_simulation_context(device="cpu", auto_add_lighting=False, add_ground_plane=False) as sim:
         sim._app_control_on_stop_handle = None
-        scene = InteractiveScene(InteractiveSceneCfg(num_envs=4, env_spacing=1.0))
+        scene = InteractiveScene(InteractiveSceneCfg(num_envs=4, env_spacing=1.0), sim)
 
         assert sim.get_clone_plan() is None
         env_template = scene.cfg.clone_cfg.clone_template
@@ -283,7 +283,7 @@ def test_empty_scene_leaves_clone_lifecycle_to_caller():
             cloning_contexts=(cloner.UsdReplicateContext,),
         )
         plan = cloner.clone_plan_from_env_0(scene.cfg.clone_cfg, (cube_cfg,), 4, 1.0, positions=positions)
-        instantiate(cube_cfg)
+        instantiate(cube_cfg, sim)
         cloner.replicate(plan)
 
         assert sim.get_clone_plan() is plan
@@ -442,7 +442,7 @@ def test_collision_filter_changes_contacts(tmp_path, physics):
         sim._app_control_on_stop_handle = None
         cfg = CollisionFilterSceneCfg(num_envs=2, env_spacing=3.0, collision_filter=groups)
         cfg.tool.spawn.usd_path = _write_two_collider_body(tmp_path / "tool.usda")
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         sim.reset()
         for _ in range(120):
             sim.step()

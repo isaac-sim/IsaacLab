@@ -197,7 +197,7 @@ def run_rigid_object_scale_and_pose_rendering_contract(backend: RigidObjectRende
     """Assert root-scale preservation, pose/calibration changes, and the optional second-camera agreement."""
     with backend.simulation_context_factory() as sim:
         sim._app_control_on_stop_handle = None
-        scene = InteractiveScene(_make_scene_cfg(backend))
+        scene = InteractiveScene(_make_scene_cfg(backend), sim)
         sim.register_interactive_scene(scene)
         rigid_object = scene["rigid_object"]
         camera = scene["camera"]

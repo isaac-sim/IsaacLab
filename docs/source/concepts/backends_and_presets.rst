@@ -284,7 +284,7 @@ They select a backend key, then locate its implementation by module path:
 
 .. code-block:: text
 
-    User code: Articulation(cfg)
+    User code: Articulation(cfg, sim)
         │
         ▼
     FactoryBase.__new__()

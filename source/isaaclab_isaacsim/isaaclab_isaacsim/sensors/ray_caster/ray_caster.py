@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 import warp as wp
@@ -17,6 +17,9 @@ from pxr import UsdPhysics
 import isaaclab.sim as sim_utils
 from isaaclab.sensors.ray_caster.base_ray_caster import BaseRayCaster
 from isaaclab.sensors.ray_caster.ray_caster_cfg import RayCasterCfg
+
+if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
 
 logger = logging.getLogger(__name__)
 
@@ -108,13 +111,14 @@ class _PhysXRayCasterMixin:
 class RayCaster(_PhysXRayCasterMixin, BaseRayCaster):
     """PhysX ray-caster implementation."""
 
-    def __init__(self, cfg: RayCasterCfg):
+    def __init__(self, cfg: RayCasterCfg, sim: SimulationContext):
         """Initialize the PhysX ray-caster.
 
         Args:
             cfg: The ray-caster configuration.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         self._raw_transforms: wp.array | None = None
         self._compute_graph: wp.Graph | None = None
         self._use_graph: bool = False

@@ -177,7 +177,7 @@ def test_hand_physical_limits_are_widened_only_for_ovphysx(monkeypatch, backend,
     cfg.scene.robot.spawn.semantic_tags = [("class", "gr1t2")]
     # AssetBase delegates to this exact constructor, which copies the asset config before spawning.
     with use_stage(stage):
-        asset = Asset(AssetBaseCfg(prim_path="/World/Robot", spawn=cfg.scene.robot.spawn))
+        asset = Asset(AssetBaseCfg(prim_path="/World/Robot", spawn=cfg.scene.robot.spawn), SimpleNamespace(stage=stage))
     assert asset.cfg.spawn is not cfg.scene.robot.spawn
     # The spawner records hand metadata on the asset's copy, not on the environment configuration.
     assert asset.cfg.spawn.hand_joint_limits

@@ -96,7 +96,7 @@ create using the ``num_envs`` argument. This will be used to clone the scene for
 .. literalinclude:: ../../../scripts/tutorials/02_scene/create_scene.py
    :language: python
    :start-at: # Design scene
-   :end-at: scene = instantiate(scene_cfg)
+   :end-at: scene = instantiate(scene_cfg, sim)
 
 The configuration class ``CartpoleSceneCfg`` can be defined at the top of the script, but the
 :class:`scene.InteractiveScene` class works on the USD stage of the running simulator. The

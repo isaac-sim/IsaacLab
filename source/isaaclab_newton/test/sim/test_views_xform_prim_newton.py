@@ -91,7 +91,7 @@ def view_factory():
         ctx = _sim_context(device, num_envs=num_envs)
         sim = ctx.__enter__()
         sim._app_control_on_stop_handle = None
-        InteractiveScene(_SceneCfg(num_envs=num_envs, env_spacing=2.0))
+        InteractiveScene(_SceneCfg(num_envs=num_envs, env_spacing=2.0), sim)
         sim_utils.create_prim("/World/envs/env_0/Cube/CameraMount", translation=CHILD_OFFSET)
         view = FrameView("/World/envs/env_[^/]+/Cube/CameraMount", device=device)
         sim.reset()
@@ -155,7 +155,7 @@ def test_body_local_frame_resolves_from_body_labels_after_reset(device):
     num_envs = 3
     with _sim_context(device, num_envs=num_envs) as sim:
         sim._app_control_on_stop_handle = None
-        scene = InteractiveScene(_SceneCfg(num_envs=num_envs, env_spacing=2.0))
+        scene = InteractiveScene(_SceneCfg(num_envs=num_envs, env_spacing=2.0), sim)
 
         stage = sim_utils.get_current_stage()
         assert stage.GetPrimAtPath("/World/envs/env_0/Cube").IsValid()
@@ -199,7 +199,7 @@ def test_close_before_reset_cancels_deferred_initialization(device):
     ctx = _sim_context(device, num_envs=num_envs)
     sim = ctx.__enter__()
     sim._app_control_on_stop_handle = None
-    InteractiveScene(_SceneCfg(num_envs=num_envs, env_spacing=2.0))
+    InteractiveScene(_SceneCfg(num_envs=num_envs, env_spacing=2.0), sim)
     sim_utils.create_prim("/World/envs/env_0/Cube/CameraMount", translation=CHILD_OFFSET)
 
     view = FrameView("/World/envs/env_[^/]+/Cube/CameraMount", device=device)
@@ -343,7 +343,7 @@ def test_world_attached_pose_read_and_write(device):
     ctx = _sim_context(device, num_envs=2)
     sim = ctx.__enter__()
     sim._app_control_on_stop_handle = None
-    InteractiveScene(_SceneCfg(num_envs=2, env_spacing=2.0))
+    InteractiveScene(_SceneCfg(num_envs=2, env_spacing=2.0), sim)
 
     sim.reset()
     sim_utils.create_prim("/World/StaticMarker", translation=WORLD_MARKER_POS)

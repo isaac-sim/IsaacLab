@@ -91,7 +91,7 @@ def Xform "Robot"
         for variant in cfg.robot.spawn.assets_cfg:
             variant.usd_path = str(asset_path)
 
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         sim.reset()
 
         assert scene.num_envs == 12
