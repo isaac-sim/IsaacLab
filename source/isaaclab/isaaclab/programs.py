@@ -69,7 +69,7 @@ _RESET_CALLBACK_NAME = "isaaclab.programs"
 """Name of the simulation reset callback installed while a program runs."""
 
 _ISAACSIM = {"extras": ("isaacsim",), "required_modules": ("isaacsim",)}
-_OV = {"extras": ("ov",), "required_modules": ("ovrtx",)}
+_OV = {"extras": ("ov",)}
 _TETRAHEDRALIZATION = {"extras": ("tetrahedralization",), "required_modules": ("pytetwild",)}
 _TELEOP = {"extras": ("teleop",), "required_modules": ("isaaclab_teleop", "websockets")}
 
