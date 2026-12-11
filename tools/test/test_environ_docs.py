@@ -278,7 +278,6 @@ def test_collect_environment_doc_rows_reports_curated_mjwarp_support():
         "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0": False,
         "IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0": False,
         "IsaacContrib-Stack-Cube-SO101-v0": False,
-        "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel": False,
     }
 
     rows = collect_environment_doc_rows([gym.spec(task_name) for task_name in expected])

@@ -19,7 +19,7 @@ class SurfaceGripperCfg(AssetBaseCfg):
     """Configure a surface gripper using the active physics backend.
 
     On Newton, ``prim_path`` selects the rigid tool body and the tool geometry below
-    defines four compliant pads with fixed force and seal thresholds. Payloads must
+    defines four compliant pads with fixed seal thresholds. Payloads must
     have exactly one collider, of box type.
     PhysX uses a surface-gripper prim and the four optional PhysX properties below.
     """
@@ -43,10 +43,24 @@ class SurfaceGripperCfg(AssetBaseCfg):
     """Newton payload-body expression. All eligible boxes are candidates by default."""
 
     tool_offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    """Newton pad-center translation in the tool frame [m]; local +Z points toward payloads."""
+    """Newton pad-center translation in the tool frame [m]."""
 
     pad_spacing: float = 0.007
     """Newton pad-center offsets from the tool center along local X and Y [m]."""
 
     pad_radius: float = 0.004
     """Newton pad radius [m]."""
+
+    tool_rotation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    """Newton pad-frame rotation (x, y, z, w) relative to the tool frame.
+
+    Pads face the pad frame's local +Z, which is the tool's local +Z by default. :attr:`tool_offset` is
+    not rotated.
+    """
+
+    pad_force_limit: float = 4.0
+    """Newton grip force limit of each pad [N].
+
+    Pad stiffness and damping scale with it, so the normal and shear stretch at the limit stays the same.
+    Raise it only for heavier payloads: the stiffer pads can make a light payload unstable.
+    """

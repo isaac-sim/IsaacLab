@@ -10,7 +10,7 @@ the Newton Warp renderer.
 .. code-block:: bash
 
     # Run a finite smoke with the default Newton Warp renderer and save comparison images.
-    uvx --from 'isaaclab[isaacsim]' isaaclab example ppisp-camera \
+    uvx --from isaaclab isaaclab example ppisp-camera \
         --input_scene /path/to/scene.usd --renderer newton_warp --max_steps 60
 
 """
@@ -23,7 +23,7 @@ import warnings
 from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, retrieve_file_path
 
 DEFAULT_INPUT_SCENE = f"{ISAAC_NUCLEUS_DIR}/Samples/Scene_ParticleField/valiant_auto.usdz"
 
@@ -89,15 +89,10 @@ parser.add_argument(
     help="Directory to write comparison images. Defaults to ./output/ppisp_camera.",
 )
 add_launcher_args(parser)
-# Camera output is required, but the example does not need an interactive visualizer.
-parser.set_defaults(enable_cameras=True)
 args_cli = parser.parse_args()
 if args_cli.renderer == "newton_renderer":
     warnings.warn("--renderer newton_renderer is deprecated. Use --renderer newton_warp instead.", FutureWarning)
     args_cli.renderer = "newton_warp"
-# the Gaussian particle-field scene (and remote scene URLs) need Kit's USD plugins and asset resolver,
-# even with the Newton renderer, so always start Kit
-args_cli.require_kit = True
 if "://" not in args_cli.input_scene:
     args_cli.input_scene = os.path.abspath(os.path.expanduser(args_cli.input_scene))
     if not os.path.exists(args_cli.input_scene):
@@ -144,6 +139,8 @@ class PpispCameraSceneCfg(InteractiveSceneCfg):
     input_scene = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Scene",
         spawn=sim_utils.UsdFileCfg(usd_path=""),
+        # Newton renders the Gaussians; USD copies give each env the camera prim the example poses.
+        cloning_contexts=("isaaclab_newton.cloner:NewtonReplicateContext", "isaaclab.cloner:UsdReplicateContext"),
     )
 
     anchor = RigidObjectCfg(
@@ -167,7 +164,8 @@ def make_sim_cfg() -> sim_utils.SimulationCfg:
 
     return sim_utils.SimulationCfg(
         dt=0.005,
-        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1),
+        # The cameras are created after the scene is cloned, so request the visual-only shapes (the Gaussians).
+        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1, load_visual_shapes=True),
         use_fabric=not args_cli.disable_fabric,
     )
 
@@ -521,7 +519,8 @@ def main() -> None:
 
         from pxr import Usd
 
-        source_stage = Usd.Stage.Open(args_cli.input_scene)
+        # Download a remote scene first: OpenUSD cannot open an https layer by itself.
+        source_stage = Usd.Stage.Open(retrieve_file_path(args_cli.input_scene))
         if source_stage is None:
             raise RuntimeError(f"Failed to open input scene: {args_cli.input_scene}")
         source_camera_prim_path, render_product_prim, ppisp_camera_prim = resolve_source_camera_binding(source_stage)

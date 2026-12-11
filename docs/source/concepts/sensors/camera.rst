@@ -409,10 +409,10 @@ override this with ``--warmup_steps``.
 
       .. code-block:: bash
 
-         uv run --extra isaacsim isaaclab example ppisp-camera \
+         uv run isaaclab example ppisp-camera \
              --renderer newton_warp --max_steps 60
 
-         uv run --extra isaacsim isaaclab example ppisp-camera \
+         uv run isaaclab example ppisp-camera \
              --input_scene /path/to/scene.usd --renderer newton_warp \
              --camera_prim_path /usd/path/to/camera --max_steps 60
 
@@ -421,10 +421,10 @@ override this with ``--warmup_steps``.
 
       .. code-block:: batch
 
-         uv run --extra isaacsim isaaclab example ppisp-camera ^
+         uv run isaaclab example ppisp-camera ^
              --renderer newton_warp --max_steps 60
 
-         uv run --extra isaacsim isaaclab example ppisp-camera ^
+         uv run isaaclab example ppisp-camera ^
              --input_scene C:/path/to/scene.usd --renderer newton_warp ^
              --camera_prim_path /usd/path/to/camera --max_steps 60
 
@@ -442,7 +442,7 @@ the camera must be a descendant of it (for example, a camera at ``/World/Cameras
 Images are saved to ``output/ppisp_camera`` in the current working directory; use ``--output_dir``
 to change it. ``--max_steps`` sets the number of steps after warmup (default: 120), and
 ``--save_interval`` sets the image-saving interval in steps (default: 20).
-For all options, run ``uv run --extra isaacsim isaaclab example ppisp-camera --help``.
+For all options, run ``uv run isaaclab example ppisp-camera --help``.
 
 Performance and validation
 --------------------------

@@ -43,7 +43,8 @@ implementation the scene creates.
              )
 
       The example models four suction pads. Contact must be within 6 mm to acquire and
-      breaks at 25 mm. Each pad has a maximum force of 4 N.
+      breaks at 25 mm. Each pad has a maximum force of 4 N; set ``pad_force_limit`` to grip
+      heavier payloads, which also stiffens the pads.
 
    .. tab-item:: PhysX
 
@@ -211,4 +212,4 @@ through the packaged demo command. The interactive pick-and-place demo uses Isaa
       .. code-block:: bash
 
          # Spawn many pick-and-place robots and perform a pick-and-place task
-         uv run --extra isaacsim --extra teleop isaaclab demo pick-and-place --viz newton
+         uv run --extra teleop isaaclab demo pick-and-place --viz newton
