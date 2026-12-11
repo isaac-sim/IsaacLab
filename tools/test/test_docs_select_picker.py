@@ -35,8 +35,6 @@ ENVIRONMENTS = "source/isaaclab/environments.html"
 PICKER = ".environment-task-field .select-picker"
 LIST = "[role=listbox]:visible"
 COMMAND = "[data-command-output]"
-# The task the closed picker shows: in its text box, or as its text.
-SHOWN = "(p) => [...p.querySelectorAll('input')].map((i) => i.value).join(' ') + ' ' + p.innerText"
 SCREENS = {
     "desktop": {"viewport": {"width": 1280, "height": 900}},
     "phone": {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True},
@@ -82,7 +80,7 @@ def page(request, browser, docs_site):
     page.wait_for_selector(PICKER)
     yield page
     page.context.close()
-    assert [error for error in errors if "select-picker" in error or "vendor/" in error] == []
+    assert [error for error in errors if "select-picker" in error] == []
 
 
 def open_and_search(page, query: str):
@@ -112,9 +110,7 @@ def choose(page, label: str):
 
 
 def wait_until_shown(page, task: str):
-    page.wait_for_function(
-        f"([picker, task]) => ({SHOWN})(document.querySelector(picker)).includes(task)", arg=[PICKER, task]
-    )
+    sync_api.expect(page.locator(f"{PICKER} input")).to_have_value(task)
 
 
 @ON_BOTH_SCREENS
@@ -122,6 +118,8 @@ def test_search_lists_matching_tasks_with_details_and_feeds_the_command(page):
     open_and_search(page, "anymal rough")
     entries = page.locator(f"{LIST} [role=option]")
     sync_api.expect(entries.locator(".select-picker-label").first).to_have_text("Isaac-Velocity-Rough-AnymalD")
+    # The entry sits in its category's group, named for a screen reader.
+    sync_api.expect(page.get_by_role("group", name="Locomotion")).to_be_visible()
     # The entry shows the details and the image the page gives the option, whatever they are for this task.
     option = page.locator("select[data-environment-field=task] option[value='Isaac-Velocity-Rough-AnymalD']")
     image, detail = option.get_attribute("data-image"), option.get_attribute("data-description")

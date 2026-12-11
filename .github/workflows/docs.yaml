@@ -84,7 +84,7 @@ jobs:
       id: task-picker
       run: |
         if [ "${{ github.event_name }}" != pull_request ] || git diff --name-only HEAD^1 HEAD | grep -qE \
-          '^(docs/conf\.py|docs/source/_static/(css/(select-picker|environment-browser)|vendor/)|docs/source/isaaclab/environments\.rst|tools/test/test_docs_select_picker\.py)'; then
+          '^(docs/conf\.py|docs/source/_static/css/(select-picker|environment-browser)|docs/source/isaaclab/environments\.rst|tools/test/test_docs_select_picker\.py)'; then
           echo "run=true" >> "$GITHUB_OUTPUT"
         fi
 
