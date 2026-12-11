@@ -6,8 +6,8 @@
   reset strategies and objects, by iterative proportional fitting inside CUDA graphs, with
   :attr:`~isaaclab.envs.reset.BalancedStrataScore.stratum_probabilities`.
 * Added :meth:`~isaaclab.physics.PhysicsManager.supports_write_capture`, whether a CUDA graph can record the assets'
-  masked state writes, and :attr:`~isaaclab.renderers.BaseRenderer.is_graphable`, whether it can record a renderer's
-  resets and renders.
+  masked state writes, and :attr:`~isaaclab.renderers.BaseRenderer.is_graphable` and
+  :attr:`~isaaclab.renderers.BaseRenderer.is_reset_graphable`, whether it can record a renderer's renders and resets.
 * Added :func:`~isaaclab.envs.mdp.events.actuator_gain_groups` and
   :func:`~isaaclab.envs.mdp.events.actuator_group_gains`, which resolve the actuator groups that have PD gains and
   read each group's gains where it keeps them, for :class:`~isaaclab.envs.mdp.events.randomize_actuator_gains` and

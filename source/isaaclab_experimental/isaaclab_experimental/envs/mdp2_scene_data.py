@@ -92,7 +92,7 @@ class InteractiveSceneData:
             self.actuators_capturable
             and self.writes_capturable
             and all(
-                sim.get_or_create_backend(sensor.cfg.renderer_cfg).is_graphable
+                sim.get_or_create_backend(sensor.cfg.renderer_cfg).is_reset_graphable
                 for sensor in scene.sensors.values()
                 if isinstance(sensor, Camera)
             )

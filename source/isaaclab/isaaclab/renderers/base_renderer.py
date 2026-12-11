@@ -41,8 +41,9 @@ class BaseRenderer(ABC):
     """Abstract base class for renderer implementations."""
 
     is_graphable: ClassVar[bool] = False
-    """Whether :meth:`reset` and :meth:`render` run on the device without host work, so that a CUDA graph can record
-    them."""
+    """Whether :meth:`render` runs on the device without host work, so that a CUDA graph can record it."""
+    is_reset_graphable: ClassVar[bool] = False
+    """Whether :meth:`reset` runs on the device without host work, so that a CUDA graph can record it."""
 
     def __init__(self, cfg: RendererCfg, *, sim: SimulationContext) -> None:
         """Bind this renderer to its owning simulation.
