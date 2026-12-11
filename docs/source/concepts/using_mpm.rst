@@ -281,6 +281,54 @@ capture-stable storage:
 
 Dense grids and unbounded grids run without capture.
 
+.. _newton-mpm-sleeping:
+
+Sleeping and bounded working sets
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Particle sleeping omits quiet material from grid evaluation while preserving its state and constitutive
+history in GPU memory. Particle motion, applied forces and approaching colliders wake material.
+A stationary support halo surrounds the awake region. Sleeping can suppress slow creep, so validate
+thresholds against the interactions your task needs.
+
+Set ``grid_type="sparse"``, a positive ``max_active_cell_count`` and ``reuse_grid_topology=True`` on
+:class:`~isaaclab_newton.physics.MPMSolverCfg`. The runtime requires CUDA, PIC integration and disabled
+gradients. Point bases rebuild topology each step and retain the capacity guards.
+
+After settling, call :func:`~isaaclab_newton.physics.configure_mpm_sleeping` and advance the controller
+to classify quiet particles. Then call :func:`~isaaclab_newton.physics.configure_mpm_working_set` and
+step once to warm and capture the new layout. For a coupled solver, pass the particle solver explicitly
+to both helpers and pass its current entry input state when configuring the working set.
+
+With ``page_size=0``, the working set compacts individual particle IDs. A positive page size groups
+consecutive IDs and must divide ``particle_capacity``. A resident page consumes capacity for all its
+lanes. Size buffers for the largest anticipated awake region and support halo, including after resets.
+
+Run the moving-sphere example with ``--paging`` for pages or ``--no-sleeping`` for the full bed.
+The optional ``--streaming`` mode uses
+`Junisuke Kamohara's moving pool <https://github.com/jnskkmhr/newton/commit/7adb5be7073f980cc780195234f47a85570a422a>`_.
+Recycled sites start with fresh material. Use the full bed to keep footprints outside the pool.
+
+.. code-block:: bash
+
+   uv run --no-sync isaaclab example mpm-sleeping
+
+Until the pins include the companion
+`Newton runtime <https://github.com/newton-physics/newton/pull/5217>`_ and
+`Warp allocation support <https://github.com/NVIDIA/warp/commit/ebc394da436cd0bbadedd5c7cabc40d4bac7e901>`_,
+select their source builds through ``PYTHONPATH``.
+
+Validating captured windows
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:func:`~isaaclab_newton.physics.defer_mpm_status_checks` replaces per-step host status checks with
+entry and exit checks for a bounded rollout on a prepared, guarded CUDA solver. Debug replay still
+checks every step. Consume the rollout after successful scope exit. A capacity fault stops the
+affected MPM update, so discard the entire rollout, including coupled state, before recovery.
+
+Keep the backend and its solvers in place throughout the scope. Run resets eagerly outside the
+scope. Replaying captured resets can clear device faults before the scope validates them.
+
 Resets
 ^^^^^^
 

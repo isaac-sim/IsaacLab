@@ -25,6 +25,7 @@ from isaaclab.cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE, expand_env_regex_ns
 from isaaclab.utils import instantiate
 from isaaclab.utils.string import resolve_matching_names
 
+from ..mpm_solver import check_mpm_reset_status
 from ..mpm_solver_cfg import MPMSolverCfg
 from ..newton_collision_cfg import NewtonCollisionPipelineCfg
 from ..newton_manager_cfg import NewtonSolverCfg
@@ -370,14 +371,15 @@ class CouplerSolver(NewtonSolver):
         """Reset every entry for masked worlds, promoting a selected single MPM world to the full-reset path."""
         solver = self.native
         has_mpm_entry = any(isinstance(entry.solver_cfg, MPMSolverCfg) for entry in self.cfg.entries)
+        reset_mask: wp.array | None = world_mask
         if solver.model.world_count == 1 and has_mpm_entry:
             selected = world_mask.numpy()
             if not selected.any():
                 return
             if selected[0] and not selected[-1]:
-                solver.reset(state, world_mask=None, flags=0)
-                return
-        solver.reset(state, world_mask=world_mask, flags=0)
+                reset_mask = None
+        check_mpm_reset_status(solver)
+        solver.reset(state, world_mask=reset_mask, flags=0)
 
     def check_step(self, debug: bool) -> None:
         """Raise asynchronous failures, and log diagnostics, of every entry's solver."""
