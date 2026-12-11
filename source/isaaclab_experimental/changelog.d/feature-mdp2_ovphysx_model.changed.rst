@@ -1,5 +1,3 @@
-* **Breaking:** Removed ``MDP2RLEnv.episode_log``: a group of an :class:`~isaaclab_experimental.envs.MDP2SplitEnv` logs
-  as any environment does, read with :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs`.
 * Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_material` to draw one value per world and
   shape, as MDP1 does, optionally from ``num_buckets`` evenly spaced values of each range, so that PhysX, which holds
   at most 64000 materials, can create them all. It writes Newton's shape materials on the device, inside CUDA graphs,

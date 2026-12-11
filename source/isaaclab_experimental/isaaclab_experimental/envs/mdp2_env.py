@@ -786,7 +786,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
 
     def _end_step(self) -> None:
         super()._end_step()
-        self._log_steps += 1  # The steps that read_logs averages over, also of a group that MDP2SplitEnv steps
+        self._log_steps += 1  # The steps that read_logs averages over
 
     def read_logs(self) -> dict[str, torch.Tensor]:
         """Return the mean of each value of ``extras["log"]`` over the steps since the last call, or its value if no

@@ -18,7 +18,7 @@ from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import MeshCapsuleCfg, MeshConeCfg, MeshCuboidCfg, MeshSphereCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_assets.robots.kuka_allegro import KUKA_ALLEGRO_CFG
+from isaaclab_assets.robots.kuka_allegro import KUKA_ALLEGRO_CFG, KUKA_ALLEGRO_FRICTION_REPLACEMENTS
 
 from ... import mdp as lift
 from ... import reset
@@ -85,6 +85,12 @@ class KukaAllegroLiftSceneCfg(LiftSceneCfg):
         prim_path="{ENV_REGEX_NS}/Robot/ee_link/(index|middle|ring|thumb)_link_3",
         filter_prim_paths_expr=["{ENV_REGEX_NS}/Object"],
     )
+
+
+PHYSICS = replace(
+    LiftPhysicsCfg(),
+    ovphysx=replace(LiftPhysicsCfg().ovphysx, legacy_joint_friction_replacements=KUKA_ALLEGRO_FRICTION_REPLACEMENTS),
+)
 
 
 GENERATOR = mdp2.TaskCfg(
@@ -273,8 +279,6 @@ TASK = replace(
 
 @configclass
 class KukaAllegroLiftEnvCfg(LiftEnvCfg):
-    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
-        dt=SIM_DT, render_interval=DECIMATION, physics=LiftPhysicsCfg()
-    )
+    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(dt=SIM_DT, render_interval=DECIMATION, physics=PHYSICS)
     scene: KukaAllegroLiftSceneCfg = KukaAllegroLiftSceneCfg(num_envs=4096, env_spacing=3)
     task: mdp2.TaskCfg = TASK
