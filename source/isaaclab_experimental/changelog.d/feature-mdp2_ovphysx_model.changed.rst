@@ -42,3 +42,6 @@
 * Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_actuator_gains` to resolve the actuator groups and their
   gains through :func:`~isaaclab.envs.mdp.events.actuator_gain_groups` and
   :func:`~isaaclab.envs.mdp.events.actuator_group_gains`, as MDP1 does.
+* Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_material` to write through the physics
+  backend's ``RigidBodyMaterialWriter``, which MDP1's backend event implementations share, and to take the simulation
+  from the scene data's new :attr:`~isaaclab_experimental.mdp2.SceneData.sim` instead of the simulation singleton.

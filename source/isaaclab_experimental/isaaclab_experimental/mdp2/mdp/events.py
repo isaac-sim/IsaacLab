@@ -19,9 +19,7 @@ import torch
 import warp as wp
 
 from isaaclab.actuators import ActuatorBase
-from isaaclab.assets import BaseArticulation
-from isaaclab.envs.mdp.events import actuator_gain_groups, actuator_group_gains
-from isaaclab.sim import SimulationContext
+from isaaclab.envs.mdp.events import _get_backend_events, actuator_gain_groups, actuator_group_gains
 from isaaclab.utils import math as math_utils
 
 from ..eager import TermContext
@@ -560,31 +558,11 @@ randomize_rigid_body_com = Term(
 
 
 def _init_rigid_body_material(ctx: TermContext, **params) -> None:
-    """Bind the friction and restitution of the collision shapes of the ``body_ids`` bodies, where the backend keeps
-    them: Newton's model on the device, or the PhysX material view on the host."""
-    asset = ctx.entity("body_ids")
-    body_ids = ctx.inputs["body_ids"].long().tolist()
-    manager = SimulationContext.instance().backend_manager
-    view = asset.root_view
-    if manager.backend_name != "newton":
-        if sorted(body_ids) != list(range(asset.num_bodies)):
-            raise NotImplementedError("randomize_rigid_body_material on PhysX sets the materials of all bodies only.")
-        ctx.cache["num_shapes"] = view.get_material_properties().shape[1]
-        return
-    if manager.shares_materials:
-        raise ValueError("The solver shares materials across worlds, so they cannot be randomized per world.")
-    model = manager.backend.model
-    bindings = [
-        view.get_attribute(attribute, model)[:, 0] for attribute in ("shape_material_mu", "shape_material_restitution")
-    ]
-    ctx.cache["bindings"] = [wp.to_torch(binding) for binding in bindings]
-    ctx.cache["num_shapes"] = bindings[0].shape[1]
-    # The model orders the shapes by world, not by body, and a rigid object's shapes all belong to its one body.
-    if isinstance(asset, BaseArticulation):
-        shapes = [shape for body_id in asset.map_body_ids_to_backend(body_ids) for shape in view.body_shapes[body_id]]
-    else:
-        shapes = list(range(bindings[0].shape[1]))
-    ctx.cache["shapes"] = torch.tensor(shapes, dtype=torch.long, device=ctx.inputs["body_ids"].device)
+    """Bind the friction and restitution of the collision shapes of the ``body_ids`` bodies, through the physics
+    backend's event implementations."""
+    sim = ctx.scene_data.sim
+    body_ids = ctx.inputs["body_ids"].tolist()
+    ctx.cache["writer"] = _get_backend_events(sim).RigidBodyMaterialWriter(sim, ctx.entity("body_ids"), body_ids)
 
 
 def _randomize_rigid_body_material(
@@ -598,30 +576,10 @@ def _randomize_rigid_body_material(
     restitution_range: tuple[float, float],
     num_buckets: int | None = None,
 ) -> None:
-    num_shapes = cache["num_shapes"]
-    friction = _material_samples(rng, friction_range, num_buckets, num_shapes, 0)
-    restitution = _material_samples(rng, restitution_range, num_buckets, num_shapes, num_shapes)
-    if "bindings" in cache:
-        shapes = cache["shapes"]
-        for binding, values in zip(cache["bindings"], (friction, restitution)):
-            binding[:, shapes] = torch.where(mask[:, None], values[:, shapes], binding[:, shapes])
-        from newton import ModelFlags  # noqa: PLC0415
-
-        SimulationContext.instance().backend_manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
-        return
-    # PhysX keeps materials on the host: copy the masked worlds' only. Compliant contacts keep their stiffness, which
-    # PhysX stores as a negative restitution.
-    rows = mask.nonzero().squeeze(-1)
-    if not len(rows):
-        return
-    view = asset.root_view
-    materials = wp.to_torch(view.get_material_properties())
-    values = torch.stack((friction[rows], friction[rows], restitution[rows]), -1).cpu()
-    rows = rows.cpu()
-    stiffness = materials[rows, :, 2]
-    values[..., 2] = torch.where(stiffness < 0.0, stiffness, values[..., 2])
-    materials[rows] = values
-    view.set_material_properties(wp.from_torch(materials), indices=wp.from_torch(rows.int()))
+    writer = cache["writer"]
+    friction = _material_samples(rng, friction_range, num_buckets, writer.num_shapes, 0)
+    restitution = _material_samples(rng, restitution_range, num_buckets, writer.num_shapes, writer.num_shapes)
+    writer.write_mask(friction, restitution, mask)
 
 
 def _material_samples(
