@@ -229,7 +229,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         self._target_pattern = re.compile(expand_env_regex_ns(cfg.target_prim_path, template))
         self._model = None
         self._manager.register_callback(
-            self._queue_binding, PhysicsEvent.PHYSICS_READY, name="surface_gripper_solver_init"
+            self._queue_binding, PhysicsEvent.PHYSICS_READY, name="surface_gripper_solver_init", owner=self
         )
 
     @property
@@ -379,7 +379,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         self._model = None
 
     def _queue_binding(self, _event: Any) -> None:
-        self._manager.register_solver_init_callback(self._bind)
+        self._manager.register_solver_init_callback(self._bind, owner=self)
 
     def _bind(self) -> None:
         model = self._manager.backend.model
@@ -471,7 +471,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         # Solver and environment captures may first encounter different operations.
         for kernel in (make_reset_pads(), make_apply_commands(), make_update_engagement()):
             wp.load_module(module=kernel.module, device=model.device)
-        self._manager.register_state_force_callback(self._apply)
+        self._manager.register_state_force_callback(self._apply, owner=self)
 
     def _update_seals(self, state: State, mask: wp.array | None = None) -> None:
         gripper = self._gripper

@@ -53,7 +53,7 @@ class Conveyor(BaseConveyor):
         self._conveyor: ConveyorForceModel | None = None
         self._manager.request_solver_observables(SolverBase.ObservableKind.CONTACT_F, owner=self)
         self._manager.register_callback(
-            self._queue_solver_binding, PhysicsEvent.PHYSICS_READY, name="surface_velocity_solver_init"
+            self._queue_solver_binding, PhysicsEvent.PHYSICS_READY, name="surface_velocity_solver_init", owner=self
         )
 
     def reset(
@@ -98,7 +98,7 @@ class Conveyor(BaseConveyor):
         """Bind after solver allocation on initial construction and every hard reset."""
         self._is_initialized = False
         self._conveyor = None
-        self._manager.register_solver_init_callback(self._bind_solver)
+        self._manager.register_solver_init_callback(self._bind_solver, owner=self)
 
     def _bind_solver(self) -> None:
         """Resolve the newly finalized model and register its graph callbacks."""
@@ -195,8 +195,8 @@ class Conveyor(BaseConveyor):
         self._body_is_tracked = wp.array(body_is_tracked, dtype=wp.int32, device=model.device)
         self._elapsed_time = wp.zeros(1, dtype=wp.float32, device=model.device)
         self._full_reset = wp.ones(1, dtype=wp.int32, device=model.device)
-        self._manager.register_state_force_callback(self._apply)
-        self._manager.register_post_solver_substep_callback(self._update)
+        self._manager.register_state_force_callback(self._apply, owner=self)
+        self._manager.register_post_solver_substep_callback(self._update, owner=self)
         self._is_initialized = True
 
     def _apply(self, state: State) -> None:

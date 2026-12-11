@@ -46,7 +46,10 @@ class NewtonActuatorControl(ArticulationActuatorControl):
         Args:
             articulation: Newton articulation that owns backend simulation handles.
         """
-        super().__init__(articulation)
+        # the articulation owns this control, so the control holds it weakly; the hooks the control registers end
+        # with the articulation
+        super().__init__(weakref.proxy(articulation))
+        self._articulation_ref = weakref.ref(articulation)
         self._bam_cfgs: dict[str, BamActuatorCfg] = {}
         self._bam_group_dofs: dict[str, set[int]] = {}
 
@@ -127,7 +130,9 @@ class NewtonActuatorControl(ArticulationActuatorControl):
 
         # the collection owns this control; a weak proxy keeps the pair out of a reference cycle
         self._collection = weakref.proxy(collection)
-        articulation._backend_manager.register_post_actuator_callback(self._sync_torque_telemetry)
+        articulation._backend_manager.register_post_actuator_callback(
+            self._sync_torque_telemetry, owner=self._articulation_ref()
+        )
         if self._bam_cfgs:
             # Each group's model DOFs within one environment pair the Newton actuators with their groups.
             first_dof = self._joint_dof_offset()
@@ -139,7 +144,9 @@ class NewtonActuatorControl(ArticulationActuatorControl):
                 self._bam_group_dofs[name] = {first_dof + j for j in articulation.map_joint_ids_to_backend(ids)}
             self._sample_bam_startup_parameters()
             # The MJWarp binding needs the solver, which does not exist yet.
-            self._articulation._backend_manager.register_solver_init_callback(self._bind_bam_actuators)
+            self._articulation._backend_manager.register_solver_init_callback(
+                self._bind_bam_actuators, owner=self._articulation_ref()
+            )
 
         if adapter is None:
             return None
@@ -356,10 +363,12 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             if cfg.stiff_frictionloss:
                 bridge.stiffen_friction_constraint()
             self._articulation._backend_manager.register_pre_actuator_callback(
-                lambda bridge=bridge, out=drive.external_torque: bridge.gather_external_torque(out)
+                lambda bridge=bridge, out=drive.external_torque: bridge.gather_external_torque(out),
+                owner=self._articulation_ref(),
             )
             self._articulation._backend_manager.register_post_actuator_callback(
-                lambda bridge=bridge, drive=drive: bridge.publish_dof_friction(drive.friction_budget)
+                lambda bridge=bridge, drive=drive: bridge.publish_dof_friction(drive.friction_budget),
+                owner=self._articulation_ref(),
             )
 
     def _joint_dof_indices(self) -> torch.Tensor:

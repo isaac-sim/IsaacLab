@@ -235,7 +235,7 @@ class NewtonSiteFrameView(BaseFrameView):
             self._initialize_from_specs(model)
         else:
             self._backend_manager.register_callback(
-                self._on_physics_ready, PhysicsEvent.PHYSICS_READY, name=f"site_view_{self._prim_path}"
+                self._on_physics_ready, PhysicsEvent.PHYSICS_READY, name=f"site_view_{self._prim_path}", owner=self
             )
 
     def _resolve_site_specs(self, stage, validate_xform_ops: bool) -> list[tuple[int, _SiteSpec]]:

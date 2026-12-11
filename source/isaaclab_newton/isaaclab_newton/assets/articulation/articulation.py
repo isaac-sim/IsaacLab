@@ -176,6 +176,7 @@ class Articulation(BaseArticulation):
             self._configure_joint_target_modes,
             PhysicsEvent.MODEL_INIT,
             name=f"articulation_target_modes_{self.cfg.prim_path}",
+            owner=self,
         )
 
     def _configure_joint_target_modes(self, _event) -> None:
@@ -3286,7 +3287,7 @@ class Articulation(BaseArticulation):
 
         # container for data access
         self._data = ArticulationData(self.root_view, self.device, backend_manager=self._backend_manager)
-        self._backend_manager.register_solver_init_callback(self._data._bind_solver)
+        self._backend_manager.register_solver_init_callback(self._data._bind_solver, owner=self)
 
         # create buffers
         self._create_buffers()
@@ -3350,7 +3351,7 @@ class Articulation(BaseArticulation):
         self._post_step_callback = None
         if self.data.has_joint_ordering or self.data.has_body_ordering or self.data._joint_coord_map.required:
             self._post_step_callback = self._data._refresh_user_order_state
-            self._backend_manager.register_post_step_callback(self._post_step_callback)
+            self._backend_manager.register_post_step_callback(self._post_step_callback, owner=self)
         # tendon names are set in _process_tendons function
 
         # soft joint position limits (recommended not to be too close to limits).
@@ -3424,7 +3425,7 @@ class Articulation(BaseArticulation):
     def _process_actuators_cfg(self):
         """Process actuator configs through :class:`ActuatorCollection`."""
         # the articulation owns its control; a weak proxy keeps the pair out of a reference cycle
-        self._actuator_control = NewtonActuatorControl(weakref.proxy(self))
+        self._actuator_control = NewtonActuatorControl(self)
         self.actuators = ActuatorCollection(
             self.cfg.actuators,
             self._actuator_control,

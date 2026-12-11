@@ -180,11 +180,12 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
 
     collected_listener = CollectedListener()
     listener_ref = weakref.ref(collected_listener)
-    manager.register_callback(collected_listener.callback, PhysicsEvent.STOP, order=1)
+    manager.register_callback(collected_listener.callback, PhysicsEvent.STOP, order=1, owner=collected_listener)
     del collected_listener
     gc.collect()
     assert listener_ref() is None
-    # the freed listener's registration ends with it
+    # the freed listener's registration ends at the next safe point
+    manager.end_freed_owners()
     assert len(manager._callbacks) == 1
 
     def failing_listener(_payload):

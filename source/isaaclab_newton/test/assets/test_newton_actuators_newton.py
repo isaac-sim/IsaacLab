@@ -645,6 +645,10 @@ def _make_target_mode_builder(
     return builder
 
 
+class _WeakNamespace(SimpleNamespace):
+    """A namespace that, like an articulation, its actuator control can reference weakly."""
+
+
 @pytest.mark.parametrize(
     ("actuator_cfg", "expected_native_groups"),
     [
@@ -661,7 +665,7 @@ def test_prepare_native_actuators_activates_only_explicit_groups(monkeypatch, ac
     """
     activation_calls = []
     gain_writes = []
-    articulation = SimpleNamespace(
+    articulation = _WeakNamespace(
         _sim_cfg=SimpleNamespace(use_newton_actuators=True),
         device="cpu",
         find_joints=lambda _: ([0], ["joint"]),

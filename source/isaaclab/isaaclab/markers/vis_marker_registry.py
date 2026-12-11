@@ -11,7 +11,7 @@ import weakref
 from collections.abc import Callable
 from typing import Any
 
-from ..physics.physics_manager import WeakCallback
+from ..physics.physics_manager import OwnedCallback
 
 
 class VisMarkerRegistry:
@@ -19,7 +19,7 @@ class VisMarkerRegistry:
 
     def __init__(self):
         self._callbacks: dict[str, Callable[[Any], None]] = {}
-        self._debug_vis_callbacks: weakref.WeakKeyDictionary[Any, WeakCallback] = weakref.WeakKeyDictionary()
+        self._debug_vis_callbacks: list[OwnedCallback] = []
         self._groups: dict[str, Any] = {}
         self._consumers: set[object] = set()
         self.revision = 0
@@ -51,11 +51,12 @@ class VisMarkerRegistry:
 
     def add_debug_vis_callback(self, owner: Any) -> None:
         """Dispatch ``owner._debug_vis_callback(event)`` until the owner clears it or is freed."""
-        self._debug_vis_callbacks[owner] = WeakCallback(owner._debug_vis_callback)
+        self.clear_debug_vis_callback(owner)
+        self._debug_vis_callbacks.append(OwnedCallback(owner._debug_vis_callback, weakref.ref(owner)))
 
     def clear_debug_vis_callback(self, owner: Any) -> None:
         """Stop dispatching an owner's debug visualization callback."""
-        self._debug_vis_callbacks.pop(owner, None)
+        self._debug_vis_callbacks = [callback for callback in self._debug_vis_callbacks if callback.owner is not owner]
 
     def remove_callback(self, callback_id: str) -> None:
         """Remove a visualization marker callback if it exists."""
@@ -63,7 +64,8 @@ class VisMarkerRegistry:
 
     def dispatch_callbacks(self, event: Any = None) -> None:
         """Invoke all registered visualization marker callbacks."""
-        for callback in [*self._callbacks.values(), *self._debug_vis_callbacks.values()]:
+        self._debug_vis_callbacks = [callback for callback in self._debug_vis_callbacks if not callback.ended]
+        for callback in [*self._callbacks.values(), *self._debug_vis_callbacks]:
             callback(event)
 
     def set_group(self, group_id: str, state: Any) -> None:

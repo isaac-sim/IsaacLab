@@ -486,7 +486,8 @@ class DeformableObject(BaseDeformableObject):
         self._create_buffers()
         self.update(0.0)
 
-        self.set_debug_vis(self.cfg.debug_vis)
+        # restore the debug visualization chosen before this initialization
+        self.set_debug_vis(self._is_visualizing)
 
     def _create_buffers(self) -> None:
         """Create stable default-state and kinematic-target buffers."""

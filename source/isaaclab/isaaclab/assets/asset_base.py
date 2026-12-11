@@ -88,8 +88,7 @@ class AssetBase(Asset, ABC):
             cfg: The configuration class for the asset.
             sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
-        self._sim = sim
+        super().__init__(cfg, sim)
         # Resolve shape-check flag once: True means checks are active.
         # cfg.disable_shape_checks: None -> follow __debug__
         # True -> force disable checks; False -> force enable checks.
@@ -98,6 +97,7 @@ class AssetBase(Asset, ABC):
         else:
             self._check_shapes = not self.cfg.disable_shape_checks
         self._is_initialized = False
+        self._is_visualizing = False
         self._register_callbacks()
 
         self.set_debug_vis(self.cfg.debug_vis)
@@ -160,6 +160,7 @@ class AssetBase(Asset, ABC):
             return False
         # toggle debug visualization objects
         self._set_debug_vis_impl(debug_vis)
+        self._is_visualizing = debug_vis
         # toggle the debug visualization callback
         if debug_vis:
             self._sim.vis_marker_registry.add_debug_vis_callback(self)
@@ -355,14 +356,14 @@ class AssetBase(Asset, ABC):
         """
         physics_mgr = self._backend_manager = self._sim.backend_manager
         # Acquire native physics resources once the runtime is ready.
-        physics_mgr.register_callback(self._initialize_callback, PhysicsEvent.PHYSICS_READY, order=10)
+        physics_mgr.register_callback(self._initialize_callback, PhysicsEvent.PHYSICS_READY, order=10, owner=self)
         physics_mgr._register_physics_consumer(self)
-        physics_mgr.register_callback(self._invalidate_initialize_callback, PhysicsEvent.STOP, order=10)
+        physics_mgr.register_callback(self._invalidate_initialize_callback, PhysicsEvent.STOP, order=10, owner=self)
         # Optional: prim deletion (only supported by Kit PhysX backend, not ovphysx)
         if physics_mgr.backend_name == "physx":
             from isaaclab_isaacsim.physics import IsaacEvents
 
-            physics_mgr.register_callback(self._on_prim_deletion, IsaacEvents.PRIM_DELETION)
+            physics_mgr.register_callback(self._on_prim_deletion, IsaacEvents.PRIM_DELETION, owner=self)
 
     def _initialize_callback(self, event):
         """Initializes the scene elements.

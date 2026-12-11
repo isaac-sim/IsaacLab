@@ -141,7 +141,7 @@ class Imu(BaseImu):
                     )
                 site_indices.append(world_sites[0])
 
-        self._newton_sensor = self._backend_manager.add_imu_sensor(site_indices)
+        self._newton_sensor = self._backend_manager.add_imu_sensor(site_indices, owner=self)
 
         self._data.create_buffers(num_envs=num_envs, device=self._device)
 

@@ -159,7 +159,7 @@ class ManagerBase(ABC):
             # The order is set to 20 to allow asset/sensor initialization to complete before the scene entities are
             # resolved. Those have the order 10. The registration ends when this manager is freed.
             self._env.sim.backend_manager.register_callback(
-                self._resolve_terms_callback, PhysicsEvent.PHYSICS_READY, order=20
+                self._resolve_terms_callback, PhysicsEvent.PHYSICS_READY, order=20, owner=self
             )
 
         # parse config to create terms information

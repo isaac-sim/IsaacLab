@@ -67,7 +67,7 @@ class SensorBase(ABC):
         self._sim = sim
         self._is_initialized = False
         self._is_visualizing = False
-        self.stage = sim_utils.get_current_stage()
+        self.stage = sim.stage
 
         self._register_callbacks()
         self.set_debug_vis(self.cfg.debug_vis)
@@ -270,8 +270,8 @@ class SensorBase(ABC):
         self._create_timing_buffers()
         self._data_dirty = False
 
-        # set initial state of debug visualization
-        self.set_debug_vis(self.cfg.debug_vis)
+        # restore the debug visualization chosen before this initialization
+        self.set_debug_vis(self._is_visualizing)
 
     @abstractmethod
     def _update_buffers_impl(self, env_mask: wp.array):
@@ -328,14 +328,14 @@ class SensorBase(ABC):
 
         # Acquire native sensor resources once the runtime is ready; the manager ends these registrations when the
         # sensor is freed.
-        physics_mgr.register_callback(self._initialize_callback, PhysicsEvent.PHYSICS_READY, order=10)
-        physics_mgr.register_callback(self._invalidate_initialize_callback, PhysicsEvent.STOP, order=10)
+        physics_mgr.register_callback(self._initialize_callback, PhysicsEvent.PHYSICS_READY, order=10, owner=self)
+        physics_mgr.register_callback(self._invalidate_initialize_callback, PhysicsEvent.STOP, order=10, owner=self)
         # Optional: prim deletion (only supported by the Kit PhysX backend; OVPhysX does not expose
         # ``IsaacEvents``).
         if physics_mgr.backend_name == "physx":
             from isaaclab_isaacsim.physics import IsaacEvents  # noqa: PLC0415
 
-            physics_mgr.register_callback(self._on_prim_deletion, IsaacEvents.PRIM_DELETION)
+            physics_mgr.register_callback(self._on_prim_deletion, IsaacEvents.PRIM_DELETION, owner=self)
 
     def _initialize_callback(self, event):
         """Initializes the scene elements.

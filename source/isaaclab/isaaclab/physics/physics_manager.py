@@ -75,28 +75,42 @@ class CallbackHandle:
         self._manager.deregister_callback(self._id)
 
 
-class WeakCallback(weakref.WeakMethod):
-    """A bound method that does not keep its object alive; calling it once the object is freed does nothing.
+class OwnedCallback:
+    """A registered callback that ends with its owner, without keeping the owner alive.
 
-    Two weak callbacks of the same live method compare equal, so a registry finds a callback by wrapping the method.
+    The owner is held weakly. A method of the owner is held weakly too, since holding it would keep the owner alive;
+    any other callable is held until the owner ends. Calling it once the owner is freed does nothing. Without an owner,
+    the callback is held until it is deregistered.
     """
 
-    def __call__(self, *args) -> Any:
-        method = super().__call__()
-        return None if method is None else method(*args)
+    __slots__ = ("owner_ref", "_callback")
+
+    def __init__(self, callback: Callable, owner_ref: weakref.ref | None = None):
+        """Hold ``callback`` for the owner ``owner_ref`` references, if any."""
+        self.owner_ref = owner_ref
+        owned_method = owner_ref is not None and isinstance(callback, MethodType) and callback.__self__ is owner_ref()
+        self._callback = weakref.WeakMethod(callback) if owned_method else callback
 
     @property
     def owner(self) -> Any:
-        """The object whose method this holds, or None once it is freed.
+        """The owner, or None once it is freed or when the callback has none."""
+        return None if self.owner_ref is None else self.owner_ref()
 
-        A :class:`weakref.WeakMethod` is a weak reference to the method's object, which the base reference returns.
-        """
-        return weakref.ref.__call__(self)
+    @property
+    def ended(self) -> bool:
+        """Whether the owner has been freed."""
+        return self.owner_ref is not None and self.owner_ref() is None
 
-    @classmethod
-    def of(cls, callback: Callable) -> Callable:
-        """Hold a bound method weakly; return any other callable unchanged."""
-        return cls(callback) if isinstance(callback, MethodType) else callback
+    @property
+    def callback(self) -> Callable | None:
+        """The registered callable, or None once the owner is freed."""
+        if self.ended:
+            return None
+        return self._callback() if isinstance(self._callback, weakref.WeakMethod) else self._callback
+
+    def __call__(self, *args) -> Any:
+        callback = self.callback
+        return None if callback is None else callback(*args)
 
 
 def _active_manager(cls: type[PhysicsManager]) -> PhysicsManager | None:
@@ -185,9 +199,9 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         self._sim: SimulationContext | None = None
         self._cfg = cfg
         self._device: str = "cuda:0"
-        self._callbacks: dict[int, tuple[Any, Callable, int, str | None, Any]] = {}
-        # objects whose registrations end when they are freed, each through one finalizer
-        self._owners: weakref.WeakSet[object] = weakref.WeakSet()
+        self._callbacks: dict[int, tuple[Any, OwnedCallback, int, str | None, Any]] = {}
+        # set when a registration's owner is freed; its registrations end at the next safe point
+        self._owners_freed = False
         self._callback_id: int = 0
         self.views: dict[str, Any] = {}
         """Backend views by prim path expression, shared by the consumers of this manager."""
@@ -396,17 +410,21 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         event: PhysicsEvent,
         order: int = 0,
         name: str | None = None,
+        *,
+        owner: object | None = None,
     ) -> CallbackHandle:
         """Register a callback for a physics event.
 
-        A bound method's object owns its registration: the manager holds the object weakly and ends the registration
-        when the object is freed, or earlier through :meth:`deregister_owner`.
+        An ``owner`` holds the registration without being kept alive by it: the registration ends at the next safe
+        point after the owner is freed, or through :meth:`deregister_owner`. Without an owner, the registration lasts
+        until it is deregistered.
 
         Args:
             callback: The callback function. Receives event payload as argument.
             event: The event to listen for.
             order: Priority order (lower = earlier). Default 0.
             name: Optional name for debugging.
+            owner: Object whose lifetime the registration follows; see :class:`OwnedCallback`.
 
         Returns:
             CallbackHandle that can be used to deregister the callback.
@@ -418,14 +436,11 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             >>> # Later, to remove:
             >>> handle.deregister()
         """
+        self.end_freed_owners()
         # IDs stay unique for this owner even when callbacks are cleared and registered again.
         cid = self._callback_id
         self._callback_id += 1
-
-        if isinstance(callback, MethodType):
-            self._end_with_owner(callback.__self__)
-            callback = WeakCallback(callback)
-
+        callback = OwnedCallback(callback, self._owner_ref(owner))
         subscription = self._subscribe_to_event(cid, callback, event, order, name)
 
         self._callbacks[cid] = (event, callback, order, name, subscription)
@@ -444,17 +459,32 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         event, callback, order, name, subscription = self._callbacks.pop(cid)
         self._unsubscribe_from_event(cid, event, subscription)
 
-    def deregister_owner(self, owner: object | None) -> None:
-        """End every registration whose bound method belongs to ``owner``; ``None`` ends those of freed owners."""
+    def deregister_owner(self, owner: object) -> None:
+        """End every registration of ``owner``, as when it is removed or closed."""
+        self._end_registrations(lambda owner_ref: owner_ref() is owner)
+
+    def end_freed_owners(self) -> None:
+        """End the registrations of freed owners.
+
+        Freeing an owner only marks its registrations; they end here, at a point where none of them runs. Dispatch,
+        registration and the step call it.
+        """
+        if self._owners_freed:
+            self._owners_freed = False
+            self._end_registrations(lambda owner_ref: owner_ref() is None)
+
+    def _end_registrations(self, ends: Callable[[weakref.ref], bool]) -> None:
+        """Deregister the callbacks whose owner ``ends`` selects; subclasses end their other registrations too."""
         for cid, (_, callback, *_) in list(self._callbacks.items()):
-            if isinstance(callback, WeakCallback) and callback.owner is owner:
+            if callback.owner_ref is not None and ends(callback.owner_ref):
                 self.deregister_callback(cid)
 
-    def _end_with_owner(self, owner: object) -> None:
-        """End ``owner``'s registrations when it is freed, through one finalizer that does not retain this manager."""
-        if owner not in self._owners:
-            self._owners.add(owner)
-            weakref.finalize(owner, WeakCallback(self.deregister_owner), None).atexit = False
+    def _owner_ref(self, owner: object | None) -> weakref.ref | None:
+        """Reference ``owner`` weakly; freeing it marks its registrations to end at the next safe point."""
+        return None if owner is None else weakref.ref(owner, self._note_owner_freed)
+
+    def _note_owner_freed(self, _owner_ref: weakref.ref) -> None:
+        self._owners_freed = True
 
     def dispatch_event(self, event: PhysicsEvent, payload: Any = None) -> None:
         """Dispatch an event to all registered callbacks.
@@ -466,6 +496,7 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             event: The event to dispatch.
             payload: Optional data to pass to callbacks.
         """
+        self.end_freed_owners()
         matching = [(cid, cb, order) for cid, (ev, cb, order, name, sub) in self._callbacks.items() if ev == event]
         matching.sort(key=lambda x: x[2])
 

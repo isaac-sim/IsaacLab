@@ -684,8 +684,8 @@ class DeformableObject(AssetBase):
         # update the deformable body data
         self.update(0.0)
 
-        # set initial state of debug visualization
-        self.set_debug_vis(self.cfg.debug_vis)
+        # restore the debug visualization chosen before this initialization
+        self.set_debug_vis(self._is_visualizing)
 
     def _create_buffers(self):
         """Create buffers for storing data."""

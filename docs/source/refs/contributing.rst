@@ -709,13 +709,12 @@ Object Ownership
 A scene is the only strong owner of its entities, so dropping an entity frees it at once, together with its buffers
 and everything it registered. Strong references point from owner to owned. Objects receive the simulation they belong
 to as a constructor argument, such as ``InteractiveScene(cfg, sim)`` or ``Articulation(cfg, sim)``, rather than
-looking up ``SimulationContext.instance()``; the scene passes its own simulation to every entity it builds. A helper keeps the data it reads, or a
-:func:`weakref.proxy` of its owner when it adapts the owner's methods. Register bound methods with
-:meth:`~isaaclab.physics.PhysicsManager.register_callback`, the Newton step hooks or the debug-visualization registry:
-each holds the method's object weakly and ends the registration when the object is freed, so cleaning up a
-registration never needs ``__del__`` or a stored handle. Registries that key by owner, such as Newton's solver-output
-requests, hold the owner weakly too, and :meth:`~isaaclab.physics.PhysicsManager.deregister_owner` ends everything an
-owner registered when it must stop earlier.
+looking up ``SimulationContext.instance()``; the scene passes its own simulation to every entity it builds. A helper
+keeps the data it reads, or a :func:`weakref.proxy` of its owner when it adapts the owner's methods. Registrations
+name their owner explicitly (``owner=self``, or the articulation for a hook an actuator control registers on its
+behalf): registries hold the owner weakly, mark its registrations when it is freed, and end them at the next safe
+point, never inside a garbage-collection callback. :meth:`~isaaclab.physics.PhysicsManager.deregister_owner` ends them
+when the owner is removed or closed, so ending a registration never needs ``__del__`` or a stored handle.
 ``test_dropped_scene_frees_its_entities_and_ends_their_registrations`` checks this for every entity kind.
 
 Circular Imports

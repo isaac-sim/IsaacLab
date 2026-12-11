@@ -51,12 +51,15 @@ _PER_WORLD_BUILDER_HOOKS: list[Callable[[ModelBuilder, int, np.ndarray, np.ndarr
 """Callbacks applied to every world built by Newton replication; registered before the simulation exists."""
 
 
-def copy_newton_clone_source(source_path: str, xform: wp.transform | None = None) -> ModelBuilder:
+def copy_newton_clone_source(
+    source_path: str, xform: wp.transform | None = None, *, sim: SimulationContext
+) -> ModelBuilder:
     """Copy a retained clone-source builder without sharing mutable shape geometry.
 
     Args:
         source_path: Clone-plan source prim path retained during Newton replication.
         xform: Optional transform applied while copying the source.
+        sim: The simulation whose Newton replication retained the source.
 
     Returns:
         An independent builder that is safe to finalize or extend.
@@ -64,7 +67,7 @@ def copy_newton_clone_source(source_path: str, xform: wp.transform | None = None
     Raises:
         RuntimeError: If Newton replication did not retain the requested source.
     """
-    source = SimulationContext.instance().backend_manager.get_clone_source_builders().get(source_path)
+    source = sim.backend_manager.get_clone_source_builders().get(source_path)
     if source is None:
         raise RuntimeError(f"No retained Newton clone source for {source_path!r}.")
     builder = ModelBuilder(up_axis=source.up_axis)
@@ -411,7 +414,7 @@ class NewtonReplicateContext(ReplicateContext):
 
 
 def newton_physics_replicate(
-    stage: Usd.Stage,
+    sim: SimulationContext,
     sources: Sequence[str],
     destinations: Sequence[str],
     env_ids: np.ndarray,
@@ -424,7 +427,7 @@ def newton_physics_replicate(
     """Replicate prims into a Newton ``ModelBuilder`` using a per-source mapping.
 
     Args:
-        stage: USD stage containing source assets.
+        sim: The simulation whose stage contains the source assets.
         sources: Source prim paths used for cloning.
         destinations: Destination prim path templates.
         env_ids: Environment ids for destination worlds.
@@ -454,5 +457,5 @@ def newton_physics_replicate(
     plan = ClonePlan(topology, asset_cfgs=assets, env_template=env_template, positions=positions)
     options = dict(plan=plan, asset_prototype_ids=range(len(assets)), positions=positions)
     options.update(up_axis=up_axis, quaternions=quaternions)
-    builder, stage_info, _ = _replicate_newton(stage, env_ids, SimulationContext.instance(), **options)
+    builder, stage_info, _ = _replicate_newton(sim.stage, env_ids, sim, **options)
     return builder, stage_info

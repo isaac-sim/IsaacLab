@@ -654,32 +654,77 @@ class _EveryEntitySceneCfg(InteractiveSceneCfg):
     )
 
 
-def test_dropped_scene_frees_its_entities_and_ends_their_registrations():
-    """A scene is the only owner of its entities: dropping it frees them and ends their callbacks, step hooks and
-    solver-output requests."""
-    sim_cfg = SimulationCfg(device="cpu", physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), use_cuda_graph=False))
+_LIFETIME_DEVICES = [
+    pytest.param("cpu", False, id="cpu"),
+    pytest.param("cuda:0", False, id="cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA")),
+    pytest.param(
+        "cuda:0", True, id="cuda-graph", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA")
+    ),
+]
+
+
+@pytest.mark.parametrize(("device", "use_cuda_graph"), _LIFETIME_DEVICES)
+def test_dropped_scene_frees_its_entities_and_ends_their_registrations(device, use_cuda_graph):
+    """A scene is the only owner of its entities: dropping it frees them, and the next step ends their callbacks,
+    step hooks, IMU sensors and solver-output requests and runs, even while an actuator collection is referenced."""
+    sim_cfg = SimulationCfg(
+        device=device, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), use_cuda_graph=use_cuda_graph)
+    )
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        callbacks = len(sim.backend_manager._callbacks)
+        manager = sim.backend_manager
+        callbacks = len(manager._callbacks)
         scene = InteractiveScene(_EveryEntitySceneCfg(num_envs=2), sim)
         sim.reset()
-        scene.write_data_to_sim()
-        sim.step()
-        scene.update(sim.cfg.dt)
+        for _ in range(2):
+            scene.write_data_to_sim()
+            sim.step()
+            scene.update(sim.cfg.dt)
+        retained = scene.articulations["pendulum"].actuators
         entities = {"scene": scene, **scene.articulations, **scene.rigid_objects, **scene.rigid_object_collections}
         entities |= scene.sensors | {f"{name}.actuators": art.actuators for name, art in scene.articulations.items()}
-        alive = {name: weakref.ref(entity) for name, entity in entities.items()}
+        alive = {name: weakref.ref(entity) for name, entity in entities.items() if entity is not retained}
 
         gc.collect()
         gc.disable()
         try:
             del scene, entities
+            # the scene and its entities are freed at once; adapters their hooks hold go when the next step ends them
+            assert [name for name, ref in alive.items() if ref() is not None and not name.endswith(".actuators")] == []
+            sim.step()
             assert [name for name, ref in alive.items() if ref() is not None] == []
-            manager, backend = sim.backend_manager, sim.backend_manager.backend
-            assert len(manager._callbacks) == callbacks
-            assert backend.post_actuator_callbacks == backend.post_step_callbacks == []
-            assert manager.get_solver_observables() is None
         finally:
             gc.enable()
+        backend = manager.backend
+        assert len(manager._callbacks) == callbacks
+        assert backend.post_actuator_callbacks == backend.post_step_callbacks == backend.imu_sensors == []
+        assert manager.get_solver_observables() is None
+        del retained
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="captures a CUDA graph")
+def test_freeing_an_owner_without_step_hooks_keeps_the_captured_step():
+    """Only ending a step hook, IMU sensor or solver-output request captures the step again."""
+    sim_cfg = SimulationCfg(device="cuda:0", physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), use_cuda_graph=True))
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        scene = InteractiveScene(_EveryEntitySceneCfg(num_envs=2), sim)
+        sim.reset()
+        for _ in range(2):
+            sim.step()
+        backend = sim.backend_manager.backend
+        graphs = dict(backend.graphs)
+        assert graphs
+
+        class Listener:
+            def on_stop(self, _event):
+                pass
+
+        listener = Listener()
+        sim.backend_manager.register_callback(listener.on_stop, PhysicsEvent.STOP, owner=listener)
+        del listener
+        sim.step()
+
+        assert backend.graphs == graphs
+        del scene
 
 
 # ----- Solver initialization and contacts ----------------------------------------------------

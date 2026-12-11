@@ -35,7 +35,7 @@ from ovphysx.types import CompiledStageCacheMode, GlobalConfigKey
 
 from pxr import Plug, Sdf, Usd, UsdPhysics
 
-from isaaclab.physics import PhysicsEvent, PhysicsManager, WeakCallback
+from isaaclab.physics import PhysicsEvent, PhysicsManager
 from isaaclab.scene_data import SceneDataBackend, SceneDataFormat
 from isaaclab.scene_data.deformable_discovery import (
     deformable_geometry_batches,
@@ -576,9 +576,8 @@ class OvPhysxManager(PhysicsManager):
         deregistration.
         """
         for event, callback, *_ in list(self._callbacks.values()):
-            if event == PhysicsEvent.PHYSICS_READY and isinstance(callback, WeakCallback):
-                if callback.owner in self._physics_consumers:
-                    callback({})
+            if event == PhysicsEvent.PHYSICS_READY and callback.owner in self._physics_consumers:
+                callback({})
 
     def reset(self, soft: bool = False) -> None:
         """Reset physics simulation.

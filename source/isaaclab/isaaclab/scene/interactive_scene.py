@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 import torch
 import warp as wp
 
+from pxr import UsdUtils
+
 # Note: This is a temporary import for the VisuoTactileSensorCfg class.
 # It will be removed once the VisuoTactileSensor class is added to the core Isaac Lab framework.
 from isaaclab_contrib.sensors.tacsl_sensor import VisuoTactileSensorCfg
@@ -48,7 +50,6 @@ from ..physics import PhysicsEvent
 from ..sensors import CameraCfg, ContactSensorCfg, FrameTransformerCfg, LidarCfg, SensorBase, SensorBaseCfg
 from ..sim import SimulationContext
 from ..sim.usd_export import UsdExporter
-from ..sim.utils.stage import get_current_stage, get_current_stage_id
 from ..utils import instantiate, validate
 from .interactive_scene_cfg import InteractiveSceneCfg
 
@@ -127,8 +128,8 @@ class InteractiveScene:
         self._visual_materials = {}
         self._extras: dict[str, Asset | VisualizationMarkers] = {}
         self.sim = sim
-        self.stage = get_current_stage()
-        self.stage_id = get_current_stage_id()
+        self.stage = sim.stage
+        self.stage_id = UsdUtils.StageCache.Get().GetId(sim.stage).ToLongInt()
         self.physics_backend = self.sim.backend_manager.backend_name
         self._physics_scene_path = None
         clone_cfg = self.cloner_cfg = copy.deepcopy(self.cfg.clone_cfg)
@@ -158,9 +159,11 @@ class InteractiveScene:
         self._usd_export_base = None
         if self.cfg.export_usd_path is not None:
             # The registrations end when this scene is freed.
-            self.sim.backend_manager.register_callback(self._read_usd_export_base, PhysicsEvent.PHYSICS_READY, order=0)
+            self.sim.backend_manager.register_callback(
+                self._read_usd_export_base, PhysicsEvent.PHYSICS_READY, order=0, owner=self
+            )
             # A stopped simulation loads the stage again when it is ready.
-            self.sim.backend_manager.register_callback(self._clear_usd_export_base, PhysicsEvent.STOP)
+            self.sim.backend_manager.register_callback(self._clear_usd_export_base, PhysicsEvent.STOP, owner=self)
 
     def _clear_usd_export_base(self, event) -> None:
         """Forget the USD export's base; the stage loads again when a stopped simulation is ready."""
@@ -860,7 +863,9 @@ class InteractiveScene:
                 self._sensors[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, VisualMaterialCfg):
                 self._visual_materials[asset_name] = instantiate(asset_cfg, self.sim)
-            elif isinstance(asset_cfg, (VisualizationMarkersCfg, AssetBaseCfg)):
+            elif isinstance(asset_cfg, VisualizationMarkersCfg):
                 self._extras[asset_name] = instantiate(asset_cfg)
+            elif isinstance(asset_cfg, AssetBaseCfg):
+                self._extras[asset_name] = instantiate(asset_cfg, self.sim)
             else:
                 raise ValueError(f"Unknown asset config type for {asset_name}: {asset_cfg}")

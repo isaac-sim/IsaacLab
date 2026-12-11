@@ -161,7 +161,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
                 f" Check the articulation at '{root_prim_path_expr}'."
             )
 
-        self._backend_manager.register_solver_init_callback(self._bind_solver)
+        self._backend_manager.register_solver_init_callback(self._bind_solver, owner=self)
         self._sim_bind_body_q = self._root_view.get_link_transforms(state_0)[:, 0]
         self._sim_bind_body_com = self._root_view.get_attribute("body_com", model)[:, 0]
         self._sim_bind_joint_X_c = wp.array(
