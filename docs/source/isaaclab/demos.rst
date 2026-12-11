@@ -13,6 +13,14 @@ from the repository root of your :ref:`Isaac Lab checkout <installation-method-u
 The commands use the checkout's Python version, dependency pins, and package indexes,
 with the :ref:`optional extras <installation-optional-extras>` required by the demo.
 
+.. note::
+
+   The bundled Sharpa coffee, RJ45 and robot water-pouring demos are deprecated.
+   They remain available during this deprecation period. To reproduce a bundled run,
+   pin a source checkout to a revision that includes the demos, such as
+   `5c40dd797 <https://github.com/isaac-sim/IsaacLab/tree/5c40dd797baac01eb0dd3d0022eea6873db852d3>`__.
+   The regular kinematic ``teapot-fill`` demo remains supported.
+
 .. raw:: html
 
    <div class="environment-browser demo-browser" data-demo-browser>

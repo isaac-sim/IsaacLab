@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import warnings
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -27,6 +28,11 @@ wp.config.enable_backward = False
 
 def main() -> None:
     args, parser = _parse_args()
+    warnings.warn(
+        "The bundled Sharpa coffee demo is deprecated. Use an Isaac Lab revision that still includes it.",
+        FutureWarning,
+        stacklevel=2,
+    )
     video_stride = args.control_hz // args.video_fps
     cfg = _make_env_cfg(args, video_stride)
     with launch_simulation(cfg, args), ExitStack() as stack:
