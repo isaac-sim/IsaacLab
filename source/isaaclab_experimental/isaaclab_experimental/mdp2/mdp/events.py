@@ -453,7 +453,6 @@ randomize_actuator_gains = Term(
         "damping": State(shape=("worlds", "joint_ids"), persistent=True),
     },
     random=True,
-    capturable=False,
 )
 """Add to, scale, or set the startup stiffness and damping of the ``joint_ids`` joints, one sample per world and joint.
 

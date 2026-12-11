@@ -358,7 +358,7 @@ def test_reset_writes_reach_the_solver_of_ball_joint_articulations(tmp_path):
         torch.testing.assert_close(
             joint_pos[:, 0], torch.full((NUM_ENVS,), 0.7, device=env.device), atol=1e-2, rtol=0.0
         )
-        assert env.is_captured
+        assert env.is_captured and env.num_graphs == 1
     finally:
         env.close()
 
@@ -525,7 +525,7 @@ def test_env_splits_the_worlds_between_tasks_and_logs_terms_where_they_run(task_
             assert value.item() == pytest.approx(sum(log[name] for log in logs) / len(logs), rel=1e-5), name
         env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
         assert env.read_logs()["Metrics/steps"].item() == pytest.approx(last_step)
-        assert env.is_captured
+        assert env.is_captured and env.num_graphs == 1
     finally:
         env.close()
 
@@ -708,7 +708,7 @@ def test_warp_actions_of_no_columns_run_in_the_graphs():
         before = count.numpy()[0]
         for _ in range(3):
             env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
-        assert env.is_captured
+        assert env.is_captured and env.num_graphs == 1
         assert count.numpy()[0] - before == 3 * cfg.decimation
     finally:
         env.close()
@@ -1405,6 +1405,7 @@ def test_reset_gains_reach_where_each_group_keeps_them_in_the_worlds_that_reset(
         inputs={"asset": robot, "joint_ids": joints},
         params={"stiffness_distribution_params": (2.0, 3.0), "damping_distribution_params": (4.0, 5.0)},
     )
+    cfg.verify_capture = 10
     env = MDP2RLEnv(cfg)
     try:
         env.reset(seed=0)
@@ -1418,6 +1419,9 @@ def test_reset_gains_reach_where_each_group_keeps_them_in_the_worlds_that_reset(
             pole = [asset.data.joint_stiffness.torch[:, 1], asset.data.joint_damping.torch[:, 1]]
             return torch.stack(cart + pole, -1).clone()
 
+        # The first step runs eagerly and the second captures; the reset below runs in a replayed step.
+        for _ in range(2):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
         before = gains()
         assert ((before[:, ::2] >= 2.0) & (before[:, ::2] <= 3.0)).all()
         assert ((before[:, 1::2] >= 4.0) & (before[:, 1::2] <= 5.0)).all()
@@ -1425,6 +1429,7 @@ def test_reset_gains_reach_where_each_group_keeps_them_in_the_worlds_that_reset(
         joint_pos[0, 0] = 2.0
         asset.write_joint_position_to_sim_index(position=joint_pos[:1], env_ids=[0])
         env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.is_captured and env.num_graphs == 1
         changed = gains() != before
         assert changed[0].all() and not changed[1:].any()
     finally:
@@ -1464,7 +1469,7 @@ def test_replayed_steps_do_the_host_work_of_their_physics_steps():
         steps, time = env.sim.get_physics_step_count(), env.sim.backend_manager.get_simulation_time()
         for _ in range(5):
             env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
-        assert env.is_captured
+        assert env.is_captured and env.num_graphs == 1
         assert env.sim.get_physics_step_count() - steps == 5 * env.cfg.decimation
         assert env.sim.backend_manager.get_simulation_time() - time == pytest.approx(5 * env.step_dt)
     finally:
