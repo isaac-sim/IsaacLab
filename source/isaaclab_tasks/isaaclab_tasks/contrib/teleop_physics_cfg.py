@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -26,7 +25,7 @@ def prepare_humanoid_teleop_environment(cfg: ManagerBasedRLEnvCfg) -> None:
 
     Dispatches to the preparation function that the configuration's ``backend_preparation``
     mapping names for the selected standalone backend (``"ovphysx"`` or ``"newton_mjwarp"``).
-    Kit PhysX needs no preparation. Repeated calls on a prepared configuration are no-ops. A
+    Repeated calls on a prepared configuration are no-ops. A
     configuration constructed directly, without task resolution, uses the default of every
     remaining preset.
 
@@ -45,12 +44,9 @@ def prepare_humanoid_teleop_environment(cfg: ManagerBasedRLEnvCfg) -> None:
         backend = "ovphysx"
     elif isinstance(physics, NewtonCfg) and isinstance(physics.solver_cfg, MJWarpSolverCfg):
         backend = "newton_mjwarp"
-    elif isinstance(physics, PhysxCfg):
-        check_backend_preparation(cfg, None)
-        return
     else:
         raise ValueError(
-            f"Humanoid teleoperation supports Kit PhysX, OvPhysX and Newton with MJWarp; got {type(physics).__name__}."
+            f"Humanoid teleoperation supports OvPhysX and Newton with MJWarp; got {type(physics).__name__}."
         )
     string_to_callable(cfg.backend_preparation[backend])(cfg)
 
@@ -65,7 +61,7 @@ class TeleopPhysicsCfg(PresetCfg):
     default = ovphysx
 
 
-def check_backend_preparation(env_cfg: ManagerBasedRLEnvCfg, backend: str | None) -> bool:
+def check_backend_preparation(env_cfg: ManagerBasedRLEnvCfg, backend: str) -> bool:
     """Check a task's backend preparation against the selected backend.
 
     Preparation is recorded on the configuration, so it stays stable across repeated callers and
@@ -73,7 +69,7 @@ def check_backend_preparation(env_cfg: ManagerBasedRLEnvCfg, backend: str | None
 
     Args:
         env_cfg: Task configuration that declares ``_prepared_physics_backend``.
-        backend: Selected backend name (``"ovphysx"``, ``"newton_mjwarp"``) or ``None`` for Kit PhysX.
+        backend: Selected backend name (``"ovphysx"`` or ``"newton_mjwarp"``).
 
     Returns:
         Whether ``env_cfg`` is already prepared for ``backend``.

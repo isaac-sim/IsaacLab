@@ -133,7 +133,7 @@ def test_exported_asset_root_constants_follow_china_storage_profile(monkeypatch)
             patched_env.setenv("ISAACSIM_ASSET_REGION_PROFILE", "china")
             module = importlib.reload(assets_utils)
 
-            root = "https://simready-cn.s3.oss-cn-shanghai.aliyuncs.com/Assets/Isaac/6.2"
+            root = "https://simready-cn.s3.oss-cn-shanghai.aliyuncs.com/Assets/Isaac/6.3"
             assert root == module.NUCLEUS_ASSET_ROOT_DIR
             assert f"{root}/Isaac" == module.ISAAC_NUCLEUS_DIR
             assert f"{root}/Isaac/IsaacLab" == module.ISAACLAB_NUCLEUS_DIR
@@ -420,6 +420,25 @@ def test_http_assets_are_retrieved(asset_cache, http_assets):
     assert assets_utils.check_file_path(f"{root}/missing.usda") == 0
     with pytest.raises(FileNotFoundError):
         assets_utils.retrieve_file_path(f"{root}/missing.usda")
+
+
+def test_localized_usd_preserves_conditional_sublayer(asset_cache, http_assets):
+    """Keep a disabled sublayer expression evaluable when localizing a remote USD."""
+    from pxr import Sdf, Usd
+
+    served, root = http_assets
+    expression = '`if(${ROS}, "./Payloads/Ros/ros.usd")`'
+    layer = Sdf.Layer.CreateNew(str(served / "robot.usda"))
+    layer.expressionVariables = {"ROS": False}
+    layer.subLayerPaths = ["./base.usda", expression]
+    layer.Save()
+    (served / "base.usda").write_text('#usda 1.0\ndef Xform "Base" {}\n', encoding="utf-8")
+
+    localized = assets_utils.retrieve_file_path(f"{root}/robot.usda")
+    stage = Usd.Stage.Open(localized)
+    assert not stage.GetCompositionErrors()
+    assert stage.GetPrimAtPath("/Base").IsValid()
+    assert expression in stage.GetRootLayer().subLayerPaths
 
 
 def test_rewritten_usd_layers_outlive_the_process_only_in_a_given_download_dir(asset_cache, http_assets):
@@ -715,7 +734,7 @@ def test_newton_asset_dir_uses_environment_override(tmp_path, monkeypatch):
 def test_simready_search_maps_arguments_and_paths(monkeypatch):
     """Size, mass and features become service fields; hits keep service order under the asset root."""
     requests_sent = []
-    hits = [{"source": {"path": f"/Assets/Isaac/6.2/Isaac/SimReady/{name}.usd"}} for name in ("B/b", "A/a")]
+    hits = [{"source": {"path": f"/Assets/Isaac/6.3/Isaac/SimReady/{name}.usd"}} for name in ("B/b", "A/a")]
 
     def fake_post(url, json, timeout):
         requests_sent.append((url, json))

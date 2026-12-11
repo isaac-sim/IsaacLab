@@ -73,7 +73,7 @@ def _parse_kit_asset_root() -> str:
 
 _ASSET_REGION_PROFILE_ENV_VAR = "ISAACSIM_ASSET_REGION_PROFILE"
 # Update this value when the China mirror moves to a new Isaac Sim asset release.
-_ISAAC_SIM_ASSET_RELEASE = "6.2"
+_ISAAC_SIM_ASSET_RELEASE = "6.3"
 _CHINA_ASSET_ENDPOINT = "simready-cn.s3.oss-cn-shanghai.aliyuncs.com"
 _US_ASSET_ENDPOINT = "omniverse-content-production.s3-us-west-2.amazonaws.com"
 _US_ASSET_ROOT = _parse_kit_asset_root()
@@ -496,6 +496,7 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
     raw downloads. Each retrieval resolves dependencies afresh while reusing downloaded files.
     Rewritten layers are temporary and removed at process exit unless ``download_dir`` is given.
     Unresolved references retain their anchors; USD decides which the selected composition requires.
+    Asset path expressions stay intact for USD to evaluate during composition.
     MDL modules, UDIM textures, and USDZ contents keep their native loader's dependency handling.
     Localization does not validate composition or rendering readiness.
 
@@ -553,7 +554,8 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
 
         def rewrite(ref: str) -> str:
             nonlocal changed
-            if not ref:
+            # Older OpenUSD versions pass unevaluated expressions to the path rewrite callback.
+            if not ref or Sdf.VariableExpression.IsExpression(ref):
                 return ref
             dependency = _resolve_reference_url(source, ref)
             identifier = ref if _is_remote_path(ref) else resolver.CreateIdentifier(ref, anchor)

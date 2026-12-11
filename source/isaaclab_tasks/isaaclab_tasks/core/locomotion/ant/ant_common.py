@@ -5,7 +5,7 @@
 
 """Configurations shared by the direct and manager-based Ant environments."""
 
-from isaaclab_newton.physics import KaminoPADMMSolverCfg, MJWarpSolverCfg, NewtonCfg, SteelSolverCfg
+from isaaclab_newton.physics import KaminoSCCCfg, KaminoSCCSolverCfg, MJWarpSolverCfg, NewtonCfg, SteelSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
@@ -77,7 +77,12 @@ class AntPhysicsCfg(PresetCfg):
         ),
     )
     newton_kamino: NewtonCfg = NewtonCfg(
-        solver_cfg=KaminoPADMMSolverCfg(sparse_jacobian=True),
+        solver_cfg=KaminoSCCSolverCfg(
+            integrator="euler",
+            sparse_jacobian=True,
+            sparse_dynamics=True,
+            dynamics_solver_cfg=KaminoSCCCfg(bilateral_solver_type="LLTBRCM"),
+        ),
         debug_mode=False,
         use_cuda_graph=True,
     )

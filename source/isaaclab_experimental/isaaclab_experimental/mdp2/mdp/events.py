@@ -28,7 +28,7 @@ from ..terms import State, Term
 
 
 @wp.func
-def _reset_joints_by_offset(
+def _reset_joints(
     world: int,
     joint_pos: wp.array2d(dtype=float),
     joint_vel: wp.array2d(dtype=float),
@@ -37,17 +37,19 @@ def _reset_joints_by_offset(
     soft_joint_pos_limits: wp.array2d(dtype=wp.vec2f),
     soft_joint_vel_limits: wp.array2d(dtype=float),
     joint_ids: wp.array(dtype=wp.int32),
-    position_range: wp.vec2f,
-    velocity_range: wp.vec2f,
+    offset: wp.mat22f,
+    scale: wp.mat22f,
     rng: wp.int32,
 ):
     num_joints = joint_ids.shape[0]
     for k in range(num_joints):
         j = joint_ids[k]
-        position_sample = wp.randf(wp.rand_init(rng, k), position_range[0], position_range[1])
-        velocity_sample = wp.randf(wp.rand_init(rng, num_joints + k), velocity_range[0], velocity_range[1])
-        position = default_joint_pos[world, j] + position_sample
-        velocity = default_joint_vel[world, j] + velocity_sample
+        position_offset = wp.randf(wp.rand_init(rng, k), offset[0, 0], offset[0, 1])
+        velocity_offset = wp.randf(wp.rand_init(rng, num_joints + k), offset[1, 0], offset[1, 1])
+        position_scale = wp.randf(wp.rand_init(rng, 2 * num_joints + k), scale[0, 0], scale[0, 1])
+        velocity_scale = wp.randf(wp.rand_init(rng, 3 * num_joints + k), scale[1, 0], scale[1, 1])
+        position = default_joint_pos[world, j] * position_scale + position_offset
+        velocity = default_joint_vel[world, j] * velocity_scale + velocity_offset
 
         limits = soft_joint_pos_limits[world, j]
         velocity_limit = soft_joint_vel_limits[world, j]
@@ -55,116 +57,45 @@ def _reset_joints_by_offset(
         joint_vel[world, j] = wp.clamp(velocity, -velocity_limit, velocity_limit)
 
 
-@wp.func
-def _reset_joints_by_scale(
-    world: int,
-    joint_pos: wp.array2d(dtype=float),
-    joint_vel: wp.array2d(dtype=float),
-    default_joint_pos: wp.array2d(dtype=float),
-    default_joint_vel: wp.array2d(dtype=float),
-    soft_joint_pos_limits: wp.array2d(dtype=wp.vec2f),
-    soft_joint_vel_limits: wp.array2d(dtype=float),
-    joint_ids: wp.array(dtype=wp.int32),
-    position_range: wp.vec2f,
-    velocity_range: wp.vec2f,
-    rng: wp.int32,
-):
-    num_joints = joint_ids.shape[0]
-    for k in range(num_joints):
-        j = joint_ids[k]
-        position_sample = wp.randf(wp.rand_init(rng, k), position_range[0], position_range[1])
-        velocity_sample = wp.randf(wp.rand_init(rng, num_joints + k), velocity_range[0], velocity_range[1])
-        position = default_joint_pos[world, j] * position_sample
-        velocity = default_joint_vel[world, j] * velocity_sample
-
-        limits = soft_joint_pos_limits[world, j]
-        velocity_limit = soft_joint_vel_limits[world, j]
-        joint_pos[world, j] = wp.clamp(position, limits[0], limits[1])
-        joint_vel[world, j] = wp.clamp(velocity, -velocity_limit, velocity_limit)
-
-
-def _joint_samples(
-    rng: torch.Tensor,
-    joint_ids: torch.Tensor,
-    position_range: tuple[float, float],
-    velocity_range: tuple[float, float],
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Uniform position and velocity samples per world and joint, at the draws of the Warp funcs."""
-    num_joints = len(joint_ids)
-    position = uniform(rng, *position_range, (num_joints,))
-    velocity = uniform(rng, *velocity_range, (num_joints,), offset=num_joints)
-    return position, velocity
-
-
-def _write_joint_state(
+def _reset_joints_torch(
     mask: torch.Tensor,
     joint_pos: torch.Tensor,
     joint_vel: torch.Tensor,
-    position: torch.Tensor,
-    velocity: torch.Tensor,
+    default_joint_pos: torch.Tensor,
+    default_joint_vel: torch.Tensor,
     soft_joint_pos_limits: torch.Tensor,
     soft_joint_vel_limits: torch.Tensor,
     joint_ids: torch.Tensor,
+    rng: torch.Tensor,
+    *,
+    offset: tuple[tuple[float, float], tuple[float, float]],
+    scale: tuple[tuple[float, float], tuple[float, float]],
 ) -> None:
-    """Write a joint state, clamped to the soft limits, to the masked worlds."""
+    # Draws at the indices of the Warp func: offsets first, then scales, positions before velocities.
+    n = (len(joint_ids),)
+    position_offset, velocity_offset = (uniform(rng, *offset[i], n, offset=i * n[0]) for i in range(2))
+    position_scale, velocity_scale = (uniform(rng, *scale[i], n, offset=(2 + i) * n[0]) for i in range(2))
+    position = default_joint_pos[:, joint_ids] * position_scale + position_offset
+    velocity = default_joint_vel[:, joint_ids] * velocity_scale + velocity_offset
+
     limits = soft_joint_pos_limits[:, joint_ids]
     velocity_limits = soft_joint_vel_limits[:, joint_ids]
     position = position.clamp(limits[..., 0], limits[..., 1])
     velocity = velocity.clamp(-velocity_limits, velocity_limits)
-
     joint_pos[:, joint_ids] = torch.where(mask[:, None], position, joint_pos[:, joint_ids])
     joint_vel[:, joint_ids] = torch.where(mask[:, None], velocity, joint_vel[:, joint_ids])
 
 
-def _reset_joints_by_offset_torch(
-    mask: torch.Tensor,
-    joint_pos: torch.Tensor,
-    joint_vel: torch.Tensor,
-    default_joint_pos: torch.Tensor,
-    default_joint_vel: torch.Tensor,
-    soft_joint_pos_limits: torch.Tensor,
-    soft_joint_vel_limits: torch.Tensor,
-    joint_ids: torch.Tensor,
-    rng: torch.Tensor,
-    *,
-    position_range: tuple[float, float],
-    velocity_range: tuple[float, float],
-) -> None:
-    position, velocity = _joint_samples(rng, joint_ids, position_range, velocity_range)
-    position = default_joint_pos[:, joint_ids] + position
-    velocity = default_joint_vel[:, joint_ids] + velocity
-    _write_joint_state(
-        mask, joint_pos, joint_vel, position, velocity, soft_joint_pos_limits, soft_joint_vel_limits, joint_ids
-    )
+reset_joints = Term(
+    torch=_reset_joints_torch,
+    warp=_reset_joints,
+    params={"offset": ((0.0, 0.0), (0.0, 0.0)), "scale": ((1.0, 1.0), (1.0, 1.0))},
+    random=True,
+)
+"""Set the joint state to its default times a uniform ``scale`` plus a uniform ``offset``, within the soft limits.
 
-
-def _reset_joints_by_scale_torch(
-    mask: torch.Tensor,
-    joint_pos: torch.Tensor,
-    joint_vel: torch.Tensor,
-    default_joint_pos: torch.Tensor,
-    default_joint_vel: torch.Tensor,
-    soft_joint_pos_limits: torch.Tensor,
-    soft_joint_vel_limits: torch.Tensor,
-    joint_ids: torch.Tensor,
-    rng: torch.Tensor,
-    *,
-    position_range: tuple[float, float],
-    velocity_range: tuple[float, float],
-) -> None:
-    position, velocity = _joint_samples(rng, joint_ids, position_range, velocity_range)
-    position = default_joint_pos[:, joint_ids] * position
-    velocity = default_joint_vel[:, joint_ids] * velocity
-    _write_joint_state(
-        mask, joint_pos, joint_vel, position, velocity, soft_joint_pos_limits, soft_joint_vel_limits, joint_ids
-    )
-
-
-reset_joints_by_offset = Term(torch=_reset_joints_by_offset_torch, warp=_reset_joints_by_offset, random=True)
-"""Set the joint state to the default plus uniform offsets from ``position_range`` and ``velocity_range``."""
-
-reset_joints_by_scale = Term(torch=_reset_joints_by_scale_torch, warp=_reset_joints_by_scale, random=True)
-"""Set the joint state to the default scaled by uniform factors from ``position_range`` and ``velocity_range``."""
+``offset`` and ``scale`` are (position, velocity) pairs of ``(low, high)`` ranges; unset, they leave the default.
+"""
 
 
 # Root state.

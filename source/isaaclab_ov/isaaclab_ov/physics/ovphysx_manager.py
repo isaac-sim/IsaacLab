@@ -23,6 +23,10 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from ..ovstage_compat import require_legacy_ovstage_for_ovphysx
+
+require_legacy_ovstage_for_ovphysx()
+
 import numpy as np
 import ovphysx
 import ovstage

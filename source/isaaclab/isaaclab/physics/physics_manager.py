@@ -201,12 +201,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
 
     clone_context_type: ClassVar[type[ReplicateContext] | None] = None
 
-    supports_anim_recording: ClassVar[bool] = False
-    """Whether this backend can service ``--anim_recording_enabled`` (OVD Recorder).
-
-    Overridden by backends that implement the recorder (currently PhysX-only).
-    """
-
     @classmethod
     def _prepare_stage_creation(cls) -> None:
         """Perform backend-specific setup required before the USD stage is created."""
@@ -526,19 +520,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         self._sim = sim_context
         self._device = sim_context.cfg.device
 
-        # The OVD Recorder (omni.physx.pvd) only records PhysX simulations. On other backends the
-        # recording would silently never start, so the process would run until manually killed
-        # instead of stopping at `--anim_recording_stop_time` and saving the animation.
-        # ``get_setting`` may be absent on lightweight sim_context test doubles that only
-        # implement the ``cfg``/``device`` surface this method also reads above.
-        get_setting = getattr(sim_context, "get_setting", None)
-        if get_setting and get_setting("/isaaclab/anim_recording/enabled") and not self.supports_anim_recording:
-            raise ValueError(
-                f"'--anim_recording_enabled' was set, but the active physics backend ('{type(self).__name__}') does not"
-                " support the OVD Recorder, which only records Isaac Sim PhysX. Set the simulation's physics to"
-                " isaaclab_isaacsim.physics.PhysxCfg()."
-            )
-
     @abstractmethod
     def reset(self, soft: bool = False) -> None:
         """Reset physics simulation.
@@ -560,8 +541,15 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
 
     @abstractmethod
     def step(self) -> int:
-        """Step physics (no rendering) and return the physics steps integrated."""
+        """Step physics (no rendering) and return the physics steps integrated, zero while recording a graph."""
         pass
+
+    def check_step(self) -> None:
+        """Report asynchronous physics failures after completed work and its clock have been published.
+
+        Called by the simulation context after stepping and graph replays. Capturable backends must skip device
+        reads while recording a graph. Backends without asynchronous diagnostics need no work here.
+        """
 
     def pre_render(self) -> None:
         """Sync deferred physics state to the rendering backend.

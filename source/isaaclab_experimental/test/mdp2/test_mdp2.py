@@ -13,6 +13,7 @@ import pytest
 import torch
 import warp as wp
 from isaaclab_experimental import mdp2
+from isaaclab_experimental.mdp2 import MISSING
 from isaaclab_experimental.mdp2.fusion import Fusion
 
 from isaaclab.utils.warp import ProxyArray
@@ -361,9 +362,9 @@ def make_task(
     host: bool = False,
     torch_hooks: bool = False,
 ) -> tuple[mdp2.MDP, mdp2.MDPState]:
-    """Finalize the task of :func:`make_builder` and create its state."""
+    """Finalize the task of :func:`make_builder`, with final observations, and create its state."""
     builder = make_builder(scene.schema, episode_length_s, random, host, torch_hooks=torch_hooks)
-    mdp = builder.finalize(device=DEVICE, backend=backend)
+    mdp = builder.finalize(device=DEVICE, backend=backend, final_observations=True)
     return mdp, mdp.state(scene)
 
 
@@ -456,20 +457,14 @@ def make_builder(
     return builder
 
 
-def env_step(mdp, state, scene, actions, transition) -> dict[str, torch.Tensor]:
-    """Step in the phase order of ``MDP2RLEnv.step``, with the analytic scene standing in for the simulation.
-
-    Returns the bootstrap observations: the successor observations before ended worlds are reset.
-    """
+def env_step(mdp, state, scene, actions, transition) -> None:
+    """Step in the phase order of ``MDP2RLEnv.step``, with the analytic scene standing in for the simulation."""
     mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(actions)))
     scene.step()
     mdp2.evaluate(mdp, state, transition)
-    bootstrap = {group: values.torch.clone() for group, values in transition.observations.items()}
-
     scene.reset(transition.done.torch)
     mdp2.reset(mdp, state, transition.done)
     mdp2.observe(mdp, state, transition.observations, transition.done)
-    return bootstrap
 
 
 def env_reset(mdp, state, scene, observations, mask):
@@ -500,7 +495,12 @@ def test_finalize_reports_all_errors():
     builder.add_event("no_interval", no_interval)
     builder.add_reward("func_arguments", mdp2.Reward(joint_pos_l2, inputs={"pos": robot.joint_pos}))
     builder.add_event("function_arguments", mdp2.Event(reset_joints_by_offset, outputs={"pos": robot.joint_pos}))
+    # A misspelled param of a term with a default would otherwise leave the default in place.
+    with_default = dataclasses.replace(joint_pos_out_of_manual_limit, params={"limit": 0.5})
+    misspelled = mdp2.Termination(with_default, inputs={"joint_pos": robot.joint_pos}, params={"limits": 1.0})
+    builder.add_termination("param_name", misspelled)
     builder.add_event("read_only", mdp2.Event(push_by_adding_velocity, outputs={"joint_vel": robot.joint_acc}))
+    builder.add_reward("scale", mdp2.Reward(is_alive, inputs={"joint_pos": robot.joint_pos}, scale=robot.joint_pos))
 
     with pytest.raises(ValueError) as error:
         builder.finalize(backend="warp")
@@ -517,15 +517,11 @@ def test_finalize_reports_all_errors():
     assert "rewards.no_warp: the term has no 'warp' implementation" in message
     assert "observations.policy.name_clash: inputs, outputs, state, params, and rng must have distinct names" in message
     assert "events.no_interval: interval events need an interval_range_s" in message
-    assert (
-        "rewards.func_arguments: wp.func 'joint_pos_l2_warp' must take the world, 0 output indices, and any of"
-        " ['pos']" in message
-    )
-    assert (
-        "events.function_arguments: 'reset_joints_by_offset_warp' is called with ['mask', 'rng'] of"
-        " ['cache', 'pos', 'rng']: missing a required argument: 'joint_pos'" in message
-    )
+    assert "rewards.func_arguments: its term takes no input 'pos'; it takes 'joint_pos'." in message
+    assert "events.function_arguments: its term needs 'joint_pos', which the use does not bind" in message
+    assert "terminations.param_name: its term takes no param 'limits'; did you mean 'limit'?" in message
     assert "events.read_only: 'robot.joint_acc' is read-only" in message
+    assert "rewards.scale: the scale 'robot.joint_pos' must be a float field of one per world" in message
 
 
 def test_schedule_edits_keep_phases_and_dependencies():
@@ -638,7 +634,7 @@ def test_step_ends_and_bootstraps_worlds():
         state, transition = mdp.state(scene), mdp.transition()
         state.episode_length.torch[1:] = mdp.max_episode_length - 1
 
-        bootstrap = env_step(mdp, state, scene, torch.tensor([[0.1], [0.1], [100.0]], device=DEVICE), transition)
+        env_step(mdp, state, scene, torch.tensor([[0.1], [0.1], [100.0]], device=DEVICE), transition)
 
         # A world that terminates is not truncated, but it still reached its time limit.
         assert transition.terminated.torch.tolist() == [False, False, True]
@@ -646,13 +642,12 @@ def test_step_ends_and_bootstraps_worlds():
         assert state.arrays[mdp2.time_out].torch.tolist() == [False, True, True]
         assert state.episode_length.torch.tolist() == [1, 0, 0]
 
-        observations, bootstrap = transition.observations["policy"].torch, bootstrap["policy"]
+        observations = transition.observations["policy"].torch
         final = transition.final_observations["policy"].torch
-        assert torch.equal(observations[0], bootstrap[0])  # Continuing worlds keep their successor sample.
-        assert torch.equal(bootstrap[1], bootstrap[0])  # Truncated worlds bootstrap from the pre-reset sample.
-        assert bootstrap[0].abs().sum() > 0.0 and bootstrap[2].isfinite().all()
+        # Truncated worlds bootstrap from their sample before the reset, as world 0 continues with it.
+        assert torch.equal(final[1], observations[0]) and observations[0].abs().sum() > 0.0
+        assert final[2].isfinite().all() and final[0].abs().sum() == 0.0  # Only the ended worlds have one.
         assert observations[1:].abs().sum() == 0.0  # Ended worlds observe their new episode.
-        assert torch.equal(final[1:], bootstrap[1:]) and final[0].abs().sum() == 0.0
 
 
 def test_reset_touches_only_selected_worlds():
@@ -727,6 +722,7 @@ def test_mdp_fields_subsets_weights_and_diagnostics():
         mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(actions)))
         scene.step()
         mdp2.evaluate(mdp, state, transition)
+        mdp2.observe(mdp, state, transition.observations, transition.done)
 
         joint_pos = scene.data("robot", "joint_pos").torch
         assert torch.equal(scene.data("robot", "joint_effort_target").torch, actions[:, [1, 2, 0]])
@@ -743,6 +739,7 @@ def test_mdp_fields_subsets_weights_and_diagnostics():
         # Weights are state, and may change while the MDP runs.
         state.reward_weights.torch[:, 1] = 0.0
         mdp2.evaluate(mdp, state, transition)
+        mdp2.observe(mdp, state, transition.observations, transition.done)
 
         torch.testing.assert_close(transition.rewards.torch, torch.full((2,), mdp.step_dt, device=DEVICE))
 
@@ -789,6 +786,7 @@ def test_random_streams_are_independent_per_world_and_use():
             else:
                 scene.step()
                 mdp2.evaluate(mdp, state, transition)
+                mdp2.observe(mdp, state, transition.observations, transition.done)
             samples.append(transition.observations["noisy"].torch.clone())
         return torch.stack(samples)
 
@@ -801,6 +799,61 @@ def test_random_streams_are_independent_per_world_and_use():
     # Resetting world 0, or resets and observations of no worlds, leave world 1's draws unchanged.
     assert torch.equal(noisy_observations(reset_world_0=True, env=True)[:, 1], samples[:, 1])
     assert torch.equal(noisy_observations(reset_world_0=False, env=False)[:, 1], samples[:, 1])
+
+
+def test_episode_streams_follow_episodes_at_any_number_of_worlds():
+    """With episode streams, episode k draws the same values in whichever world runs it, at 4 and at 100 worlds, and a
+    world numbered from k reruns episode k. With world streams, only the episodes that run in the same world agree."""
+
+    def episodes(
+        backend: str, num_worlds: int, episode_streams: bool, first: int = 0, count: int = 12
+    ) -> list[torch.Tensor]:
+        """Run until ``count`` episodes from ``first`` on, numbered in the order they start, ended, and return the
+        observations of each at every step but its last."""
+        scene = PointMassScene(num_worlds, joint_names=("x", "y"), device=DEVICE)
+        builder = make_builder(scene.schema, episode_length_s=0.2, random=True)
+        mdp = builder.finalize(device=DEVICE, backend=backend, episode_streams=episode_streams)
+        state, transition = mdp.state(scene, seed=7), mdp.transition()
+        if first:
+            state.next_episode_number.torch.fill_(first)
+        env_reset(mdp, state, scene, transition.observations, torch.ones(num_worlds, dtype=torch.bool, device=DEVICE))
+
+        numbers = torch.arange(first, first + num_worlds, device=DEVICE)  # The episode that each world runs
+        rows: dict[int, list[torch.Tensor]] = {}
+
+        def record(observations: dict, worlds: torch.Tensor) -> None:
+            values = torch.cat([observations["policy"], observations["noisy"]], dim=1)
+            for world in worlds.nonzero().flatten().tolist():
+                rows.setdefault(int(numbers[world]), []).append(values[world])
+
+        observations = {group: values.torch for group, values in transition.observations.items()}
+        record(observations, numbers >= 0)
+        wanted, ended = range(first, first + count), set()
+        while not ended.issuperset(wanted):
+            actions = torch.zeros(num_worlds, mdp.action_dim, device=DEVICE)
+            env_step(mdp, state, scene, actions, transition)
+            done = transition.done.torch.clone()
+            ended.update(numbers[done].tolist())
+            record(observations, ~done)
+            # Episodes that start in the same step take their numbers in world order.
+            numbers = torch.where(done, numbers.max() + torch.cumsum(done, dim=0), numbers)
+            record(observations, done)
+            if episode_streams:
+                assert torch.equal(state.episode_number.torch, numbers.int())
+        return [torch.stack(rows[k]) for k in wanted]
+
+    for backend in ("torch", "warp"):
+        few, many = episodes(backend, 4, True), episodes(backend, 100, True)
+        for k in range(12):
+            torch.testing.assert_close(many[k], few[k], msg=lambda message, k=k: f"Episode {k}: {message}")
+        torch.testing.assert_close(episodes(backend, 1, True, first=5, count=1)[0], few[5])
+
+    def same(a: torch.Tensor, b: torch.Tensor) -> bool:
+        return a.shape == b.shape and torch.allclose(a, b)
+
+    # The first 4 episodes run in worlds 0 to 3 in both runs; the 4 worlds run the later ones as their next episodes.
+    few, many = episodes("torch", 4, False), episodes("torch", 100, False)
+    assert all(same(few[k], many[k]) for k in range(4)) and not any(same(few[k], many[k]) for k in range(4, 12))
 
 
 def test_fusion_cuts_kernels_where_threads_would_race():
@@ -833,11 +886,12 @@ def test_warp_matches_torch():
         for _ in range(30):
             actions = torch.randn(64, 3, device=DEVICE, generator=generator) * 2.0
             actions[:32] *= 0.01  # These worlds stay in bounds until they time out.
-            bootstrap = env_step(mdp, state, scene, actions, transition)
+            env_step(mdp, state, scene, actions, transition)
 
             buffers = (transition.rewards, transition.terminated, transition.truncated, state.episode_length)
             results = [buffer.torch.clone() for buffer in buffers]
-            results += [transition.observations["policy"].torch.clone(), bootstrap["policy"]]
+            results += [transition.observations["policy"].torch.clone()]
+            results += [transition.final_observations["policy"].torch.clone()]
             draws = [state.rng.torch.clone(), transition.observations["noisy"].torch.clone()]
             history.append((results, draws))
         runs[backend, torch_hooks] = history
@@ -1018,6 +1072,7 @@ def test_world_configs_with_fewer_actions_read_their_own_actions():
             mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(step_actions)))
             scene.step()
             mdp2.evaluate(mdp, state, transition)
+            mdp2.observe(mdp, state, transition.observations, transition.done)
 
         # Observations of the same name share columns, as wide as the widest, in the order of the merged ops:
         # last_action (0-1), action_l2 (2), action_rate_l2 (3), narrow_rate (4), eager_l2 (5).
@@ -1116,6 +1171,7 @@ def test_library_action_and_termination_terms():
             mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(step_actions)))
             scene.step()
             mdp2.evaluate(mdp, state, transition)
+            mdp2.observe(mdp, state, transition.observations, transition.done)
             before_time_out.append(transition.observations["policy"].torch[:, 6].tolist())
 
         policy = transition.observations["policy"].torch
@@ -1149,6 +1205,22 @@ def test_observation_noise_then_clip_then_scale():
         assert observations["policy"].torch.tolist() == [[0.625, 0.75]]
 
 
+def test_joint_pos_target_l2_wraps_the_error():
+    """A joint a full revolution past its target, or just across -pi from a target near pi, is near its target."""
+    for backend in ("torch", "warp"):
+        scene = PointMassScene(num_worlds=1, joint_names=("x", "y"), device=DEVICE)
+        builder = mdp2.MDPBuilder(scene.schema)
+        inputs = {"joint_pos": robot.joint_pos, "joint_ids": robot.joints(".*")}
+        builder.add_reward("near", mdp2.Reward(mdp2.mdp.joint_pos_target_l2, inputs=inputs, params={"target": 3.0}))
+        builder.add_termination("time_out", mdp2.TimeLimit(episode_length_s=1.0))
+        mdp = builder.finalize(device=DEVICE, backend=backend)
+        state, transition = mdp.state(scene), mdp.transition()
+        scene.data("robot", "joint_pos").torch.copy_(torch.tensor([[3.1 + 2 * math.pi, -3.0]], device=DEVICE))
+        mdp2.evaluate(mdp, state, transition)
+        expected = (0.1**2 + (2 * math.pi - 6.0) ** 2) * mdp.step_dt
+        assert transition.rewards.torch.item() == pytest.approx(expected, rel=1e-4), backend
+
+
 def test_observation_history():
     """The group holds the last values oldest first, and a new episode starts with its first value repeated."""
     for backend in ("torch", "warp"):
@@ -1180,16 +1252,16 @@ def test_observation_history():
             env_step(mdp, state, scene, torch.ones(2, 1, device=DEVICE), transition)
             positions.append(joint_positions[:, 0].clone())
 
-        # World 0 was never reset, so its history started at zero.
-        expected = torch.stack([torch.tensor([0.0, 0.25], device=DEVICE), *positions], dim=1)
+        # World 0 was never reset: observing advanced its history, which started at zero.
+        expected = torch.stack([torch.tensor([0.5, 0.25], device=DEVICE), *positions], dim=1)
         torch.testing.assert_close(transition.observations["policy"].torch, expected)
 
         # World 0 times out: its final observation holds the history of the step, before the reset refills it.
         state.episode_length.torch[0] = mdp.max_episode_length - 1
-        bootstrap = env_step(mdp, state, scene, torch.ones(2, 1, device=DEVICE), transition)
+        env_step(mdp, state, scene, torch.ones(2, 1, device=DEVICE), transition)
 
         final = transition.final_observations["policy"].torch[0]
-        assert torch.equal(final, bootstrap["policy"][0]) and torch.equal(final[:2], expected[0, 1:])
+        assert torch.equal(final[:2], expected[0, 1:]) and final[2] > final[1]
         assert transition.observations["policy"].torch[0].tolist() == [0.0] * 3
 
 
@@ -1359,9 +1431,10 @@ Its compute writes its state, which a quantity may do; repeating it changes noth
 """
 
 
-def test_curriculum_reads_quantity_and_scales_noise():
+def test_curriculum_reads_quantity_and_scales_noise_and_rewards():
     """A sticky quantity is shared by a reward, an observation, and a curriculum, which reads what the episodes that
-    ended left and scales observation noise by its progress, in an MDP that can be captured whole."""
+    ended left, scales observation noise by its progress, and ramps a reward by its fraction, in an MDP that can be
+    captured whole."""
     results = {}
     for backend in ("torch", "warp"):
         scene = PointMassScene(num_worlds=4, joint_names=("x", "y"), device=DEVICE)
@@ -1371,9 +1444,16 @@ def test_curriculum_reads_quantity_and_scales_noise():
         curriculum = mdp2.Event(
             mdp2.mdp.difficulty_scheduler,
             inputs={"succeeded": mdp2.quantities.reached},
-            params={"max_difficulty": 2, "min_progress": 0.5},
+            params={"max_difficulty": 4, "min_progress": 0.5},
         )
         builder.add_event("curriculum", curriculum)
+        fraction = mdp2.term_state("events.curriculum", "fraction")
+        ramp = mdp2.Quantity(mdp2.mdp.interpolate, inputs={"fraction": fraction}, params={"initial": 0.2, "final": 1.0})
+        builder.add_quantity("ramp", ramp)
+        penalty = mdp2.Reward(
+            mdp2.mdp.value, inputs={"value": mdp2.quantities.reached}, weight=-1.0, scale=mdp2.quantities.ramp
+        )
+        builder.add_reward("penalty", penalty)
         noise = mdp2.UniformNoise(-1.0, 1.0, scale=mdp2.term_state("events.curriculum", "progress"))
         observation = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos}, noise=noise)
         builder.add_observation("policy", "joint_pos", observation)
@@ -1386,16 +1466,26 @@ def test_curriculum_reads_quantity_and_scales_noise():
 
         assert mdp.is_fully_capturable
 
-        # No episode succeeded yet, so there is no progress and no noise.
+        # No episode succeeded yet, so there is no progress and no noise, and the penalty is at its initial scale.
         env_reset(mdp, state, scene, transition.observations, all_worlds)
         assert torch.equal(transition.observations["policy"].torch[:, 0], joint_positions[:, 0])
-
-        # Every world reaches, then resets: each difficulty rises to 1 of 2, and the noise grows to half its range.
         joint_positions[:, 0] = 0.5
         mdp2.evaluate(mdp, state, transition)
-        assert (transition.rewards.torch > 0.0).all()
-        env_reset(mdp, state, scene, transition.observations, all_worlds)
+        expected = torch.full_like(transition.rewards.torch, 0.8 * mdp.step_dt)
+        torch.testing.assert_close(transition.rewards.torch, expected)
 
+        # Every world reaches, then resets: each difficulty rises to 1 of 4, which ramps the penalty, while the
+        # progress holds until it reaches 0.5, so there is still no noise.
+        env_reset(mdp, state, scene, transition.observations, all_worlds)
+        assert state.arrays[fraction].torch.tolist() == [0.25] * 4
+        assert torch.equal(transition.observations["policy"].torch[:, 0], joint_positions[:, 0])
+        joint_positions[:, 0] = 0.5
+        mdp2.evaluate(mdp, state, transition)
+        expected = torch.full_like(transition.rewards.torch, 0.6 * mdp.step_dt)
+        torch.testing.assert_close(transition.rewards.torch, expected)
+
+        # A second success brings each difficulty to 2 of 4: the noise grows to half its range.
+        env_reset(mdp, state, scene, transition.observations, all_worlds)
         assert state.arrays[mdp2.term_state("events.curriculum", "progress")].torch.tolist() == [0.5] * 4
         # The sticky state restarts after the curriculum read it, and the new episode's observation sees that.
         assert state.arrays[mdp2.term_state("quantities.reached", "reached")].torch.tolist() == [0.0] * 4
@@ -1404,7 +1494,56 @@ def test_curriculum_reads_quantity_and_scales_noise():
         assert (noise_values.abs() <= 0.5).all() and (noise_values != 0.0).any()
         results[backend] = noise_values
 
+        # A resumed run continues from a checkpoint: the next failures demote each difficulty to 1 of 4 in both.
+        resumed = mdp.state(scene)
+        mdp2.startup(mdp, resumed)
+        mdp2.restore(mdp, resumed, mdp2.checkpoint(mdp, state))
+        for run in (state, resumed):
+            env_reset(mdp, run, scene, transition.observations, all_worlds)
+            assert run.arrays[fraction].torch.tolist() == [0.25] * 4, backend
+
     assert torch.equal(results["torch"], results["warp"])
+
+
+def test_step_threshold_switches_each_world_at_its_first_reset_after_the_threshold():
+    """The step counter survives resets, and the schedule switches a world only when it resets past the threshold.
+    A checkpoint keeps both for a resumed run; with another number of worlds, it keeps only the steps."""
+    for backend in ("torch", "warp"):
+        scene = PointMassScene(num_worlds=2, joint_names=("x",), device=DEVICE)
+        builder = mdp2.MDPBuilder(scene.schema)
+        builder.add_observation(
+            "policy", "joint_pos", mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
+        )
+        schedule = mdp2.Event(mdp2.mdp.step_threshold, inputs={"steps": mdp2.steps}, params={"num_steps": 2})
+        builder.add_event("schedule", schedule)
+        mdp = builder.finalize(device=DEVICE, backend=backend)
+        state, transition = mdp.state(scene), mdp.transition()
+        fraction = state.arrays[mdp2.term_state("events.schedule", "fraction")].torch
+        first, second = (torch.tensor(mask, device=DEVICE) for mask in ([True, False], [False, True]))
+
+        mdp2.evaluate(mdp, state, transition)
+        mdp2.evaluate(mdp, state, transition)
+        env_reset(mdp, state, scene, transition.observations, first)
+        assert fraction.tolist() == [0.0, 0.0], backend
+        mdp2.evaluate(mdp, state, transition)
+        env_reset(mdp, state, scene, transition.observations, first)
+        assert fraction.tolist() == [1.0, 0.0], backend
+        env_reset(mdp, state, scene, transition.observations, second)
+        assert fraction.tolist() == [1.0, 1.0], backend
+        assert state.arrays[mdp2.steps].torch.tolist() == [3, 3], backend
+
+        saved = mdp2.checkpoint(mdp, state)
+        assert saved.keys() == {"mdp.steps", "events.schedule.fraction"}
+        resumed = mdp.state(scene)
+        mdp2.restore(mdp, resumed, saved)
+        assert resumed.arrays[mdp2.steps].torch.tolist() == [3, 3], backend
+        assert resumed.arrays[mdp2.term_state("events.schedule", "fraction")].torch.tolist() == [1.0, 1.0], backend
+        # Another number of worlds keeps the steps, but not the per-world progress.
+        saved = {name: value.repeat(2) for name, value in saved.items()}
+        saved["events.schedule.fraction"].zero_()
+        with pytest.warns(UserWarning, match="starts over"):
+            mdp2.restore(mdp, resumed, saved)
+        assert resumed.arrays[mdp2.term_state("events.schedule", "fraction")].torch.tolist() == [1.0, 1.0], backend
 
 
 def test_noise_scaled_by_a_quantity_follows_the_new_episode():
@@ -1542,8 +1681,11 @@ def test_world_configs_keep_python_hooks_in_their_worlds():
             )
             config.add_quantity("sum", quantity)
             # Torch-only, so that a Warp MDP runs its hook over every world; the step only sets the configs apart.
-            command = mdp2.Command(mdp2.Term(torch=count_samples_torch, state={"samples": mdp2.State()}))
-            config.add_command("count", dataclasses.replace(command, params={"step": gain}))
+            counting = mdp2.Term(
+                torch=lambda mask, command, samples, step: count_samples_torch(mask, command, samples),
+                state={"samples": mdp2.State()},
+            )
+            config.add_command("count", mdp2.Command(counting, params={"step": gain}))
             builder.replicate(config, 2)
         mdp = builder.finalize(device=DEVICE, backend=backend)
         state, transition = mdp.state(scene), mdp.transition()
@@ -1624,6 +1766,19 @@ def test_reset_commits_before_events_that_read_derived_fields():
     assert commits == ["events.read_tip"]
 
 
+@pytest.mark.parametrize("backend", ["torch", "warp"])
+def test_reset_commits_run_between_graphs_where_the_scene_cannot_capture_them(backend):
+    """A scene whose commit a CUDA graph cannot capture, as OvPhysX's, keeps the inferred commits out of the graphs."""
+    scene = PointMassScene(num_worlds=1, device=DEVICE)
+    builder = mdp2.MDPBuilder(dataclasses.replace(scene.schema, capturable_commit=False))
+    builder.add_event("offset", mdp2.Event(reset_joints_by_offset, outputs={"joint_pos": robot.joint_pos}))
+    builder.add_event("read_tip", mdp2.Event(record_tip, inputs={"tip": robot.tip}))
+    mdp = builder.finalize(device=DEVICE, backend=backend)
+
+    assert [step.capturable for step in mdp.plan.reset if step.kind is mdp2.StepKind.COMMIT] == [False]
+    assert not all(launch.capturable for launch in mdp.launches.reset)
+
+
 def test_entity_outputs_write_every_writable_field_of_the_entity():
     """An event that writes through an entity covers its writable fields: events that read one run after it, the
     scene commits them, and fused wp.func hooks cannot take an entity."""
@@ -1688,6 +1843,17 @@ def image_scene(num_worlds: int) -> PointMassScene:
     return scene
 
 
+@wp.func
+def _raw_rgb(world: int, row: int, column: int, channel: int, image: wp.array4d(dtype=wp.uint8)) -> wp.uint8:
+    return image[world, row, column, channel]
+
+
+raw_rgb = mdp2.Term(
+    torch=lambda image: image, warp=_raw_rgb, shape=("worlds", "height", "width", "rgb_channels"), dtype=wp.uint8
+)
+"""A camera's ``uint8`` image as it is."""
+
+
 def test_groups_that_are_not_concatenated_keep_each_term_shape_and_type():
     """A group that is not concatenated gives each term its own buffer, of the term's shape and element type, with
     its history first."""
@@ -1699,7 +1865,7 @@ def test_groups_that_are_not_concatenated_keep_each_term_shape_and_type():
                 "policy": {"joint_pos": mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})},
                 "cameras": mdp2.ObservationGroup(
                     terms={
-                        "rgb": mdp2.Observation(mdp2.mdp.image_rgb, inputs={"image": camera.rgb}),
+                        "rgb": mdp2.Observation(raw_rgb, inputs={"image": camera.rgb}),
                         "joint_pos": mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos}),
                         "history": mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos}, history_length=2),
                     },
@@ -1713,6 +1879,7 @@ def test_groups_that_are_not_concatenated_keep_each_term_shape_and_type():
         state, transition = mdp.state(scene), mdp.transition()
         scene.data("robot", "joint_pos").torch.copy_(torch.tensor([[1.0], [2.0]]))
         mdp2.evaluate(mdp, state, transition)
+        mdp2.observe(mdp, state, transition.observations, transition.done)
 
         assert dict(mdp.observation_layouts) == {
             "policy": ((1,), wp.float32),
@@ -1728,9 +1895,9 @@ def test_groups_that_are_not_concatenated_keep_each_term_shape_and_type():
 
     # Other types need their own buffer, without processing.
     builder = mdp2.MDPBuilder(image_scene(num_worlds=1).schema)
-    builder.add_observation("policy", "rgb", mdp2.Observation(mdp2.mdp.image_rgb, inputs={"image": camera.rgb}))
-    scaled = mdp2.Observation(mdp2.mdp.image_rgb, inputs={"image": camera.rgb}, scale=2.0)
-    builder.add_observation("cameras", "scaled", scaled, concatenate=False)
+    builder.add_observation("policy", "rgb", mdp2.Observation(raw_rgb, inputs={"image": camera.rgb}))
+    scaled = mdp2.Observation(raw_rgb, inputs={"image": camera.rgb}, scale=2.0)
+    builder.add_observation("cameras", "scaled", scaled, settings=mdp2.ObservationGroup(concatenate=False))
     with pytest.raises(ValueError) as error:
         builder.validate()
     for name in ("policy.rgb", "cameras.scaled"):
@@ -1739,16 +1906,60 @@ def test_groups_that_are_not_concatenated_keep_each_term_shape_and_type():
         )
 
 
+def test_shaped_groups_stack_channel_first_frames():
+    """A concatenated group with a shape is laid out in it: a channel-first image with a history of two stacks its
+    frames, oldest first, each normalized per channel, on both backends. The shape must hold the group's
+    values, with each term sharing the shape after its first dimension, and only concatenated groups have one."""
+    camera = mdp2.Entity("camera")
+    mean, std = (0.25, 0.5, 0.75), (0.5, 1.0, 2.0)
+    params = {"mean": mean, "std": std}
+    mean_c, std_c = (torch.tensor(values, device=DEVICE)[:, None, None] for values in (mean, std))
+    image = mdp2.Observation(mdp2.mdp.image_rgb, inputs={"image": camera.rgb}, params=params, history_length=2)
+    for backend in ("torch", "warp"):
+        scene = image_scene(num_worlds=2)
+        builder = mdp2.MDPBuilder(scene.schema)
+        builder.add_task(mdp2.TaskCfg(observations={"image": mdp2.ObservationGroup({"rgb": image}, shape=(6, 2, 3))}))
+        mdp = builder.finalize(device=DEVICE, backend=backend)
+        assert mdp.observation_layouts["image"] == ((6, 2, 3), wp.float32)
+        state, transition = mdp.state(scene), mdp.transition()
+        frames = []
+        for _ in range(2):
+            rgb = scene.data("camera", "rgb").torch
+            frame = rgb.permute(0, 3, 1, 2).float() / 255.0
+            frames.append((frame - mean_c) / std_c)
+            mdp2.evaluate(mdp, state, transition)
+            mdp2.observe(mdp, state, transition.observations, transition.done)
+            rgb.copy_(255 - rgb)
+        observed = transition.observations["image"].torch.view(2, 6, 2, 3)
+        torch.testing.assert_close(observed, torch.cat(frames, dim=1))
+
+    joint = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
+    for shape, message in (((2,), "do not fit its shape"), ((1, 1), "must share the shape")):
+        builder = mdp2.MDPBuilder(image_scene(num_worlds=1).schema)
+        builder.add_observation("policy", "joint_pos", joint, settings=mdp2.ObservationGroup(shape=shape))
+        with pytest.raises(ValueError, match=message):
+            builder.validate()
+    with pytest.raises(ValueError, match="only a concatenated group"):
+        mdp2.MDPBuilder(image_scene(num_worlds=1).schema).add_observation(
+            "p", "j", joint, settings=mdp2.ObservationGroup(concatenate=False, shape=(1,))
+        )
+
+
 def test_compose_merges_tasks_in_order():
     """Composed tasks merge term by term in the order of the parts, a later part removes a use by setting it to None,
-    and two parts that define the same use conflict."""
+    a part fills the uses that another leaves MISSING, and two parts that define the same use conflict."""
     event = mdp2.Event(push_by_adding_velocity, outputs={"joint_vel": robot.joint_vel})
     observation = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
     scene_part = mdp2.TaskCfg(events={"place": event}, observations={"policy": {"a": observation}})
-    embodiment = mdp2.TaskCfg(events={"reset_arm": event, "hold": event}, observations={"policy": {"b": observation}})
-    task_part = mdp2.TaskCfg(events={"hold": None, "settle": event})
+    embodiment = mdp2.TaskCfg(
+        events={"reset_arm": event, "hold": event, "settle": MISSING}, observations={"policy": {"b": observation}}
+    )
+    task_part = mdp2.TaskCfg(events={"hold": None, "settle": event, "reset_arm": MISSING})
     task = mdp2.compose(scene_part, embodiment, task_part)
     assert list(task.observations["policy"].terms) == ["a", "b"] and task.events["hold"] is None
+
+    with pytest.raises(ValueError, match=r"leaves \['events.settle'\] MISSING"):
+        mdp2.MDPBuilder(PointMassScene(num_worlds=1).schema).add_task(embodiment)
 
     builder = mdp2.MDPBuilder(PointMassScene(num_worlds=1).schema)
     builder.add_task(task)
@@ -1790,7 +2001,8 @@ def run_progress(
     mdp = builder.finalize(device=DEVICE, backend=backend, diagnostics=True)
     state, transition = mdp.state(scene), mdp.transition()
     actions = ProxyArray(wp.zeros((num_worlds, max(mdp.action_dim, 1)), dtype=wp.float32, device=DEVICE))
-    captured = mdp2.CapturedMDP(mdp, state, transition, actions, transition.done) if capture else None
+    no_worlds = ProxyArray(wp.zeros(num_worlds, dtype=wp.bool, device=DEVICE))  # The steps reset none
+    captured = mdp2.CapturedMDP(mdp, state, transition, actions, no_worlds) if capture else None
     env_reset(mdp, state, scene, transition.observations, torch.ones(num_worlds, dtype=torch.bool, device=DEVICE))
 
     joints = scene.data("robot", "joint_pos").torch
@@ -1800,8 +2012,10 @@ def run_progress(
         joints.copy_(torch.tensor(values, device=DEVICE).expand_as(joints))
         if captured is None:
             mdp2.evaluate(mdp, state, transition)
+            mdp2.observe(mdp, state, transition.observations, no_worlds)
         else:
             captured.evaluate()
+            captured.observe()
         step = {key.field if key.entity == "progress" else str(key): state.arrays[key].torch.clone() for key in fields}
         step["rewards"] = transition.rewards.torch.clone()
         step["reward_terms"] = transition.reward_terms.torch.clone()
@@ -1928,13 +2142,125 @@ def test_tasks_of_a_sequence_run_their_uses_in_turn():
 
     mdp, state, _ = run_progress(task, [[0.0, 0.25]], "warp", capture=False)
     position = mdp.spec().observations["policy"][1]
-    assert (position.name, position.columns, position.history_length) == ("position", slice(2, 4), 2)
+    assert (position.name, position.columns, position.stride, position.history_length) == (
+        "position",
+        slice(2, 3),
+        1,
+        2,
+    )
     assert dict(position.labels) == {
         "observations.policy.reach.position": ("reach",),
         "observations.policy.lift.position": ("lift",),
     }
     assert mdp.observation_mask(state, "policy").tolist() == [[True] * 4]
     assert "during reach" in mdp.describe()
+
+
+def rearranged(buffer: torch.Tensor, widths: tuple[int, ...], length: int, settings: mdp2.ObservationGroup):
+    """Return a group's buffer in the default layout, term by term and oldest first, in the layout of ``settings``."""
+    terms = [term.view(len(buffer), length, -1) for term in buffer.split([width * length for width in widths], dim=1)]
+    terms = [term.flip(1) for term in terms] if settings.history_newest_first else terms
+    if settings.history_by_step:
+        return torch.cat(terms, dim=2).flatten(1)
+    return torch.cat([term.flatten(1) for term in terms], dim=1)
+
+
+def decoded(mdp: mdp2.MDP, buffer: torch.Tensor) -> dict[str, torch.Tensor]:
+    """Return each observation's history, oldest first, read from a group's buffer by its columns in the spec."""
+    histories = {}
+    for columns in mdp.spec().observations["policy"]:
+        start, stop = columns.columns.start, columns.columns.stop
+        steps = [
+            buffer[:, start + k * columns.stride : stop + k * columns.stride] for k in range(columns.history_length)
+        ]
+        histories[columns.name] = torch.stack(steps[::-1] if columns.newest_first else steps, dim=1)
+    return histories
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        mdp2.ObservationGroup(history_newest_first=True),
+        mdp2.ObservationGroup(history_by_step=True),
+        mdp2.ObservationGroup(history_by_step=True, history_newest_first=True),
+    ],
+    ids=["newest_first", "by_step", "by_step_newest_first"],
+)
+def test_history_settings_rearrange_the_default_layout(settings):
+    """Histories by step and newest first are those of the default layout, term by term and oldest first, rearranged:
+    on both backends, in the observations and the final observations, in new episodes and in the shared slot of a
+    sequence, and as the spec reads them. By step, the history is the first dimension of the group's shape, and the
+    terms have the same history length."""
+    by_step = settings.history_by_step
+    for backend in ("torch", "warp"):
+        runs = []
+        for group in (mdp2.ObservationGroup(), dataclasses.replace(settings, shape=(3, 3) if by_step else None)):
+            scene = PointMassScene(num_worlds=2, joint_names=("x", "y"), device=DEVICE)
+            builder = mdp2.MDPBuilder(scene.schema)
+            builder.add_action("joint_effort", mdp2.DirectAction(robot.joint_effort_target))
+            for name, term in (("joint_pos", joint_pos), ("norm", joint_pos_l2)):
+                observation = mdp2.Observation(term, inputs={"joint_pos": robot.joint_pos}, history_length=3)
+                builder.add_observation("policy", name, observation, settings=group)
+            builder.add_termination("time_out", mdp2.TimeLimit(episode_length_s=1.0))
+            mdp = builder.finalize(device=DEVICE, backend=backend, final_observations=True)
+            state, transition = mdp.state(scene), mdp.transition()
+            env_reset(mdp, state, scene, transition.observations, torch.ones(2, dtype=torch.bool, device=DEVICE))
+            steps = []
+            for step in range(6):
+                if step in (2, 3):  # The worlds time out in turn, and start new episodes
+                    state.episode_length.torch[step - 2] = mdp.max_episode_length - 1
+                env_step(mdp, state, scene, torch.tensor([[1.0, -0.5], [0.5, 2.0]], device=DEVICE), transition)
+                steps.append([transition.observations["policy"].torch.clone()])
+                steps[-1].append(transition.final_observations["policy"].torch.clone())
+            runs.append((mdp, steps))
+        (default, expected), (mdp, actual) = runs
+        assert mdp.observation_layouts["policy"][0] == ((3, 3) if by_step else (9,))
+        for buffers, defaults in zip(actual, expected):
+            for buffer, buffer_default in zip(buffers, defaults):
+                assert torch.equal(buffer, rearranged(buffer_default, (2, 1), 3, settings))
+                for name, history in decoded(mdp, buffer).items():
+                    assert torch.equal(history, decoded(default, buffer_default)[name]), name
+
+    # Reach observes both joints and lift one, so that the slot's other column is zeroed in every step once lift runs.
+    def sequence(group: mdp2.ObservationGroup) -> mdp2.TaskCfg:
+        def stage(joint: str, *observed: str) -> mdp2.TaskCfg:
+            inputs = {"joint_pos": robot.joint_pos, "joint_ids": robot.joints(*observed)}
+            position = mdp2.Observation(joint_pos_subset, inputs=inputs, history_length=2)
+            observations = {"policy": dataclasses.replace(group, terms={"position": position})}
+            return mdp2.TaskCfg(observations=observations, done=getattr(mdp2.quantities, joint))
+
+        inputs, params = {"value": mdp2.progress.stage}, {"size": 2}
+        stage_index = mdp2.Observation(mdp2.mdp.one_hot, inputs=inputs, params=params, history_length=2)
+        observations = {"policy": dataclasses.replace(group, terms={"stage": stage_index})}
+        return mdp2.compose(
+            mdp2.TaskCfg(quantities=above("reach", "lift"), observations=observations),
+            mdp2.sequence(reach=stage("reach", "reach", "lift"), lift=stage("lift", "lift")),
+        )
+
+    joints = [[0.0, 0.25], [1.0, 0.25], [1.0, 0.75], [1.0, 0.5]]
+    expected, actual = (
+        check_progress(sequence(mdp2.ObservationGroup()), joints),
+        check_progress(sequence(settings), joints),
+    )
+    for step, step_default in zip(actual, expected):
+        assert torch.equal(step["policy"], rearranged(step_default["policy"], (2, 2), 2, settings))
+    (default, default_state, _), (mdp, state, _) = (
+        run_progress(sequence(group), joints, "warp", capture=False) for group in (mdp2.ObservationGroup(), settings)
+    )
+    mask = rearranged(default.observation_mask(default_state, "policy"), (2, 2), 2, settings)
+    assert not mask.all() and torch.equal(mdp.observation_mask(state, "policy"), mask)
+
+    if by_step:
+        builder = mdp2.MDPBuilder(PointMassScene(num_worlds=1).schema)
+        builder.add_observation(
+            "policy", "a", mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos}), settings=settings
+        )
+        recent = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos}, history_length=2)
+        builder.add_observation("policy", "b", recent, settings=settings)
+        with pytest.raises(ValueError, match="must have the same history length"):
+            builder.validate()
+        with pytest.raises(ValueError, match="only a concatenated group can hold its history by step"):
+            builder.add_observation("own", "a", recent, settings=dataclasses.replace(settings, concatenate=False))
 
 
 def test_tasks_restart_their_state_timers_and_commands_when_they_start():
@@ -2077,6 +2403,24 @@ def outside_torch(joint_pos, *, bounds):
 outside = mdp2.Term(torch=outside_torch, warp=outside_warp)
 
 
+def test_terms_read_tunables_that_other_terms_declare_by_default():
+    """A tunable param of a term's defaults is a field that earlier uses can read, as one that a use declares is."""
+    gained = dataclasses.replace(scaled_sum, params={"gain": mdp2.Tunable(2.0)})
+    task = mdp2.TaskCfg(
+        quantities={
+            "gain": mdp2.Quantity(generated_commands, inputs={"command": mdp2.tunable("rewards.scaled", "gain")})
+        },
+        rewards={"scaled": mdp2.Reward(gained, inputs={"joint_pos": robot.joint_pos})},
+    )
+    scene = PointMassScene(num_worlds=2, device=DEVICE)
+    builder = mdp2.MDPBuilder(scene.schema)
+    builder.add_task(task)
+    mdp = builder.finalize(device=DEVICE, backend="torch")
+    state = mdp.state(scene)
+    mdp2.evaluate(mdp, state, mdp.transition())
+    assert (state.arrays[mdp2.quantities.gain].torch == 2.0).all()
+
+
 def test_tunable_values_change_at_resets_or_steps_while_graphs_replay():
     """Tunable params and weights hold one value per world, which terms read as their world's value and observations
     as a field. A tuning waits for each world's next reset, or applies at the next step, also between graph replays,
@@ -2212,13 +2556,17 @@ def test_uses_with_when_run_where_their_field_held_at_the_start_of_the_step():
             joints.copy_(torch.tensor([[0.25, flag]], device=DEVICE))
             if step == 6:
                 # A new episode, whose reset sees the joint "a" up.
+                mask.torch.fill_(True)
                 mdp2.reset(mdp, state, mask) if captured is None else captured.reset()
                 mdp2.observe(mdp, state, transition.observations, mask) if captured is None else captured.observe()
                 mdp2.tune(mdp, state, "terminations.switched.when", False, at="step")
+            mask.torch.fill_(False)  # The step itself starts no episode.
             if captured is None:
                 mdp2.evaluate(mdp, state, transition)
+                mdp2.observe(mdp, state, transition.observations, mask)
             else:
                 captured.evaluate()
+                captured.observe()
             total = state.arrays[mdp2.term_state("rewards.gated", "total")].torch
             history.append(
                 {

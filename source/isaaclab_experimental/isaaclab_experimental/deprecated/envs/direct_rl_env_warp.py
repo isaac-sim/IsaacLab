@@ -197,15 +197,6 @@ class DirectRLEnvWarp(DirectRLEnv):
         self.has_debug_vis_implementation = "NotImplementedError" not in source_code
         self._debug_vis_handle = None
 
-        # extend UI elements
-        # we need to do this here after all the managers are initialized
-        # this is because they dictate the sensors and commands right now
-        if self.sim.has_gui and self.cfg.ui_window_class_type is not None:
-            self._window = self.cfg.ui_window_class_type(self, window_name="IsaacLab")
-        else:
-            # if no window, then we don't need to store the window
-            self._window = None
-
         # allocate dictionary to store metrics
         self.extras = {}
 
@@ -584,10 +575,6 @@ class DirectRLEnvWarp(DirectRLEnv):
 
             # self.sim.clear_all_callbacks()
             self.sim.clear_instance()
-
-            # destroy the window
-            if self._window is not None:
-                self._window = None
             # update closing status
             self._is_closed = True
 

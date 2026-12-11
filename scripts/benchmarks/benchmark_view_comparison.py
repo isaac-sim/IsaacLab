@@ -447,7 +447,6 @@ if __name__ == "__main__":
     sim_cfgs = {
         name: sim_utils.SimulationCfg(
             dt=1.0 / 60.0 if name == "newton" else 0.01,
-            device=args_cli.device,
             use_fabric=name == "fabric",
             physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()) if name == "newton" else PhysxCfg(),
         )

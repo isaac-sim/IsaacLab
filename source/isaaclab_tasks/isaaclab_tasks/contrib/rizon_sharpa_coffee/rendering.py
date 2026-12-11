@@ -53,8 +53,8 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
     def _update_geometry(self, renderer) -> None:
         if self.rendering is not None:
             import ovstage
+            from isaaclab_ov.ovstage_compat import usd_population
             from isaaclab_ov.stage import OVSTAGE_POINT_DTYPE
-            from ovrtx import DataAccess
 
             from pxr import Usd, UsdGeom, UsdShade
 
@@ -63,6 +63,10 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
             errors = renderer.drain_pending_renders()
             if errors:
                 raise ExceptionGroup("RTX renders failed before coffee geometry update", errors)
+            use_ovstage = renderer.backend.cfg.use_ovstage
+            if not use_ovstage:
+                from ovrtx import DataAccess
+
             root = f"/Coffee_{id(self)}"
             attributes = {f"{root}/Grains": {"points": self.rendering._points}}
             if self.rendering._water is not None or not queries:
@@ -96,10 +100,11 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
                     UsdShade.MaterialBindingAPI.Apply(water.GetPrim()).Bind(material)
                 usd = stage.GetRootLayer().ExportToString()
                 renderer.geometry_resources.callback(self._geometry_queries.pop, renderer, None)
-                if renderer.backend.cfg.use_ovstage:
-                    reference = ovstage.population.add_usd_reference_from_string(renderer.scene.stage, usd, root)
+                if use_ovstage:
+                    population = usd_population()
+                    reference = population.add_usd_reference_from_string(renderer.scene.stage, usd, root)
                     renderer.geometry_resources.callback(renderer._remove_usd_reference, reference)
-                    ovstage.population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
+                    population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
                     for path in attributes:
                         queries[path] = renderer.geometry_resources.enter_context(renderer.scene.query([path]))
                 else:
@@ -110,7 +115,7 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
             semantics = {"points": ovstage.AttributeSemantic.POINT, "normals": ovstage.AttributeSemantic.NORMAL}
             for path, values in attributes.items():
                 for name, array in values.items():
-                    if renderer.backend.cfg.use_ovstage:
+                    if use_ovstage:
                         renderer.scene.stage.write_attribute(
                             queries[path], name, ordinal=renderer.scene.ordinal,
                             tensors=[ovstage.make_dltensor(array, dtype=OVSTAGE_POINT_DTYPE)
@@ -163,13 +168,6 @@ class CoffeeRendering:
         self._visualizers = [
             visualizer for visualizer in env.sim.visualizers if isinstance(visualizer, CoffeeGLVisualizer)
         ]
-        if any(visualizer.cfg.backend.visualizer_type == "kit" for visualizer in env.sim.visualizers):
-            # Defer the optional runtime implementation until Kit has launched.
-            from .kit_rendering import CoffeeKitVisualizer
-
-            self._visualizers.extend(
-                visualizer for visualizer in env.sim.visualizers if isinstance(visualizer, CoffeeKitVisualizer)
-            )
         solvers = [
             solver
             for solver in implicit_mpm_solvers(self._backend_manager.backend.solver)
@@ -178,7 +176,7 @@ class CoffeeRendering:
         if len(solvers) != 1 or solvers[0].grains is None:
             raise ValueError("CoffeeRendering requires one SolverCoffeeMPM with grains_per_particle > 0.")
         if not self._visualizers:
-            raise ValueError("CoffeeRendering requires a coffee GL, RTX or Kit visualizer.")
+            raise ValueError("CoffeeRendering requires a coffee GL or RTX visualizer.")
         self._solver = solvers[0]
         self._dissolution = self._solver.dissolution
         device = self._model.device
@@ -385,16 +383,6 @@ class CoffeeRendering:
             water_mesh = viewer.objects[viewer._qualify("/coffee_water_surface")]
             roughness, metallic, checker, _ = water_mesh.material
             water_mesh.material = (roughness, metallic, checker, 1.0)
-
-    def draw_kit(self, visualizer) -> None:
-        """Publish the same grains and local liquid colours to Kit's USD stage."""
-        self.update()
-        visualizer.update_coffee(self._points, self._radii, self._colors, dynamic_radii=self._water is not None)
-        if self._surface is not None:
-            points, indices, normals, colors, fraction = self._water_surface_arrays()
-            visualizer.update_water(
-                points, indices, normals, None if colors is None else colors.numpy(), 0.42 + 0.40 * fraction
-            )
 
     def _water_surface_arrays(self):
         """Reconstruct once per physics state and interpolate tint on shared vertices."""
