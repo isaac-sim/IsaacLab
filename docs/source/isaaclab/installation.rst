@@ -135,7 +135,7 @@ Optional Isaac Sim and rendering
       sudo apt install python3.12-dev libgl1-mesa-dev libx11-dev libxcursor-dev \
          libxi-dev libxinerama-dev libxrandr-dev
 
-   SkillGen, XR teleoperation, livestream, Hub Workstation Cache, Cosmos Transfer1, and RLinf are
+   SkillGen, XR teleoperation, Hub Workstation Cache, Cosmos Transfer1, and RLinf are
    not currently supported or validated on DGX Spark. SkillGen depends on native CUDA/C++
    extensions whose toolchain has not been validated on DGX Spark, while XR remains limited by
    unvalidated encoding performance.
@@ -920,7 +920,7 @@ Choosing an image
      - Use it when
    * - ``base``
      - Isaac Lab on the NVIDIA Isaac Sim image, with Kit and RTX rendering
-     - You want the default environment, GUI rendering, or anything that needs Isaac Sim
+     - You want the default environment or anything that needs Isaac Sim
    * - ``kitless``
      - Ubuntu 24.04, Python 3.12, Newton and OVPhysX physics, OVRTX rendering, four RL libraries, and
        the ``fovi``, ``mimic``, ``newton-neural``, ``teleop``, and ``tetrahedralization`` extras
@@ -1012,8 +1012,7 @@ If multiple drivers are discovered, select the NVIDIA ICD available inside the c
 with ``VK_DRIVER_FILES`` (for example, ``/etc/vulkan/icd.d/nvidia_icd.json``).
 
 No visualizer is selected by default, so
-training runs headless unless you ask for one. The ``kit`` visualizer is the exception: it comes from
-Omniverse Kit, which this image does not contain.
+training runs headless unless you ask for one.
 
 Like the base image, it bind-mounts ``apps``, ``source``, ``scripts``, ``tools``, and ``docs`` and
 mounts the shared uv and Warp cache volumes, but it mounts none of the Isaac Sim cache volumes.
@@ -1101,7 +1100,7 @@ otherwise every start recompiles shaders:
      -v ~/docker/isaac-sim/documents:/root/Documents:rw \
      nvcr.io/nvidia/isaac-lab:3.0.0
 
-The command above opens no windows: without a display, ``--viz kit`` and ``--viz newton`` run
+The command above opens no windows: without a display, ``--viz newton`` runs
 headless. The ``viser`` and ``rerun`` visualizers serve a web page instead
 and need no display. To enable rendering through X11 forwarding, let local clients use the host X
 server and pass the display into the container:

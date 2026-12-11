@@ -142,7 +142,6 @@ class TerrainSceneCfg(InteractiveSceneCfg):
         usd_path=f"{TERRAIN_ASSET_DIR}/platforms.usdc",
         use_terrain_origins=False,
         visual_material=None,
-        collision_group=-1,
         physics_material=sim_utils.PhysxRigidBodyMaterialCfg(
             static_friction=1.0,
             dynamic_friction=1.0,

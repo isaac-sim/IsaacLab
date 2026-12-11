@@ -12,7 +12,6 @@ state machine run inside the physics CUDA graph. This is scripted manipulation, 
 .. code-block:: bash
 
     uv run isaaclab example tablecloth --device cuda:0
-    uv run --extra isaacsim isaaclab example tablecloth --device cuda:0 --visualizer kit
 """
 
 from __future__ import annotations
@@ -669,7 +668,6 @@ TABLECLOTH_ASSETS = {
     "ground": AssetBaseCfg(
         prim_path="/World/defaultGroundPlane",
         spawn=sim_utils.GroundPlaneCfg(visible=False),
-        collision_group=-1,
     ),
     "light": AssetBaseCfg(
         prim_path="/World/Light",

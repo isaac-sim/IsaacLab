@@ -20,11 +20,12 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from ..sim.utils.stage import get_current_stage
 
 if TYPE_CHECKING:
-    from ..cloner import ReplicateContext
+    from ..cloner import ClonePlan, ReplicateContext
     from ..managers import ActionManager
     from ..scene import InteractiveScene
     from ..scene_data import SceneDataBackend
     from ..sim.simulation_context import SimulationContext
+    from .collision_filter import CollisionFilter
     from .physics_manager_cfg import PhysicsCfg
 
 logger = logging.getLogger(__name__)
@@ -200,12 +201,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         return manager
 
     clone_context_type: ClassVar[type[ReplicateContext] | None] = None
-
-    supports_anim_recording: ClassVar[bool] = False
-    """Whether this backend can service ``--anim_recording_enabled`` (OVD Recorder).
-
-    Overridden by backends that implement the recorder (currently PhysX-only).
-    """
 
     @classmethod
     def _prepare_stage_creation(cls) -> None:
@@ -513,6 +508,16 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """
         pass
 
+    def apply_collision_filter(self, plan: ClonePlan, policy: CollisionFilter | None) -> None:
+        """Realize collision policy after USD assembly and before native physics construction.
+
+        Args:
+            plan: Completed clone layout.
+            policy: Compiled scene collision groups, or ``None`` to isolate worlds only.
+        """
+        if policy:
+            raise NotImplementedError(f"{type(self).__name__} does not implement declarative collision filtering.")
+
     def initialize(self, sim_context: SimulationContext) -> None:
         """Attach the manager to its simulation context.
 
@@ -525,19 +530,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """
         self._sim = sim_context
         self._device = sim_context.cfg.device
-
-        # The OVD Recorder (omni.physx.pvd) only records PhysX simulations. On other backends the
-        # recording would silently never start, so the process would run until manually killed
-        # instead of stopping at `--anim_recording_stop_time` and saving the animation.
-        # ``get_setting`` may be absent on lightweight sim_context test doubles that only
-        # implement the ``cfg``/``device`` surface this method also reads above.
-        get_setting = getattr(sim_context, "get_setting", None)
-        if get_setting and get_setting("/isaaclab/anim_recording/enabled") and not self.supports_anim_recording:
-            raise ValueError(
-                f"'--anim_recording_enabled' was set, but the active physics backend ('{type(self).__name__}') does not"
-                " support the OVD Recorder, which only records Isaac Sim PhysX. Set the simulation's physics to"
-                " isaaclab_isaacsim.physics.PhysxCfg()."
-            )
 
     @abstractmethod
     def reset(self, soft: bool = False) -> None:

@@ -192,7 +192,9 @@ def _simulation_registry(monkeypatch):
         cfg=types.SimpleNamespace(physics=types.SimpleNamespace(mesh_variant_source_root=None)),
         _backend_registry=registry,
         _render_context=RenderContext(registry),
-        backend_manager=types.SimpleNamespace(clone_context_type=None, backend=None, _clone_recipes=[]),
+        backend_manager=types.SimpleNamespace(
+            clone_context_type=None, backend=None, _clone_recipes=[], apply_collision_filter=lambda plan, groups: None
+        ),
         clone_contexts={},
         stage=Usd.Stage.CreateInMemory(),
         plan=None,
@@ -3159,3 +3161,24 @@ def test_ovrtx_lidar_map_orders_the_copy_against_map_release(
 
     assert point_cloud.map.call_args.kwargs["sync_stream"] == (expected_stream if gpu_side else 0)
     assert events == ([] if gpu_side else ["wait"]) + ["consume", ("release", expected_stream)]
+
+
+def test_ovrtx_markers_keep_the_size_of_a_metre_usd_file(tmp_path):
+    """A marker referencing a metre USD file is not scaled: the marker stage is in metres, not USD's centimeters."""
+    from pxr import Usd, UsdGeom
+
+    from isaaclab.markers import VisualizationMarkersCfg
+    from isaaclab.sim import UsdFileCfg
+
+    usd_path = str(tmp_path / "arrow.usda")
+    file_stage = Usd.Stage.CreateNew(usd_path)
+    UsdGeom.SetStageMetersPerUnit(file_stage, 1.0)
+    file_stage.SetDefaultPrim(UsdGeom.Xform.Define(file_stage, "/Arrow").GetPrim())
+    UsdGeom.Cube.Define(file_stage, "/Arrow/Body")
+    file_stage.Save()
+
+    cfg = VisualizationMarkersCfg(prim_path="/Visuals/Arrow", markers={"arrow": UsdFileCfg(usd_path=usd_path)})
+    markers = ovrtx_renderer_module.OVRTXMarkers(types.SimpleNamespace(), cfg)
+
+    # the prototype transform multiplies every marker instance written to the renderer
+    np.testing.assert_allclose(markers._prototype_transforms[0], np.eye(4))
