@@ -403,7 +403,7 @@ def main() -> None:
                 f"Invalid contact object type: '{args_cli.contact_object_type}'. Must be 'none', 'cube', or 'nut'."
             )
 
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
 
         sim.reset()
 

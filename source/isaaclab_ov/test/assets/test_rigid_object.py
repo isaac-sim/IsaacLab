@@ -52,7 +52,7 @@ _NUM_CUBES = 2
 _NUM_ENVS, _NUM_BODIES = 2, 3
 
 
-def _spawn_cubes(name: str, y_offset: float, **rigid_props) -> RigidObject:
+def _spawn_cubes(sim: SimulationContext, name: str, y_offset: float, **rigid_props) -> RigidObject:
     """Author one pair of local cuboids."""
     for index in range(_NUM_CUBES):
         sim_utils.create_prim(f"/World/{name}/Env_{index}", "Xform", translation=(2.0 * index, y_offset, 0.0))
@@ -66,11 +66,12 @@ def _spawn_cubes(name: str, y_offset: float, **rigid_props) -> RigidObject:
                 collision_props=sim_utils.CollisionPropertiesCfg(),
             ),
             init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 1.0)),
-        )
+        ),
+        sim,
     )
 
 
-def _spawn_static_colliders() -> RigidObject:
+def _spawn_static_colliders(sim: SimulationContext) -> RigidObject:
     """Author a collider without a rigid body at the rigid-object path."""
     for index in range(_NUM_CUBES):
         sim_utils.create_prim(f"/World/Env_{index}", "Xform", translation=(2.0 * index, 0.0, 0.0))
@@ -79,11 +80,14 @@ def _spawn_static_colliders() -> RigidObject:
             prim_path="/World/Env_[^/]*/Cube",
             spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1), collision_props=sim_utils.UsdPhysicsCollisionCfg()),
             init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 1.0)),
-        )
+        ),
+        sim,
     )
 
 
-def _spawn_collection(name: str, y_offset: float, spawn: sim_utils.SpawnerCfg | None = None) -> RigidObjectCollection:
+def _spawn_collection(
+    sim: SimulationContext, name: str, y_offset: float, spawn: sim_utils.SpawnerCfg | None = None
+) -> RigidObjectCollection:
     """Author one canonical ``N=2, B=3`` local collection."""
     if spawn is None:
         spawn = sim_utils.CuboidCfg(
@@ -104,7 +108,8 @@ def _spawn_collection(name: str, y_offset: float, spawn: sim_utils.SpawnerCfg | 
                 )
                 for body_index, body_name in enumerate(("left", "middle", "right"))
             }
-        )
+        ),
+        sim,
     )
 
 
@@ -195,7 +200,7 @@ def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant):
                 ),
                 "support": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Support/.*",)),
             }
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         sim.reset()
         obj = scene["object"]
         expected_paths = [f"{cfg.clone_cfg.clone_template.format(i)}/Object" for i in range(scene.num_envs)]
@@ -247,7 +252,7 @@ def test_heterogeneous_clone_collision_isolation(device):
     ) as sim:
         # Without GPU environment-ID filtering, 2048 overlapping worlds exhaust broadphase pairs.
         num_envs = 2048 if device.startswith("cuda") else 64
-        scene = InteractiveScene(HeterogeneousRigidSceneCfg(num_envs=num_envs, env_spacing=0.0))
+        scene = InteractiveScene(HeterogeneousRigidSceneCfg(num_envs=num_envs, env_spacing=0.0), sim)
         sim.reset()
         for _ in range(60):
             sim.step()
@@ -263,7 +268,7 @@ def test_initialization_with_no_rigid_body(device: str) -> None:
     """Test that initialization fails when no rigid body is found at the provided prim path."""
     with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
         # Keep the asset alive: only a live asset initializes, and fails, on reset.
-        cube_object = _spawn_static_colliders()
+        cube_object = _spawn_static_colliders(sim)
         with pytest.raises(RuntimeError, match="Expected 1 prims"):
             sim.reset()
         assert not cube_object.is_initialized
@@ -279,7 +284,7 @@ def test_initialization_with_articulation_root(device: str) -> None:
     """Test that initialization fails when an articulation root is found at the provided prim path."""
     with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
         # Mark each rigid body as an articulation root; the asset must stay alive for reset.
-        _cube_object = _spawn_cubes("Rooted", y_offset=0.0)
+        _cube_object = _spawn_cubes(sim, "Rooted", y_offset=0.0)
         stage = sim_utils.get_current_stage()
         for index in range(_NUM_CUBES):
             UsdPhysics.ArticulationRootAPI.Apply(stage.GetPrimAtPath(f"/World/Rooted/Env_{index}/Cube"))
@@ -295,6 +300,7 @@ def test_collection_initialization_with_no_rigid_body(device: str) -> None:
     ) as sim:
         # Keep the asset alive: only a live asset initializes, and fails, on reset.
         object_collection = _spawn_collection(
+            sim,
             "Static",
             y_offset=0.0,
             spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1), collision_props=sim_utils.UsdPhysicsCollisionCfg()),
@@ -323,13 +329,13 @@ def scene(request: pytest.FixtureRequest) -> Iterator[_RigidScene]:
     """Initialize every cuboid pair and collection for one device once for this module."""
     device = request.param
     with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
-        dynamic = _spawn_cubes("Dynamic", y_offset=0.0, disable_gravity=True)
-        kinematic = _spawn_cubes("Kinematic", y_offset=2.0, kinematic_enabled=True)
-        spinning = _spawn_cubes("Spinning", y_offset=4.0, disable_gravity=True)
+        dynamic = _spawn_cubes(sim, "Dynamic", y_offset=0.0, disable_gravity=True)
+        kinematic = _spawn_cubes(sim, "Kinematic", y_offset=2.0, kinematic_enabled=True)
+        spinning = _spawn_cubes(sim, "Spinning", y_offset=4.0, disable_gravity=True)
         # Collection bodies disable gravity and span three units along y.
-        fused = _spawn_collection("Fused", y_offset=7.0)
-        stepped = _spawn_collection("Stepped", y_offset=11.0)
-        wrenched = _spawn_collection("Wrenched", y_offset=15.0)
+        fused = _spawn_collection(sim, "Fused", y_offset=7.0)
+        stepped = _spawn_collection(sim, "Stepped", y_offset=11.0)
+        wrenched = _spawn_collection(sim, "Wrenched", y_offset=15.0)
         sim.reset()
         yield _RigidScene(sim, device, dynamic, kinematic, spinning, fused, stepped, wrenched)
 

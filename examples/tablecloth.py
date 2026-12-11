@@ -1328,7 +1328,7 @@ def main() -> None:
 
         usd_path = retrieve_file_path(H2_PLUS_USD)
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = InteractiveScene(InteractiveSceneCfg(num_envs=len(speeds), env_spacing=1.5))
+        scene = InteractiveScene(InteractiveSceneCfg(num_envs=len(speeds), env_spacing=1.5), sim)
         positions = np.zeros((len(speeds), 3), dtype=np.float32)
         positions[:, 1] = (np.arange(len(speeds), dtype=np.float32) - 0.5 * (len(speeds) - 1)) * 1.5
         # Each trial has its own physics world, but their visual origins form one row.
@@ -1340,21 +1340,21 @@ def main() -> None:
         cfgs.update({name: cfg for name, cfg in vars(viewer_scene_cfg).items() if isinstance(cfg, CameraCfg)})
         cfgs["robot"].spawn.usd_path = usd_path
         plan = cloner.clone_plan_from_env_0(scene.cfg.clone_cfg, cfgs.values(), len(speeds), 1.5, positions=positions)
-        scene.articulations["robot"] = instantiate(cfgs["robot"])
+        scene.articulations["robot"] = instantiate(cfgs["robot"], sim)
         _configure_h2_contacts(f"{scene.env_prim_paths[0]}/Robot", scene.stage)
-        scene.deformable_objects["cloth"] = instantiate(cfgs["cloth"])
+        scene.deformable_objects["cloth"] = instantiate(cfgs["cloth"], sim)
         # Render subdivision does not refine the VBD physics mesh.
         for mesh in sim_utils.get_all_matching_child_prims(
             f"{scene.env_prim_paths[0]}/Cloth", predicate=lambda prim: prim.IsA(UsdGeom.Mesh), stage=scene.stage
         ):
             UsdGeom.Mesh(mesh).GetSubdivisionSchemeAttr().Set(UsdGeom.Tokens.catmullClark)
         for name in ("bowl", "glass", "fork"):
-            scene.rigid_objects[name] = instantiate(cfgs[name])
+            scene.rigid_objects[name] = instantiate(cfgs[name], sim)
         for name, cfg in cfgs.items():
             if isinstance(cfg, CameraCfg):
-                scene.sensors[name] = instantiate(cfg)
+                scene.sensors[name] = instantiate(cfg, sim)
             elif name not in ("robot", "cloth", "bowl", "glass", "fork"):
-                scene.extras[name] = instantiate(cfg)
+                scene.extras[name] = instantiate(cfg, sim)
         contact_hook = partial(_prepare_contacts, device=sim.device, mesh_sdf_cache={})
         with newton_builder_world_hook(contact_hook):
             cloner.replicate(plan)

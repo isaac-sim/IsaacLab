@@ -90,7 +90,7 @@ class OvPhysxManager(PhysicsManager):
 
     def __init__(self, cfg: OvPhysxCfg):
         super().__init__(cfg)
-        self._physics_consumers: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
+        self._physics_consumers: weakref.WeakSet[Any] = weakref.WeakSet()
         self._cfg: OvPhysxCfg = cfg
         self.backend: OvPhysxBackend | None = None
         """Native resource borrowed from the context registry after warmup."""
@@ -209,20 +209,20 @@ class OvPhysxManager(PhysicsManager):
         self.kinematics_dirty = False
 
     def _register_physics_consumer(self, consumer: Any) -> None:
-        """Track native consumers in registration order without retaining their lifetime."""
-        self._physics_consumers[consumer._initialize_handle.id] = consumer
+        """Track native consumers without retaining their lifetime."""
+        self._physics_consumers.add(consumer)
 
     def _initialize_physics_consumers(self) -> None:
         """Prepare borrowed-stage consumers before render copies and public readiness.
 
         Normal readiness subscriptions remain installed for owned stages. Initialization
         is idempotent, so their later invocation on borrowed stages does no further work.
-        Looking up the live subscription also honors explicit callback deregistration.
+        Consumers initialize in registration order through their live readiness registrations, which honors explicit
+        deregistration.
         """
-        for callback_id in list(self._physics_consumers):
-            registration = self._callbacks.get(callback_id)
-            if registration is not None:
-                registration[1]({})
+        for event, callback, *_ in list(self._callbacks.values()):
+            if event == PhysicsEvent.PHYSICS_READY and callback.owner in self._physics_consumers:
+                callback({})
 
     def reset(self, soft: bool = False) -> None:
         """Reset physics simulation.

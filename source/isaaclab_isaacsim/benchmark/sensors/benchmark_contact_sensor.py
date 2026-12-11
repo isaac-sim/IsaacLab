@@ -66,7 +66,7 @@ def main():
             history_length=args_cli.history_length,
             num_envs=args_cli.num_envs,
         )
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

@@ -82,6 +82,7 @@ def _ovphysx_sim_context(device: str, *, gravity_enabled: bool = True):
 
 
 def _generate_deformable_scene(
+    sim: sim_utils.SimulationContext,
     spawn: sim_utils.SpawnerCfg,
     num_objects: int = 2,
     height: float = 1.0,
@@ -95,7 +96,7 @@ def _generate_deformable_scene(
         spawn=spawn,
         init_state=DeformableObjectCfg.InitialStateCfg(pos=(0.0, 0.0, height), rot=initial_rot),
     )
-    return DeformableObject(cfg=cfg)
+    return DeformableObject(cfg=cfg, sim=sim)
 
 
 def _assert_finite_deformable_state(deformable: DeformableObject) -> None:
@@ -256,10 +257,6 @@ def _make_asset_shell(
     asset._nodal_pos_w_f32 = None
     asset._nodal_vel_w_f32 = None
     asset._is_initialized = True
-    asset._debug_vis_handle = None
-    asset._initialize_handle = None
-    asset._invalidate_initialize_handle = None
-    asset._prim_deletion_handle = None
     return asset
 
 
@@ -547,7 +544,7 @@ def test_initialization_with_shared_material():
     num_objects, material_path = 2, "/World/Table_0/ObjectSiblingMaterial"
     with _ovphysx_sim_context(device="cuda:0") as sim:
         deformable = _generate_deformable_scene(
-            pre_tetrahedralized_deformable_spawn_cfg(material_path=material_path), num_objects=num_objects
+            sim, pre_tetrahedralized_deformable_spawn_cfg(material_path=material_path), num_objects=num_objects
         )
         # A same-named material under the other table must not be matched by prefix expansion.
         distractor_cfg = PhysxDeformableBodyMaterialCfg()
@@ -600,7 +597,7 @@ def test_mesh_spawner_deformable_fragment_slots(deformable_type: str):
             size=(0.2, 0.2), surface_deformable_props=body_cfg, physics_material=PhysxSurfaceDeformableBodyMaterialCfg()
         )
     with _ovphysx_sim_context(device="cuda:0") as sim:
-        deformable = _generate_deformable_scene(spawn)
+        deformable = _generate_deformable_scene(sim, spawn)
 
         sim.reset()
 
@@ -625,7 +622,7 @@ def test_initialization_on_device_cpu():
     """
     message = "OVPhysX deformable tensors require a CUDA simulation device; received 'cpu'."
     with _ovphysx_sim_context(device="cpu") as sim:
-        deformable = _generate_deformable_scene(pre_tetrahedralized_deformable_spawn_cfg(), num_objects=5)
+        deformable = _generate_deformable_scene(sim, pre_tetrahedralized_deformable_spawn_cfg(), num_objects=5)
         assert sys.getrefcount(deformable) < 10
         with pytest.raises(RuntimeError, match=f"^{re.escape(message)}$"):
             sim.reset()
@@ -637,7 +634,7 @@ def test_initialization_on_device_cpu():
 def test_set_nodal_state_with_applied_transform():
     """Test combined nodal state writes after applying rigid transforms, on deformables without a material."""
     with _ovphysx_sim_context(device="cuda:0", gravity_enabled=False) as sim:
-        deformable = _generate_deformable_scene(pre_tetrahedralized_deformable_spawn_cfg(material_path=None))
+        deformable = _generate_deformable_scene(sim, pre_tetrahedralized_deformable_spawn_cfg(material_path=None))
         sim.reset()
         assert deformable.material_physx_view is None
 
@@ -667,7 +664,9 @@ def test_set_nodal_state_with_applied_transform():
 def test_set_kinematic_targets():
     """Test pinning one volume deformable while another falls under gravity."""
     with _ovphysx_sim_context(device="cuda:0", gravity_enabled=True) as sim:
-        deformable = _generate_deformable_scene(pre_tetrahedralized_deformable_spawn_cfg(), num_objects=2, height=1.0)
+        deformable = _generate_deformable_scene(
+            sim, pre_tetrahedralized_deformable_spawn_cfg(), num_objects=2, height=1.0
+        )
         sim.reset()
 
         nodal_kinematic_targets = wp.to_torch(
@@ -703,7 +702,7 @@ def test_set_kinematic_targets():
 def test_volume_deformable_reads_writes_targets_materials_and_steps():
     """Exercise authored volume state, topology, targets, materials, and stepping."""
     with _ovphysx_sim_context(device="cuda:0") as sim:
-        deformable = _generate_deformable_scene(pre_tetrahedralized_deformable_spawn_cfg())
+        deformable = _generate_deformable_scene(sim, pre_tetrahedralized_deformable_spawn_cfg())
 
         sim.reset()
 
@@ -825,7 +824,7 @@ def test_volume_deformable_reads_writes_targets_materials_and_steps():
 def test_surface_deformable_reads_writes_materials_and_steps():
     """Exercise authored surface state, topology, materials, and stepping."""
     with _ovphysx_sim_context(device="cuda:0") as sim:
-        deformable = _generate_deformable_scene(pretriangulated_surface_deformable_spawn_cfg())
+        deformable = _generate_deformable_scene(sim, pretriangulated_surface_deformable_spawn_cfg())
 
         sim.reset()
 
@@ -931,7 +930,7 @@ def test_heterogeneous_mixed_deformable_rigid_scene_materializes_missing_targets
     with _ovphysx_sim_context(device="cuda:0") as sim:
         num_envs = 12
         cfg = HeterogeneousMixedDeformableRigidSceneCfg(num_envs=num_envs, env_spacing=1.0, lazy_sensor_update=False)
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         plan = sim.get_clone_plan()
         source_paths = path.get_asset_prototype_paths(plan)
         shape_ids = path.get_asset_prototypes(plan, scene.cfg.shape.prim_path)

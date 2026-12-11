@@ -243,7 +243,7 @@ def test_franka_pose_abs_fixed_impedance_with_gravity_compensation(sim):
     ) = sim
 
     robot_cfg.spawn.rigid_props.disable_gravity = False
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
     osc_cfg = OperationalSpaceControllerCfg(
         target_types=["pose_abs"],
         impedance_mode="fixed",
@@ -290,7 +290,7 @@ def test_franka_wrench_abs_closed_loop(sim):
         frame,
     ) = sim
 
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
 
     obstacle_spawn_cfg = sim_utils.CuboidCfg(
         size=(0.7, 0.7, 0.01),
@@ -324,7 +324,7 @@ def test_franka_wrench_abs_closed_loop(sim):
         debug_vis=False,
         force_threshold=0.1,
     )
-    contact_forces = ContactSensor(contact_forces_cfg)
+    contact_forces = ContactSensor(contact_forces_cfg, sim_context)
 
     osc_cfg = OperationalSpaceControllerCfg(
         target_types=["wrench_abs"],
@@ -376,7 +376,7 @@ def test_franka_hybrid_decoupled_motion(sim):
         frame,
     ) = sim
 
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
 
     obstacle_spawn_cfg = sim_utils.CuboidCfg(
         size=(1.0, 1.0, 0.01),
@@ -398,7 +398,7 @@ def test_franka_hybrid_decoupled_motion(sim):
         debug_vis=False,
         force_threshold=0.1,
     )
-    contact_forces = ContactSensor(contact_forces_cfg)
+    contact_forces = ContactSensor(contact_forces_cfg, sim_context)
 
     osc_cfg = OperationalSpaceControllerCfg(
         target_types=["pose_abs", "wrench_abs"],
@@ -464,7 +464,7 @@ def test_franka_taskframe_pose_rel(sim):
         frame,
     ) = sim
 
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
     frame = "task"
     osc_cfg = OperationalSpaceControllerCfg(
         target_types=["pose_rel"],
@@ -512,7 +512,7 @@ def test_franka_taskframe_hybrid(sim):
         frame,
     ) = sim
 
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
     frame = "task"
 
     obstacle_spawn_cfg = sim_utils.CuboidCfg(
@@ -535,7 +535,7 @@ def test_franka_taskframe_hybrid(sim):
         debug_vis=False,
         force_threshold=0.1,
     )
-    contact_forces = ContactSensor(contact_forces_cfg)
+    contact_forces = ContactSensor(contact_forces_cfg, sim_context)
 
     osc_cfg = OperationalSpaceControllerCfg(
         target_types=["pose_abs", "wrench_abs"],
@@ -586,7 +586,7 @@ def test_franka_pose_abs_with_nullspace_centering(sim):
         frame,
     ) = sim
 
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
     osc_cfg = OperationalSpaceControllerCfg(
         target_types=["pose_abs"],
         impedance_mode="fixed",
@@ -682,7 +682,7 @@ class _FloatingBaseOscEnvCfg(ManagerBasedEnvCfg):
 def test_franka_velocity_feedback_matches_jacobian(sim):
     """The OSC action term must measure velocity at the link origin used by the Jacobian."""
     sim_context, num_envs, robot_cfg, *_ = sim
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
     sim_context.reset()
     arm_joint_ids, _ = robot.find_joints("panda_joint.*")
     ee_frame_idx = robot.find_bodies("panda_hand")[0][0]
