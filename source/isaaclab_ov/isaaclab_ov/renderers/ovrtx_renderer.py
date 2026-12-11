@@ -637,7 +637,7 @@ class OVRTXCameraRenderData:
 class OVRTXLidarRenderData:
     """Native resources and newest scan of one tiled lidar."""
 
-    def __init__(self, scope: str, lidar_paths: list[str], scan: LidarData):
+    def __init__(self, scope: str, lidar_paths: list[str], scan: LidarData, group_slots: tuple[int, int] | None = None):
         self.pose: OVRTXLidarPose | None = None
         # Pose version last written to the engine, so a lidar whose parent does not move writes its poses once.
         self.written_pose_version: int | None = None
@@ -650,6 +650,9 @@ class OVRTXLidarRenderData:
         self.scan = scan
         """Newest complete scan of every environment. Any sensor on the engine can take the timed step, so the scan
         waits here until this lidar publishes it."""
+        self.group_slots = group_slots
+        """Output slots per firing group in the sensor data and in :attr:`scan`, which also holds the returns of the
+        guard ticks after each group. ``None`` without guard ticks."""
         self.all_envs = wp.ones(len(lidar_paths), dtype=wp.bool, device=scan.points.warp.device)
         self.sweep_starts = wp.full(len(lidar_paths), -math.inf, dtype=wp.float64, device=scan.points.warp.device)
         """Per environment, the earliest start time [s] of a sweep that its scan may take. Infinite after a reset
@@ -659,6 +662,23 @@ class OVRTXLidarRenderData:
         this time or later is taken by every environment."""
         self.stepped = False
         """Whether a timed step scanned this lidar. Before that, no sweep started before a reset."""
+
+    def copy_scan(self, lidar_data: LidarData, env_mask: wp.array) -> None:
+        """Copy the newest scan of the environments in ``env_mask`` into ``lidar_data``, without guard returns."""
+        for name in ("points", "intensity", "valid"):
+            source, target = getattr(self.scan, name).warp, getattr(lidar_data, name).warp
+            if self.group_slots is not None:
+                public, native = self.group_slots
+                groups = target.shape[1] // public
+                target = target.reshape((target.shape[0], groups, public))
+                source = source.reshape((source.shape[0], groups, native))[:, :, :public]
+            wp.launch(
+                make_masked_copy(target.dtype, target.ndim),
+                dim=target.shape,
+                inputs=[source, env_mask, None],
+                outputs=[target],
+                device=target.device,
+            )
 
     def cleanup(self) -> None:
         """Release the pose writes before releasing the binding."""
@@ -719,6 +739,8 @@ class OVRTXRenderer(BaseRenderer):
 
         # Clone preparation resolves scene ownership before acquiring native resources.
         self._needs_transform_initialization = False
+        # Whether a lidar fires a timed sweep, which needs the motion BVH to trace the scene at each firing time.
+        self._needs_sweep_motion = False
         self.scene: OvstageBackend | OVRTXBackend | None = None
         self.backend: OVRTXBackend | None = None
         """Native engine borrowed from the simulation registry after clone preparation."""
@@ -738,12 +760,30 @@ class OVRTXRenderer(BaseRenderer):
         self._visual_material_writer_ref = weakref.ref(writer)
         return writer
 
+    def require_sweep_motion(self) -> None:
+        """Enable the motion BVH at engine startup unless :attr:`~OVRTXRendererCfg.motion_bvh` is ``"disable"``.
+
+        A lidar whose solid-state sweep fires at several times per scan calls this before the engine starts, so the
+        engine interpolates the scene between physics steps. The motion BVH mode is fixed once the engine runs.
+        """
+        self._needs_sweep_motion = True
+        if self.backend is not None and self.backend.cfg.motion_bvh != "enable":
+            logger.warning(
+                "A timed lidar sweep was added after OVRTX startup, so it sees the scene at the end of each physics"
+                " step. Create the lidar before the simulation starts, or set motion_bvh='enable'."
+            )
+
     def prepare_native_resources(self, *, use_ovstage: bool, share_ovstage: bool) -> None:
         """Acquire the configured engine and its stage after clone routing settles scene ownership."""
         validate_ovrtx_stage_route(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
         read_gpu_transforms = os.environ.get("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1").strip()
         if read_gpu_transforms not in {"0", "1"}:
             raise ValueError(f"Invalid ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS: {read_gpu_transforms!r}. Expected 0 or 1.")
+        motion_bvh = self.cfg.motion_bvh
+        # A shared OVStage has one engine for every renderer, so any timed sweep enables the motion BVH for all.
+        renderers = self._sim.get_backends(OVRTXRendererCfg) if share_ovstage else (self,)
+        if motion_bvh in (None, "auto") and any(renderer._needs_sweep_motion for renderer in renderers):
+            motion_bvh = "enable"
         backend_cfg = OVRTXBackendCfg(
             scene_key=None if share_ovstage else self.cfg,
             log_file_path=self.cfg.log_file_path,
@@ -751,7 +791,7 @@ class OVRTXRenderer(BaseRenderer):
             log_to_terminal=self.cfg.log_to_terminal,
             use_ovstage=use_ovstage,
             read_gpu_transforms=read_gpu_transforms == "1",
-            motion_bvh=self.cfg.motion_bvh,
+            motion_bvh=motion_bvh,
             device=self._sim.device,
             _minimal_only=self.cfg._minimal_only,
         )
@@ -988,9 +1028,19 @@ class OVRTXRenderer(BaseRenderer):
         return prim_paths, partitions
 
     def create_lidar_render_data(
-        self, cfg: OVRTXLidarCfg, lidar_paths: list[str], num_envs: int
+        self,
+        cfg: OVRTXLidarCfg,
+        lidar_paths: list[str],
+        num_envs: int,
+        *,
+        sweep_group_rows: tuple[int, int] | None = None,
     ) -> OVRTXLidarRenderData:
-        """Register a tiled lidar product with one prim per environment."""
+        """Register a tiled lidar product with one prim per environment.
+
+        ``sweep_group_rows`` is the ``isaaclab:sweepGroupRows`` custom data of a lidar prim whose solid-state sweep was
+        authored as timed firing ticks: the rays per firing group in ``cfg`` and in the native output, which adds a
+        ray per guard tick.
+        """
         prim_path = cfg.prim_path
         if not lidar_paths:
             raise RuntimeError(f"OVRTX lidar '{prim_path}' expected {num_envs} prims in environment order, found 0.")
@@ -1005,7 +1055,11 @@ class OVRTXRenderer(BaseRenderer):
             )
 
         scope = f"RenderLidar_{self.scene.next_camera_id}"
-        render_data = OVRTXLidarRenderData(scope, lidar_paths, LidarData(num_envs, cfg.num_rays(), self._device))
+        num_rays, group_slots = cfg.num_rays(), None
+        if sweep_group_rows is not None and sweep_group_rows[1] != sweep_group_rows[0]:
+            group_slots = (sweep_group_rows[0] * cfg.max_returns, sweep_group_rows[1] * cfg.max_returns)
+            num_rays = num_rays // group_slots[0] * group_slots[1]
+        render_data = OVRTXLidarRenderData(scope, lidar_paths, LidarData(num_envs, num_rays, self._device), group_slots)
         product_path = render_data.render_product_path
 
         usd = build_lidar_render_product_as_string(
@@ -1133,7 +1187,7 @@ class OVRTXRenderer(BaseRenderer):
 
     def render_lidar(self, render_data: OVRTXLidarRenderData, lidar_data: LidarData, *, env_mask: wp.array) -> None:
         """Deprecated method. Pass the lidar's render product path to :meth:`render_batch` instead, then copy the
-        environments in ``env_mask`` from ``render_data.scan``."""
+        environments in ``env_mask`` with :meth:`OVRTXLidarRenderData.copy_scan`."""
         warnings.warn(
             "OVRTXRenderer.render_lidar is deprecated. Pass the lidar's render product path to render_batch, then copy"
             " the newest scan from the lidar render data.",
@@ -1143,15 +1197,7 @@ class OVRTXRenderer(BaseRenderer):
         if render_data not in self._lidars:
             raise RuntimeError(f"OvRTX lidar product {render_data.render_product_path!r} is not registered.")
         self.render_batch((render_data.render_product_path,))
-        for name in ("points", "intensity", "valid"):
-            source, target = getattr(render_data.scan, name).warp, getattr(lidar_data, name).warp
-            wp.launch(
-                make_masked_copy(target.dtype, target.ndim),
-                dim=target.shape,
-                inputs=[source, env_mask, None],
-                outputs=[target],
-                device=self._device,
-            )
+        render_data.copy_scan(lidar_data, env_mask)
 
     def _publish_lidar_output(
         self,

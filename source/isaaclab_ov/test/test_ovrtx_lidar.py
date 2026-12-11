@@ -229,6 +229,83 @@ def test_cpu_mapped_spherical_cloud_preserves_returns(monkeypatch, raw_version, 
     assert torch.isinf(data.points.torch[1]).all()
 
 
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    ("raw_version", "fire_time_ns", "instant_lidar", "tiled_subsampling", "frame", "groups"),
+    [
+        ("0.7.0", [0, 50_000_000], False, 1, "WORLD", 2),
+        ("0.7.0", [0, 50_000_000], False, 1, "SENSOR", 2),
+        ("0.7.0", [0, 35_000_000], False, 1, "WORLD", 1),
+        ("0.7.0", [0, 50_000_000], True, 1, "WORLD", 1),
+        ("0.7.0", [0, 50_000_000], False, 2, "WORLD", 1),
+        ("0.8.0", [0, 50_000_000], False, 1, "WORLD", 1),
+    ],
+)
+def test_spawn_lidar_fires_each_group_of_an_evenly_timed_sweep_at_its_time(
+    monkeypatch, raw_version, fire_time_ns, instant_lidar, tiled_subsampling, frame, groups
+):
+    """OVRTX 0.7 writes one timed pattern per group of an evenly timed sweep. Other patterns keep one pattern."""
+    from isaaclab_ov.renderers.ovrtx_lidar_sensor import spawn_lidar
+
+    from pxr import Usd
+
+    import isaaclab.sim as sim_utils
+
+    cfg = _lidar_cfg(
+        prim_path="/World/Lidar",
+        scan_type="solidState",
+        azimuth_deg=[3.0, -5.0],
+        elevation_deg=[2.0, 1.0],
+        fire_time_ns=fire_time_ns,
+        channel_id=[17, 43],
+        instant_lidar=instant_lidar,
+        tiled_subsampling=tiled_subsampling,
+        output_frame_of_reference=frame,
+    )
+    stage = Usd.Stage.CreateInMemory()
+    with _mock_ovrtx_version(monkeypatch, raw_version), sim_utils.use_stage(stage):
+        prim = spawn_lidar("/World/Lidar", cfg)
+        prefix = "omni:sensor:lidar:generic:wpm" if uses_ovrtx_08() else "omni:sensor:LidarWpm"
+    pattern = f"{prefix}:firingPattern"
+    compensation = prim.GetAttribute(f"{prefix}:outputMotionCompensationState")
+    if groups == 1:
+        assert prim.GetAttribute(f"{prefix}:scanType").Get() == "solidState"
+        assert list(prim.GetAttribute(f"{pattern}:p001:fireTimeNs").Get()) == fire_time_ns
+        assert list(prim.GetAttribute(f"{pattern}:p001:channelId").Get()) == [17, 43]
+        assert prim.GetCustomDataByKey("isaaclab:sweepGroupRows") is None
+        assert not compensation.IsValid()
+    else:
+        assert prim.GetAttribute(f"{prefix}:scanType").Get() == "rotary"
+        channels = [list(prim.GetAttribute(f"{pattern}:{name}:channelId").Get()) for name in ("p001", "p002")]
+        assert channels == [[17], [43]]
+        assert list(prim.GetAttribute(f"{pattern}:p002:fireTimeNs").Get()) == [0]
+        assert tuple(prim.GetCustomDataByKey("isaaclab:sweepGroupRows")) == (1, 1)
+        # A WORLD return is placed with the mount pose at its firing time.
+        assert compensation.IsValid() == (frame == "WORLD")
+
+
+def test_lidar_scan_copy_drops_guard_returns_and_keeps_other_environments():
+    """Copy every return of the rays of each group, skip the guard returns, and leave unselected environments."""
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXLidarRenderData
+
+    from isaaclab.sensors import LidarData
+
+    # Two groups of two rays with two returns each. One guard ray follows each group.
+    render_data = OVRTXLidarRenderData("Lidar", ["/a", "/b"], LidarData(2, 12, "cpu"), group_slots=(4, 6))
+    native = torch.arange(24, dtype=torch.float32).reshape(2, 12)
+    render_data.scan.intensity.torch.copy_(native)
+    render_data.scan.points.torch.copy_(native[:, :, None].expand(-1, -1, 3))
+    render_data.scan.valid.torch.fill_(True)
+    data = LidarData(2, 8, "cpu")
+    render_data.copy_scan(data, wp.array([False, True], dtype=wp.bool, device="cpu"))
+    expected = native[1, [0, 1, 2, 3, 6, 7, 8, 9]]
+    torch.testing.assert_close(data.intensity.torch[1], expected)
+    torch.testing.assert_close(data.points.torch[1], expected[:, None].expand(-1, 3))
+    assert data.valid.torch[1].all()
+    assert not data.valid.torch[0].any()
+    assert torch.isinf(data.points.torch[0]).all()
+
+
 @pytest.mark.integration
 @pytest.mark.rendering
 @pytest.mark.ov
@@ -586,6 +663,95 @@ def test_reset_environment_publishes_no_scan_or_motion_from_before_its_reset():
             if count < 9:
                 assert not swept.valid.torch[0].any()
         assert_depth(swept, 0, 3.0)
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
+@pytest.mark.ov
+@pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
+@pytest.mark.parametrize(
+    ("columns", "moving_mount"), [(8, False), (48, False), (48, True)], ids=["guard_ticks", "even", "moving_mount"]
+)
+def test_solid_state_sweep_hits_moving_faces_at_its_firing_times(columns, moving_mount):
+    """Each column of a sweep sees the moving face of its environment at the column's firing time, in two scans.
+
+    Eight columns do not fall evenly into the six physics steps of a scan, so they fire with guard ticks.
+    """
+    import isaaclab.sim as sim_utils
+    from isaaclab.assets import RigidObjectCfg
+    from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.utils import configclass, instantiate
+
+    if requires_ovstage():
+        from isaaclab_newton.physics import NewtonCfg as PhysicsCfg
+    else:
+        from isaaclab_ov.physics import OvPhysxCfg as PhysicsCfg
+
+    fire_time_ns = [round(1e8 * column / columns) for column in range(columns) for _ in range(2)]
+    azimuth_deg, elevation_deg = [4.0, -7.0] * columns, [-3.0, 5.0] * columns
+
+    def cube(name, size, pos=(0.0, 0.0, 0.0)):
+        return RigidObjectCfg(
+            prim_path=f"{{ENV_REGEX_NS}}/{name}",
+            spawn=sim_utils.CuboidCfg(
+                size=size,
+                rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+                collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+                mass_props=sim_utils.MassCfg(mass=1.0),
+            ),
+            init_state=RigidObjectCfg.InitialStateCfg(pos=pos),
+        )
+
+    @configclass
+    class SceneCfg(InteractiveSceneCfg):
+        target = cube("Target", (4.0, 4.0, 0.4))
+        mount = cube("Mount", (0.1, 0.1, 0.1), pos=(-1.0, 0.0, 1.0))
+        lidar = _lidar_cfg(
+            prim_path="{ENV_REGEX_NS}/Mount/Lidar" if moving_mount else "{ENV_REGEX_NS}/Lidar",
+            scan_type="solidState",
+            azimuth_deg=azimuth_deg,
+            elevation_deg=elevation_deg,
+            fire_time_ns=fire_time_ns,
+            channel_id=list(range(2 * columns)),
+            output_frame_of_reference="WORLD",
+            offset=OVRTXLidarCfg.OffsetCfg(pos=(1.0, 0.0, 2.0) if moving_mount else (0.0, 0.0, 3.0)),
+        )
+
+    sim_cfg = sim_utils.SimulationCfg(dt=1 / 60, gravity=(0.0, 0.0, 0.0), physics=PhysicsCfg())
+    with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
+        sim.register_interactive_scene(scene)
+        sim.reset()
+        lidar, target = scene["lidar"], scene["target"]
+
+        def step():
+            sim.step(render=False)
+            scene.update(sim_cfg.dt)
+            return lidar.data
+
+        for _ in range(12):
+            step()
+        velocity = torch.zeros((2, 6), device=sim.device)
+        velocity[:, 2] = velocity.new_tensor([1.0, -0.75])
+        target.write_root_velocity_to_sim_index(root_velocity=velocity)
+        # The face height at a firing time does not depend on the mount, because the returns are in WORLD.
+        scene["mount"].write_root_velocity_to_sim_index(root_velocity=-0.5 * velocity)
+        firing_times = velocity.new_tensor(fire_time_ns) * 1e-9
+        azimuth, elevation = velocity.new_tensor(azimuth_deg).deg2rad(), velocity.new_tensor(elevation_deg).deg2rad()
+        for _ in range(2):
+            face_z = target.data.root_link_pos_w.torch[:, 2:3].clone() + 0.2
+            for _ in range(6):
+                data = step()
+            assert data.valid.torch.all()
+            torch.testing.assert_close(
+                data.points.torch[..., 2], face_z + velocity[:, 2:3] * firing_times, atol=2e-4, rtol=0
+            )
+            if not moving_mount:
+                # Each ray keeps its direction. The default mount turns sensor x down, y to -x and z to y.
+                height = 3.0 - data.points.torch[..., 2]
+                offset = data.points.torch[..., :2] - scene.env_origins[:, None, :2]
+                torch.testing.assert_close(offset[..., 0], -height * azimuth.tan(), atol=2e-4, rtol=0)
+                torch.testing.assert_close(offset[..., 1], height * elevation.tan() / azimuth.cos(), atol=2e-4, rtol=0)
 
 
 @pytest.mark.integration

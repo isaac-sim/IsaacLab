@@ -15,6 +15,7 @@ A renderer that implements lidar capture reads those attributes.
 
 from __future__ import annotations
 
+import math
 import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -29,7 +30,6 @@ from isaaclab.sim.utils.prims import clone, get_current_stage
 from isaaclab.sim.views import FrameView
 from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
-from isaaclab.utils.warp.memory import make_masked_copy
 
 from .ovrtx_compat import uses_ovrtx_08
 
@@ -67,16 +67,100 @@ def _author_output(prim, prefix: str, cfg: OVRTXLidarCfg, ray_type: str, *, harm
     )
 
 
-def _author_pattern(prim, prefix: str, cfg: OVRTXLidarCfg) -> None:
-    """Write one firing pattern or emitter state from the configured ray arrays."""
-    prim.CreateAttribute(f"{prefix}:azimuthDeg", Sdf.ValueTypeNames.FloatArray).Set(Vt.FloatArray(cfg.azimuth_deg))
-    prim.CreateAttribute(f"{prefix}:elevationDeg", Sdf.ValueTypeNames.FloatArray).Set(Vt.FloatArray(cfg.elevation_deg))
-    prim.CreateAttribute(f"{prefix}:fireTimeNs", Sdf.ValueTypeNames.UIntArray).Set(Vt.UIntArray(cfg.fire_time_ns))
-    prim.CreateAttribute(f"{prefix}:channelId", Sdf.ValueTypeNames.UIntArray).Set(Vt.UIntArray(cfg.channel_id))
+def _sweep_group_rows(cfg: OVRTXLidarCfg) -> int:
+    """Return the rays per firing group of an evenly timed solid-state sweep, or zero for any other pattern.
+
+    Group ``k`` of an evenly timed sweep of ``n`` groups fires all its rays ``k / n`` of the scan period after the
+    first group.
+    """
+    if cfg.scan_type != "solidState" or cfg.instant_lidar or cfg.tiled_subsampling > 1:
+        return 0
+    times = cfg.fire_time_ns
+    rows = next((index for index, time in enumerate(times) if time != 0), len(times))
+    if rows == 0 or len(times) % rows:
+        return 0
+    groups = len(times) // rows
+    # OVRTX 0.7 accepts at most 256 firing patterns.
+    if not 2 <= groups <= 256:
+        return 0
+    interval_ns = 1e9 * cfg.frame_rate[1] / (cfg.frame_rate[0] * groups)
+    # Firing times are whole nanoseconds.
+    if any(abs(time - index // rows * interval_ns) > 0.500001 for index, time in enumerate(times)):
+        return 0
+    return rows
+
+
+def _ticks_per_group(groups: int, cfg: OVRTXLidarCfg) -> int:
+    """Return the firing ticks per group of a sweep: one, or more when guard ticks must follow each group.
+
+    When the groups do not fall evenly into the physics steps of a scan, OVRTX 0.7 can trace an approaching surface
+    at the end of the physics step instead of at the firing time. Firing on twice the common grid of groups and
+    physics steps avoids that. Each group fires in its first tick, and each later tick of the group is a guard that
+    fires one ray, which the sensor drops.
+    """
+    from isaaclab.sim import SimulationContext
+
+    sim = SimulationContext.instance()
+    if sim is None:
+        return 1
+    steps = cfg.frame_rate[1] / (cfg.frame_rate[0] * sim.get_physics_dt())
+    whole_steps = round(steps)
+    if not whole_steps or not math.isclose(steps, whole_steps) or groups % whole_steps == 0:
+        return 1
+    ticks = 2 * math.lcm(groups, whole_steps)
+    # OVRTX 0.7 accepts at most 256 firing patterns.
+    return ticks // groups if ticks <= 256 else 1
+
+
+def _author_patterns(prim, prefix: str, cfg: OVRTXLidarCfg, *, harmonized: bool) -> None:
+    """Write the firing patterns from the configured ray arrays.
+
+    OVRTX 0.7 fires a solid-state pattern at one time per scan. For an evenly timed sweep, write a rotary model with one
+    pattern per firing tick instead. A rotary model fires one pattern per azimuth step, at evenly spaced times over the
+    scan, so each pattern cancels the yaw of its step. The prim records the rays per group in the configuration and in
+    the native output, which adds a ray per guard tick, so a sensor that reads an authored prim uses the same layout.
+    """
+    rows = 0 if harmonized else _sweep_group_rows(cfg)
+    groups = len(cfg.fire_time_ns) // rows if rows else 1
+    rows = rows or len(cfg.fire_time_ns)
+    ticks_per_group = _ticks_per_group(groups, cfg) if groups > 1 else 1
+    ticks = groups * ticks_per_group
+    if ticks > 1:
+        prim.SetCustomDataByKey("isaaclab:sweepGroupRows", Gf.Vec2i(rows, rows + ticks_per_group - 1))
+        prim.GetAttribute(f"{prefix}:scanType").Set("rotary")
+        prim.GetAttribute(f"{prefix}:validStartAzimuthDeg").Set(0.0)
+        prim.GetAttribute(f"{prefix}:validEndAzimuthDeg").Set(float(ticks))
+        prim.GetAttribute(f"{prefix}:rotPatternFiringResDeg").Set(1.0)
+        prim.CreateAttribute(f"{prefix}:firingPatternDwellTicks", Sdf.ValueTypeNames.UInt).Set(1)
+        if cfg.output_frame_of_reference == "WORLD":
+            # Otherwise OVRTX places every return with the mount pose at the start of the scan.
+            prim.CreateAttribute(f"{prefix}:outputMotionCompensationState", Sdf.ValueTypeNames.Bool).Set(True)
+    for tick in range(ticks):
+        name = f"p{tick + 1:03d}"
+        if tick:
+            prim.AddAppliedSchema(f"OmniSensorGenericLidarWpmFiringPatternAPI:{name}")
+        pattern = f"{prefix}:firingPattern:{name}"
+        group, guard = divmod(tick, ticks_per_group)
+        rays = slice(group * rows, group * rows + (1 if guard else rows))
+        azimuth, times = cfg.azimuth_deg[rays], cfg.fire_time_ns[rays]
+        if ticks > 1:
+            # The ticks span the azimuth window from its start to its end, so tick k turns k * ticks / (ticks - 1).
+            yaw = tick * ticks / (ticks - 1)
+            azimuth = [(angle - yaw + 180.0) % 360.0 - 180.0 for angle in azimuth]
+            times = [0] * len(azimuth)
+        prim.CreateAttribute(f"{pattern}:azimuthDeg", Sdf.ValueTypeNames.FloatArray).Set(Vt.FloatArray(azimuth))
+        prim.CreateAttribute(f"{pattern}:elevationDeg", Sdf.ValueTypeNames.FloatArray).Set(
+            Vt.FloatArray(cfg.elevation_deg[rays])
+        )
+        prim.CreateAttribute(f"{pattern}:fireTimeNs", Sdf.ValueTypeNames.UIntArray).Set(Vt.UIntArray(times))
+        prim.CreateAttribute(f"{pattern}:channelId", Sdf.ValueTypeNames.UIntArray).Set(
+            Vt.UIntArray(cfg.channel_id[rays])
+        )
+        prim.CreateAttribute(f"{pattern}:rangeId", Sdf.ValueTypeNames.UIntArray).Set(Vt.UIntArray())
 
 
 def _author_wpm(prim, cfg: OVRTXLidarCfg, *, harmonized: bool) -> None:
-    """Write ``LidarWpm`` and its ``p001`` firing pattern."""
+    """Write ``LidarWpm`` and its firing patterns."""
     firing_pattern = "p001"
     if harmonized:
         schemas = ("OmniSensorLidarGenericWpmAPI", f"OmniSensorLidarGenericWpmFiringPatternAPI:{firing_pattern}")
@@ -101,9 +185,7 @@ def _author_wpm(prim, cfg: OVRTXLidarCfg, *, harmonized: bool) -> None:
         "offsetElevationStdDevDeg",
     ):
         prim.CreateAttribute(f"{prefix}:{name}", Sdf.ValueTypeNames.Float).Set(0.0)
-    pattern = f"{prefix}:firingPattern:{firing_pattern}"
-    _author_pattern(prim, pattern, cfg)
-    prim.CreateAttribute(f"{pattern}:rangeId", Sdf.ValueTypeNames.UIntArray).Set(Vt.UIntArray())
+    _author_patterns(prim, prefix, cfg, harmonized=harmonized)
 
 
 @clone
@@ -232,6 +314,10 @@ class OVRTXLidar(SensorBase):
 
         self._sim.require_visual_shapes()
         self._renderer = self._sim.get_or_create_backend(self.cfg.renderer_cfg)
+        prim = sim_utils.find_first_matching_prim(self.cfg.prim_path)
+        self._sweep_group_rows = prim.GetCustomDataByKey("isaaclab:sweepGroupRows") if prim else None
+        if self._sweep_group_rows is not None:
+            self._renderer.require_sweep_motion()
 
     def __del__(self, _sys=sys):
         """Release the render product. Skipped while the interpreter is shutting down."""
@@ -313,7 +399,9 @@ class OVRTXLidar(SensorBase):
         if not lidar_paths:
             raise RuntimeError(f"Lidar prim '{self.cfg.prim_path}' was not found after the scene was cloned.")
 
-        render_data = self._renderer.create_lidar_render_data(self.cfg, lidar_paths, self._num_envs)
+        render_data = self._renderer.create_lidar_render_data(
+            self.cfg, lidar_paths, self._num_envs, sweep_group_rows=self._sweep_group_rows
+        )
         try:
             render_data.pose = self._bind_pose(render_data, lidar_paths)
         except Exception:
@@ -349,16 +437,7 @@ class OVRTXLidar(SensorBase):
 
         self._sim.render_context.update_scene_state(self._sim.get_physics_step_count())
         self._renderer.render_batch((self._render_data.render_product_path,))
-        env_mask = env_mask if due_envs_only else self._ALL_ENV_MASK
-        for name in ("points", "intensity", "valid"):
-            source, target = getattr(self._render_data.scan, name).warp, getattr(self._data, name).warp
-            wp.launch(
-                make_masked_copy(target.dtype, target.ndim),
-                dim=target.shape,
-                inputs=[source, env_mask, None],
-                outputs=[target],
-                device=self._device,
-            )
+        self._render_data.copy_scan(self._data, env_mask if due_envs_only else self._ALL_ENV_MASK)
 
     def _read_authored_mounts(self, authored_paths: list[str], tile_paths: list[str]) -> tuple[list, list]:
         """Read local USD transforms once and order them like the tiled render product."""
