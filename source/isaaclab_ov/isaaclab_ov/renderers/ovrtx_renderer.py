@@ -596,12 +596,6 @@ class OVRTXLidarRenderData:
         """Paths of every render product of this lidar, in environment order."""
         return tuple(product.path for product in self.products)
 
-    @property
-    def num_envs_per_render_product(self) -> int:
-        """Largest number of environments in one render product of this lidar."""
-        # The first render product of a sensor has the most environments.
-        return self.products[0].num_envs
-
     def camera_targets(self, product: OVRTXRenderProduct) -> list[str]:
         """Return the lidar prims one product renders, in tile order.
 
@@ -1222,16 +1216,20 @@ class OVRTXRenderer(BaseRenderer):
             device: Device used to map the point cloud.
 
         Returns:
-            The mapped point cloud, or ``None`` when the only candidate frame is an incomplete OVRTX 0.7 scan.
+            The mapped point cloud, or ``None`` when no frame was published or the only candidate frame is an
+            incomplete OVRTX 0.7 scan.
 
         Raises:
             KeyError: If a candidate frame has no point-cloud render variable.
             RuntimeError: If mapping fails for a reason other than one incomplete OVRTX 0.7 frame.
         """
-        # OVRTX 0.8 publishes only complete scans, so the newest frame is the one to keep.
+        # ovrtx 1.0 and above (0.8.0.dev on main) will not return incomplete lidar scans.
         if uses_ovrtx_08():
-            frame = max(frames, key=lambda frame: frame.end_time)
-            return self._enter_lidar_map(maps, frame.render_vars[point_cloud_path], device)
+            if frames:
+                frame = max(frames, key=lambda frame: frame.end_time)
+                return self._enter_lidar_map(maps, frame.render_vars[point_cloud_path], device)
+
+            return None
 
         # OVRTX 0.7 needs the two newest frames to allow one incomplete scan, so sort once. OVRTX 0.7 can pair
         # the in-progress frame with the previous complete frame, so the first unpublished PointCloud AOV skips
@@ -1323,24 +1321,17 @@ class OVRTXRenderer(BaseRenderer):
         would hide a real publish error. When the only candidate frame is incomplete, the previous
         returns stay in place.
         """
-        # The copies run on Warp's stream. Remember the caller's Torch stream so it can wait for them
-        # after the maps are released.
-        on_cuda = lidar_data.points.torch.is_cuda
-        device_name = str(lidar_data.points.warp.device)
-        caller_stream = torch.cuda.current_stream(lidar_data.points.torch.device) if on_cuda else None
-        point_cloud_path = render_data.point_cloud_path
-
         # Map every product before writing a sensor row. Returning here closes maps already opened and
         # leaves the previous scan in place: the product published no frame, or its only OVRTX 0.7 frame
         # was still incomplete.
         with contextlib.ExitStack() as maps:
-            # Map every split product and record . The copy starts only after every product has one.
+            # Map every split product and record the mapped data. The copy starts only after every product
+            # is mapped successfully.
             opened: list[tuple[OVRTXRenderProduct, Any]] = []
+
             for product in render_data.products:
                 frames = products[product.path].frames
-                if not frames:
-                    return
-                mapped = self._open_lidar_point_cloud(maps, frames, point_cloud_path, Device.CUDA)
+                mapped = self._open_lidar_point_cloud(maps, frames, render_data.point_cloud_path, Device.CUDA)
                 if mapped is None:
                     return
                 opened.append((product, mapped))
@@ -1358,13 +1349,13 @@ class OVRTXRenderer(BaseRenderer):
                     skip_leading_tile=product.env_offset != 0,
                 )
 
-        # Copies ran on Warp's stream, and the maps were released on that stream as this block exited.
-        # Make later Torch reads of lidar_data wait for them without a host sync. Skip when Warp has no
-        # CUDA stream, or the caller is already on it.
-        if caller_stream is not None:
-            produced = wp.get_stream(device_name).cuda_stream
-            if produced is not None and int(produced) != int(caller_stream.cuda_stream):
-                caller_stream.wait_stream(torch.cuda.ExternalStream(produced, device=device_name))
+        # The copy restored the caller's Torch stream. Make that stream follow Warp so a later
+        # read of lidar_data sees the copy. A shared stream, or a CPU buffer, needs no wait.
+        if lidar_data.points.torch.is_cuda:
+            caller = torch.cuda.current_stream(lidar_data.points.torch.device)
+            producer = wp.get_stream(lidar_data.points.warp.device)
+            if producer.cuda_stream is not None and int(producer.cuda_stream) != int(caller.cuda_stream):
+                caller.wait_stream(wp.stream_to_torch(producer))
 
     def update_lidar(
         self,
