@@ -27,6 +27,12 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 import gymnasium as gym
+from isaaclab_newton.renderers import NewtonOptixRendererCfg
+from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
+
+from isaaclab.app import validate_launch
+from isaaclab.utils import validate
 
 from isaaclab_rl.rsl_rl import RslRlDistillationRunnerCfg
 
@@ -34,7 +40,8 @@ from isaaclab_tasks.utils.hydra import (
     _LEGACY_PRESET_ALIASES,
     PresetTarget,
     enumerate_task_presets,
-    is_task_run_launchable,
+    resolve_task_config,
+    task_run_overrides,
 )
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
@@ -155,12 +162,10 @@ class EnvironmentDocRow:
     presets: dict[PresetTarget, list[str]] | None
     supports_warp_frontend: bool = False
     pretrained_checkpoint_preset_compatibility: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    required_extras: tuple[str, ...] = ()
+    # Each launchable selector combination carries the extras required by its resolved config.
+    run_extras: dict[tuple[str | None, str | None, str | None], tuple[str, ...]] = field(default_factory=dict)
     # None reuses all domain presets; an empty tuple allows only the default.
     warp_presets: tuple[str, ...] | None = None
-    # Launchable (physics, renderer, presets) combinations of the displayed names, ``None`` leaving an
-    # axis to the config. Empty for tasks with nothing to select.
-    launchable_runs: tuple[tuple[str | None, str | None, str | None], ...] = ()
     training_checkpoint_libraries: tuple[str, ...] = ()
 
 
@@ -647,6 +652,28 @@ def _task_sort_key(row) -> tuple:
     return (base, is_vision, not is_direct)
 
 
+def _task_run_extras(task_name: str, run: tuple[str | None, str | None, str | None]) -> tuple[str, ...] | None:
+    """Return installation extras for a resolved run, or ``None`` for an invalid combination."""
+    try:
+        cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
+        validate(cfg)
+        configs, kit_sources = validate_launch(cfg)
+    except ValueError:
+        return None
+    extras = set(TASK_REQUIRED_EXTRAS.get(task_name, ()))
+    if kit_sources:
+        extras.add("isaacsim")
+    for node in configs:
+        for config_type, extra in (
+            (OvPhysxCfg, "ovphysx"),
+            (OVRTXRendererCfg, "ovrtx"),
+            (NewtonOptixRendererCfg, "optix"),
+        ):
+            if isinstance(node, config_type):
+                extras.add(extra)
+    return tuple(sorted(extras))
+
+
 def collect_environment_doc_rows(
     specs: list[EnvSpec] | None = None,
 ) -> list[EnvironmentDocRow]:
@@ -675,7 +702,7 @@ def collect_environment_doc_rows(
             continue
 
         preset_map = enumerate_task_presets(spec.id)
-        launchable_runs = ()
+        run_extras = {}
         if preset_map is not None:
             preset_map = dict(preset_map)
             preset_map[PresetTarget.PHYSICS] = _physics_names_for_docs(spec.id, preset_map)
@@ -683,16 +710,15 @@ def collect_environment_doc_rows(
             targets = (PresetTarget.PHYSICS, PresetTarget.RENDERER, PresetTarget.DOMAIN)
             selectors = _selector_names_for_docs(preset_map)
             options = [sorted(selectors[target]) for target in targets]
-            if any(options):
-                combinations = list(itertools.product(*([None, *names] for names in options)))
-                launchable = pool.map(partial(is_task_run_launchable, spec.id), combinations)
-                launchable_runs = tuple(run for run, ok in zip(combinations, launchable) if ok)
-                if not launchable_runs:
-                    raise ValueError(f"{spec.id}: no displayed preset combination can launch.")
-                # A displayed name no launchable combination uses can never produce a working command.
-                for axis, (target, names) in enumerate(zip(targets, options)):
-                    unreachable = {name for name in names if all(run[axis] != name for run in launchable_runs)}
-                    preset_map[target] = [name for name in preset_map[target] if name not in unreachable]
+            combinations = list(itertools.product(*([None, *names] for names in options)))
+            extras = pool.map(partial(_task_run_extras, spec.id), combinations)
+            run_extras = {run: required for run, required in zip(combinations, extras) if required is not None}
+            if not run_extras:
+                raise ValueError(f"{spec.id}: no displayed preset combination can launch.")
+            # A displayed name no launchable combination uses can never produce a working command.
+            for axis, (target, names) in enumerate(zip(targets, options)):
+                unreachable = {name for name in names if all(run[axis] != name for run in run_extras)}
+                preset_map[target] = [name for name in preset_map[target] if name not in unreachable]
         agents = apply_rl_library_overrides(spec.id, parse_rl_libraries_from_kwargs(spec.kwargs))
         training_checkpoint_libraries = ()
         if "rsl_rl_cfg_entry_point" in spec.kwargs:
@@ -732,9 +758,8 @@ def collect_environment_doc_rows(
                 presets=preset_map,
                 supports_warp_frontend=supports_warp_frontend,
                 pretrained_checkpoint_preset_compatibility=checkpoint_preset_compatibility,
-                required_extras=TASK_REQUIRED_EXTRAS.get(spec.id, ()),
+                run_extras=run_extras,
                 warp_presets=warp_presets,
-                launchable_runs=launchable_runs,
                 training_checkpoint_libraries=training_checkpoint_libraries,
             )
         )
@@ -827,12 +852,11 @@ def render_environment_browser_task_rows(
             row.supports_warp_frontend,
             row.pretrained_checkpoint_preset_compatibility,
             default_algorithms,
-            ",".join(row.required_extras),
+            {"|".join(name or "" for name in run): extras for run, extras in row.run_extras.items()},
             row.warp_presets,
-            ["|".join(name or "" for name in run) for run in row.launchable_runs],
             row.training_checkpoint_libraries,
         ]
-        optional_defaults = ["", False, {}, {}, "", None, [], ()]
+        optional_defaults = ["", False, {}, {}, {}, None, ()]
         last_value = next(
             (
                 index

@@ -35,7 +35,7 @@ EXTRA_SCRIPTS = (
     ROOT / "scripts" / "tools" / "convert_urdf.py",
     ROOT / "scripts" / "tools" / "convert_mjcf.py",
 )
-VISUALIZERS = (None, "kit", "newton", "rerun", "viser")
+VISUALIZERS = (None, "newton", "rerun", "viser")
 """Visualizer selections of the launch matrix; None launches without ``--viz``."""
 DEFAULT_READINESS_PATTERN = r"Setup complete"
 MAX_OUTPUT_BYTES = 4 * 1024 * 1024
@@ -233,7 +233,7 @@ OVERRIDES = {
         args=("--max_steps", "1800"),
         startup_timeout=600.0,
         fixed_physics_backend="newton_coupler",
-        visualizers=("newton", "kit"),
+        visualizers=("newton",),
         required_modules=("isaaclab_contrib",),
     ),
     "examples/haply_teleoperation.py": ScriptOverride(
@@ -259,13 +259,13 @@ OVERRIDES = {
     "examples/demos/zoo.py": ScriptOverride(args=("--num_envs", "1"), startup_timeout=600.0),
     "examples/demos/sonic.py": ScriptOverride(
         skip_reason="downloads released ONNX policy models and builds the full granular scene",
-        visualizers=(None, "kit", "newton", "rerun", "viser"),
+        visualizers=(None, "newton", "rerun", "viser"),
     ),
     "examples/g1_terrain.py": ScriptOverride(
         args=("--task", "platforms"),
         skip_reason="downloads a published depth policy",
         fixed_physics_backend="newton_mjwarp",
-        visualizers=(None, "kit", "newton", "rerun", "viser"),
+        visualizers=(None, "newton", "rerun", "viser"),
     ),
     "examples/demos/snowball_smash.py": ScriptOverride(
         args=("--voxel_size", "0.1"), fixed_physics_backend="newton_mpm"
@@ -281,7 +281,7 @@ OVERRIDES = {
     ),
     "examples/demos/rizon_sharpa_coffee.py": ScriptOverride(
         fixed_physics_backend="newton_coupler",
-        visualizers=(None, "newton", "kit"),
+        visualizers=(None, "newton"),
     ),
     "scripts/tutorials/01_assets/run_conveyor_suction.py": ScriptOverride(
         args=("--viz", "none"),
@@ -292,19 +292,19 @@ OVERRIDES = {
     "scripts/tutorials/08_mpm/material_parameters.py": ScriptOverride(
         args=("--max_steps", "2", "--variant_index", "0", "--voxel_size", "0.1"),
         fixed_physics_backend="newton_mpm",
-        visualizers=("none", "kit", "newton"),
+        visualizers=("none", "newton"),
     ),
     "scripts/tutorials/08_mpm/rigid_body_equivalence.py": ScriptOverride(
         args=("--max_steps", "2", "--voxel_size", "0.1"),
         fixed_physics_backend="newton_coupler",
-        visualizers=("none", "kit", "newton"),
+        visualizers=("none", "newton"),
         required_modules=("isaaclab_contrib",),
     ),
     "examples/mpm/g1_coupling.py": ScriptOverride(
         args=("--max_steps", "2"),
         skip_reason="downloads a published policy",
         fixed_physics_backend="newton_coupler",
-        visualizers=("none", "kit", "newton"),
+        visualizers=("none", "newton"),
         required_modules=("isaaclab_contrib", "rsl_rl"),
     ),
     "scripts/tutorials/08_mpm/surface_reconstruction.py": ScriptOverride(
@@ -325,15 +325,12 @@ OVERRIDES = {
     "examples/tablecloth.py": ScriptOverride(
         args=("--speeds", "4.0", "0.5", "--max_steps", "2"),
         fixed_physics_backend="newton_vbd",
-        visualizers=("newton", "kit"),
+        visualizers=("newton",),
     ),
     "examples/sensors/cameras.py": ScriptOverride(args=("--num_envs", "1"), startup_timeout=900.0),
     "examples/sensors/multi_mesh_raycaster.py": ScriptOverride(
         args=("--flat_ground",),
         startup_timeout=600.0,
-        case_skip_reasons={
-            ("newton_mjwarp", "default", "kit"): "Kit viewport fails with the Newton multi-mesh raycaster"
-        },
     ),
     "examples/sensors/newton_raycast.py": ScriptOverride(
         fixed_physics_backend="newton_mjwarp",
@@ -405,7 +402,7 @@ OVERRIDES = {
     ),
     "scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py": ScriptOverride(
         readiness_pattern=r"Gym action space",
-        visualizers=("kit", "newton"),
+        visualizers=("newton",),
     ),
 }
 
@@ -468,7 +465,6 @@ def build_cases(specs: list[ScriptSpec]) -> list[LaunchCase]:
         if physics_backend != "isaacsim_physx"
         for renderer_option, renderer_backend in spec.rendering_backends
         for visualizer in spec.visualizers
-        if visualizer != "kit"
     ]
 
 
@@ -521,7 +517,7 @@ def module_is_available(module: str) -> bool:
 
 def visualizer_is_available(visualizer: str | None) -> bool:
     """Return whether the package implementing a visualizer is importable."""
-    if visualizer is None:
+    if visualizer in {None, "none"}:
         return True
     if importlib.util.find_spec("isaaclab_visualizers") is None:
         return False

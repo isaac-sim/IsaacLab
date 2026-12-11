@@ -17,6 +17,10 @@ import logging
 import weakref
 from typing import TYPE_CHECKING, Any
 
+from ..ovstage_compat import require_legacy_ovstage_for_ovphysx
+
+require_legacy_ovstage_for_ovphysx()
+
 import numpy as np
 
 from pxr import Sdf, Usd, UsdPhysics
@@ -39,6 +43,7 @@ from . import ovphysx_backend
 from .ovphysx_backend import OvPhysxBackend
 from .ovphysx_backend_cfg import OvPhysxBackendCfg
 from .ovphysx_scene_data import OvPhysxSceneDataBackend
+from .schemas import PHYSX_INVERT_COLLISION_GROUPS
 
 if TYPE_CHECKING:
     from .ovphysx_manager_cfg import OvPhysxCfg
@@ -92,6 +97,9 @@ class OvPhysxManager(PhysicsManager):
         self._stage_usda: str | None = None
         self._warmup_done: bool = False
         self._requires_full_stage: bool = False
+        self._collision_filter = None
+        # Whether the exported full stage still needs the collision policy compiled into it.
+        self._compiles_collision_filter = False
         self._clone_recipes: list[CloneRecipe] = []
         self._atexit_registered: bool = False
         self._scene_data_backend: OvPhysxSceneDataBackend | None = None
@@ -161,6 +169,25 @@ class OvPhysxManager(PhysicsManager):
     def _ensure_physx_schemas_registered(cls) -> None:
         """Register the USD schemas consumed by the OVPhysX runtime."""
         ovphysx_backend.ensure_physx_schemas_registered()
+
+    def apply_collision_filter(self, plan, policy) -> None:
+        from isaaclab.physics import usd_collision_filter  # noqa: PLC0415
+
+        stage = self._sim.stage
+        self._collision_filter = policy
+        cause = usd_collision_filter.requires_collider_groups(stage, plan, policy)
+        self._compiles_collision_filter = cause is not None
+        if cause is None:
+            # USD groups separate original worlds (all native ID zero). Native IDs isolate
+            # their copies without quadratic broadphase work for overlapping environments.
+            usd_collision_filter.author_environment_isolation(
+                stage, self._sim.cfg.physics_prim_path, plan, PHYSX_INVERT_COLLISION_GROUPS
+            )
+            return
+        logger.warning(
+            "%s requires full-stage OVPhysX import, which slows startup and disables shared rendering.", cause
+        )
+        self.require_full_stage()
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the physics manager with simulation context.
@@ -367,12 +394,16 @@ class OvPhysxManager(PhysicsManager):
             friction_replacements=self._cfg.legacy_joint_friction_replacements,
             filter_render_only=shared_scene is not None,
             preserve_physics_ancestors=shared_scene is not None,
+            # The live stage already isolates worlds unless the policy must be compiled into the export.
+            physics_scene_path=sim.cfg.physics_prim_path if self._compiles_collision_filter else None,
+            collision_filter=self._collision_filter,
         )
         self._stage_usda = stage_usda
 
         self.backend = sim.get_or_create_backend(
             OvPhysxBackendCfg(
                 device=self._device,
+                use_environment_ids=not full_stage,
                 cooked_collider_cache_dir=self._cfg.cooked_collider_cache_dir,
             ),
             scene=shared_scene,

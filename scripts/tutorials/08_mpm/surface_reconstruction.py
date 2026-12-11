@@ -183,8 +183,6 @@ if not 0.0 <= args_cli.particle_jitter_fraction <= 0.5:
     parser.error("--particle_jitter_fraction must be in [0, 0.5].")
 if args_cli.fluid_render_mode != "particles":
     requested_visualizers = set(args_cli.visualizer or [])
-    if "kit" in requested_visualizers:
-        parser.error("Surface reconstruction is available in the Newton visualizer, not Kit.")
     if not {"newton", "newton_gl"}.intersection(requested_visualizers):
         parser.error("Surface reconstruction requires the Newton visualizer.")
 
@@ -239,7 +237,6 @@ def create_sim_cfg():
 
     return sim_utils.SimulationCfg(
         dt=1.0 / SIMULATION_HZ,
-        device=args_cli.device,
         gravity=(0.0, 0.0, -9.81),
         visualizer_cfgs=VisualizerCfg(
             eye=CAMERA_EYE,

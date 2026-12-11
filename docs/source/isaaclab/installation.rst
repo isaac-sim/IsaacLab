@@ -135,7 +135,7 @@ Optional Isaac Sim and rendering
       sudo apt install python3.12-dev libgl1-mesa-dev libx11-dev libxcursor-dev \
          libxi-dev libxinerama-dev libxrandr-dev
 
-   SkillGen, XR teleoperation, livestream, Hub Workstation Cache, Cosmos Transfer1, and RLinf are
+   SkillGen, XR teleoperation, Hub Workstation Cache, Cosmos Transfer1, and RLinf are
    not currently supported or validated on DGX Spark. SkillGen depends on native CUDA/C++
    extensions whose toolchain has not been validated on DGX Spark, while XR remains limited by
    unvalidated encoding performance.
@@ -453,6 +453,8 @@ have dedicated commands below.
        (``isaaclab_fovi``), with the `fovi <https://pypi.org/project/fovi/>`__ sampling library.
    * - ``tetrahedralization`` / ``video``
      - Mesh tetrahedralization / video recording.
+   * - ``newton-neural``
+     - :ref:`Learned robot dynamics <newton-neural-robot-dynamics>`.
    * - ``leapp``
      - LEAP model export support.
    * - ``importers``
@@ -465,14 +467,12 @@ have dedicated commands below.
 
 Use ``all`` for the curated list above. Isaac Sim, standalone importers, specialized extras
 (``optix``, ``skrl-jax``, ``rlinf``, ``mimic``, ``teleop``, ``fovi``, ``tetrahedralization``,
-``video``, ``leapp``, ``wandb``), and the developer ``test`` tooling remain opt-in.
+``video``, ``leapp``, ``newton-neural``, ``wandb``), and the developer ``test`` tooling remain opt-in.
 
 .. note::
 
-   RL-Games, Robomimic, and ``newton-neural`` are not included in the published wheel metadata because
-   the versions used by Isaac Lab are installed from Git and do not provide package-index wheels. To use
-   one of these integrations, install Isaac Lab from a source checkout and select the ``rl-games``,
-   ``mimic``, or ``newton-neural`` extra there.
+   To use RL-Games or Robomimic, install Isaac Lab from a source checkout and select the
+   ``rl-games`` or ``mimic`` extra, respectively. These integrations use Git dependencies.
 
 .. note::
 
@@ -920,9 +920,10 @@ Choosing an image
      - Use it when
    * - ``base``
      - Isaac Lab on the NVIDIA Isaac Sim image, with Kit and RTX rendering
-     - You want the default environment, GUI rendering, or anything that needs Isaac Sim
+     - You want the default environment or anything that needs Isaac Sim
    * - ``kitless``
-     - Ubuntu 24.04, Python 3.12, Newton and OVPhysX physics, OVRTX rendering, four RL libraries
+     - Ubuntu 24.04, Python 3.12, Newton and OVPhysX physics, OVRTX rendering, four RL libraries, and
+       the ``fovi``, ``mimic``, ``newton-neural``, ``teleop``, and ``tetrahedralization`` extras
      - You are training with Newton and want the smallest image; also the only one with no Isaac Sim EULA
 
 Building an image
@@ -994,7 +995,9 @@ Kit-less image
 The kit-less image drops Isaac Sim entirely and builds on Ubuntu 24.04 with Python 3.12. It carries
 Newton physics, OVPhysX physics, OVRTX rendering, and the four core RL frameworks: RL Games, RSL-RL,
 Stable-Baselines3, and SKRL. The ``newton``, ``viser``, and ``rerun`` visualizers are
-included. Use ``--viz newton`` for local visualization with a display available in the container.
+included, as are the ``teleop``, ``mimic``, ``fovi``, ``newton-neural``, and ``tetrahedralization``
+extras that the base image also installs. Use ``--viz newton`` for local visualization with a
+display available in the container.
 ``--viz newton`` opens the OpenGL rasterizer, and its Renderer selector switches the view to the OVRTX
 path tracer. Both can render offscreen without Isaac Sim. To open its window from a direct
 ``docker run``, run ``xhost +local:`` on the host and add ``-e DISPLAY`` and
@@ -1009,8 +1012,7 @@ If multiple drivers are discovered, select the NVIDIA ICD available inside the c
 with ``VK_DRIVER_FILES`` (for example, ``/etc/vulkan/icd.d/nvidia_icd.json``).
 
 No visualizer is selected by default, so
-training runs headless unless you ask for one. The ``kit`` visualizer is the exception: it comes from
-Omniverse Kit, which this image does not contain.
+training runs headless unless you ask for one.
 
 Like the base image, it bind-mounts ``apps``, ``source``, ``scripts``, ``tools``, and ``docs`` and
 mounts the shared uv and Warp cache volumes, but it mounts none of the Isaac Sim cache volumes.
@@ -1098,7 +1100,7 @@ otherwise every start recompiles shaders:
      -v ~/docker/isaac-sim/documents:/root/Documents:rw \
      nvcr.io/nvidia/isaac-lab:3.0.0
 
-The command above opens no windows: without a display, ``--viz kit`` and ``--viz newton`` run
+The command above opens no windows: without a display, ``--viz newton`` runs
 headless. The ``viser`` and ``rerun`` visualizers serve a web page instead
 and need no display. To enable rendering through X11 forwarding, let local clients use the host X
 server and pass the display into the container:

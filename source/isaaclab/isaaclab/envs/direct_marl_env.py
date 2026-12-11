@@ -187,14 +187,6 @@ class DirectMARLEnv(gym.Env):
         self.has_debug_vis_implementation = "NotImplementedError" not in source_code
         self._debug_vis_handle = None
 
-        # extend UI elements
-        # we need to do this here after all the managers are initialized
-        # this is because they dictate the sensors and commands right now
-        if self.sim.has_gui and self.cfg.ui_window_class_type is not None:
-            self._window = self.cfg.ui_window_class_type(self, window_name="IsaacLab")
-        else:
-            self._window = None
-
         # allocate dictionary to store metrics
         self.extras = {agent: {} for agent in self.cfg.possible_agents}
 
@@ -445,11 +437,11 @@ class DirectMARLEnv(gym.Env):
         self.reset_buf[:] = math.prod(self.terminated_dict.values()) | math.prod(self.time_out_dict.values())
         self.reward_dict = self._get_rewards()
 
-        # Resolve automatic and visualizer-requested resets before capturing or changing state.
+        # External truncations belong to the transition, not the task outcomes used during reset.
+        truncated = self.time_out_dict
         if self.sim.consume_reset_request():
             manual_reset_mask = ~self.reset_buf
-            for terminated in self.terminated_dict.values():
-                terminated |= manual_reset_mask
+            truncated = {agent: time_out | manual_reset_mask for agent, time_out in truncated.items()}
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int64)
         else:
             reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1)
@@ -481,7 +473,7 @@ class DirectMARLEnv(gym.Env):
         self.obs_dict = self._compute_observations()
         self.agents = [agent for agent in self.possible_agents if agent in self.obs_dict]
 
-        return self.obs_dict, self.reward_dict, self.terminated_dict, self.time_out_dict, self.extras
+        return self.obs_dict, self.reward_dict, self.terminated_dict, truncated, self.extras
 
     def state(self) -> StateType | None:
         """Returns the state for the environment.
@@ -592,10 +584,6 @@ class DirectMARLEnv(gym.Env):
             self.observation_spaces = None
             self.action_spaces = None
             self.state_space = None
-
-            # destroy the window
-            if self._window is not None:
-                self._window = None
             # update closing status
             self._is_closed = True
 

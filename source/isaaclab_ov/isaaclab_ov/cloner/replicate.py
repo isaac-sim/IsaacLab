@@ -19,16 +19,20 @@ import numpy as np
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 from isaaclab import cloner
+from isaaclab.sim.utils.queries import resolve_prim_path_mapping
 
 from isaaclab_ov._clone import CloneRecipe
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 from isaaclab_ov.stage import ovstage_replicate as ovstage_replicate
 
+from ..renderers.ovrtx_compat import requires_ovstage, validate_ovrtx_stage_route
+
 if TYPE_CHECKING:
     import ovrtx
 
     from isaaclab.cloner import ClonePlan
+    from isaaclab.physics.collision_filter import CollisionFilter
     from isaaclab.sim import SimulationContext
 
     from isaaclab_ov.renderers.ovrtx_renderer import OVRTXBackend
@@ -180,12 +184,14 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
         else:
             # Default to native OVRTX cloning to preserve camera-task throughput on both physics backends.
             # Keep sharing opt-in until OVPhysX cold binding and shared-stage update performance are fixed.
+            # OVRTX 1.0 only renders from an attached, independent OVStage.
             with_ovphysx = sim.backend_manager.clone_context_type is OvPhysxReplicateContext
-            value = os.environ.get("ISAAC_LAB_OVRTX_USE_OVSTAGE", "0").strip()
+            value = os.environ.get("ISAAC_LAB_OVRTX_USE_OVSTAGE", "1" if requires_ovstage() else "0").strip()
             if value not in {"0", "1"}:
                 raise ValueError(f"Invalid ISAAC_LAB_OVRTX_USE_OVSTAGE: {value!r}. Expected 0 or 1.")
             share_ovstage = os.environ.get("ISAAC_LAB_SHARE_OVSTAGE") == "1"
             use_ovstage = share_ovstage or value == "1"
+            validate_ovrtx_stage_route(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
             if share_ovstage and not with_ovphysx:
                 raise ValueError("Shared OVStage cloning requires OVPhysX.")
         if share_ovstage and sim.backend_manager.backend is not None and sim.backend_manager.backend.owns_scene:
@@ -211,7 +217,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             asset_prototype_ids: Asset definitions routed to native OVRTX scenes.
         """
         backends = [backend for backend in self._sim.get_backends(OVRTXBackendCfg) if not backend.cfg.use_ovstage]
-        _prepare_scene_copies(plan, asset_prototype_ids, backends)
+        _prepare_scene_copies(self._sim.stage, plan, asset_prototype_ids, backends)
 
 
 class OvstageReplicateContext(cloner.ReplicateContext):
@@ -226,11 +232,14 @@ class OvstageReplicateContext(cloner.ReplicateContext):
             plan: Replication layout shared by every clone backend.
             asset_prototype_ids: Asset definitions routed to OVStage resources.
         """
-        _prepare_scene_copies(plan, asset_prototype_ids, self._sim.get_backends(OvstageBackendCfg))
+        _prepare_scene_copies(self._sim.stage, plan, asset_prototype_ids, self._sim.get_backends(OvstageBackendCfg))
 
 
 def _prepare_scene_copies(
-    plan: ClonePlan, asset_prototype_ids: tuple[int, ...], backends: Sequence[OVRTXBackend | OvstageBackend]
+    stage: Usd.Stage,
+    plan: ClonePlan,
+    asset_prototype_ids: tuple[int, ...],
+    backends: Sequence[OVRTXBackend | OvstageBackend],
 ) -> None:
     """Store prepared subtree copies on their owners; consumers never reinterpret the clone plan."""
     if not backends:
@@ -252,7 +261,10 @@ def _prepare_scene_copies(
                 suffix = cloner.path.relative_to(template, templates[ancestor])
                 if source == sources[assets[ancestor]] + suffix:
                     continue
-            copies.setdefault((source, template), []).extend(template.format(int(world)) for world in targets)
+            for _, source_path, destination in resolve_prim_path_mapping(source, template, stage):
+                copies.setdefault((source_path, destination), []).extend(
+                    destination.format(int(world)) for world in targets
+                )
     # Native clones cannot overwrite existing prims. Keep self-only sources for export,
     # but omit self-copies and children already carried by the same parent copy.
     native_copies = [
@@ -477,6 +489,8 @@ def _serialize_stage(
     friction_replacements: dict[str, tuple[float, float, float]] | None = None,
     filter_render_only: bool = False,
     preserve_physics_ancestors: bool = False,
+    physics_scene_path: str | None = None,
+    collision_filter: CollisionFilter | None = None,
 ) -> tuple[str, list[CloneRecipe]]:
     """Export complete original worlds once and compile copies from those originals.
 
@@ -608,4 +622,10 @@ def _serialize_stage(
                     del (parent.nameChildren if parent else layer.rootPrims)[spec.name]
                     spec = parent
 
+    if full_stage and plan is not None and physics_scene_path is not None:
+        from isaaclab.physics.usd_collision_filter import author_collider_groups  # noqa: PLC0415
+
+        from isaaclab_ov.physics.schemas import PHYSX_INVERT_COLLISION_GROUPS  # noqa: PLC0415
+
+        author_collider_groups(exported, physics_scene_path, plan, collision_filter, PHYSX_INVERT_COLLISION_GROUPS)
     return layer.ExportToString(), list(native.values())

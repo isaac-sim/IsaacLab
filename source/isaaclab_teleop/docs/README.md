@@ -10,19 +10,17 @@ XR anchor synchronization, retargeting pipelines, and action-tensor generation.
   context-manager interface. Returns a flat `torch.Tensor` action each frame.
 - **`IsaacTeleopCfg` / `XrCfg`** -- declarative configuration for retargeting pipelines, XR anchor
   placement, rotation modes, and tuning UI.
-- **Deferred session creation** -- if OpenXR handles are not yet available (e.g. the user has not
-  clicked *Start AR*), the session is created transparently on the first `advance()` call once
+- **Deferred session creation** -- if OpenXR handles are not yet available (e.g. the OVXR session
+  has not started yet), the session is created transparently on the first `advance()` call once
   handles appear.
 - **Teleop commands** -- register callbacks for `START`, `STOP`, and `RESET` commands dispatched via
-  XR controller buttons or the Carbonite message bus.
-- **XR anchor rotation modes** -- `FIXED`, `FOLLOW_PRIM`, `FOLLOW_PRIM_SMOOTHED`, and `CUSTOM`
-  modes for controlling how the anchor orientation tracks the reference prim (`CUSTOM` requires Kit).
+  XR controller buttons or the control channel.
+- **XR anchor rotation modes** -- `FIXED`, `FOLLOW_PRIM`, and `FOLLOW_PRIM_SMOOTHED` modes for
+  controlling how the anchor orientation tracks the reference prim.
 - **Retargeting tuning UI** -- optional ImGui window for real-time adjustment of retargeter
   parameters when `retargeters_to_tune` is provided.
-- **XR camera feedback** -- selected scene cameras can be shown through Kit Scene UI using a
-  feed-owned CUDA view of their existing RTX render product, with camera-buffer fallback.
-  The [OVXR path](../../../docs/source/how-to/ovxr_teleoperation.rst) shows them as OpenXR quad layers; its desktop mirror
-  shows eye images without those layers.
+- **XR camera feedback** -- the [OVXR path](../../../docs/source/how-to/ovxr_teleoperation.rst) shows
+  selected scene cameras as OpenXR quad layers; its desktop mirror shows eye images without those layers.
 
 ## Architecture
 
@@ -30,7 +28,7 @@ XR anchor synchronization, retargeting pipelines, and action-tensor generation.
 
 | Component | Responsibility |
 |---|---|
-| `XrAnchorManager` | XR anchor prim setup, dynamic/static synchronization, coordinate-frame transform computation |
+| `XrAnchorManager` / `ExternalXrAnchor` | XR anchor prim setup and coordinate-frame transform computation: static without OVXR, committed anchor publications with OVXR |
 | `TeleopSessionLifecycle` | Pipeline building, OpenXR handle acquisition, session create/destroy, action-tensor extraction |
 | `CommandHandler` | Callback registration and XR message-bus command dispatch |
 
@@ -109,13 +107,13 @@ uv run --extra ovxr isaaclab teleop run \
     --task My-Isaac-Capture-Env-v0 --ovxr
 ```
 
-Kit XR (`--xr` with Isaac Sim) is deprecated.
+Kit XR (`--xr` with Isaac Sim) was removed.
 
 For OVXR teleoperation, installation, MCAP replay, camera panels and the
 optional desktop mirror, see the [OVXR teleoperation guide](../../../docs/source/how-to/ovxr_teleoperation.rst).
 
 See [XR Camera Feedback](../../../docs/source/features/isaac_teleop.rst#xr-camera-feedback) for
-reference tasks, camera selection, layout, placement, renderer, disable, and OVXR behavior.
+reference tasks, camera selection, layout, renderer, disable, and OVXR behavior.
 
 ### 4. Programmatic Usage
 
@@ -150,7 +148,7 @@ rendering without blocking.
 | `retargeters_to_tune` | `Callable[[], list[BaseRetargeter]] \| None` | `None` | Retargeters to expose in the tuning UI |
 | `plugins` | `list[PluginConfig]` | `[]` | Isaac Capture plugin configurations |
 | `sim_device` | `str` | `"cuda:0"` | Torch device for output action tensors |
-| `retargeting_execution` | `RetargetingExecutionConfig \| None` | `None` (resolved at session start to `mode="pipelined", pacing=DeadlinePacingConfig(safety_margin_s=0.025)`) | Isaac Capture retargeting execution settings; deferred so the config imports without `isaacteleop` |
+| `retargeting_execution` | `RetargetingExecutionConfig \| None` | `None` (resolved at session start to `mode="sync"` for an MCAP replay, otherwise `mode="pipelined", pacing=DeadlinePacingConfig(safety_margin_s=0.025)`) | Isaac Capture retargeting execution settings; deferred so the config imports without `isaacteleop` |
 | `teleoperation_active_default` | `bool` | `False` | Whether teleoperation is active on session start |
 | `require_initial_bimanual_hand_tracking` | `bool` | `False` | Wait for initial hand presence before stepping |
 | `action_conditioner` | `Callable \| None` | `None` | Task-owned stateful pre-step action conditioning |
@@ -172,8 +170,6 @@ contend for the GIL at the start of the step.
 | `anchor_prim_path` | `str \| None` | `None` | Prim to attach anchor to for dynamic positioning; OVXR reads committed physics poses and shares the same anchor policy |
 | `anchor_rotation_mode` | `XrAnchorRotationMode` | `FIXED` | How anchor rotation tracks the reference prim |
 | `anchor_rotation_smoothing_time` | `float` | `1.0` | Slerp time constant (seconds) for `FOLLOW_PRIM_SMOOTHED` mode |
-| `anchor_rotation_custom_func` | `Callable` | identity | Custom rotation function for `CUSTOM` mode |
-| `near_plane` | `float` | `0.15` | Near clipping plane distance for the XR device |
 | `fixed_anchor_height` | `bool` | `True` | Fix anchor height to initial value of the reference prim |
 
 For single-environment OVXR, prefer `excluded_visual_meshes` for a robot
@@ -200,16 +196,10 @@ scenes; they are not lossless recorders or rolling-shutter playback.
   observation terms.
   Cameras named in `keep` stay in the scene, but their observation terms are still removed.
 
-## Run with Docker
-
-Docker instructions for the deprecated Kit XR workflow are in the
-[CloudXR and XR device setup guide](https://isaac-sim.github.io/IsaacLab/main/source/how-to/cloudxr_teleoperation.html).
-
 ## Dependencies
 
 - **`isaaclab`** -- core Isaac Lab framework
 - **`isaaclab_ov`** -- required by the optional OVXR session adapter; the standalone `isaaclab_teleop` package does not install this backend automatically
 - **`isaacteleop`** -- Isaac Capture retargeting engine, device I/O, and session management
-- **`isaacsim`** -- Isaac Sim runtime (provides the Kit XR bridge for OpenXR handle acquisition)
 - **OVXR / OVRTX / OVStage** -- matched native runtime and stock peers for OVXR
 - **OVUI** -- optional desktop-mirror extra; headset-only operation does not import it

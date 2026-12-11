@@ -76,8 +76,8 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             else []
         )
         for actuator in model_actuators:
-            if isinstance(actuator.drive, DriveBam):
-                actuator.drive.env_dof_stride = len(actuator.indices) // self.num_instances
+            if isinstance(actuator.control, DriveBam):
+                actuator.control.env_dof_stride = len(actuator.indices) // self.num_instances
         self._articulation._backend_manager.activate_newton_actuator_path()
 
         return native_group_names
@@ -168,14 +168,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
 
         if adapter is None:
             return None
-        joint_ordering = articulation.data.joint_ordering
-        return NewtonActuatorSelection(
-            view=articulation._root_view,
-            actuators=adapter.actuators,
-            joint_user_to_backend_indices=(
-                joint_ordering.user_to_backend_indices if joint_ordering is not None else None
-            ),
-        )
+        return NewtonActuatorSelection(actuators=adapter.actuators, joint_dof_indices=self._joint_dof_indices())
 
     def compute_native_actuators(self, collection: ActuatorCollection, dt: float) -> bool:
         return self._native_actuator_path_active
@@ -254,7 +247,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             return []
         owned = []
         for actuator in adapter.actuators:
-            if not isinstance(actuator.drive, DriveBam):
+            if not isinstance(actuator.control, DriveBam):
                 continue
             local_dofs = set((actuator.indices.numpy() % adapter.num_joints).tolist())
             names = [name for name, dofs in self._bam_group_dofs.items() if dofs & local_dofs]
@@ -272,7 +265,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
                 that Newton does not use to group actuators.
         """
         for actuator, names in self._bam_actuators():
-            drive = actuator.drive
+            drive = actuator.control
             cfgs = [self._bam_cfgs[name] for name in names]
             settings = {
                 (c.vin_range, c.vin_drop_gain_range, c.stiff_frictionloss, c.backlash_joint_template) for c in cfgs
@@ -323,7 +316,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             if twin is None or joint_types[twin] != JointType.REVOLUTE:
                 raise ValueError(f"BAM backlash requires a revolute sibling play hinge: {twin_label}")
             indices.append(int(q_start[twin]))
-        actuator.drive.backlash_pos_indices = wp.array(indices, dtype=wp.uint32, device=self.device)
+        actuator.control.backlash_pos_indices = wp.array(indices, dtype=wp.uint32, device=self.device)
 
     def _bind_bam_actuators(self) -> None:
         """Bind this articulation's BAM actuators to the MJWarp solver, once per Newton actuator.
@@ -341,7 +334,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             )
         model = self._articulation._backend_manager.backend.model
         for actuator, names in self._bam_actuators():
-            drive = actuator.drive
+            drive = actuator.control
             if drive.external_torque is not None:
                 continue
             # Start-up sampling already checked that the groups sharing this actuator agree.
@@ -363,6 +356,14 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             self._articulation._backend_manager.register_post_actuator_callback(
                 lambda bridge=bridge, drive=drive: bridge.publish_dof_friction(drive.friction_budget)
             )
+
+    def _joint_dof_indices(self) -> torch.Tensor:
+        """Return the model DOF of every joint, shape ``(num_instances, num_joints)`` in public joint order."""
+        view = self._articulation._root_view
+        dof_layout = view.frequency_layouts[Model.AttributeFrequency.JOINT_DOF]
+        dofs = torch.from_numpy(dof_layout.get_absolute_indices(view.world_count, view.count_per_world))
+        dofs = dofs.reshape(self.num_instances, self.num_joints)
+        return dofs[:, self._articulation.map_joint_ids_to_backend(slice(None))]
 
     def _joint_dof_offset(self) -> int:
         """Return the first selected joint DOF's model offset within an environment."""

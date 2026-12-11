@@ -5,10 +5,12 @@
 
 __all__ = [
     "CallbackHandle",
+    "CollisionGroupCfg",
     "PhysicsEvent",
     "PhysicsManager",
     "PhysicsCfg",
 ]
 
+from .collision_filter import CollisionGroupCfg
 from .physics_manager import CallbackHandle, PhysicsEvent, PhysicsManager
 from .physics_manager_cfg import PhysicsCfg

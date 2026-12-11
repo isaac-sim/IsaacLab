@@ -429,7 +429,7 @@ Before starting full training, launch a quick visualization run to verify the en
                   uv run isaaclab train --rl_library rsl_rl \
                       --task IsaacContrib-Deploy-Reach-UR10e-ROS-Inference \
                       --num_envs 4 \
-                      --visualizer kit
+                      --visualizer newton
 
     .. tab-item:: Flexiv Rizon 4s
 
@@ -442,9 +442,9 @@ Before starting full training, launch a quick visualization run to verify the en
                   uv run isaaclab train --rl_library rsl_rl \
                       --task IsaacContrib-Deploy-Reach-Rizon4s-ROS-Inference \
                       --num_envs 4 \
-                      --visualizer kit
+                      --visualizer newton
 
-This opens the Isaac Sim viewer where you can observe the training in real-time.
+This opens the Newton visualizer where you can observe the training in real-time.
 
 .. figure:: ../../_static/policy_deployment/04_reach/reach_train.png
     :align: center
@@ -607,7 +607,7 @@ better visualization:
                   uv run isaaclab play --rl_library rsl_rl \
                       --task IsaacContrib-Deploy-Reach-UR10e \
                       --num_envs 50 \
-                      --visualizer kit
+                      --visualizer newton
 
     .. tab-item:: Flexiv Rizon 4s
 
@@ -620,7 +620,7 @@ better visualization:
                   uv run isaaclab play --rl_library rsl_rl \
                       --task IsaacContrib-Deploy-Reach-Rizon4s \
                       --num_envs 50 \
-                      --visualizer kit
+                      --visualizer newton
 
 **Checkpoint Loading:**
 

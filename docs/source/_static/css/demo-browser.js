@@ -55,10 +55,7 @@
             const extraOrder = ["isaacsim", "ovphysx", "ovrtx", "tetrahedralization", "teleop", "rerun", "viser"];
             const extras = extraOrder.filter((extra) => requiredExtras.has(extra));
 
-            const parts = ["uvx", "--torch-backend", "cu130"];
-            if (extras.length) {
-                parts.push("--from", `'isaaclab[${extras.join(",")}]'`);
-            }
+            const parts = ["uv", "run", ...extras.flatMap((extra) => ["--extra", extra])];
             parts.push("isaaclab", "demo", selectedCard.dataset.demoId);
             if (selectedCard.dataset.demoFixedPhysics !== "true") {
                 parts.push("--physics", fields.physics.value);

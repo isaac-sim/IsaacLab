@@ -119,10 +119,6 @@ customize streaming, see `Configuration`_, `Display sources`_, and `Troubleshoot
 Choose and control displayed views
 ----------------------------------
 
-**Kit** launches the streaming view as a separate **Streaming View** viewport, selectable from
-the Viewport tabs; it can also be placed side by side with the default interactive viewport
-for dual monitoring.
-
 The **Newton** visualizer has a **Camera Source** selector in the sidebar. Selecting a scene camera displays
 its tiled output in the main viewport instead of rendering a perspective view behind it.
 Selecting a perspective camera restores interactive scene rendering and picking.
@@ -159,7 +155,7 @@ Use ``cameras`` to declare a list of selectable views; the first starts active:
        backend=MultiBackendVisualizerCfg(),
    )
 
-The ``cameras`` field is shared across visualizers. Kit, Rerun, and Viser use the first scene
+The ``cameras`` field is shared across visualizers. Rerun and Viser use the first scene
 camera for their image panel; Newton provides the source dropdown shown above.
 ``SceneCameraCfg`` selects an existing sensor; ``PerspectiveCameraCfg`` configures the viewer's
 interactive camera. Newton retains its native perspective camera, and ``launch_simulation(env_cfg, ...)``
@@ -169,7 +165,7 @@ Sensor resolution remains controlled by ``CameraCfg``. Window resizing does not 
 perspective image buffers. OpenGL perspective images follow the framebuffer dimensions.
 Newton windows present at up to ``WindowCfg.fps`` (30 by default), measured in wall-clock time.
 Changing the simulation timestep does not change that limit. Headless on-demand capture is
-independent of the window update rate; Kit uses its application's update cadence.
+independent of the window update rate.
 
 The Newton window displays ordinary camera output, including RTX. Equal ``OVRTXRendererCfg``
 configurations share one renderer and its scene. ``NewtonGLBackendCfg.rtx_renderer_cfg`` selects
@@ -228,7 +224,7 @@ The script retains the camera and advances its sensor timing, just as it does fo
 spawned sensors. ``SceneCameraCfg`` discovers it by prim path without an ``InteractiveScene``.
 
 Display layout and channel mappings are compiled when the source, selection, resolution, or
-color settings change. Composition writes into reusable device RGBA storage. Newton and Kit present CUDA images without downloading pixels. Recording through
+color settings change. Composition writes into reusable device RGBA storage. Newton presents CUDA images without downloading pixels. Recording through
 ``render_tiled_rgb_array()`` and the Rerun/Viser transports explicitly read back the composed
 image. The GPU API, ``render_tiled_rgba_array()``, returns borrowed storage that is reused on the next
 composition; consumers must copy it if they need to retain a frame.
@@ -287,7 +283,7 @@ interactive camera stays free.
   body, eye, look-at, focal length and heading settings while it runs; **Reset to Task Default** restores the
   declaration. Record it with ``--video viz:newton:tracking``, whichever view the window shows. Plain
   ``--video viz:newton`` records whichever renderer the window shows.
-* **Kit**, **Viser** and **Rerun** ignore tracking cameras.
+* **Viser** and **Rerun** ignore tracking cameras.
 
 
 Examples
@@ -296,7 +292,7 @@ Examples
 Running ``run_tiled_camera_visualizer.py`` demonstrates two ways to use the streaming camera
 view:
 
-- scene-declared cameras attached to AnymalD robot bases, shown in the Kit visualizer
+- scene-declared cameras attached to AnymalD robot bases, shown in the Newton visualizer with RTX
 - streaming from existing wrist-mounted robot cameras, shown in the Newton visualizer
 
 
@@ -326,16 +322,16 @@ The script adds a ``CameraCfg`` beneath each robot's base before constructing th
 Its offset defines the view relative to the base, so the camera follows the robot through the
 normal sensor lifecycle. Of the 256 environments, 12 are sampled for display.
 
+In the Newton sidebar, use **Camera Source** to switch between **Perspective** and
+**StreamingCamera (RGB sensor)**, which shows the tiled camera feed.
+
 .. raw:: html
 
-   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block;">
-     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_kit_anymal_interactive.mp4" type="video/mp4">
+   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block;"
+          aria-label="Newton RTX viewer switching from the AnymalD perspective view to 12 robot-mounted camera feeds">
+     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_newton_anymal.mp4" type="video/mp4">
    </video>
-   <p class="viz-cap">Kit visualizer: interactive viewport</p>
-   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block; margin-top:1em;">
-     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_kit_anymal_tiled.mp4" type="video/mp4">
-   </video>
-   <p class="viz-cap">Kit visualizer: streaming camera view</p>
+   <p class="viz-cap">Newton visualizer: switching from the perspective view to the tiled camera feed</p>
 
 
 Example 2: Streaming from Robot-Mounted Cameras
@@ -366,16 +362,10 @@ the right wrist camera at ``/World/envs/env_.*/Robot/right_arm_camera_sim_view_f
 edit the script's ``cameras=[SceneCameraCfg(...)]`` selection to show a different camera. Of the
 25 environments, 12 camera feeds are shown by default.
 
-.. raw:: html
-
-   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block;">
-     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_newton_galbot_interactive.mp4" type="video/mp4">
-   </video>
-   <p class="viz-cap">Newton visualizer: interactive viewport</p>
-   <video autoplay loop muted playsinline controls preload="auto" style="width:100%; display:block; margin-top:1em;">
-     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/visualizers/streaming_newton_galbot_tiled.mp4" type="video/mp4">
-   </video>
-   <p class="viz-cap">Newton visualizer: streaming camera view</p>
+The Newton window opens on this camera, listed in **Camera Source** as
+**right_camera (RGB + depth sensor)**. Below it, the **Camera Sensor** controls select the
+**Channel** and the number of **Tiled Envs**; with one tile, **Environment** selects which
+environment's feed is shown.
 
 
 Configuration
@@ -389,7 +379,7 @@ Then choose what to display in ``VisualizerCfg``:
 * For other viewers, ``streaming_sensor_prim_path`` selects a scene :class:`~isaaclab.sensors.Camera` by its configured
   prim path. The ``{ENV_REGEX_NS}`` macro uses the scene's environment template.
   If omitted, Newton starts in perspective mode and offers compatible scene cameras
-  in the Camera Source dropdown. Kit and web viewers select the first compatible scene camera;
+  in the Camera Source dropdown. Web viewers select the first compatible scene camera;
   without one, their panel stays empty.
 * ``streaming_envs`` controls how many environment tiles are shown. Pass an ``int`` to randomly
   sample that many environments, or a ``list[int]`` to pin specific environment indices.
@@ -398,8 +388,7 @@ Then choose what to display in ``VisualizerCfg``:
 * ``streaming_depth_min`` / ``streaming_depth_max`` set the depth colormap range in metres.
 
 Image layouts and color tables are prepared when the selection or layout changes. Colorization and
-tiling run on the source device and reuse the output buffer. Kit presents CUDA images directly;
-recording and web consumers read back the composed RGB image through ``render_tiled_rgb_array()``.
+tiling run on the source device and reuse the output buffer. Recording and web consumers read back the composed RGB image through ``render_tiled_rgb_array()``.
 
 
 Display sources
@@ -407,7 +396,7 @@ Display sources
 
 ``VisualizerCfg.cameras`` accepts ``PerspectiveCameraCfg`` for the interactive view and
 ``SceneCameraCfg(prim_path=...)`` for a camera sensor already declared in the scene.
-Newton provides a source dropdown; Kit, Rerun, and Viser use the first scene source
+Newton provides a source dropdown; Rerun and Viser use the first scene source
 in their camera panel. Every explicit scene source must provide the requested
 ``streaming_gt_types`` channels.
 

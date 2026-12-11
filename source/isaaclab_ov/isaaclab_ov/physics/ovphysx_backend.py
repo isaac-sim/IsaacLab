@@ -16,6 +16,10 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from ..ovstage_compat import require_legacy_ovstage_for_ovphysx
+
+require_legacy_ovstage_for_ovphysx()
+
 import numpy as np
 import ovphysx
 import ovstage
@@ -89,7 +93,7 @@ class OvPhysxBackend:
             "/physics/updateParticlesToUsd": False,
             "/physics/suppressReadback": True,
             "/physics/suppressFabricUpdate": True,
-            "/ovphysx/clone/useEnvIds": True,
+            "/ovphysx/clone/useEnvIds": cfg.use_environment_ids,
         }
         # CPU scenes select CPU dynamics through their scene attributes (see _set_scene_dynamics_device).
         # OVPhysX's process-wide CPU-only mode is irreversible and would block later CUDA scenes.

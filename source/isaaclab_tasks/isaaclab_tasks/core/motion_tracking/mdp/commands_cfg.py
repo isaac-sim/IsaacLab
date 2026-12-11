@@ -9,7 +9,7 @@
 """Configuration for reference motion commands."""
 
 from dataclasses import MISSING
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from isaaclab.managers import CommandTermCfg
 from isaaclab.utils import configclass
@@ -47,3 +47,7 @@ class MotionCommandCfg(CommandTermCfg):
     adaptive_lambda: float = 0.8
     adaptive_uniform_ratio: float = 0.1
     adaptive_alpha: float = 0.001
+    body_name_map: dict[str, str] = {}
+    """Articulation body names mapped to full-body NPZ names; unmapped names are unchanged."""
+    input_velocity_point: Literal["link", "com"] = "com"
+    """Full-body NPZ linear velocities refer to link origins or body COMs; FK outputs already use COMs."""
