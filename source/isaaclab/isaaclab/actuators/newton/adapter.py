@@ -37,6 +37,8 @@ from .kernels import (
 )
 
 if TYPE_CHECKING:
+    from newton.actuators import PowerSupplyBase
+
     from .. import ActuatorCollection
 
 
@@ -95,9 +97,12 @@ class NewtonActuatorAdapter:
         num_joints: int,
         dof_offset: int,
         device: str,
+        power_supplies: Sequence[PowerSupplyBase] = (),
     ):
         self.actuators = actuators
         self.num_joints = num_joints
+        self.power_supplies = list(power_supplies)
+        """Power supplies of the actuators' motors, stepped after the actuators and reset with the environments."""
 
         self._num_envs = num_envs
         self._dof_offset = dof_offset
@@ -127,6 +132,10 @@ class NewtonActuatorAdapter:
             None if state is None else wp.zeros(act.indices.shape[0], dtype=wp.bool, device=device)
             for act, state in zip(actuators, self._states_a)
         ]
+        self._supply_states_a = [supply.state() for supply in self.power_supplies]
+        self._supply_states_b = [supply.state() for supply in self.power_supplies]
+        # Supplies reset by world, with a last entry for supplies outside any world.
+        self._supply_world_mask = wp.zeros(num_envs + 1, dtype=wp.bool, device=device)
 
         # Pre-clamp computed effort buffer. Each Newton actuator scatter-adds
         # its raw drive output to ``sim_control.joint_computed_f`` when
@@ -154,6 +163,9 @@ class NewtonActuatorAdapter:
                 on the PhysX backend.
         """
         sim_control.joint_computed_f = self._computed_effort
+        for supply, state in zip(self.power_supplies, self._supply_states_a):
+            supply.reset(sim_control, state)
+        self._sim_control = sim_control
 
     def step(self, sim_state: Any, sim_control: Any, dt: float, *, swap_state: bool = True) -> None:
         """Zero actuated DOFs, step all actuators, and advance state buffers.
@@ -182,16 +194,19 @@ class NewtonActuatorAdapter:
             )
         for act, sa, sb in zip(self.actuators, self._states_a, self._states_b):
             act.step(sim_state, sim_control, sa, sb, dt=dt)
+        for supply, sa, sb in zip(self.power_supplies, self._supply_states_a, self._supply_states_b):
+            supply.step(sim_control, sa, sb, dt)
         if swap_state:
             self._swap_state_buffers()
         else:
-            for sa, sb in zip(self._states_a, self._states_b):
+            for sa, sb in zip(self._states_a + self._supply_states_a, self._states_b + self._supply_states_b):
                 if sa is not None:
                     sa.assign(sb)
 
     def _swap_state_buffers(self) -> None:
-        """Advance the actuator state ping-pong after an eager step or graph replay."""
+        """Advance the actuator and supply state ping-pong after an eager step or graph replay."""
         self._states_a, self._states_b = self._states_b, self._states_a
+        self._supply_states_a, self._supply_states_b = self._supply_states_b, self._supply_states_a
 
     def reset(
         self, env_ids: Sequence[int] | torch.Tensor | slice | None = None, env_mask: wp.array | None = None
@@ -222,6 +237,8 @@ class NewtonActuatorAdapter:
                     sa.reset(None)
                 if sb is not None:
                     sb.reset(None)
+            for supply, state in zip(self.power_supplies, self._supply_states_a):
+                supply.reset(self._sim_control, state)
             return
 
         num_envs = len(range(self._num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
@@ -347,6 +364,10 @@ class NewtonActuatorAdapter:
             )
             sa.reset(per_dof_mask)
             sb.reset(per_dof_mask)
+        if self.power_supplies:
+            wp.copy(self._supply_world_mask, env_mask, count=self._num_envs)
+            for supply, state in zip(self.power_supplies, self._supply_states_a):
+                supply.reset(self._sim_control, state, world_mask=self._supply_world_mask)
 
 
 # ---------------------------------------------------------------------------
