@@ -273,3 +273,24 @@ class TestEnsureIsaacRtxRenderUpdate:
         assert mock_app.update.call_count == int(force)
         assert mock_sim.get_or_create_backend.return_value.update_transforms.call_count == int(force)
         mock_sim.backend_manager.forward.assert_not_called()
+
+    @pytest.mark.parametrize("has_headless_kit_visualizer", [False, True])
+    def test_video_callback_defers_to_headless_kit(
+        self, mock_sim, mock_sim_context, mock_omni_kit_app, has_headless_kit_visualizer
+    ):
+        """Keep the video pump for callers without a Kit visualizer."""
+        mock_sim.get_setting.return_value = True
+        mock_sim_context.instance.return_value = mock_sim
+        if has_headless_kit_visualizer:
+            visualizer = MagicMock()
+            visualizer.cfg.backend.visualizer_type = "kit"
+            visualizer.pumps_app_update.return_value = False
+            mock_sim.visualizers = [visualizer]
+
+        with (
+            patch("isaaclab.utils.version.has_kit", return_value=True),
+            patch.object(rtx_utils, "_get_stage_streaming_busy", return_value=False),
+        ):
+            rtx_utils.pump_kit_app_for_headless_video_render_if_needed(mock_sim)
+
+        assert mock_omni_kit_app.get_app.return_value.update.call_count == int(not has_headless_kit_visualizer)

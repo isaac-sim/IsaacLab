@@ -56,24 +56,6 @@ def sim():
     sim_utils.close_stage()
 
 
-class _FakeMarkerVisualizer:
-    def __init__(self, *, enable_markers: bool = True, pumps_app_update: bool = False):
-        self.cfg = type("Cfg", (), {"enable_markers": enable_markers})()
-        self._pumps_app_update = pumps_app_update
-
-    def supports_markers(self):
-        return True
-
-    def pumps_app_update(self):
-        return self._pumps_app_update
-
-    def stop(self):
-        pass
-
-    def close(self):
-        pass
-
-
 @pytest.mark.parametrize(
     ("has_gui", "rtx_sensors", "xr_enabled", "has_offscreen_render", "visualizers", "expected_backends"),
     [
@@ -82,7 +64,7 @@ class _FakeMarkerVisualizer:
         (False, False, True, False, [], ["kit"]),
         (False, False, False, True, [], ["kit"]),
         (False, False, False, False, [], []),
-        (False, False, False, False, [KitVisualizer(VisualizerCfg(backend=KitBackendCfg()))], ["kit"]),
+        (False, False, False, False, [KitVisualizer(VisualizerCfg(headless=True, backend=KitBackendCfg()))], ["kit"]),
         (
             False,
             False,
@@ -363,7 +345,7 @@ def test_visualization_skips_updates_when_invisible(sim):
 
 def test_newton_marker_backend_registers_and_updates_state_without_frame_capture(sim):
     """Newton marker backend state should be registered and ready for Newton-family viewers."""
-    sim._visualizers.append(_FakeMarkerVisualizer(pumps_app_update=False))
+    sim._visualizers.append(newton_visualizer.NewtonGLVisualizer(VisualizerCfg(backend=NewtonGLBackendCfg())))
     config = clone(POSITION_GOAL_MARKER_CFG)
     config.prim_path = "/World/Visuals/newton_marker_state"
     test_marker = VisualizationMarkers(config)
