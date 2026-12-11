@@ -189,6 +189,8 @@ def export_policy(env, policy, args_cli, env_cfg, save_path, required_obs_groups
     policy_node_name = prepare_export_env(env, args_cli, required_obs_groups=required_obs_groups)
     # ONNX needs portable operators instead of device-specific fused inference kernels.
     # TorchScript preserves device transfers, so capture on the environment's device.
+    # TODO: Simplify this device selection when the deprecated TorchScript exporters
+    # (jit-script and jit-trace) are removed.
     policy_device = env.unwrapped.device if args_cli.export_method in ("jit-script", "jit-trace") else "cpu"
     policy.to(policy_device)
     recurrent = is_actor_recurrent_policy(policy)
