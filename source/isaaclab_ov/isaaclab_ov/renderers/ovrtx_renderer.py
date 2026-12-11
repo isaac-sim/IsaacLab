@@ -90,7 +90,7 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
-    HIDDEN_ENVIRONMENT_DROP,
+    _HIDDEN_ENVIRONMENT_DROP,
     accumulate_mesh_normals,
     create_camera_transforms_kernel,
     create_lidar_transforms_kernel,
@@ -110,12 +110,12 @@ from isaaclab_ov.renderers.ovrtx_usd import (
 )
 from isaaclab_ov.renderers.visual_materials import OVRTXVisualMaterialWriter
 from isaaclab_ov.stage import (
+    body_transform_scales,
     export_stage_to_string,
     points_tensor_from_warp,
     xform_tensor_from_numpy,
     xform_tensor_from_warp,
 )
-from isaaclab_ov.stage_publishers import BodyPosePublisher, body_environment_ids, body_transform_scales
 
 if TYPE_CHECKING:
     from ovrtx import AttributeBinding, FrameOutput, Operation, PendingFetch, RenderVarOutput
@@ -609,8 +609,6 @@ class OVRTXRenderer(BaseRenderer):
         self.backend: OVRTXBackend | None = None
         """Native engine borrowed from the simulation registry after clone preparation."""
         self._object_xform_binding: AttributeBinding[wp.array] | None = None
-        self._body_poses: BodyPosePublisher | None = None
-        """Pose publisher of the OVStage scene, owned by the stage and shared by its consumers."""
         self._geometry_points_binding: AttributeBinding[list[wp.array]] | ovstage.Query | None = None
         self._bindings = contextlib.ExitStack()
         self._env_paths: Sequence[str] = ()
@@ -711,10 +709,7 @@ class OVRTXRenderer(BaseRenderer):
         if not object_paths:
             return
         if self._use_ovstage:
-            # The stage owns pose publication; renderers that share it share one publisher.
-            self._body_poses = self.scene.publisher(
-                BodyPosePublisher, lambda: BodyPosePublisher(self.scene, self._sdp, stage, self._device)
-            )
+            self.scene.bind_body_transforms(stage, self._sdp, self._device)
             return
         self._object_scales = body_transform_scales(stage, self.scene.clone_copies, object_paths, self._device)
         self._object_xform_binding = self.backend.renderer.bind_attribute(
@@ -1672,8 +1667,8 @@ class OVRTXRenderer(BaseRenderer):
         hidden[:num_envs] = ~self._visible_envs
         self._hidden_envs = wp.array(hidden, dtype=wp.uint8, device=self._device) if hidden.any() else None
         self._transforms_timestamp = -1  # Publish the poses again even when the simulation has not stepped.
-        if self._body_poses is not None:
-            self._body_poses.set_hidden_environments(~self._visible_envs)
+        if self._use_ovstage and self.scene is not None:
+            self.scene.invalidate_body_transforms()
 
     def _visible_marker_rows(self, marker: Any) -> tuple:
         """Return the marker's translations, orientations, scales, and indices with hidden markers moved away.
@@ -1690,14 +1685,24 @@ class OVRTXRenderer(BaseRenderer):
         if hidden is None or hidden.device != marker.translations.device:
             hidden = self._hidden_marker_rows = torch.as_tensor(~mask, device=marker.translations.device)
         translations = marker.translations.reshape(num_envs, count // num_envs, -1).clone()
-        translations[hidden, :, 2] -= float(HIDDEN_ENVIRONMENT_DROP)
+        translations[hidden, :, 2] -= float(_HIDDEN_ENVIRONMENT_DROP)
         return (translations.reshape(marker.translations.shape), *tensors[1:])
 
     def _body_environment_ids(self) -> wp.array:
         """Return each published body's environment index, or ``num_envs`` for a body outside any environment."""
         paths = self._sdp.backend.transform_paths
         if self._body_envs is None or len(self._body_envs) != len(paths):
-            env_ids = body_environment_ids(paths, self._env_paths)
+            roots = {root: i for i, root in enumerate(self._env_paths)}
+            outside = len(self._env_paths)
+            env_ids = []
+            for path in paths:
+                env_id, end = outside, path.rfind("/")
+                while end > 0:
+                    env_id = roots.get(path[:end], outside)
+                    if env_id != outside:
+                        break
+                    end = path.rfind("/", 0, end)
+                env_ids.append(env_id)
             self._body_envs = wp.array(env_ids, dtype=wp.int32, device=self._device)
         return self._body_envs
 
@@ -1714,7 +1719,7 @@ class OVRTXRenderer(BaseRenderer):
         wp.launch(
             hide_environment_bodies_kernel,
             len(matrices),
-            [matrices, body_envs, self._hidden_envs, HIDDEN_ENVIRONMENT_DROP, hidden],
+            [matrices, body_envs, self._hidden_envs, _HIDDEN_ENVIRONMENT_DROP, hidden],
             device=self._device,
             stream=stream,
         )
@@ -1723,8 +1728,7 @@ class OVRTXRenderer(BaseRenderer):
     def update_transforms(self) -> None:
         """Write changed SDP transforms to the active scene."""
         if self._use_ovstage:
-            # Publishers skip unchanged producer data, so every renderer sharing the stage may refresh it.
-            self.scene.publish()
+            self.scene.update_body_transforms(self._hide_environment_bodies if self._hidden_envs is not None else None)
             return
         binding = self._object_xform_binding
         if binding is None:
@@ -2162,7 +2166,6 @@ class OVRTXRenderer(BaseRenderer):
                     resources.callback(self.cleanup, render_data)
         finally:
             self._object_xform_binding = self._geometry_points_binding = None
-            self._body_poses = None  # The stage releases its publisher when it closes.
             self._object_scales = None
             self._transform_writes = _AsyncWriteBuffers(SceneDataFormat.TransposedMatrix44d() for _ in range(2))
             self._geometry_offsets.clear()

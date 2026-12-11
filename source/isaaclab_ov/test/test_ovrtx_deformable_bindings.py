@@ -27,11 +27,10 @@ pytestmark = [
 ]
 
 if not _MISSING_MODULES:
-    import isaaclab_ov.stage_publishers as stage_publishers_module
+    import isaaclab_ov.stage as stage_module
     from isaaclab_ov.renderers import OVRTXRendererCfg
     from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer
     from isaaclab_ov.stage import OvstageBackend
-    from isaaclab_ov.stage_publishers import BodyPosePublisher
     from ovrtx import DataAccess
 
     from pxr import Gf, Usd, UsdGeom
@@ -209,14 +208,15 @@ def test_update_transforms_consumes_sdp_matrices_once_per_publication(monkeypatc
             ),
         )
         renderer.scene.clone_env_paths = []
-        renderer.scene._publishers = {}
+        renderer.scene._body_query = None
+        renderer.scene._body_timestamp = -1
+        renderer.scene._body_output = SceneDataFormat.TransposedMatrix44d()
         renderer.scene.resources = contextlib.ExitStack()
-        renderer.scene.publisher = OvstageBackend.publisher.__get__(renderer.scene)
-        renderer.scene.publish = OvstageBackend.publish.__get__(renderer.scene)
-        monkeypatch.setattr(stage_publishers_module, "xform_tensor_from_warp", lambda matrices: matrices)
+        renderer.scene.bind_body_transforms = OvstageBackend.bind_body_transforms.__get__(renderer.scene)
+        renderer.scene.update_body_transforms = OvstageBackend.update_body_transforms.__get__(renderer.scene)
+        monkeypatch.setattr(stage_module, "xform_tensor_from_warp", lambda matrices: matrices)
         renderer._setup_xform_bindings(stage)
         assert renderer._object_xform_binding is None
-        assert renderer.scene._publishers == {BodyPosePublisher: renderer._body_poses}
         writes.clear()
     else:
         renderer._setup_xform_bindings(stage)

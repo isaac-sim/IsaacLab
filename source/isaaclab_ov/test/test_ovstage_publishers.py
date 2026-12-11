@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""OVStage publishers write scene data provider state once per change for every consumer of a stage."""
+"""OVStage writes scene data provider poses once per change."""
 
 from __future__ import annotations
 
@@ -16,10 +16,9 @@ import warp as wp
 
 pytest.importorskip("ovstage")
 
-import isaaclab_ov.stage_publishers as stage_publishers  # noqa: E402
+import isaaclab_ov.stage as stage_module  # noqa: E402
 import ovstage  # noqa: E402
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg  # noqa: E402
-from isaaclab_ov.stage_publishers import BodyPosePublisher  # noqa: E402
 
 from pxr import Gf, Usd, UsdGeom  # noqa: E402
 
@@ -53,10 +52,12 @@ def _set_positions(backend: SimpleNamespace, transforms: SceneDataFormat.Transfo
 
 def _recording_scene(monkeypatch) -> tuple[OvstageBackend, list]:
     """Return a stage shell that records native writes and resource releases in order."""
-    monkeypatch.setattr(stage_publishers, "xform_tensor_from_warp", lambda matrices: matrices)
+    monkeypatch.setattr(stage_module, "xform_tensor_from_warp", lambda matrices: matrices)
     events = []
     scene = OvstageBackend.__new__(OvstageBackend)
-    scene._publishers = {}
+    scene._body_query = None
+    scene._body_timestamp = -1
+    scene._body_output = SceneDataFormat.TransposedMatrix44d()
     scene.resources = contextlib.ExitStack()
     scene.resources.callback(events.append, ("close_stage",))
     scene.clone_copies = []
@@ -75,47 +76,26 @@ def _recording_scene(monkeypatch) -> tuple[OvstageBackend, list]:
 
 
 def test_consumers_of_a_shared_stage_publish_one_pose_set_per_change(monkeypatch):
-    """Every consumer reaches one publisher, and visibility is stage state rather than a consumer filter."""
+    """Consumers share timestamp tracking and release the query before closing the stage."""
     scene, events = _recording_scene(monkeypatch)
     backend, transforms = _physics()
     provider = SceneDataProvider(backend)
     usd = Usd.Stage.CreateInMemory()
 
-    def create():
-        return BodyPosePublisher(scene, provider, usd, "cpu")
-
-    publisher = scene.publisher(BodyPosePublisher, create)
-    assert scene.publisher(BodyPosePublisher, create) is publisher  # A second renderer shares the publisher.
+    scene.bind_body_transforms(usd, provider, "cpu")
+    scene.bind_body_transforms(usd, provider, "cpu")  # A second renderer reuses the binding.
     assert [event[1] for event in events if event[0] == "write"] == ["omni:resetXformStack"]
     events.clear()
 
     _set_positions(backend, transforms, (1, 2, 3))
-    scene.publish()
-    scene.publish()  # The second consumer's refresh of the same physics state writes nothing.
+    scene.update_body_transforms()
+    scene.update_body_transforms()  # The second consumer's refresh of the same physics state writes nothing.
     assert [event[1] for event in events] == ["omni:xform"]
-
-    # Hiding an environment while physics is paused republishes, whichever consumer refreshes next.
-    publisher.set_hidden_environments([False, True])
-    scene.publish()
-    scene.publish()
-    assert len(events) == 2
-    write = events[-1][2]
-    np.testing.assert_allclose(write["tensors"].numpy()[:, 3, :3], [[1, 2, 3], [1, 2, 3 - 1.0e6]])
-    assert write["ordinal"] == 3
-    assert "cuda_stream" not in write  # Host poses need no stream ordering.
-
-    # Later physics steps keep the hidden environment hidden for every consumer.
-    _set_positions(backend, transforms, (4, 5, 6))
-    scene.publish()
-    np.testing.assert_allclose(events[-1][2]["tensors"].numpy()[:, 3, :3], [[4, 5, 6], [4, 5, 6 - 1.0e6]])
-
-    with pytest.raises(ValueError, match="Expected 2 visibility flags"):
-        publisher.set_hidden_environments([True])
 
     events.clear()
     scene.close()
     assert events == [("destroy_paths", _BODY_PATHS), ("close_stage",)]
-    assert scene._publishers == {}
+    assert scene._body_query is None
 
 
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="requires CUDA")
@@ -123,19 +103,16 @@ def test_device_poses_are_ordered_on_the_simulation_stream(monkeypatch):
     """CUDA writes are ordered on the stream that produced the poses, never on the "no sync" stream."""
     scene, events = _recording_scene(monkeypatch)
     backend, transforms = _physics("cuda:0")
-    scene.publisher(
-        BodyPosePublisher,
-        lambda: BodyPosePublisher(scene, SceneDataProvider(backend), Usd.Stage.CreateInMemory(), "cuda:0"),
-    )
+    scene.bind_body_transforms(Usd.Stage.CreateInMemory(), SceneDataProvider(backend), "cuda:0")
     _set_positions(backend, transforms, (1, 2, 3))
 
-    scene.publish()
+    scene.update_body_transforms()
 
     assert events[-1][2]["cuda_stream"] == (wp.get_device("cuda:0").stream.cuda_stream or 1)
 
 
-def test_stage_publishes_scaled_poses_and_hidden_environments_without_a_renderer():
-    """Physics poses reach a populated stage across commits, keeping authored scale and hiding environments."""
+def test_stage_publishes_scaled_poses_without_a_renderer():
+    """Physics poses reach a populated stage across commits, keeping authored scale."""
     usd = Usd.Stage.CreateInMemory()
     for env in _ENV_PATHS:
         UsdGeom.Xform.Define(usd, env)
@@ -147,9 +124,7 @@ def test_stage_publishes_scaled_poses_and_hidden_environments_without_a_renderer
         scene.clone_copies = [(path, []) for path in _BODY_PATHS]
         scene.clone_env_paths = _ENV_PATHS
         scene.populate(usd.ExportToString())
-        publisher = scene.publisher(
-            BodyPosePublisher, lambda: BodyPosePublisher(scene, SceneDataProvider(backend), usd, "cpu")
-        )
+        scene.bind_body_transforms(usd, SceneDataProvider(backend), "cpu")
 
         def read(path: str, ordinal: int) -> np.ndarray:
             with (
@@ -165,15 +140,9 @@ def test_stage_publishes_scaled_poses_and_hidden_environments_without_a_renderer
 
         for position in ((1, 2, 3), (4, 5, 6)):
             _set_positions(backend, transforms, position)
-            scene.publish()
+            scene.update_body_transforms()
             ordinal = scene.commit()
             for path in _BODY_PATHS:
                 matrix = read(path, ordinal)
                 np.testing.assert_allclose(matrix[3, :3], position)
                 np.testing.assert_allclose(matrix[:3, :3], np.diag([2, 3, 4]))
-
-        publisher.set_hidden_environments([False, True])
-        scene.publish()  # Physics has not stepped.
-        ordinal = scene.commit()
-        np.testing.assert_allclose(read(_BODY_PATHS[0], ordinal)[3, :3], (4, 5, 6))
-        np.testing.assert_allclose(read(_BODY_PATHS[1], ordinal)[3, :3], (4, 5, 6 - 1.0e6))

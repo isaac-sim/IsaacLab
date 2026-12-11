@@ -56,7 +56,7 @@ def create_marker_transforms_kernel(
 
 
 # TODO: Remove with the below-the-scene hiding workaround in OVRTXRenderer.set_environment_visibility.
-HIDDEN_ENVIRONMENT_DROP = wp.float64(1.0e6)
+_HIDDEN_ENVIRONMENT_DROP = wp.float64(1.0e6)
 """Distance [m] below the scene to which the bodies of hidden environments are moved."""
 
 
