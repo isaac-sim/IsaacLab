@@ -49,7 +49,7 @@ class PickAndPlaceSceneCfg(InteractiveSceneCfg):
 
     robot: ArticulationCfg = replace(PICK_AND_PLACE_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     cube: RigidObjectCfg = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/Cube",
+        prim_path="{ENV_REGEX_NS}/Cube",
         spawn=sim_utils.CuboidCfg(
             size=(0.4, 0.4, 0.4),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
@@ -64,7 +64,7 @@ class PickAndPlaceSceneCfg(InteractiveSceneCfg):
     # The picker head's +Z points up, so the pad frame is turned to face the cups 0.75 m below it.
     gripper = SurfaceGripperCfg(
         prim_path="{ENV_REGEX_NS}/Robot/picker_head",
-        target_prim_path="{ENV_REGEX_NS}/Robot/Cube",
+        target_prim_path="{ENV_REGEX_NS}/Cube",
         tool_offset=(0.0, 0.0, -0.75),
         tool_rotation=(1.0, 0.0, 0.0, 0.0),
         pad_spacing=0.1,
@@ -162,6 +162,11 @@ class PickAndPlaceEnv(DirectRLEnv):
         """Make all grippers track the cube (``cube=True``) or the target position."""
         self.go_to_cube[:] = cube
         self.go_to_target[:] = not cube
+
+    def _setup_scene(self) -> None:
+        # The robot USD holds the joints of Isaac Sim's suction gripper, which Newton would load as robot joints.
+        for prim in sim_utils.find_matching_prims(f"{self.scene.env_regex_ns}/Robot/suction_cups_joints"):
+            prim.SetActive(False)
 
     def _pre_physics_step(self, actions: torch.Tensor) -> None:
         # Store the actions
@@ -354,9 +359,9 @@ def main() -> None:
                     pick_and_place.sim.render()
                     continue
                 actions[:, :2] = cmd[:2]
-                # Latch the gantry height effort; the z joint moves up for negative effort
+                # Latch the gantry height effort; the z joint moves up for positive effort
                 if cmd[2] != 0:
-                    actions[:, 2] = -200.0 if cmd[2] > 0 else 100.0
+                    actions[:, 2] = 200.0 if cmd[2] > 0 else -100.0
                 # Capture reports +1 for open, the surface gripper uses -1 for open.
                 actions[:, 3] = -cmd[6]
             with torch.inference_mode():
