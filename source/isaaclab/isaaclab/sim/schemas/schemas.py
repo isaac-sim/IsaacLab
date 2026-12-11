@@ -587,8 +587,8 @@ def _match_fragment_targets(
 ) -> tuple[list[Usd.Prim], list[Usd.Prim], bool]:
     """Resolve fragment-writer targets from a prim path expression.
 
-    Resolves literal prim paths directly and matches other expressions with
-    :func:`~isaaclab.sim.utils.find_matching_prims` over whole prim paths. Writable prims
+    Matches ``prim_path_expr`` with :func:`~isaaclab.sim.utils.find_matching_prims` (a plain
+    regular expression over whole prim paths) and splits the matches: writable prims
     passing ``is_target`` are targets, writable prims failing it are creation candidates, and
     instanced prims passing it are skipped with a warning since prototypes cannot be authored on.
 
@@ -603,18 +603,10 @@ def _match_fragment_targets(
     """
     # tolerate path-like inputs such as Sdf.Path, whose string form is the path itself
     prim_path_expr = str(prim_path_expr)
-    if prim_path_expr.startswith("/") and all(
-        Sdf.Path.IsValidIdentifier(segment) for segment in prim_path_expr[1:].split("/")
-    ):
-        prim = stage.GetPrimAtPath(prim_path_expr)
-        # Stage walks can match instance proxies but never visit internal prototype paths.
-        matches = [prim] if prim and not prim.IsInPrototype() else []
-    else:
-        matches = find_matching_prims(prim_path_expr, stage)
     targets = []
     creation_candidates = []
     skipped = []
-    for prim in matches:
+    for prim in find_matching_prims(prim_path_expr, stage):
         instanced = prim.IsInstance() or prim.IsInstanceProxy()
         if is_target(prim):
             (skipped if instanced else targets).append(prim)
