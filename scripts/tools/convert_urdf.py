@@ -38,6 +38,7 @@ import argparse
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.utils import instantiate, to_dict
+from isaaclab.utils.version import standalone_importers_available
 
 parser = argparse.ArgumentParser(description="Utility to convert a URDF into USD format.")
 parser.add_argument("input", type=str, help="The path to the input URDF file.")
@@ -84,6 +85,12 @@ parser.add_argument(
 )
 add_launcher_args(parser)
 args_cli = parser.parse_args()
+
+if not standalone_importers_available():
+    raise SystemExit(
+        "The URDF importer is not installed. Install the importers extra, for example:\n"
+        "  uv run --extra importers isaaclab -p scripts/tools/convert_urdf.py <input> <output>"
+    )
 
 # Preview with Newton.
 args_cli.physics = "newton_mjwarp"

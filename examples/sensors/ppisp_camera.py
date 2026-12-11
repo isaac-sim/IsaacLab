@@ -23,7 +23,7 @@ import warnings
 from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, retrieve_file_path
 
 DEFAULT_INPUT_SCENE = f"{ISAAC_NUCLEUS_DIR}/Samples/Scene_ParticleField/valiant_auto.usdz"
 
@@ -516,7 +516,8 @@ def main() -> None:
 
         from pxr import Usd
 
-        source_stage = Usd.Stage.Open(args_cli.input_scene)
+        # Download a remote scene first: OpenUSD cannot open an https layer by itself.
+        source_stage = Usd.Stage.Open(retrieve_file_path(args_cli.input_scene))
         if source_stage is None:
             raise RuntimeError(f"Failed to open input scene: {args_cli.input_scene}")
         source_camera_prim_path, render_product_prim, ppisp_camera_prim = resolve_source_camera_binding(source_stage)
