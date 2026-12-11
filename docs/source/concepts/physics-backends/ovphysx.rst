@@ -338,19 +338,18 @@ reacquire the handle before creating new bindings or views.
 Record OVD during a running simulation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Set ``OvPhysxCfg(ovd_recording_capable=True)`` before the first native PhysX
-instance is created. By default, Isaac Lab inherits the SDK setting, which is off
-in a fresh process. Enabling capability provisions recording resources and can
-affect simulation performance while output is inactive. An explicit start selects the destination and begins recording. See
-the `OVPhysX recording guide <https://nvidia-omniverse.github.io/PhysX/ovphysx/0.8.0/tutorials/omnipvd_recording.html>`_
-for the runtime's recording and performance details.
+OVD recording capability is a process-wide OvPhysX setting, fixed while any native instance is
+alive. Set ``OvPhysxCfg(ovd_recording_capable=True)`` before the first instance is created. The
+default, ``None``, keeps the SDK setting, which is off in a fresh process. An explicit ``True`` or
+``False`` must match any live native instance; to change it, close every instance or start a new
+process. Enabling capability provisions recording resources and can affect simulation performance
+while no capture is running.
 
-The manager's handle is ``None`` until the first hard reset starts constructing
-the runtime. For recording, wait until that reset has returned and the scene has
-attached and warmed up. A late start snapshots the current scene. Run the
-start and stop calls on the simulation's stepping thread between completed
-steps. The same simulation can continue stepping after a stop and start
-another capture with a new destination.
+After the lifecycle prerequisite above, start and stop captures on the native handle from the
+stepping thread, between completed steps. A late start snapshots the current scene. One capture can
+be active per process: stop it on the instance that started it, and stop it explicitly before
+teardown to receive recording errors. A forced re-warm or a context close ends the active capture.
+After a stop, the simulation keeps stepping and can start another capture.
 
 .. image:: ../../_static/concepts/ovphysx-live-ovd-recording.png
    :alt: The simulation keeps stepping before, between, and after two separate OVD captures.
@@ -387,22 +386,8 @@ This headless example takes several steps before starting a file capture.
        for _ in range(10):
            sim.step(render=False)
 
-A path ending in lowercase ``.ovd`` selects that filename and can replace an
-existing file. A directory destination produces timestamped files and preserves
-existing captures. For streaming, use ``OmniPvdDestination.tcp(address, port,
-timeout_ms=...)`` with an already listening, trusted receiver. Starting a
-TCP capture connects synchronously.
-
-The process can have one active recording at a time. Stop it on the native
-instance that started it. A forced re-warm that reloads the stage or a context
-close ends its capture without restarting it. Stop explicitly before teardown
-to receive recording errors, and reacquire the native handle in a new context.
-
-The capability setting is shared process-wide and the native value persists
-after the context closes. Leave ``ovd_recording_capable=None`` to inherit a host's
-choice. An explicit ``True`` or ``False`` must match any live native owner.
-To change the setting, close all native owners and complete runtime shutdown,
-or start a fresh process.
+See the `OVPhysX recording guide <https://nvidia-omniverse.github.io/PhysX/ovphysx/0.8.0/tutorials/omnipvd_recording.html>`_
+for file, directory, and TCP destinations and the runtime's performance details.
 
 Reuse Isaac Lab-owned access
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

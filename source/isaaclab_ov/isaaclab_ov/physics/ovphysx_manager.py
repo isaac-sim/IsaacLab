@@ -307,58 +307,15 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
         return self._transforms.data
 
 
-def _read_ovd_recording_capability() -> bool:
-    try:
-        value = ovphysx.get_global_config(ovphysx.GlobalConfigKey.OVD_RECORDING_CAPABLE)
-    except (AttributeError, RuntimeError, ValueError) as exc:
-        raise RuntimeError(
-            "Cannot read ovd_recording_capable from OVPhysX. "
-            "Check that the installed ovphysx version matches the pin in Isaac Lab's pyproject.toml."
-        ) from exc
-    if not isinstance(value, bool):
-        raise RuntimeError(
-            f"OVPhysX returned {value!r} for ovd_recording_capable. "
-            "Check that the installed ovphysx version matches the pin in Isaac Lab's pyproject.toml."
-        )
-    return value
-
-
-def _ovd_recording_capability_conflict(requested: bool, configured: bool) -> str:
-    return (
-        f"OVPhysX ovd_recording_capable={requested} conflicts with the process configuration ({configured}). "
-        "Set ovd_recording_capable to match it, close all native owners and complete runtime shutdown, "
-        "or start a new process with the desired value."
-    )
-
-
-def _configure_ovd_recording_capability(requested: bool) -> None:
-    configured = _read_ovd_recording_capability()
-    if configured == requested:
-        return
-    try:
-        ovphysx.set_global_config(ovphysx.GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
-    except AttributeError as exc:
-        raise RuntimeError(
-            "Cannot set ovd_recording_capable on OVPhysX. "
-            "Check that the installed ovphysx version matches the pin in Isaac Lab's pyproject.toml."
-        ) from exc
-    except RuntimeError as exc:
-        # The Python SDK exposes the frozen startup key as a RuntimeError without a status field.
-        if str(exc) != "Startup-only process-global configuration cannot change after instance creation":
-            raise
-        raise RuntimeError(_ovd_recording_capability_conflict(requested, configured)) from exc
-
-
 class OvPhysxBackend:
     """Own the native OVPhysX runtime and either own or borrow its stage."""
 
     def __init__(self, cfg: OvPhysxBackendCfg, *, scene: OvstageBackend | None = None):
-        requested = cfg.ovd_recording_capable
-        if requested is not None and not isinstance(requested, bool):
-            raise TypeError("ovd_recording_capable must be a bool or None.")
         ovphysx.bootstrap()
-        if requested is not None:
-            _configure_ovd_recording_capability(requested)
+        # Process-wide and frozen once a native instance exists; the SDK then rejects any write, even an equal one.
+        requested = cfg.ovd_recording_capable
+        if requested is not None and requested != ovphysx.get_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE):
+            ovphysx.set_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
         is_gpu = cfg.device.startswith("cuda:")
         cache_dir = cfg.cooked_collider_cache_dir
         if cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR:
@@ -381,18 +338,16 @@ class OvPhysxBackend:
             active_cuda_gpus=cfg.device.removeprefix("cuda:") if is_gpu else None,
         )
         try:
-            # Another native owner may have selected the configuration before construction completed.
+            # Another native owner can freeze a different value between configuration and construction.
             if requested is not None:
-                configured = _read_ovd_recording_capability()
-                if configured != requested:
-                    raise RuntimeError(_ovd_recording_capability_conflict(requested, configured))
+                configured = ovphysx.get_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE)
+                if configured is not requested:
+                    raise RuntimeError(f"OVPhysX ovd_recording_capable changed during startup (requested {requested}).")
         except Exception as startup_error:
             try:
                 physx.destroy()
             except Exception as cleanup_error:
-                startup_error.add_note(
-                    "OVPhysX could not confirm candidate cleanup. If native ownership remains, start a new process."
-                )
+                startup_error.add_note("If the native instance could not be released, start a new process.")
                 raise startup_error from cleanup_error
             raise
         self.physx = physx

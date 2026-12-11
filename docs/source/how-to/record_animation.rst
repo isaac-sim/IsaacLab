@@ -26,25 +26,14 @@ USD layers.
 Live OVD capture with kit-less OVPhysX
 --------------------------------------
 
-Use ``OvPhysxCfg(ovd_recording_capable=True)`` before the first native PhysX instance is created.
-By default, Isaac Lab inherits the SDK setting, which is off in a fresh process. After the scene's
-initial reset completes, get the native OVPhysX handle with
-``sim.backend_manager.get_physx_instance()``. Call ``start_recording()`` with an OVD destination and
-``stop_recording()`` on the stepping thread between completed steps.
-
-For multiple captures in a job, let the simulation code choose when to start and stop each capture.
-Only one capture per process can be active at a time. After stopping, the simulation can keep stepping
-and start another capture with a different destination.
-
-See :ref:`ovphysx-live-ovd-recording` for a runnable headless example, destination options, and the
-recording lifetime.
+Kit-less OVPhysX can record physics state to an OVD file while the simulation keeps stepping.
+See :ref:`ovphysx-live-ovd-recording` for the setup and a headless example that writes
+``captures/late.ovd``.
 
 Inspect an OVPhysX capture
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A live capture is a physics recording for inspection. Use an external reader to examine the file.
-With the PhysX SDK's ``ovd-inspect`` tool installed, summarize the recording to find its scenes and
-completed frames.
+With the PhysX SDK's ``ovd-inspect`` tool installed, summarize a capture's scenes and completed frames:
 
 .. code-block:: bash
 
@@ -56,17 +45,10 @@ shows how to inspect an object's recorded values.
 Play an OVPhysX capture without Kit
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Run the :ref:`headless recording example <ovphysx-live-ovd-recording>` to create
-``captures/late.ovd``. Download the Windows or Linux x86_64 archive from the
-`standalone OVD Viewer release <https://github.com/NVIDIA-Omniverse/omniverse-labs/releases/tag/ovdnext-v0.2.21>`_
-and extract it. Start ``OvdNext.cmd`` on Windows or ``./OvdNext.sh`` on Linux.
-
-1. Choose **Open capture** and select ``captures/late.ovd`` from the directory where you ran the example.
-   You can also pass the capture path as the launcher's first argument.
-2. Select **Post-sim** and press **Play** to watch the cube fall. Press the same button again to pause.
-3. While paused, drag the timeline marker forward or backward to inspect the cube at a different step.
-
-The video shows how to play, pause, and scrub a Franka Panda recording in the standalone OVD Viewer.
+Open the capture in the
+`standalone OVD Viewer <https://github.com/NVIDIA-Omniverse/omniverse-labs/releases/tag/ovdnext-v0.2.21>`_
+(``OvdNext.cmd`` on Windows, ``./OvdNext.sh`` on Linux), then use **Post-sim** playback to play,
+pause, and scrub the timeline, as in this Franka Panda recording:
 
 .. raw:: html
 
