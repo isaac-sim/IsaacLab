@@ -7,11 +7,11 @@
 
 .. code-block:: bash
 
-    # Usage with default PhysX physics and default Newton visualizer.
-    uvx --from 'isaaclab[isaacsim]' isaaclab example arl-robot-1
+    # Usage with default OVPhysX physics and default Newton visualizer.
+    uvx --from 'isaaclab[ov]' isaaclab example arl-robot-1
 
-    # Usage with Newton visualizer and default PhysX physics.
-    uvx --from 'isaaclab[isaacsim]' isaaclab example arl-robot-1 --visualizer newton_gl
+    # Usage with Newton visualizer and default OVPhysX physics.
+    uvx --from 'isaaclab[ov]' isaaclab example arl-robot-1 --visualizer newton_gl
 
 """
 
@@ -32,7 +32,7 @@ if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
 import torch
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 
@@ -45,7 +45,7 @@ from isaaclab_assets.robots.arl_robot_1 import ARL_ROBOT_1_CFG
 def main():
     """Main function to spawn arl_robot_1."""
     # ThrusterCfg is implemented in Isaac Lab and has no Newton-native execution path.
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=PhysxCfg(), use_newton_actuators=False)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=OvPhysxCfg(), use_newton_actuators=False)
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
 
@@ -88,7 +88,7 @@ def main():
         print("[INFO] Starting example with Lee Position Controller. Press Ctrl+C to stop.")
 
         step_count = 0
-        # Step while a visualizer window is still open (or none exist, e.g. headless); works for kit and newton.
+        # Step while a visualizer window is still open (or none exist, e.g. headless).
         while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
             # Compute wrench from position controller
             wrench = controller.compute(pos_command)  # Shape: (1, 6)

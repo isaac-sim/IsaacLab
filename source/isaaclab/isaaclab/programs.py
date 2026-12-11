@@ -230,7 +230,7 @@ EXAMPLES = (
         "multi-mesh-ray-caster-camera",
         "examples/sensors/multi_mesh_raycaster_camera.py",
         "Render depth and normals with a multi-mesh ray caster.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "newton-raycast",
@@ -253,7 +253,7 @@ EXAMPLES = (
         "arl-robot-1",
         "examples/arl_robot_1.py",
         "Fly ARL Robot 1 with its position controller.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "haply-teleoperation",
@@ -266,7 +266,6 @@ EXAMPLES = (
         "ppisp-camera",
         "examples/sensors/ppisp_camera.py",
         "Compare PPISP camera renderers.",
-        **_ISAACSIM,
         newton_gl_args=None,
     ),
     ProgramSpec(

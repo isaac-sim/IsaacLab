@@ -10,7 +10,7 @@ the Newton Warp renderer.
 .. code-block:: bash
 
     # Run a finite smoke with the default Newton Warp renderer and save comparison images.
-    uvx --from 'isaaclab[isaacsim]' isaaclab example ppisp-camera \
+    uvx --from isaaclab isaaclab example ppisp-camera \
         --input_scene /path/to/scene.usd --renderer newton_warp --max_steps 60
 
 """
@@ -89,15 +89,10 @@ parser.add_argument(
     help="Directory to write comparison images. Defaults to ./output/ppisp_camera.",
 )
 add_launcher_args(parser)
-# Camera output is required, but the example does not need an interactive visualizer.
-parser.set_defaults(enable_cameras=True)
 args_cli = parser.parse_args()
 if args_cli.renderer == "newton_renderer":
     warnings.warn("--renderer newton_renderer is deprecated. Use --renderer newton_warp instead.", FutureWarning)
     args_cli.renderer = "newton_warp"
-# the Gaussian particle-field scene (and remote scene URLs) need Kit's USD plugins and asset resolver,
-# even with the Newton renderer, so always start Kit
-args_cli.require_kit = True
 if "://" not in args_cli.input_scene:
     args_cli.input_scene = os.path.abspath(os.path.expanduser(args_cli.input_scene))
     if not os.path.exists(args_cli.input_scene):
