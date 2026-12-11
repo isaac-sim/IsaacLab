@@ -44,7 +44,6 @@ Isaac Lab is developed with specific robot assets that are now **Batteries-inclu
 - **Fixed-Arm and Hands**: UR10, Franka, Allegro, Shadow Hand
 - **Quadrupeds**: Anybotics AnymalB, AnymalC, AnymalD, Unitree A1, Unitree Go1, Unitree Go2, Boston Dynamics Spot
 - **Humanoids**: Unitree H1, Unitree G1
-- **Quadcopter**: Crazyflie
 
 The platform is also designed so that you can add your own robots! Please refer to the
 :ref:`how-to` section for details.
