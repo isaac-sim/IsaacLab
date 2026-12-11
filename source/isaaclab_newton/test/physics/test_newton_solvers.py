@@ -69,6 +69,8 @@ def test_solver_kwargs_include_configured_options_and_newton_deterministic_mode(
     assert parallel_kwargs["use_parallel_streams"] is True
     assert parallel_kwargs["parallel_tree"] is True
     assert steel_kwargs["parallel_tree"] is False
+    mjwarp_kwargs = solver_kwargs(SolverMuJoCo, MJWarpSolverCfg(), wp.DeterministicMode.GPU_TO_GPU)
+    assert mjwarp_kwargs["kinematic_root_mode"] == "mocap"
 
 
 @pytest.mark.parametrize(
