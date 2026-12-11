@@ -9,6 +9,7 @@ __all__ = [
     "MDP2EnvCfg",
     "MDP2RLEnv",
     "MDP2RLEnvCfg",
+    "MDP2SplitEnv",
     "Stage",
     "Step",
     "ResetStep",
@@ -17,3 +18,4 @@ __all__ = [
 from .mdp2_env import MDP2Env, MDP2RLEnv
 from .mdp2_env_cfg import MDP2EnvCfg, MDP2RLEnvCfg, ResetStep, Stage, Step
 from .mdp2_scene_data import InteractiveSceneData
+from .mdp2_split_env import MDP2SplitEnv
