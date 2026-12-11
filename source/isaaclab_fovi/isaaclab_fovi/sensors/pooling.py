@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 
 import torch
 from fovi.arch.knn import KNNPoolingLayer
+from fovi.arch.modal import modal_pool
 from fovi.arch.pooling import GridPoolingLayer, build_retinal_pooler
 from fovi.sensing.coords import SamplingCoords, auto_match_num_coords
 from fovi.sensing.projection import CameraModel
@@ -38,9 +39,9 @@ if TYPE_CHECKING:
     from .foveated_camera_cfg import FoveatedCameraCfg
 
 
-# Upper bound on ``batch * outputs * k`` elements per modal-pooling chunk.  Each chunk holds about ten
-# int64 tensors of this size, so peak scratch memory stays near 300 MB regardless of the batch size.
-_MODAL_CHUNK_ELEMENTS = 2**22
+_GRID_POOL_DTYPES = (torch.uint8, torch.float16, torch.float32)
+"""Dtypes :class:`GridPoolingLayer` pools as they are, fused on CUDA for ``"avg"`` and ``"max"``; others pool in
+float."""
 
 
 def build_retinal_coords(
@@ -155,55 +156,66 @@ def is_segmentation_output(name: str) -> bool:
 def pool_hwc_buffer(
     pooler: KNNPoolingLayer | GridPoolingLayer, buf: torch.Tensor, visible: torch.Tensor | None = None
 ) -> torch.Tensor:
-    """Pool a ``(B, N_hi, 1, C)`` sensor buffer into ``(B, N_lo, 1, C)``.
+    """Pool a ``(B, N_hi, 1, C)`` sensor buffer into ``(B, N_lo, 1, C)``, in its dtype.
 
-    Both poolers expect ``(B, C, N)`` inputs, so we permute in and out.
+    A :class:`GridPoolingLayer` pools uint8, float16 and float32 buffers as they are: on CUDA, fovi fuses gathering,
+    the visibility mask and rounding for ``"avg"`` and ``"max"`` without full-resolution copies. Other buffers, and
+    every :class:`KNNPoolingLayer`, pool in float; integer outputs are rounded to the nearest value they can hold.
 
     Args:
         pooler: The retinal pooler.
-        buf: ``(B, N_hi, 1, C)`` floating-point samples.
+        buf: ``(B, N_hi, 1, C)`` samples.
         visible: ``(B, N_hi)`` photoreceptors the physical camera sees, or None for all. The others are left out of
             each pooled sample, as the pooler leaves out photoreceptors outside the retina, and a pooled sample that
             sees none is zero.
     """
-    B, N_hi, one, C = buf.shape
-    assert one == 1, f"expected (B, N, 1, C) buffer, got {buf.shape}"
-    x = buf[:, :, 0, :].transpose(1, 2).contiguous()  # (B, C, N_hi)
-    if visible is None:
-        y = pooler(x)  # (B, C, N_lo)
+    assert buf.shape[2] == 1, f"expected (B, N, 1, C) buffer, got {buf.shape}"
+    x = buf[:, :, 0, :].transpose(1, 2)  # (B, C, N_hi), a view of the buffer
+    if isinstance(pooler, GridPoolingLayer):
+        y = pooler(x if buf.dtype in _GRID_POOL_DTYPES else x.float(), visible)
     else:
-        seen = visible[:, None, :]
-        weight = seen.to(x.dtype)
-        if pooler.mode == "sum":
-            y = pooler(x * weight)
-        else:
-            # Pool the samples with their visibility in one call: a weighted mean over the visible photoreceptors is
-            # the pooled masked samples over the pooled mask, and a max over them ignores -inf.
-            masked = torch.where(seen, x, -torch.inf) if pooler.mode == "max" else x * weight
-            pooled = pooler(torch.cat((masked, weight), dim=1))
-            values, coverage = pooled[:, :C], pooled[:, C:]
-            if pooler.mode != "max":
-                values = values / coverage.clamp_min(torch.finfo(x.dtype).tiny)
-            y = torch.where(coverage > 0, values, 0)
+        y = _pool_knn(pooler, x.float().contiguous(), visible)
+    if y.dtype != buf.dtype:
+        if not buf.dtype.is_floating_point:
+            limits = torch.iinfo(buf.dtype)
+            y = y.round().clamp(limits.min, limits.max)
+        y = y.to(buf.dtype)
     return y.transpose(1, 2).unsqueeze(2).contiguous()  # (B, N_lo, 1, C)
+
+
+def _pool_knn(pooler: KNNPoolingLayer, x: torch.Tensor, visible: torch.Tensor | None) -> torch.Tensor:
+    """Pool ``(B, C, N_hi)`` float samples with a KNN pooler, which takes a visibility mask only for modal pooling."""
+    if visible is None:
+        return pooler(x)
+    seen = visible[:, None, :]
+    weight = seen.to(x.dtype)
+    if pooler.mode == "sum":
+        return pooler(x * weight)
+    # Pool the samples with their visibility in one call: a weighted mean over the visible photoreceptors is the pooled
+    # masked samples over the pooled mask, and a max over them ignores -inf.
+    C = x.shape[1]
+    masked = torch.where(seen, x, -torch.inf) if pooler.mode == "max" else x * weight
+    pooled = pooler(torch.cat((masked, weight), dim=1))
+    values, coverage = pooled[:, :C], pooled[:, C:]
+    if pooler.mode != "max":
+        values = values / coverage.clamp_min(torch.finfo(x.dtype).tiny)
+    return torch.where(coverage > 0, values, 0)
 
 
 def pool_segmentation_buffer(
     neighbors: torch.Tensor, buf: torch.Tensor, visible: torch.Tensor | None = None
 ) -> torch.Tensor:
-    """Pool a ``(B, N_hi, 1, C)`` segmentation buffer into ``(B, N_lo, 1, C)`` by majority vote.
+    """Pool a ``(B, N_hi, 1, C)`` segmentation buffer into ``(B, N_lo, 1, C)`` by majority vote, with fovi's
+    :func:`~fovi.arch.modal.modal_pool`, which has no fused path yet.
 
-    Each output sample takes the most common full channel vector among its
-    pooling neighbours (so neighbours ``[0, 0, 0]``, ``[0, 0, 0]``,
-    ``[0, 0, 1]`` give ``[0, 0, 0]``), keeping the buffer's dtype: values are
-    compared bitwise and copied from an input sample, never converted or mixed.
-    This holds for integer IDs of any width and for colorized RGBA vectors.
+    Each output sample takes the most common full channel vector among its pooling neighbours (so neighbours
+    ``[0, 0, 0]``, ``[0, 0, 0]``, ``[0, 0, 1]`` give ``[0, 0, 0]``), keeping the buffer's dtype: values are compared
+    bitwise and copied from an input sample, never converted or mixed. This holds for integer IDs of any width and for
+    colorized RGBA vectors.
 
-    Ties go to the value whose first occurrence comes earliest in the pooler's
-    neighbour order (see :func:`segmentation_neighbor_indices`; the nearest
-    neighbour wins for KNN pooling).  Neighbours the pooler excludes, or the
-    physical camera does not see, do not vote, and outputs without any valid
-    neighbour are zero, as in fovi.
+    Ties go to the value whose first occurrence comes earliest in the pooler's neighbour order (see
+    :func:`segmentation_neighbor_indices`; the nearest neighbour wins for KNN pooling). Neighbours the pooler
+    excludes, or the physical camera does not see, do not vote, and outputs without any valid neighbour are zero.
 
     Args:
         neighbors: ``(k, N_lo)`` neighbour table from :func:`segmentation_neighbor_indices`, on the buffer's device.
@@ -213,61 +225,6 @@ def pool_segmentation_buffer(
     Returns:
         ``(B, N_lo, 1, C)`` pooled buffer with the dtype of ``buf``.
     """
-    B, N_hi, one, C = buf.shape
-    assert one == 1, f"expected (B, N, 1, C) buffer, got {buf.shape}"
-    indices = neighbors  # (k, N_lo), N_hi = excluded
-    k, N_lo = indices.shape
-    values = buf[:, :, 0, :].contiguous()  # (B, N_hi, C)
-    # Equality keys, padded with one never-voting sample at index N_hi.
-    keys = torch.nn.functional.pad(_equality_keys(values), (0, 1))  # (B, N_hi + 1)
-    valid = (indices != N_hi).T  # (N_lo, k)
-    table = indices.T  # (N_lo, k)
-    chunk_size = max(1, _MODAL_CHUNK_ELEMENTS // max(1, N_lo * k))
-    # Visibility, padded like the keys; the never-voting sample is unseen.
-    seen = None if visible is None else torch.nn.functional.pad(visible, (0, 1)).split(chunk_size)
-    slots = []
-    for index, chunk in enumerate(keys.split(chunk_size)):
-        chunk_valid = valid if seen is None else valid & seen[index][:, table]  # (N_lo, k) or (b, N_lo, k)
-        slots.append(_modal_slot(chunk[:, table], chunk_valid))
-    slot = torch.cat(slots)  # (B, N_lo); k where no neighbour is valid
-    has_value = slot < k
-    # (B, N_lo) input sample index; outputs without a value read sample 0 and are zeroed below.
-    source = table.gather(1, slot.clamp(max=k - 1).T).T.clamp(max=N_hi - 1)
-    pooled = values.gather(1, source.unsqueeze(-1).expand(-1, -1, C))
-    pooled = torch.where(has_value.unsqueeze(-1), pooled, torch.zeros((), dtype=buf.dtype, device=buf.device))
-    return pooled.unsqueeze(2)
-
-
-def _equality_keys(values: torch.Tensor) -> torch.Tensor:
-    """Map ``(B, N, C)`` channel vectors to ``(B, N)`` int64 keys that are equal iff the vectors are bitwise equal.
-
-    Vectors of at most 8 bytes are packed into the key directly; wider vectors
-    fall back to dense ranks from :func:`torch.unique`.
-    """
-    B, N, _ = values.shape
-    raw = values.view(torch.uint8) if values.dtype != torch.bool else values.to(torch.uint8)
-    num_bytes = raw.shape[-1]
-    if num_bytes <= 8:
-        return torch.nn.functional.pad(raw, (0, 8 - num_bytes)).view(torch.int64).reshape(B, N)
-    return torch.unique(raw.reshape(B * N, num_bytes), dim=0, return_inverse=True)[1].reshape(B, N)
-
-
-def _modal_slot(keys: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
-    """Pick the modal neighbour slot of ``(B, N_lo, k)`` keys; ``valid`` is the ``(N_lo, k)`` or ``(B, N_lo, k)``
-    voting mask.
-
-    Returns the ``(B, N_lo)`` earliest slot holding the most common valid key,
-    or ``k`` where no slot is valid.
-    """
-    k = keys.shape[-1]
-    sorted_keys, order = torch.sort(keys, dim=-1)
-    # Label equal-key runs in sorted order, then count valid votes and find the earliest valid slot per run.
-    new_run = torch.ones_like(sorted_keys, dtype=torch.bool)
-    new_run[..., 1:] = sorted_keys[..., 1:] != sorted_keys[..., :-1]
-    run = new_run.cumsum(-1) - 1
-    valid_sorted = valid.expand_as(order).gather(-1, order)
-    votes = torch.zeros_like(run).scatter_add_(-1, run, valid_sorted.long())
-    earliest = torch.full_like(run, k).scatter_reduce_(-1, run, torch.where(valid_sorted, order, k), "amin")
-    # Most votes first, then earliest slot; runs without valid votes score zero.
-    best = (votes * (k + 1) + (k - earliest)).argmax(-1, keepdim=True)
-    return earliest.gather(-1, best).squeeze(-1)
+    assert buf.shape[2] == 1, f"expected (B, N, 1, C) buffer, got {buf.shape}"
+    pooled = modal_pool(buf[:, :, 0, :].transpose(1, 2), neighbors, visible)  # (B, C, N_lo)
+    return pooled.transpose(1, 2).unsqueeze(2).contiguous()

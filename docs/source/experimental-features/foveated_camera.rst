@@ -75,12 +75,14 @@ neighbours about equally far apart in every direction:
 
 where :math:`\rho_k` is ring :math:`k`'s radius on the viewing sphere and :math:`\Delta r_k` its distance to the
 neighbouring rings. The camera publishes at most :math:`N^2` samples, ``(num_envs, num_samples, 1, channels)``.
-These samples lie on an isotropic manifold in 3D, the viewing sphere, rather than on a 2D image grid, so networks
-process them with kNN convolution, as in `fovi <https://nblauch.github.io/fovi>`__. The isotropic mode is supported
-on Newton Warp and OptiX, but not yet recommended on the RTX renderers, whose lens textures and post-processing
-need a 2D grid.
+These samples lie evenly on fovi's 3D cortical manifold, a surface whose distances follow :math:`M` in every direction,
+rather than on a 2D image grid, so networks process them with kNN convolution, as in
+`fovi <https://nblauch.github.io/fovi>`__. The isotropic mode is supported on Newton Warp and OptiX, but not yet
+recommended on the RTX renderers, whose lens textures and post-processing need a 2D grid.
 
-The viewer shows both styles for an equidistant fisheye or a pinhole camera.
+The viewer shows both styles for an equidistant fisheye or a pinhole camera: the retina's rays on the viewing sphere,
+where its samples land in the camera image, and the manifold the samples lie on, the warped grid's flat
+:math:`N \times N` lattice or, for isotropic samples, the 3D cortical manifold, which turns like the viewing sphere.
 
 .. raw:: html
 
@@ -130,8 +132,10 @@ Pooling
 Enable :attr:`~sensors.FoveatedCameraCfg.pool_enabled` to render a denser set of rays and pool their values
 into the published retina. Grid styles pool windows, while sample sets pool nearest neighbours.
 The neighbour metric applies to nearest-neighbour pooling, and Gaussian sigma applies to Gaussian pooling.
-The sensor mask excludes rays outside the physical image from the reduction. Segmentation selects the
-modal label in its original dtype.
+The sensor mask excludes rays outside the physical image from the reduction. On CUDA, grid styles pool average and
+maximum in fovi's fused kernel, which gathers, masks and rounds each output without full-resolution copies; other
+modes and sample sets pool in Torch. Segmentation selects the modal label in its original dtype, which fovi does not
+fuse yet.
 
 .. raw:: html
 
@@ -186,12 +190,6 @@ pan-tilt mount:
 With a rig, :func:`~mdp.gaze_state` reports the fixation's direction from the rig's zero pose: the head's turn
 composed with the software gaze.
 
-.. figure:: ../_static/overview/sensors/foveated_camera_gaze_modes.jpg
-   :alt: Pan angles over time for the four gaze modes, with the camera's images before, during and after.
-
-   Each mode on the pan-tilt mount with Newton's MJWarp solver: the policy pans 4.5° left three times. In hybrid gaze
-   the fixation jumps at once and holds while the head takes over from the retina.
-
 .. _concepts_sensors_foveated_camera_binocular:
 
 Binocular gaze
@@ -238,9 +236,10 @@ no separation slider; clearing it frees them again:
 
    uv run --extra fovi isaaclab example foveated-camera --stereo --target banana
 
-.. figure:: ../_static/overview/sensors/foveated_camera_binocular.jpg
-   :alt: Left and right eye images at four fixations, with the version, head pan and vergence over time.
+.. figure:: ../_static/overview/sensors/foveated_camera_galbot_stereo.jpg
+   :alt: The Galbot G1 with an eyeball in front of each lens, both lines of sight meeting on the banana, and both eyes'
+         cortical views with the banana in the fovea.
 
-   Two eyes on the pan-tilt mount in hybrid gaze, stepped by the teacher's labels between four objects. The fixated
-   object sits in both foveas, the version jumps to each object while the head turns after it, and the vergence
-   follows the object's distance, from 1° at 3.6 m to 10° at 0.4 m.
+   The stereo example on OVRTX with pooling, ``--stereo --target banana renderer=ovrtx --viz newton
+   env.scene.eye.pool_enabled=True``: both lines of sight meet on the banana, which sits in each eye's fovea, while the
+   objects around it shift slightly between the two views with their distance.
