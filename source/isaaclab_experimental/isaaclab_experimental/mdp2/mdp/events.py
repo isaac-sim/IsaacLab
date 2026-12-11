@@ -18,8 +18,9 @@ from typing import Any
 import torch
 import warp as wp
 
-from isaaclab.actuators import ActuatorBase, IdealPDActuator
+from isaaclab.actuators import ActuatorBase
 from isaaclab.assets import BaseArticulation
+from isaaclab.envs.mdp.events import actuator_gain_groups, actuator_group_gains
 from isaaclab.sim import SimulationContext
 from isaaclab.utils import math as math_utils
 
@@ -359,21 +360,26 @@ def _init_actuator_gains(ctx: TermContext, *, operation: str = "abs", distributi
     ctx.state["damping"].copy_(asset.data.joint_damping.torch[:, joint_ids])
     all_joints = torch.arange(asset.num_joints, device=joint_ids.device)
     implicit = torch.zeros(asset.num_joints, dtype=torch.bool, device=joint_ids.device)
+    covered = torch.zeros_like(joint_ids, dtype=torch.bool)
     groups = []
-    for name, actuator in collection.items():
+    for name, group_joint_indices in actuator_gain_groups(collection).items():
         # The selected joints of the group: their columns in the group and their positions in ``joint_ids``.
-        group_joints = all_joints[collection._group_joint_indices[name]]
+        group_joints = all_joints[group_joint_indices]
         columns, positions = (group_joints[:, None] == joint_ids).nonzero(as_tuple=True)
+        covered[positions] = True
         if not len(columns):
             continue
+        actuator = collection[name]
         if isinstance(actuator, ActuatorBase) and actuator.is_implicit_model:
             implicit[joint_ids[positions]] = True
             continue
-        if isinstance(actuator, ActuatorBase) and not isinstance(actuator, IdealPDActuator):
-            raise ValueError(f"randomize_actuator_gains randomizes PD gains, which the group '{name}' does not have.")
         groups.append((name, columns, positions))
         for state, attr in (("stiffness", "kp"), ("damping", "kd")):
-            ctx.state[state][:, positions] = _group_gains(collection, name, attr)[:, columns]
+            ctx.state[state][:, positions] = actuator_group_gains(collection, name, attr)[:, columns]
+    if not covered.all():
+        raise ValueError(
+            f"randomize_actuator_gains randomizes PD gains, which joints {joint_ids[~covered].tolist()} lack."
+        )
     ctx.cache["implicit"] = wp.from_torch(implicit) if implicit.any() else None
     ctx.cache["groups"] = groups
 
@@ -415,17 +421,6 @@ def _randomize_actuator_gains(
         _write_group_gains(asset.actuators, cache["groups"], mask, values, "kd")
 
 
-def _group_gains(collection: Any, name: str, attr: str) -> torch.Tensor:
-    """Return the live ``"kp"`` or ``"kd"`` gains of an explicit PD group, or of a group that Newton executes, of shape
-    ``(num_worlds, group joints)``."""
-    actuator = collection[name]
-    if isinstance(actuator, ActuatorBase):
-        return actuator.stiffness if attr == "kp" else actuator.damping
-    from isaaclab.actuators.newton import read_group_parameter  # noqa: PLC0415
-
-    return read_group_parameter(collection, name, "drive", attr)
-
-
 def _write_group_gains(
     collection: Any,
     groups: list[tuple[str, torch.Tensor, torch.Tensor]],
@@ -436,7 +431,7 @@ def _write_group_gains(
     """Write the ``"kp"`` or ``"kd"`` gains ``values`` of the ``joint_ids`` joints of the explicit and Newton-executed
     groups in the masked worlds, where the actuators keep them."""
     for name, columns, positions in groups:
-        gains = _group_gains(collection, name, attr)
+        gains = actuator_group_gains(collection, name, attr)
         updated = torch.where(mask[:, None], values[:, positions], gains[:, columns])
         if isinstance(collection[name], ActuatorBase):
             gains[:, columns] = updated

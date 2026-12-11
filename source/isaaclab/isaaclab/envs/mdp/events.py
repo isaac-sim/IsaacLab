@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Mapping
 from types import ModuleType
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 
@@ -661,6 +662,54 @@ class randomize_physics_scene_gravity(ManagerTermBase):
         self._impl(env, env_ids, gravity_distribution_params, operation, distribution)
 
 
+def actuator_gain_groups(collection: Mapping[str, Any]) -> dict[str, slice | torch.Tensor]:
+    """Return the joint indices of the actuator groups that have PD gains, by group name.
+
+    These are the implicit groups, whose gains the articulation keeps, the groups that Newton executes, whose gains
+    their drives keep, and the :class:`~isaaclab.actuators.IdealPDActuator` groups, which keep their own. Other groups,
+    such as actuator networks, have none.
+
+    Args:
+        collection: The articulation's actuators.
+
+    Returns:
+        The joint indices of each group with PD gains, in the collection's order.
+    """
+    from ...actuators import IdealPDActuator  # noqa: PLC0415
+
+    native_group_names = getattr(collection, "_native_group_names", set())
+    group_joint_indices = getattr(collection, "_group_joint_indices", None)
+    return {
+        name: group_joint_indices[name] if group_joint_indices is not None else actuator.joint_indices
+        for name, actuator in collection.items()
+        if name in native_group_names
+        or getattr(actuator, "is_implicit_model", False)
+        or isinstance(actuator, IdealPDActuator)
+    }
+
+
+def actuator_group_gains(collection: Mapping[str, Any], name: str, attr: Literal["kp", "kd"]) -> torch.Tensor:
+    """Return the live stiffness (``"kp"``) or damping (``"kd"``) of a group of :func:`actuator_gain_groups`.
+
+    Args:
+        collection: The articulation's actuators.
+        name: The group's name.
+        attr: ``"kp"`` for the stiffness, ``"kd"`` for the damping.
+
+    Returns:
+        The gains of the group's joints, of shape ``(num_instances, group joints)``: the actuator's own tensor, or a
+        copy of the drive's for groups that Newton executes.
+    """
+    from ...actuators import ActuatorBase  # noqa: PLC0415
+
+    actuator = collection[name]
+    if isinstance(actuator, ActuatorBase):
+        return actuator.stiffness if attr == "kp" else actuator.damping
+    from ...actuators.newton import read_group_parameter  # noqa: PLC0415
+
+    return read_group_parameter(collection, name, "drive", attr)
+
+
 class randomize_actuator_gains(ManagerTermBase):
     """Randomize the actuator gains in an articulation by adding, scaling, or setting random values.
 
@@ -695,37 +744,16 @@ class randomize_actuator_gains(ManagerTermBase):
         self.default_joint_stiffness = self.asset.data.joint_stiffness.torch.clone()
         self.default_joint_damping = self.asset.data.joint_damping.torch.clone()
 
-        # Ownership decides the gain source and write path per group: implicit groups are
-        # articulation-owned, Newton-executed groups are controller-owned (their mapping
-        # entries are the Newton actuator objects), and Lab explicit groups own their tensors.
-        from ...actuators import IdealPDActuator  # noqa: PLC0415
-
         collection = self.asset.actuators
         self._native_group_names = getattr(collection, "_native_group_names", set())
-        self._gain_actuators = {
-            name: actuator
-            for name, actuator in collection.items()
-            if name in self._native_group_names
-            or getattr(actuator, "is_implicit_model", False)
-            or isinstance(actuator, IdealPDActuator)
-        }
-        group_joint_indices = getattr(collection, "_group_joint_indices", None)
-        self._group_joint_indices = {
-            name: (group_joint_indices[name] if group_joint_indices is not None else actuator.joint_indices)
-            for name, actuator in self._gain_actuators.items()
-        }
+        self._group_joint_indices = actuator_gain_groups(collection)
+        self._gain_actuators = {name: collection[name] for name in self._group_joint_indices}
         self.default_actuator_stiffness: dict[str, torch.Tensor] = {}
         self.default_actuator_damping: dict[str, torch.Tensor] = {}
-        from ...actuators.newton import read_group_parameter  # noqa: PLC0415
-
         for name, actuator in self._gain_actuators.items():
             joint_ids = self._group_joint_indices[name]
-            if name in self._native_group_names:
-                stiffness = read_group_parameter(collection, name, "drive", "kp")
-                damping = read_group_parameter(collection, name, "drive", "kd")
-            else:
-                stiffness = actuator.stiffness
-                damping = actuator.damping
+            stiffness = actuator_group_gains(collection, name, "kp")
+            damping = actuator_group_gains(collection, name, "kd")
             if not getattr(actuator, "is_implicit_model", False):
                 # Explicit and Newton PD gains replace the zeroed solver gains in the defaults.
                 self.default_joint_stiffness[:, joint_ids] = stiffness

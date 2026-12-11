@@ -39,3 +39,6 @@
   scene data that captures, such as an environment's: one of the proposal and one of a control step, which each step
   replays. Its rejections stay on the device until the roll ends. Generator tasks must be safe to capture, as an
   environment's are; ``capture=False`` rolls them eagerly.
+* Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_actuator_gains` to resolve the actuator groups and their
+  gains through :func:`~isaaclab.envs.mdp.events.actuator_gain_groups` and
+  :func:`~isaaclab.envs.mdp.events.actuator_group_gains`, as MDP1 does.
