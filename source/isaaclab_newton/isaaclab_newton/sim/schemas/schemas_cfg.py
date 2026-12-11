@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import ClassVar, Literal
 
@@ -338,6 +339,30 @@ class NewtonCollisionCfg(CollisionFragment):
     ``newton:contactGap`` via ``NewtonCollisionAPI``. Set to ``-inf`` to use Newton's builder
     default. Range: [0, inf).
     """
+
+
+@configclass
+class MPMCollisionCfg(CollisionFragment):
+    """Per-shape MPM contact properties, authored before Newton imports and replicates the colliders.
+
+    Compose with :class:`NewtonCollisionCfg` in a spawner's ``collision_props`` slot, or target existing
+    colliders with :func:`~isaaclab.sim.schemas.apply_collision_properties`. The builder carries these
+    attributes through cloning and finalization; solvers only consume them.
+    """
+
+    _usd_namespace: ClassVar[str | None] = "newton:mpm"
+    _usd_camel_case: ClassVar[bool] = False
+
+    collider_margin: float | None = None
+    """Outward collision margin [m] for MPM particles only. Must be finite and non-negative.
+
+    Written to ``newton:mpm:collider_margin``. Leaves rigid-body contact margin and gap unchanged.
+    ``None`` leaves USD unchanged. Without an authored MPM margin, Newton uses the rigid shape's margin.
+    """
+
+    def validate_config(self) -> None:
+        if self.collider_margin is not None and (not math.isfinite(self.collider_margin) or self.collider_margin < 0):
+            raise ValueError("MPMCollisionCfg.collider_margin must be finite and non-negative.")
 
 
 @deprecated_schema_cfg(
