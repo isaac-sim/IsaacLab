@@ -135,6 +135,27 @@ alias.
 
 For combining visualizers, running headless, and other common use cases, see `Usage`_ below.
 
+.. _newton-viewer-workspace:
+
+Newton viewer workspace
+~~~~~~~~~~~~~~~~~~~~~~~
+
+The Newton visualizer provides a dockable viewport, scene explorer, inspector, console, and
+timeline. Start a packaged demo or example to browse compatible Isaac Lab programs in the
+**Examples** tab:
+
+.. code-block:: bash
+
+   uv run isaaclab demo newton-block-and-tackle --viz newton
+
+Choose a program under **Isaac Lab / Demos** or **Isaac Lab / Examples**. The current program
+closes and the selection opens in a new viewer window. **Restart** relaunches the current
+packaged program with its original arguments.
+
+Use the native transport to pause and single-step. Enable **Record history** in the timeline
+to scrub recorded OpenGL scene frames. The solver continues from its live state when you
+return to the newest frame. Isaac Lab's control inputs are read-only in the inspector.
+
 Visualizer presets
 ~~~~~~~~~~~~~~~~~~
 

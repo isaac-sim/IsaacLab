@@ -166,34 +166,29 @@ def _visualizer(visualizer_type: str) -> mock.Mock:
 
 
 def test_newton_gl_selector_omits_incompatible_programs():
-    """The selector must feature GL-compatible showcases and omit Kit-only programs."""
+    """List compatible showcases exactly once and leave other visualizers alone."""
     gl_visualizer = _visualizer("newton")
     rerun_visualizer = _visualizer("rerun")
     sim = mock.Mock(visualizers=[gl_visualizer, rerun_visualizer])
-    imgui = mock.Mock()
-    imgui.collapsing_header.return_value = True
-    imgui.tree_node.return_value = True
-    imgui.selectable.return_value = (False, False)
-    imgui.is_item_hovered.return_value = False
     program_browser = browser.ProgramBrowser({"demo": programs.DEMOS, "example": programs.EXAMPLES})
     program_browser.attach(sim)
     program_browser.attach(sim)
-    gl_visualizer.register_ui_callback.call_args.args[0](imgui)
 
-    labels = {call.args[0] for call in imgui.selectable.call_args_list}
-    gl_visualizer.register_ui_callback.assert_called_once()
-    assert gl_visualizer.register_ui_callback.call_args.kwargs == {"position": "panel"}
-    rerun_visualizer.register_ui_callback.assert_not_called()
-    assert "Zoo##demo:zoo" in labels
-    assert "Cables##example:cables" in labels
-    assert "G1 Terrain##example:g1-terrain" in labels
-    assert "Newton Dominoes##example:newton-dominoes" in labels
-    assert "Newton Dominoes##demo:newton-dominoes" not in labels
-    assert "H1 Locomotion##demo:h1-locomotion" in labels
-    assert "Pick And Place##demo:pick-and-place" not in labels
-    assert "Ppisp Camera##example:ppisp-camera" not in labels
-    assert "Haply Teleoperation##example:haply-teleoperation" not in labels
-    assert imgui.set_next_item_open.call_count == 2
+    gl_visualizer._configure_program_browser.assert_called_once()
+    rerun_visualizer._configure_program_browser.assert_not_called()
+    folders, _, _, _ = gl_visualizer._configure_program_browser.call_args.args
+    demos = dict(folders["Isaac Lab/Demos"])
+    examples = dict(folders["Isaac Lab/Examples"])
+    assert demos["newton-block-and-tackle"] == "demo:newton-block-and-tackle"
+    assert demos["zoo"] == "demo:zoo"
+    assert demos["h1-locomotion"] == "demo:h1-locomotion"
+    assert examples["cables"] == "example:cables"
+    assert examples["g1-terrain"] == "example:g1-terrain"
+    assert examples["newton-dominoes"] == "example:newton-dominoes"
+    assert "newton-dominoes" not in demos
+    assert "pick-and-place" not in demos
+    assert "ppisp-camera" not in examples
+    assert "haply-teleoperation" not in examples
 
 
 def test_programs_run_without_warp_backward_kernels(monkeypatch):
@@ -209,30 +204,44 @@ def test_programs_run_without_warp_backward_kernels(monkeypatch):
     assert observed == [False]
 
 
-def test_newton_gl_selector_switches_programs_after_script_returns(monkeypatch):
-    """A GL selection must restart with GL after the current program finishes."""
+@pytest.mark.parametrize(
+    ("restart", "next_args"),
+    [
+        (False, ["example", "g1-terrain", "--task", "platforms", "--viz", "newton"]),
+        (True, ["demo", "zoo", "--viz", "newton", "--device", "cuda:1"]),
+    ],
+)
+def test_newton_gl_selector_launches_after_current_program_returns(monkeypatch, restart, next_args):
+    """Selections use catalog arguments; restart preserves the current program's arguments."""
     visualizer = _visualizer("newton")
-    imgui = mock.Mock()
-    imgui.collapsing_header.return_value = True
-    imgui.tree_node.return_value = True
-    imgui.selectable.side_effect = lambda label, _selected: (label == "Cables##example:cables", False)
-    imgui.is_item_hovered.return_value = False
+    original_argv = sys.argv
+    finished = False
 
     def run_script(_path):
-        # Stand in for the program's simulation reset, which fires the launcher's callback.
+        nonlocal finished
         for callback in tuple(SimulationContext._reset_callbacks.values()):
             callback(mock.Mock(visualizers=[visualizer]))
-        visualizer.register_ui_callback.call_args.args[0](imgui)
+        _, select, restart_program, current = visualizer._configure_program_browser.call_args.args
+        assert current == "demo:zoo"
+        if restart:
+            restart_program()
+        else:
+            select("example:g1-terrain")
+        finished = True
+
+    def execv(executable, argv):
+        assert finished
+        assert not SimulationContext._reset_callbacks
+        assert sys.argv is original_argv
+        assert executable == sys.executable
+        assert argv == [sys.executable, "-m", "isaaclab", *next_args]
 
     monkeypatch.setattr(programs, "_run_script", run_script)
-    with mock.patch.object(programs.os, "execv") as execv:
-        cli.demo(["zoo", "--viz", "newton"])
+    with mock.patch.object(programs.os, "execv", side_effect=execv) as launch:
+        cli.demo(["zoo", "--viz", "newton", "--device", "cuda:1"])
 
     visualizer.request_close.assert_called_once_with()
-    assert not SimulationContext._reset_callbacks
-    execv.assert_called_once_with(
-        sys.executable, [sys.executable, "-m", "isaaclab", "example", "cables", "--viz", "newton"]
-    )
+    launch.assert_called_once()
 
 
 @pytest.mark.parametrize(

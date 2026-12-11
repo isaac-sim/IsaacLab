@@ -69,7 +69,7 @@ _RESET_CALLBACK_NAME = "isaaclab.programs"
 """Name of the simulation reset callback installed while a program runs."""
 
 _ISAACSIM = {"extras": ("isaacsim",), "required_modules": ("isaacsim",)}
-_OV = {"extras": ("ov",)}
+_OV = {"extras": ("ov",), "required_modules": ("ovphysx",)}
 _TETRAHEDRALIZATION = {"extras": ("tetrahedralization",), "required_modules": ("pytetwild",)}
 _TELEOP = {"extras": ("teleop",), "required_modules": ("isaaclab_teleop", "websockets")}
 
@@ -81,7 +81,7 @@ DEMOS = (
         "examples/demos/microduck_warehouse.py",
         "View the static MicroDuck Warehouse with renderer and camera presets.",
         extras=("ovrtx",),
-        newton_gl_args=None,
+        newton_gl_args=("renderer=newton_warp",),
     ),
     ProgramSpec("h1-locomotion", "examples/demos/h1_locomotion.py", "Control a trained H1 locomotion policy."),
     ProgramSpec(
@@ -90,13 +90,13 @@ DEMOS = (
         "Run SONIC walking over gravel and sand with Newton MPM or PhysX PBD.",
         extras=("isaacsim",),
         required_modules=("huggingface_hub", "onnxruntime"),
-        newton_gl_args=None,
     ),
     ProgramSpec(
         "nist",
         "examples/demos/nist.py",
         "Assemble ten randomized NIST parts with a pretrained policy.",
         extras=("ovrtx",),
+        required_modules=("ovrtx",),
     ),
     ProgramSpec(
         "pick-and-place",
@@ -317,7 +317,7 @@ def run_program(command: str, program: ProgramSpec, args: list[str] | None = Non
 
     from .program_browser import ProgramBrowser
 
-    browser = ProgramBrowser({"demo": DEMOS, "example": EXAMPLES})
+    browser = ProgramBrowser({"demo": DEMOS, "example": EXAMPLES}, (command, program))
     original_argv = sys.argv
     try:
         forwarded_args = list(args or [])
@@ -349,23 +349,16 @@ def run_program(command: str, program: ProgramSpec, args: list[str] | None = Non
                 screen.close()
     finally:
         sys.argv = original_argv
-    if browser.selected is not None:
+    if browser.restart_requested:
+        next_command, next_program, next_args = command, program, forwarded_args
+    elif browser.selected is not None:
         next_command, next_program = browser.selected
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os.execv(
-            sys.executable,
-            [
-                sys.executable,
-                "-m",
-                "isaaclab",
-                next_command,
-                next_program.name,
-                *(next_program.newton_gl_args or ()),
-                "--viz",
-                "newton",
-            ],
-        )
+        next_args = [*(next_program.newton_gl_args or ()), "--viz", "newton"]
+    else:
+        return
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execv(sys.executable, [sys.executable, "-m", "isaaclab", next_command, next_program.name, *next_args])
 
 
 def run_program_cli(command: str, catalog: tuple[ProgramSpec, ...], args: list[str] | None = None) -> None:

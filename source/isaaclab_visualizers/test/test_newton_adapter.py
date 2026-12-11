@@ -364,6 +364,7 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
     viewer.renderer = SimpleNamespace(is_key_down=lambda symbol: symbol == key.W)
 
     gui = ViewerGui.__new__(ViewerGui)
+    gui.workspace_enabled = False
     gui.ui = SimpleNamespace(
         is_available=True,
         is_capturing=lambda: True,
@@ -581,6 +582,7 @@ class _Viewer:
         self.show_contacts = False
         self.show_lidar_hits = False
         self.paused = False
+        self._workspace_enabled = False
         self.logged_state = None
         self.logged_contacts = None
         self.logged_arrows = None
@@ -592,6 +594,9 @@ class _Viewer:
         self.renderer = SimpleNamespace(window=SimpleNamespace(get_framebuffer_size=lambda: (640, 480)))
 
     def is_paused(self):
+        return self.paused
+
+    def is_rendering_paused(self):
         return self.paused
 
     def is_running(self):
@@ -1157,6 +1162,7 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
     sim = object.__new__(SimulationContext)
     sim.cfg = SimpleNamespace(visualizer_cfgs=[cfg], dt=0.01)
     sim._has_gui = False
+    sim._visualizers_started = False
     sim.get_setting = lambda name: False
     sim._physics_step_count, sim._backend_registry = 0, []
     sim.backend_manager = Mock(step=Mock(return_value=1))

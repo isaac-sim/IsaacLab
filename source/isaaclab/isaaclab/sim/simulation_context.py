@@ -606,6 +606,8 @@ class SimulationContext:
         # Block while the GUI timeline is paused so the entire training loop freezes.
         # See: https://github.com/isaac-sim/IsaacLab/issues/4279
         self._wait_while_paused()
+        if not self.is_running():
+            return
         self._physics_step_count += self.backend_manager.step()
         self.backend_manager.check_step()
         if render and self.is_rendering:
@@ -614,15 +616,24 @@ class SimulationContext:
     def _wait_while_paused(self) -> None:
         """Block while the timeline or a visualizer is paused, keeping the visualizers responsive."""
         self.backend_manager.wait_for_playing()
-        visualizers_to_remove = []
-        for viz in self._visualizers:
-            try:
-                while viz.is_training_paused() and viz.is_running():
-                    viz.step(0.0)
-            except Exception as exc:
-                logger.error("Error stepping visualizer '%s': %s", type(viz).__name__, exc)
-                visualizers_to_remove.append(viz)
-        self._remove_visualizers(visualizers_to_remove)
+        while self.is_running() and any(viz.is_training_paused() and viz.is_running() for viz in self._visualizers):
+            # Leave reset requests pending for the environment to restore task and policy state.
+            if (
+                self._reset_requested
+                or any(viz.is_reset_requested() for viz in self._visualizers)
+                or any(viz.consume_step_request() for viz in self._visualizers)
+            ):
+                break
+            visualizers_to_remove = []
+            # Every window needs a UI frame to generate its own transport requests.
+            for viz in self._visualizers:
+                try:
+                    if viz.is_running():
+                        viz.step(0.0)
+                except Exception as exc:
+                    logger.error("Error stepping visualizer '%s': %s", type(viz).__name__, exc)
+                    visualizers_to_remove.append(viz)
+            self._remove_visualizers(visualizers_to_remove)
 
     def after_replay(self, num_steps: int) -> None:
         """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed.

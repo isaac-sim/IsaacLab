@@ -52,7 +52,13 @@ def _visualizer(views) -> NewtonVisualizerBase:
     def set_camera(pos, pitch, yaw):
         camera.pos, camera.pitch, camera.yaw = pos, pitch, yaw
 
-    viz._viewer = SimpleNamespace(camera=camera, set_camera=set_camera, is_paused=lambda: False, world_offsets=None)
+    viz._viewer = SimpleNamespace(
+        camera=camera,
+        set_camera=set_camera,
+        is_paused=lambda: False,
+        is_rendering_paused=lambda: False,
+        world_offsets=None,
+    )
     viz._sim = SimpleNamespace(
         get_scene_data_provider=lambda: SimpleNamespace(get_interactive_scene=lambda: _Scene()),
         get_physics_step_count=lambda: 10,
@@ -173,14 +179,16 @@ def test_a_visualizer_reports_whether_it_declares_a_tracking_view():
     assert _visualizer([free, task]).has_tracking_view
 
 
-def test_the_tracking_camera_recording_keeps_its_last_frame_while_rendering_is_paused():
+@pytest.mark.parametrize(("rendering_paused", "expected_frame"), [(True, 4), (False, 9)])
+def test_the_tracking_camera_recording_respects_rendering_pause(rendering_paused, expected_frame):
     tracking = _view(TrackingCameraCfg(track_path="robot"))
     viz = _visualizer([_view(PerspectiveCameraCfg()), tracking])
     viz._sim.get_physics_step_count = lambda: 9
-    viz._viewer.is_paused = lambda: True
+    viz._viewer.is_paused = lambda: not rendering_paused
+    viz._viewer.is_rendering_paused = lambda: rendering_paused
     tracking.frame = SimpleNamespace(data=object(), timestamp=4)
     tracking.read_rgb = lambda step: step
-    assert viz.render_tracking_rgb_array() == 4
+    assert viz.render_tracking_rgb_array() == expected_frame
 
 
 def test_a_tracking_camera_follows_the_world_offset_the_viewer_draws_its_environment_at():

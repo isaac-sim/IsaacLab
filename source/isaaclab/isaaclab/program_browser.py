@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .programs import ProgramSpec
@@ -17,27 +17,33 @@ if TYPE_CHECKING:
 
 
 class ProgramBrowser:
-    """List packaged programs in Newton GL windows and remember the one the user picks.
+    """List packaged programs in Newton GL and request the next CLI launch."""
 
-    Picking a program closes the window, which ends the running program; the launcher then reads
-    :attr:`selected` to start the next one.
-    """
-
-    def __init__(self, catalogs: dict[str, tuple[ProgramSpec, ...]]) -> None:
+    def __init__(
+        self, catalogs: dict[str, tuple[ProgramSpec, ...]], current: tuple[str, ProgramSpec] | None = None
+    ) -> None:
         """Initialize the browser.
 
         Args:
             catalogs: Programs keyed by the CLI command that runs them, e.g. ``"demo"``. Programs
                 that cannot run with Newton GL or are missing optional modules are left out.
+            current: CLI command and program running in the viewer.
         """
         self.selected: tuple[str, ProgramSpec] | None = None
         """CLI command and program picked by the user, or None."""
-        self._catalogs = {
-            command: tuple(
-                program for program in catalog if program.newton_gl_args is not None and not program.missing_modules()
-            )
-            for command, catalog in catalogs.items()
-        }
+        self.restart_requested = False
+        """Whether the current program should restart after its simulation closes."""
+        self._programs: dict[str, tuple[str, ProgramSpec]] = {}
+        self._tree: dict[str, list[tuple[str, str]]] = {}
+        for command, catalog in catalogs.items():
+            category = f"Isaac Lab/{command.title()}s"
+            for program in catalog:
+                if program.newton_gl_args is None or program.missing_modules():
+                    continue
+                key = f"{command}:{program.name}"
+                self._programs[key] = (command, program)
+                self._tree.setdefault(category, []).append((program.name, key))
+        self._current = f"{current[0]}:{current[1].name}" if current is not None else None
         self._attached: set[int] = set()
 
     def attach(self, sim: SimulationContext) -> None:
@@ -49,28 +55,22 @@ class ProgramBrowser:
         for visualizer in sim.visualizers:
             if visualizer.cfg.backend.visualizer_type == "newton" and id(visualizer) not in self._attached:
                 self._attached.add(id(visualizer))
-                visualizer.register_ui_callback(self._render_callback(visualizer), position="panel")
+                visualizer._configure_program_browser(
+                    self._tree, self._select_callback(visualizer), self._restart_callback(visualizer), self._current
+                )
 
-    def _render_callback(self, visualizer: BaseVisualizer) -> Callable[[Any], None]:
-        """Return the ImGui callback that draws the program list in one window."""
+    def _select_callback(self, visualizer: BaseVisualizer) -> Callable[[str], None]:
+        def select(key: str) -> None:
+            if key in self._programs and self.selected is None and not self.restart_requested:
+                self.selected = self._programs[key]
+                visualizer.request_close()
 
-        def render(imgui: Any) -> None:
-            imgui.set_next_item_open(True, imgui.Cond_.appearing)
-            if not imgui.collapsing_header("Isaac Lab Programs"):
-                return
-            for command, catalog in self._catalogs.items():
-                if command == "demo":
-                    imgui.set_next_item_open(True, imgui.Cond_.appearing)
-                if imgui.tree_node(command.title() + "s"):
-                    for program in catalog:
-                        clicked, _ = imgui.selectable(
-                            f"{program.name.replace('-', ' ').title()}##{command}:{program.name}", False
-                        )
-                        if clicked and self.selected is None:
-                            self.selected = command, program
-                            visualizer.request_close()
-                        if imgui.is_item_hovered():
-                            imgui.set_tooltip(program.summary)
-                    imgui.tree_pop()
+        return select
 
-        return render
+    def _restart_callback(self, visualizer: BaseVisualizer) -> Callable[[], None]:
+        def restart() -> None:
+            if self.selected is None and not self.restart_requested:
+                self.restart_requested = True
+                visualizer.request_close()
+
+        return restart
