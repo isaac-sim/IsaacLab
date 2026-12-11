@@ -35,6 +35,9 @@ class OvPhysxBackendCfg(BackendCfg):
     device: str = MISSING
     """Normalized device: ``cpu`` or ``cuda:<index>``."""
 
+    use_environment_ids: bool = True
+    """Use native GPU clone IDs for isolation; disabled for composed USD policies."""
+
     cooked_collider_cache_dir: str | None = DEFAULT_COOKED_COLLIDER_CACHE_DIR
     """Cooked-collider cache location, fixed by the first runtime created in the process."""
 

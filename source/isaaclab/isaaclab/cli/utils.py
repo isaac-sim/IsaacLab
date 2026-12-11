@@ -30,8 +30,8 @@ _PYTHON_SCRIPT_ALIASES = {
 # ANSI colors.
 _ANSI_COLOR_RESET = "\033[0m"
 _ANSI_COLOR_INFO = "\033[36m"  # cyan
-_ANSI_COLOR_WARNING = "\033[33m"  # yellow
-_ANSI_COLOR_ERROR = "\033[31m"  # red
+_ANSI_COLOR_WARNING = "\033[1;93m"  # bold bright yellow, as in ColoredFormatter
+_ANSI_COLOR_ERROR = "\033[1;91m"  # bold bright red, as in ColoredFormatter
 _ANSI_COLOR_DEBUG = "\033[1;32m"  # bold green
 
 
@@ -132,19 +132,15 @@ def _colorize(text: str, color: str, stream: IO[str]) -> str:
     Returns:
         Colorized text when supported; otherwise the original text.
     """
-
+    # The CLI keeps its own copy of the color check, because it must load before the runtime dependencies of
+    # isaaclab.utils are installed.
     if os.environ.get("NO_COLOR"):
-        return f"{text}"
-
-    if os.environ.get("TERM") == "dumb":
-        return f"{text}"
-
-    color_supported = hasattr(stream, "isatty") and stream.isatty()
-
-    if not color_supported:
-        return f"{text}"
-    else:
-        return f"{color}{text}{_ANSI_COLOR_RESET}"
+        return text
+    if not os.environ.get("FORCE_COLOR") and (
+        os.environ.get("TERM") == "dumb" or not (hasattr(stream, "isatty") and stream.isatty())
+    ):
+        return text
+    return f"{color}{text}{_ANSI_COLOR_RESET}"
 
 
 def print_info(message: str, stream: IO[str] = sys.stdout) -> None:

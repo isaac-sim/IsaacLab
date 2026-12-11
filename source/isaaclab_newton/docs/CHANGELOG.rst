@@ -3,6 +3,44 @@ Changelog
 
 .. towncrier release notes start
 
+22.0.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added MJWarp capacity-overflow diagnostics in ``NewtonCfg.debug_mode`` that name the exhausted
+  ``nconmax``, ``njmax``, or collision-pipeline contact buffer, and each other MuJoCo Warp
+  overflow buffer, once per solver instance. Retained failures from every substep and checked them after
+  completed steps and outer CUDA graph replays.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed ``NewtonSolver.check_step(captured, debug)`` to ``check_step(debug)``; custom solvers must
+  remove the ``captured`` argument and capture guard because the manager checks only completed work. Changed
+  ``NewtonBackend.step()`` to return ``None`` rather than a capture flag. ``NewtonManager.step()`` now returns zero
+  during graph recording; outer graph callers must call ``SimulationContext.after_replay(num_steps)`` after every
+  replay, including the first. Backports require these caller updates alongside the diagnostics changes.
+* Changed :class:`~isaaclab_newton.actuators.DriveBam` to derive from Newton's
+  ``ActuatorControlBase`` and register as a ``ComponentKind.CONTROL`` component, following Newton
+  1.9's rename of actuator drives to actuator controls. Use ``actuator.control`` instead of
+  ``actuator.drive`` to reach a Newton actuator's BAM drive.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``margin_contact_area`` from :class:`~isaaclab_newton.physics.HydroelasticSDFCfg`.
+  Newton no longer accepts this option, so every hydroelastic configuration, including the default one,
+  raised a ``TypeError`` when the collision pipeline was built. Delete the argument from configurations
+  that set it.
+
+Fixed
+^^^^^
+
+* Fixed redundant Warp-NN compilation when Newton initializes neural actuators at different environment counts.
+
+
 21.0.2 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~~
 

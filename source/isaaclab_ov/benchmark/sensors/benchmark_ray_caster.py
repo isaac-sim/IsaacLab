@@ -149,7 +149,7 @@ def main() -> None:
                 ),
             )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

@@ -78,7 +78,7 @@ def main() -> None:
         scene_cfg = ContactSensorBenchmarkSceneCfg(
             num_envs=args_cli.num_envs, env_spacing=2.0, lazy_sensor_update=False
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

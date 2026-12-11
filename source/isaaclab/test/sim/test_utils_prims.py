@@ -196,6 +196,31 @@ def test_usd_reference_units(
     assert properties.GetMassAttr().Get() == 2000.0
 
 
+def test_usd_reference_into_stage_without_units(tmp_path):
+    """Refuse a metre file in a stage without authored units, which USD reads as centimeters; keep unitless files."""
+    metre_path, unitless_path = str(tmp_path / "marker.usda"), str(tmp_path / "unitless.usda")
+    for usd_path in (metre_path, unitless_path):
+        file_stage = Usd.Stage.CreateNew(usd_path)
+        if usd_path == metre_path:
+            UsdGeom.SetStageMetersPerUnit(file_stage, 1.0)
+        file_stage.SetDefaultPrim(UsdGeom.Xform.Define(file_stage, "/Marker").GetPrim())
+        UsdGeom.Cube.Define(file_stage, "/Marker/Arrow")
+        file_stage.Save()
+
+    def size(prim):
+        bound = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_]).ComputeWorldBound(prim)
+        return bound.ComputeAlignedRange().GetSize()[0]
+
+    bare_stage, private_stage = Usd.Stage.CreateInMemory(), sim_utils.create_new_stage(set_current=False)
+    with pytest.raises(ValueError, match="centimeters"):
+        sim_utils.add_usd_reference("/Marker", metre_path, stage=bare_stage)
+    assert size(sim_utils.add_usd_reference("/Unitless", unitless_path, stage=bare_stage)) == pytest.approx(2.0)
+    # the refusal leaves no prim behind, so the error's remedy works on the same stage
+    UsdGeom.SetStageMetersPerUnit(bare_stage, 1.0)
+    assert size(sim_utils.create_prim("/Marker", usd_path=metre_path, stage=bare_stage)) == pytest.approx(2.0)
+    assert size(sim_utils.add_usd_reference("/Marker", metre_path, stage=private_stage)) == pytest.approx(2.0)
+
+
 @pytest.mark.parametrize(
     "input_type",
     ["list", "tuple", "numpy", "torch_cpu", "torch_cuda"],

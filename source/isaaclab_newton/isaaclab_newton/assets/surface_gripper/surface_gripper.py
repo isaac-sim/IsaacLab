@@ -193,11 +193,15 @@ class SurfaceGripper(BaseSurfaceGripper):
 
     is_graphable = True
 
-    def __init__(self, cfg: SurfaceGripperCfg, *, sim: SimulationContext | None = None) -> None:
-        """Register native binding before the first simulation reset captures solver graphs."""
+    def __init__(self, cfg: SurfaceGripperCfg, sim: SimulationContext) -> None:
+        """Register native binding before the first simulation reset captures solver graphs.
+
+        Args:
+            cfg: A configuration instance.
+            sim: The simulation the gripper belongs to.
+        """
         validate(cfg)
         self.cfg = clone(cfg)
-        sim = SimulationContext.instance() if sim is None else sim
         self._manager: NewtonManager = sim.backend_manager
         for name, value in (
             ("max_grip_distance", cfg.max_grip_distance),
@@ -224,8 +228,8 @@ class SurfaceGripper(BaseSurfaceGripper):
         self._tool_pattern = re.compile(expand_env_regex_ns(cfg.prim_path, template))
         self._target_pattern = re.compile(expand_env_regex_ns(cfg.target_prim_path, template))
         self._model = None
-        self._ready_handle = self._manager.register_callback(
-            self._queue_binding, PhysicsEvent.PHYSICS_READY, name="surface_gripper_solver_init"
+        self._manager.register_callback(
+            self._queue_binding, PhysicsEvent.PHYSICS_READY, name="surface_gripper_solver_init", owner=self
         )
 
     @property
@@ -370,14 +374,12 @@ class SurfaceGripper(BaseSurfaceGripper):
         wp.copy(self._previous.pad_engaged_bs, self._current.pad_engaged_bs)
 
     def close(self) -> None:
-        """Detach callbacks before the model is released; safe to call twice."""
-        self._ready_handle.deregister()
-        self._manager.unregister_solver_init_callback(self._bind)
-        self._manager.unregister_state_force_callback(self._apply)
+        """End the gripper's callbacks and step hooks before the model is released; safe to call twice."""
+        self._manager.deregister_owner(self)
         self._model = None
 
     def _queue_binding(self, _event: Any) -> None:
-        self._manager.register_solver_init_callback(self._bind)
+        self._manager.register_solver_init_callback(self._bind, owner=self)
 
     def _bind(self) -> None:
         model = self._manager.backend.model
@@ -469,7 +471,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         # Solver and environment captures may first encounter different operations.
         for kernel in (make_reset_pads(), make_apply_commands(), make_update_engagement()):
             wp.load_module(module=kernel.module, device=model.device)
-        self._manager.register_state_force_callback(self._apply)
+        self._manager.register_state_force_callback(self._apply, owner=self)
 
     def _update_seals(self, state: State, mask: wp.array | None = None) -> None:
         gripper = self._gripper

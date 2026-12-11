@@ -3,9 +3,9 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Fabric prim tagging, selections, and view-to-slot mapping shared by the backend frame views.
+"""Fabric prim tagging, selections, and view-to-slot mapping for ``FabricFrameView``.
 
-Internal to those views; nothing here is part of the public :mod:`isaaclab.sim.views` API.
+Internal to that view; nothing here is part of the public :mod:`isaaclab.sim.views` API.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def _parent_path(prim_path: str) -> str:
 
 
 class FabricXformSelection:
-    """Tagged Fabric selections over a set of prims and their parents, shared by the backend views.
+    """Tagged Fabric selections over a set of prims and their parents, used by ``FabricFrameView``.
 
     Three selections -- child read-only, child read-write, and parent world -- live for the
     instance's lifetime, keyed on a path-derived index attribute so their size follows the view
@@ -57,7 +57,6 @@ class FabricXformSelection:
         device: str,
         *,
         owner: str,
-        skip_missing_prims: bool = False,
     ):
         """Tag the prims, build the selections, and allocate the mapping buffers.
 
@@ -65,8 +64,6 @@ class FabricXformSelection:
             prim_paths: Prim paths to select, in the owner's view order.
             device: Warp device for the index and slot buffers.
             owner: Owning class name, used in error messages and the attribute namespace.
-            skip_missing_prims: Whether prims absent from the Fabric stage are dropped instead of
-                raising, as reported by :attr:`kept_indices`.
 
         Raises:
             RuntimeError: If a required prim is missing from the Fabric stage.
@@ -97,12 +94,7 @@ class FabricXformSelection:
             else None
         )
 
-        if skip_missing_prims:
-            self.kept_indices = [i for i, path in enumerate(prim_paths) if self.stage.GetPrimAtPath(path).IsValid()]
-            self._prim_paths = [prim_paths[i] for i in self.kept_indices]
-        else:
-            self.kept_indices = list(range(len(prim_paths)))
-            self._prim_paths = list(prim_paths)
+        self._prim_paths = list(prim_paths)
         self.count = len(self._prim_paths)
 
         # Name the index attributes after the ordered prim paths, never after the instance: Fabric
