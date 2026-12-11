@@ -208,7 +208,7 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
     # A use of several world configs has an op per params, bindings, and worlds: one that the previous MDP had, with
     # the same hooks, keeps its state, with the host objects of its Python hooks, such as what its init hook built.
     def bound(op: TermOp) -> tuple:
-        return op.use, op.params, op.inputs, op.writes, op.worlds, op.compute, op.update, op.reset, op.init
+        return op.use, op.params, op.inputs, op.writes, op.worlds, op.compute, op.update, op.reset, op.init, op.external
 
     uses = [(bound(op), op.name) for op in previous.term_ops]
     for op in mdp.term_ops:

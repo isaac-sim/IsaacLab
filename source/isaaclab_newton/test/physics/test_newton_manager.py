@@ -1321,12 +1321,17 @@ def _two_solver_configs() -> list[tuple[NewtonCfg, int]]:
 def test_backends_with_different_solvers_step_side_by_side(device, execution):
     """Each backend advances only its own model and matches a backend stepped alone.
 
-    An outer capture records each backend's step without running it or capturing a graph of its own. On the CPU,
-    both captures use Warp's CPU graph capture.
+    An outer capture records each backend's step without running it, and the backend releases the graph that it
+    captured of its own step before. On the CPU, both captures use Warp's CPU graph capture.
     """
     captured = execution != "eager"
     pair = [_pendulums(cfg, decimation, device, captured=captured) for cfg, decimation in _two_solver_configs()]
     alone = [_pendulums(cfg, decimation, device) for cfg, decimation in _two_solver_configs()]
+    if execution == "outer_capture":
+        for backend, reference in zip(pair, alone, strict=True):
+            backend.step()
+            reference.step()
+            assert backend.graphs
     start = [backend.state_0.joint_q.numpy().copy() for backend in pair]
     steps = [backend.step for backend in pair]
     if execution == "outer_capture":

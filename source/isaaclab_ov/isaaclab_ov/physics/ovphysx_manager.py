@@ -391,7 +391,6 @@ class OvPhysxManager(PhysicsManager):
             self._clone_recipes,
             full_stage,
             plan,
-            friction_replacements=self._cfg.legacy_joint_friction_replacements,
             filter_render_only=shared_scene is not None,
             preserve_physics_ancestors=shared_scene is not None,
             # The live stage already isolates worlds unless the policy must be compiled into the export.

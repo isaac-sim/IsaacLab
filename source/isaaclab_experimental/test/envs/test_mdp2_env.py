@@ -7,6 +7,7 @@
 
 import importlib.util
 import math
+import threading
 import weakref
 from dataclasses import replace
 from pathlib import Path
@@ -21,6 +22,7 @@ from isaaclab_experimental.envs import (
     MDP2EnvCfg,
     MDP2RLEnv,
     MDP2RLEnvCfg,
+    MDP2SplitEnv,
     ResetStep,
     Stage,
     Step,
@@ -386,6 +388,93 @@ def test_captured_steps_match_eager_steps_and_the_torch_backend():
     for captured_step, eager_step in zip(torch_run, torch_eager_run):
         for key, value in captured_step.items():
             assert torch.equal(value, eager_step[key])
+
+
+def test_split_env_steps_groups_on_their_own():
+    """The groups of a split environment step when asked, as an environment of their task alone does, and otherwise
+    stay as they are. A group may wait for an external term, and be used on its own, while the others replay their
+    graphs."""
+    seen = []
+
+    def watch(joint_pos):
+        seen.append(joint_pos.clone())
+        return joint_pos[:, 0]
+
+    cfg = cartpole_cfg()
+    cfg.seed = 3
+    watched = mdp2.Quantity(mdp2.ExternalTerm(compute=watch, shape=("worlds",)), inputs={"joint_pos": robot.joint_pos})
+    # The groups may differ in what a step does not return, such as the rewards that their episodes log.
+    rarely_task = replace(
+        cfg.task,
+        quantities={**cfg.task.quantities, "watched": replace(watched, record=True)},
+        rewards={**cfg.task.rewards, "again": next(iter(cfg.task.rewards.values()))},
+    )
+    cfg.task = mdp2.split(often=cfg.task, rarely=rarely_task)
+    # The groups write the rows of the same results, so they must agree in what a row holds.
+    policy = rarely_task.observations["policy"]
+    wider = {**rarely_task.observations, "policy": {**policy, "again": next(iter(policy.values()))}}
+    mismatched = mdp2.split(often=rarely_task, rarely=replace(rarely_task, observations=wider))
+    with pytest.raises(ValueError, match="'rarely' differs from 'often'"):
+        MDP2SplitEnv(replace(cfg, task=mismatched))
+
+    generator = torch.Generator(device="cuda:0").manual_seed(0)
+    actions = [2.0 * torch.rand(NUM_ENVS, 1, device="cuda:0", generator=generator) - 1.0 for _ in range(8)]
+    # The second group first steps once the first replays its graph, and then captures its own.
+    both = (3, 5, 6)
+    env = MDP2SplitEnv(cfg)
+    try:
+        often, rarely = env.rows["often"], env.rows["rarely"]
+        assert (often, rarely) == (slice(0, 8), slice(8, 16))
+        observations, _ = env.reset()
+        with pytest.raises(KeyError):  # Before any group takes its actions
+            env.step(actions[0], groups=["often", "never"])
+        assert not env.groups["often"].actions.torch.any()
+        history = []
+        for k, action in enumerate(actions):
+            held = observations["policy"][rarely].clone()
+            state = env.groups["rarely"].scene["robot"].data.joint_pos.torch.clone()
+            observations, rewards, _, _, extras = env.step(
+                action, groups=["often", "rarely"] if k in both else ["often"]
+            )
+            assert extras["stepped"].tolist() == [True] * 8 + [k in both] * 8
+            if k not in both:
+                assert torch.equal(observations["policy"][rarely], held)
+                assert torch.equal(env.groups["rarely"].scene["robot"].data.joint_pos.torch, state)
+            else:
+                # The group's graphs write its rows of the results, also those captured after its task changed.
+                assert not torch.equal(observations["policy"][rarely], held)
+            history.append((observations["policy"][often].clone(), rewards[often].clone()))
+            if k == 4:
+                # A group restarts on its own, after another group stepped last.
+                env.groups["rarely"].update_task(env.groups["rarely"].cfg.task)
+                assert not env.groups["rarely"].episode_length_buf.any()
+        assert [group.common_step_counter for group in env.groups.values()] == [8, 3]
+        # The external term waits between two graphs of its group, once per step, with its group's worlds.
+        assert [group.num_graphs for group in env.groups.values()] == [1, 2]
+        assert [tuple(joint_pos.shape) for joint_pos in seen] == [(8, 2)] * 3
+        # A task that no longer fits the rows is rejected, and the group keeps the task it had.
+        group = env.groups["rarely"]
+        kept = group.mdp
+        with pytest.raises(ValueError, match="'rarely' differs from 'often'"):
+            group.update_task(replace(group.cfg.task, subtasks={"rarely": mismatched.subtasks["rarely"]}))
+        assert group.mdp is kept
+    finally:
+        env.close()
+
+    # The first group's task alone, with the group's seed and actions.
+    cfg = cartpole_cfg()
+    cfg.seed = 3
+    cfg.scene.num_envs = 8
+    cfg.task = mdp2.split(often=cfg.task)
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        for action, (policy, rewards) in zip(actions, history):
+            observations, alone_rewards, _, _, _ = env.step(action[:8])
+            torch.testing.assert_close(observations["policy"], policy, atol=1e-4, rtol=0.0)
+            torch.testing.assert_close(alone_rewards, rewards, atol=1e-4, rtol=0.0)
+    finally:
+        env.close()
 
 
 @pytest.mark.parametrize("task_worlds", [None, [12, 4]])
@@ -841,9 +930,21 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
     # The cameras render after the resets, so the other terms would see the last step's images.
     image_sum = mdp2.Term(torch=lambda image: image.float().sum(dim=(1, 2, 3)))
     reward = mdp2.Reward(image_sum, inputs={"image": mdp2.Entity("camera").rgb})
-    with pytest.raises(ValueError, match="only observations may read cameras"):
+    with pytest.raises(ValueError, match="only observations and external actions may read cameras"):
         MDP2RLEnv(replace(cfg, task=replace(cfg.task, rewards={**cfg.task.rewards, "image": reward})))
     cfg.step = [Step.PHYSICS, Step.EVALUATE, Step.RESET, Step.RENDER, Step.OBSERVE]
+    # An external action may read a camera, such as an agent that acts on images: it sees the frames of the last
+    # step. This one never has a result, so the caller's actions stay.
+    seen = []
+    agent = mdp2.ExternalTerm(
+        compute=lambda image: seen.append(image),
+        shape=("worlds", 0),
+        on_missing=mdp2.OnMissing.HOLD,
+        executor=mdp2.Executor.INLINE,
+    )
+    cfg.task.actions["agent"] = mdp2.Action(
+        agent, inputs={"image": mdp2.Entity("camera").rgb}, outputs={"cart": mdp2.actions.joint_effort}
+    )
     budget = NUM_ENVS + 4
     cfg.episode_budget = budget
     env = MDP2RLEnv(cfg)
@@ -856,7 +957,9 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes():
         first = {name: image.clone() for name, image in observations["cameras"].items()}
         images, frames = [], []
         for step in range(13):
+            rendered = env.scene.sensors["camera"].data.output["rgb"].torch.clone()
             observations, *_ = env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+            assert torch.equal(seen[-1], rendered)
             if step >= 9:
                 images.append({name: image.clone() for name, image in observations["cameras"].items()})
                 frames.append(env.scene.sensors["camera"].data.output["rgb"].torch.permute(0, 3, 1, 2) / 255.0 - 0.5)
@@ -1144,5 +1247,70 @@ def test_tunables_switches_stages_variations_and_control_actions_run_in_the_capt
         env.step(actions)  # The switch turned off at the end of the step before
         assert (env.transition.reward_terms.torch[:, pole_vel_term] == 0.0).all()
         assert env.state.revision.torch.tolist() == [2] * NUM_ENVS
+    finally:
+        env.close()
+
+
+def test_external_terms_hold_inside_the_graph_wait_between_graphs_and_post_to_the_step():
+    """A holding external term adds no graph to the captured step and a waiting one splits it; a function that a worker
+    posts runs where the next step starts, in the thread that steps; closing the environment stops the workers."""
+    posted = []
+
+    def double(joint_pos, post):
+        asked = env.common_step_counter
+        post(lambda env: posted.append((asked, env.common_step_counter, threading.current_thread())))
+        return 2.0 * joint_pos
+
+    graphs = {}
+    for missing in (mdp2.OnMissing.HOLD, mdp2.OnMissing.WAIT):
+        cfg = cartpole_cfg()
+        term = mdp2.ExternalTerm(compute=double, shape=("worlds", "joints"), on_missing=missing)
+        cfg.task.observations["model"] = {"double": mdp2.Observation(term, inputs={"joint_pos": robot.joint_pos})}
+        env = MDP2RLEnv(cfg)
+        try:
+            env.reset()
+            joint_pos = env.scene["robot"].data.joint_pos.torch
+            for _ in range(4):
+                observations, *_ = env.step(torch.ones(NUM_ENVS, 1, device=env.device))
+                if missing is mdp2.OnMissing.WAIT:
+                    # The observation is of the state that the replayed step reached.
+                    assert torch.equal(observations["model"], 2.0 * joint_pos)
+            assert env.is_captured
+            graphs[missing] = env.num_graphs
+            (worker,) = env._external
+        finally:
+            env.close()
+        assert not worker._thread.is_alive()
+    assert graphs == {mdp2.OnMissing.HOLD: 1, mdp2.OnMissing.WAIT: 2}
+    assert posted and all(thread is threading.main_thread() for _, _, thread in posted)
+    # A waiting term computes within a step, so what it posts there runs in the next one.
+    assert [ran - asked for asked, ran, _ in posted[-3:]] == [1, 1, 1]
+
+
+def test_external_action_waits_before_the_captured_physics():
+    """An external action that waits does so where the step starts, so the step stays one graph, and its result is
+    the action of that step: the task's action scales it, and it drives the physics."""
+    frames = {"count": 0}
+
+    def device(joint_pos):
+        frames["count"] += 1
+        if frames["count"] % 2:  # Every other poll has no valid frame
+            return None
+        return torch.full((NUM_ENVS, 1), 0.5, device=joint_pos.device)
+
+    cfg = cartpole_cfg()
+    term = mdp2.ExternalTerm(compute=device, shape=("worlds", 0), executor=mdp2.Executor.INLINE)
+    cfg.task.actions["teleop"] = mdp2.Action(
+        term, inputs={"joint_pos": robot.joint_pos}, outputs={"cart": mdp2.actions.joint_effort}
+    )
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        for _ in range(4):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert env.is_captured and env.num_graphs == 1 and frames["count"] == 8
+        assert (env.state.actions.torch == 0.5).all()  # The last action is the device's, as a policy's would be
+        assert (env.scene["robot"].data.joint_effort_target.torch[:, 0] == 50.0).all()
+        assert (env.scene["robot"].data.joint_vel.torch[:, 0] > 0.0).all()  # The carts are pushed
     finally:
         env.close()

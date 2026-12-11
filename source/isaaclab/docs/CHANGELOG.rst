@@ -3,6 +3,140 @@ Changelog
 
 .. towncrier release notes start
 
+55.0.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added batched quaternion and tensor ``tau`` support to :func:`~isaaclab.utils.math.quat_slerp`, now composed from
+  :func:`~isaaclab.utils.math.quat_box_minus` and :func:`~isaaclab.utils.math.quat_box_plus`.
+* Added the ``set_current`` argument to :func:`~isaaclab.sim.utils.stage.create_new_stage`.
+  ``create_new_stage(set_current=False)`` builds a Z-up stage in metres and kilograms that leaves the current stage
+  and the USD stage cache unchanged, for a stage a component builds for itself.
+* Added :class:`~isaaclab.physics.OwnedCallback`, a registered callback that ends with an explicit owner without
+  keeping it alive: the owner and its own methods are held weakly, any other callable until the owner ends.
+* Added :meth:`~isaaclab.physics.PhysicsManager.deregister_owner` to end every registration of an owner when it is
+  removed or closed, and :meth:`~isaaclab.physics.PhysicsManager.end_freed_owners` to end the registrations of freed
+  owners at a safe point. Dispatch, registration and the Newton step call it.
+* Added :attr:`~isaaclab.scene.InteractiveSceneCfg.collision_filter` and
+  :class:`~isaaclab.physics.CollisionGroupCfg` to declare collider relationships with whole-path selectors
+  and symmetric deny or allow group rules. The physics backend applies them during scene assembly;
+  standalone workflows pass them to :class:`~isaaclab.cloner.ReplicateSession` or
+  :func:`~isaaclab.cloner.replicate`.
+* Added :mod:`isaaclab.physics.usd_collision_filter`, which compiles scene groups, authored USD collision
+  groups, and environment isolation into standard USD collision groups for backends that read them.
+  Authored groups follow standard ``UsdPhysics`` semantics, including merge groups and
+  ``physics:invertFilteredGroups``.
+
+Changed
+^^^^^^^
+
+* Changed :func:`~isaaclab.actuators.newton.read_group_parameter` and
+  :func:`~isaaclab.actuators.newton.write_group_parameter` to index the Newton actuator's parameter arrays
+  directly, so a write touches only the addressed environments and joints instead of gathering and scattering
+  every joint of every environment through Newton's selection API.
+* **Breaking:** Changed :class:`~isaaclab.actuators.newton.adapter.NewtonActuatorSelection` to carry the DOF of
+  every joint (``joint_dof_indices``) instead of ``view`` and ``joint_user_to_backend_indices``. Custom
+  :meth:`~isaaclab.actuators.ActuatorControl.finalize_native_actuators` implementations should return
+  ``NewtonActuatorSelection(actuators=..., joint_dof_indices=...)``.
+* **Breaking:** Changed :func:`~isaaclab.sim.utils.prims.add_usd_reference` to raise a :class:`ValueError` when the
+  stage authors no ``metersPerUnit``, which USD reads as centimeters, and the referenced file is in other units,
+  instead of scaling the file by that fallback. Create a stage holding metres with
+  :func:`~isaaclab.sim.utils.stage.create_new_stage`, or author the stage's units with
+  :func:`pxr.UsdGeom.SetStageMetersPerUnit`.
+* Changed :meth:`~isaaclab.physics.PhysicsManager.register_callback` to take an explicit ``owner``. The registration
+  ends at the next safe point after the owner is freed, or through
+  :meth:`~isaaclab.physics.PhysicsManager.deregister_owner`; without an owner it lasts until it is deregistered.
+  Assets, sensors, managers and the scene register with ``owner=self``.
+* Changed ``ArticulationActuatorControl`` to hold its articulation weakly, since the articulation owns its control.
+  Backends pass the articulation itself.
+* Changed assets and sensors to restore their current debug visualization when they initialize again, instead of
+  resetting it to ``cfg.debug_vis``.
+* **Breaking:** Changed ``VisMarkerRegistry.add_debug_vis_callback`` to keep one registration per owner and return
+  nothing, and ``VisMarkerRegistry.clear_debug_vis_callback`` to find the registration by its owner. Owners do not
+  store a ``_debug_vis_handle``; call ``add_debug_vis_callback(owner)`` and ``clear_debug_vis_callback(owner)``.
+* **Breaking:** Changed :class:`~isaaclab.scene.InteractiveScene`, :class:`~isaaclab.assets.AssetBase`,
+  :class:`~isaaclab.sensors.SensorBase` and every asset and sensor to take the simulation they belong to as a
+  required constructor argument, and the scene to pass its simulation to every entity it builds. They no longer look
+  up ``SimulationContext.instance()``. Pass the simulation context after the configuration:
+  ``InteractiveScene(cfg, sim)``, ``Articulation(cfg, sim)`` or ``instantiate(cfg, sim)``; subclasses take ``sim``
+  after ``cfg`` and forward it to ``super().__init__(cfg, sim)``. :class:`~isaaclab.assets.Asset`, the scene and
+  sensors author on ``sim.stage`` instead of the current stage.
+* Changed the console output of Isaac Lab without Kit to print warnings in yellow and errors in red on a terminal,
+  so that they stand out from the output of native libraries. Redirected output stays plain. The ``NO_COLOR``
+  environment variable turns the colors off, and ``FORCE_COLOR`` turns them on for output such as CI logs.
+* Changed :class:`~isaaclab.utils.logger.ColoredFormatter` and the ``isaaclab`` CLI to print warnings and errors in the
+  bold bright yellow and red of the native Omniverse logs. The normal yellow and red were hard to see next to them.
+* Changed cloning to always isolate cloned worlds while the scene is assembled. Assets declared outside the
+  environment namespace collide with every world; put interacting assets in one world.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated the ``axis_angle`` argument of :func:`~isaaclab.utils.math.interpolate_rotations`. It has no effect
+  because axis-angle interpolation and SLERP follow the same geodesic.
+* Deprecated ``InteractiveSceneCfg.filter_collisions``, ``InteractiveScene.filter_collisions()``,
+  ``isaaclab.cloner.filter_collisions()``, ``AssetBaseCfg.collision_group``, and
+  ``TerrainImporterCfg.collision_group``. They are ignored: cloned worlds are always isolated during assembly.
+  Declare other collider relationships with :attr:`~isaaclab.scene.InteractiveSceneCfg.collision_filter`.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``isaaclab.actuators.newton.adapter.LightArticulationView``, which borrowed private
+  Newton selection internals to serve actuator parameter access on PhysX and OVPhysX. Return
+  ``NewtonActuatorSelection(actuators=..., joint_dof_indices=...)`` without a view instead.
+* **Breaking:** Removed the ``__del__`` methods of :class:`~isaaclab.assets.AssetBase`,
+  :class:`~isaaclab.sensors.SensorBase`, :class:`~isaaclab.managers.ManagerBase`,
+  :class:`~isaaclab.managers.ActionTerm` and :class:`~isaaclab.managers.CommandTerm`, which only ended registrations
+  that end with their owner. Subclasses drop their ``super().__del__()`` calls.
+* **Breaking:** Removed ``PhysicsManager.safe_callback_invoke`` and the ``wrap_weak_ref`` argument of
+  :meth:`~isaaclab.physics.PhysicsManager.register_callback`. Register the callback with ``owner=`` instead; the PhysX
+  manager stores the exceptions of the callbacks it subscribes.
+* Removed the Kit environment windows and widgets: the ``isaaclab.envs.ui`` and ``isaaclab.ui.widgets`` modules,
+  the ``ui_window_class_type`` field of the environment configs, and the ``manager_visualizers`` attribute of the
+  environments. Live plots in the Newton, Rerun and Viser visualizers are unchanged.
+* Removed the ``kit`` visualizer type: ``--viz kit``, the ``viz:kit`` video source and the ``kit`` choice of
+  :class:`~isaaclab.benchmark.BenchmarkLauncherConfig` visualizers. Use ``--viz newton`` and ``viz:newton``.
+* Removed livestreaming: the ``livestream`` launcher argument, the ``LIVESTREAM`` environment variable and the
+  ``livestream`` field of :class:`~isaaclab.benchmark.BenchmarkLauncherConfig`. Use the Rerun or Viser visualizer
+  for remote viewing.
+* Removed animation recording: the ``animation_recording``, ``animation_recording_start_time`` and
+  ``animation_recording_stop_time`` fields of :class:`~isaaclab.benchmark.BenchmarkLauncherConfig` and
+  ``PhysicsManager.supports_anim_recording``. It needed the windowed Kit app.
+
+Fixed
+^^^^^
+
+* Fixed :func:`~isaaclab.utils.math.interpolate_rotations` discarding the start rotation ``R1`` when the rotation
+  angle is below ``0.05`` radians.
+* Fixed :func:`~isaaclab.utils.datasets.resample_motion` leaving non-unit root quaternions unnormalized during SLERP
+  resampling, and fixed :class:`~isaaclab.utils.datasets.MotionLibrary` rejecting 1-element NPZ ``fps`` arrays under
+  NumPy 2 or floating-point equivalent ``target_fps`` values.
+* Fixed Newton-native neural actuators on PhysX and OVPhysX running their network up to about twice as slowly at large
+  environment counts. Their Warp-NN kernels adapt to the actuator count again, and compile without libmathdx GEMMs so
+  that a new environment count still compiles quickly.
+* Fixed :class:`~isaaclab.controllers.DifferentialIKController` joint-limit avoidance returning NaN targets for
+  every joint when a controlled joint has infinite limits, such as a continuous joint on PhysX; such joints now get
+  no direct centering term of their own.
+* Raised the Transformers pin to 5.17.0, the Hydra minimum to 1.4.0rc3, and the locked certifi to 2026.11.20 and
+  Tokenizers to 0.23.3 to pick up upstream security fixes.
+* Raised the locked TensorDict to 0.15.7 and TorchRL to 0.15.0, which removes orjson from the environment.
+* Fixed headless Kit visualizers creating an unused Newton visualization marker backend.
+* Fixed removed rigid objects, articulations, rigid object collections and actuator collections staying alive, with
+  their GPU buffers, until a cyclic garbage collection, and removed entities keeping their physics callbacks and
+  initializing again on the next reset.
+* Fixed :func:`~isaaclab.utils.logger.configure_logging` writing ANSI color codes into redirected output, both in the
+  log records and in the "Logging to file" banner. It now prints in color only on a terminal.
+* Fixed the deprecation warnings of ``rerender_on_reset`` containing ANSI color codes, which reached log files and
+  pipes. The console logging now colors warnings itself.
+* Removed decorative ANSI colors from standalone benchmark, installation, training, and Docker scripts.
+* Fixed a deprecated ``ViewerCfg`` that only overrides ``cam_prim_path`` resetting the configured visualizer view.
+* Fixed the docstring of the deprecated ``max_effort`` alias on :class:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg`,
+  which named 3.2 as its removal release. The alias is removed in 4.0, as its deprecation warning states.
+
+
 54.0.0 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~~
 
