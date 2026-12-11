@@ -14,12 +14,20 @@ The following classes are part of the public :mod:`isaaclab.physics` API.
    :nosignatures:
 
    CallbackHandle
+   CollisionGroupCfg
+   OwnedCallback
    PhysicsCfg
    PhysicsEvent
    PhysicsManager
-   PhysxAutoCfg
 
 .. autoclass:: CallbackHandle
+   :show-inheritance:
+
+.. autoclass:: CollisionGroupCfg
+   :members:
+   :exclude-members: __init__
+
+.. autoclass:: OwnedCallback
    :show-inheritance:
 
 .. autoclass:: PhysicsCfg
@@ -30,7 +38,4 @@ The following classes are part of the public :mod:`isaaclab.physics` API.
    Physics simulation lifecycle events shared by all physics backends.
 
 .. autoclass:: PhysicsManager
-   :show-inheritance:
-
-.. autoclass:: PhysxAutoCfg
    :show-inheritance:

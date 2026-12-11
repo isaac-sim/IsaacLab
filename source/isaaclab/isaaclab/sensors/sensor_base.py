@@ -13,11 +13,8 @@ from __future__ import annotations
 
 import inspect
 import logging
-import sys
-import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
-from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 import warp as wp
@@ -27,13 +24,14 @@ from isaaclab.utils import clone, validate
 from .. import sim as sim_utils
 from ..cloner import path as cloner_path
 from ..cloner.cloner_cfg import expand_env_regex_ns
-from ..physics import PhysicsEvent, PhysicsManager
+from ..physics import PhysicsEvent
 from ..sim.utils.queries import get_first_matching_ancestor_prim
 from ..sim.utils.transforms import resolve_prim_pose
 from ..utils.warp.memory import resolve_1d_mask
 from .kernels import invalidate_buffers_kernel, reset_envs_kernel, update_outdated_envs_kernel, update_timestamp_kernel
 
 if TYPE_CHECKING:
+    from ..sim import SimulationContext
     from .sensor_base_cfg import SensorBaseCfg
 
 logger = logging.getLogger(__name__)
@@ -56,48 +54,23 @@ class SensorBase(ABC):
     they must not repeat reset-readiness checks or introduce class-level reset policies.
     """
 
-    initialize_event: Enum = PhysicsEvent.PHYSICS_READY
-    """Lifecycle event on which this sensor acquires its native resources.
-
-    Backend sensor implementations may select an earlier event when their native resources are
-    valid. Physics-binding consumers can use :attr:`~isaaclab.physics.PhysicsManager.binding_init_event`
-    from their backend manager. The event is selected when initialization callbacks are registered.
-    """
-
-    def __init__(self, cfg: SensorBaseCfg):
+    def __init__(self, cfg: SensorBaseCfg, sim: SimulationContext):
         """Initialize the sensor class.
 
         Args:
             cfg: The configuration parameters for the sensor.
+            sim: The simulation the sensor belongs to.
         """
-        # start with unset callback handles so cleanup is safe if construction fails part way
-        self._initialize_handle = None
-        self._invalidate_initialize_handle = None
-        self._prim_deletion_handle = None
-        # handle for debug visualization (this is set to a valid handle inside set_debug_vis)
-        self._debug_vis_handle = None
-
         validate(cfg)
         cfg.prim_path = expand_env_regex_ns(cfg.prim_path)
         self.cfg = clone(cfg)
+        self._sim = sim
         self._is_initialized = False
         self._is_visualizing = False
-        self.stage = sim_utils.get_current_stage()
+        self.stage = sim.stage
 
         self._register_callbacks()
         self.set_debug_vis(self.cfg.debug_vis)
-
-    def __del__(self, _sys=sys):
-        """Unsubscribe from the callbacks.
-
-        Skips cleanup during interpreter shutdown. ``sys`` is bound as a default argument so it
-        survives module teardown. Running :meth:`_clear_callbacks` after import machinery is gone
-        can lazy-import ``isaaclab.sim`` and raise ``ImportError: sys.meta_path is None``, which
-        then masks the exception that actually aborted the process.
-        """
-        if _sys.is_finalizing() or _sys.meta_path is None:
-            return
-        self._clear_callbacks()
 
     """
     Properties
@@ -181,15 +154,11 @@ class SensorBase(ABC):
         self._set_debug_vis_impl(debug_vis)
         # toggle debug visualization flag
         self._is_visualizing = debug_vis
-        # toggle debug visualization handles
+        # toggle the debug visualization callback
         if debug_vis:
-            # create a subscriber for the post update event if it doesn't exist
-            if self._debug_vis_handle is None:
-                sim_ctx = sim_utils.SimulationContext.instance()
-                if sim_ctx is not None:
-                    self._debug_vis_handle = sim_ctx.vis_marker_registry.add_debug_vis_callback(self)
+            self._sim.vis_marker_registry.add_debug_vis_callback(self)
         else:
-            self._clear_debug_vis_handle()
+            self._clear_debug_vis_callback()
         return True
 
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
@@ -301,10 +270,8 @@ class SensorBase(ABC):
         self._create_timing_buffers()
         self._data_dirty = False
 
-        # Initialize debug visualization handle
-        if self._debug_vis_handle is None:
-            # set initial state of debug visualization
-            self.set_debug_vis(self.cfg.debug_vis)
+        # restore the debug visualization chosen before this initialization
+        self.set_debug_vis(self._is_visualizing)
 
     @abstractmethod
     def _update_buffers_impl(self, env_mask: wp.array):
@@ -357,49 +324,26 @@ class SensorBase(ABC):
 
     def _register_callbacks(self):
         """Registers physics lifecycle callbacks via the current backend's physics manager."""
-        self._sim = sim_utils.SimulationContext.instance()
         physics_mgr = self._backend_manager = self._sim.backend_manager
 
-        obj_ref = weakref.proxy(self)
-
-        def _invoke(callback_name, event):
-            getattr(obj_ref, callback_name)(event)
-
-        # Physics-only sensors may bind before render consumers and public readiness.
-        self._initialize_handle = physics_mgr.register_callback(
-            lambda payload: PhysicsManager.safe_callback_invoke(
-                _invoke, "_initialize_callback", payload, backend_manager=physics_mgr
-            ),
-            self.initialize_event,
-            order=10,
-        )
-        self._invalidate_initialize_handle = physics_mgr.register_callback(
-            lambda payload: PhysicsManager.safe_callback_invoke(
-                _invoke, "_invalidate_initialize_callback", payload, backend_manager=physics_mgr
-            ),
-            PhysicsEvent.STOP,
-            order=10,
-        )
+        # Acquire native sensor resources once the runtime is ready; the manager ends these registrations when the
+        # sensor is freed.
+        physics_mgr.register_callback(self._initialize_callback, PhysicsEvent.PHYSICS_READY, order=10, owner=self)
+        physics_mgr.register_callback(self._invalidate_initialize_callback, PhysicsEvent.STOP, order=10, owner=self)
         # Optional: prim deletion (only supported by the Kit PhysX backend; OVPhysX does not expose
         # ``IsaacEvents``).
-        self._prim_deletion_handle = None
         if physics_mgr.backend_name == "physx":
             from isaaclab_isaacsim.physics import IsaacEvents  # noqa: PLC0415
 
-            self._prim_deletion_handle = physics_mgr.register_callback(
-                lambda event: PhysicsManager.safe_callback_invoke(
-                    _invoke, "_on_prim_deletion", event, backend_manager=physics_mgr
-                ),
-                IsaacEvents.PRIM_DELETION,
-            )
+            physics_mgr.register_callback(self._on_prim_deletion, IsaacEvents.PRIM_DELETION, owner=self)
 
     def _initialize_callback(self, event):
         """Initializes the scene elements.
 
         .. note::
-            The backend dispatches this callback once this sensor's native resources are valid.
-            Sensors initialize on :attr:`PhysicsEvent.PHYSICS_READY` unless their backend selects
-            an earlier binding phase.
+            The backend invokes this callback once this sensor's native resources are valid.
+            Ordinary sensors initialize on :attr:`PhysicsEvent.PHYSICS_READY`; a backend
+            may prepare its native physics sensors before publishing that event.
         """
         if not self._is_initialized:
             self._initialize_impl()
@@ -408,7 +352,7 @@ class SensorBase(ABC):
     def _invalidate_initialize_callback(self, event):
         """Invalidates the scene elements."""
         self._is_initialized = False
-        self._clear_debug_vis_handle()
+        self._clear_debug_vis_callback()
 
     def _on_prim_deletion(self, event) -> None:
         """Invalidates and deletes the callbacks when the prim is deleted.
@@ -424,26 +368,13 @@ class SensorBase(ABC):
             self._clear_callbacks()
 
     def _clear_callbacks(self) -> None:
-        """Clears the callbacks."""
-        if self._initialize_handle is not None:
-            self._initialize_handle.deregister()
-            self._initialize_handle = None
-        if self._invalidate_initialize_handle is not None:
-            self._invalidate_initialize_handle.deregister()
-            self._invalidate_initialize_handle = None
-        if self._prim_deletion_handle is not None:
-            self._prim_deletion_handle.deregister()
-            self._prim_deletion_handle = None
-        # Clear debug visualization
-        self._clear_debug_vis_handle()
+        """Ends every registration of this sensor."""
+        self._backend_manager.deregister_owner(self)
+        self._clear_debug_vis_callback()
 
-    def _clear_debug_vis_handle(self) -> None:
-        """Removes the debug visualization subscriber, if any."""
-        sim_ctx = sim_utils.SimulationContext.instance()
-        if sim_ctx is not None:
-            sim_ctx.vis_marker_registry.clear_debug_vis_callback(self)
-        else:
-            self._debug_vis_handle = None
+    def _clear_debug_vis_callback(self) -> None:
+        """Unregister the debug visualization callback."""
+        self._sim.vis_marker_registry.clear_debug_vis_callback(self)
 
     """
     Helper functions.

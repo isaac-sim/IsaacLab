@@ -19,8 +19,6 @@ from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
 
-pytestmark = pytest.mark.kitless
-
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_box_acquisition_lift_release_and_rebind(device):
@@ -33,7 +31,7 @@ def test_box_acquisition_lift_release_and_rebind(device):
         legacy_cfg.retry_interval,
     ) == (0.01, 5.0, 3.0, 0.1)
     with pytest.raises(NotImplementedError, match="Newton property 'pad_radius'"):
-        PhysxSurfaceGripper(legacy_cfg.replace(pad_radius=0.02))
+        PhysxSurfaceGripper(legacy_cfg.replace(pad_radius=0.02), sim=None)
     cfg = SimulationCfg(
         device=device,
         dt=1 / 120,
@@ -72,17 +70,17 @@ def test_box_acquisition_lift_release_and_rebind(device):
                     builder.add_shape_sphere(parcel, radius=0.005)
             builder.end_world()
 
-        def make_cfg_only_gripper(cfg):
-            return SurfaceGripper(cfg)
+        def make_gripper(cfg, sim):
+            return SurfaceGripper(cfg, sim)
 
         scene_cfg = InteractiveSceneCfg(num_envs=2, env_spacing=0.0)
         scene_cfg.suction = SurfaceGripperCfg(
             prim_path=r".*/Robot/panda_hand",
             target_prim_path=r".*/Cube[0-9]+",
             tool_offset=(0.0, 0.0, 0.105),
-            class_type=make_cfg_only_gripper,
+            class_type=make_gripper,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         gripper = scene["suction"]
 
         def step_tools(lift, vertical_velocity=0.0):

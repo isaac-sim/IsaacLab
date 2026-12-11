@@ -150,7 +150,9 @@ def interactive_update_randomizable_params(
         keys = current_path.split(".")
 
         if isinstance(allowed_range, dict):
-            interactive_update_randomizable_params(event_term, event_term_name, allowed_range, current_path, env)
+            inputs.extend(
+                interactive_update_randomizable_params(event_term, event_term_name, allowed_range, current_path, env)
+            )
         else:
             try:
                 current_val = get_nested_value(event_term.params, keys)
@@ -179,7 +181,9 @@ def interactive_update_randomizable_params(
 
 
 def setup_output_paths(output_file_path: str) -> tuple[str, str]:
-    """Set up output directory and get file name for dataset generation.
+    """Split the output file path into the export directory and file name for dataset generation.
+
+    The dataset file handler creates the directory when it writes the dataset.
 
     Args:
         output_file_path: Full path to the desired output file
@@ -191,11 +195,6 @@ def setup_output_paths(output_file_path: str) -> tuple[str, str]:
     """
     output_dir = os.path.dirname(output_file_path)
     output_file_name = os.path.splitext(os.path.basename(output_file_path))[0]
-
-    # create directory if it does not exist
-    if not os.path.exists(output_dir):
-        os.makedirs(output_dir)
-
     return output_dir, output_file_name
 
 

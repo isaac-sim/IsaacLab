@@ -16,8 +16,6 @@ from newton.usd import PrimType, SchemaResolverNewton
 
 from pxr import Gf, Sdf, Usd, UsdPhysics, UsdShade
 
-pytestmark = pytest.mark.kitless
-
 
 def _export(
     tmp_path,
@@ -81,7 +79,7 @@ def _export(
     for name in ("compute_diff", "_compute_pd_drive_edits"):
         detection.enter_context(mock.patch.object(UsdExporter, name, without_writing(getattr(UsdExporter, name))))
     with build_simulation_context(sim_cfg=sim_cfg) as sim, hook, detection:
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         sim.reset()
         if before_export is not None:
             before_export(scene)
@@ -328,7 +326,7 @@ def test_importing_an_exported_cable_reproduces_it_but_its_segment_gaps(tmp_path
     sim_cfg = SimulationCfg(device="cpu", dt=1 / 120, physics=NewtonCfg(solver_cfg=VBDSolverCfg()))
     output = str(tmp_path / "exported.usda")
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         sim.reset()
         model = sim.backend_manager.backend.model
         # one friction coefficient: Newton keeps the static one apart from the dynamic one after finalize
@@ -599,7 +597,7 @@ def test_only_an_exporting_scene_reads_the_engine_while_simulating(tmp_path, mon
         cfg.export_usd_path = None
     sim_cfg = SimulationCfg(device="cpu", dt=1 / 120, physics=NewtonCfg(solver_cfg=XPBDSolverCfg()))
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         sim.reset()
         assert len(reads) == int(exports) and scene._usd_export_base is (reads[0] if exports else None)
         if exports:

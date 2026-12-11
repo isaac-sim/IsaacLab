@@ -31,6 +31,7 @@ from .contact_sensor_kernels import (
 
 if TYPE_CHECKING:
     from isaaclab.sensors.contact_sensor.contact_sensor_cfg import ContactSensorCfg as BaseContactSensorCfg
+    from isaaclab.sim import SimulationContext
 
     from .contact_sensor_cfg import ContactSensorCfg
 
@@ -57,11 +58,12 @@ class ContactSensor(BaseContactSensor):
     cfg: ContactSensorCfg
     """The configuration parameters."""
 
-    def __init__(self, cfg: BaseContactSensorCfg | ContactSensorCfg):
+    def __init__(self, cfg: BaseContactSensorCfg | ContactSensorCfg, sim: SimulationContext):
         """Initializes the contact sensor object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
         from isaaclab.sensors.contact_sensor.contact_sensor_cfg import ContactSensorCfg as BaseContactSensorCfg
 
@@ -74,7 +76,7 @@ class ContactSensor(BaseContactSensor):
         else:
             raise TypeError(f"Invalid config: {cfg}")
 
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         # Create empty variables for storing output data
         self._data: ContactSensorData = ContactSensorData()
@@ -502,7 +504,7 @@ class ContactSensor(BaseContactSensor):
         # Update history and air/contact time tracking
         wp.launch(
             update_contact_sensor_kernel,
-            dim=(self._num_envs, self._num_sensors),
+            dim=(self._num_envs, self._num_sensors, max(self._num_filter_objects, 1)),
             inputs=[
                 self._history_length,
                 self._num_filter_objects,

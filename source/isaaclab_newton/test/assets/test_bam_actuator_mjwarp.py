@@ -27,7 +27,6 @@ from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR, retrieve_file_path
 
 pytestmark = [
     pytest.mark.integration,
-    pytest.mark.kitless,
     pytest.mark.filterwarnings("error:.*deprecated in Newton 1[.]6:DeprecationWarning"),
 ]
 
@@ -102,7 +101,8 @@ def _spawn_pendulums(sim, pendulum_usd: str, cfgs: dict[str, BamActuatorCfg]) ->
                 spawn=sim_utils.UsdFileCfg(usd_path=pendulum_usd),
                 init_state=ArticulationCfg.InitialStateCfg(joint_pos={"joint": INITIAL_ANGLE}),
                 actuators={"servo": cfg},
-            )
+            ),
+            sim,
         )
         for name, cfg in cfgs.items()
     ]
@@ -120,7 +120,7 @@ def _spawn_branching(sim, actuators: dict[str, BamActuatorCfg]) -> Articulation:
         joint_ordering="physx",
         actuators=actuators,
     )
-    robot = spawn_assets({"robot": cfg})["robot"]
+    robot = spawn_assets(sim, {"robot": cfg})["robot"]
     sim.reset()
     return robot
 

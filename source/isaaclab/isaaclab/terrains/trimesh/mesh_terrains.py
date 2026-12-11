@@ -683,19 +683,13 @@ def star_terrain(
     transform[:3, -1] = np.asarray(platform_center)
     yaw = 0.0
     for _ in range(cfg.num_bars):
-        # compute the length of the bar based on the yaw
-        # length changes since the bar is connected to a square border
-        bar_length = cfg.size[0]
-        if yaw < 0.25 * np.pi:
-            bar_length /= math.cos(yaw)
-        elif yaw < 0.75 * np.pi:
-            bar_length /= math.sin(yaw)
-        else:
-            bar_length /= math.cos(np.pi - yaw)
+        # compute the half length of the bar so that its rotated corners stay inside the sub-terrain
+        direction = np.maximum(np.abs([math.cos(yaw), math.sin(yaw)]), 1e-9)
+        half_length = np.min((0.5 * np.asarray(cfg.size) - 0.5 * bar_width * direction.max()) / direction)
         # compute the transform of the bar
         transform[0:3, 0:3] = tf.Rotation.from_euler("z", yaw).as_matrix()
         # add the bar to the mesh
-        dim = [bar_length - bar_width, bar_width, bar_height]
+        dim = [2.0 * half_length, bar_width, bar_height]
         bar = trimesh.creation.box(dim, transform)
         meshes_list.append(bar)
         # increment the yaw
@@ -748,7 +742,7 @@ def repeated_objects_terrain(
     """Generate a terrain with a set of repeated objects.
 
     The terrain has a ground with a platform in the middle. The objects are randomly placed on the
-    terrain s.t. they do not overlap with the platform.
+    terrain s.t. they stay inside the terrain and do not overlap with the platform.
 
     Depending on the object type, the objects are generated with different parameters. The objects
     The types of objects that can be generated are: ``"cylinder"``, ``"box"``, ``"cone"``.
@@ -774,6 +768,7 @@ def repeated_objects_terrain(
 
     Raises:
         ValueError: If the object type is not supported. It must be either a string or a callable.
+        ValueError: If an object does not fit in the terrain outside the platform.
     """
     # import the object functions -- this is done here to avoid circular imports
     from .mesh_terrains_cfg import (
@@ -837,45 +832,31 @@ def repeated_objects_terrain(
     meshes_list = list()
     # compute quantities
     origin = np.asarray((0.5 * cfg.size[0], 0.5 * cfg.size[1], 0.5 * platform_height))
-    platform_corners = np.asarray(
-        [
-            [origin[0] - cfg.platform_width / 2, origin[1] - cfg.platform_width / 2],
-            [origin[0] + cfg.platform_width / 2, origin[1] + cfg.platform_width / 2],
-        ]
-    )
-    platform_corners[0, :] *= 1 - platform_clearance
-    platform_corners[1, :] *= 1 + platform_clearance
-    # sample valid center for objects
-    object_centers = np.zeros((num_objects, 3))
-    # use a mask to track invalid objects that still require sampling
-    mask_objects_left = np.ones((num_objects,), dtype=bool)
-    # loop until no objects are left to sample
-    while np.any(mask_objects_left):
-        # only sample the centers of the remaining invalid objects
-        num_objects_left = mask_objects_left.sum()
-        object_centers[mask_objects_left, 0] = np.random.uniform(0, cfg.size[0], num_objects_left)
-        object_centers[mask_objects_left, 1] = np.random.uniform(0, cfg.size[1], num_objects_left)
-        # filter out the centers that are on the platform
-        is_within_platform_x = np.logical_and(
-            object_centers[mask_objects_left, 0] >= platform_corners[0, 0],
-            object_centers[mask_objects_left, 0] <= platform_corners[1, 0],
-        )
-        is_within_platform_y = np.logical_and(
-            object_centers[mask_objects_left, 1] >= platform_corners[0, 1],
-            object_centers[mask_objects_left, 1] <= platform_corners[1, 1],
-        )
-        # update the mask to track the validity of the objects sampled in this iteration
-        mask_objects_left[mask_objects_left] = np.logical_and(is_within_platform_x, is_within_platform_y)
+    keep_out = 0.5 * cfg.platform_width * (1.0 + platform_clearance)
 
     # generate obstacles (but keep platform clean)
-    for index in range(len(object_centers)):
+    for _ in range(num_objects):
         # randomize the height of the object
         abs_height_noise = np.random.uniform(cfg.abs_height_noise[0], cfg.abs_height_noise[1])
         rel_height_noise = np.random.uniform(cfg.rel_height_noise[0], cfg.rel_height_noise[1])
         ob_height = height * rel_height_noise + abs_height_noise
-        if ob_height > 0.0:
-            object_mesh = object_func(center=object_centers[index], height=ob_height, **object_kwargs)
-            meshes_list.append(object_mesh)
+        if ob_height <= 0.0:
+            continue
+        # the footprint depends on the random orientation, so build the object at the origin and move it to a center
+        # that keeps the footprint inside the sub-terrain and clear of the platform
+        object_mesh = object_func(center=np.zeros(3), height=ob_height, **object_kwargs)
+        footprint_min, footprint_max = object_mesh.bounds[:, :2]
+        low, high = -footprint_min, np.asarray(cfg.size) - footprint_max
+        keep_out_low, keep_out_high = origin[:2] - keep_out - footprint_max, origin[:2] + keep_out - footprint_min
+        if np.any(low > high) or (np.all(keep_out_low <= low) and np.all(keep_out_high >= high)):
+            raise ValueError(
+                f"An object with footprint {footprint_max - footprint_min} does not fit in the sub-terrain of size"
+                f" {cfg.size} outside the platform of width {cfg.platform_width}."
+            )
+        center = np.random.uniform(low, high)
+        while np.all(center > keep_out_low) and np.all(center < keep_out_high):
+            center = np.random.uniform(low, high)
+        meshes_list.append(object_mesh.apply_translation((*center, 0.0)))
 
     # generate a ground plane for the terrain
     ground_plane = make_plane(cfg.size, height=0.0, center_zero=False)

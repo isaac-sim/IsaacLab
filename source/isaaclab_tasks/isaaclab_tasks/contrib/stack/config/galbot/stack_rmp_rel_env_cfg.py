@@ -6,9 +6,6 @@
 
 import os
 
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
-
 import isaaclab.sim as sim_utils
 from isaaclab.devices.device_base import DevicesCfg
 from isaaclab.devices.keyboard import Se3KeyboardCfg
@@ -19,10 +16,7 @@ from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from isaaclab.utils import clone, configclass
 
 from isaaclab_tasks.contrib.stack import mdp
-from isaaclab_tasks.utils.presets import (
-    MultiBackendRendererCfg,
-    set_isaac_rtx_global_settings,
-)
+from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
 from . import stack_joint_pos_env_cfg
 
@@ -31,7 +25,6 @@ from . import stack_joint_pos_env_cfg
 ##
 from isaaclab.controllers.config.rmp_flow import (  # isort: skip
     GALBOT_LEFT_ARM_RMPFLOW_CFG,
-    GALBOT_RIGHT_ARM_RMPFLOW_CFG,
 )
 from isaaclab.markers.config import FRAME_MARKER_CFG  # isort: skip
 
@@ -89,59 +82,6 @@ class RmpFlowGalbotLeftArmCubeStackEnvCfg(stack_joint_pos_env_cfg.GalbotLeftArmC
 
 
 ##
-# RmpFlow Controller for Galbot Right Arm Cube Stack Task (with Surface Gripper)
-##
-@configclass
-class RmpFlowGalbotRightArmCubeStackEnvCfg(stack_joint_pos_env_cfg.GalbotRightArmCubeStackEnvCfg):
-    def __post_init__(self):
-        # post init of parent
-        super().__post_init__()
-
-        # read use_relative_mode from environment variable
-        # True for record_demos, and False for replay_demos, annotate_demos and generate_demos
-        use_relative_mode_env = os.getenv("USE_RELATIVE_MODE", "True")
-        self.use_relative_mode = use_relative_mode_env.lower() in ["true", "1", "t"]
-
-        # Set actions for the specific robot type (Galbot)
-        self.actions.arm_action = RMPFlowActionCfg(
-            asset_name="robot",
-            joint_names=["right_arm_joint.*"],
-            body_name="right_suction_cup_tcp_link",
-            controller=GALBOT_RIGHT_ARM_RMPFLOW_CFG,
-            scale=1.0,
-            use_relative_mode=self.use_relative_mode,
-        )
-
-        # Relative mode uses legacy teleop (keyboard/spacemouse) instead of XR;
-        # absolute mode keeps the inherited XR isaac_teleop pipeline.
-        if self.use_relative_mode:
-            self.isaac_teleop = None
-            self.teleop_devices = DevicesCfg(
-                devices={
-                    "keyboard": Se3KeyboardCfg(
-                        pos_sensitivity=0.05,
-                        rot_sensitivity=0.05,
-                    ),
-                    "spacemouse": Se3SpaceMouseCfg(
-                        pos_sensitivity=0.05,
-                        rot_sensitivity=0.05,
-                    ),
-                }
-            )
-
-        # Set the simulation parameters
-        self.sim.dt = 1 / 120
-        self.sim.render_interval = 6
-
-        self.decimation = 6
-        self.episode_length_s = 30.0
-
-        # Enable CCD for PhysX only. Newton backends do not expose this field.
-        if isinstance(self.sim.physics, PhysxCfg):
-            self.sim.physics.enable_ccd = True
-
-
-##
 # Visuomotor Env for Record, Generate and Replay (in Task Space)
 ##
 @configclass
@@ -175,7 +115,7 @@ class RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg(RmpFlowGalbotLeftArmCubeStac
             height=256,
             width=256,
             data_types=["rgb", "distance_to_image_plane"],
-            renderer_cfg=MultiBackendRendererCfg(default=IsaacRtxRendererCfg(), isaacsim_rtx=IsaacRtxRendererCfg()),
+            renderer_cfg=MultiBackendRendererCfg(default=MultiBackendRendererCfg().rtx),
             spawn=sim_utils.PinholeCameraCfg(
                 focal_length=18.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(0.1, 1.0e5)
             ),
@@ -188,7 +128,7 @@ class RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg(RmpFlowGalbotLeftArmCubeStac
             height=256,
             width=256,
             data_types=["rgb", "distance_to_image_plane"],
-            renderer_cfg=MultiBackendRendererCfg(default=IsaacRtxRendererCfg(), isaacsim_rtx=IsaacRtxRendererCfg()),
+            renderer_cfg=MultiBackendRendererCfg(default=MultiBackendRendererCfg().rtx),
             spawn=sim_utils.PinholeCameraCfg(
                 focal_length=18.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(0.1, 1.0e5)
             ),
@@ -202,7 +142,7 @@ class RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg(RmpFlowGalbotLeftArmCubeStac
             height=256,
             width=256,
             data_types=["rgb", "distance_to_image_plane"],
-            renderer_cfg=MultiBackendRendererCfg(default=IsaacRtxRendererCfg(), isaacsim_rtx=IsaacRtxRendererCfg()),
+            renderer_cfg=MultiBackendRendererCfg(default=MultiBackendRendererCfg().rtx),
             spawn=sim_utils.PinholeCameraCfg(
                 focal_length=18.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(0.1, 1.0e5)
             ),
@@ -216,7 +156,7 @@ class RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg(RmpFlowGalbotLeftArmCubeStac
             height=256,
             width=256,
             data_types=["rgb", "distance_to_image_plane"],
-            renderer_cfg=MultiBackendRendererCfg(default=IsaacRtxRendererCfg(), isaacsim_rtx=IsaacRtxRendererCfg()),
+            renderer_cfg=MultiBackendRendererCfg(default=MultiBackendRendererCfg().rtx),
             spawn=sim_utils.PinholeCameraCfg(
                 focal_length=24.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(0.1, 1.0e5)
             ),
@@ -265,13 +205,6 @@ class RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg(RmpFlowGalbotLeftArmCubeStac
 
         # Set settings for camera rendering
         self.num_rerenders_on_reset = 3
-        for camera_cfg in (
-            self.scene.right_wrist_cam,
-            self.scene.left_wrist_cam,
-            self.scene.ego_cam,
-            self.scene.front_cam,
-        ):
-            set_isaac_rtx_global_settings(camera_cfg.renderer_cfg, antialiasing_mode="DLAA")
 
         # List of image observations in policy observations
         self.image_obs_list = ["ego_cam", "left_wrist_cam", "right_wrist_cam"]

@@ -18,6 +18,7 @@ from pxr import UsdPhysics
 import isaaclab.utils.string as string_utils
 from isaaclab.assets.rigid_object.base_rigid_object import BaseRigidObject
 from isaaclab.sim.utils.queries import path_expr_to_glob, resolve_matching_prims_from_source
+from isaaclab.utils.buffers import reset_timestamps
 from isaaclab.utils.warp import ProxyArray, memory
 from isaaclab.utils.warp.memory import resolve_ids
 from isaaclab.utils.wrench_composer import WrenchComposer
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
     import omni.physics.tensors as physx
 
     from isaaclab.assets.rigid_object.rigid_object_cfg import RigidObjectCfg
+    from isaaclab.sim import SimulationContext
 
 
 class RigidObject(BaseRigidObject):
@@ -59,13 +61,14 @@ class RigidObject(BaseRigidObject):
     __backend_name__: str = "physx"
     """The name of the backend for the rigid object."""
 
-    def __init__(self, cfg: RigidObjectCfg):
+    def __init__(self, cfg: RigidObjectCfg, sim: SimulationContext):
         """Initialize the rigid object.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
     """
     Properties
@@ -696,6 +699,16 @@ class RigidObject(BaseRigidObject):
             root_velocity=root_velocity, env_ids=env_ids, full_data=True, skip_forward=skip_forward
         )
 
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate the cached data derived from the root state. The caches hold every instance, so the mask
+        does not narrow it.
+
+        Args:
+            env_mask: Environment mask. Shape is (num_instances,).
+        """
+        self.data._reset_pose()
+        self.data._reset_velocity()
+
     """
     Operations - Setters.
     """
@@ -898,6 +911,9 @@ class RigidObject(BaseRigidObject):
         wp.copy(self._cpu_body_inertia, self.data._body_inertia)
         wp.synchronize_stream(self.device)
         self.root_view.set_inertias(self._cpu_body_inertia.flatten(), indices=cpu_env_ids)
+        # PhysX recomputes the principal-axis rotation when setting inertia, so the cached COM pose is stale.
+        reset_timestamps([self.data._body_com_pose_b])
+        self.data._reset_body_com_pose_b_dependents()
 
     def set_inertias_mask(
         self,

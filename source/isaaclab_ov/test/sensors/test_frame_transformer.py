@@ -39,8 +39,8 @@ if not hasattr(_TT_module, "RIGID_BODY_POSE"):
         allow_module_level=True,
     )
 
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
 
 import isaaclab.sim as sim_utils  # noqa: E402
 import isaaclab.utils.math as math_utils  # noqa: E402
@@ -146,7 +146,7 @@ def test_frame_transformer_debug_vis_callback_noops_before_init(device):
             prim_path="{ENV_REGEX_NS}/Robot/base",
             target_frames=[FrameTransformerCfg.FrameCfg(prim_path="{ENV_REGEX_NS}/Robot/LF_SHANK")],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
 
         scene.sensors["frame_transformer"]._debug_vis_callback(None)
 
@@ -233,7 +233,7 @@ def test_frame_transformer_feet_wrt_base(device):
             prim_path="{ENV_REGEX_NS}/Robot/base",
             target_frames=[FrameTransformerCfg.FrameCfg(prim_path="{ENV_REGEX_NS}/Robot/[^/]*")],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
 
         # Play the simulator
         sim.reset()
@@ -493,7 +493,7 @@ def test_frame_transformer_duplicate_body_names(device, source_robot, path_prefi
                 ),
             ],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
 
         # Play the simulator
         sim.reset()
@@ -666,14 +666,14 @@ def test_frame_transformer_nested_rigid_bodies(device):
                 FrameTransformerCfg.FrameCfg(prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?panda_(hand|.*finger)"),
             ],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         hand_prim, hand_path = sim_utils.resolve_matching_prims_from_source(
             f"{scene.env_regex_ns}/Robot/(Geometry/.*/)?panda_hand"
         )[0]
         sim_utils.create_prim(f"{hand_prim.GetPath()}/SensorFrame", translation=(0.1, 0.0, 0.0))
-        scene.sensors["pva"] = instantiate(PvaCfg(prim_path=hand_path))
-        scene.sensors["imu"] = instantiate(ImuCfg(prim_path=hand_path))
-        scene.sensors["contact"] = instantiate(ContactSensorCfg(prim_path=hand_path, track_pose=True))
+        scene.sensors["pva"] = instantiate(PvaCfg(prim_path=hand_path), sim)
+        scene.sensors["imu"] = instantiate(ImuCfg(prim_path=hand_path), sim)
+        scene.sensors["contact"] = instantiate(ContactSensorCfg(prim_path=hand_path, track_pose=True), sim)
 
         sim.reset()
         scene.update(sim.get_physics_dt())

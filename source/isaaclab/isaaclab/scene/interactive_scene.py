@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import copy
 import logging
-import weakref
+import warnings
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 
 import torch
 import warp as wp
+
+from pxr import UsdUtils
 
 # Note: This is a temporary import for the VisuoTactileSensorCfg class.
 # It will be removed once the VisuoTactileSensor class is added to the core Isaac Lab framework.
@@ -44,12 +46,11 @@ from ..assets import (
     VisualMaterialCfg,
 )
 from ..markers import VisualizationMarkers, VisualizationMarkersCfg
-from ..physics import PhysicsEvent, PhysicsManager
-from ..sensors import CameraCfg, ContactSensorCfg, FrameTransformerCfg, SensorBase, SensorBaseCfg
+from ..physics import PhysicsEvent
+from ..sensors import CameraCfg, ContactSensorCfg, FrameTransformerCfg, LidarCfg, SensorBase, SensorBaseCfg
 from ..sim import SimulationContext
 from ..sim.usd_export import UsdExporter
-from ..sim.utils.stage import get_current_stage, get_current_stage_id
-from ..utils import instantiate, string_to_callable, validate
+from ..utils import instantiate, validate
 from .interactive_scene_cfg import InteractiveSceneCfg
 
 if TYPE_CHECKING:
@@ -91,7 +92,7 @@ class InteractiveScene:
         from isaaclab.scene import InteractiveScene
 
         # create 128 environments
-        scene = InteractiveScene(cfg=MySceneCfg(num_envs=128))
+        scene = InteractiveScene(MySceneCfg(num_envs=128), sim)
 
         # access the robot from the scene
         robot = scene["robot"]
@@ -107,11 +108,12 @@ class InteractiveScene:
         for more details.
     """
 
-    def __init__(self, cfg: InteractiveSceneCfg):
+    def __init__(self, cfg: InteractiveSceneCfg, sim: SimulationContext):
         """Initializes the scene.
 
         Args:
             cfg: The configuration class for the scene.
+            sim: The simulation the scene belongs to.
         """
         validate(cfg)
         self.cfg = cfg
@@ -125,9 +127,9 @@ class InteractiveScene:
         self._surface_grippers = {}
         self._visual_materials = {}
         self._extras: dict[str, Asset | VisualizationMarkers] = {}
-        self.sim = SimulationContext.instance()
-        self.stage = get_current_stage()
-        self.stage_id = get_current_stage_id()
+        self.sim = sim
+        self.stage = sim.stage
+        self.stage_id = UsdUtils.StageCache.Get().GetId(sim.stage).ToLongInt()
         self.physics_backend = self.sim.backend_manager.backend_name
         self._physics_scene_path = None
         clone_cfg = self.cloner_cfg = copy.deepcopy(self.cfg.clone_cfg)
@@ -136,13 +138,12 @@ class InteractiveScene:
         self.env_prim_paths = [self._env_fmt.format(i) for i in range(self.cfg.num_envs)]
         self._ALL_INDICES = torch.arange(self.cfg.num_envs, dtype=torch.long, device=self.device)
 
-        self._global_prim_paths = []
         asset_cfgs, world_prototypes, weights = self._collect_asset_cfgs()
         cfg_fields = InteractiveSceneCfg.__dataclass_fields__
         scene_from_cfg = any(name not in cfg_fields and cfg is not None for name, cfg in vars(self.cfg).items())
         if scene_from_cfg:
             options = dict(env_template=self._env_fmt, world_prototypes=world_prototypes, weights=weights)
-            options.update(clone_strategy=clone_cfg.clone_strategy)
+            options.update(clone_strategy=clone_cfg.clone_strategy, collision_filter=self.cfg.collision_filter)
             with cloner.ReplicateSession(asset_cfgs, self.num_envs, self.cfg.env_spacing, **options) as session:
                 positions = session.plan.positions
                 self._add_entities_from_cfg()
@@ -153,27 +154,22 @@ class InteractiveScene:
         self._env_origins = positions
         self._env_origins_plan = self.sim.get_clone_plan()
 
-        # Collision filtering is PhysX-only (matches both physx and ovphysx).
-        if self.cfg.filter_collisions and "physx" in self.physics_backend and scene_from_cfg:
-            self.filter_collisions(self._global_prim_paths)
-
         # The USD export compares the engine with what it loaded, so a scene that exports reads that before
         # assets (order 10) write to it.
         self._usd_export_base = None
         if self.cfg.export_usd_path is not None:
-            scene = weakref.proxy(self)
-            self._usd_export_base_handle = self.sim.backend_manager.register_callback(
-                lambda payload: PhysicsManager.safe_callback_invoke(lambda: scene._read_usd_export_base()),
-                PhysicsEvent.PHYSICS_READY,
-                order=0,
+            # The registrations end when this scene is freed.
+            self.sim.backend_manager.register_callback(
+                self._read_usd_export_base, PhysicsEvent.PHYSICS_READY, order=0, owner=self
             )
             # A stopped simulation loads the stage again when it is ready.
-            self._usd_export_base_reset_handle = self.sim.backend_manager.register_callback(
-                lambda payload: PhysicsManager.safe_callback_invoke(lambda: setattr(scene, "_usd_export_base", None)),
-                PhysicsEvent.STOP,
-            )
+            self.sim.backend_manager.register_callback(self._clear_usd_export_base, PhysicsEvent.STOP, owner=self)
 
-    def _read_usd_export_base(self):
+    def _clear_usd_export_base(self, event) -> None:
+        """Forget the USD export's base; the stage loads again when a stopped simulation is ready."""
+        self._usd_export_base = None
+
+    def _read_usd_export_base(self, event) -> None:
         """Read the USD export's base; a failure is kept for :meth:`export_to_usd` rather than stopping the run."""
         if self._usd_export_base is not None:
             return  # Isaac Sim dispatches the event again after the assets have initialized, before any stop
@@ -183,7 +179,9 @@ class InteractiveScene:
             logger.warning(f"USD export is unavailable: reading the engine at startup failed ({error}).")
             self._usd_export_base = error
 
-    def _collect_asset_cfgs(self) -> tuple[list[Any], tuple[tuple[int, ...], ...] | None, np.ndarray | None]:
+    def _collect_asset_cfgs(
+        self,
+    ) -> tuple[list[Any], tuple[tuple[int | tuple[int, ...], ...], ...] | None, np.ndarray | None]:
         """Flatten user-declared cfgs and declare shared prim roots for clone planning.
 
         Expands :class:`~isaaclab.assets.RigidObjectCollectionCfg` into its members,
@@ -219,9 +217,10 @@ class InteractiveScene:
         nested_material_names = {name for name, cfg in flat_items if id(cfg) in nested_visual_material_ids}
         scene_asset_names = [name for name in scene_asset_names if name not in nested_material_names]
 
+        combinations = self.cloner_cfg.clone_combinations
         cfgs: list[Any] = []
         clone_asset_names: list[str] = []
-        variant_counts: list[int] = []
+        variant_cfgs: list[list[sim_utils.SpawnerCfg]] = []
         prototype_indices: list[int] = []
         prototype_count = 0
         for asset_name, child in flat_items:
@@ -232,53 +231,51 @@ class InteractiveScene:
             cfgs.append(child)
             count = cloner.num_spawn_variants(getattr(child, "spawn", None))
             is_per_env = cloner.path.match(child.prim_path, self._env_fmt) is not None
-            is_spawned = isinstance(child, (AssetBaseCfg, CameraCfg)) and child.spawn is not None
-            if is_per_env and is_spawned:
+            is_spawned = isinstance(child, (AssetBaseCfg, CameraCfg, LidarCfg)) and child.spawn is not None
+            if is_per_env and is_spawned and combinations:
                 clone_asset_names.append(asset_name)
-                variant_counts.append(count)
+                spawn = child.spawn
+                if isinstance(spawn, sim_utils.MultiAssetSpawnerCfg):
+                    candidates = [copy.copy(candidate) for candidate in spawn.assets_cfg]
+                    if spawn.semantic_tags:
+                        for candidate in candidates:
+                            candidate.semantic_tags = [*(candidate.semantic_tags or ()), *spawn.semantic_tags]
+                elif isinstance(spawn, sim_utils.MultiUsdFileCfg) and not isinstance(spawn.usd_path, str):
+                    candidates = [copy.copy(spawn) for _ in spawn.usd_path]
+                    for candidate, usd_path in zip(candidates, spawn.usd_path, strict=True):
+                        candidate.usd_path = usd_path
+                else:
+                    candidates = [spawn]
+                variant_cfgs.append(candidates)
                 prototype_indices.extend(range(prototype_count, prototype_count + count))
             prototype_count += count
 
-        combinations = self.cloner_cfg.clone_combinations
         if combinations and clone_asset_names:
             worlds, weights = cloner.make_valid_clone_combinations(
-                clone_asset_names, variant_counts, combinations, all_asset_names=scene_asset_names
+                clone_asset_names, variant_cfgs, combinations, all_asset_names=scene_asset_names
             )
-            return cfgs, tuple(tuple(prototype_indices[index] for index in world) for world in worlds), weights
+
+            def remap(slot):
+                return prototype_indices[slot] if isinstance(slot, int) else tuple(remap(choice) for choice in slot)
+
+            worlds = tuple(tuple(remap(slot) for slot in world) for world in worlds)
+            return cfgs, worlds, weights
         return cfgs, None, None
 
     def filter_collisions(self, global_prim_paths: list[str] | None = None):
-        """Filter environments collisions.
+        """Deprecated and ignored.
 
-        Disables collisions between the declared environments and enables collisions with the prims
-        in global prim paths (e.g. ground plane).
+        Cloned worlds are isolated while the scene is assembled, and assets outside the environment
+        namespace collide with every world. Declare other collider relationships with
+        :attr:`~isaaclab.scene.InteractiveSceneCfg.collision_filter`.
 
         Args:
-            global_prim_paths: A list of global prim paths to enable collisions with.
-                Defaults to None, in which case no global prim paths are considered.
+            global_prim_paths: Ignored.
         """
-        # validate paths in global prim paths
-        if global_prim_paths is None:
-            global_prim_paths = []
-        else:
-            # remove duplicates in paths
-            global_prim_paths = list(set(global_prim_paths))
-
-        # if "/World/collisions" already exists in the stage, we don't filter again
-        if self.stage.GetPrimAtPath("/World/collisions"):
-            return
-
-        # set global prim paths list if not previously defined
-        if len(self._global_prim_paths) < 1:
-            self._global_prim_paths += global_prim_paths
-
-        # filter collisions within each environment instance
-        cloner.filter_collisions(
-            self.stage,
-            self.physics_scene_path,
-            "/World/collisions",
-            self.env_prim_paths,
-            global_paths=self._global_prim_paths,
+        warnings.warn(
+            "InteractiveScene.filter_collisions() is deprecated and ignored; cloned worlds are always isolated.",
+            DeprecationWarning,
+            stacklevel=2,
         )
 
     def __str__(self) -> str:
@@ -287,7 +284,6 @@ class InteractiveScene:
         msg += f"\tNumber of environments: {self.cfg.num_envs}\n"
         msg += f"\tEnvironment spacing   : {self.cfg.env_spacing}\n"
         msg += f"\tSource prim name      : {self.env_prim_paths[0]}\n"
-        msg += f"\tGlobal prim paths     : {self._global_prim_paths}"
         return msg
 
     """
@@ -320,12 +316,12 @@ class InteractiveScene:
     @property
     def physics_dt(self) -> float:
         """The physics timestep of the scene."""
-        return sim_utils.SimulationContext.instance().get_physics_dt()  # pyright: ignore [reportOptionalMemberAccess]
+        return self.sim.get_physics_dt()
 
     @property
     def device(self) -> str:
         """The device on which the scene is created."""
-        return sim_utils.SimulationContext.instance().device  # pyright: ignore [reportOptionalMemberAccess]
+        return self.sim.device
 
     @property
     def env_ns(self) -> str:
@@ -804,8 +800,6 @@ class InteractiveScene:
         """Add scene entities from the config."""
         from ..terrains.terrain_importer_cfg import TerrainImporterCfg  # noqa: PLC0415
 
-        # store paths that are in global collision filter
-        self._global_prim_paths = list()
         # Parent prototypes must exist before anything spawned below them; sensors initialize last.
         cfg_fields = InteractiveSceneCfg.__dataclass_fields__
         all_items = [(name, cfg) for name, cfg in vars(self.cfg).items() if name not in cfg_fields and cfg is not None]
@@ -825,26 +819,17 @@ class InteractiveScene:
                 asset_cfg.env_spacing = self.cfg.env_spacing
                 self._terrain = instantiate(asset_cfg)
             elif isinstance(asset_cfg, ArticulationCfg):
-                self._articulations[asset_name] = instantiate(asset_cfg)
+                self._articulations[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, CableObjectCfg):
-                self._cable_objects[asset_name] = instantiate(asset_cfg)
+                self._cable_objects[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, DeformableObjectCfg):
-                self._deformable_objects[asset_name] = instantiate(asset_cfg)
+                self._deformable_objects[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, RigidObjectCfg):
-                self._rigid_objects[asset_name] = instantiate(asset_cfg)
+                self._rigid_objects[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, RigidObjectCollectionCfg):
-                self._rigid_object_collections[asset_name] = instantiate(asset_cfg)
-                for rigid_object_cfg in asset_cfg.rigid_objects.values():
-                    if hasattr(rigid_object_cfg, "collision_group") and rigid_object_cfg.collision_group == -1:
-                        asset_paths = sim_utils.find_matching_prim_paths(rigid_object_cfg.prim_path)
-                        self._global_prim_paths += asset_paths
+                self._rigid_object_collections[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, SurfaceGripperCfg):
-                gripper_type = asset_cfg.class_type
-                if isinstance(gripper_type, str):
-                    gripper_type = string_to_callable(gripper_type)
-                self._surface_grippers[asset_name] = (
-                    gripper_type(asset_cfg, sim=self.sim) if gripper_type is SurfaceGripper else gripper_type(asset_cfg)
-                )
+                self._surface_grippers[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, SensorBaseCfg):
                 # Update target frame path(s)' regex name space for FrameTransformer
                 if isinstance(asset_cfg, FrameTransformerCfg):
@@ -875,15 +860,12 @@ class InteractiveScene:
                             asset_cfg.contact_object_prim_path_expr, self._env_fmt
                         )
 
-                self._sensors[asset_name] = instantiate(asset_cfg)
+                self._sensors[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, VisualMaterialCfg):
-                self._visual_materials[asset_name] = instantiate(asset_cfg)
-            elif isinstance(asset_cfg, (VisualizationMarkersCfg, AssetBaseCfg)):
+                self._visual_materials[asset_name] = instantiate(asset_cfg, self.sim)
+            elif isinstance(asset_cfg, VisualizationMarkersCfg):
                 self._extras[asset_name] = instantiate(asset_cfg)
+            elif isinstance(asset_cfg, AssetBaseCfg):
+                self._extras[asset_name] = instantiate(asset_cfg, self.sim)
             else:
                 raise ValueError(f"Unknown asset config type for {asset_name}: {asset_cfg}")
-
-            # store global collision paths
-            if hasattr(asset_cfg, "collision_group") and asset_cfg.collision_group == -1:
-                asset_paths = sim_utils.find_matching_prim_paths(asset_cfg.prim_path)
-                self._global_prim_paths += asset_paths

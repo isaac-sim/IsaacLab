@@ -10,16 +10,11 @@ This module manages PhysX physics simulation lifecycle, configuration, callbacks
 
 from __future__ import annotations
 
-import glob
 import logging
-import os
-import re
-import time
 import warnings
 from collections.abc import Callable, Sequence
-from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -40,7 +35,8 @@ except ImportError:
     hierarchy = None
 
 import isaaclab.sim as sim_utils
-from isaaclab.physics import CallbackHandle, PhysicsEvent, PhysicsManager
+from isaaclab import cloner
+from isaaclab.physics import PhysicsEvent, PhysicsManager
 from isaaclab.scene_data import SceneDataBackend, SceneDataFormat
 from isaaclab.scene_data.deformable_discovery import (
     deformable_geometry_batches,
@@ -65,6 +61,9 @@ if TYPE_CHECKING:
 __all__ = ["IsaacEvents", "PhysxManager"]
 
 logger = logging.getLogger(__name__)
+
+_PHYSX_INVERT_COLLISION_GROUPS = "physxScene:invertCollisionGroupFilter"
+"""PhysX scene attribute that reads every collision group's filtered groups as an allow-list."""
 
 
 class IsaacEvents(Enum):
@@ -92,88 +91,6 @@ _PHYSICS_EVENT_TO_ISAAC_EVENT: dict[PhysicsEvent, IsaacEvents] = {
 _PHYSICS_EVENT_VALUE_TO_ISAAC_EVENT: dict[str, IsaacEvents] = {
     event.value: isaac_event for event, isaac_event in _PHYSICS_EVENT_TO_ISAAC_EVENT.items()
 }
-
-
-class AnimationRecorder:
-    """Handles animation recording using PhysX PVD interface."""
-
-    def __init__(self, sim_context: SimulationContext):
-        self._sim = sim_context
-        self._enabled = bool(sim_context.get_setting("/isaaclab/anim_recording/enabled"))
-        self._started_at: float | None = None
-        self._physx_pvd = None
-
-        if self._enabled:
-            self._start_time = sim_context.get_setting("/isaaclab/anim_recording/start_time")
-            self._stop_time = sim_context.get_setting("/isaaclab/anim_recording/stop_time")
-            self._setup_output_dir()
-
-    def _setup_output_dir(self) -> None:
-        """Initialize recording directory and PVD interface."""
-        from omni.physxpvd.bindings import _physxPvd
-
-        repo_path = os.path.join(carb.tokens.get_tokens_interface().resolve("${app}"), "..")
-        timestamp = datetime.now().strftime("%Y_%m_%d_%H%M%S")
-        self._output_dir = os.path.join(repo_path, "anim_recordings", timestamp).replace("\\", "/").rstrip("/") + "/"
-        os.makedirs(self._output_dir, exist_ok=True)
-
-        self._physx_pvd = _physxPvd.acquire_physx_pvd_interface()
-        self._sim.set_setting("/persistent/physics/omniPvdOvdRecordingDirectory", self._output_dir)
-        self._sim.set_setting("/physics/omniPvdOutputEnabled", True)
-
-    @property
-    def enabled(self) -> bool:
-        return self._enabled
-
-    def update(self) -> bool:
-        """Update recording state. Returns True if recording finished."""
-        if not self._enabled:
-            return False
-        if self._started_at is None:
-            self._started_at = time.time()
-        if time.time() - self._started_at > self._stop_time:
-            self._finish()
-            return True
-        return False
-
-    def _finish(self) -> None:
-        """Finalize and export the recording."""
-        logger.warning("[AnimationRecorder] Finishing recording. This may take a few minutes.")
-
-        physx = omni.physx.get_physx_simulation_interface()
-        physx.detach_stage()
-
-        stage_path = os.path.join(self._output_dir, "stage_simulation.usdc")
-        sim_utils.save_stage(stage_path, save_and_reload_in_place=False)
-
-        ovd_files = [f for f in glob.glob(os.path.join(self._output_dir, "*.ovd")) if not f.endswith("tmp.ovd")]
-        if ovd_files and self._physx_pvd:
-            input_ovd = max(ovd_files, key=os.path.getctime)
-            self._physx_pvd.ovd_to_usd_over_with_layer_creation(
-                input_ovd,
-                stage_path,
-                self._output_dir,
-                "baked_animation_recording.usda",
-                self._start_time,
-                self._stop_time,
-                True,
-                False,
-            )
-            self._update_usda_start_time(os.path.join(self._output_dir, "baked_animation_recording.usda"))
-
-        self._sim.set_setting("/physics/omniPvdOutputEnabled", False)
-
-    def _update_usda_start_time(self, file_path: str) -> None:
-        """Patch the start time in the exported USDA file."""
-        with open(file_path) as f:
-            content = f.read()
-        match = re.search(r"timeCodesPerSecond\s*=\s*(\d+)", content)
-        if match:
-            fps = int(match.group(1))
-            new_start = int(self._start_time * fps)
-            content = re.sub(r"startTimeCode\s*=\s*\d+", f"startTimeCode = {new_start}", content)
-            with open(file_path, "w") as f:
-                f.write(content)
 
 
 class PhysxBackend:
@@ -389,7 +306,6 @@ class PhysxManager(PhysicsManager):
         self._stage_id: int = -1
         self._subscriptions: dict[str, Any] = {}
         self._fabric: Any = None
-        self._anim_recorder: AnimationRecorder | None = None
         self._callback_exception: Exception | None = None
         self._gpu_articulation_aliasing_tally: dict[int, dict[str, tuple[int, int]]] = {}
         self._gpu_articulation_aliasing_warning_logged: set[int] = set()
@@ -400,8 +316,6 @@ class PhysxManager(PhysicsManager):
     backend_name = "physx"
 
     clone_context_type = PhysxReplicateContext
-
-    supports_anim_recording: ClassVar[bool] = True
 
     class _SimManagerStub:
         """No-op stub for Isaac Sim APIs expecting simulation_manager_interface."""
@@ -418,6 +332,21 @@ class PhysxManager(PhysicsManager):
         def __getattr__(self, name: str) -> Callable[..., Any]:
             return lambda *a, **kw: None
 
+    def apply_collision_filter(self, plan, policy) -> None:
+        from isaaclab.physics import usd_collision_filter  # noqa: PLC0415
+
+        stage, scene_path = self._sim.stage, self._sim.cfg.physics_prim_path
+        cause = usd_collision_filter.requires_collider_groups(stage, plan, policy)
+        if cause is None:
+            usd_collision_filter.author_environment_isolation(stage, scene_path, plan, _PHYSX_INVERT_COLLISION_GROUPS)
+            return
+        logger.warning("%s disables native PhysX replication, which slows startup.", cause)
+        # PhysX parses the compiled per-collider groups from USD, so copy destinations only native replication creates.
+        missing = usd_collision_filter.assets_missing_usd_destinations(stage, plan)
+        if missing:
+            cloner.UsdReplicateContext(self._sim).replicate(plan, missing)
+        usd_collision_filter.author_collider_groups(stage, scene_path, plan, policy, _PHYSX_INVERT_COLLISION_GROUPS)
+
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the physics manager."""
         from isaaclab_isaacsim import _patch_isaacsim_simulation_manager, _subscribe_to_simulation_manager_enable
@@ -433,7 +362,6 @@ class PhysxManager(PhysicsManager):
         self._setup_subscriptions()
         self._configure_physics()
         self._load_fabric()
-        self._anim_recorder = AnimationRecorder(sim_context)
         self._scene_data_backend = PhysxSceneDataBackend(self)
         self.kinematics_dirty = False
 
@@ -443,23 +371,12 @@ class PhysxManager(PhysicsManager):
         omni.kit.app.get_app().update()
         sim.set_setting("/app/player/playSimulations", True)  # type: ignore[union-attr]
 
-        # Register the headless video pump as a render callback so it fires after each
-        # visualizer step without depending on the now-deleted recording_hooks module.
-        from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import (  # noqa: PLC0415
-            pump_kit_app_for_headless_video_render_if_needed,
-        )
-
-        _sim = self._sim
-        _sim.add_render_callback(
-            "physx_headless_video_pump", lambda _: pump_kit_app_for_headless_video_render_if_needed(_sim), order=-10
-        )
-
     @classmethod
     def fix_articulation_root(cls, articulation_prim: Any, stage: Any = None) -> Any:
         """Fix and normalize an articulation root for the PhysX parser."""
         root = super().fix_articulation_root(articulation_prim, stage)
         if root.HasAPI(UsdPhysics.RigidBodyAPI):
-            return cls._relocate_articulation_root(
+            return cls.relocate_articulation_root(
                 root,
                 companion_schema="PhysxArticulationAPI",
                 companion_namespace="physxArticulation",
@@ -530,16 +447,11 @@ class PhysxManager(PhysicsManager):
         """Kit/Replicator perspective video capture."""
         return "kit"
 
-    def step(self) -> None:
+    def step(self) -> int:
         """Step the physics simulation."""
         sim = self._sim
         if sim is None:
-            return
-
-        if self._anim_recorder and self._anim_recorder.enabled and self._anim_recorder.update():
-            logger.warning("Animation recording finished. Shutting down.")
-            omni.kit.app.get_app().shutdown()
-            return
+            return 0
 
         physx_sim = omni.physx.get_physx_simulation_interface()
         physx_sim.simulate(sim.cfg.dt, 0.0)
@@ -552,6 +464,7 @@ class PhysxManager(PhysicsManager):
             torch.cuda.set_device(device)
 
         self.raise_callback_exception_if_any()
+        return 1
 
     def play(self) -> None:
         """Start or resume the timeline."""
@@ -691,29 +604,11 @@ class PhysxManager(PhysicsManager):
             self._callback_exception = None
             raise exc
 
-    def register_callback(
-        self,
-        callback: Callable,
-        event: PhysicsEvent | IsaacEvents,
-        order: int = 0,
-        name: str | None = None,
-        wrap_weak_ref: bool = True,
-    ) -> CallbackHandle:
-        """Register a callback. Accepts both PhysicsEvent and IsaacEvents."""
-        if isinstance(event, IsaacEvents):
-            cid = self._callback_id
-            self._callback_id += 1
-            cb = self._wrap_weak_ref(callback) if wrap_weak_ref else callback
-            sub = self._subscribe_isaac(cb, event, order, name)
-            self._callbacks[cid] = (event, cb, order, name, sub)
-            return CallbackHandle(cid, self)
-        return super().register_callback(callback, event, order, name, wrap_weak_ref)
-
     def _subscribe_to_event(
         self, callback_id: int, callback: Callable, event: PhysicsEvent, order: int, name: str | None
     ) -> Any:
         """Subscribe to PhysX events. Maps PhysicsEvent → IsaacEvents."""
-        isaac_event = _PHYSICS_EVENT_TO_ISAAC_EVENT.get(event)
+        isaac_event = event if isinstance(event, IsaacEvents) else _PHYSICS_EVENT_TO_ISAAC_EVENT.get(event)
         if isaac_event is None:
             isaac_event = _PHYSICS_EVENT_VALUE_TO_ISAAC_EVENT.get(getattr(event, "value", event))
         return self._subscribe_isaac(callback, isaac_event, order, name) if isaac_event else None
@@ -724,7 +619,14 @@ class PhysxManager(PhysicsManager):
             subscription.unsubscribe()
 
     def _subscribe_isaac(self, callback: Callable, event: IsaacEvents, order: int, name: str | None) -> Any:
-        """Subscribe to an IsaacEvents event."""
+        """Subscribe to an IsaacEvents event; carb swallows callback exceptions, so they are stored for later."""
+
+        def invoke(*args) -> None:
+            try:
+                callback(*args)
+            except Exception as exception:
+                self.store_callback_exception(exception)
+
         if event in (
             IsaacEvents.PHYSICS_WARMUP,
             IsaacEvents.PHYSICS_READY,
@@ -732,16 +634,16 @@ class PhysxManager(PhysicsManager):
             IsaacEvents.SIMULATION_VIEW_CREATED,
             IsaacEvents.PRIM_DELETION,
         ):
-            return self._event_bus.observe_event(event_name=event.value, order=order, on_event=callback)
+            return self._event_bus.observe_event(event_name=event.value, order=order, on_event=invoke)
         elif event in (IsaacEvents.PRE_PHYSICS_STEP, IsaacEvents.POST_PHYSICS_STEP):
             return omni.physx.get_physx_interface().subscribe_physics_on_step_events(
-                lambda dt: callback(dt) if self._view_created else None,
+                lambda dt: invoke(dt) if self._view_created else None,
                 pre_step=event == IsaacEvents.PRE_PHYSICS_STEP,
                 order=order,
             )
         elif event == IsaacEvents.TIMELINE_STOP:
             return self._timeline.get_timeline_event_stream().create_subscription_to_pop_by_type(
-                int(omni.timeline.TimelineEventType.STOP), callback, order=order, name=name
+                int(omni.timeline.TimelineEventType.STOP), invoke, order=order, name=name
             )
         return None
 

@@ -43,8 +43,8 @@ if args_cli.grid_resolution <= 0.0:
 
 import torch
 import warp as wp
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_newton.benchmark._physics import create_microbenchmark_physics_cfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
@@ -120,11 +120,10 @@ def main() -> None:
     sim_dt = 1.0 / 120.0
     sim_cfg = sim_utils.SimulationCfg(
         dt=sim_dt,
-        device=args_cli.device,
         physics=create_microbenchmark_physics_cfg(args_cli.physics_variant),
         gravity=(0.0, 0.0, 0.0),
     )
-    with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
+    with sim_utils.build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = RayCasterBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
             env_spacing=_ENV_SPACING,
@@ -149,7 +148,7 @@ def main() -> None:
                 ),
             )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

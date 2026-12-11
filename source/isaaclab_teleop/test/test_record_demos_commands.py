@@ -7,15 +7,14 @@
 
 import math
 import sys
+from types import SimpleNamespace
 
 import pytest
 
 pytestmark = pytest.mark.unit
 
 
-@pytest.mark.parametrize(
-    "backend_flags", [["--physics", "isaacsim_physx"], ["--physics", "physx", "--xr"], ["--physics", "newton_mjwarp"]]
-)
+@pytest.mark.parametrize("backend_flags", [["--physics", "physx"], ["--physics", "newton_mjwarp"]])
 def test_recording_defers_command_resampling(monkeypatch, tmp_path, backend_flags):
     """Recording defers command resampling beyond a realistic demonstration."""
     from isaaclab_teleop.entrypoints import record_demos
@@ -55,7 +54,7 @@ def test_recording_prepares_so101_calibrated_reset(monkeypatch, tmp_path):
     from isaaclab_teleop.entrypoints import record_demos
 
     monkeypatch.setattr(sys, "argv", ["record_demos.py"])
-    record_demos._parse_args(["--task", "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0", "--physics", "isaacsim_physx"])
+    record_demos._parse_args(["--task", "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0", "--physics", "ovphysx"])
     cfg, _, _, _ = record_demos.create_environment_config(str(tmp_path), "stack")
     assert cfg.events.randomize_joint_state.params["std"] == 0.0
 
@@ -107,7 +106,6 @@ def test_recording_notifies_teleop_when_environment_zero_resets_itself(terminate
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
-        (["--xr", "--ovxr"], "mutually exclusive"),
         (["--ovxr_step_hz", "20"], "requires --ovxr"),
         (["--ovxr", "--ovxr_step_hz", "nan"], "finite and non-negative"),
         (["--ovxr_desktop_mirror"], "--ovxr_desktop_mirror requires --ovxr"),
@@ -152,6 +150,16 @@ def test_recording_parses_ovxr_options_like_live(monkeypatch, capsys, arguments,
 
         assert parsed[0] == parsed[1]
         assert parsed[0]["using_ovxr"] and parsed[0]["cloudxr_env"] == CLOUDXR_JS_ENV
+
+
+def test_zero_step_rate_without_ovxr_is_accepted(monkeypatch):
+    """A command that passes --ovxr_step_hz 0 without --ovxr keeps working in both entrypoints."""
+    from isaaclab_teleop.entrypoints import record_demos, teleop_se3_agent
+
+    for module in (record_demos, teleop_se3_agent):
+        monkeypatch.setattr(sys, "argv", ["entrypoint.py"])
+        monkeypatch.setattr(module, "args_cli", None, raising=False)
+        assert module._parse_args(["--task", "Test", "--ovxr_step_hz", "0"]).ovxr_step_hz == 0.0
 
 
 def test_recording_ovxr_checks_launch_before_preparing_and_owns_context_cleanup(monkeypatch, tmp_path):
@@ -213,7 +221,6 @@ def test_recording_ovxr_presentation_options_reach_session_construction(monkeypa
     The GPU selection reaches the one renderer configuration shared by the stereo session and its PiP camera.
     """
     import contextlib
-    from types import SimpleNamespace
 
     # These adapter tests require the OVRTX runtime and the optional Capture OVXR session module.
     pytest.importorskip("ovrtx")
@@ -248,10 +255,6 @@ def test_recording_ovxr_presentation_options_reach_session_construction(monkeypa
         raise SessionReached
 
     monkeypatch.setattr(record_demos, "launch_simulation", launch)
-    monkeypatch.setattr(record_demos, "has_kit", lambda: False)
-    monkeypatch.setattr(
-        isaaclab_teleop.XrCameraFeedSession, "prepare", lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None)
-    )
     monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
     monkeypatch.setattr(SimulationContext, "instance", lambda: None)
     with pytest.raises(SessionReached):
@@ -273,14 +276,13 @@ def test_recording_ovxr_presentation_options_reach_session_construction(monkeypa
     assert all(camera.camera_cfg.renderer_cfg == renderer_cfg for camera in xr_cfg.camera_feeds)
 
 
-def test_instruction_display_logs_new_messages_without_kit_labels(caplog):
-    """Without a Kit window, instructions are logged once per change instead of dropped."""
+def test_instruction_display_logs_new_messages(caplog):
+    """Instructions are logged once per change."""
     import logging
-    from types import SimpleNamespace
 
     from isaaclab_teleop.entrypoints._instruction_display import InstructionDisplay
 
-    display = InstructionDisplay(xr=False)
+    display = InstructionDisplay()
     with caplog.at_level(logging.INFO, logger="isaaclab_teleop.entrypoints._instruction_display"):
         display.show_subtask("Current objective: stack")
         display.show_subtask("Current objective: stack")
@@ -289,8 +291,14 @@ def test_instruction_display_logs_new_messages_without_kit_labels(caplog):
             "Current objective: stack",
             "Recorded 1 successful demonstrations.",
         ]
-        caplog.clear()
-        subtask_label, demo_label = SimpleNamespace(text=""), SimpleNamespace(text="")
-        display.set_labels(subtask_label, demo_label)
-        display.show_subtask("Next objective: place")
-        assert subtask_label.text == "Next objective: place" and not caplog.records
+
+
+def test_setup_output_directories_accepts_bare_file_name(monkeypatch, tmp_path):
+    """A bare dataset file name exports to the working directory without creating anything."""
+    from isaaclab_teleop.entrypoints import record_demos
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(record_demos, "args_cli", SimpleNamespace(dataset_file="dataset.hdf5"), raising=False)
+
+    assert record_demos.setup_output_directories() == ("", "dataset")
+    assert not any(tmp_path.iterdir())

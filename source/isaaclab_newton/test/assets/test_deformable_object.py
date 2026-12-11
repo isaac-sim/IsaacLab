@@ -6,16 +6,17 @@
 # ignore private usage of variables warning
 # pyright: reportPrivateUsage=none
 
+from isaaclab_newton.physics import NewtonBuilderCfg, NewtonCfg, VBDSolverCfg
+
 from isaaclab.test.utils import launch_test_simulation
 
-launch_test_simulation()
+launch_test_simulation(cfg=NewtonCfg())
 
 import numpy as np
 import pytest
 import torch
 import warp as wp
 from flaky import flaky
-from isaaclab_newton.physics import NewtonBuilderCfg, NewtonCfg, VBDSolverCfg
 from isaaclab_newton.sim.spawners.materials import (
     NewtonDeformableBodyMaterialCfg,
     NewtonSurfaceDeformableBodyMaterialCfg,
@@ -44,7 +45,7 @@ def _newton_sim_context(device="cuda:0", gravity_enabled=True, num_substeps=2, u
     return build_simulation_context(device=device, sim_cfg=cfg, auto_add_lighting=True)
 
 
-def generate_cubes_scene(num_cubes: int = 1, height: float = 1.0) -> DeformableObject:
+def generate_cubes_scene(sim: sim_utils.SimulationContext, num_cubes: int = 1, height: float = 1.0) -> DeformableObject:
     """Generate a scene with deformable tet-mesh cubes.
 
     Args:
@@ -77,12 +78,14 @@ def generate_cubes_scene(num_cubes: int = 1, height: float = 1.0) -> DeformableO
     plan = clone_plan_from_env_0(
         CloneCfg(clone_template="/World/env_{}"), (cube_object_cfg,), num_cubes, 1.0, positions=origins
     )
-    cube_object = DeformableObject(cfg=cube_object_cfg)
+    cube_object = DeformableObject(cfg=cube_object_cfg, sim=sim)
     replicate(plan)
     return cube_object
 
 
-def generate_cloth_scene(num_cloths: int = 1, height: float = 1.0) -> DeformableObject:
+def generate_cloth_scene(
+    sim: sim_utils.SimulationContext, num_cloths: int = 1, height: float = 1.0
+) -> DeformableObject:
     """Generate a scene with folded surface deformable cloth squares.
 
     Args:
@@ -112,7 +115,7 @@ def generate_cloth_scene(num_cloths: int = 1, height: float = 1.0) -> Deformable
     plan = clone_plan_from_env_0(
         CloneCfg(clone_template="/World/env_{}"), (cloth_object_cfg,), num_cloths, 1.0, positions=origins
     )
-    cloth_object = DeformableObject(cfg=cloth_object_cfg)
+    cloth_object = DeformableObject(cfg=cloth_object_cfg, sim=sim)
     for path in ("/World/env_0/Cloth/sim_mesh", "/World/env_0/Cloth/geometry/mesh"):
         points_attr = sim_utils.get_current_stage().GetPrimAtPath(path).GetAttribute("points")
         points = np.asarray(points_attr.Get()).copy()
@@ -122,7 +125,9 @@ def generate_cloth_scene(num_cloths: int = 1, height: float = 1.0) -> Deformable
     return cloth_object
 
 
-def generate_cuboid_and_cylinder_scene(height: float = 1.0) -> tuple[DeformableObject, DeformableObject]:
+def generate_cuboid_and_cylinder_scene(
+    sim: sim_utils.SimulationContext, height: float = 1.0
+) -> tuple[DeformableObject, DeformableObject]:
     """Generate two independent deformable assets with different mesh shapes."""
     sim_utils.create_prim("/World/env_0", "Xform", translation=(0.0, 0.0, 0.0))
 
@@ -156,7 +161,7 @@ def generate_cuboid_and_cylinder_scene(height: float = 1.0) -> tuple[DeformableO
         init_state=DeformableObjectCfg.InitialStateCfg(pos=(0.4, 0.0, height + 0.2)),
     )
     plan = clone_plan_from_env_0(CloneCfg(clone_template="/World/env_{}"), (cuboid_cfg, cylinder_cfg), 2, 1.0)
-    cuboid, cylinder = DeformableObject(cfg=cuboid_cfg), DeformableObject(cfg=cylinder_cfg)
+    cuboid, cylinder = DeformableObject(cfg=cuboid_cfg, sim=sim), DeformableObject(cfg=cylinder_cfg, sim=sim)
     replicate(plan)
     return cuboid, cylinder
 
@@ -172,7 +177,7 @@ def sim():
 def test_initialization(sim):
     """Test initialization of Newton deformable objects."""
     num_cubes = 2
-    cube_object = generate_cubes_scene(num_cubes=num_cubes)
+    cube_object = generate_cubes_scene(sim, num_cubes=num_cubes)
 
     sim.reset()
 
@@ -227,7 +232,7 @@ def test_initialization(sim):
 def test_surface_initialization_and_freefall(sim):
     """Test initialization and stepping for surface deformable objects."""
     num_cloths = 2
-    cloth_object = generate_cloth_scene(num_cloths=num_cloths, height=5.0)
+    cloth_object = generate_cloth_scene(sim, num_cloths=num_cloths, height=5.0)
     builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=sim.cfg.physics))
     rest_angles = np.asarray(builder.edge_rest_angle, dtype=np.float32)
     assert np.any(np.abs(rest_angles) > 0.1)
@@ -256,7 +261,7 @@ def test_surface_initialization_and_freefall(sim):
 def test_full_data_writes_selected_env(sim):
     """Test index, full-data, warp-input and mask writes update only the selected environment."""
     num_cubes = 3
-    cube_object = generate_cubes_scene(num_cubes=num_cubes)
+    cube_object = generate_cubes_scene(sim, num_cubes=num_cubes)
 
     sim.reset()
 
@@ -403,7 +408,7 @@ def test_set_nodal_state_with_applied_transform():
     num_cubes = 2
     with _newton_sim_context(gravity_enabled=False) as sim:
         sim._app_control_on_stop_handle = None
-        cube_object = generate_cubes_scene(num_cubes=num_cubes, height=5.0)
+        cube_object = generate_cubes_scene(sim, num_cubes=num_cubes, height=5.0)
         sim.reset()
 
         for _ in range(5):
@@ -460,7 +465,7 @@ def test_freefall_analytical(num_substeps, use_cuda_graph):
 
     with _newton_sim_context(num_substeps=num_substeps, use_cuda_graph=use_cuda_graph) as sim:
         sim._app_control_on_stop_handle = None
-        cube_object = generate_cubes_scene(num_cubes=1, height=5.0)
+        cube_object = generate_cubes_scene(sim, num_cubes=1, height=5.0)
         sim.reset()
 
         x0 = cube_object.data.nodal_pos_w.torch.clone()
@@ -502,7 +507,7 @@ def test_set_kinematic_targets(sim):
     steps, env 0 should stay in place while the others have fallen.
     """
     num_cubes = 4
-    cube_object = generate_cubes_scene(num_cubes=num_cubes, height=5.0)
+    cube_object = generate_cubes_scene(sim, num_cubes=num_cubes, height=5.0)
 
     sim.reset()
 
@@ -559,7 +564,7 @@ def test_set_kinematic_targets(sim):
 
 def test_multiple_deformable_assets_do_not_alias(sim):
     """Defaults and kinematic writes cover only each asset's selected particles."""
-    cuboid, cylinder = generate_cuboid_and_cylinder_scene(height=2.0)
+    cuboid, cylinder = generate_cuboid_and_cylinder_scene(sim, height=2.0)
 
     sim.reset()
 

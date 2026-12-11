@@ -7,10 +7,7 @@
 
 from __future__ import annotations
 
-import contextlib
-import logging
-import re
-import sys
+import posixpath
 
 import numpy as np
 import warp as wp
@@ -21,14 +18,11 @@ import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.physics import PhysicsEvent
 from isaaclab.scene_data import SceneDataFormat
+from isaaclab.sim.utils.queries import resolve_prim_path_mapping
 from isaaclab.sim.views.base_frame_view import BaseFrameView
-from isaaclab.sim.views.fabric_xform_selection import FabricXformSelection
 from isaaclab.sim.views.xform_space_writer import FrameViewLocalSpaceWriter, FrameViewWorldSpaceWriter
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.warp import ProxyArray
-from isaaclab.utils.warp import fabric as fabric_utils
-
-logger = logging.getLogger(__name__)
 
 WORLD_BODY_INDEX = -1
 
@@ -38,18 +32,8 @@ WORLD_BODY_INDEX = -1
 _REGEX_TOKENS = frozenset(".*[]()+?|\\^$")
 
 
-# One resolved frame spec: (body_patterns, local transform, xform scale, per_world, env_ids,
-# destination prim paths).  Prim paths follow the spec's expansion order.
-_Strs = tuple[str, ...]
-_SiteSpec = tuple[_Strs | None, wp.transform, tuple[float, float, float], bool, tuple[int, ...] | None, _Strs | None]
-
-
-def _extend_prim_paths(collected: list[str] | None, paths: tuple[str, ...] | None, expected: int) -> list[str] | None:
-    """Append one spec's destination paths, or return ``None`` to give up on mirroring this view."""
-    if collected is None or paths is None or len(paths) != expected:
-        return None
-    collected.extend(paths)
-    return collected
+# One resolved frame spec: (body_patterns, local transform, xform scale, per_world, env_ids).
+_SiteSpec = tuple[tuple[str, ...] | None, wp.transform, tuple[float, float, float], bool, tuple[int, ...] | None]
 
 
 @wp.kernel
@@ -126,25 +110,6 @@ def _write_site_local_from_local_poses(
     l_pos = local_pos[i]
     l_q = local_quat[i]
     site_local[si] = wp.transform(l_pos, wp.quatf(l_q[0], l_q[1], l_q[2], l_q[3]))
-
-
-@wp.kernel(enable_backward=False)
-def _gather_mirrored_site_poses(
-    site_positions: wp.array(dtype=wp.vec3f),
-    site_orientations: wp.array(dtype=wp.vec4f),
-    site_indices: wp.array(dtype=wp.int32),
-    out_positions: wp.array(dtype=wp.float32, ndim=2),
-    out_orientations: wp.array(dtype=wp.float32, ndim=2),
-):
-    """Gather the mirrored sites' world poses into the flat layout the Fabric kernels expect."""
-    i = wp.tid()
-    site = site_indices[i]
-    position = site_positions[site]
-    orientation = site_orientations[site]
-    for axis in range(3):
-        out_positions[i, axis] = position[axis]
-    for component in range(4):
-        out_orientations[i, component] = orientation[component]
 
 
 @wp.kernel
@@ -248,12 +213,6 @@ class NewtonSiteFrameView(BaseFrameView):
 
         stage = sim_utils.get_current_stage() if stage is None else stage
         self._site_specs = self._resolve_site_specs(stage, validate_xform_ops)
-        self._site_prim_paths: list[str] | None = None
-        # Fabric mirror state, built on the first write (see :meth:`_mirror_to_fabric`).
-        self._fabric_sel: FabricXformSelection | None = None
-        self._mirror_disabled = False
-        # Set only on the pre-model path below; released again by :meth:`close`.
-        self._physics_ready_handle = None
         self._site_body: wp.array | None = None
         self._site_local: wp.array | None = None
         self._site_xform_scale: wp.array | None = None
@@ -275,8 +234,8 @@ class NewtonSiteFrameView(BaseFrameView):
         if model is not None:
             self._initialize_from_specs(model)
         else:
-            self._physics_ready_handle = self._backend_manager.register_callback(
-                self._on_physics_ready, PhysicsEvent.PHYSICS_READY, name=f"site_view_{self._prim_path}"
+            self._backend_manager.register_callback(
+                self._on_physics_ready, PhysicsEvent.PHYSICS_READY, name=f"site_view_{self._prim_path}", owner=self
             )
 
     def _resolve_site_specs(self, stage, validate_xform_ops: bool) -> list[tuple[int, _SiteSpec]]:
@@ -309,15 +268,21 @@ class NewtonSiteFrameView(BaseFrameView):
                     if not len(env_ids):
                         continue
                     root, template = sources[plan.topology.world_prototypes[index]], templates[index]
-                    pattern = re.compile(root + suffix)
-                    prims = sim_utils.get_all_matching_child_prims(
-                        root, lambda prim: pattern.fullmatch(prim.GetPath().pathString) is not None, stage=stage
-                    )
+                    prims = resolve_prim_path_mapping(root, template, stage, suffix_regex=suffix)
                     if not prims:
                         raise RuntimeError(f"FrameView '{path_expr}' could not resolve source prim '{root + suffix}'.")
                     ids = tuple(map(int, env_ids))
-                    source_args = validate_xform_ops, root, template, ids, stage
-                    specs.extend((expression_index, self._resolve_source_prim(prim, *source_args)) for prim in prims)
+                    for prim, source_root, destination_root in prims:
+                        spec = self._resolve_source_prim(
+                            prim, validate_xform_ops, source_root, destination_root, ids, stage
+                        )
+                        specs.append((expression_index, spec))
+                continue
+
+            root_worlds = cloner.path.get_root_worlds(plan, path_expr) if plan is not None else None
+            if root_worlds is not None:
+                env_ids = tuple(map(int, root_worlds))
+                specs.append((expression_index, (None, wp.transform(), (1.0, 1.0, 1.0), True, env_ids)))
                 continue
 
             prims = sim_utils.find_matching_prims(path_expr, stage)
@@ -337,12 +302,8 @@ class NewtonSiteFrameView(BaseFrameView):
         env_ids: tuple[int, ...] | None,
         stage,
     ) -> _SiteSpec:
-        """Resolve one source prim into body patterns, local frame, xform scale, and destination paths."""
+        """Resolve one source prim into body patterns, local frame, and xform scale."""
         prim_path = prim.GetPath().pathString
-        dest_paths = (prim_path,)
-        if source_root is not None and destination_template is not None and env_ids is not None:
-            suffix = cloner.path.relative_to(prim_path, source_root)
-            dest_paths = tuple(destination_template.format(env_id) + suffix for env_id in env_ids)
         physics_frame = prim.HasAPI(UsdPhysics.RigidBodyAPI) or prim.HasAPI(UsdPhysics.CollisionAPI)
         self._contains_physics_frames |= physics_frame
         if validate_xform_ops and not physics_frame:
@@ -363,25 +324,13 @@ class NewtonSiteFrameView(BaseFrameView):
             if body_prim.HasAPI(UsdPhysics.RigidBodyAPI):
                 pos, quat = sim_utils.resolve_prim_pose(prim, body_prim)
                 body_path = body_prim.GetPath().pathString
-                spec_tail = (wp.transform(pos, quat), scale, False, env_ids, dest_paths)
+                spec_tail = (wp.transform(pos, quat), scale, False, env_ids)
                 if source_root is not None and destination_template is not None:
                     assert env_ids is not None
-                    suffix = cloner.path.relative_to(body_path, source_root)
-                    # A separately declared frame can be cloned below a body outside its source root.
-                    if suffix is None and source_root.startswith(body_path + "/"):
-                        suffix = source_root[len(body_path) :]
-                        body_patterns = []
-                        for env_id in env_ids:
-                            destination_root = destination_template.format(env_id)
-                            if not destination_root.endswith(suffix):
-                                raise RuntimeError(
-                                    f"FrameView destination root '{destination_root}' does not end with '{suffix}'."
-                                )
-                            body_patterns.append(destination_root[: -len(suffix)])
-                        return (tuple(body_patterns), *spec_tail)
-                    if suffix is None:
-                        raise RuntimeError(f"FrameView source body '{body_path}' is not under '{source_root}'.")
-                    body_patterns = tuple(destination_template.format(env_id) + suffix for env_id in env_ids)
+                    relative = posixpath.relpath(body_path, source_root)
+                    body_patterns = tuple(
+                        posixpath.normpath(f"{destination_template.format(i)}/{relative}") for i in env_ids
+                    )
                 else:
                     body_patterns = (body_path,)
                 return (body_patterns, *spec_tail)
@@ -394,7 +343,7 @@ class NewtonSiteFrameView(BaseFrameView):
                 ref_path = source_root.removesuffix(matched.suffix)
         ref_prim = stage.GetPrimAtPath(ref_path) if ref_path is not None else None
         pos, quat = sim_utils.resolve_prim_pose(prim, ref_prim if ref_prim and ref_prim.IsValid() else None)
-        return None, wp.transform(pos, quat), scale, source_root is not None, env_ids, dest_paths
+        return None, wp.transform(pos, quat), scale, source_root is not None, env_ids
 
     def _on_physics_ready(self, _event) -> None:
         """Callback invoked when the Newton model becomes available."""
@@ -412,11 +361,10 @@ class NewtonSiteFrameView(BaseFrameView):
         site_bodies: list[int] = []
         site_locals: list[list[float]] = []
         site_scales: list[tuple[float, float, float]] = []
-        site_prim_paths: list[str] | None = []
         site_order: list[tuple[int, int]] = []
 
         for expression_index, spec in self._site_specs:
-            body_patterns, xform, scale, per_world, env_ids, spec_paths = spec
+            body_patterns, xform, scale, per_world, env_ids = spec
             if body_patterns is None:
                 if per_world:
                     world_xforms = self._backend_manager.get_world_xforms()
@@ -429,13 +377,11 @@ class NewtonSiteFrameView(BaseFrameView):
                         site_locals.append([float(v) for v in wp.transform_multiply(world_xform, xform)])
                         site_scales.append(scale)
                         site_order.append((expression_index, world_id))
-                    site_prim_paths = _extend_prim_paths(site_prim_paths, spec_paths, len(world_ids))
                 else:
                     site_bodies.append(WORLD_BODY_INDEX)
                     site_locals.append([float(v) for v in xform])
                     site_scales.append(scale)
                     site_order.append((expression_index, 0))
-                    site_prim_paths = _extend_prim_paths(site_prim_paths, spec_paths, 1)
                 continue
 
             for index, body_pattern in enumerate(body_patterns):
@@ -454,18 +400,15 @@ class NewtonSiteFrameView(BaseFrameView):
                     site_locals.append([float(v) for v in xform])
                     site_scales.append(scale)
                     site_order.append((expression_index, env_ids[index] if env_ids is not None else 0))
-                spec_path = None if spec_paths is None else (spec_paths[index],)
-                site_prim_paths = _extend_prim_paths(site_prim_paths, spec_path, len(matched_indices))
 
         # Clone-plan traversal groups worlds by prototype. Restore environment order within each
-        # expression while keeping each frame's body, transform, scale, and renderer destination paired.
+        # expression while keeping each frame's body, transform, and scale paired.
         # Stable sorting retains source-frame order within a world and non-cloned USD traversal order.
         order = sorted(range(len(site_bodies)), key=site_order.__getitem__)
         self._create_buffers(
             [site_bodies[i] for i in order],
             [site_locals[i] for i in order],
             [site_scales[i] for i in order],
-            [site_prim_paths[i] for i in order] if site_prim_paths is not None else None,
         )
 
     def _create_buffers(
@@ -473,24 +416,15 @@ class NewtonSiteFrameView(BaseFrameView):
         site_bodies: list[int],
         site_locals: list[list[float]],
         site_scales: list[tuple[float, float, float]],
-        site_prim_paths: list[str] | None = None,
     ) -> None:
-        """Allocate view buffers from body indices, local transforms, and destination prim paths."""
+        """Allocate view buffers from body indices and local transforms."""
         self._count = len(site_bodies)
-        paired = site_prim_paths is not None and len(site_prim_paths) == self._count
-        self._site_prim_paths = site_prim_paths if paired else None
-        if not paired and self._count:
-            logger.warning(
-                f"FrameView '{self._prim_path}' could not pair its sites with destination prims; pose writes"
-                " update Newton state but are not visible to the renderer."
-            )
         device = self._device
         self._site_body = wp.array(site_bodies, dtype=wp.int32, device=device)
         self._site_local = wp.array([wp.transform(*x) for x in site_locals], dtype=wp.transformf, device=device)
         self._site_xform_scale = wp.array([wp.vec3f(*scale) for scale in site_scales], dtype=wp.vec3f, device=device)
         self._site_indices = wp.array(list(range(self._count)), dtype=wp.int32, device=device)
-        self._pos_buf = wp.zeros(self._count, dtype=wp.vec3f, device=device)
-        self._quat_buf = wp.zeros(self._count, dtype=wp.vec4f, device=device)
+        self._pos_buf, self._quat_buf = self._allocate_world_pose_buffers(self._count, device)
         self._local_pos_buf = wp.zeros(self._count, dtype=wp.vec3f, device=device)
         self._local_quat_buf = wp.zeros(self._count, dtype=wp.vec4f, device=device)
         self._scale_buf = wp.zeros(self._count, dtype=wp.vec3f, device=device)
@@ -500,103 +434,9 @@ class NewtonSiteFrameView(BaseFrameView):
         self._local_quat_ta = ProxyArray(self._local_quat_buf)
         self._scale_ta = ProxyArray(self._site_xform_scale)
 
-    def _mirror_to_fabric(self) -> None:
-        """Stamp the current site world poses onto the Fabric transforms the renderer reads.
-
-        The local matrix is written too, else Newton's body sync forward-propagates ``parent * local``
-        over the world matrix for frames under a body.
-        """
-        if self._fabric_sel is None and not self._initialize_fabric_mirror():
-            return
-
-        # Bodies sync at render cadence, so after a ``render=False`` step the local derivation below
-        # would read a stale parent. No-op when clean.
-        sim = sim_utils.SimulationContext.instance()
-        from isaaclab_isaacsim.renderers.fabric import FabricBackendCfg  # noqa: PLC0415 - requires Kit
-
-        fabric = sim.get_or_create_backend(FabricBackendCfg(stage=sim.stage, device=sim.device))
-        fabric.update_transforms(sim.get_scene_data_provider())
-
-        count = self._fabric_sel.count
-        pos_ta, quat_ta = self._get_world_poses_impl(None)
-
-        def launch(kernel, inputs, outputs=()):
-            wp.launch(kernel, dim=count, inputs=inputs, outputs=outputs, device=self._device)
-
-        world_ifa, local_ifa = self._fabric_sel.child_ifas()
-        parent_ifa = self._fabric_sel.parent_world_ifa()
-        view_indices = self._fabric_sel.view_indices
-        mirrored = [self._mirror_positions, self._mirror_orientations]
-        launch(_gather_mirrored_site_poses, [pos_ta.warp, quat_ta.warp, self._mirror_site_indices], mirrored)
-        # ``False`` x3: no broadcasting, every site has its own pose. The empty scale array keeps each
-        # matrix's accumulated-parent scale, as the body sync does for USD scale.
-        compose = [world_ifa, *mirrored, self._mirror_empty_scales, False, False, False, view_indices]
-        launch(fabric_utils.compose_indexed_fabric_transforms, compose)
-        launch(fabric_utils.update_indexed_local_matrix_from_world, [world_ifa, parent_ifa, local_ifa, view_indices])
-
-    def _initialize_fabric_mirror(self) -> bool:
-        """Build the Fabric selection backing :meth:`_mirror_to_fabric` (a ``False`` result is sticky).
-
-        Seeding from USD is off: Newton never writes poses back, so it would reset the prim to its spawn
-        pose. Coverage can be partial -- Newton clones physics without USD, so a site can outlive its prim.
-        """
-        if self._mirror_disabled or self._site_prim_paths is None or self._count == 0:
-            self._mirror_disabled = True
-            return False
-        try:
-            selection = FabricXformSelection(
-                self._site_prim_paths,
-                self._device,
-                owner=type(self).__name__,
-                skip_missing_prims=True,
-            )
-        except ImportError:
-            # No Fabric runtime (kitless run): the site state is still correct, nothing consumes it.
-            self._mirror_disabled = True
-            logger.info("Fabric runtime unavailable; Newton site poses will not be mirrored to prims.")
-            return False
-
-        count = selection.count
-        if count == 0:
-            self._mirror_disabled = True
-            return False
-        if count != len(self._site_prim_paths):
-            logger.info(
-                f"FrameView '{self._prim_path}' mirrors {count} of {len(self._site_prim_paths)} sites to Fabric;"
-                " the rest have no prim on the stage (physics-only clones) and nothing to render."
-            )
-
-        # Refreshing the read-write selection is what notifies the renderer; the read-only one would
-        # land in Fabric but keep showing the old pose.
-        selection.read_write = True
-        self._fabric_sel = selection
-        self._mirror_site_indices = wp.array(selection.kept_indices, dtype=wp.int32, device=self._device)
-        self._mirror_positions = wp.empty((count, 3), dtype=wp.float32, device=self._device)
-        self._mirror_orientations = wp.empty((count, 4), dtype=wp.float32, device=self._device)
-        self._mirror_empty_scales = wp.zeros((0, 0), dtype=wp.float32, device=self._device)
-        return True
-
     def close(self) -> None:
-        """Release the Fabric attributes and the model-ready callback authored by this view."""
-        handle = self._physics_ready_handle
-        self._physics_ready_handle = None  # cleared first so a repeat close() cannot deregister twice
-        if handle is not None:
-            handle.deregister()
-        if self._fabric_sel is not None:
-            self._fabric_sel.close()
-            self._fabric_sel = None
-        self._mirror_disabled = True
-
-    def __del__(self, _sys=sys):
-        """Best-effort cleanup when the view is collected without :meth:`close`.
-
-        ``sys`` is a default argument so it survives module teardown; nothing runs during finalization,
-        when the tags die with Fabric anyway.
-        """
-        if _sys.is_finalizing() or _sys.meta_path is None:
-            return
-        with contextlib.suppress(Exception):  # never propagate from __del__
-            self.close()
+        """Release the model-ready callback registered by this view."""
+        self._backend_manager.deregister_owner(self)
 
     @property
     def prims(self) -> list:
@@ -836,34 +676,10 @@ class NewtonSiteFrameView(BaseFrameView):
 # ----------------------------------------------------------------------
 
 
-class _NewtonWriterMixin:
-    """Mirrors the scope's pose writes onto Fabric on exit.
-
-    A full-view sync, so it runs only when a pose changed -- and on the exception path too, since the
-    Newton write is already committed. A mirror failing mid-unwind is logged, never masking the original.
-    """
-
-    def _enter_impl(self) -> None:
-        self._wrote_poses = False
-
-    def _exit_impl(self, exc_type, exc_val, exc_tb) -> None:
-        if not self._wrote_poses:
-            return
-        try:
-            self._view._mirror_to_fabric()  # type: ignore[attr-defined]
-        except Exception as mirror_exc:  # noqa: BLE001 -- see the docstring
-            if exc_type is None:
-                raise
-            logger.error("Fabric mirror failed while a writer scope unwound: %s", mirror_exc)
-
-
-class _NewtonWorldSpaceWriter(_NewtonWriterMixin, FrameViewWorldSpaceWriter):
+class _NewtonWorldSpaceWriter(FrameViewWorldSpaceWriter):
     """Newton world-space writer: pass-through to backend ``_apply_*`` hooks."""
 
     def set_poses(self, positions=None, orientations=None, indices=None) -> None:
-        if positions is None and orientations is None:
-            return
-        self._wrote_poses = True
         self._view._apply_world_pose_write(positions, orientations, indices)  # type: ignore[attr-defined]
 
     def set_scales(self, scales, indices=None) -> None:
@@ -876,13 +692,10 @@ class _NewtonWorldSpaceWriter(_NewtonWriterMixin, FrameViewWorldSpaceWriter):
         return self._view._get_world_scales_impl(indices)  # type: ignore[attr-defined]
 
 
-class _NewtonLocalSpaceWriter(_NewtonWriterMixin, FrameViewLocalSpaceWriter):
+class _NewtonLocalSpaceWriter(FrameViewLocalSpaceWriter):
     """Newton local-space writer: pass-through to backend ``_apply_*`` hooks."""
 
     def set_poses(self, positions=None, orientations=None, indices=None) -> None:
-        if positions is None and orientations is None:
-            return
-        self._wrote_poses = True
         self._view._apply_local_pose_write(positions, orientations, indices)  # type: ignore[attr-defined]
 
     def set_scales(self, scales, indices=None) -> None:

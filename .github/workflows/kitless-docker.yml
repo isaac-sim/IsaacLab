@@ -61,6 +61,9 @@ jobs:
           ^source/isaaclab/isaaclab/test/fixtures/ :: Isolated asset fixture implementation
           ^source/isaaclab_(physx|newton|ov)/isaaclab_.*/test/fixtures/ :: Backend fixture implementation
           ^source/isaaclab/test/benchmark/test_asset_suite_runtime_semantics\.py$ :: Kit-less pytest subset
+          ^source/isaaclab/(isaaclab/sim/converters/|test/sim/test_(urdf|mjcf)_converter\.py$) :: Standalone URDF and MJCF converters
+          ^source/isaaclab/isaaclab/__init__\.py$ :: USD schema exposure before the schema registry is built
+          ^source/isaaclab/test/sim/test_spawn_from_files\.py$ :: URDF spawn after other prims
           ^tools/wheel_builder/uv-overrides\.txt$ :: Importer dependency overrides
           ^\.github/workflows/kitless-docker\.yml$ :: This workflow file
           ^\.github/actions/detect-changes/ :: Change-detection action
@@ -133,9 +136,8 @@ jobs:
         echo "image_tag=isaac-lab-ci:${sanitized_ref}-${SHA}-kitless" >> "$GITHUB_OUTPUT"
         echo "CI image tag: isaac-lab-ci:${sanitized_ref}-${SHA}-kitless"
 
-    # Same ECR cache as build.yaml. This image builds from ubuntu:24.04, so the
-    # isaacsim-* inputs only pin the base whose digest feeds the deps hash; the
-    # ISAACSIM_* build-args are undeclared here and ignored.
+    # Same ECR cache as build.yaml. The isaacsim-* inputs name this image's ubuntu:24.04 base:
+    # docker-build passes them joined as BASE_IMAGE_ARG, and their digest feeds the deps hash.
     - name: Build and push to ECR
       uses: ./.github/actions/ecr-build-push-pull
       with:

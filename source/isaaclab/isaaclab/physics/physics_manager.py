@@ -14,17 +14,18 @@ import weakref
 from abc import ABCMeta, abstractmethod
 from collections.abc import Callable
 from enum import Enum
-from types import FunctionType
+from types import FunctionType, MethodType
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..sim.utils.stage import get_current_stage
 
 if TYPE_CHECKING:
-    from ..cloner import ReplicateContext
+    from ..cloner import ClonePlan, ReplicateContext
     from ..managers import ActionManager
     from ..scene import InteractiveScene
     from ..scene_data import SceneDataBackend
     from ..sim.simulation_context import SimulationContext
+    from .collision_filter import CollisionFilter
     from .physics_manager_cfg import PhysicsCfg
 
 logger = logging.getLogger(__name__)
@@ -44,13 +45,14 @@ class PhysicsEvent(Enum):
     """Physics model is being constructed.
     Fired during scene building, before simulation can run. Use this to register
     physics representations (rigid bodies, joints, constraints) with the solver.
-    Native handles need not be available yet; this event does not imply binding readiness.
+    Native handles need not be available yet; this event does not imply runtime readiness.
     """
 
     PHYSICS_READY = "physics_ready"
     """Physics is initialized and queryable.
     Fired after all physics data structures are created and the simulation is
-    ready to step. Assets can now read initial state (positions, velocities).
+    ready to step. Native handles and state buffers are available to callbacks, which
+    initialize consumers in callback priority order.
     """
 
     STOP = "stop"
@@ -71,6 +73,46 @@ class CallbackHandle:
     def deregister(self) -> None:
         """Remove this callback from the manager."""
         self._manager.deregister_callback(self._id)
+
+
+class OwnedCallback:
+    """A callback registration that does not extend its owner's lifetime.
+
+    The owner is held weakly, and so is a method of the owner, since holding the method would keep the owner alive.
+    Any other callable is held until the owner is garbage collected, so it must not reference the owner. From then on,
+    calling the callback does nothing, and the manager removes the registration in its next
+    :meth:`~PhysicsManager.end_freed_owners`, or when :meth:`~PhysicsManager.deregister_owner` ends it earlier. Without
+    an owner, the callback is held until it is deregistered.
+    """
+
+    __slots__ = ("owner_ref", "_callback")
+
+    def __init__(self, callback: Callable, owner_ref: weakref.ref | None = None):
+        """Hold ``callback`` for the owner ``owner_ref`` references, if any."""
+        self.owner_ref = owner_ref
+        owned_method = owner_ref is not None and isinstance(callback, MethodType) and callback.__self__ is owner_ref()
+        self._callback = weakref.WeakMethod(callback) if owned_method else callback
+
+    @property
+    def owner(self) -> Any:
+        """The owner, or None once it is freed or when the callback has none."""
+        return None if self.owner_ref is None else self.owner_ref()
+
+    @property
+    def ended(self) -> bool:
+        """Whether the owner has been freed."""
+        return self.owner_ref is not None and self.owner_ref() is None
+
+    @property
+    def callback(self) -> Callable | None:
+        """The registered callable, or None once the owner is freed."""
+        if self.ended:
+            return None
+        return self._callback() if isinstance(self._callback, weakref.WeakMethod) else self._callback
+
+    def __call__(self, *args) -> Any:
+        callback = self.callback
+        return None if callback is None else callback(*args)
 
 
 def _active_manager(cls: type[PhysicsManager]) -> PhysicsManager | None:
@@ -150,18 +192,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
     backend_name: ClassVar[str]
     """Backend implementation key used by asset and sensor factories."""
 
-    binding_init_event: Enum = PhysicsEvent.PHYSICS_READY
-    """Lifecycle event on which assets and contact sensors acquire native physics bindings.
-
-    Backends may select an earlier event, dispatched after native handles are valid and before
-    public readiness. The manager dispatches the selected event on non-soft resets; consumers use
-    it to register initialization callbacks without depending on backend-specific event names.
-    When early binding is unnecessary, backends may combine this phase with
-    :attr:`PhysicsEvent.PHYSICS_READY` in callback priority order.
-    Construction callbacks on :attr:`PhysicsEvent.MODEL_INIT` need not run on every reset,
-    so they cannot replace this binding-readiness contract for late-created consumers.
-    """
-
     def __init__(self, cfg: PhysicsCfg):
         """Store the physics configuration this manager runs.
 
@@ -171,8 +201,9 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         self._sim: SimulationContext | None = None
         self._cfg = cfg
         self._device: str = "cuda:0"
-        self._sim_time: float = 0.0
-        self._callbacks: dict[int, tuple[Any, Callable, int, str | None, Any]] = {}
+        self._callbacks: dict[int, tuple[Any, OwnedCallback, int, str | None, Any]] = {}
+        # set when a registration's owner is freed; its registrations end at the next safe point
+        self._owners_freed = False
         self._callback_id: int = 0
         self.views: dict[str, Any] = {}
         """Backend views by prim path expression, shared by the consumers of this manager."""
@@ -212,12 +243,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         return manager
 
     clone_context_type: ClassVar[type[ReplicateContext] | None] = None
-
-    supports_anim_recording: ClassVar[bool] = False
-    """Whether this backend can service ``--anim_recording_enabled`` (OVD Recorder).
-
-    Overridden by backends that implement the recorder (currently PhysX-only).
-    """
 
     @classmethod
     def _prepare_stage_creation(cls) -> None:
@@ -292,12 +317,21 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         )
 
     @staticmethod
-    def _relocate_articulation_root(
+    def relocate_articulation_root(
         articulation_prim: Any,
         companion_schema: str,
         companion_namespace: str,
     ) -> Any:
-        """Move root-bearing schemas and authored properties to the root link's parent."""
+        """Move root-bearing schemas and authored properties to the root link's parent.
+
+        Args:
+            articulation_prim: The root link whose articulation schemas must move.
+            companion_schema: The backend's articulation-root schema.
+            companion_namespace: The attribute namespace owned by that schema.
+
+        Returns:
+            The parent prim carrying the relocated root schemas and properties.
+        """
         # Keep pxr local: this module is imported while environment configs load (via the manager
         # classes), and config loading must not pull USD/omni modules before the simulation app
         # starts.
@@ -320,19 +354,19 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             companion_namespace_override = articulation_root_companion_namespace(schema_name)
             if schema_name == companion_schema:
                 properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace))
-            elif companion_namespace_override is not None:
-                # a backend-registered schema, possibly an unregistered token the registry cannot
-                # describe, so take the namespace the backend declared for it
-                properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace_override))
-            elif schema_name == root_schema or (
-                definition is not None and root_schema in definition.GetAppliedAPISchemas()
+            elif definition is not None and (
+                schema_name == root_schema
+                or root_schema in definition.GetAppliedAPISchemas()
+                or companion_namespace_override is not None
             ):
+                # Schema ownership is narrower than a shared namespace such as `newton`.
                 properties = []
-                if definition is not None:
-                    for property_name in definition.GetPropertyNames():
-                        prop = articulation_prim.GetProperty(property_name)
-                        if prop and prop.IsAuthored():
-                            properties.append(prop)
+                for property_name in definition.GetPropertyNames():
+                    prop = articulation_prim.GetProperty(property_name)
+                    if prop and prop.IsAuthored():
+                        properties.append(prop)
+            elif companion_namespace_override is not None:
+                properties = list(articulation_prim.GetAuthoredPropertiesInNamespace(companion_namespace_override))
             else:
                 continue
             schemas_to_move.append((schema_name, properties))
@@ -343,7 +377,17 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             for prop in properties:
                 if not prop.FlattenTo(new_root):
                     raise RuntimeError(f"Failed to move '{prop.GetPath()}' to '{new_root.GetPath()}'.")
-        for schema_name, _ in schemas_to_move:
+        for schema_name, properties in schemas_to_move:
+            for prop in properties:
+                articulation_prim.RemoveProperty(prop.GetName())
+                # Removing a local spec cannot erase an opinion supplied by a reference.
+                if prop.IsAuthored():
+                    if isinstance(prop, Usd.Attribute):
+                        prop.Block()
+                        if prop.GetConnections():
+                            prop.SetConnections([])
+                    else:
+                        prop.SetTargets([])
             if not articulation_prim.RemoveAppliedSchema(schema_name):
                 raise RuntimeError(f"Failed to remove '{schema_name}' from '{articulation_prim.GetPath()}'.")
         if articulation_prim.HasAPI(UsdPhysics.ArticulationRootAPI) or not new_root.HasAPI(
@@ -354,23 +398,37 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             )
         return new_root
 
+    def _register_physics_consumer(self, consumer: Any) -> None:
+        """Allow a backend to prepare an asset or physics sensor before public readiness.
+
+        Consumers retain their normal readiness subscriptions. Backends that need early
+        native binding acquisition can initialize them directly during runtime construction.
+        The default leaves initialization to the normal callback priority order.
+        """
+
     def register_callback(
         self,
         callback: Callable[[Any], None],
         event: PhysicsEvent,
         order: int = 0,
         name: str | None = None,
-        wrap_weak_ref: bool = True,
+        *,
+        owner: object | None = None,
     ) -> CallbackHandle:
         """Register a callback for a physics event.
+
+        An ``owner`` holds the registration without being kept alive by it: the registration ends at the next safe
+        point after the owner is freed, or through :meth:`deregister_owner`. Pass the owner's own method, or a callable
+        that does not reference the owner: as with :class:`weakref.finalize`, a lambda or :func:`functools.partial`
+        that captures the owner keeps it alive, and the registration never ends. Without an owner, the registration
+        lasts until it is deregistered.
 
         Args:
             callback: The callback function. Receives event payload as argument.
             event: The event to listen for.
             order: Priority order (lower = earlier). Default 0.
             name: Optional name for debugging.
-            wrap_weak_ref: If True, wrap bound methods with weak references
-                to prevent preventing garbage collection. Default True.
+            owner: Object whose lifetime the registration follows; see :class:`OwnedCallback`.
 
         Returns:
             CallbackHandle that can be used to deregister the callback.
@@ -382,13 +440,11 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             >>> # Later, to remove:
             >>> handle.deregister()
         """
+        self.end_freed_owners()
         # IDs stay unique for this owner even when callbacks are cleared and registered again.
         cid = self._callback_id
         self._callback_id += 1
-
-        if wrap_weak_ref:
-            callback = self._wrap_weak_ref(callback)
-
+        callback = OwnedCallback(callback, self._owner_ref(owner))
         subscription = self._subscribe_to_event(cid, callback, event, order, name)
 
         self._callbacks[cid] = (event, callback, order, name, subscription)
@@ -407,6 +463,33 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         event, callback, order, name, subscription = self._callbacks.pop(cid)
         self._unsubscribe_from_event(cid, event, subscription)
 
+    def deregister_owner(self, owner: object) -> None:
+        """End every registration of ``owner``, as when it is removed or closed."""
+        self._end_registrations(lambda owner_ref: owner_ref() is owner)
+
+    def end_freed_owners(self) -> None:
+        """End the registrations of freed owners.
+
+        Freeing an owner only marks its registrations; they end here, at a point where none of them runs. Dispatch,
+        registration and the step call it.
+        """
+        if self._owners_freed:
+            self._owners_freed = False
+            self._end_registrations(lambda owner_ref: owner_ref() is None)
+
+    def _end_registrations(self, ends: Callable[[weakref.ref], bool]) -> None:
+        """Deregister the callbacks whose owner ``ends`` selects; subclasses end their other registrations too."""
+        for cid, (_, callback, *_) in list(self._callbacks.items()):
+            if callback.owner_ref is not None and ends(callback.owner_ref):
+                self.deregister_callback(cid)
+
+    def _owner_ref(self, owner: object | None) -> weakref.ref | None:
+        """Reference ``owner`` weakly; freeing it marks its registrations to end at the next safe point."""
+        return None if owner is None else weakref.ref(owner, self._note_owner_freed)
+
+    def _note_owner_freed(self, _owner_ref: weakref.ref) -> None:
+        self._owners_freed = True
+
     def dispatch_event(self, event: PhysicsEvent, payload: Any = None) -> None:
         """Dispatch an event to all registered callbacks.
 
@@ -417,16 +500,8 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             event: The event to dispatch.
             payload: Optional data to pass to callbacks.
         """
-        self._dispatch_events((event,), payload)
-
-    def _dispatch_events(self, events: tuple[Enum, ...], payload: Any = None) -> None:
-        """Dispatch subscribers to the selected events together in callback priority order.
-
-        Args:
-            events: Lifecycle phases whose subscribers should run in one ordered pass.
-            payload: Optional data to pass to callbacks.
-        """
-        matching = [(cid, cb, order) for cid, (ev, cb, order, name, sub) in self._callbacks.items() if ev in events]
+        self.end_freed_owners()
+        matching = [(cid, cb, order) for cid, (ev, cb, order, name, sub) in self._callbacks.items() if ev == event]
         matching.sort(key=lambda x: x[2])
 
         for _, callback, _ in matching:
@@ -441,29 +516,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         for cid in list(self._callbacks.keys()):
             self.deregister_callback(cid)
         self._callbacks.clear()
-
-    def _wrap_weak_ref(self, callback: Callable) -> Callable:
-        """Wrap bound methods with weak references to prevent leaks.
-
-        Args:
-            callback: The callback to wrap.
-
-        Returns:
-            Wrapped callback if it's a bound method, otherwise original.
-        """
-        owner = getattr(callback, "__self__", None)
-        if owner is not None:
-            obj_ref = weakref.ref(owner)
-            method_name = callback.__name__
-
-            def weak_callback(payload: Any) -> Any:
-                obj = obj_ref()
-                if obj is None:
-                    return None
-                return getattr(obj, method_name)(payload)
-
-            return weak_callback
-        return callback
 
     def _subscribe_to_event(
         self,
@@ -507,6 +559,16 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """
         pass
 
+    def apply_collision_filter(self, plan: ClonePlan, policy: CollisionFilter | None) -> None:
+        """Realize collision policy after USD assembly and before native physics construction.
+
+        Args:
+            plan: Completed clone layout.
+            policy: Compiled scene collision groups, or ``None`` to isolate worlds only.
+        """
+        if policy:
+            raise NotImplementedError(f"{type(self).__name__} does not implement declarative collision filtering.")
+
     def initialize(self, sim_context: SimulationContext) -> None:
         """Attach the manager to its simulation context.
 
@@ -519,20 +581,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """
         self._sim = sim_context
         self._device = sim_context.cfg.device
-        self._sim_time = 0.0
-
-        # The OVD Recorder (omni.physx.pvd) only records PhysX simulations. On other backends the
-        # recording would silently never start, so the process would run until manually killed
-        # instead of stopping at `--anim_recording_stop_time` and saving the animation.
-        # ``get_setting`` may be absent on lightweight sim_context test doubles that only
-        # implement the ``cfg``/``device`` surface this method also reads above.
-        get_setting = getattr(sim_context, "get_setting", None)
-        if get_setting and get_setting("/isaaclab/anim_recording/enabled") and not self.supports_anim_recording:
-            raise ValueError(
-                f"'--anim_recording_enabled' was set, but the active physics backend ('{type(self).__name__}') does not"
-                " support the OVD Recorder. Select the PhysX backend, e.g. by appending"
-                " 'physics=isaacsim_physx' to the command line."
-            )
 
     @abstractmethod
     def reset(self, soft: bool = False) -> None:
@@ -554,9 +602,16 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         pass
 
     @abstractmethod
-    def step(self) -> None:
-        """Step physics simulation by one timestep (physics only, no rendering)."""
+    def step(self) -> int:
+        """Step physics (no rendering) and return the physics steps integrated, zero while recording a graph."""
         pass
+
+    def check_step(self) -> None:
+        """Report asynchronous physics failures after completed work and its clock have been published.
+
+        Called by the simulation context after stepping and graph replays. Capturable backends must skip device
+        reads while recording a graph. Backends without asynchronous diagnostics need no work here.
+        """
 
     def pre_render(self) -> None:
         """Sync deferred physics state to the rendering backend.
@@ -606,7 +661,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
             self.clear_callbacks()
         finally:
             self.views.clear()
-            self._sim_time = 0.0
             self._sim = None
 
         if callback_errors:
@@ -649,8 +703,8 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         return self._device
 
     def get_simulation_time(self) -> float:
-        """Get the current simulation time in seconds."""
-        return self._sim_time
+        """Get the current simulation time [s]: the physics steps integrated times the physics time step."""
+        return self._sim.get_physics_step_count() * self._sim.cfg.dt if self._sim else 0.0
 
     def get_physics_sim_view(self) -> Any:
         """Get the physics simulation view. Override in subclasses."""
@@ -693,6 +747,44 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         """
         return False
 
+    def after_replay(self, num_steps: int) -> int:
+        """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed, and return the physics
+        steps they integrated, one per call by default.
+
+        Args:
+            num_steps: Calls of :meth:`step` that the graph recorded.
+        """
+        return num_steps
+
+    def supports_step_capture(self) -> bool:
+        """Whether :meth:`step` can be recorded into a CUDA graph by :meth:`capture`, as part of a step of an
+        environment that replays the graph. The default is ``False``: such environments step the physics eagerly."""
+        return False
+
+    def supports_write_capture(self) -> bool:
+        """Whether the assets' masked writes of the simulation state and their data reads run on the device without
+        host synchronization, so that a CUDA graph can record them, such as reset events. The default is ``False``."""
+        return False
+
+    def capture(self, fn: Callable[[], None]) -> Any:
+        """Record ``fn`` into a Warp graph, without running it, for :func:`warp.capture_launch` to replay.
+
+        ``fn`` may call :meth:`step` if :meth:`supports_step_capture` is ``True``. The backend chooses how to capture,
+        such as on a stream of its own while a renderer shares the device; the default records on Warp's current
+        stream of the device.
+
+        Args:
+            fn: Work to record. Perform lazy initialization before capture.
+
+        Returns:
+            The captured graph.
+        """
+        import warp as wp
+
+        with wp.ScopedCapture(device=self._device) as capture:
+            fn()
+        return capture.graph
+
     def handle_actions(self, actions: ActionManager, scene: InteractiveScene) -> bool:
         """Run the environment's actions and asset writes inside :meth:`step`, before every physics step.
 
@@ -710,48 +802,3 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
     def get_backend(self) -> str:
         """Get the tensor backend being used ("numpy" or "torch")."""
         return "torch" if "cuda" in self._device else "numpy"
-
-    @staticmethod
-    def safe_callback_invoke(
-        fn: Callable,
-        *args,
-        backend_manager: PhysicsManager | None = None,
-        physics_manager: PhysicsManager | None = None,
-    ) -> None:
-        """Invoke a callback, catching exceptions that would be swallowed by external event buses.
-
-        Ignores ``ReferenceError`` (from garbage-collected weakref proxies). All other
-        exceptions are forwarded to *backend_manager*.``store_callback_exception`` when
-        available (see note below), or re-raised immediately otherwise.
-
-        Args:
-            fn: Callback to invoke.
-            *args: Positional arguments for *fn*.
-            backend_manager: Manager that stores swallowed exceptions, if any.
-            physics_manager: Deprecated alias of *backend_manager*.
-
-        Note (Octi):
-            The carb event bus used by PhysX/Omniverse silently swallows exceptions raised
-            inside callbacks. ``PhysxManager`` works around this by storing the exception
-            and re-raising it after event dispatch completes (in ``reset()`` / ``step()``).
-            Backends that dispatch events directly (e.g. Newton) don't need this — exceptions
-            propagate normally — so ``store_callback_exception`` is not called for them.
-            This is a known wart; a cleaner solution is actively being explored.
-        """
-        if physics_manager is not None:
-            warnings.warn(
-                "safe_callback_invoke(physics_manager=...) is deprecated; use backend_manager.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            backend_manager = physics_manager
-        try:
-            fn(*args)
-        except ReferenceError:
-            pass
-        except Exception as e:
-            store_fn = getattr(backend_manager, "store_callback_exception", None)
-            if callable(store_fn):
-                store_fn(e)
-            else:
-                raise

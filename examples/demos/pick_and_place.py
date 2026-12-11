@@ -19,15 +19,9 @@ from isaaclab.app import add_launcher_args, launch_simulation
 parser = argparse.ArgumentParser(description="Keyboard control for Isaac Lab Pick and Place.")
 parser.add_argument("--num_envs", type=int, default=32, help="Number of environments to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
-parser.add_argument(
-    "--physics",
-    default="isaacsim_physx",
-    choices=["isaacsim_physx"],
-    help="Physics backend.",
-)
 add_launcher_args(parser)
 # surface grippers only run on CPU, and the launcher applies --device to the environment
-parser.set_defaults(visualizer=["kit"], device="cpu")
+parser.set_defaults(visualizer=["newton"], device="cpu")
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")
@@ -35,7 +29,8 @@ if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
 from isaaclab_isaacsim.assets import SurfaceGripperCfg
-from isaaclab_visualizers.kit import KitBackendCfg
+from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
@@ -75,7 +70,7 @@ class PickAndPlaceSceneCfg(InteractiveSceneCfg):
         coaxial_force_limit=500.0,
         retry_interval=0.2,
     )
-    ground: AssetBaseCfg = AssetBaseCfg(prim_path="/World/ground", collision_group=-1, spawn=sim_utils.GroundPlaneCfg())
+    ground: AssetBaseCfg = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     light: AssetBaseCfg = AssetBaseCfg(
         prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=2000.0, color=(0.75, 0.75, 0.75))
     )
@@ -102,10 +97,11 @@ class PickAndPlaceEnvCfg(DirectRLEnvCfg):
     sim: SimulationCfg = SimulationCfg(
         dt=1 / 60,
         device="cpu",
+        physics=PhysxCfg(),
         render_interval=decimation,
         use_fabric=True,
         enable_scene_query_support=True,
-        visualizer_cfgs=VisualizerCfg(backend=KitBackendCfg(origin_type="env", origin_env_index=0)),
+        visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg()),
     )
     debug_vis = True
 
@@ -327,22 +323,22 @@ def main() -> None:
         pick_and_place.reset()
         actions = torch.zeros((pick_and_place.num_envs, 4), device=pick_and_place.device)
         teleop = None
-        if pick_and_place.sim.has_gui:
+        visualizers = pick_and_place.sim.visualizers
+        if any(visualizer.key_event_source is not None for visualizer in visualizers):
             from isaaclab_teleop import CLOUDXR_STANDALONE_ENV, create_isaac_teleop_device, se3_keyboard_teleop_cfg
 
             teleop_cfg = se3_keyboard_teleop_cfg(pos_sensitivity=10.0, sim_device=pick_and_place.device)
             teleop = cleanup.enter_context(
                 create_isaac_teleop_device(
                     teleop_cfg,
-                    visualizers=pick_and_place.sim.visualizers,
-                    use_kit_xr_bridge=False,
+                    visualizers=visualizers,
                     cloudxr_env_file=CLOUDXR_STANDALONE_ENV,
                 )
             )
             teleop.request_start()
             cleanup.callback(
                 add_key_callbacks(
-                    pick_and_place.sim.visualizers,
+                    visualizers,
                     {"N": lambda: pick_and_place.auto_aim(cube=True), "M": lambda: pick_and_place.auto_aim(cube=False)},
                 )
             )

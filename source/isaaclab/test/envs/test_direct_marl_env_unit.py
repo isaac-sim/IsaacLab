@@ -81,6 +81,9 @@ def test_reset_observations(enable_noise):
     env = _StubMARLEnv(cfg)
     env._configure_env_spaces()
     env.scene.reset = lambda ids: None
+    env.scene.write_data_to_sim = lambda: None
+    env.sim.forward = lambda: None
+    env.has_rtx_sensors = False
     env.sim.render_context = SimpleNamespace(reset_scene_state_cadence=lambda: None)
     env.episode_length_buf = torch.ones(2, dtype=torch.long)
     env.extras = {agent: {} for agent in cfg.possible_agents}
@@ -105,7 +108,6 @@ class _DebugVisStubMARLEnv(_StubMARLEnv):
         super().__init__(cfg)
         # mirrors what DirectMARLEnv.__init__ derives, which the stub skips
         self.has_debug_vis_implementation = "NotImplementedError" not in inspect.getsource(self._set_debug_vis_impl)
-        self._debug_vis_handle = None
         self.sim = SimpleNamespace(device=cfg.sim.device, vis_marker_registry=VisMarkerRegistry())
         self.callback_count = 0
 
@@ -127,13 +129,11 @@ def test_set_debug_vis_registers_without_kit():
     registry = env.sim.vis_marker_registry
 
     assert env.set_debug_vis(True) is True
-    assert isinstance(env._debug_vis_handle, str)
 
     registry.dispatch_callbacks()
     assert env.callback_count == 1
 
     env.set_debug_vis(False)
-    assert env._debug_vis_handle is None
 
     registry.dispatch_callbacks()
     assert env.callback_count == 1

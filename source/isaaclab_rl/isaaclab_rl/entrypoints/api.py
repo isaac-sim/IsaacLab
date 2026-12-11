@@ -12,10 +12,10 @@ from typing import Literal
 
 from .dispatch import run_play_cli, run_random_agent_cli, run_train_cli, run_zero_agent_cli
 
-BackendName = Literal["rl_games", "rlinf", "rsl_rl", "sb3", "skrl", "torchrl"]
+BackendName = Literal["model_based", "rl_games", "rlinf", "rsl_rl", "sb3", "skrl", "torchrl"]
 """Backends of the unified entrypoints."""
 
-MULTI_GPU_BACKENDS: tuple[BackendName, ...] = ("rl_games", "rsl_rl", "skrl")
+MULTI_GPU_BACKENDS: tuple[BackendName, ...] = ("rl_games", "rsl_rl", "skrl", "model_based")
 """Backends the multi-GPU launcher can drive."""
 
 
@@ -32,7 +32,7 @@ class TrainingRequest:
         seed: Environment and agent seed.
         max_iterations: Maximum training iterations.
         device: Simulation device identifier.
-        video: Whether to record training video; a string names the ``--video`` source, e.g. ``"viz:kit"``.
+        video: Whether to record training video; a string names the ``--video`` source, e.g. ``"viz:newton"``.
         distributed: Whether to enable distributed training.
         backend_args: Backend-specific command-line arguments.
         hydra_args: Hydra overrides and typed preset selectors.
@@ -64,7 +64,7 @@ class PlaybackRequest:
         num_envs: Number of environments to simulate.
         seed: Environment and agent seed.
         device: Simulation device identifier.
-        video: Whether to record playback video; a string names the ``--video`` source, e.g. ``"viz:kit"``.
+        video: Whether to record playback video; a string names the ``--video`` source, e.g. ``"viz:newton"``.
         backend_args: Backend-specific command-line arguments.
         hydra_args: Hydra overrides and typed preset selectors.
     """
@@ -90,7 +90,7 @@ class SimpleAgentRequest:
         num_envs: Number of environments to simulate.
         device: Simulation device identifier.
         max_steps: Number of environment steps to run. Runs unbounded when omitted.
-        video: Whether to record video; a string names the ``--video`` source, e.g. ``"viz:kit"``. The run
+        video: Whether to record video; a string names the ``--video`` source, e.g. ``"viz:newton"``. The run
             stops once every recorder finishes its first clip.
         hydra_args: Hydra overrides and typed preset selectors.
     """

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Literal
 
 import torch
@@ -24,8 +25,80 @@ from ... import tensor_types as ovphysx_tt
 from ...sim.views.ovphysx_view import OvPhysxView
 
 if TYPE_CHECKING:
+    from ovphysx.types import TensorType
+
     from isaaclab.assets import Articulation, RigidObject
     from isaaclab.envs import ManagerBasedEnv
+    from isaaclab.sim import SimulationContext
+
+
+def write_material_properties(
+    view: OvPhysxView, material_type: TensorType, materials: torch.Tensor, rows: torch.Tensor, values: torch.Tensor
+) -> None:
+    """Write the static friction, dynamic friction, and restitution of the collision shapes of rows of a binding.
+
+    Compliant contacts keep their stiffness, which PhysX stores as a negative restitution.
+
+    Args:
+        view: The view of the material binding.
+        material_type: The tensor type of the material binding.
+        materials: The binding's current materials, which this updates. Shape is (num_rows_total, num_shapes, 3).
+        rows: The rows to write. Shape is (num_rows,).
+        values: The materials of the rows' shapes. Shape is (num_rows, num_shapes, 3).
+    """
+    rows = rows.to(materials.device)
+    values = values.to(materials.device)
+    # Negative restitution encodes compliant stiffness, not bounce.
+    restitution = materials[rows, :, 2]
+    values[..., 2] = torch.where(restitution < 0.0, restitution, values[..., 2])
+    materials[rows] = values
+
+    # OVPhysX requires the full source buffer for indexed writes.
+    indices = wp.from_torch(rows.to(dtype=torch.int32))
+    view.set_attribute(material_type, wp.from_torch(materials.contiguous(), dtype=wp.float32), indices=indices)
+
+
+class RigidBodyMaterialWriter:
+    """Masked writes of the friction and restitution of the collision shapes of an asset's bodies through OVPhysX.
+
+    PhysX keeps materials on the host, so the writes copy the masked worlds only and cannot run inside CUDA graphs.
+    The friction is both the static and the dynamic friction. Only all bodies of an asset are supported.
+    """
+
+    def __init__(self, sim: SimulationContext, asset: RigidObject | Articulation, body_ids: Sequence[int]) -> None:
+        """Bind the materials of the shapes of the asset.
+
+        Args:
+            sim: The simulation.
+            asset: The asset.
+            body_ids: The bodies whose shapes to write, which must be all bodies of the asset.
+
+        Raises:
+            NotImplementedError: If ``body_ids`` are not all bodies of the asset.
+        """
+        if sorted(body_ids) != list(range(asset.num_bodies)):
+            raise NotImplementedError("OVPhysX writes the materials of all bodies of an asset only.")
+        self._view = asset.root_view
+        if isinstance(asset, assets.BaseArticulation):
+            self._material_type = ovphysx_tt.SHAPE_FRICTION_AND_RESTITUTION
+        else:
+            self._material_type = ovphysx_tt.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION
+        self.num_shapes = self._view.get_attribute(self._material_type).shape[1]
+        """The number of collision shapes of the asset."""
+
+    def write_mask(self, friction: torch.Tensor, restitution: torch.Tensor, env_mask: torch.Tensor) -> None:
+        """Write the friction and restitution of the asset's shapes in the masked worlds.
+
+        Args:
+            friction: The friction of every shape of the asset. Shape is (num_instances, num_shapes).
+            restitution: The restitution of every shape of the asset. Shape is (num_instances, num_shapes).
+            env_mask: The worlds to write. Shape is (num_instances,).
+        """
+        rows = env_mask.nonzero().squeeze(-1)
+        if len(rows):
+            materials = wp.to_torch(self._view.get_attribute(self._material_type))
+            values = torch.stack((friction[rows], friction[rows], restitution[rows]), -1)
+            write_material_properties(self._view, self._material_type, materials, rows, values)
 
 
 class randomize_rigid_body_material(ManagerTermBase):
@@ -197,21 +270,10 @@ class randomize_rigid_body_material(ManagerTermBase):
             ].flatten()
         if material_rows.numel() == 0:
             return
-        material_rows_device = material_rows.to(materials.device)
 
         bucket_ids = torch.randint(0, num_buckets, (len(material_rows), num_shapes), device="cpu")
-        material_samples = self.material_buckets[bucket_ids].to(materials.device)
-        # Negative restitution encodes compliant stiffness, not bounce.
-        restitution = materials[material_rows_device, :, 2]
-        material_samples[..., 2] = torch.where(restitution < 0.0, restitution, material_samples[..., 2])
-        materials[material_rows_device] = material_samples
-
-        # OVPhysX requires the full source buffer for indexed writes.
-        indices = wp.from_torch(material_rows_device.to(dtype=torch.int32))
-        view.set_attribute(
-            self._material_type,
-            wp.from_torch(materials.contiguous(), dtype=wp.float32),
-            indices=indices,
+        write_material_properties(
+            view, self._material_type, materials, material_rows, self.material_buckets[bucket_ids]
         )
 
 
@@ -337,6 +399,7 @@ class randomize_physics_scene_gravity(_GravityRandomization):
             operation: Apply absolute values, add to the baseline, or scale the baseline.
             distribution: Sampling distribution; gravity terms cache this at construction.
         """
-        gravity = torch.tensor(env.sim.cfg.gravity, device="cpu").unsqueeze(0)
-        gravity = self._sample_gravity(gravity, gravity_distribution_params, operation)[0].tolist()
+        gravity = torch.empty(1, 3, device="cpu")
+        self._sample_gravity(gravity, slice(None), gravity_distribution_params, operation)
+        gravity = gravity[0].tolist()
         self._manager.set_gravity(tuple(gravity))

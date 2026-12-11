@@ -7,9 +7,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+import torch
 
 from isaaclab.utils import to_dict
+
+from ...rsl_rl import RslRlSuperMimicRunnerCfg
+from ...rsl_rl.vecenv_wrapper import RslRlShacVecEnvWrapper, RslRlVecEnvWrapper
 
 if TYPE_CHECKING:
     from rsl_rl.runners import OnPolicyRunner
@@ -17,7 +22,49 @@ if TYPE_CHECKING:
     from ...rsl_rl import RslRlBaseRunnerCfg
 
 
-def configure_rsl_rl_env_cfg(env_cfg: Any, agent_cfg: RslRlBaseRunnerCfg) -> None:
+@runtime_checkable
+class CheckpointedEnv(Protocol):
+    """An environment whose training progress, such as its curricula's, checkpoints keep, as
+    :class:`~isaaclab_experimental.envs.MDP2RLEnv` does."""
+
+    def checkpoint(self) -> dict[str, torch.Tensor]: ...
+
+    def restore(self, saved: dict[str, torch.Tensor]) -> None: ...
+
+
+@runtime_checkable
+class LoggedEnv(Protocol):
+    """An environment whose logs a logger reads once per iteration, as :class:`~isaaclab_experimental.envs.MDP2RLEnv`
+    does: the means of its ``extras["log"]`` over the iteration's steps, and the images that are due."""
+
+    def read_logs(self) -> dict[str, torch.Tensor]: ...
+
+    def read_images(self) -> dict[str, torch.Tensor]: ...
+
+
+def _log_env(runner: OnPolicyRunner, it: int, loss_dict: dict, stats_dict: dict) -> None:
+    """Replace the step logs that the runner's logger kept by their means over the iteration, and add the images."""
+    env = runner.env.unwrapped
+    logs = env.read_logs()
+    if runner.logger.writer is not None:
+        runner.logger.ep_extras[:] = [logs]
+        runner.logger.images.update(env.read_images())
+
+
+class _EnvStateRunner:
+    """Runner mixin that keeps the environment's training progress in its checkpoints, as ``infos["env_state"]``."""
+
+    def save(self, path: str, infos: dict | None = None) -> None:
+        super().save(path, {**(infos or {}), "env_state": self.env.unwrapped.checkpoint()})
+
+    def load(self, path: str, *args: Any, **kwargs: Any) -> dict | None:
+        infos = super().load(path, *args, **kwargs)
+        if infos and "env_state" in infos:
+            self.env.unwrapped.restore(infos["env_state"])
+        return infos
+
+
+def configure_rsl_rl_env_cfg(env_cfg: Any, agent_cfg: RslRlBaseRunnerCfg, *, inference: bool = False) -> None:
     """Enable terminal observations requested by the agent before creating the environment.
 
     Args:
@@ -27,6 +74,23 @@ def configure_rsl_rl_env_cfg(env_cfg: Any, agent_cfg: RslRlBaseRunnerCfg) -> Non
     if agent_cfg.compute_final_obs:
         env_cfg.compute_final_obs = True
 
+    if isinstance(agent_cfg, RslRlSuperMimicRunnerCfg):
+        agent_cfg.algorithm.task_cfg.configure_env(env_cfg, agent_cfg, inference=inference)
+        for term in agent_cfg.separate_goal_terms:
+            setattr(env_cfg.observations.policy, term, None)
+        if "history" in agent_cfg.obs_groups["actor"]:
+            env_cfg.observations.policy.history_length = agent_cfg.algorithm.history_length
+            env_cfg.observations.policy.flatten_history_dim = False
+
+
+def wrap_rsl_rl_env(env: Any, agent_cfg: RslRlBaseRunnerCfg) -> RslRlVecEnvWrapper:
+    """Adapt the simulator observations and actions to the configured runner."""
+    if isinstance(agent_cfg, RslRlSuperMimicRunnerCfg):
+        return RslRlShacVecEnvWrapper(
+            env, agent_cfg.clip_actions, use_reference_action=agent_cfg.algorithm.use_reference_action
+        )
+    return RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
+
 
 def create_rsl_rl_runner(
     env: Any, agent_cfg: RslRlBaseRunnerCfg, log_dir: str | None = None, *, inference: bool = False
@@ -34,7 +98,9 @@ def create_rsl_rl_runner(
     """Construct the configured runner using native RSL-RL callable resolution.
 
     A cosine learning-rate schedule without ``num_schedule_updates`` spans this run's
-    ``max_iterations`` times ``num_updates`` critic updates.
+    ``max_iterations`` times ``num_updates`` critic updates. For training, the checkpoints of a
+    :class:`CheckpointedEnv` keep its training progress, which loading one restores, and the logger
+    reads the logs and images of a :class:`LoggedEnv` once per iteration.
 
     Args:
         env: Wrapped RSL-RL vector environment.
@@ -53,7 +119,13 @@ def create_rsl_rl_runner(
         alg_cfg["use_cuda_graph"] = False
     if alg_cfg.get("learning_rate_schedule") == "cosine" and alg_cfg.get("num_schedule_updates") is None:
         alg_cfg["num_schedule_updates"] = cfg["max_iterations"] * alg_cfg["num_updates"]
-    return resolve_callable(agent_cfg.class_name)(env, cfg, log_dir=log_dir, device=agent_cfg.device)
+    runner_class = resolve_callable(agent_cfg.class_name)
+    if not inference and isinstance(env.unwrapped, CheckpointedEnv):
+        runner_class = type(runner_class.__name__, (_EnvStateRunner, runner_class), {})
+    runner = runner_class(env, cfg, log_dir=log_dir, device=agent_cfg.device)
+    if not inference and isinstance(env.unwrapped, LoggedEnv):
+        runner.iteration_callbacks.append(_log_env)
+    return runner
 
 
 def rsl_rl_load_cfg(runner: OnPolicyRunner, resume_optimizer_state: bool) -> dict | None:

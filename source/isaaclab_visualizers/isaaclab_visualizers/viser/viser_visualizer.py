@@ -27,6 +27,7 @@ from isaaclab.visualizers import VisualizerCfg
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg
 
+from isaaclab_visualizers.lidar_points import sync_lidar_hits
 from isaaclab_visualizers.newton.newton_visualization_markers import render_newton_visualization_markers
 from isaaclab_visualizers.newton_adapter import log_geo_with_expanded_plane_scale
 
@@ -201,8 +202,8 @@ class NewtonViewerViser(ViewerViser):
         """Create one collapsible folder per term, with one multi-series chart per term.
 
         Components of the same term (e.g. ``joint_pos[0]``, ``joint_pos[1]``) are grouped
-        onto a single uPlot chart as separate series, matching the Kit visualizer's per-term
-        grouping.  Single-value terms get a chart with one data series.
+        onto a single uPlot chart as separate series.  Single-value terms get a chart with one
+        data series.
 
         Relies on private ViewerViser attributes (_plot_history_size, _scalar_buffers,
         _scalar_dirty, _plot_handles, _plot_folder).  If Newton refactors these internals
@@ -288,6 +289,7 @@ class ViserVisualizer(BaseVisualizer):
         self.backend = None
         self._pending_camera_pose: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
         self._warned_marker_render_failure = False
+        self._logged_lidar_names: list[str] = []
         self._paused_rendering = False
         self._paused_simulation = False
 
@@ -325,6 +327,7 @@ class ViserVisualizer(BaseVisualizer):
         self._viewer.set_model(self.backend.model)
         self._geometry_change_version = self.backend.geometry_change_version
         self._viewer.show_particles = self.cfg.backend.show_particles
+        self._viewer.show_lidar_hits = self.cfg.backend.show_lidar_hits
         # set_model() clears model-dependent GUI elements; build the sidebar afterwards.
         self._setup_isaaclab_sidebar(self._viewer._server)
         self._viewer.set_visible_worlds(self._env_ids)
@@ -395,6 +398,7 @@ class ViserVisualizer(BaseVisualizer):
                 self._viewer.log_state(self.backend.state_0)
                 if self.cfg.enable_markers:
                     self._render_markers(self.backend.model.num_envs)
+                self._log_lidar_hits()
             self._render_live_plots()
             self._push_streaming_frame()
         finally:
@@ -412,6 +416,14 @@ class ViserVisualizer(BaseVisualizer):
         # Letterbox to 16:9 so the composite isn't stretched when Viser fills
         # the browser canvas.  Black bars are added on whichever axis needs it.
         self._viewer._server.scene.set_background_image(_letterbox_16_9(composite), format="jpeg")
+
+    def _log_lidar_hits(self) -> None:
+        """Log lidar hits into the Viser scene when the overlay is enabled."""
+        if self._viewer is None:
+            return
+        self._logged_lidar_names = sync_lidar_hits(
+            self._sim, self._env_ids, self._viewer, self._viewer.show_lidar_hits, self._logged_lidar_names
+        )
 
     def _render_markers(self, num_envs: int) -> None:
         """Render marker overlays without letting them interrupt Viser body updates."""
@@ -553,6 +565,7 @@ class ViserVisualizer(BaseVisualizer):
                 ("Springs", "show_springs"),
                 ("Cloth", "show_triangles"),
                 ("Inertia Boxes", "show_inertia_boxes"),
+                ("Lidar Hits", "show_lidar_hits"),
             ]
             with vis_folder:
                 for label, attr in _VIZ_FLAGS:

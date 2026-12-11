@@ -12,19 +12,18 @@ import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from ..xr_cfg import XrAnchorRotationMode, remove_camera_configs
+from ..xr_cfg import remove_camera_configs
 
 if TYPE_CHECKING:
     from ..ovxr_cfg import OvLibrariesXrCameraFeedCfg
     from ..ovxr_renderer import OvxrRendererCfg
 
 
-def prepare_ovxr_launch(env_cfg: Any, task: str, num_envs: int, *, keep: tuple[str, ...] = ()) -> Any:
+def prepare_ovxr_launch(env_cfg: Any, num_envs: int, *, keep: tuple[str, ...] = ()) -> Any:
     """Check an OVXR launch before runtime startup and remove the task's camera sensors.
 
     Args:
         env_cfg: Resolved environment configuration.
-        task: Task name, for the error message.
         num_envs: Requested number of environments.
         keep: Camera sensor names to retain for the OVXR camera panels.
 
@@ -32,8 +31,7 @@ def prepare_ovxr_launch(env_cfg: Any, task: str, num_envs: int, *, keep: tuple[s
         The configuration without camera sensors other than ``keep``.
 
     Raises:
-        ValueError: If ``num_envs`` is not 1, or the task needs Kit physics
-            (see :func:`require_kitless_physics`).
+        ValueError: If ``num_envs`` is not 1.
     """
     if num_envs != 1:
         raise ValueError("--ovxr currently requires --num_envs 1")
@@ -47,35 +45,7 @@ def prepare_ovxr_launch(env_cfg: Any, task: str, num_envs: int, *, keep: tuple[s
         for backend in (viewer.backend if isinstance(viewer.backend, list) else [viewer.backend])
     ]
     reject_ovxr_runtime_conflicts(backends, ())
-    require_kitless_physics(env_cfg, task)
-    if env_cfg.isaac_teleop is not None:
-        xr_cfg = env_cfg.isaac_teleop.xr_cfg
-        if xr_cfg.anchor_prim_path is not None and xr_cfg.anchor_rotation_mode == XrAnchorRotationMode.CUSTOM:
-            raise ValueError("OVXR dynamic CUSTOM anchors are unsupported: the callback requires a previous head pose")
     return remove_camera_configs(env_cfg, keep=keep)
-
-
-def require_kitless_physics(env_cfg: Any, task: str) -> None:
-    """Reject a task whose physics selection needs the Kit runtime before an OVXR launch.
-
-    A task that leaves ``sim.physics`` unset selects Isaac Sim PhysX, which needs Kit.
-    The kitless OVXR session cannot run it, so fail before launch. Such a task normally
-    declares no physics preset, so the error points at ``--xr`` or the task configuration
-    rather than at a ``physics=`` selector.
-
-    Args:
-        env_cfg: Resolved environment configuration.
-        task: Task name, for the error message.
-
-    Raises:
-        ValueError: If ``env_cfg.sim.physics`` is ``None``.
-    """
-    if env_cfg.sim.physics is None:
-        raise ValueError(
-            f"--ovxr needs a task that selects kitless physics (OvPhysxCfg or NewtonCfg), but task '{task}' leaves"
-            " sim.physics unset, which runs Isaac Sim PhysX through Kit. Run this task with --xr instead, or give"
-            " its configuration a kitless physics preset."
-        )
 
 
 def add_ovxr_presentation_args(parser: argparse.ArgumentParser) -> None:
@@ -167,8 +137,8 @@ def resolve_ovxr_camera_feeds(
     share one OVXR renderer configuration. Resolution creates no native resources, so an invalid selection or
     task layout fails before the simulation launches.
 
-    OVXR shows camera feeds head-locked only. The task's ``xr_camera_feed_layout`` supplies the panel
-    size, gap and distance; its ``placement`` is not used, nor is the world pose of a ``"world"`` layout.
+    OVXR shows camera feeds head-locked. The task's ``xr_camera_feed_layout`` supplies the panel
+    packing, gap and distance.
 
     Args:
         env_cfg: Resolved environment configuration.
@@ -190,18 +160,7 @@ def resolve_ovxr_camera_feeds(
 
     selected = select_ovxr_camera_feeds(env_cfg, args.ovxr_camera_feed, renderer_cfg)
     layout = env_cfg.isaac_teleop.xr_camera_feed_layout or XrCameraFeedLayoutCfg()
-    try:
-        return resolve_ovxr_camera_configs(
-            selected, layout.replace(placement="head_locked"), max_fps=args.ovxr_camera_feed_fps
-        )
-    except ValueError as exc:
-        if layout.placement != "world":
-            raise
-        # "world" placement leaves distance_m unused and unvalidated; head-locked placement needs it.
-        raise ValueError(
-            "OVXR shows camera feeds head-locked, but the task's xr_camera_feed_layout uses 'world' placement and"
-            f" cannot be shown that way: {exc}"
-        ) from exc
+    return resolve_ovxr_camera_configs(selected, layout, max_fps=args.ovxr_camera_feed_fps)
 
 
 def reject_ovxr_runtime_conflicts(configs: Sequence[Any], kit_sources: Sequence[str]) -> None:
@@ -217,8 +176,6 @@ def reject_ovxr_runtime_conflicts(configs: Sequence[Any], kit_sources: Sequence[
     from isaaclab.visualizers import VisualizerBackendCfg
 
     visualizers = [cfg for cfg in configs if isinstance(cfg, VisualizerBackendCfg)]
-    if any(cfg.visualizer_type == "kit" for cfg in visualizers):
-        raise ValueError("--ovxr does not support the deprecated Kit visualizer; remove the Kit --viz selection")
     if kit_sources:
         raise ValueError(f"--ovxr requires kitless runtime components; Kit is required by: {', '.join(kit_sources)}")
     if visualizers:

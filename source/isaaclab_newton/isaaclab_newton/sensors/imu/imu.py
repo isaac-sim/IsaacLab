@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import warp as wp
+from newton.solvers import SolverBase
 
 from isaaclab.sensors.imu import BaseImu
 from isaaclab.utils.warp import memory as memory_kernels
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
     from newton.sensors import SensorIMU as NewtonSensorIMU
 
     from isaaclab.sensors.imu import ImuCfg
+    from isaaclab.sim import SimulationContext
 
 logger = logging.getLogger(__name__)
 
@@ -39,24 +41,25 @@ class Imu(BaseImu):
     __backend_name__: str = "newton"
     """The name of the backend for the IMU sensor."""
 
-    def __init__(self, cfg: ImuCfg):
+    def __init__(self, cfg: ImuCfg, sim: SimulationContext):
         """Initializes the Newton IMU sensor.
 
-        Registers a site request and the ``body_qdd`` state attribute with
+        Registers a site request and the ``body_qdd`` solver observable with
         :class:`NewtonManager`. The site is injected into prototype builders
         before replication so it ends up in each world.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         self._data = ImuData()
         self._newton_sensor: NewtonSensorIMU | None = None
 
         offset_xform = wp.transform(cfg.offset.pos, cfg.offset.rot)
         self._site_label: str = self._backend_manager.register_site(cfg.prim_path, offset_xform)
-        self._backend_manager.request_extended_state_attribute("body_qdd")
+        self._backend_manager.request_solver_observables(SolverBase.ObservableKind.BODY_QDD, owner=self)
 
         logger.info(f"IMU '{cfg.prim_path}': site registered (label='{self._site_label}')")
 
@@ -138,7 +141,7 @@ class Imu(BaseImu):
                     )
                 site_indices.append(world_sites[0])
 
-        self._newton_sensor = self._backend_manager.add_imu_sensor(site_indices)
+        self._newton_sensor = self._backend_manager.add_imu_sensor(site_indices, owner=self)
 
         self._data.create_buffers(num_envs=num_envs, device=self._device)
 
@@ -164,7 +167,7 @@ class Imu(BaseImu):
         )
 
     def _invalidate_initialize_callback(self, event):
-        """Release native handles; the site and ``body_qdd`` request persist on the builder."""
+        """Release native handles; site and solver observable requests survive hard resets."""
         super()._invalidate_initialize_callback(event)
         self._newton_sensor = None
 

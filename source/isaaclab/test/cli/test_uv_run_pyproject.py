@@ -123,6 +123,8 @@ def test_all_extra_aggregates_curated_ov_rl_and_visualizer_extras(source_checkou
         "tetrahedralization",
         "video",
         "optix",
+        "fovi",
+        "newton-neural",
         "leapp",
         "wandb",
         "test",
@@ -197,11 +199,18 @@ def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
     assert f"{newton_spec} ; extra != 'optix'" in overrides
     assert f"{newton_spec.replace('[sim]', '[sim,optix]')} ; extra == 'optix'" in overrides
 
-    # warp-lang is a core dependency whose table value may be an exact pin
-    # ("1.2.3" -> ``==``) or a range (">=1.2.3" -> mirrored verbatim).
-    warp_value = versions["warp"]
-    warp_spec = f"warp-lang=={warp_value}" if warp_value[0].isdigit() else f"warp-lang{warp_value}"
-    assert warp_spec in dependencies
+    # Newton owns the MuJoCo Warp dependency. One override reconciles Isaac Sim's older exact pin.
+    assert any(package["name"] == "mujoco-warp" for package in newton["optional-dependencies"]["sim"])
+    assert not any(requirement.startswith("mujoco-warp") for requirement in dependencies)
+    mjwarp_overrides = [requirement for requirement in overrides if requirement.startswith("mujoco-warp")]
+    assert mjwarp_overrides == ["mujoco-warp~=4.1.0"]
+
+    # Standard Warp wheels select the platform through the package index.
+    assert f"warp-lang=={versions['warp']}" in dependencies
+    assert not any(requirement.startswith("warp-lang") for requirement in overrides)
+    warp = next(package for package in lock["package"] if package["name"] == "warp-lang")
+    assert warp["version"] == versions["warp"]
+    assert "registry" in warp["source"]
 
 
 def test_public_ov_packages_use_public_pypi_index(source_checkout_root: Path):
@@ -233,7 +242,7 @@ def test_uv_run_declares_no_extra_conflicts(source_checkout_root: Path):
     assert "conflicts" not in tool_uv
     assert "websockets>=17.3" in tool_uv["override-dependencies"]
     assert "fsspec>=2026.6.0" in tool_uv["override-dependencies"]
-    assert "packaging>=20,<27" in tool_uv["override-dependencies"]
+    assert "packaging>=26.3,<27" in tool_uv["override-dependencies"]
     assert "urllib3>=2.8.0" in tool_uv["override-dependencies"]
     assert "scipy>=1.18.0" in tool_uv["override-dependencies"]
 
@@ -243,8 +252,8 @@ def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: 
     optional = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
     aiohttp = next(Requirement(dependency) for dependency in optional["rl-games"] if dependency.startswith("aiohttp"))
 
-    assert Version("3.14.2") not in aiohttp.specifier
-    assert Version("3.14.3") in aiohttp.specifier
+    assert Version("3.14.4") not in aiohttp.specifier
+    assert Version("3.14.5") in aiohttp.specifier
 
 
 def test_uv_run_isaacsim_is_an_opt_in_extra(source_checkout_root: Path):
@@ -268,12 +277,7 @@ def test_uv_run_isaacsim_is_an_opt_in_extra(source_checkout_root: Path):
 
 
 def test_uv_run_teleop_extra_excludes_isaacsim(source_checkout_root: Path):
-    """``teleop`` carries the teleop stack only; Isaac Sim stays its own extra.
-
-    XR teleop needs the Kit XR runtime, but environments that already provide Kit (the
-    container images) must not install a second copy of it. Users who need the wheel run
-    ``--extra teleop,isaacsim``.
-    """
+    """``teleop`` carries the teleop stack only; Isaac Sim stays its own extra."""
     optional_dependencies = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
     teleop = optional_dependencies["teleop"]
 

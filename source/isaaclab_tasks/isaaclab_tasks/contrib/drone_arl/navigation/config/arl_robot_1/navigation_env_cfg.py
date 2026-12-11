@@ -7,7 +7,7 @@ import logging
 import math
 from dataclasses import MISSING
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
@@ -85,7 +85,7 @@ class ArlNavigationSceneCfg(InteractiveSceneCfg):
             for i in range(OBSTACLE_SCENE_CFG.max_num_obstacles)
         ],
         offset=MultiMeshRayCasterCameraCfg.OffsetCfg(
-            pos=(0.15, 0.0, 0.04), rot=(1.0, 0.0, 0.0, 0.0), convention="world"
+            pos=(0.15, 0.0, 0.04), rot=(0.0, 0.0, 0.0, 1.0), convention="world"
         ),
         update_period=0.1,
         pattern_cfg=PinholeCameraPatternCfg(
@@ -337,7 +337,7 @@ class NavigationVelocityFloatingObstacleEnvCfg(ManagerBasedRLEnvCfg):
             static_friction=1.0,
             dynamic_friction=1.0,
         )
-        self.sim.physics = PhysxCfg(gpu_max_rigid_patch_count=2**21)
+        self.sim.physics = OvPhysxCfg(gpu_max_rigid_patch_count=2**21)
         # ThrusterCfg is implemented in Isaac Lab and has no Newton-native execution path.
         self.sim.use_newton_actuators = False
         # update sensor update periods

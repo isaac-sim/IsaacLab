@@ -38,11 +38,11 @@ _RTX_ONLY_MODES = (
     GalleryMode("simple_shading_diffuse_mdl", "Diffuse MDL"),
     GalleryMode("simple_shading_full_mdl", "Full MDL"),
 )
-_RENDERER_SLUGS = {"newton": "newton", "ovrtx": "ovrtx", "isaac_rtx": "isaac-rtx"}
+_RENDERER_SLUGS = {"newton": "newton", "ovrtx": "ovrtx"}
 _SIMPLE_SHADING_MODES = tuple(mode.output_name for mode in _RTX_ONLY_MODES if mode.output_name.startswith("simple_"))
 _OVRTX_AMBIENT_LIGHT_SETTING = "float omni:rtx:rt:ambientLight:intensity = 1.0"
 _DEFAULT_GALLERY_SCENE = (
-    "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Docs/"
+    "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Docs/"
     "Renderers/renderer_gallery_scene.usda"
 )
 
@@ -51,7 +51,7 @@ def gallery_modes(renderer: str) -> tuple[GalleryMode, ...]:
     """Return the visually distinct outputs documented for a renderer backend."""
     if renderer == "newton":
         return _COMMON_MODES
-    if renderer in {"ovrtx", "isaac_rtx"}:
+    if renderer == "ovrtx":
         return (*_COMMON_MODES, *_RTX_ONLY_MODES)
     raise ValueError(f"Unknown renderer: {renderer}")
 
@@ -162,11 +162,6 @@ def thumbnail_frame_index(frame_count: int) -> int:
     return 5
 
 
-def renderer_requires_kit(renderer: str) -> bool:
-    """Return whether a renderer must run inside Isaac Sim Kit."""
-    return renderer == "isaac_rtx"
-
-
 def gallery_stage_paths() -> tuple[str, str]:
     """Return the single-environment scene path and matching camera expression."""
     return "/World/envs/env_0/Scene", "/World/envs/env_.*/Scene/Camera"
@@ -237,10 +232,6 @@ def _make_renderer_cfg(renderer: str, *, enable_shadows: bool = True) -> Any:
         from isaaclab_ov.renderers import OVRTXRendererCfg
 
         return OVRTXRendererCfg()
-    if renderer == "isaac_rtx":
-        from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg, IsaacRtxRendererGlobalSettingsCfg
-
-        return IsaacRtxRendererCfg(global_settings=IsaacRtxRendererGlobalSettingsCfg(ambient_light_intensity=0.0))
     raise ValueError(f"Unknown renderer: {renderer}")
 
 
@@ -290,6 +281,7 @@ def _capture(args: argparse.Namespace) -> None:
     import numpy as np
     import torch
     import warp as wp
+    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
     from matplotlib import colormaps
     from PIL import Image
 
@@ -300,17 +292,13 @@ def _capture(args: argparse.Namespace) -> None:
     from isaaclab.utils import instantiate
     from isaaclab.utils.images import compose_image
 
-    if renderer_requires_kit(args.renderer_backend):
-        sim_cfg = sim_utils.SimulationCfg(dt=1.0 / 60.0, render_interval=1, device=args.device, use_fabric=True)
-    else:
-        from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
-
-        sim_utils.create_new_stage()
-        sim_cfg = sim_utils.SimulationCfg(
-            dt=1.0 / 60.0,
-            device=args.device,
-            physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(integrator="implicitfast"), num_substeps=8),
-        )
+    sim_utils.create_new_stage()
+    sim_cfg = sim_utils.SimulationCfg(
+        dt=1.0 / 60.0,
+        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(integrator="implicitfast"), num_substeps=8),
+    )
+    if args.device is not None:
+        sim_cfg.device = args.device
 
     data_types = capture_data_types(args.renderer_backend, args.capture_group)
     sim = sim_utils.SimulationContext(sim_cfg)
@@ -319,7 +307,7 @@ def _capture(args: argparse.Namespace) -> None:
     clone_plan = cloner.clone_plan_from_env_0(
         cloner.CloneCfg(), (scene_cfg,), 1, 0.0, positions=np.zeros((1, 3), dtype=np.float32)
     )
-    instantiate(scene_cfg)
+    instantiate(scene_cfg, sim)
     cloner.replicate(clone_plan)
     camera = _create_camera_and_reset(
         args.renderer_backend,
@@ -332,7 +320,8 @@ def _capture(args: argparse.Namespace) -> None:
                 data_types=list(data_types),
                 spawn=None,
                 renderer_cfg=_make_renderer_cfg(args.renderer_backend, enable_shadows=args.newton_shadows),
-            )
+            ),
+            sim,
         ),
         sim.reset,
     )
@@ -420,17 +409,9 @@ def _capture(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    """Launch Isaac Sim and capture the selected renderer gallery group."""
-    from isaaclab.app import launch_simulation
-
+    """Capture the selected renderer gallery group."""
     args = _parse_args()
-    if not renderer_requires_kit(args.renderer_backend):
-        _capture(args)
-    else:
-        # the capture builds its simulation config after launch, so request Kit explicitly
-        args.require_kit = True
-        with launch_simulation(None, args):
-            _capture(args)
+    _capture(args)
 
 
 if __name__ == "__main__":

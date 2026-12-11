@@ -9,22 +9,27 @@ from __future__ import annotations
 
 import enum
 from collections.abc import Callable
-from dataclasses import MISSING, dataclass, replace
+from dataclasses import dataclass, replace
 from typing import Any
 
+from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
+from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
-from isaaclab_experimental.mdp2 import Backend, TaskCfg
+from isaaclab_experimental.mdp2 import MISSING, Backend, Observation, ObservationGroup, TaskCfg
+from isaaclab_experimental.mdp2.config import group_terms
 
 
 class Step(enum.Enum):
     """Built-in work of a control step, in :attr:`MDP2EnvCfg.step`."""
 
     PHYSICS = enum.auto()  # Apply the actions and step the physics ``decimation`` times
-    EVALUATE = enum.auto()  # Evaluate the MDP: commands, quantities, terminations, rewards, observations
+    EVALUATE = enum.auto()  # Evaluate the MDP: commands, quantities, terminations, rewards, and events
     RESET = enum.auto()  # Reset the worlds whose episodes ended, by :attr:`MDP2EnvCfg.reset_step`
+    RENDER = enum.auto()  # Render the cameras, once per control step, after the resets; nothing without cameras
+    OBSERVE = enum.auto()  # Observe every world, the new episodes included
 
 
 class ResetStep(enum.Enum):
@@ -32,7 +37,6 @@ class ResetStep(enum.Enum):
 
     EVENTS = enum.auto()  # Reset the assets and sensors, and run the reset events, which write scene fields in place
     COMMIT = enum.auto()  # Pass the writes of the reset events to the simulation
-    OBSERVE = enum.auto()  # Observe the reset worlds
 
 
 @dataclass(frozen=True)
@@ -57,20 +61,27 @@ class MDP2EnvCfg:
 
     sim: SimulationCfg = SimulationCfg()
     scene: InteractiveSceneCfg = MISSING
-    # Actions, commands, observations, rewards, terminations, and events; a list splits the worlds between tasks
-    task: TaskCfg | list[TaskCfg] = MISSING
-    task_worlds: list[int] | None = None  # Number of worlds of each task of a list, in order; None for even shares
+    # Actions, commands, observations, rewards, terminations, and events, and subtasks; mdp2.split gives subtasks
+    # their own worlds
+    task: TaskCfg = MISSING
     decimation: int = MISSING  # Physics steps per control step
     backend: Backend = Backend.WARP  # How the task's term implementations run
     seed: int | None = None
+    # Whether random values follow episodes rather than worlds: episodes are numbered in the order they start, and each
+    # reset restarts a world's random streams from the number of the episode it starts, so that episode k draws the
+    # same values in whichever world runs it, at any number of worlds. Startup events still draw per world.
+    episode_streams: bool = False
     capture: bool = True  # Replay each step, physics included, as one CUDA graph when the MDP allows it
-    # The work of a control step, in order: the built-in steps, each once and in this order, and stages anywhere
-    step: list[Step | Stage] = [Step.PHYSICS, Step.EVALUATE, Step.RESET]
-    # The work of resetting worlds, in a step's Step.RESET and in reset(): as for step
-    reset_step: list[ResetStep | Stage] = [ResetStep.EVENTS, ResetStep.COMMIT, ResetStep.OBSERVE]
+    # The work of a control step, in order: the built-in steps, each once and in this order (Step.RENDER may be left
+    # out), and stages anywhere
+    step: list[Step | Stage] = [Step.PHYSICS, Step.EVALUATE, Step.RESET, Step.RENDER, Step.OBSERVE]
+    # The work of resetting worlds, in a step's Step.RESET and in reset(), which then renders and observes: as for step
+    reset_step: list[ResetStep | Stage] = [ResetStep.EVENTS, ResetStep.COMMIT]
     # Debug: before building, step the task this many times uncaptured and captured, and raise where they differ,
     # naming the value; see verify_capture. 0 to skip.
     verify_capture: int = 0
+    # Videos to record, on the host after each step; the cameras they record render in every step
+    video_recorders: list[VideoRecorderCfg] = []
 
 
 @configclass
@@ -78,25 +89,41 @@ class MDP2RLEnvCfg(MDP2EnvCfg):
     """Configuration for :class:`~isaaclab_experimental.envs.MDP2RLEnv`."""
 
     is_finite_horizon: bool = False  # Whether time-outs are terminal states rather than truncations
-    # Whether step returns, in extras["final_obs"], the observations of the worlds that ended before their reset
+    # Whether step returns, in extras["final_obs"], the observations of the worlds that ended before their reset;
+    # with cameras, they render a second time per step, before the resets
     compute_final_obs: bool = False
+    # Episodes to run from each reset, for evaluation: worlds stop starting episodes once the budget is spent, and
+    # each finished episode is recorded, see MDP2RLEnv.episode_records. None for no budget.
+    episode_budget: int | None = None
+    # Whether the budget records a row per time each repeating task is done, see MDP2RLEnv.episode_events. Needs a
+    # time limit; holds budget * time-limit steps * 12 bytes per repeating task.
+    record_episode_events: bool = False
     log_dir: str | None = None  # Set by the training scripts
-    video_recorders: list = []  # Not supported yet; kept for the training scripts
+    # Images of scene cameras that loggers read, by tag, see MDP2RLEnv.read_images
+    images: dict[str, ImageViewCfg] = {}
+    image_interval: int = 2000  # Control steps between the images that loggers read
 
     def play_mode(self) -> None:
         """Adjust the configuration for playing a trained policy, as MDP1 does: at most 50 worlds, and observations
         without noise. The play scripts call it; tasks may extend it."""
-        if self.task_worlds is None:
+        # A split with a number of worlds per subtask needs all of them.
+        if not splits_by_count(self.task):
             self.scene.num_envs = min(self.scene.num_envs, 50)
-        tasks = [self.task] if isinstance(self.task, TaskCfg) else self.task
-        tasks = [_without_observation_noise(task) for task in tasks]
-        self.task = tasks[0] if isinstance(self.task, TaskCfg) else tasks
+        self.task = _without_observation_noise(self.task)
+
+
+def splits_by_count(task: TaskCfg) -> bool:
+    """Return whether a task or one of its subtasks splits the worlds by counts."""
+    return task.worlds is not None or any(splits_by_count(subtask) for subtask in task.subtasks.values())
 
 
 def _without_observation_noise(task: TaskCfg) -> TaskCfg:
-    """Return a copy of a task whose observations have no noise; the uses it shares with others are not changed."""
-    observations = {
-        group: {name: use if use is None else replace(use, noise=None) for name, use in uses.items()}
-        for group, uses in task.observations.items()
-    }
-    return replace(task, observations=observations)
+    """Return a copy of a task and its subtasks whose observations have no noise; the uses it shares with others are
+    not changed."""
+    observations = {}
+    for group, uses in task.observations.items():
+        terms, _ = group_terms(uses)
+        terms = {name: replace(use, noise=None) if isinstance(use, Observation) else use for name, use in terms.items()}
+        observations[group] = replace(uses, terms=terms) if isinstance(uses, ObservationGroup) else terms
+    subtasks = {name: _without_observation_noise(subtask) for name, subtask in task.subtasks.items()}
+    return replace(task, observations=observations, subtasks=subtasks)

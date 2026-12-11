@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import torch
 import warp as wp
-from isaaclab_isaacsim.assets.articulation import Articulation
+from isaaclab_ov.assets.articulation import Articulation
 
 import isaaclab.utils.string as string_utils
 from isaaclab.utils import instantiate
@@ -25,6 +25,8 @@ from isaaclab_contrib.utils.types import MultiRotorActions
 from .multirotor_data import MultirotorData
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .multirotor_cfg import MultirotorCfg
 
 # import logger
@@ -53,6 +55,12 @@ class _ThrusterCollection(dict):
         """
         for actuator in self.values():
             actuator.reset(env_ids, env_mask=env_mask)
+
+    def compute(self, dt: float) -> None:
+        """Do nothing: :meth:`Multirotor._apply_actuator_model` computes the thrusts."""
+
+    def submit_commands(self) -> None:
+        """Do nothing: thrusts reach the simulation as a wrench, not as joint commands."""
 
 
 class Multirotor(Articulation):
@@ -113,7 +121,7 @@ class Multirotor(Articulation):
             )
 
             # Create the multirotor instance
-            multirotor = instantiate(multirotor_cfg)
+            multirotor = instantiate(multirotor_cfg, sim)
 
     .. note::
         The allocation matrix maps individual thruster forces to a 6D wrench (3 forces + 3 torques)
@@ -137,13 +145,14 @@ class Multirotor(Articulation):
     attribute. They are used to compute the thruster commands during the :meth:`write_data_to_sim` function.
     """
 
-    def __init__(self, cfg: MultirotorCfg):
+    def __init__(self, cfg: MultirotorCfg, sim: SimulationContext):
         """Initialize the multirotor articulation.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
     """
     Properties
@@ -308,19 +317,15 @@ class Multirotor(Articulation):
         2. **Combine thrusts into wrench**: Use the allocation matrix to convert individual
            thruster forces into a combined 6D wrench (force + torque) vector.
 
-        3. **Apply to simulation**: Apply the combined wrench to the base link of the multirotor
-           in the PhysX simulation.
+        3. **Apply to simulation**: Write the combined wrench on the base link through the base
+           class, which writes external wrenches before the physics step.
 
         This method should be called after setting thrust targets with :meth:`set_thrust_target`
         and before stepping the simulation.
-
-        Note:
-            This method overrides the base class implementation because multirotors use thrust-based
-            control rather than joint-based control.
         """
         self._apply_actuator_model()
-        # apply thruster forces at individual locations
         self._apply_combined_wrench()
+        super().write_data_to_sim()
 
     """
     Internal methods
@@ -553,22 +558,14 @@ class Multirotor(Articulation):
         to the base link of the multirotor. The wrench is applied at the center of mass
         of the base link in the local body frame.
 
-        The forces and torques are applied through PhysX's force/torque API, which integrates
-        them during the physics step to produce accelerations and velocities.
+        The wrench goes through the instantaneous wrench composer, which the base class writes to
+        the simulation before the physics step.
         """
         # Combine individual thrusts into a wrench vector
         self._combine_thrusts()
-
-        # Convert torch tensors to Warp arrays for PhysX API
-        force_data_wp = wp.from_torch(self._internal_force_target_sim.view(-1, 3), dtype=wp.float32)
-        torque_data_wp = wp.from_torch(self._internal_torque_target_sim.view(-1, 3), dtype=wp.float32)
-
-        self.root_view.apply_forces_and_torques_at_position(
-            force_data=force_data_wp,  # Shape: (num_envs * num_bodies, 3)
-            torque_data=torque_data_wp,  # Shape: (num_envs * num_bodies, 3)
-            position_data=None,  # Apply at center of mass
-            indices=self._ALL_INDICES,
-            is_global=False,  # Forces are in local frame
+        # Shape: (num_envs, num_bodies, 3)
+        self.instantaneous_wrench_composer.set_forces_and_torques_index(
+            forces=self._internal_force_target_sim, torques=self._internal_torque_target_sim, is_global=False
         )
 
     def _combine_thrusts(self):

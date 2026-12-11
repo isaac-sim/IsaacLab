@@ -16,6 +16,9 @@ import warp as wp
 logger = logging.getLogger(__name__)
 
 _SPATIAL_ACCEL_MIN_OPS = 10_000
+# Coarsened tetrahedralization leaves most surface vertices just outside the hull; warn only when a
+# vertex extrapolates beyond a quarter of its tet, where deformation visibly distorts it.
+_EXTRAPOLATION_WARN_WEIGHT = wp.constant(-0.25)
 
 
 @dataclass
@@ -80,7 +83,7 @@ def _build_volume_vis_barycentric_remap_kernel(
     tet_vertex_indices: wp.array2d(dtype=wp.int32),
     bary_weights: wp.array2d(dtype=wp.float32),
     assigned: wp.array(dtype=wp.int32),
-    clamped: wp.array(dtype=wp.int32),
+    extrapolated: wp.array(dtype=wp.int32),
 ):
     """Embed each visual vertex in the tet with the largest minimum barycentric weight."""
     vis_idx = wp.tid()
@@ -117,7 +120,8 @@ def _build_volume_vis_barycentric_remap_kernel(
             da = d - a
             rhs = point - a
             det = _det3(ba[0], ca[0], da[0], ba[1], ca[1], da[1], ba[2], ca[2], da[2])
-            if wp.abs(det) >= 1.0e-12:
+            # Scale-invariant degeneracy test: compare the volume against the edge-length product.
+            if wp.abs(det) > 1.0e-6 * wp.length(ba) * wp.length(ca) * wp.length(da):
                 w1 = _det3(rhs[0], ca[0], da[0], rhs[1], ca[1], da[1], rhs[2], ca[2], da[2]) / det
                 w2 = _det3(ba[0], rhs[0], da[0], ba[1], rhs[1], da[1], ba[2], rhs[2], da[2]) / det
                 w3 = _det3(ba[0], ca[0], rhs[0], ba[1], ca[1], rhs[1], ba[2], ca[2], rhs[2]) / det
@@ -140,8 +144,8 @@ def _build_volume_vis_barycentric_remap_kernel(
         return
 
     assigned[vis_idx] = 1
-    if best_neg < -1.0e-5:
-        clamped[vis_idx] = 1
+    if best_neg < _EXTRAPOLATION_WARN_WEIGHT:
+        extrapolated[vis_idx] = 1
 
     tet_vertex_indices[vis_idx, 0] = best_i0
     tet_vertex_indices[vis_idx, 1] = best_i1
@@ -162,8 +166,8 @@ def build_volume_vis_barycentric_remap(
 ) -> VolumeVisRemap | None:
     """Embed each visual vertex in the closest sim tet and upload remap tables to *device*.
 
-    Visual vertices slightly outside the tet hull are projected onto the nearest tet
-    (barycentric extrapolation) instead of failing the whole remap.
+    A visual vertex outside the tet hull is embedded, with extrapolated weights, in the tet it lies
+    least outside of. A warning reports vertices beyond a quarter of their tet.
 
     Args:
         sim_vertices: Sim tet node positions [m], shape ``[sim_count, 3]``, float32.
@@ -188,34 +192,24 @@ def build_volume_vis_barycentric_remap(
     tet_vertex_indices = wp.zeros((vis_count, 4), dtype=wp.int32, device=device)
     bary_weights = wp.zeros((vis_count, 4), dtype=wp.float32, device=device)
     assigned = wp.zeros(vis_count, dtype=wp.int32, device=device)
-    clamped = wp.zeros(vis_count, dtype=wp.int32, device=device)
+    extrapolated = wp.zeros(vis_count, dtype=wp.int32, device=device)
 
-    wp.launch(
-        _build_volume_vis_barycentric_remap_kernel,
-        dim=vis_count,
-        inputs=[
-            sim_wp,
-            tet_wp,
-            vis_wp,
-            tet_count,
-            use_spatial_filter,
-            tet_vertex_indices,
-            bary_weights,
-            assigned,
-            clamped,
-        ],
-        device=device,
-    )
+    inputs = [sim_wp, tet_wp, vis_wp, tet_count, use_spatial_filter]
+    outputs = [tet_vertex_indices, bary_weights, assigned, extrapolated]
+    wp.launch(_build_volume_vis_barycentric_remap_kernel, dim=vis_count, inputs=inputs + outputs, device=device)
+    if use_spatial_filter and not bool(np.all(assigned.numpy())):
+        # The spatial filter's fixed margin can miss vertices far outside the hull; search every tet.
+        inputs[-1] = 0
+        wp.launch(_build_volume_vis_barycentric_remap_kernel, dim=vis_count, inputs=inputs + outputs, device=device)
 
-    assigned_host = assigned.numpy()
-    if not bool(np.all(assigned_host)):
+    if not bool(np.all(assigned.numpy())):
         return None
 
-    clamped_count = int(np.sum(clamped.numpy()))
-    if clamped_count > 0:
+    extrapolated_count = int(np.sum(extrapolated.numpy()))
+    if extrapolated_count > 0:
         logger.warning(
-            "Volume vis remap clamped %d/%d visual vertices to the nearest sim tet (outside hull).",
-            clamped_count,
+            "Volume vis remap extrapolated %d/%d visual vertices far outside the sim tet hull.",
+            extrapolated_count,
             vis_count,
         )
 

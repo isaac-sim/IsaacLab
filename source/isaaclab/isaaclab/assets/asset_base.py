@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import inspect
-import weakref
 from abc import ABC, abstractmethod
 from collections import OrderedDict
 from collections.abc import Sequence
@@ -16,7 +15,7 @@ import torch
 import warp as wp
 
 from .. import sim as sim_utils
-from ..physics import PhysicsEvent, PhysicsManager
+from ..physics import PhysicsEvent
 from ..sim.simulation_context import SimulationContext
 from ..utils.warp import ProxyArray
 from .asset import Asset
@@ -67,7 +66,7 @@ class AssetBase(Asset, ABC):
     Unlike backend-specific interfaces (e.g. Isaac Sim PhysX) where one usually needs to call
     initialize explicitly, the asset class automatically initializes and invalidates physics
     handles when the simulation is ready or stopped. This is done by registering callbacks
-    for the backend's binding-initialization event (by default :attr:`PhysicsEvent.PHYSICS_READY`)
+    for physics initialization (by default :attr:`PhysicsEvent.PHYSICS_READY`)
     and :attr:`PhysicsEvent.STOP`.
 
     Additionally, the class registers a callback for debug visualization of the asset if a debug visualization
@@ -82,14 +81,14 @@ class AssetBase(Asset, ABC):
     is_graphable: ClassVar[bool] = False
     """Whether :meth:`write_data_to_sim` can be recorded into a CUDA graph."""
 
-    def __init__(self, cfg: AssetBaseCfg):
+    def __init__(self, cfg: AssetBaseCfg, sim: SimulationContext):
         """Initialize the asset base.
 
         Args:
             cfg: The configuration class for the asset.
-
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         # Resolve shape-check flag once: True means checks are active.
         # cfg.disable_shape_checks: None -> follow __debug__
         # True -> force disable checks; False -> force enable checks.
@@ -98,15 +97,10 @@ class AssetBase(Asset, ABC):
         else:
             self._check_shapes = not self.cfg.disable_shape_checks
         self._is_initialized = False
+        self._is_visualizing = False
         self._register_callbacks()
 
-        # add handle for debug visualization (this is set to a valid handle inside set_debug_vis)
-        self._debug_vis_handle = None
         self.set_debug_vis(self.cfg.debug_vis)
-
-    def __del__(self):
-        """Unsubscribe from the callbacks."""
-        self._clear_callbacks()
 
     """
     Properties
@@ -166,13 +160,12 @@ class AssetBase(Asset, ABC):
             return False
         # toggle debug visualization objects
         self._set_debug_vis_impl(debug_vis)
-        # toggle debug visualization handles (Kit/omni only for PhysX backend)
+        self._is_visualizing = debug_vis
+        # toggle the debug visualization callback
         if debug_vis:
-            sim_ctx = SimulationContext.instance()
-            if self._debug_vis_handle is None and sim_ctx is not None:
-                self._debug_vis_handle = sim_ctx.vis_marker_registry.add_debug_vis_callback(self)
+            self._sim.vis_marker_registry.add_debug_vis_callback(self)
         else:
-            self._clear_debug_vis_handle()
+            self._clear_debug_vis_callback()
         return True
 
     def _resolve_finder_indices(
@@ -207,13 +200,9 @@ class AssetBase(Asset, ABC):
         if selector_cache is not None:
             selector_cache.clear()
 
-    def _clear_debug_vis_handle(self) -> None:
-        """Unregister the debug visualization callback, or drop the handle when no simulation context exists."""
-        sim_ctx = SimulationContext.instance()
-        if sim_ctx is not None:
-            sim_ctx.vis_marker_registry.clear_debug_vis_callback(self)
-        else:
-            self._debug_vis_handle = None
+    def _clear_debug_vis_callback(self) -> None:
+        """Unregister the debug visualization callback."""
+        self._sim.vis_marker_registry.clear_debug_vis_callback(self)
 
     @abstractmethod
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
@@ -361,49 +350,27 @@ class AssetBase(Asset, ABC):
     """
 
     def _register_callbacks(self):
-        """Registers physics lifecycle callbacks via the current backend's physics manager."""
-        self._sim = SimulationContext.instance()
+        """Registers physics lifecycle callbacks via the current backend's physics manager.
+
+        The manager holds this asset weakly and ends these registrations when the asset is freed.
+        """
         physics_mgr = self._backend_manager = self._sim.backend_manager
-
-        # note: use weakref on callbacks to ensure that this object can be deleted when its destructor is called.
-        obj_ref = weakref.proxy(self)
-
-        def _invoke(callback_name, event):
-            getattr(obj_ref, callback_name)(event)
-
-        # Acquire native bindings in the backend's initialization phase, before public readiness if needed.
-        self._initialize_handle = physics_mgr.register_callback(
-            lambda payload: PhysicsManager.safe_callback_invoke(
-                _invoke, "_initialize_callback", payload, backend_manager=physics_mgr
-            ),
-            physics_mgr.binding_init_event,
-            order=10,
-        )
-        self._invalidate_initialize_handle = physics_mgr.register_callback(
-            lambda payload: PhysicsManager.safe_callback_invoke(
-                _invoke, "_invalidate_initialize_callback", payload, backend_manager=physics_mgr
-            ),
-            PhysicsEvent.STOP,
-            order=10,
-        )
+        # Acquire native physics resources once the runtime is ready.
+        physics_mgr.register_callback(self._initialize_callback, PhysicsEvent.PHYSICS_READY, order=10, owner=self)
+        physics_mgr._register_physics_consumer(self)
+        physics_mgr.register_callback(self._invalidate_initialize_callback, PhysicsEvent.STOP, order=10, owner=self)
         # Optional: prim deletion (only supported by Kit PhysX backend, not ovphysx)
-        self._prim_deletion_handle = None
         if physics_mgr.backend_name == "physx":
             from isaaclab_isaacsim.physics import IsaacEvents
 
-            self._prim_deletion_handle = physics_mgr.register_callback(
-                lambda event: PhysicsManager.safe_callback_invoke(
-                    _invoke, "_on_prim_deletion", event, backend_manager=physics_mgr
-                ),
-                IsaacEvents.PRIM_DELETION,
-            )
+            physics_mgr.register_callback(self._on_prim_deletion, IsaacEvents.PRIM_DELETION, owner=self)
 
     def _initialize_callback(self, event):
         """Initializes the scene elements.
 
         .. note::
-            The backend dispatches this callback once native physics handles are valid, no later
-            than :attr:`PhysicsEvent.PHYSICS_READY`.
+            Native physics handles must be valid. Backends may prepare this consumer
+            directly before publishing :attr:`PhysicsEvent.PHYSICS_READY`.
         """
         if not self._is_initialized:
             self._backend = self._backend_manager.get_backend()
@@ -415,30 +382,23 @@ class AssetBase(Asset, ABC):
         """Invalidates the scene elements."""
         self._is_initialized = False
         self._clear_selector_cache()
-        self._clear_debug_vis_handle()
+        self._clear_debug_vis_callback()
 
     def _on_prim_deletion(self, event) -> None:
-        """Invalidates and clears callbacks when the prim is deleted.
+        """Clears callbacks when the stage or one of the asset's prims is deleted.
 
         Only used when the backend supports prim deletion events (e.g. PhysX).
         """
         payload = getattr(event, "payload", event) if not isinstance(event, dict) else event
         prim_path = payload.get("prim_path", "") if isinstance(payload, dict) else ""
-        if prim_path == "/":
-            self._clear_callbacks()
-            return
-        if sim_utils.matches_path_expr_prefix(self.cfg.prim_path, prim_path):
+        if prim_path == "/" or self._owns_prim_path(prim_path):
             self._clear_callbacks()
 
+    def _owns_prim_path(self, prim_path: str) -> bool:
+        """Return whether deleting ``prim_path`` removes a prim of this asset."""
+        return sim_utils.matches_path_expr_prefix(self.cfg.prim_path, prim_path)
+
     def _clear_callbacks(self) -> None:
-        """Clears all registered callbacks."""
-        if getattr(self, "_initialize_handle", None) is not None:
-            self._initialize_handle.deregister()
-            self._initialize_handle = None
-        if getattr(self, "_invalidate_initialize_handle", None) is not None:
-            self._invalidate_initialize_handle.deregister()
-            self._invalidate_initialize_handle = None
-        if getattr(self, "_prim_deletion_handle", None) is not None:
-            self._prim_deletion_handle.deregister()
-            self._prim_deletion_handle = None
-        self._clear_debug_vis_handle()
+        """Ends every registration of this asset."""
+        self._backend_manager.deregister_owner(self)
+        self._clear_debug_vis_callback()

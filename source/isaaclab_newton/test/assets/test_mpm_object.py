@@ -45,7 +45,7 @@ def test_mpm_object_initializes_from_interactive_scene():
     )
 
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(MPMSceneCfg(num_envs=2, env_spacing=1.0))
+        scene = InteractiveScene(MPMSceneCfg(num_envs=2, env_spacing=1.0), sim)
         sim.reset()
 
         media = scene["media"]
@@ -81,7 +81,7 @@ def test_mpm_object_initializes_from_interactive_scene():
 
 
 def test_mpm_solver_refreshes_kinematic_rigid_body_transforms():
-    from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg  # noqa: PLC0415
+    from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg  # noqa: PLC0415
 
     import isaaclab.sim as sim_utils  # noqa: PLC0415
 
@@ -112,7 +112,7 @@ def test_mpm_solver_refreshes_kinematic_rigid_body_transforms():
     )
 
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(MPMSceneCfg(num_envs=1, env_spacing=0.0))
+        scene = InteractiveScene(MPMSceneCfg(num_envs=1, env_spacing=0.0), sim)
         sim.reset()
 
         collider = scene["collider"]
@@ -153,7 +153,7 @@ def test_mpm_object_publishes_points_without_kit_visualizer():
     )
 
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(MPMSceneCfg(num_envs=2, env_spacing=1.0))
+        scene = InteractiveScene(MPMSceneCfg(num_envs=2, env_spacing=1.0), sim)
 
         from pxr import UsdGeom  # noqa: PLC0415
 

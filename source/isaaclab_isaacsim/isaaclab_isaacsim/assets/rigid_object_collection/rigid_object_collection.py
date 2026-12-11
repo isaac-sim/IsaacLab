@@ -32,6 +32,7 @@ from .rigid_object_collection_data import RigidObjectCollectionData
 
 if TYPE_CHECKING:
     from isaaclab.assets.rigid_object_collection.rigid_object_collection_cfg import RigidObjectCollectionCfg
+    from isaaclab.sim import SimulationContext
 
 # import logger
 logger = logging.getLogger(__name__)
@@ -65,17 +66,19 @@ class RigidObjectCollection(BaseRigidObjectCollection):
     __backend_name__: str = "physx"
     """The name of the backend for the rigid object."""
 
-    def __init__(self, cfg: RigidObjectCollectionCfg):
+    def __init__(self, cfg: RigidObjectCollectionCfg, sim: SimulationContext):
         """Initialize the rigid object.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
         # Note: We never call the parent constructor as it tries to call its own spawning which we don't want.
         # check that the config is valid
         validate(cfg)
         # store inputs
         self.cfg = clone(cfg)
+        self._sim = sim
         # flag for whether the asset is initialized
         self._is_initialized = False
         # spawn the rigid objects
@@ -98,7 +101,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
 
         # register various callback functions
         self._register_callbacks()
-        self._debug_vis_handle = None
 
     """
     Properties
@@ -1422,23 +1424,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         super()._invalidate_initialize_callback(event)
         # set all existing views to None to invalidate them
         self._root_view = None
-
-    def _on_prim_deletion(self, prim_path: str) -> None:
-        """Invalidates and deletes the callbacks when the prim is deleted.
-
-        Args:
-            prim_path: The path to the prim that is being deleted.
-
-        .. note::
-            This function is called when the prim is deleted.
-        """
-        if prim_path == "/":
-            self._clear_callbacks()
-            return
-        for prim_path_expr in [obj.prim_path for obj in self.cfg.rigid_objects.values()]:
-            if sim_utils.matches_path_expr_prefix(prim_path_expr, prim_path):
-                self._clear_callbacks()
-                return
 
     """
     Deprecated properties and methods.

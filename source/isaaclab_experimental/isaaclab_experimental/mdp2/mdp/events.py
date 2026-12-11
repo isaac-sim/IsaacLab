@@ -18,6 +18,8 @@ from typing import Any
 import torch
 import warp as wp
 
+from isaaclab.actuators import ActuatorBase
+from isaaclab.envs.mdp.events import actuator_gain_groups, actuator_group_gains, get_backend_events
 from isaaclab.utils import math as math_utils
 
 from ..eager import TermContext
@@ -28,7 +30,7 @@ from ..terms import State, Term
 
 
 @wp.func
-def _reset_joints_by_offset(
+def _reset_joints(
     world: int,
     joint_pos: wp.array2d(dtype=float),
     joint_vel: wp.array2d(dtype=float),
@@ -37,17 +39,19 @@ def _reset_joints_by_offset(
     soft_joint_pos_limits: wp.array2d(dtype=wp.vec2f),
     soft_joint_vel_limits: wp.array2d(dtype=float),
     joint_ids: wp.array(dtype=wp.int32),
-    position_range: wp.vec2f,
-    velocity_range: wp.vec2f,
+    offset: wp.mat22f,
+    scale: wp.mat22f,
     rng: wp.int32,
 ):
     num_joints = joint_ids.shape[0]
     for k in range(num_joints):
         j = joint_ids[k]
-        position_sample = wp.randf(wp.rand_init(rng, k), position_range[0], position_range[1])
-        velocity_sample = wp.randf(wp.rand_init(rng, num_joints + k), velocity_range[0], velocity_range[1])
-        position = default_joint_pos[world, j] + position_sample
-        velocity = default_joint_vel[world, j] + velocity_sample
+        position_offset = wp.randf(wp.rand_init(rng, k), offset[0, 0], offset[0, 1])
+        velocity_offset = wp.randf(wp.rand_init(rng, num_joints + k), offset[1, 0], offset[1, 1])
+        position_scale = wp.randf(wp.rand_init(rng, 2 * num_joints + k), scale[0, 0], scale[0, 1])
+        velocity_scale = wp.randf(wp.rand_init(rng, 3 * num_joints + k), scale[1, 0], scale[1, 1])
+        position = default_joint_pos[world, j] * position_scale + position_offset
+        velocity = default_joint_vel[world, j] * velocity_scale + velocity_offset
 
         limits = soft_joint_pos_limits[world, j]
         velocity_limit = soft_joint_vel_limits[world, j]
@@ -55,116 +59,45 @@ def _reset_joints_by_offset(
         joint_vel[world, j] = wp.clamp(velocity, -velocity_limit, velocity_limit)
 
 
-@wp.func
-def _reset_joints_by_scale(
-    world: int,
-    joint_pos: wp.array2d(dtype=float),
-    joint_vel: wp.array2d(dtype=float),
-    default_joint_pos: wp.array2d(dtype=float),
-    default_joint_vel: wp.array2d(dtype=float),
-    soft_joint_pos_limits: wp.array2d(dtype=wp.vec2f),
-    soft_joint_vel_limits: wp.array2d(dtype=float),
-    joint_ids: wp.array(dtype=wp.int32),
-    position_range: wp.vec2f,
-    velocity_range: wp.vec2f,
-    rng: wp.int32,
-):
-    num_joints = joint_ids.shape[0]
-    for k in range(num_joints):
-        j = joint_ids[k]
-        position_sample = wp.randf(wp.rand_init(rng, k), position_range[0], position_range[1])
-        velocity_sample = wp.randf(wp.rand_init(rng, num_joints + k), velocity_range[0], velocity_range[1])
-        position = default_joint_pos[world, j] * position_sample
-        velocity = default_joint_vel[world, j] * velocity_sample
-
-        limits = soft_joint_pos_limits[world, j]
-        velocity_limit = soft_joint_vel_limits[world, j]
-        joint_pos[world, j] = wp.clamp(position, limits[0], limits[1])
-        joint_vel[world, j] = wp.clamp(velocity, -velocity_limit, velocity_limit)
-
-
-def _joint_samples(
-    rng: torch.Tensor,
-    joint_ids: torch.Tensor,
-    position_range: tuple[float, float],
-    velocity_range: tuple[float, float],
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Uniform position and velocity samples per world and joint, at the draws of the Warp funcs."""
-    num_joints = len(joint_ids)
-    position = uniform(rng, *position_range, (num_joints,))
-    velocity = uniform(rng, *velocity_range, (num_joints,), offset=num_joints)
-    return position, velocity
-
-
-def _write_joint_state(
+def _reset_joints_torch(
     mask: torch.Tensor,
     joint_pos: torch.Tensor,
     joint_vel: torch.Tensor,
-    position: torch.Tensor,
-    velocity: torch.Tensor,
+    default_joint_pos: torch.Tensor,
+    default_joint_vel: torch.Tensor,
     soft_joint_pos_limits: torch.Tensor,
     soft_joint_vel_limits: torch.Tensor,
     joint_ids: torch.Tensor,
+    rng: torch.Tensor,
+    *,
+    offset: tuple[tuple[float, float], tuple[float, float]],
+    scale: tuple[tuple[float, float], tuple[float, float]],
 ) -> None:
-    """Write a joint state, clamped to the soft limits, to the masked worlds."""
+    # Draws at the indices of the Warp func: offsets first, then scales, positions before velocities.
+    n = (len(joint_ids),)
+    position_offset, velocity_offset = (uniform(rng, *offset[i], n, offset=i * n[0]) for i in range(2))
+    position_scale, velocity_scale = (uniform(rng, *scale[i], n, offset=(2 + i) * n[0]) for i in range(2))
+    position = default_joint_pos[:, joint_ids] * position_scale + position_offset
+    velocity = default_joint_vel[:, joint_ids] * velocity_scale + velocity_offset
+
     limits = soft_joint_pos_limits[:, joint_ids]
     velocity_limits = soft_joint_vel_limits[:, joint_ids]
     position = position.clamp(limits[..., 0], limits[..., 1])
     velocity = velocity.clamp(-velocity_limits, velocity_limits)
-
     joint_pos[:, joint_ids] = torch.where(mask[:, None], position, joint_pos[:, joint_ids])
     joint_vel[:, joint_ids] = torch.where(mask[:, None], velocity, joint_vel[:, joint_ids])
 
 
-def _reset_joints_by_offset_torch(
-    mask: torch.Tensor,
-    joint_pos: torch.Tensor,
-    joint_vel: torch.Tensor,
-    default_joint_pos: torch.Tensor,
-    default_joint_vel: torch.Tensor,
-    soft_joint_pos_limits: torch.Tensor,
-    soft_joint_vel_limits: torch.Tensor,
-    joint_ids: torch.Tensor,
-    rng: torch.Tensor,
-    *,
-    position_range: tuple[float, float],
-    velocity_range: tuple[float, float],
-) -> None:
-    position, velocity = _joint_samples(rng, joint_ids, position_range, velocity_range)
-    position = default_joint_pos[:, joint_ids] + position
-    velocity = default_joint_vel[:, joint_ids] + velocity
-    _write_joint_state(
-        mask, joint_pos, joint_vel, position, velocity, soft_joint_pos_limits, soft_joint_vel_limits, joint_ids
-    )
+reset_joints = Term(
+    torch=_reset_joints_torch,
+    warp=_reset_joints,
+    params={"offset": ((0.0, 0.0), (0.0, 0.0)), "scale": ((1.0, 1.0), (1.0, 1.0))},
+    random=True,
+)
+"""Set the joint state to its default times a uniform ``scale`` plus a uniform ``offset``, within the soft limits.
 
-
-def _reset_joints_by_scale_torch(
-    mask: torch.Tensor,
-    joint_pos: torch.Tensor,
-    joint_vel: torch.Tensor,
-    default_joint_pos: torch.Tensor,
-    default_joint_vel: torch.Tensor,
-    soft_joint_pos_limits: torch.Tensor,
-    soft_joint_vel_limits: torch.Tensor,
-    joint_ids: torch.Tensor,
-    rng: torch.Tensor,
-    *,
-    position_range: tuple[float, float],
-    velocity_range: tuple[float, float],
-) -> None:
-    position, velocity = _joint_samples(rng, joint_ids, position_range, velocity_range)
-    position = default_joint_pos[:, joint_ids] * position
-    velocity = default_joint_vel[:, joint_ids] * velocity
-    _write_joint_state(
-        mask, joint_pos, joint_vel, position, velocity, soft_joint_pos_limits, soft_joint_vel_limits, joint_ids
-    )
-
-
-reset_joints_by_offset = Term(torch=_reset_joints_by_offset_torch, warp=_reset_joints_by_offset, random=True)
-"""Set the joint state to the default plus uniform offsets from ``position_range`` and ``velocity_range``."""
-
-reset_joints_by_scale = Term(torch=_reset_joints_by_scale_torch, warp=_reset_joints_by_scale, random=True)
-"""Set the joint state to the default scaled by uniform factors from ``position_range`` and ``velocity_range``."""
+``offset`` and ``scale`` are (position, velocity) pairs of ``(low, high)`` ranges; unset, they leave the default.
+"""
 
 
 # Root state.
@@ -267,8 +200,7 @@ push_by_setting_velocity = Term(torch=_push_by_setting_velocity_torch, warp=_pus
 
 # Physical properties. These events change the physics model through the asset, bound as the ``asset`` input. Like
 # MDP1, each call randomizes the values that the term's ``init`` stores at startup, so repeated calls do not compound.
-# Most select their worlds on the host and run between the CUDA graphs, so they are best run at startup;
-# ``randomize_joint_parameters`` writes through the asset's masked writers and runs inside them.
+# They write through the asset's masked setters, so they run inside the CUDA graphs where the scene's commit does.
 
 
 def _check_randomization(operation: str, distribution: str) -> None:
@@ -309,14 +241,20 @@ def _apply(values: torch.Tensor, samples: torch.Tensor, operation: str) -> torch
     return samples
 
 
+def _mask_of(ids: torch.Tensor, size: int) -> wp.array:
+    """Return a mask of ``size`` elements that selects ``ids``, built on the device."""
+    return wp.from_torch(torch.zeros(size, dtype=torch.bool, device=ids.device).index_fill_(0, ids.long(), True))
+
+
 def _init_body_defaults(ctx: TermContext, *, operation: str = "add", distribution: str = "uniform", **params) -> None:
-    """Check the randomization and store the startup masses and inertias of the ``body_ids`` bodies.
+    """Check the randomization, store the startup masses and inertias of the ``body_ids`` bodies, and build their mask.
 
     The mass and inertia events share it; ``operation`` defaults to the inertia event's, the mass event requires it.
     """
     _check_randomization(operation, distribution)
     asset = ctx.entity("body_ids")
     body_ids = ctx.inputs["body_ids"].long()
+    ctx.cache["body_mask"] = _mask_of(body_ids, asset.num_bodies)
     ctx.state["mass"].copy_(asset.data.body_mass.torch[:, body_ids])
     ctx.state["inertia"].copy_(asset.data.body_inertia.torch[:, body_ids])
 
@@ -334,33 +272,46 @@ def _randomize_rigid_body_mass(
     body_ids: torch.Tensor,
     mass: torch.Tensor,
     inertia: torch.Tensor,
+    captured: torch.Tensor,
     *,
+    cache: dict[str, Any],
     mass_distribution_params: tuple[float, float],
     operation: str,
     distribution: str = "uniform",
     recompute_inertia: bool = True,
 ) -> None:
     body_ids = body_ids.long()
-    env_ids = mask.nonzero().squeeze(-1)
+    body_mask, env_mask = cache["body_mask"], wp.from_torch(mask)
+    # The inertias to scale are those at the event's first call, as in MDP1, so that an event before it at startup,
+    # such as an inertia offset, stays in them.
+    first = mask & (captured == 0.0)
+    inertia.copy_(torch.where(first[:, None, None], asset.data.body_inertia.torch[:, body_ids], inertia))
+    captured.masked_fill_(mask, 1.0)
 
-    samples = _samples(rng, mass_distribution_params, distribution, (len(body_ids),))[env_ids]
-    masses = mass[env_ids]
-    new_masses = _apply(masses, samples, operation).clamp(min=1e-6)
-    asset.set_masses_index(masses=new_masses, body_ids=body_ids, env_ids=env_ids)
+    samples = _samples(rng, mass_distribution_params, distribution, (len(body_ids),))
+    new_masses = _apply(mass, samples, operation).clamp(min=1e-6)
+    masses = asset.data.body_mass.torch.clone()
+    masses[:, body_ids] = new_masses
+    asset.set_masses_mask(masses=masses, body_mask=body_mask, env_mask=env_mask)
 
     # Assume uniform density: the inertia scales with the mass.
     if recompute_inertia:
-        inertias = inertia[env_ids] * (new_masses / masses)[..., None]
-        asset.set_inertias_index(inertias=inertias, body_ids=body_ids, env_ids=env_ids)
+        inertias = asset.data.body_inertia.torch.clone()
+        inertias[:, body_ids] = inertia * (new_masses / mass)[..., None]
+        asset.set_inertias_mask(inertias=inertias, body_mask=body_mask, env_mask=env_mask)
 
 
 randomize_rigid_body_mass = Term(
-    torch=_randomize_rigid_body_mass, init=_init_body_defaults, state=_BODY_DEFAULTS, random=True, capturable=False
+    torch=_randomize_rigid_body_mass,
+    init=_init_body_defaults,
+    state={**_BODY_DEFAULTS, "captured": State(persistent=True)},
+    random=True,
 )
 """Add to, scale, or set (``operation`` ``"add"``, ``"scale"``, ``"abs"``) the masses of the ``body_ids`` bodies.
 
 Samples come from ``mass_distribution_params`` with ``distribution`` ``"uniform"``, ``"log_uniform"``, or
-``"gaussian"``, and apply to the masses at startup. With ``recompute_inertia``, the inertias scale with the masses.
+``"gaussian"``, and apply to the masses at startup. With ``recompute_inertia``, the inertias scale with the masses,
+from the inertias at the event's first call.
 """
 
 
@@ -371,24 +322,25 @@ def _randomize_rigid_body_inertia(
     body_ids: torch.Tensor,
     inertia: torch.Tensor,
     *,
+    cache: dict[str, Any],
     inertia_distribution_params: tuple[float, float],
     operation: str = "add",
     distribution: str = "uniform",
     diagonal_only: bool = True,
 ) -> None:
     body_ids = body_ids.long()
-    env_ids = mask.nonzero().squeeze(-1)
-
-    # The inertia tensor is stored as 9 elements; the diagonal is elements 0, 4, and 8.
-    elements = [0, 4, 8] if diagonal_only else list(range(9))
-    samples = _samples(rng, inertia_distribution_params, distribution, (len(body_ids),))[env_ids]
-    inertias = inertia[env_ids]
-    inertias[..., elements] = _apply(inertias[..., elements], samples[..., None], operation)
-    asset.set_inertias_index(inertias=inertias, body_ids=body_ids, env_ids=env_ids)
+    # The inertia tensor is stored as 9 elements; the diagonal is every fourth, elements 0, 4, and 8.
+    elements = slice(None, None, 4) if diagonal_only else slice(None)
+    samples = _samples(rng, inertia_distribution_params, distribution, (len(body_ids),))
+    randomized = inertia.clone()
+    randomized[..., elements] = _apply(inertia[..., elements], samples[..., None], operation)
+    inertias = asset.data.body_inertia.torch.clone()
+    inertias[:, body_ids] = randomized
+    asset.set_inertias_mask(inertias=inertias, body_mask=cache["body_mask"], env_mask=wp.from_torch(mask))
 
 
 randomize_rigid_body_inertia = Term(
-    torch=_randomize_rigid_body_inertia, init=_init_body_defaults, state=_BODY_DEFAULTS, random=True, capturable=False
+    torch=_randomize_rigid_body_inertia, init=_init_body_defaults, state=_BODY_DEFAULTS, random=True
 )
 """Add to, scale, or set the inertias at startup of the ``body_ids`` bodies, one sample per world and body.
 
@@ -397,12 +349,31 @@ With ``diagonal_only``, only Ixx, Iyy, and Izz change.
 
 
 def _init_actuator_gains(ctx: TermContext, *, operation: str = "abs", distribution: str = "uniform", **params) -> None:
-    """Check the randomization and store the startup gains of the ``joint_ids`` joints."""
+    """Check the randomization, find the group of each of the ``joint_ids`` joints, and store their startup gains."""
     _check_randomization(operation, distribution)
     asset = ctx.entity("joint_ids")
+    collection = asset.actuators
     joint_ids = ctx.inputs["joint_ids"].long()
     ctx.state["stiffness"].copy_(asset.data.joint_stiffness.torch[:, joint_ids])
     ctx.state["damping"].copy_(asset.data.joint_damping.torch[:, joint_ids])
+    all_joints = torch.arange(asset.num_joints, device=joint_ids.device)
+    implicit = torch.zeros(asset.num_joints, dtype=torch.bool, device=joint_ids.device)
+    groups = []
+    for name, group_joint_indices in actuator_gain_groups(collection).items():
+        # The selected joints of the group: their columns in the group and their positions in ``joint_ids``.
+        group_joints = all_joints[group_joint_indices]
+        columns, positions = (group_joints[:, None] == joint_ids).nonzero(as_tuple=True)
+        if not len(columns):
+            continue
+        actuator = collection[name]
+        if isinstance(actuator, ActuatorBase) and actuator.is_implicit_model:
+            implicit[joint_ids[positions]] = True
+            continue
+        groups.append((name, columns, positions))
+        for state, attr in (("stiffness", "kp"), ("damping", "kd")):
+            ctx.state[state][:, positions] = actuator_group_gains(collection, name, attr)[:, columns]
+    ctx.cache["implicit"] = wp.from_torch(implicit) if implicit.any() else None
+    ctx.cache["groups"] = groups
 
 
 def _randomize_actuator_gains(
@@ -413,26 +384,53 @@ def _randomize_actuator_gains(
     stiffness: torch.Tensor,
     damping: torch.Tensor,
     *,
+    cache: dict[str, Any],
     stiffness_distribution_params: tuple[float, float] | None = None,
     damping_distribution_params: tuple[float, float] | None = None,
     operation: str = "abs",
     distribution: str = "uniform",
 ) -> None:
     joint_ids = joint_ids.long()
-    env_ids = mask.nonzero().squeeze(-1)
-    if not all(actuator.is_implicit_model for actuator in asset.actuators.values()):
-        raise ValueError("randomize_actuator_gains supports implicit actuators only.")
-
+    env_mask = wp.from_torch(mask)
+    implicit = cache["implicit"]
     # Stiffness and damping draw from separate parts of the stream.
     num_joints = len(joint_ids)
     if stiffness_distribution_params is not None:
-        samples = _samples(rng, stiffness_distribution_params, distribution, (num_joints,))[env_ids]
-        values = _apply(stiffness[env_ids], samples, operation)
-        asset.write_joint_stiffness_to_sim_index(stiffness=values, joint_ids=joint_ids, env_ids=env_ids)
+        samples = _samples(rng, stiffness_distribution_params, distribution, (num_joints,))
+        values = _apply(stiffness, samples, operation)
+        if implicit is not None:
+            solver = asset.data.joint_stiffness.torch.clone()
+            solver[:, joint_ids] = values
+            asset.write_joint_stiffness_to_sim_mask(stiffness=solver, joint_mask=implicit, env_mask=env_mask)
+        _write_group_gains(asset.actuators, cache["groups"], mask, values, "kp")
     if damping_distribution_params is not None:
         samples = _samples(rng, damping_distribution_params, distribution, (num_joints,), offset=num_joints)
-        values = _apply(damping[env_ids], samples[env_ids], operation)
-        asset.write_joint_damping_to_sim_index(damping=values, joint_ids=joint_ids, env_ids=env_ids)
+        values = _apply(damping, samples, operation)
+        if implicit is not None:
+            solver = asset.data.joint_damping.torch.clone()
+            solver[:, joint_ids] = values
+            asset.write_joint_damping_to_sim_mask(damping=solver, joint_mask=implicit, env_mask=env_mask)
+        _write_group_gains(asset.actuators, cache["groups"], mask, values, "kd")
+
+
+def _write_group_gains(
+    collection: Any,
+    groups: list[tuple[str, torch.Tensor, torch.Tensor]],
+    mask: torch.Tensor,
+    values: torch.Tensor,
+    attr: str,
+) -> None:
+    """Write the ``"kp"`` or ``"kd"`` gains ``values`` of the ``joint_ids`` joints of the explicit and Newton-executed
+    groups in the masked worlds, where the actuators keep them."""
+    for name, columns, positions in groups:
+        gains = actuator_group_gains(collection, name, attr)
+        updated = torch.where(mask[:, None], values[:, positions], gains[:, columns])
+        if isinstance(collection[name], ActuatorBase):
+            gains[:, columns] = updated
+        else:
+            from isaaclab.actuators.newton import write_group_parameter  # noqa: PLC0415
+
+            write_group_parameter(collection, name, "drive", attr, updated, joint_ids=columns)
 
 
 randomize_actuator_gains = Term(
@@ -443,11 +441,12 @@ randomize_actuator_gains = Term(
         "damping": State(shape=("worlds", "joint_ids"), persistent=True),
     },
     random=True,
-    capturable=False,
 )
 """Add to, scale, or set the startup stiffness and damping of the ``joint_ids`` joints, one sample per world and joint.
 
-Implicit actuators only, whose gains are the solver's joint gains.
+Each joint's gains are written where its actuator group keeps them: the solver's joint gains for implicit actuators,
+the model's tensors for explicit PD actuators, and the drive's ``kp`` and ``kd`` for actuators that Newton executes.
+The joints of groups without PD gains, such as actuator networks, are left unchanged, as in MDP1.
 """
 
 
@@ -483,7 +482,14 @@ def _randomize_joint_parameters(
         samples = _samples(rng, friction_distribution_params, distribution, (num_joints,))
         values = asset.data.joint_friction_coeff.torch.clone()
         values[:, joint_ids] = _apply(friction, samples, operation).clamp(min=0.0)
-        asset.write_joint_friction_coefficient_to_sim_mask(joint_friction_coeff=values, env_mask=env_mask)
+        if asset.__backend_name__ == "newton":
+            asset.write_joint_friction_coefficient_to_sim_mask(joint_friction_coeff=values, env_mask=env_mask)
+        else:
+            # PhysX rejects a dynamic friction above the static one.
+            dynamic = torch.minimum(asset.data.joint_dynamic_friction_coeff.torch, values)
+            asset.write_joint_friction_coefficient_to_sim_mask(
+                joint_friction_coeff=values, joint_dynamic_friction_coeff=dynamic, env_mask=env_mask
+            )
     if armature_distribution_params is not None:
         samples = _samples(rng, armature_distribution_params, distribution, (num_joints,), offset=num_joints)
         values = asset.data.joint_armature.torch.clone()
@@ -508,9 +514,11 @@ event. MDP1's joint position limit randomization is not supported.
 
 
 def _init_rigid_body_com(ctx: TermContext, **params) -> None:
-    """Store the startup centers of mass of the ``body_ids`` bodies."""
+    """Store the startup center of mass poses of the ``body_ids`` bodies and build their mask."""
     asset = ctx.entity("body_ids")
-    ctx.state["com"].copy_(asset.data.body_com_pos_b.torch[:, ctx.inputs["body_ids"].long()])
+    body_ids = ctx.inputs["body_ids"].long()
+    ctx.cache["body_mask"] = _mask_of(body_ids, asset.num_bodies)
+    ctx.state["com"].copy_(asset.data.body_com_pose_b.torch[:, body_ids])
 
 
 def _randomize_rigid_body_com(
@@ -520,27 +528,35 @@ def _randomize_rigid_body_com(
     body_ids: torch.Tensor,
     com: torch.Tensor,
     *,
+    cache: dict[str, Any],
     com_range: tuple[tuple[float, float], ...],
 ) -> None:
     body_ids = body_ids.long()
-    env_ids = mask.nonzero().squeeze(-1)
-
     offset = torch.stack([uniform(rng, low, high, offset=axis) for axis, (low, high) in enumerate(com_range)], -1)
-    coms = com[env_ids] + offset[env_ids, None]
-    asset.set_coms_index(coms=coms, body_ids=body_ids, env_ids=env_ids)
+    coms = asset.data.body_com_pose_b.torch.clone()
+    coms[:, body_ids] = com
+    coms[:, body_ids, :3] += offset[:, None]
+    asset.set_coms_mask(coms=coms, body_mask=cache["body_mask"], env_mask=wp.from_torch(mask))
 
 
 randomize_rigid_body_com = Term(
     torch=_randomize_rigid_body_com,
     init=_init_rigid_body_com,
-    state={"com": State(shape=("worlds", "body_ids", 3), persistent=True)},
+    state={"com": State(shape=("worlds", "body_ids", 7), persistent=True)},
     random=True,
-    capturable=False,
 )
 """Offset the startup centers of mass of the ``body_ids`` bodies by one uniform sample per world from ``com_range``.
 
 ``com_range`` holds three ``(low, high)`` pairs in the order x, y, z, where MDP1 takes a dict.
 """
+
+
+def _init_rigid_body_material(ctx: TermContext, **params) -> None:
+    """Bind the friction and restitution of the collision shapes of the ``body_ids`` bodies, through the physics
+    backend's event implementations."""
+    sim = ctx.scene_data.sim
+    body_ids = ctx.inputs["body_ids"].tolist()
+    ctx.cache["writer"] = get_backend_events(sim).RigidBodyMaterialWriter(sim, ctx.entity("body_ids"), body_ids)
 
 
 def _randomize_rigid_body_material(
@@ -549,42 +565,36 @@ def _randomize_rigid_body_material(
     asset: Any,
     body_ids: torch.Tensor,
     *,
+    cache: dict[str, Any],
     friction_range: tuple[float, float],
     restitution_range: tuple[float, float],
+    num_buckets: int | None = None,
 ) -> None:
-    from newton import ModelFlags  # noqa: PLC0415
-
-    from isaaclab.assets import Articulation  # noqa: PLC0415
-    from isaaclab.sim import SimulationContext  # noqa: PLC0415
-
-    manager = SimulationContext.instance().backend_manager
-    if manager.shares_materials:
-        raise ValueError("randomize_rigid_body_material does not support solvers that share materials across worlds.")
-    env_ids = mask.nonzero().squeeze(-1)
-
-    model = manager.backend.model
-    friction = wp.to_torch(asset._root_view.get_attribute("shape_material_mu", model)[:, 0])
-    restitution = wp.to_torch(asset._root_view.get_attribute("shape_material_restitution", model)[:, 0])
-
-    # The view orders shapes as the model does, not by body, so gather the shapes of each selected body. A rigid
-    # object has one body, so all its shapes.
-    if isinstance(asset, Articulation):
-        body_shapes = asset._root_view.body_shapes
-        backend_ids = asset.map_body_ids_to_backend(body_ids.tolist())
-        shapes = [shape for body in backend_ids for shape in body_shapes[body]]
-        shape_ids = torch.tensor(shapes, device=mask.device)
-    else:
-        shape_ids = torch.arange(friction.shape[1], device=mask.device)
-    num_shapes = len(shape_ids)
-    friction[env_ids[:, None], shape_ids] = uniform(rng, *friction_range, (num_shapes,))[env_ids]
-    restitution_samples = uniform(rng, *restitution_range, (num_shapes,), offset=num_shapes)
-    restitution[env_ids[:, None], shape_ids] = restitution_samples[env_ids]
-    manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
+    writer = cache["writer"]
+    friction = _material_samples(rng, friction_range, num_buckets, writer.num_shapes, 0)
+    restitution = _material_samples(rng, restitution_range, num_buckets, writer.num_shapes, writer.num_shapes)
+    writer.write_mask(friction, restitution, mask)
 
 
-randomize_rigid_body_material = Term(torch=_randomize_rigid_body_material, random=True, capturable=False)
-"""Draw the friction and restitution of the shapes of the ``body_ids`` bodies uniformly, per world and shape.
+def _material_samples(
+    rng: torch.Tensor, value_range: tuple[float, float], num_buckets: int | None, num_shapes: int, offset: int
+) -> torch.Tensor:
+    """Draw one value per world and shape uniformly over ``value_range``, or from ``num_buckets`` evenly spaced values
+    over it, the middles of its equal parts."""
+    low, high = value_range
+    if num_buckets is None:
+        return uniform(rng, low, high, (num_shapes,), offset=offset)
+    bucket = (uniform(rng, 0.0, 1.0, (num_shapes,), offset=offset) * num_buckets).floor().clamp(max=num_buckets - 1)
+    return low + (high - low) * (bucket + 0.5) / num_buckets
 
-Articulations and rigid objects on Newton only. Newton has one friction coefficient, so there is no separate dynamic
-friction. Solvers that share materials across worlds, like Kamino's own collision detection, are not supported.
+
+randomize_rigid_body_material = Term(torch=_randomize_rigid_body_material, init=_init_rigid_body_material, random=True)
+"""Draw the friction and restitution of each collision shape of the ``body_ids`` bodies uniformly, per world and
+shape, as MDP1 does. With ``num_buckets``, the values come from that many evenly spaced values of each range, so that
+PhysX, which holds at most 64000 materials, creates at most ``num_buckets`` squared; without, they come from the whole
+range, as MDP1 does on Newton, which has no such limit.
+
+Articulations and rigid objects. The friction is both the static and the dynamic friction, as Newton has one
+coefficient. On Newton, it runs inside CUDA graphs, also as a reset event; on PhysX, it sets the materials of all
+bodies only. Solvers that share materials across worlds, like Kamino's own collision detection, are not supported.
 """

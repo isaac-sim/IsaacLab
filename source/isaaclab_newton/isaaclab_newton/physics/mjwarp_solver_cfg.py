@@ -7,8 +7,6 @@
 
 from __future__ import annotations
 
-import warnings
-
 from isaaclab.utils import configclass
 
 from .newton_manager_cfg import NewtonSolverCfg
@@ -29,8 +27,8 @@ class MJWarpSolverCfg(NewtonSolverCfg):
     solver_type: str = "mujoco_warp"
     """Solver type. Can be "mujoco_warp"."""
 
-    njmax: int = 300
-    """Number of constraints per environment (world)."""
+    njmax: int | None = None
+    """Number of constraints per environment (world). Defaults to None, which lets the solver size it from the model."""
 
     nconmax: int | None = None
     """Number of contact points per environment (world)."""
@@ -57,7 +55,7 @@ class MJWarpSolverCfg(NewtonSolverCfg):
     """Whether to disable MuJoCo Warp's internal sensor computation.
 
     A determinism guarantee (:attr:`NewtonCfg.deterministic_mode`) disables it automatically. Isaac Lab sensors use
-    Newton state directly and do not depend on MuJoCo Warp's internal sensor data.
+    Newton state and solver observables and do not depend on MuJoCo Warp's internal sensor data.
     """
 
     default_actuator_gear: float | None = None
@@ -65,15 +63,6 @@ class MJWarpSolverCfg(NewtonSolverCfg):
 
     actuator_gears: dict[str, float] | None = None
     """Dictionary mapping joint names to specific gear ratios, overriding the `default_actuator_gear`."""
-
-    update_data_interval: int = 1
-    """Frequency (in solver substeps) at which to update the MuJoCo Data object from the Newton state.
-
-    If 0, periodic state imports are disabled after initialization. With MuJoCo Warp, authored
-    state writes that flag the manager's reset mask are still synchronized for the affected
-    worlds at the next forward or physics-step boundary, independently of this interval.
-    The native MuJoCo CPU backend only synchronizes template world 0 when it is flagged.
-    """
 
     save_to_mjcf: str | None = None
     """Optional path to save the generated MJCF model file.
@@ -109,14 +98,6 @@ class MJWarpSolverCfg(NewtonSolverCfg):
     <https://mujoco.readthedocs.io/en/stable/computation/index.html#multiple-contacts>`__.
     """
 
-    ls_parallel: bool = False
-    """Deprecated parallel line search option.
-
-    Setting this to ``True`` emits a :class:`DeprecationWarning` and is ignored.
-    MuJoCo Warp is dropping support for parallel line search; Isaac Lab uses
-    iterative line search for performance.
-    """
-
     use_mujoco_contacts: bool = True
     """Whether to use MuJoCo's internal contact solver.
 
@@ -139,15 +120,3 @@ class MJWarpSolverCfg(NewtonSolverCfg):
     satisfaction at the cost of more iterations.  MuJoCo default is ``1e-8``;
     Newton default is ``1e-6``.
     """
-
-    def __post_init__(self):
-        if self.ls_parallel:
-            warnings.warn(
-                "MJWarpSolverCfg.ls_parallel is deprecated and ignored. "
-                "Isaac Lab uses iterative line search for performance because "
-                "MuJoCo Warp is dropping parallel line search support. Tune "
-                "MJWarpSolverCfg.ls_iterations instead.",
-                DeprecationWarning,
-                stacklevel=5,
-            )
-            self.ls_parallel = False

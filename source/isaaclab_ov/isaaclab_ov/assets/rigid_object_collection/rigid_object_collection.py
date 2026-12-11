@@ -19,6 +19,7 @@ from pxr import UsdPhysics
 import isaaclab.sim as sim_utils
 from isaaclab.assets.rigid_object_collection.base_rigid_object_collection import BaseRigidObjectCollection
 from isaaclab.utils import clone, validate
+from isaaclab.utils.buffers import reset_timestamps
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.warp import ProxyArray, memory
 from isaaclab.utils.warp.memory import resolve_1d_mask, resolve_ids
@@ -33,6 +34,7 @@ from .rigid_object_collection_data import RigidObjectCollectionData
 
 if TYPE_CHECKING:
     from isaaclab.assets.rigid_object_collection.rigid_object_collection_cfg import RigidObjectCollectionCfg
+    from isaaclab.sim import SimulationContext
 
 
 class RigidObjectCollection(BaseRigidObjectCollection):
@@ -63,17 +65,19 @@ class RigidObjectCollection(BaseRigidObjectCollection):
     __backend_name__: str = "ovphysx"
     """The name of the backend for the rigid object."""
 
-    def __init__(self, cfg: RigidObjectCollectionCfg):
+    def __init__(self, cfg: RigidObjectCollectionCfg, sim: SimulationContext):
         """Initialize the rigid object.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
         # Note: We never call the parent constructor as it tries to call its own spawning which we don't want.
         # check that the config is valid
         validate(cfg)
         # store inputs
         self.cfg = clone(cfg)
+        self._sim = sim
         # flag for whether the asset is initialized
         self._is_initialized = False
         # spawn the rigid objects
@@ -98,7 +102,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
 
         # register various callback functions
         self._register_callbacks()
-        self._debug_vis_handle = None
 
     """
     Properties
@@ -971,6 +974,9 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             device="cpu",
             data_dim=9,
         )
+        # OVPhysX recomputes the principal-axis rotation when setting inertia, so the cached COM pose is stale.
+        reset_timestamps([self.data._body_com_pose_b])
+        self.data._reset_body_com_pose_b_dependents()
 
     def set_inertias_mask(
         self,
@@ -1015,6 +1021,9 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             device="cpu",
             data_dim=9,
         )
+        # OVPhysX recomputes the principal-axis rotation when setting inertia, so the cached COM pose is stale.
+        reset_timestamps([self.data._body_com_pose_b])
+        self.data._reset_body_com_pose_b_dependents()
 
     def _initialize_impl(self) -> None:
         """Initialize the rigid object collection from the OVPhysX simulation backend.

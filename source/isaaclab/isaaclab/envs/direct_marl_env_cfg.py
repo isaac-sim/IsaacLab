@@ -30,18 +30,6 @@ class DirectMARLEnvCfg:
     sim: SimulationCfg = SimulationCfg()
     """Physics simulation configuration. Default is SimulationCfg()."""
 
-    # ui settings
-    ui_window_class_type: type | str | None = "isaaclab.envs.ui.base_env_window:BaseEnvWindow"
-    """The class type of the UI window. Defaults to :class:`~isaaclab.envs.ui.BaseEnvWindow`.
-
-    If None, then no UI window is created.
-
-    Note:
-        If you want to make your own UI window, you can create a class that inherits from
-        from :class:`isaaclab.envs.ui.base_env_window.BaseEnvWindow`. Then, you can set
-        this attribute to your class type.
-    """
-
     # general settings
     seed: int | None = None
     """The seed for the random number generator. Defaults to None, in which case the seed is not set.
@@ -79,6 +67,9 @@ class DirectMARLEnvCfg:
         The base :class:`ManagerBasedRLEnv` class does not use this flag directly. It is used by the environment
         wrappers to determine what type of done signal to send to the corresponding learning agent.
     """
+
+    num_rerenders_on_reset: int = 0
+    """Number of RTX renders after reset state is forwarded, before observations. Defaults to zero."""
 
     compute_final_obs: bool = False
     """Whether to capture the per-agent terminal observation before a Same-Step autoreset and expose it.

@@ -23,25 +23,15 @@ parser = argparse.ArgumentParser(
 parser.add_argument(
     "--physics",
     default="newton_vbd",
-    choices=["isaacsim_physx", "newton_vbd", "ovphysx"],
+    choices=["newton_vbd", "ovphysx"],
     help="Physics backend.",
 )
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-backend_args, _ = parser.parse_known_args()
-default_visualizer = None if backend_args.physics == "ovphysx" else ["newton"]
-if backend_args.physics == "isaacsim_physx":
-    default_visualizer = ["kit"]
-parser.set_defaults(visualizer=default_visualizer)
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
-
-if args_cli.visualizer and "newton" in args_cli.visualizer and args_cli.physics != "newton_vbd":
-    raise ValueError(
-        "Newton visualizer is only compatible with newton physics backend for deformables. "
-        "Please use --physics newton_vbd."
-    )
 
 import random
 
@@ -72,11 +62,11 @@ if args_cli.physics == "newton_vbd":
     # Newton needs no deformable-body attributes; an empty slot still creates the deformable body
     DEFORMABLE_BODY_PROPS = []
 else:
-    from isaaclab_isaacsim.sim.schemas import PhysxDeformableBodyCfg
-    from isaaclab_isaacsim.sim.spawners.materials import (
+    from isaaclab_ov.sim.schemas import PhysxDeformableBodyCfg
+    from isaaclab_ov.sim.spawners.materials import (
         PhysxDeformableBodyMaterialCfg as VolumeDeformableMaterialCfg,
     )
-    from isaaclab_isaacsim.sim.spawners.materials import (
+    from isaaclab_ov.sim.spawners.materials import (
         PhysxSurfaceDeformableBodyMaterialCfg as SurfaceDeformableMaterialCfg,
     )
 
@@ -143,8 +133,6 @@ OBJECT_CFGS = {
 @configclass
 class DeformablesSceneCfg(InteractiveSceneCfg):
     """Randomized deformable objects with ground and lighting."""
-
-    filter_collisions = False
 
     ground = AssetBaseCfg(prim_path="/World/defaultGroundPlane", spawn=sim_utils.GroundPlaneCfg())
     light = AssetBaseCfg(
@@ -242,7 +230,7 @@ def run_simulator(sim: "sim_utils.SimulationContext", entities: dict[str, "Defor
 
 def main():
     """Main function."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
     with launch_simulation(sim_cfg, args_cli) as physics_cfg:
         # Tune the CLI-selected backend for this example.
         if args_cli.physics == "newton_vbd":
@@ -262,7 +250,7 @@ def main():
         sim.set_camera_view([4.0, 4.0, 3.0], [0.5, 0.5, 0.0])
 
         scene_cfg = DeformablesSceneCfg(num_envs=1, env_spacing=0.0)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         print("[INFO]: Setup complete...")
         run_simulator(sim, scene.deformable_objects)

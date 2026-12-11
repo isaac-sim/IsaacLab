@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import weakref
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -69,7 +70,7 @@ class NewtonVisualizationMarkers:
         self.scales: torch.Tensor | None = None
         self.marker_indices: torch.Tensor | None = None
         self.count = len(cfg.markers)
-        self._registered_meshes: set[tuple[int, str]] = set()
+        self._registered_meshes: dict[tuple[int, str], weakref.ref] = {}
         self._batches: list[tuple[str, str, _NewtonMarkerSpec, int]] = []
         self._rerun_batches: list[tuple[str, str, _NewtonMarkerSpec, int]] = []
         batch_ids: dict[object, int] = {}
@@ -250,9 +251,10 @@ class NewtonVisualizationMarkers:
                 )
 
     def _ensure_mesh_registered(self, viewer: ViewerBase, mesh_name: str, spec: _NewtonMarkerSpec) -> None:
-        # Registration belongs to each viewer, even when marker state is shared.
+        # Registration belongs to each viewer's model: set_model() discards the meshes logged for the previous one.
         registered_key = (id(viewer), mesh_name)
-        if registered_key in self._registered_meshes:
+        registered_model = self._registered_meshes.get(registered_key)
+        if registered_model is not None and registered_model() is viewer.model:
             return
         mesh = _create_mesh(spec)
         viewer.log_mesh(
@@ -268,7 +270,7 @@ class NewtonVisualizationMarkers:
             texture=spec.texture,
             hidden=True,
         )
-        self._registered_meshes.add(registered_key)
+        self._registered_meshes[registered_key] = weakref.ref(viewer.model)
 
 
 def _infer_newton_marker_cfg(marker_cfg: object) -> _NewtonMarkerSpec:

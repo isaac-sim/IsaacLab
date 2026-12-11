@@ -7,10 +7,7 @@
 
 from __future__ import annotations
 
-import logging
-import math
 import os
-import re
 from collections.abc import Iterable, Sequence
 from functools import cache, partial
 from typing import TYPE_CHECKING
@@ -20,22 +17,23 @@ import numpy as np
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 from isaaclab import cloner
+from isaaclab.sim.utils.queries import resolve_prim_path_mapping
 
 from isaaclab_ov._clone import CloneRecipe
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 from isaaclab_ov.stage import ovstage_replicate as ovstage_replicate
 
+from ..renderers.ovrtx_compat import requires_ovstage, validate_ovrtx_stage_route
+
 if TYPE_CHECKING:
     import ovrtx
 
     from isaaclab.cloner import ClonePlan
+    from isaaclab.physics.collision_filter import CollisionFilter
     from isaaclab.sim import SimulationContext
 
     from isaaclab_ov.renderers.ovrtx_renderer import OVRTXBackend
-
-
-logger = logging.getLogger(__name__)
 
 
 def _clone_recipes(
@@ -165,9 +163,10 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
 
     @staticmethod
     def prepare(sim: SimulationContext, routing: dict[type[cloner.ReplicateContext], set[int]]) -> None:
-        """Resolve OVRTX's clone route and acquire resources before replication begins.
+        """Choose OVRTX's clone route, then delegate resource acquisition to the OVRTX renderer.
 
-        Select runtime settings here without importing renderer implementations.
+        The route is chosen without importing renderer implementations. Each renderer acquires its configured
+        stage and native engine before replication begins.
 
         Args:
             sim: Simulation that owns the configured consumers and native resources.
@@ -178,17 +177,19 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             return
         initialized = next((renderer for renderer in renderers if renderer.backend is not None), None)
         if initialized is not None:
-            use_ovstage = initialized._use_ovstage
+            use_ovstage = initialized.backend.cfg.use_ovstage
             share_ovstage = initialized.backend.cfg.scene_key is None
         else:
             # Default to native OVRTX cloning to preserve camera-task throughput on both physics backends.
             # Keep sharing opt-in until OVPhysX cold binding and shared-stage update performance are fixed.
+            # OVRTX 1.0 only renders from an attached, independent OVStage.
             with_ovphysx = sim.backend_manager.clone_context_type is OvPhysxReplicateContext
-            value = os.environ.get("ISAAC_LAB_OVRTX_USE_OVSTAGE", "0").strip()
+            value = os.environ.get("ISAAC_LAB_OVRTX_USE_OVSTAGE", "1" if requires_ovstage() else "0").strip()
             if value not in {"0", "1"}:
                 raise ValueError(f"Invalid ISAAC_LAB_OVRTX_USE_OVSTAGE: {value!r}. Expected 0 or 1.")
             share_ovstage = os.environ.get("ISAAC_LAB_SHARE_OVSTAGE") == "1"
             use_ovstage = share_ovstage or value == "1"
+            validate_ovrtx_stage_route(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
             if share_ovstage and not with_ovphysx:
                 raise ValueError("Shared OVStage cloning requires OVPhysX.")
         if share_ovstage and sim.backend_manager.backend is not None and sim.backend_manager.backend.owns_scene:
@@ -200,41 +201,9 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             routing.setdefault(OvstageReplicateContext, set()).update(routing.pop(OvrtxReplicateContext, ()))
             sim.clone_contexts.pop(OvrtxReplicateContext, None)
 
-        # Stage ownership is settled before native construction. Register the stage before its borrowers.
         for renderer in renderers:
-            if renderer.backend is not None:
-                continue
-            read_gpu_transforms = os.environ.get("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1").strip()
-            if read_gpu_transforms not in {"0", "1"}:
-                raise ValueError(
-                    f"Invalid ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS: {read_gpu_transforms!r}. Expected 0 or 1."
-                )
-            backend_cfg = OVRTXBackendCfg(
-                scene_key=None if share_ovstage else renderer.cfg,
-                log_file_path=renderer.cfg.log_file_path,
-                log_level=renderer.cfg.log_level,
-                use_ovstage=use_ovstage,
-                read_gpu_transforms=read_gpu_transforms == "1",
-                device=sim.device,
-            )
-            if share_ovstage and any(other.cfg != backend_cfg for other in sim.get_backends(OVRTXBackendCfg)):
-                raise ValueError(
-                    "A shared OVStage requires one OVRTX engine; use the same native logging/transform settings."
-                )
-            scene = None
-            if use_ovstage:
-                scene = sim.get_or_create_backend(
-                    OvstageBackendCfg(
-                        scene_key=None if share_ovstage else backend_cfg,
-                        populate_physics=share_ovstage,
-                        defer_render_copies=share_ovstage,
-                    )
-                )
-            renderer.backend = sim.get_or_create_backend(backend_cfg)
-            renderer.scene = scene if use_ovstage else renderer.backend
-            renderer._use_ovstage = use_ovstage
-            if renderer.cfg.async_rendering and use_ovstage:
-                logger.warning("Asynchronous OVRTX rendering is unsupported with ovstage; rendering synchronously.")
+            if renderer.backend is None:
+                renderer.prepare_native_resources(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
 
     def replicate(self, plan: ClonePlan, asset_prototype_ids: tuple[int, ...]) -> None:
         """Publish routed copies, environment paths and positions to native OVRTX scene owners.
@@ -246,7 +215,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             asset_prototype_ids: Asset definitions routed to native OVRTX scenes.
         """
         backends = [backend for backend in self._sim.get_backends(OVRTXBackendCfg) if not backend.cfg.use_ovstage]
-        _prepare_scene_copies(plan, asset_prototype_ids, backends)
+        _prepare_scene_copies(self._sim.stage, plan, asset_prototype_ids, backends)
 
 
 class OvstageReplicateContext(cloner.ReplicateContext):
@@ -261,11 +230,14 @@ class OvstageReplicateContext(cloner.ReplicateContext):
             plan: Replication layout shared by every clone backend.
             asset_prototype_ids: Asset definitions routed to OVStage resources.
         """
-        _prepare_scene_copies(plan, asset_prototype_ids, self._sim.get_backends(OvstageBackendCfg))
+        _prepare_scene_copies(self._sim.stage, plan, asset_prototype_ids, self._sim.get_backends(OvstageBackendCfg))
 
 
 def _prepare_scene_copies(
-    plan: ClonePlan, asset_prototype_ids: tuple[int, ...], backends: Sequence[OVRTXBackend | OvstageBackend]
+    stage: Usd.Stage,
+    plan: ClonePlan,
+    asset_prototype_ids: tuple[int, ...],
+    backends: Sequence[OVRTXBackend | OvstageBackend],
 ) -> None:
     """Store prepared subtree copies on their owners; consumers never reinterpret the clone plan."""
     if not backends:
@@ -287,7 +259,10 @@ def _prepare_scene_copies(
                 suffix = cloner.path.relative_to(template, templates[ancestor])
                 if source == sources[assets[ancestor]] + suffix:
                     continue
-            copies.setdefault((source, template), []).extend(template.format(int(world)) for world in targets)
+            for _, source_path, destination in resolve_prim_path_mapping(source, template, stage):
+                copies.setdefault((source_path, destination), []).extend(
+                    destination.format(int(world)) for world in targets
+                )
     # Native clones cannot overwrite existing prims. Keep self-only sources for export,
     # but omit self-copies and children already carried by the same parent copy.
     native_copies = [
@@ -375,78 +350,21 @@ def ovphysx_replicate(
     sim.backend_manager._clone_recipes.extend(recipes)
 
 
-def _convert_legacy_joint_properties(
-    layer: Sdf.Layer, friction_replacements: dict[str, tuple[float, float, float]] | None = None
-) -> None:
+def _convert_legacy_joint_properties(layer: Sdf.Layer) -> None:
     """Translate authored joint properties, including flattened instance prototypes, in place.
 
     Call only on the temporary export layer. Both namespaces store angular velocity
     in degrees per second and armature in mass times length squared. Existing Newton
-    opinions and per-axis PhysX opinions retain precedence. Friction coefficients have
-    no equivalent in the new effort-based schema and must be migrated explicitly.
+    opinions and per-axis PhysX opinions retain precedence. The legacy friction coefficient
+    has no effort equivalent and is left for OVPhysX to ignore, as Newton does; articulations
+    write friction efforts from their actuator configuration.
     """
-    replacements = []
-    for pattern, values in (friction_replacements or {}).items():
-        if len(values) != 3 or not all(math.isfinite(value) and value >= 0 for value in values):
-            raise ValueError(
-                f"Invalid joint friction replacement for {pattern}: expected three finite nonnegative values."
-            )
-        if values[0] < values[1]:
-            raise ValueError(
-                f"Invalid joint friction replacement for {pattern}: static effort must be >= dynamic effort."
-            )
-        replacements.append((re.compile(pattern), values))
     paths = []
     layer.Traverse(Sdf.Path.absoluteRootPath, paths.append)
     for path in paths:
         prim = layer.GetPrimAtPath(path)
         if prim is None or prim.typeName == "PhysicsFixedJoint":
             continue
-        friction = prim.attributes.get("physxJoint:jointFriction")
-        if friction is not None and (
-            friction.default not in (None, 0.0, Sdf.ValueBlock()) or layer.ListTimeSamplesForPath(friction.path)
-        ):
-            matches = [values for pattern, values in replacements if pattern.fullmatch(prim.name)]
-            if len(matches) > 1:
-                raise ValueError(f"Multiple joint friction replacements match {path}.")
-            axis = {"PhysicsRevoluteJoint": "angular", "PhysicsPrismaticJoint": "linear"}.get(prim.typeName)
-            if not matches or axis is None or layer.ListTimeSamplesForPath(friction.path):
-                raise ValueError(
-                    f"OVPhysX cannot preserve legacy joint friction on {path}. "
-                    "Remove physxJoint:jointFriction and retune NewtonJointAPI newton:friction/newton:damping "
-                    "or configure legacy_joint_friction_replacements with calibrated efforts; "
-                    "the old coefficient has no exact conversion."
-                )
-            static_name = f"physxJointAxis:{axis}:staticFrictionEffort"
-            dynamic_name = f"physxJointAxis:{axis}:dynamicFrictionEffort"
-            # Keep existing modern opinions, including explicit zeros. Migration supplies only
-            # missing properties; the native parser owns Newton/per-axis precedence.
-            schemas = list(prim.GetInfo("apiSchemas").GetAppliedItems()) if prim.HasInfo("apiSchemas") else []
-            schema = f"PhysxJointAxisAPI:{axis}"
-            if schema not in schemas:
-                prim.SetInfo("apiSchemas", Sdf.TokenListOp.CreateExplicit([*schemas, schema]))
-            if "newton:friction" not in prim.attributes:
-                for name, value in zip((static_name, dynamic_name), matches[0][:2], strict=True):
-                    if name not in prim.attributes:
-                        Sdf.AttributeSpec(prim, name, Sdf.ValueTypeNames.Float).default = value
-            # Validate the effective pair after per-axis overrides and Newton fallback.
-            efforts = []
-            for name in (static_name, dynamic_name):
-                attr = prim.attributes.get(name) or prim.attributes.get("newton:friction")
-                if attr is None or layer.ListTimeSamplesForPath(attr.path):
-                    raise ValueError(f"Cannot validate migrated friction on {path}; author constant friction efforts.")
-                value = attr.default
-                if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
-                    raise ValueError(f"Invalid migrated friction on {path}: expected finite nonnegative efforts.")
-                efforts.append(value)
-            if efforts[0] < efforts[1]:
-                raise ValueError(f"Invalid migrated friction on {path}: static effort must be >= dynamic effort.")
-            viscous_name = f"physxJointAxis:{axis}:viscousFrictionCoefficient"
-            if "newton:damping" not in prim.attributes and viscous_name not in prim.attributes:
-                # Angular USD damping is effort*s/degree; runtime coefficients use radians.
-                value = matches[0][2] * (math.pi / 180.0 if axis == "angular" else 1.0)
-                Sdf.AttributeSpec(prim, viscous_name, Sdf.ValueTypeNames.Float).default = value
-            prim.RemoveProperty(friction)
         for old_name, new_name, default in (
             ("physxJoint:maxJointVelocity", "newton:velocityLimit", float("inf")),
             ("physxJoint:armature", "newton:armature", 0.0),
@@ -509,9 +427,10 @@ def _serialize_stage(
     full_stage: bool,
     plan: ClonePlan | None = None,
     *,
-    friction_replacements: dict[str, tuple[float, float, float]] | None = None,
     filter_render_only: bool = False,
     preserve_physics_ancestors: bool = False,
+    physics_scene_path: str | None = None,
+    collision_filter: CollisionFilter | None = None,
 ) -> tuple[str, list[CloneRecipe]]:
     """Export complete original worlds once and compile copies from those originals.
 
@@ -570,7 +489,7 @@ def _serialize_stage(
 
     # Materialize only originals on GPU. Each native destination is absent from the export.
     layer = stage.Flatten()
-    _convert_legacy_joint_properties(layer, friction_replacements)
+    _convert_legacy_joint_properties(layer)
     exported = Usd.Stage.Open(layer)
     xforms = UsdGeom.XformCache()
     native = {}
@@ -643,4 +562,10 @@ def _serialize_stage(
                     del (parent.nameChildren if parent else layer.rootPrims)[spec.name]
                     spec = parent
 
+    if full_stage and plan is not None and physics_scene_path is not None:
+        from isaaclab.physics.usd_collision_filter import author_collider_groups  # noqa: PLC0415
+
+        from isaaclab_ov.physics.schemas import PHYSX_INVERT_COLLISION_GROUPS  # noqa: PLC0415
+
+        author_collider_groups(exported, physics_scene_path, plan, collision_filter, PHYSX_INVERT_COLLISION_GROUPS)
     return layer.ExportToString(), list(native.values())

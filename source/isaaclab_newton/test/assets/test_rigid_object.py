@@ -59,7 +59,7 @@ from isaaclab.utils.math import (
     subtract_frame_transforms,
 )
 
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 _GRAVITY = (0.0, 0.0, -9.81)
 
@@ -132,7 +132,7 @@ def test_vbd_root_state_tracks_integrated_body(device: str, state_owner: str) ->
         ),
     )
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        cube_object = spawn_assets({"cube": _cube_cfg()}, num_envs=1)["cube"]
+        cube_object = spawn_assets(sim, {"cube": _cube_cfg()}, num_envs=1)["cube"]
         sim.reset()
 
         initial_height = cube_object.data.root_link_pose_w.torch[0, 2].item()
@@ -164,7 +164,7 @@ def test_heading_tracks_a_spin_between_substeps_and_across_outer_graph_replays(d
     """Derived data read by a state-force callback or after an outer graph replay follows the integrated state."""
     num_substeps, yaw_rate = 3, 0.5
     with build_simulation_context(sim_cfg=newton_sim_cfg(device, num_substeps=num_substeps)) as sim:
-        cube = spawn_assets({"cube": _cube_cfg()}, num_envs=1)["cube"]
+        cube = spawn_assets(sim, {"cube": _cube_cfg()}, num_envs=1)["cube"]
         sim.reset()
         velocity = torch.zeros_like(cube.data.default_root_vel.torch)
         velocity[:, 5] = yaw_rate
@@ -225,9 +225,9 @@ def test_initialization_rejects_non_rigid_body_prims(api: str) -> None:
                 builder.add_shape_sphere(body, radius=0.01)
 
             with newton_builder_world_hook(add_nested_body):
-                cube_object = spawn_assets({"cube": cube_cfg}, num_envs=1)["cube"]
+                cube_object = spawn_assets(sim, {"cube": cube_cfg}, num_envs=1)["cube"]
         else:
-            cube_object = spawn_assets({"cube": cube_cfg}, num_envs=1)["cube"]
+            cube_object = spawn_assets(sim, {"cube": cube_cfg}, num_envs=1)["cube"]
 
         # Check that the framework doesn't hold excessive strong references.
         assert sys.getrefcount(cube_object) < 10
@@ -241,7 +241,7 @@ def test_initialization_rejects_non_rigid_body_prims(api: str) -> None:
 def test_single_instance_initialization_and_root_state_write(device: str) -> None:
     """A single rigid object initializes with singleton buffers and reads a root state write back without a step."""
     with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
-        cube_object = spawn_assets({"cube": _cube_cfg()}, num_envs=1)["cube"]
+        cube_object = spawn_assets(sim, {"cube": _cube_cfg()}, num_envs=1)["cube"]
         sim.reset()
         assert cube_object.is_initialized
         assert cube_object.num_instances == 1
@@ -268,7 +268,7 @@ def test_single_instance_initialization_and_root_state_write(device: str) -> Non
 def test_collection_initialization_with_no_rigid_body() -> None:
     """Test that initialization fails when no rigid body is found at the provided prim path."""
     with build_simulation_context(sim_cfg=newton_sim_cfg("cpu")) as sim:
-        object_collection = spawn_assets({"collection": _collection_cfg(2, rigid=False)}, num_envs=1)["collection"]
+        object_collection = spawn_assets(sim, {"collection": _collection_cfg(2, rigid=False)}, num_envs=1)["collection"]
 
         # Check that the framework doesn't hold excessive strong references.
         assert sys.getrefcount(object_collection) < 10
@@ -281,7 +281,7 @@ def test_collection_initialization_with_no_rigid_body() -> None:
 def test_collection_single_instance_initialization(device: str) -> None:
     """A singleton collection keeps working after repeated hard resets without accumulating callbacks."""
     with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
-        object_collection = spawn_assets({"collection": _collection_cfg(1)}, num_envs=1)["collection"]
+        object_collection = spawn_assets(sim, {"collection": _collection_cfg(1)}, num_envs=1)["collection"]
         sim.reset()
         assert object_collection.is_initialized
         assert object_collection.num_instances == 1
@@ -340,7 +340,7 @@ def test_files_with_differently_nested_bodies_share_one_view(tmp_path: Path) -> 
     scene_cfg = InteractiveSceneCfg(num_envs=2, env_spacing=1.0)
     scene_cfg.object = RigidObjectCfg(prim_path="{ENV_REGEX_NS}/Object", spawn=spawn_cfg)
     with build_simulation_context(sim_cfg=newton_sim_cfg("cpu")) as sim:
-        rigid_object = InteractiveScene(scene_cfg)["object"]
+        rigid_object = InteractiveScene(scene_cfg, sim)["object"]
         sim.reset()
         assert rigid_object.num_instances == 2
         assert rigid_object.body_names == ["Object"]
@@ -399,12 +399,13 @@ def shared_scene(request: pytest.FixtureRequest) -> Iterator[_Scene]:
     device = request.param
     with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
         assets = spawn_assets(
+            sim,
             {
                 "cube": _cube_cfg(),
                 "collection": _collection_cfg(
                     _NUM_CUBES, object_paths=("Object_0", "RobotLeft/Body", "RobotRight/Body")
                 ),
-            }
+            },
         )
         sim.reset()
         yield _Scene(

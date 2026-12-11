@@ -23,6 +23,8 @@ from isaaclab_newton.controllers.ik import (
 )
 from isaaclab_newton.physics import reset_mpm_solver_state
 
+from pxr import UsdGeom
+
 import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.envs import ManagerBasedRLEnv
@@ -370,8 +372,15 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         asset_ids = cloner.path.get_asset_prototypes(plan, self._robot.cfg.prim_path)
         sources = cloner.path.get_asset_prototype_paths(plan)
         source_path = next(sources[index] for index in asset_ids if sources[index] is not None)
-        prototype_xform = wp.transform(wp.vec3(*(-self.scene.env_origins[0]).tolist()), wp.quat_identity())
-        prototype_builder = copy_newton_clone_source(source_path, xform=prototype_xform)
+        # Match Newton replication: the retained builder uses authored USD poses.
+        # The planned grid origin is applied separately when placing each world.
+        prototype_xform = wp.transform()
+        if (match := cloner.path.match(source_path, plan.env_template)) is not None:
+            anchor = self.scene.stage.GetPrimAtPath(plan.env_template.format(match.instance))
+            frame = UsdGeom.XformCache().GetLocalToWorldTransform(anchor).RemoveScaleShear().GetInverse()
+            rotation = frame.ExtractRotationQuat()
+            prototype_xform = wp.transform(frame.ExtractTranslation(), (*rotation.GetImaginary(), rotation.GetReal()))
+        prototype_builder = copy_newton_clone_source(source_path, xform=prototype_xform, sim=self.sim)
         model = prototype_builder.finalize(device=self.device)
 
         body_names = (str(label).rsplit("/", 1)[-1] for label in model.body_label)

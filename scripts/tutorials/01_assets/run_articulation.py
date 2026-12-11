@@ -8,7 +8,7 @@
 .. code-block:: bash
 
     # Usage
-    uv run python scripts/tutorials/01_assets/run_articulation.py
+    uv run --extra ov python scripts/tutorials/01_assets/run_articulation.py
 
 """
 
@@ -16,14 +16,19 @@
 
 
 import argparse
+from types import SimpleNamespace
+
+from isaaclab_ov.physics import OvPhysxCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
-from isaaclab.utils import clone
+from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.utils import clone, instantiate
 
 # add argparse arguments
 parser = argparse.ArgumentParser(description="Tutorial on spawning and interacting with an articulation.")
 # append simulation launcher cli args
 add_launcher_args(parser)
+parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 
@@ -32,7 +37,7 @@ args_cli = parser.parse_args()
 import torch
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import Articulation
+from isaaclab.assets import Articulation, AssetBaseCfg
 from isaaclab.sim import SimulationContext
 
 ##
@@ -41,7 +46,7 @@ from isaaclab.sim import SimulationContext
 from isaaclab_assets import CARTPOLE_CFG  # isort:skip
 
 
-def design_scene() -> tuple[dict, list[list[float]]]:
+def design_scene(sim: SimulationContext) -> tuple[dict, list[list[float]]]:
     """Designs the scene."""
     # Ground-plane
     cfg = sim_utils.GroundPlaneCfg()
@@ -61,7 +66,7 @@ def design_scene() -> tuple[dict, list[list[float]]]:
     # Articulation
     cartpole_cfg = clone(CARTPOLE_CFG)
     cartpole_cfg.prim_path = "/World/Origin.*/Robot"
-    cartpole = Articulation(cfg=cartpole_cfg)
+    cartpole = Articulation(cfg=cartpole_cfg, sim=sim)
 
     # return the scene information
     scene_entities = {"cartpole": cartpole}
@@ -121,16 +126,21 @@ def run_simulator(sim: sim_utils.SimulationContext, entities: dict[str, Articula
 def main():
     """Main function."""
     # Configure the simulation
-    sim_cfg = sim_utils.SimulationCfg(device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(
+        physics=OvPhysxCfg(),
+    )
     # Launch the simulator runtime that the configuration needs
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=0.0)
+    scene_cfg.world = AssetBaseCfg(prim_path="/World")
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         # Initialize the simulation context
         sim = SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view([2.5, 0.0, 4.0], [0.0, 0.0, 2.0])
         # Design scene
-        scene_entities, scene_origins = design_scene()
+        scene_entities, scene_origins = design_scene(sim)
         scene_origins = torch.tensor(scene_origins, device=sim.device)
+        _scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

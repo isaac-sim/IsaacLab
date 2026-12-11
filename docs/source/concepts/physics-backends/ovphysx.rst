@@ -3,22 +3,17 @@
 OvPhysX
 ========
 
-.. warning::
-
-    Do not combine OvPhysX with the Kit visualizer. Commands such as
-    ``physics=ovphysx --visualizer kit`` are unsupported because ovphysx
-    loads USD-dependent PhysX plugins from its own package, while Kit already
-    owns a separate USD/plugin stack in the same process. Use
-    ``--visualizer newton_gl``, ``--visualizer rerun``, ``--visualizer viser``,
-    or omit ``--visualizer`` for headless execution.
-
 OvPhysX runs PhysX without Omniverse Kit. It reads scene-level solver settings
 from the USD ``PhysicsScene`` prim. :class:`~isaaclab_ov.physics.OvPhysxCfg` holds
 GPU buffer settings that USD does not represent.
 It can also author selected contact settings onto that prim:
 ``bounce_threshold_velocity``, ``friction_correlation_distance`` and
-``solve_articulation_contact_last``. Contact settings left at ``None`` keep the
-stage value.
+``solve_articulation_contact_last``. Optional ``solver_type`` (0 for PGS, 1 for TGS),
+``min_position_iteration_count``, ``max_position_iteration_count``,
+``min_velocity_iteration_count``, ``max_velocity_iteration_count``,
+``friction_offset_threshold``, and ``gpu_max_num_partitions`` preserve task-specific
+solver tuning when migrating from Isaac Sim PhysX. Settings left at ``None`` keep
+the stage value. GPU partition settings apply only to GPU scenes.
 
 OvPhysX is selected through :class:`~isaaclab_ov.physics.OvPhysxCfg`:
 
@@ -35,6 +30,25 @@ Why use OvPhysX?
 * **No Kit runtime.** Run headless simulations without Isaac Sim.
 * **USD configuration.** Scene-authoring tools can set solver parameters directly
   on the ``PhysicsScene`` prim.
+
+Migrating existing commands
+---------------------------
+
+Supported contributed tasks and examples now default to OvPhysX and OVRTX.
+Install the ``ov`` extra for these defaults, and use ``--viz newton_rtx`` for
+Newton RTX visualization:
+
+.. code-block:: bash
+
+   uv run python scripts/environments/random_agent.py --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
+      physics=ovphysx renderer=ovrtx --viz newton_rtx
+
+Use only presets listed by the task's ``--help``. The launcher warns when a run needs Isaac Sim:
+the Kit path is deprecated in 3.1 and scheduled for removal in 3.2.
+OVRTX and Newton RTX cannot share a process with Kit.
+
+The deprecated Franka absolute-IK alias follows the migrated OvPhysX default.
+Prefer its canonical command, ``--task Isaac-Reach-Franka physics=ovphysx presets=diffik_abs``.
 
 What works today
 ----------------
@@ -95,8 +109,8 @@ OVStage runtime. Keep the runtime versions resolved by the repository's dependen
 Schema registration
 ~~~~~~~~~~~~~~~~~~~
 
-The ``ov`` and ``ovphysx`` extras install the external ``physx-usd-schemas`` provider
-before startup. The OvPhysX backend locates
+The ``ov``, ``ovphysx``, and ``importers`` extras install the external ``physx-usd-schemas``
+provider before startup. The OvPhysX backend locates
 both PhysX and deformable schema directories without importing the provider,
 then registers them before USD population. The already-installed Newton schemas
 are also registered. Do not suppress schema-registration errors: late registration
@@ -113,31 +127,15 @@ Authored modern values take precedence, and existing per-axis PhysX overrides
 remain intact. Source assets and the live stage are not edited, so other physics
 backends and older OVPhysX runtimes keep their previous behavior.
 
-Unmigrated nonzero legacy ``physxJoint:jointFriction`` is rejected with the joint path.
-The dimensionless coefficient has no exact conversion to the new effort-based
-friction model. Remove it and retune ``newton:friction`` / ``newton:damping`` or
-``PhysxJointAxisAPI`` friction efforts explicitly. Unsupported joint types and
-time-sampled legacy settings that cannot be represented also require migration.
-This compatibility layer does not promise identical trajectories across PhysX
-engine versions.
-
-For scene-time migration without republishing assets, set
-``OvPhysxCfg.legacy_joint_friction_replacements`` to a mapping from joint-name
-regular expressions to ``(static effort, dynamic effort, viscous coefficient)``.
-The values use SI force/torque and viscous units. Only matching revolute and
-prismatic joints with nonzero legacy friction are migrated in the private 0.7
-export: the legacy property is removed and modern ``PhysxJointAxisAPI`` values
-are authored. Existing modern friction opinions take precedence. Other runtimes,
-source USD files, and the live stage remain unchanged.
-
-The Allegro reorientation, Kuka-Allegro lift/reorientation, Shadow reorientation,
-and Shadow handover presets supply replacements for their affected hand joints.
-The profile is ``(0.01, 0.0, 0.0)``: 0.01 N*m static effort, zero dynamic effort,
-and zero viscous coefficient. These values match measured OVPhysX 0.6.4 runtime
-actuator settings, including the Shadow tendon joints; they are not a numeric
-conversion of the legacy asset coefficients. Actuator initialization and runtime
-friction randomization continue using effort-valued tensor properties. Merely
-copying a legacy coefficient into a modern effort property is not a valid migration.
+The legacy ``physxJoint:jointFriction`` coefficient has no equivalent in the effort-based
+friction model, so OVPhysX ignores it, as Newton does. Articulations write the friction efforts
+their actuator configuration declares (``friction``, ``dynamic_friction`` and
+``viscous_friction``) when they initialize; declare them there for an asset that authors the
+legacy coefficient. A joint whose actuator leaves friction unset keeps the effort-based friction
+authored in USD (``newton:friction`` or ``PhysxJointAxisAPI`` friction efforts), which defaults
+to zero. Time-sampled legacy velocity and armature settings, and settings on unsupported joint
+types, cannot be represented and require migration. This compatibility layer does not promise
+identical trajectories across PhysX engine versions.
 
 Testing the Installation
 ------------------------
@@ -231,15 +229,30 @@ using one native environment ID per destination world. This keeps a robot,
 table and object able to contact one another without destination placeholders.
 Only declared asset subtrees are copied; unrelated authored assets are retained.
 
-Keep :attr:`~isaaclab.scene.InteractiveSceneCfg.filter_collisions` enabled to
-isolate original worlds with USD collision groups. Native GPU physics copies additionally use
-native environment-ID filtering. When :ref:`shared OVStage cloning <ov-clone-routing>` is enabled,
+Original worlds are isolated with USD collision groups. Native GPU physics copies additionally use
+native environment-ID filtering. A scene collision filter, or authored collision groups across several
+worlds, instead imports the full stage without native environment IDs, so it cannot use shared OVStage
+cloning. When :ref:`shared OVStage cloning <ov-clone-routing>` is enabled,
 both backends attach to one OVStage and clone it once; these copies use the authored USD collision groups.
 Native physics cloning remains the default while shared-stage cold binding lookup is slow in OVPhysX 0.6.3.
 CPU has no native environment-ID filtering
 in OvPhysX 0.6.3, so it imports all declared USD copies and uses collision groups.
 Large overlapping original layouts can still exhaust broadphase pair capacity;
 use spatially separated environments.
+
+Compiled-stage cache
+--------------------
+
+OvPhysX 0.8 can store compiled physics stages in the cooked-collider cache
+directory. Large deformable scenes can attach faster with compiled-stage
+caching disabled. Set ``OvPhysxCfg(disable_compiled_stage_cache=True)`` to opt
+out for a scene. The Franka cloth and soft-beam lift tasks set this option
+in their ``physics=ovphysx`` presets. The default inherits the runtime mode.
+
+The opt-out does not affect cooked-collider caching. Isaac Lab restores the
+process-wide compiled-stage cache setting after submitting the attach task.
+Code using the native OvPhysX API in the same process should avoid attaching
+a separate stage concurrently with an Isaac Lab attach.
 
 Deformable limitations
 ----------------------
@@ -250,10 +263,10 @@ nodes. Initialization raises an error for mixed node counts instead of exposing
 padded state that would produce incorrect reductions.
 
 Deformable scenes also require full-stage materialization. Startup cost therefore
-grows with the number of authored environments. Use this path for small validation
-scenes; training-scale workloads with thousands of environments are not currently
-supported. Deformable bodies are not supported by the heterogeneous fast-path
-cloner.
+grows with the number of authored environments. For large scenes, see
+`Compiled-stage cache`_ for the cache opt-out used by the Franka cloth and
+soft-beam lift presets. Deformable bodies are not supported by the heterogeneous
+fast-path cloner.
 
 .. _ovphysx-native-access:
 

@@ -5,11 +5,10 @@
 
 """Backend bootstrap, availability, and manager doubles shared by the asset contract tests.
 
-Importing this module launches Kit when the process runs inside Isaac Sim. Otherwise it stubs the Kit-only modules
-that the PhysX and OVPhysX asset classes import, so the real asset and data classes run against mocked views.
+Importing this module stubs the Kit-only modules that the PhysX and OVPhysX asset classes import,
+so the real asset and data classes run against mocked views without launching Kit.
 """
 
-import os
 import sys
 from collections.abc import Callable
 from importlib.machinery import ModuleSpec
@@ -22,38 +21,32 @@ import warp as wp
 
 from isaaclab.utils.wrench_composer import WrenchComposer
 
-if "ovphysx" not in os.environ.get("LD_PRELOAD", "") and (os.environ.get("LD_PRELOAD") or "EXP_PATH" in os.environ):
-    from isaaclab.test.utils import launch_test_simulation
-
-    launch_test_simulation()
-else:
-    import omni  # noqa: F401  # real namespace package; the stubs below become its attributes
-
-    for _name, _is_package in (
-        ("carb", False),
-        ("usdrt", True),
-        ("omni.kit", True),
-        ("omni.kit.app", False),
-        ("omni.physics", True),
-        ("omni.physics.tensors", False),
-        ("omni.physx", False),
-        ("omni.timeline", False),
-        ("omni.usd", False),
-        ("isaacsim", True),
-        ("isaacsim.core", True),
-        ("isaacsim.core.simulation_manager", False),
-    ):
-        if _name in sys.modules:
-            continue
-        _stub = MagicMock()
-        _stub.__spec__ = ModuleSpec(_name, loader=None, is_package=_is_package)
-        if _is_package:
-            _stub.__path__ = []
-        sys.modules[_name] = _stub
-        if "." in _name:
-            _parent, _attribute = _name.rsplit(".", 1)
-            setattr(sys.modules[_parent], _attribute, _stub)
-    sys.modules["omni.kit.app"].get_app.return_value = None
+for _name, _is_package in (
+    ("omni", True),
+    ("carb", False),
+    ("usdrt", True),
+    ("omni.kit", True),
+    ("omni.kit.app", False),
+    ("omni.physics", True),
+    ("omni.physics.tensors", False),
+    ("omni.physx", False),
+    ("omni.timeline", False),
+    ("omni.usd", False),
+    ("isaacsim", True),
+    ("isaacsim.core", True),
+    ("isaacsim.core.simulation_manager", False),
+):
+    if _name in sys.modules:
+        continue
+    _stub = MagicMock()
+    _stub.__spec__ = ModuleSpec(_name, loader=None, is_package=_is_package)
+    if _is_package:
+        _stub.__path__ = []
+    sys.modules[_name] = _stub
+    if "." in _name:
+        _parent, _attribute = _name.rsplit(".", 1)
+        setattr(sys.modules[_parent], _attribute, _stub)
+sys.modules["omni.kit.app"].get_app.return_value = None
 
 
 def _unavailable_reason(*modules: str, cuda: bool = False) -> str | None:
@@ -180,13 +173,10 @@ def read_backend_joint_state(backend: str, art, raw_backend) -> tuple[np.ndarray
 
 
 def finish_shell(asset, *, supports_world_at_com: bool = True) -> None:
-    """Attach wrench composers and clear the callback handles that ``__del__`` releases."""
+    """Attach wrench composers and the simulation double that construction would store."""
+    asset._sim = MagicMock()
     asset._instantaneous_wrench_composer = WrenchComposer(asset, supports_world_at_com=supports_world_at_com)
     asset._permanent_wrench_composer = WrenchComposer(asset, supports_world_at_com=supports_world_at_com)
-    asset._initialize_handle = None
-    asset._invalidate_initialize_handle = None
-    asset._prim_deletion_handle = None
-    asset._debug_vis_handle = None
 
 
 def indices(count: int, device: str) -> wp.array:

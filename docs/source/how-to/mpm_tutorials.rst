@@ -29,10 +29,9 @@ material models.
 Running the tutorials
 ---------------------
 
-The material and rigid-body tutorials launch Kit by default, requiring the
-``isaacsim`` extra. The surface-reconstruction tutorial launches Newton by
-default. Use ``--viz`` to select another visualizer; the Newton RTX view also requires
-``uv run --extra ovrtx``.
+The material and rigid-body tutorials use Newton RTX by default, requiring the
+``ovrtx`` extra. The surface-reconstruction tutorial uses the Newton visualizer.
+Use ``--viz`` to select another visualizer.
 
 
 Comparing material parameters
@@ -55,8 +54,8 @@ Start with the elastic stiffness comparison:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim python scripts/tutorials/08_mpm/material_parameters.py \
-     --preset young_modulus --viz kit
+   uv run --extra ovrtx python scripts/tutorials/08_mpm/material_parameters.py \
+     --preset young_modulus --viz newton_rtx
 
 The three specimens share the same geometry, initial velocities, particle
 mass, solver settings, and seeded particle layout. Their Young's moduli are
@@ -112,8 +111,8 @@ To apply sustained compression, add ``--press_spheres`` to either sphere preset:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim python scripts/tutorials/08_mpm/material_parameters.py \
-     --preset poisson_ratio --press_spheres --viz kit
+   uv run --extra ovrtx python scripts/tutorials/08_mpm/material_parameters.py \
+     --preset poisson_ratio --press_spheres --viz newton_rtx
 
 The plates descend after a two-second settling period and hold the spheres
 under compression. Compare the lateral expansion and volume response while
@@ -141,8 +140,8 @@ total mass.
 
 .. code-block:: bash
 
-   uv run --extra isaacsim python scripts/tutorials/08_mpm/rigid_body_equivalence.py \
-     --viz kit
+   uv run --extra ovrtx python scripts/tutorials/08_mpm/rigid_body_equivalence.py \
+     --viz newton_rtx
 
 The MPM objects use a large finite stiffness and pressure-yield threshold to
 approximate a rigid material. Compare their rolling, sliding, and shape
@@ -206,9 +205,7 @@ receive the mesh for the current particle state. See
 .. note::
 
    This tutorial selects Newton, with OpenGL or RTX rendering, for surface reconstruction.
-   Select ``--fluid_render_mode particles`` for Kit, Viser, or Rerun.
-   The shared ``ParticleSurfaceRenderer`` also supports Kit; see the teapot
-   example in :ref:`newton-using-mpm`.
+   Select ``--fluid_render_mode particles`` for Viser or Rerun.
 
 
 Comparing one-way and two-way coupling
@@ -224,7 +221,7 @@ Run the two-way comparison from a source checkout:
 .. code-block:: bash
 
    uv run --extra isaacsim --extra rsl-rl isaaclab example mpm-g1-coupling \
-     --coupling two_way --viz kit
+     --coupling two_way --viz newton
 
 Then repeat it with ``--coupling one_way``. Both modes let the robot displace
 particles. Two-way coupling returns particle reaction forces to the robot;
@@ -246,4 +243,4 @@ available in the installed package:
 .. code-block:: bash
 
    uvx --torch-backend cu130 --from 'isaaclab[isaacsim,rsl-rl]' isaaclab example mpm-g1-coupling \
-     --coupling two_way --viz kit
+     --coupling two_way --viz newton

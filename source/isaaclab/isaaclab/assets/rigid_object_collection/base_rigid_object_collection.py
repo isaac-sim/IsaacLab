@@ -13,11 +13,14 @@ from typing import TYPE_CHECKING
 import torch
 import warp as wp
 
+from ... import sim as sim_utils
 from ...utils.warp import ProxyArray
 from ...utils.wrench_composer import WrenchComposer
 from ..asset_base import AssetBase
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .rigid_object_collection_cfg import RigidObjectCollectionCfg
     from .rigid_object_collection_data import RigidObjectCollectionData
 
@@ -52,11 +55,12 @@ class BaseRigidObjectCollection(AssetBase):
     __backend_name__: str = "base"
     """The name of the backend for the rigid object."""
 
-    def __init__(self, cfg: RigidObjectCollectionCfg):
+    def __init__(self, cfg: RigidObjectCollectionCfg, sim: SimulationContext):
         """Initialize the rigid object.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
         pass
 
@@ -85,6 +89,11 @@ class BaseRigidObjectCollection(AssetBase):
     def body_names(self) -> list[str]:
         """Ordered names of bodies in the rigid object collection."""
         raise NotImplementedError()
+
+    @property
+    def mesh_variant_ids(self) -> ProxyArray:
+        """Selected mesh variant per environment and object, shape ``(num_instances, num_bodies)``."""
+        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not support reset-time mesh selection.")
 
     @property
     @abstractmethod
@@ -193,6 +202,16 @@ class BaseRigidObjectCollection(AssetBase):
     """
     Operations - Write to simulation.
     """
+
+    def write_mesh_variant_to_sim(
+        self, variant_ids: torch.Tensor | wp.array, env_ids: Sequence[int] | torch.Tensor | wp.array | None = None
+    ) -> None:
+        """Select geometry and inertia for every object in the requested environments.
+
+        ``variant_ids`` has shape ``(len(env_ids), num_bodies)``. Each column indexes its member's
+        multi-asset spawner in declaration order. Unsupported backends raise ``NotImplementedError``.
+        """
+        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not support reset-time mesh selection.")
 
     @abstractmethod
     def write_body_pose_to_sim_index(
@@ -749,6 +768,12 @@ class BaseRigidObjectCollection(AssetBase):
     def _invalidate_initialize_callback(self, event) -> None:
         """Invalidates the scene elements."""
         super()._invalidate_initialize_callback(event)
+
+    def _owns_prim_path(self, prim_path: str) -> bool:
+        """Return whether deleting ``prim_path`` removes a prim of any member object."""
+        return any(
+            sim_utils.matches_path_expr_prefix(obj.prim_path, prim_path) for obj in self.cfg.rigid_objects.values()
+        )
 
     """
     Deprecated properties and methods.

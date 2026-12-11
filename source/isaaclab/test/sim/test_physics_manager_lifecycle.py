@@ -135,8 +135,8 @@ class _TestManager(PhysicsManager):
     def get_scene_data_backend(self):
         return None
 
-    def step(self) -> None:
-        pass
+    def step(self) -> int:
+        return 1
 
 
 def test_physics_manager_close_only_clears_its_own_state():
@@ -149,15 +149,15 @@ def test_physics_manager_close_only_clears_its_own_state():
     assert active._sim is None
 
     active_sim = SimpleNamespace(backend_manager=active)
-    active._sim, active._cfg, active._sim_time = active_sim, "active-cfg", 1.25
+    active._sim, active._cfg = active_sim, "active-cfg"
 
     inactive._callbacks = {1: (None, lambda _: None, 0, "stale", None)}
     inactive.close()
     assert inactive._callbacks == {}
-    assert (active._sim, active._cfg, active._sim_time) == (active_sim, "active-cfg", 1.25)
+    assert (active._sim, active._cfg) == (active_sim, "active-cfg")
 
     active.close()
-    assert (active._sim, active._cfg, active._sim_time) == (None, "active-cfg", 0.0)
+    assert (active._sim, active._cfg) == (None, "active-cfg")
 
 
 def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
@@ -166,14 +166,12 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
     manager = _TestManager(None)
     events = []
     manager._sim = SimpleNamespace(backend_manager=manager)
-    manager._sim_time = 1.0
     manager.views["/World/Robot"] = object()
 
     manager.register_callback(
         lambda _payload: events.append("first"),
         PhysicsEvent.STOP,
         order=0,
-        wrap_weak_ref=False,
     )
 
     class CollectedListener:
@@ -182,10 +180,13 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
 
     collected_listener = CollectedListener()
     listener_ref = weakref.ref(collected_listener)
-    manager.register_callback(collected_listener.callback, PhysicsEvent.STOP, order=1)
+    manager.register_callback(collected_listener.callback, PhysicsEvent.STOP, order=1, owner=collected_listener)
     del collected_listener
     gc.collect()
     assert listener_ref() is None
+    # the freed listener's registration ends at the next safe point
+    manager.end_freed_owners()
+    assert len(manager._callbacks) == 1
 
     def failing_listener(_payload):
         events.append("failed")
@@ -195,13 +196,11 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
         failing_listener,
         PhysicsEvent.STOP,
         order=2,
-        wrap_weak_ref=False,
     )
     manager.register_callback(
         lambda _payload: events.append("last"),
         PhysicsEvent.STOP,
         order=3,
-        wrap_weak_ref=False,
     )
 
     with pytest.raises(RuntimeError, match=r"1 callback\(s\) failed") as exc_info:
@@ -211,11 +210,10 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
     assert events == ["first", "failed", "last"]
     assert manager._callbacks == {}
     assert manager._sim is None
-    assert manager._sim_time == 0.0
     assert manager.views == {}
 
 
-def test_close_surfaces_stop_errors_stored_by_safe_callback_invoke():
+def test_close_surfaces_stored_stop_errors():
     """STOP failures stored for an external event bus are drained during close."""
 
     class TestManager(_TestManager):
@@ -236,23 +234,13 @@ def test_close_surfaces_stop_errors_stored_by_safe_callback_invoke():
 
     def fail_stop(_payload):
         events.append("failed")
-        raise ValueError("stored STOP failure")
+        manager.store_callback_exception(ValueError("stored STOP failure"))
 
-    manager.register_callback(
-        lambda payload: PhysicsManager.safe_callback_invoke(
-            fail_stop,
-            payload,
-            backend_manager=manager,
-        ),
-        PhysicsEvent.STOP,
-        order=0,
-        wrap_weak_ref=False,
-    )
+    manager.register_callback(fail_stop, PhysicsEvent.STOP, order=0)
     manager.register_callback(
         lambda _payload: events.append("last"),
         PhysicsEvent.STOP,
         order=1,
-        wrap_weak_ref=False,
     )
 
     with pytest.raises(RuntimeError, match=r"1 callback\(s\) failed") as exc_info:
@@ -300,6 +288,7 @@ def test_clear_instance_closes_renderers_before_native_backends(monkeypatch, ren
 
     context = object.__new__(SimulationContext)
     context.backend_manager = Manager()
+    context.stage = None
     context._backend_registry = []
     context._render_context = RenderContext(context._backend_registry)
     context._render_context._visual_material_writers = (Resource("writers"),)
@@ -317,7 +306,7 @@ def test_clear_instance_closes_renderers_before_native_backends(monkeypatch, ren
             )
     context.get_or_create_backend(SimpleNamespace(class_type=lambda cfg: Resource("data")))
     monkeypatch.setattr(SimulationContext, "_instance", context)
-    monkeypatch.setattr(context_module.stage_utils, "close_stage", lambda: events.append("stage"))
+    monkeypatch.setattr(context_module.stage_utils, "close_stage", lambda stage: events.append("stage"))
     monkeypatch.setattr(context_module, "clear_resolve_matching_names_cache", lambda: events.append("cache"))
     monkeypatch.setattr(context_module.gc, "collect", lambda: events.append("gc"))
 
@@ -325,7 +314,7 @@ def test_clear_instance_closes_renderers_before_native_backends(monkeypatch, ren
         with pytest.raises(RuntimeError, match=r"5 error\(s\) occurred during teardown") as exc_info:
             SimulationContext.clear_instance()
         assert str(exc_info.value) == (
-            "SimulationContext.clear_instance(): 5 error(s) occurred during teardown: "
+            "SimulationContext.close(): 5 error(s) occurred during teardown: "
             "RuntimeError: STOP failed; RuntimeError: physics close failed; OSError: renderer failed; "
             "ValueError: visualizer failed; LookupError: backend failed"
         )
@@ -371,12 +360,16 @@ def test_clear_instance_drops_owned_context_references_before_garbage_collection
         def close(self):
             pass
 
-    class Context:
+    class Context(SimulationContext):
+        def __init__(self):
+            pass
+
         def stop(self):
             pass
 
     context = Context()
     context.backend_manager = Manager()
+    context.stage = None
     context._render_context = RenderContext()
     context._visualizers = []
     context._pending_visualizers = []
@@ -386,7 +379,7 @@ def test_clear_instance_drops_owned_context_references_before_garbage_collection
     context_alive_during_gc = []
 
     monkeypatch.setattr(SimulationContext, "_instance", context)
-    monkeypatch.setattr(context_module.stage_utils, "close_stage", lambda: None)
+    monkeypatch.setattr(context_module.stage_utils, "close_stage", lambda stage: None)
     monkeypatch.setattr(context_module, "clear_resolve_matching_names_cache", lambda: None)
     monkeypatch.setattr(
         context_module.gc,
@@ -450,3 +443,65 @@ def test_deprecated_active_resolves_omitted_manager(monkeypatch):
     monkeypatch.setattr(SimulationContext, "instance", lambda: None)
     with pytest.raises(RuntimeError, match="requires backend_manager"):
         _TestManager._deprecated_active("Data()")
+
+
+def test_simulations_coexist_and_close_on_their_own():
+    """Each new simulation becomes the current one on a stage of its own, also when the current stage is another
+    simulation's, and one closes while another stays current."""
+    from pxr import UsdUtils
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.sim import SimulationContext
+
+    sim_utils.create_new_stage()
+    simulations = [SimulationContext(sim_utils.SimulationCfg(device="cpu")) for _ in range(2)]
+    first, second = simulations
+    cache = UsdUtils.StageCache.Get()
+    try:
+        assert SimulationContext.instance() is second
+        assert first.stage != second.stage
+        simulations.remove(first)
+        first.close()
+        # Closing another simulation leaves the current one, and its stage, as they are.
+        assert SimulationContext.instance() is second
+        assert sim_utils.get_current_stage() is second.stage
+        assert cache.Contains(second.stage) and not first.stage
+    finally:
+        for sim in simulations:
+            sim.close()
+    assert not second.stage
+    assert SimulationContext.instance() is None
+
+
+def test_simulation_with_no_current_stage_makes_its_own():
+    """A simulation built with no current stage makes a new one, rather than take a stage that other code cached."""
+    from pxr import Usd, UsdUtils
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.sim import SimulationContext
+
+    cached = Usd.Stage.CreateInMemory()
+    cache = UsdUtils.StageCache.Get()
+    cache.Insert(cached)
+    sim_utils.close_stage()
+    sim = SimulationContext(sim_utils.SimulationCfg(device="cpu"))
+    try:
+        assert sim.stage != cached and sim_utils.get_current_stage() == sim.stage
+    finally:
+        sim.close()
+        cache.Erase(cached)
+
+
+def test_clearing_a_simulation_closes_its_own_stage():
+    """A simulation closes the stage it was built on, also when another stage became the current one since."""
+    import isaaclab.sim as sim_utils
+    from isaaclab.sim import SimulationContext
+
+    sim_utils.create_new_stage()
+    sim = SimulationContext(sim_utils.SimulationCfg(device="cpu"))
+    stage = sim.stage
+    later = sim_utils.create_new_stage()
+    SimulationContext.clear_instance()
+    assert not stage
+    assert later and sim_utils.get_current_stage() == later
+    sim_utils.close_stage()

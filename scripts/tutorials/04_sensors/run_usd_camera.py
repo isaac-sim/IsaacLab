@@ -7,21 +7,28 @@
 This script shows how to use the camera sensor from the Isaac Lab framework.
 
 Instead of using the simulator or OpenGL convention for the camera, we use the robotics or ROS convention.
+OVRTX supplies semantic and instance segmentation.
 
 .. code-block:: bash
 
     # Usage with GUI
-    uv run python scripts/tutorials/04_sensors/run_usd_camera.py --viz kit
+    uv run --extra ov python scripts/tutorials/04_sensors/run_usd_camera.py --viz newton_rtx
+
+    # Usage with the Newton OpenGL visualizer, saving the outputs
+    uv run --extra ov python scripts/tutorials/04_sensors/run_usd_camera.py --viz newton_gl --save
 
     # Usage with no visualizer
-    uv run python scripts/tutorials/04_sensors/run_usd_camera.py
+    uv run --extra ov python scripts/tutorials/04_sensors/run_usd_camera.py
 
 """
 
 """Parse the command-line arguments first."""
 
 import argparse
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
+
+from isaaclab_ov.physics import OvPhysxCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
@@ -51,6 +58,7 @@ parser.add_argument(
 )
 # append simulation launcher cli args
 add_launcher_args(parser)
+parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 # Camera sensors require the rendering extensions in headless and viewport-free launches.
@@ -63,12 +71,13 @@ import random
 
 import numpy as np
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import RigidObject, RigidObjectCfg
+from isaaclab.assets import AssetBaseCfg, RigidObject, RigidObjectCfg
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.markers.config import RAY_CASTER_MARKER_CFG
+from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sensors.camera.utils import create_pointcloud_from_depth, save_images_to_file
 from isaaclab.utils import instantiate, replace
@@ -77,7 +86,7 @@ if TYPE_CHECKING:
     from isaaclab.sensors.camera import Camera
 
 
-def define_sensor() -> "Camera":
+def define_sensor(sim: sim_utils.SimulationContext) -> "Camera":
     """Defines the camera sensor to add to the scene."""
     # Setup camera sensor
     # In contrast to the ray-cast camera, we spawn the prim at these locations.
@@ -95,11 +104,9 @@ def define_sensor() -> "Camera":
             "normals",
             "semantic_segmentation",
             "instance_segmentation",
-            "instance_id_segmentation_fast",
         ],
-        renderer_cfg=IsaacRtxRendererCfg(
+        renderer_cfg=OVRTXRendererCfg(
             colorize_semantic_segmentation=True,
-            colorize_instance_id_segmentation=True,
             colorize_instance_segmentation=True,
         ),
         spawn=sim_utils.PinholeCameraCfg(
@@ -107,12 +114,12 @@ def define_sensor() -> "Camera":
         ),
     )
     # Create camera
-    camera = instantiate(camera_cfg)
+    camera = instantiate(camera_cfg, sim)
 
     return camera
 
 
-def design_scene() -> dict:
+def design_scene(sim: sim_utils.SimulationContext) -> dict:
     """Design the scene."""
     # Populate scene
     # -- Ground-plane
@@ -155,10 +162,10 @@ def design_scene() -> dict:
             spawn=shape_cfg,
             init_state=RigidObjectCfg.InitialStateCfg(pos=position),
         )
-        scene_entities[f"rigid_object{i}"] = RigidObject(cfg=obj_cfg)
+        scene_entities[f"rigid_object{i}"] = RigidObject(cfg=obj_cfg, sim=sim)
 
     # Sensors
-    camera = define_sensor()
+    camera = define_sensor(sim)
 
     # return the scene information
     scene_entities["camera"] = camera
@@ -216,8 +223,6 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
             print("Received shape of semantic segm.   : ", camera.data.output["semantic_segmentation"].shape)
         if "instance_segmentation" in camera.data.output.keys():
             print("Received shape of instance segm.   : ", camera.data.output["instance_segmentation"].shape)
-        if "instance_id_segmentation_fast" in camera.data.output.keys():
-            print("Received shape of instance id segm.: ", camera.data.output["instance_id_segmentation_fast"].shape)
         print("-------------------------------")
 
         # Extract camera data
@@ -255,21 +260,28 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
 def main():
     """Main function."""
     # Configure the simulation
-    sim_cfg = sim_utils.SimulationCfg(device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(
+        physics=OvPhysxCfg(),
+    )
     # Launch the simulator runtime that the configuration needs
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=0.0)
+    scene_cfg.world = AssetBaseCfg(prim_path="/World")
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         # Initialize the simulation context
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view([2.5, 2.5, 2.5], [0.0, 0.0, 0.0])
         # Design scene
-        scene_entities = design_scene()
+        scene_entities = design_scene(sim)
+        # Declare the standalone world so scene-data consumers can discover its geometry.
+        scene = instantiate(scene_cfg, sim)
         # Play simulator
         sim.reset()
         # Now we are ready!
         print("[INFO]: Setup complete...")
         # Run simulator
         run_simulator(sim, scene_entities)
+        del scene
 
 
 if __name__ == "__main__":
