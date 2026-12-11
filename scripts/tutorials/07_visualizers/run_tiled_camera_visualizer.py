@@ -27,7 +27,6 @@ import sys
 import gymnasium as gym
 import torch
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
-from isaaclab_visualizers.kit import KitBackendCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab_tasks  # noqa: F401
@@ -39,12 +38,12 @@ from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import PinholeCameraCfg
 from isaaclab.utils.math import create_rotation_matrix_from_view, quat_from_matrix
-from isaaclab.visualizers import SceneCameraCfg
+from isaaclab.visualizers import PerspectiveCameraCfg, SceneCameraCfg
 
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
-KIT_DEFAULT_TASK = "Isaac-Velocity-Rough-AnymalD"
-NEWTON_DEFAULT_TASK = "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor"
+ANYMAL_TASK = "Isaac-Velocity-Rough-AnymalD"
+DEFAULT_TASK = "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor"
 
 
 # add argparse arguments
@@ -56,10 +55,7 @@ add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton_rtx"])
 args_cli, hydra_args = setup_preset_cli(parser)
 if args_cli.task is None:
-    visualizers = next(arg.split("=", 1)[1].split(",") for arg in hydra_args if arg.startswith("visualizer="))
-    args_cli.task = (
-        NEWTON_DEFAULT_TASK if {"newton", "newton_gl", "newton_rtx"}.intersection(visualizers) else KIT_DEFAULT_TASK
-    )
+    args_cli.task = DEFAULT_TASK
 sys.argv = [sys.argv[0]] + hydra_args
 
 
@@ -73,15 +69,11 @@ def main():
     backends = [
         backend for cfg in visualizers for backend in (cfg.backend if isinstance(cfg.backend, list) else [cfg.backend])
     ]
-    if not backends or any(not isinstance(backend, (KitBackendCfg, NewtonGLBackendCfg)) for backend in backends):
-        raise ValueError("This tutorial supports --viz kit or --viz newton.")
+    if not backends or any(not isinstance(backend, NewtonGLBackendCfg) for backend in backends):
+        raise ValueError("This tutorial supports --viz newton.")
     camera_cfg = next((cfg for cfg in vars(env_cfg.scene).values() if isinstance(cfg, CameraCfg)), None)
     if camera_cfg is None:
-        rtx_view = any(
-            isinstance(backend, KitBackendCfg)
-            or (isinstance(backend, NewtonGLBackendCfg) and backend.initial_renderer == "rtx")
-            for backend in backends
-        )
+        rtx_view = any(backend.initial_renderer == "rtx" for backend in backends)
         eye, target = torch.tensor([[3.0, 3.0, 3.0]]), torch.zeros((1, 3))
         rotation = quat_from_matrix(create_rotation_matrix_from_view(eye, target, device="cpu"))[0]
         # Attaching the sensor to the base gives it the robot's pose through the normal camera view.
@@ -99,6 +91,11 @@ def main():
         cfg.streaming_view = True
         cfg.streaming_envs = 12
         cfg.cameras = [SceneCameraCfg(prim_path=camera_cfg.prim_path)]
+        if args_cli.task == ANYMAL_TASK:
+            cfg.cameras.insert(
+                0,
+                PerspectiveCameraCfg(eye=(17.0, -32.0, 27.0), lookat=(-8.0, 0.0, 0.0), focal_length=17.0),
+            )
 
     with launch_simulation(env_cfg, args_cli):
         # override with CLI arguments

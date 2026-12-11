@@ -20,12 +20,14 @@ class TestSecurityDependencies(unittest.TestCase):
     def test_centralized_requirements_select_security_updates(self):
         with (REPO_ROOT / "pyproject.toml").open("rb") as file:
             project = tomllib.load(file)["project"]
-        self.assertIn("gitpython>=3.1.60", project["dependencies"])
-        self.assertIn("pillow>=12.3.0", project["dependencies"])
+        self.assertIn("gitpython>=3.2.1", project["dependencies"])
+        self.assertIn("hydra-core>=1.4.0rc3", project["dependencies"])
+        self.assertIn("pillow>=13.0.0", project["dependencies"])
+        self.assertIn("transformers==5.17.0", project["dependencies"])
         self.assertIn("urllib3>=2.8.0", project["dependencies"])
         self.assertIn("pyarrow==23.0.1", project["optional-dependencies"]["rerun"])
         self.assertIn("PyJWT[crypto]>=2.15.1,<3", project["optional-dependencies"]["isaacsim"])
-        self.assertIn("virtualenv>=21.7.13", project["optional-dependencies"]["rlinf"])
+        self.assertIn("virtualenv>=21.17.0", project["optional-dependencies"]["rlinf"])
 
     def test_wheel_metadata_preserves_dependency_updates(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -44,24 +46,34 @@ class TestSecurityDependencies(unittest.TestCase):
             )
             with output.open("rb") as file:
                 project = tomllib.load(file)["project"]
-            self.assertIn("gitpython>=3.1.60", project["dependencies"])
-            self.assertIn("pillow>=12.3.0", project["dependencies"])
+            self.assertIn("gitpython>=3.2.1", project["dependencies"])
+            self.assertIn("hydra-core>=1.4.0rc3", project["dependencies"])
+            self.assertIn("pillow>=13.0.0", project["dependencies"])
+            self.assertIn("transformers==5.17.0", project["dependencies"])
             self.assertIn("urllib3>=2.8.0", project["dependencies"])
             self.assertIn("pyarrow==23.0.1", project["optional-dependencies"]["all"])
             self.assertIn("PyJWT[crypto]>=2.15.1,<3", project["optional-dependencies"]["isaacsim"])
-            self.assertIn("virtualenv>=21.7.13", project["optional-dependencies"]["rlinf"])
+            self.assertIn("virtualenv>=21.17.0", project["optional-dependencies"]["rlinf"])
 
     def test_lock_contains_security_updates(self):
         with (REPO_ROOT / "uv.lock").open("rb") as file:
             packages = {p["name"]: p["version"] for p in tomllib.load(file)["package"]}
         for name, version in {
-            "aiohttp": "3.14.3",
-            "gitpython": "3.1.60",
-            "pillow": "12.3.0",
+            "aiohttp": "3.14.5",
+            "certifi": "2026.11.20",
+            "gitpython": "3.2.1",
+            "msgpack": "1.2.4",
+            "packaging": "26.3",
+            "pillow": "13.0.0",
             "pyarrow": "23.0.1",
             "pyjwt": "2.15.1",
+            "soupsieve": "4.1.3",
+            "tensordict": "0.15.7",
+            "tokenizers": "0.23.3",
+            "torchrl": "0.15.0",
+            "transformers": "5.17.0",
             "urllib3": "2.8.0",
-            "virtualenv": "21.7.13",
+            "virtualenv": "21.17.0",
         }.items():
             with self.subTest(package=name):
                 self.assertGreaterEqual(tuple(map(int, packages[name].split("."))), tuple(map(int, version.split("."))))

@@ -23,6 +23,8 @@ from . import kernels as ray_caster_kernels
 from .base_ray_caster import BaseRayCaster
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .ray_caster_camera_cfg import RayCasterCameraCfg
 
 logger = logging.getLogger(__name__)
@@ -68,11 +70,12 @@ class BaseRayCasterCamera(BaseRayCaster):
     }
     """A set of sensor types that are not supported by the ray-caster camera."""
 
-    def __init__(self, cfg: RayCasterCameraCfg):
+    def __init__(self, cfg: RayCasterCameraCfg, sim: SimulationContext):
         """Initializes the camera object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
 
         Raises:
             ValueError: If the provided data types are not supported by the ray-caster camera.
@@ -80,7 +83,7 @@ class BaseRayCasterCamera(BaseRayCaster):
         # perform check on supported data types
         self._check_supported_data_types(cfg)
         # initialize base class
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         # create empty variables for storing output data
         self._data = CameraData()
 

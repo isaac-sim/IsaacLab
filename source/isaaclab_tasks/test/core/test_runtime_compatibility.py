@@ -6,7 +6,7 @@
 """Tests for runtime-compatibility validation in ``isaaclab.app.sim_launcher``.
 
 The OVRTX renderer is kitless and cannot run together with Isaac Sim / Kit
-runtimes (``PhysxCfg`` physics or the Kit visualizer). These tests verify that
+runtimes (``PhysxCfg`` physics or an explicit Kit experience). These tests verify that
 invalid composed configurations raise a clear error identifying compatible
 concrete renderer configurations. No Kit/GPU required.
 """
@@ -43,52 +43,17 @@ def test_isaacsim_physx_plus_ovrtx_raises():
     assert "PhysxCfg" in msg
 
 
-@pytest.mark.parametrize("visualizer", ["kit", "kit,newton_gl"])
-def test_kit_visualizer_plus_ovrtx_raises(visualizer):
-    """Selecting Kit alone or with another viewer must reject the OVRTX renderer.
-
-    Use Newton physics so the only Kit-side runtime is the visualizer; this
-    isolates the visualizer-vs-renderer check from the physics-vs-renderer one.
-    """
-    env_cfg, _ = resolve_task_config(
-        _CAMERA_PRESETS_TASK,
-        None,
-        overrides=["physics=newton_mjwarp", "renderer=ovrtx", f"visualizer={visualizer}"],
-    )
-    with pytest.raises(ValueError) as excinfo:
-        validate_launch(env_cfg)
-    msg = str(excinfo.value)
-    assert "Kit visualizer" in msg
-
-
-@pytest.mark.parametrize(
-    ("launcher_args", "source"),
-    [
-        (argparse.Namespace(experience="custom.kit"), "explicit Kit experience"),
-        (argparse.Namespace(livestream=2), "livestreaming"),
-    ],
-)
-def test_launcher_kit_source_plus_ovrtx_raises(launcher_args, source):
-    """Every launcher-side Kit source must conflict with OVRTX."""
+def test_explicit_kit_experience_plus_ovrtx_raises():
+    """An explicit Kit experience must conflict with OVRTX."""
     env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=newton,ovrtx"])
 
-    with pytest.raises(ValueError, match=source):
-        validate_launch(env_cfg, launcher_args)
+    with pytest.raises(ValueError, match="explicit Kit experience"):
+        validate_launch(env_cfg, argparse.Namespace(experience="custom.kit"))
 
 
 # ---------------------------------------------------------------------------
 # Invalid: OvPhysX physics + Isaac Sim / Kit
 # ---------------------------------------------------------------------------
-
-
-def test_ovphysx_plus_kit_visualizer_raises():
-    """OvPhysX cannot share a process with the Kit visualizer."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=ovphysx", "visualizer=kit"])
-    with pytest.raises(ValueError) as excinfo:
-        validate_launch(env_cfg)
-    msg = str(excinfo.value)
-    assert "OvPhysX" in msg
-    assert "Kit visualizer" in msg
 
 
 def test_ovphysx_plus_kit_physics_raises():
@@ -135,10 +100,8 @@ def test_explicit_physx_plus_ovrtx_resolves_to_ovphysx():
     assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
 
 
-def test_unset_physics_needs_no_kit_and_can_share_ovrtx(monkeypatch: pytest.MonkeyPatch):
+def test_unset_physics_needs_no_kit_and_can_share_ovrtx():
     """Launch validation counts no Kit requirement for a config without physics, so OVRTX can run with it."""
-    monkeypatch.delenv("LIVESTREAM", raising=False)
-
     _, kit_sources = validate_launch(argparse.Namespace(renderer=OVRTXRendererCfg()))
 
     assert not kit_sources

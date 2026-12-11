@@ -3,6 +3,31 @@ Changelog
 
 .. towncrier release notes start
 
+5.0.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the Kit visualizer: ``KitVisualizer``, ``KitVisualizerCfg``, ``KitBackendCfg`` and ``KitKeyEventSource``.
+  :mod:`isaaclab_visualizers.kit` keeps only the Kit backend of :class:`~isaaclab.markers.VisualizationMarkers`.
+* Removed the Kit USD mesh path of the Newton particle surface; surfaces render in the Newton visualizer.
+
+Fixed
+^^^^^
+
+* Corrected headless Kit visualizers to report that they do not update Kit during their simulation step.
+
+
+4.3.4 (2026-12-10)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* The Kit visualizer no longer reads the removed ``/isaaclab/xr/enabled`` setting.
+
+
 4.3.3 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~
 

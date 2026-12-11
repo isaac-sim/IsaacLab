@@ -3,6 +3,17 @@ Changelog
 
 .. towncrier release notes start
 
+7.1.1 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed :class:`~isaaclab_contrib.assets.Multirotor` and
+  :class:`~isaaclab_contrib.sensors.VisuoTactileSensor` to take the simulation they belong to as a required
+  constructor argument, ``Multirotor(cfg, sim)``.
+
+
 7.1.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~
 

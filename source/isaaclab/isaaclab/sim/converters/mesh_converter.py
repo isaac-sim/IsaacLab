@@ -9,12 +9,12 @@ import os
 
 import omni
 import omni.kit.commands
-from pxr import Gf, Tf, Usd, UsdGeom, UsdPhysics, UsdUtils
+from pxr import Gf, Tf, Usd, UsdGeom, UsdUtils
 
 from ..schemas import schemas
 from ..schemas.schemas_cfg import SchemaFragment
 from ..spawners.utils import apply_schema_props
-from ..utils import delete_prim, enable_extension, export_prim_to_file
+from ..utils import create_new_stage, delete_prim, enable_extension, export_prim_to_file
 from .asset_converter_base import AssetConverterBase
 from .mesh_converter_cfg import MeshConverterCfg
 
@@ -98,11 +98,8 @@ class MeshConverter(AssetConverterBase):
         asyncio.get_event_loop().run_until_complete(
             self._convert_mesh_to_usd(in_file=cfg.asset_path, out_file=self.usd_path)
         )
-        # Create a new stage, set Z up and meters per unit
-        temp_stage = Usd.Stage.CreateInMemory()
-        UsdGeom.SetStageUpAxis(temp_stage, UsdGeom.Tokens.z)
-        UsdGeom.SetStageMetersPerUnit(temp_stage, 1.0)
-        UsdPhysics.SetStageKilogramsPerUnit(temp_stage, 1.0)
+        # Create a new Z-up stage in metres and kilograms
+        temp_stage = create_new_stage(set_current=False)
         # Add mesh to stage
         base_prim = temp_stage.DefinePrim(f"/{mesh_file_basename}", "Xform")
         prim = temp_stage.DefinePrim(f"/{mesh_file_basename}/geometry", "Xform")

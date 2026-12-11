@@ -235,6 +235,22 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
         assert buffer.timestamp < data._sim_timestamp, name
 
 
+def test_invalidate_state_does_the_forward_that_skipping_writes_leave(monkeypatch, backend):
+    obj, _, _, _ = _create("object", backend, monkeypatch)
+    data = obj.data
+    data.update(dt=0.01)
+    names = ["root_link_vel_w", "projected_gravity_b", "root_com_lin_vel_b", "root_link_ang_vel_b"]
+    obj.write_root_link_pose_to_sim_mask(root_pose=_payload((_NUM_INSTANCES,), (7,)), skip_forward=True)
+    buffers = {}
+    for name in names:
+        getattr(data, name)
+        buffers[name] = getattr(data, "_" + name)
+        buffers[name].timestamp = data._sim_timestamp
+    obj.invalidate_state_mask()
+    for name, buffer in buffers.items():
+        assert buffer.timestamp < data._sim_timestamp, name
+
+
 @pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
 @pytest.mark.parametrize("selection", ["index", "mask"])
 @pytest.mark.parametrize("asset", _ASSETS)
@@ -260,9 +276,9 @@ def test_prim_deletion_clears_callbacks_only_for_owned_prims(monkeypatch, backen
     obj, _, _, _ = _create(asset, backend, monkeypatch)
     owned = "/World/Object" if asset == "object" else "/World/object_2"
     for prim_path, cleared in (("/World/Other", False), (owned, True)):
-        handle = obj._initialize_handle = MagicMock()
+        manager = obj._backend_manager = MagicMock()
         obj._on_prim_deletion(SimpleNamespace(payload={"prim_path": prim_path}))
-        assert handle.deregister.called == cleared
+        assert manager.deregister_owner.called == cleared
 
 
 # ---------------------------------------------------------------------------

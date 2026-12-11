@@ -262,7 +262,6 @@ def _configure_common_environment(env_cfg: Any) -> None:
     ]
     env_cfg.episode_length_s = 100.0
     env_cfg.curriculum.terrain_levels = None
-    env_cfg.ui_window_class_type = None
 
     command = env_cfg.commands.base_velocity
     command.resampling_time_range = (100.0, 100.0)
@@ -487,7 +486,6 @@ def main() -> None:
     logger.info("Configured G1 rigid/MPM environment; launching visualizer.")
     env_cfg.seed = args_cli.seed
     agent_cfg.seed = args_cli.seed
-    env_cfg.sim.device = args_cli.device
 
     with launch_simulation(env_cfg, args_cli):
         agent_cfg.device = env_cfg.sim.device

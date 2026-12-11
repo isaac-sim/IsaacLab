@@ -122,7 +122,7 @@ def _render_grid(distortion: OpenCvDistortionCfg, device: str) -> tuple[np.ndarr
     sim = sim_utils.SimulationContext(
         SimulationCfg(dt=SIM_DT, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1), device=device)
     )
-    scene = InteractiveScene(_DistortionSceneCfg(num_envs=1, env_spacing=20.0))
+    scene = InteractiveScene(_DistortionSceneCfg(num_envs=1, env_spacing=20.0), sim)
 
     rot = tuple(
         quat_from_matrix(
@@ -139,7 +139,8 @@ def _render_grid(distortion: OpenCvDistortionCfg, device: str) -> tuple[np.ndarr
             offset=CameraCfg.OffsetCfg(pos=_CAM_EYE, rot=rot, convention="opengl"),
             spawn=PinholeCameraCfg(focal_length=13.6, clipping_range=(0.001, 20.0), distortion=distortion),
             renderer_cfg=OVRTXRendererCfg(),
-        )
+        ),
+        sim,
     )
     try:
         sim.reset()

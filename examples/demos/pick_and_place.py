@@ -70,7 +70,7 @@ class PickAndPlaceSceneCfg(InteractiveSceneCfg):
         coaxial_force_limit=500.0,
         retry_interval=0.2,
     )
-    ground: AssetBaseCfg = AssetBaseCfg(prim_path="/World/ground", collision_group=-1, spawn=sim_utils.GroundPlaneCfg())
+    ground: AssetBaseCfg = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     light: AssetBaseCfg = AssetBaseCfg(
         prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=2000.0, color=(0.75, 0.75, 0.75))
     )
@@ -331,7 +331,6 @@ def main() -> None:
                 create_isaac_teleop_device(
                     teleop_cfg,
                     visualizers=pick_and_place.sim.visualizers,
-                    use_kit_xr_bridge=False,
                     cloudxr_env_file=CLOUDXR_STANDALONE_ENV,
                 )
             )

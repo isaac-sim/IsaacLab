@@ -29,6 +29,7 @@ from .rigid_object_data import RigidObjectData
 
 if TYPE_CHECKING:
     from isaaclab.assets.rigid_object.rigid_object_cfg import RigidObjectCfg
+    from isaaclab.sim import SimulationContext
 
 
 @wp.kernel(enable_backward=False)
@@ -69,13 +70,14 @@ class RigidObject(BaseRigidObject):
 
     is_graphable = True
 
-    def __init__(self, cfg: RigidObjectCfg):
+    def __init__(self, cfg: RigidObjectCfg, sim: SimulationContext):
         """Initialize the rigid object.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
     """
     Properties
@@ -767,6 +769,19 @@ class RigidObject(BaseRigidObject):
         if not skip_forward:
             self.data._reset_velocity()
             self._backend_manager.invalidate_fk(articulation_ids=self.root_view.articulation_ids, env_mask=env_mask)
+
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate the cached data derived from the root state of the masked worlds, and schedule their forward
+        kinematics.
+
+        Args:
+            env_mask: Environment mask. If None, then all the instances are invalidated. Shape is (num_instances,).
+        """
+        if env_mask is None:
+            env_mask = self._ALL_ENV_MASK
+        self.data._reset_pose()
+        self.data._reset_velocity()
+        self._backend_manager.invalidate_fk(articulation_ids=self.root_view.articulation_ids, env_mask=env_mask)
 
     """
     Operations - Setters.

@@ -427,6 +427,7 @@ isaaclab_doc_redirects = {
     "source/how-to/train_model_based": "source/experimental-features/model_based",
     "source/how-to/kitless_xr": "source/how-to/ovxr_teleoperation",
     "source/how-to/kitless_xr_source": "source/how-to/ovxr_teleoperation",
+    "source/api/lab/isaaclab.ui.xr_widgets": "source/api/lab_teleop/isaaclab_teleop",
     "source/concepts/schema_fragments": "source/concepts/schema_cfgs",
     "source/migration/migrating_to_isaaclab_3-0": "source/isaaclab/migrating",
     "source/setup/ecosystem": "source/isaaclab/ecosystem",

@@ -261,7 +261,6 @@ class PickAndLiftSm:
 def main():
     # parse configuration via Hydra, so presets can be selected on the CLI (e.g. physics=ovphysx)
     env_cfg, _ = resolve_task_config(args_cli.task, "")
-    env_cfg.sim.device = args_cli.device
     env_cfg.scene.num_envs = args_cli.num_envs
     # Scripted demo: keep only the time-out, extended to 10 s so the slow low-PD Franka can finish a
     # pick-and-lift, and drop the failure terminations so a transient bound or velocity spike does

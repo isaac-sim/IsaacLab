@@ -269,7 +269,7 @@ class NewtonOperationalSpaceControllerAction(_NewtonTaskSpaceAction):
         self._contact_sensor = None
         if controller_cfg.use_wrench_feedback:
             self._contact_sensor = ContactSensor(
-                ContactSensorCfg(prim_path=self._asset.cfg.prim_path + "/" + self._body_name)
+                ContactSensorCfg(prim_path=self._asset.cfg.prim_path + "/" + self._body_name), self._env.sim
             )
             if not self._contact_sensor.is_initialized:
                 self._contact_sensor._initialize_impl()
