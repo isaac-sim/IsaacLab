@@ -98,6 +98,17 @@ class MJWarpSolverCfg(NewtonSolverCfg):
     <https://mujoco.readthedocs.io/en/stable/computation/index.html#multiple-contacts>`__.
     """
 
+    kinematic_root_mode: str = "mocap"
+    """How kinematic root bodies are exported to MuJoCo. Can be "mocap" or "weld".
+
+    With ``"mocap"`` (default), a root that is kinematic in every environment when the solver is created is exported
+    as a MuJoCo mocap body without degrees of freedom or constraint rows. It cannot become dynamic at runtime, and its
+    velocity enters contact friction but not the contact normal, so it suits roots that are re-posed and otherwise
+    rest, such as tables and fixtures, or that move along their surface. With ``"weld"``, a kinematic root with mass
+    keeps its degrees of freedom and a weld constraint holds it, so it can become dynamic at runtime and contacts see
+    its velocity. See :class:`newton.solvers.SolverMuJoCo` for the roots that keep the weld in either mode.
+    """
+
     use_mujoco_contacts: bool = True
     """Whether to use MuJoCo's internal contact solver.
 

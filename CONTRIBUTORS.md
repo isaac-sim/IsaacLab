@@ -52,6 +52,7 @@ Guidelines for modifications:
 * Advait Jayant
 * Agon Serifi
 * Ahmet Gundogdu
+* Alain Denzler
 * Alessandro Assirelli
 * Alex Omar
 * Alexander Millane
