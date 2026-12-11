@@ -412,8 +412,8 @@
             : new URL(`../../_static/${imagePath}`, window.location.href).href;
     };
 
-    // Task dropdown entries, grouped like the category filter. The searchable picker shows the RL libraries and
-    // physics backends as a second line and the preview image, if the task has one, as a thumbnail.
+    // Task dropdown entries, grouped like the category filter. The searchable picker shows the RL libraries, physics
+    // backends and renderers as a second line and the preview image, if the task has one, as a thumbnail.
     const taskOptions = (scopedTasks) => [...taskCategory.options]
         .filter((categoryOption) => categoryOption.value !== "all")
         .map((categoryOption) => {
@@ -423,7 +423,11 @@
                 .filter((task) => categoryFor(task.task) === categoryOption.value)
                 .map((task) => {
                     const option = new Option(task.task, task.task);
-                    option.dataset.description = [task.rl.join(", ") || "No RL", task.physics.join(", ")]
+                    option.dataset.description = [
+                        task.rl.join(", ") || "No RL",
+                        task.physics.join(", "),
+                        task.renderer.join(", "),
+                    ]
                         .filter(Boolean)
                         .join(" · ");
                     option.dataset.image = previewImageUrl(task) || "";

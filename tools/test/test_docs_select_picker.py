@@ -146,10 +146,12 @@ def test_best_match_comes_first(page):
 
 
 def test_task_browser_searches_like_the_picker(page):
-    open_and_search(page, "carpole")
-    shown = page.locator(f"{LIST} [role=option]").count()
-    page.locator("[data-task-search]").fill("carpole")
-    sync_api.expect(page.locator("[data-task-count]")).to_have_text(f"{shown} tasks")
+    # A typo, and a renderer, which the entries show on their second line.
+    for query in ["carpole", "ovrtx"]:
+        open_and_search(page, query)
+        shown = page.locator(f"{LIST} [role=option]").count()
+        page.locator("[data-task-search]").fill(query)
+        sync_api.expect(page.locator("[data-task-count]")).to_have_text(f"{shown} tasks")
 
 
 def test_picker_follows_the_page_scripts(page):
