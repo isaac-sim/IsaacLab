@@ -40,8 +40,8 @@ Surface grippers require CPU simulation
 
 Surface grippers require CPU simulation. This includes the UR10 Long/Short Suction stacking tasks,
 the Galbot Right Arm Suction stacking task, and its relative and absolute Mimic variants.
-Pass ``--device cpu`` when running teleoperation. Zero and random agents preserve these tasks'
-CPU defaults when ``--device`` is omitted; an explicit GPU override is unsupported.
+These tasks select CPU simulation themselves, so every workflow runs them on the CPU when ``--device``
+is omitted; an explicit GPU override is unsupported.
 
 GPU articulation solver partition aliasing
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

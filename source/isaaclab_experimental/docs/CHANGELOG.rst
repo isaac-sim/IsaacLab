@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+4.0.3 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the deprecation warning of ``rerender_on_reset`` containing ANSI color codes, which reached log files and
+  pipes.
+
+
 4.0.2 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~
 

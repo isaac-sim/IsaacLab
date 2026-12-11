@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+4.2.4 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Corrected headless Kit visualizers to report that they do not update Kit during their simulation step.
+* Fixed Kit visualizer RGB captures reusing the step's frame after a later pose write in the same physics step.
+
+
 4.2.3 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~
 

@@ -81,10 +81,9 @@ def _sanitize_sys_argv_for_kit(argv: list[str]) -> list[str]:
 
 
 class _StoreAndMarkExplicit(argparse.Action):
-    """Store the value and set ``<dest>_explicit``, for options whose default must stay a real value.
+    """Store a CLI value and record that the user supplied it.
 
-    ``--device`` defaults to ``"cuda:0"`` (``"cpu"`` on macOS) because scripts read ``args_cli.device`` before
-    launch, yet XR needs to know whether it was passed (see :meth:`KitLauncher._resolve_device_settings`).
+    XR uses this marker to distinguish a CLI device override from a device resolved from the task.
     """
 
     def __call__(self, parser, namespace, values, option_string=None):
@@ -346,11 +345,10 @@ class KitLauncher(SimulationLauncher):
             "--device",
             type=str,
             action=_StoreAndMarkExplicit,
-            # macOS has no CUDA; checked without importing torch, which must load after Kit
-            default="cpu" if sys.platform == "darwin" else "cuda:0",
+            default=None,
             help=(
                 'The device to run the simulation on. Can be "cpu", "cuda", "cuda:N", where N is the device ID.'
-                ' Defaults to "cuda:0", or "cpu" on macOS.'
+                ' Defaults to the task device, or "cpu" on macOS and in Kit XR.'
             ),
         )
         arg_group.add_argument(
@@ -545,7 +543,7 @@ class KitLauncher(SimulationLauncher):
 
     def _resolve_device_settings(self, launcher_args: dict):
         """Resolve simulation GPU device related settings."""
-        device = launcher_args.get("device", "cuda:0")
+        device = launcher_args.get("device") or "cuda:0"
         distributed = launcher_args.get("distributed", False)
         if self._xr and not launcher_args.get("device_explicit", False) and not distributed:
             # If no device is specified, default to the CPU device if we are running in XR

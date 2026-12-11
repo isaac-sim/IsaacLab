@@ -104,7 +104,7 @@ from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     normalize_mesh_normals,
     remap_semantic_colors_kernel,
 )
-from isaaclab_ov.renderers.ovrtx_shader_cache import redirect_shader_cache
+from isaaclab_ov.renderers.ovrtx_shader_cache import acquire_settings_applier, redirect_shader_cache
 from isaaclab_ov.renderers.ovrtx_usd import (
     build_lidar_render_product_as_string,
     build_render_product_as_string,
@@ -374,6 +374,9 @@ class OVRTXBackend:
             Renderer(release_cfg).destroy()
         # Redirection may initialize the native library and must use the same settings.
         redirect_shader_cache(native_cfg)
+        if not cfg.log_to_terminal:
+            # OVRTX reads the terminal level once, when the first renderer of the process starts.
+            acquire_settings_applier(native_cfg)("--/log/outputStreamLevel=Fatal")
         self.renderer = Renderer(native_cfg)
         _started_native_cfg = native_cfg
 
@@ -659,6 +662,7 @@ class OVRTXRenderer(BaseRenderer):
             scene_key=None if share_ovstage else self.cfg,
             log_file_path=self.cfg.log_file_path,
             log_level=self.cfg.log_level,
+            log_to_terminal=self.cfg.log_to_terminal,
             use_ovstage=use_ovstage,
             read_gpu_transforms=read_gpu_transforms == "1",
             motion_bvh=self.cfg.motion_bvh,
@@ -1716,7 +1720,10 @@ class OVRTXRenderer(BaseRenderer):
             paragraphs.append(
                 "The automatic search (ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=auto, the default)"
                 f" tried {num_smaller_layouts} smaller group size(s), and the first frame failed with each of them."
-                f" The OVRTX log file {self.cfg.log_file_path} can show the cause."
+            )
+        if self.cfg.log_file_path:
+            paragraphs.append(
+                f"The OVRTX log file {self.cfg.log_file_path} has the renderer messages about the failure."
             )
         if cameras:
             paragraphs.append(
@@ -2026,27 +2033,39 @@ class OVRTXRenderer(BaseRenderer):
                 break
             except RuntimeError as error:
                 plan = _plan_split(list(self.backend.unrendered), error, num_smaller_layouts)
+                halved = plan.halved
+                failed_num_envs = halved.num_envs_per_render_product if halved is not None else 0
                 try:
-                    if plan.halved is None:
+                    if halved is None:
                         # The plan removes the sensors that give up from the unrendered ones, so the note comes first.
                         self._note_failed_frame(error, num_smaller_layouts)
                 finally:
                     # Even without a halved sensor, the plan moves the other sensors off their failed render products.
                     self._apply_split_plan(plan, error)
-                if plan.halved is None:
+                if halved is None:
                     raise
+                if halved in self.backend.unrendered:
+                    # A try can take many seconds, so say after its renderer errors that the search goes on.
+                    logger.warning(
+                        "The first frame failed while camera %s rendered %d environments per render product."
+                        " The OVRTX log file %s has the expected renderer errors of that frame."
+                        " A render product renders the images of a group of environments."
+                        " Isaac Lab now tries %d render products with at most %d environments each.",
+                        halved.spec.cfg.prim_path,
+                        failed_num_envs,
+                        self.cfg.log_file_path,
+                        len(halved.products),
+                        halved.num_envs_per_render_product,
+                    )
         for data in self.backend.unrendered:
             if data.searches_split and len(data.products) > 1:
                 logger.warning(
-                    "The first frame failed while camera %s rendered all %d environments in one render product;"
-                    " the renderer errors above came from that frame."
-                    " A render product renders the images of a group of environments."
-                    " The camera now uses %d render products with at most %d environments each."
+                    # The warning after each failed try already explains the failure.
+                    "Camera %s now renders with %d render products of at most %d environments each."
                     " Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=%d to skip this search."
                     " This saves startup time and gives the same groups on every GPU."
                     " If several camera sensors warn, set the smallest value.",
                     data.spec.cfg.prim_path,
-                    data.num_envs,
                     len(data.products),
                     data.num_envs_per_render_product,
                     data.num_envs_per_render_product,

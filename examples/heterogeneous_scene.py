@@ -10,7 +10,8 @@ fold the scenes together with :func:`~isaaclab.scene.add` while skipping every
 task's own light and floor, add one Dome light and one shared ground plane, and
 clone the composition so each environment hosts one task's assets. No task
 environments or MDP managers are constructed; the example owns generic PhysX
-simulation settings.
+simulation settings, including the OVPhysX joint-friction migration of the
+composed Kuka-Allegro robot.
 
 .. code-block:: bash
 
@@ -28,6 +29,8 @@ import argparse
 import sys
 from types import SimpleNamespace
 
+from isaaclab_ov.physics import OvPhysxCfg
+
 import isaaclab.sim as sim_utils
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.assets import AssetBaseCfg
@@ -36,6 +39,8 @@ from isaaclab.scene import add as scene_add
 from isaaclab.utils import instantiate
 
 from isaaclab_tasks.utils import resolve_task_config
+
+from isaaclab_assets.robots.kuka_allegro import KUKA_ALLEGRO_FRICTION_REPLACEMENTS
 
 parser = argparse.ArgumentParser(
     description="Example: clone-only multi-robot multi-task scene.",
@@ -139,7 +144,13 @@ def main() -> None:
     scene_cfg.ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
 
     scene_cfg.num_envs = args_cli.num_envs
-    sim_cfg = sim_utils.SimulationCfg(dt=args_cli.sim_dt, device=args_cli.device)
+    # --physics selects the backend; only OVPhysX needs the Kuka-Allegro robot's calibrated friction efforts.
+    physics_cfg = (
+        OvPhysxCfg(legacy_joint_friction_replacements=KUKA_ALLEGRO_FRICTION_REPLACEMENTS)
+        if args_cli.physics == "ovphysx"
+        else None
+    )
+    sim_cfg = sim_utils.SimulationCfg(dt=args_cli.sim_dt, physics=physics_cfg)
     with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=[6.0, 6.0, 4.0], target=[0.0, 0.0, 0.5])

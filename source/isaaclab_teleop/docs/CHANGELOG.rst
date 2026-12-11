@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+0.12.2 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed recording, replay, and live teleoperation overwriting the task's simulation device when ``--device`` is
+  omitted. Teleoperation input devices now take the environment's device.
+
+
 0.12.1 (2026-12-08)
 ~~~~~~~~~~~~~~~~~~~
 

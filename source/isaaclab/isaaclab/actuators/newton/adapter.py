@@ -17,8 +17,9 @@ to drive arrays.
 
 from __future__ import annotations
 
+import contextlib
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeAlias
 
@@ -29,7 +30,6 @@ from newton import Model
 from newton._src.utils.selection import FrequencyLayout
 from newton.actuators import Actuator, ClampingBase, CommandInterfaceDelay, parse_actuator_prim
 from newton.selection import ArticulationView
-from warp_nn.utils import kernel_config
 
 from ...utils import index_fill_
 from .kernels import (
@@ -43,11 +43,22 @@ if TYPE_CHECKING:
     from .. import ActuatorCollection
 
 
-NATIVE_ACTUATOR_KERNEL_CONFIG = {"adaptive": False, "tile_2d": (32, 16), "block_dim": 128}
-"""Warp-NN kernel configuration for native actuators.
+@contextlib.contextmanager
+def without_mathdx_gemm() -> Iterator[None]:
+    """Compile the Warp modules first loaded in the context without libmathdx (cuBLASDx) tile GEMMs.
 
-Warp-NN otherwise adapts its tiles to the actuator count, so every environment count compiles its own kernels.
-"""
+    Native neural actuators run their network once while they are constructed, which compiles its Warp-NN kernels.
+    Warp-NN adapts those kernels' tiles to the actuator count, so each new environment count can compile new ones.
+    libmathdx's link-time compilation adds seconds to each of them, while these small networks run about as fast with
+    Warp's built-in GEMM. Warp reads the option when a module first loads, so modules loaded earlier are unaffected.
+    """
+    # TODO: Remove once Warp-NN compiles its tile GEMMs without libmathdx by default (NVIDIA/warp-nn#19).
+    enabled = wp.config.enable_mathdx_gemm
+    wp.config.enable_mathdx_gemm = False
+    try:
+        yield
+    finally:
+        wp.config.enable_mathdx_gemm = enabled
 
 
 # ---------------------------------------------------------------------------
@@ -714,7 +725,7 @@ def _create_actuators_from_usd(
                 )
             )
 
-        with kernel_config(**NATIVE_ACTUATOR_KERNEL_CONFIG):
+        with without_mathdx_gemm():
             actuator = Actuator(
                 indices=indices,
                 control=drive,

@@ -3,6 +3,65 @@ Changelog
 
 .. towncrier release notes start
 
+52.0.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added batched quaternion and tensor ``tau`` support to :func:`~isaaclab.utils.math.quat_slerp`, now composed from
+  :func:`~isaaclab.utils.math.quat_box_minus` and :func:`~isaaclab.utils.math.quat_box_plus`.
+
+Changed
+^^^^^^^
+
+* Updated the Newton dependency to the 1.9.0 PyPI wheel and restored direct URL validation for release wheels.
+* Changed the console output of Isaac Lab without Kit to print warnings in yellow and errors in red on a terminal,
+  so that they stand out from the output of native libraries. Redirected output stays plain. The ``NO_COLOR``
+  environment variable turns the colors off, and ``FORCE_COLOR`` turns them on for output such as CI logs.
+* Changed :class:`~isaaclab.utils.logger.ColoredFormatter` and the ``isaaclab`` CLI to print warnings and errors in the
+  bold bright yellow and red of the native Omniverse logs. The normal yellow and red were hard to see next to them.
+* **Breaking:** ``--device`` now defaults to ``None``, so a task's ``SimulationCfg.device`` selects the simulation
+  device unless ``--device`` is given; macOS still runs on the CPU when it is omitted. Scripts that copy
+  ``args_cli.device`` into a configuration before :func:`~isaaclab.app.launch_simulation` should drop the copy, since
+  launching applies an explicit ``--device``, and read the device from ``env.device`` or after launch instead.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated the ``axis_angle`` argument of :func:`~isaaclab.utils.math.interpolate_rotations`. It has no effect
+  because axis-angle interpolation and SLERP follow the same geodesic.
+
+Fixed
+^^^^^
+
+* Fixed :func:`~isaaclab.utils.math.interpolate_rotations` discarding the start rotation ``R1`` when the rotation
+  angle is below ``0.05`` radians.
+* Fixed :func:`~isaaclab.utils.datasets.resample_motion` leaving non-unit root quaternions unnormalized during SLERP
+  resampling, and fixed :class:`~isaaclab.utils.datasets.MotionLibrary` rejecting 1-element NPZ ``fps`` arrays under
+  NumPy 2 or floating-point equivalent ``target_fps`` values.
+* Fixed Newton-native neural actuators on PhysX and OVPhysX running their network up to about twice as slowly at large
+  environment counts. Their Warp-NN kernels adapt to the actuator count again, and compile without libmathdx GEMMs so
+  that a new environment count still compiles quickly.
+* Fixed the ``heterogeneous-scene`` example failing in ``sim.reset()`` on OVPhysX: it now migrates the legacy joint
+  friction of the composed Kuka-Allegro robot with the calibrated efforts its tasks use.
+* Fixed :class:`~isaaclab.controllers.DifferentialIKController` joint-limit avoidance returning NaN targets for
+  every joint when a controlled joint has infinite limits, such as a continuous joint on PhysX; such joints now get
+  no direct centering term of their own.
+* Raised the Transformers pin to 5.17.0, the Hydra minimum to 1.4.0rc3, and the locked certifi to 2026.11.20 and
+  Tokenizers to 0.23.3 to pick up upstream security fixes.
+* Raised the locked TensorDict to 0.15.7 and TorchRL to 0.15.0, which removes orjson from the environment.
+* Fixed headless Kit visualizers creating an unused Newton visualization marker backend.
+* Fixed :func:`~isaaclab.utils.logger.configure_logging` writing ANSI color codes into redirected output, both in the
+  log records and in the "Logging to file" banner. It now prints in color only on a terminal.
+* Fixed the deprecation warnings of ``rerender_on_reset`` containing ANSI color codes, which reached log files and
+  pipes. The console logging now colors warnings itself.
+* Removed decorative ANSI colors from standalone benchmark, installation, training, and Docker scripts.
+* Fixed a deprecated ``ViewerCfg`` that only overrides ``cam_prim_path`` resetting the configured visualizer view.
+* Fixed workflows replacing a task's simulation device, such as the CPU device that surface-gripper tasks require,
+  with ``cuda:0`` when ``--device`` is omitted.
+
+
 51.1.0 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -201,6 +201,21 @@ def _simulation_registry(monkeypatch):
     monkeypatch.setattr(SimulationContext, "_instance", sim)
 
 
+@pytest.mark.parametrize("log_to_terminal", [False, True])
+def test_ovrtx_backend_limits_the_terminal_before_the_renderer_starts(monkeypatch, log_to_terminal):
+    """OVRTX reads its terminal level once, when its first renderer starts, so the backend sets it before the start."""
+    calls = []
+    monkeypatch.setattr(ovrtx_renderer_module, "_started_native_cfg", None)
+    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda config: calls.append("redirect"))
+    monkeypatch.setattr(ovrtx_renderer_module, "acquire_settings_applier", lambda config: calls.append)
+    monkeypatch.setattr(ovrtx_renderer_module, "Renderer", lambda config: calls.append("start"))
+    cfg = OVRTXBackendCfg(log_to_terminal=log_to_terminal, use_ovstage=True, read_gpu_transforms=True, device="cpu")
+
+    OVRTXBackend(cfg)
+
+    assert calls == ["redirect", *([] if log_to_terminal else ["--/log/outputStreamLevel=Fatal"]), "start"]
+
+
 @pytest.mark.parametrize(
     "settings, with_physics, use_ovstage, shared_physics, minimal_only",
     [
@@ -237,6 +252,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     # Cache redirection can load the SDK too; isolate it with the other native entry points.
     monkeypatch.setenv("OVRTX_SHADER_CACHE_PATH", str(tmp_path / "shader-cache"))
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", redirected.append)
+    monkeypatch.setattr(ovrtx_renderer_module, "acquire_settings_applier", lambda config: lambda setting: True)
 
     class RecordingRendererConfig(ovrtx_renderer_module.RendererConfig):
         def __init__(self, **kwargs):
@@ -382,6 +398,7 @@ def test_ovrtx_startup_mode_changes_release_the_retained_modes(monkeypatch):
     monkeypatch.setattr(ovrtx_renderer_module, "_started_native_cfg", None)
     monkeypatch.setattr(ovrtx_renderer_module, "Renderer", create)
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda cfg: events.append(("redirect", cfg)))
+    monkeypatch.setattr(ovrtx_renderer_module, "acquire_settings_applier", lambda cfg: lambda setting: True)
     all_modes = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cpu")
     minimal = replace(all_modes, _minimal_only=True)
 
@@ -927,7 +944,10 @@ def test_ovrtx_render_batch_stops_the_split_search_after_the_last_smaller_layout
     assert later.value.__cause__.__notes__ == [note]
     assert [len(products) for products in submissions] == products_per_step
     _assert_no_product_stepped_twice(submissions)
-    assert not caplog.records
+    # Each failed try that the search continues says which layout it tries next.
+    assert len(caplog.messages) == len(products_per_step) - 1
+    for message, n in zip(caplog.messages, products_per_step[1:]):
+        assert message.endswith(f"now tries {n} render products with at most {num_envs // n} environments each.")
 
 
 @pytest.mark.parametrize("max_envs, layout", [(4, [4, 4]), ("all", [8])], ids=["integer", "all"])
@@ -942,6 +962,7 @@ def test_ovrtx_render_batch_does_not_search_without_auto(monkeypatch, caplog, ma
 
     assert submissions == [set(failed)]
     (text,) = error.value.__notes__
+    assert f"The OVRTX log file {renderer.cfg.log_file_path} has the renderer messages" in text
     assert f"{camera.spec.cfg.prim_path!r} ({layout[0]} environments of 64x64 pixels, 1 path-tracing sample" in text
     # The same layout moves to a new scope, so a later render batch does not step the failed products again.
     assert [product.num_envs for product in camera.products] == layout
@@ -1189,7 +1210,8 @@ def test_ovrtx_split_search_halves_the_sensor_with_the_largest_buffer_first(
     _assert_no_product_stepped_twice(submissions)
     assert [[product.num_envs for product in camera.products] for camera in cameras] == layouts
     assert not renderer.backend.unrendered
-    assert len(caplog.records) == len(too_large)
+    # One warning after each failed try, and one for each split sensor at the end.
+    assert len(caplog.records) == 2 * len(too_large)
 
 
 def _add_renderer_on_shared_engine(renderer: OVRTXRenderer, cfg: "OVRTXRendererCfg | None" = None) -> OVRTXRenderer:

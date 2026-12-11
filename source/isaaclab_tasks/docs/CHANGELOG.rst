@@ -3,6 +3,31 @@ Changelog
 
 .. towncrier release notes start
 
+33.0.1 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the humanoid AMP ``MotionLoader`` to return body rotations in ``(x, y, z, w)`` order, converting the
+  motion file's ``(w, x, y, z)`` rotations once at load.
+* Replaced hand-written quaternion SLERP in the humanoid AMP motion loader, the Rizon coffee scripted policy, and the
+  G1 Newton wrist-target ramp with :func:`~isaaclab.utils.math.quat_slerp`.
+
+Fixed
+^^^^^
+
+* Fixed the humanoid AMP ``MotionLoader`` sampling between frames. It rounded
+  the frame position to the nearest frame, so for the second half of every frame interval it extrapolated with a
+  negative blend instead of interpolating from the previous frame. Times outside the motion now return its first
+  or last frame.
+* Fixed :class:`~isaaclab_tasks.contrib.deploy.mdp.ResetSampledConstantNoiseModel` sampling one scalar per
+  environment and copying it to every component, so the gear assembly ``gear_shaft_pos`` noise only moved the shaft
+  along the ``(1, 1, 1)`` diagonal. It now reuses :class:`~isaaclab.utils.noise.NoiseModelWithAdditiveBias`, so each
+  component gets its own noise, per-component tensor ranges no longer raise a shape error on reset, and ``reset``
+  accepts ``env_mask``. Its configuration now rejects non-``"add"`` operations, which were previously incorrect.
+
+
 33.0.0 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~~
 

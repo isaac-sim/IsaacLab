@@ -199,11 +199,13 @@ class KitVisualizer(BaseVisualizer):
         if self._runtime_headless:
             return
         provider = self._sim.get_scene_data_provider()
-        self._fabric.update_transforms(provider)
+        rendered = self._fabric.update_transforms(provider)
         self._fabric.update_geometries(provider, self._sim.render_generation)
         if self.cfg.backend.origin_type == "asset":
             self._update_asset_tracking_camera()
         self._app_pumped_this_step = self._pump_kit_app_update()
+        if self._app_pumped_this_step:
+            self._fabric.rendered_transforms_timestamp = rendered
         if self._camera_image_provider is not None:
             image = self.current_image_view.frame.data if self.is_training_paused() else self.render_tiled_rgba_array()
             if image is not None:
@@ -317,7 +319,7 @@ class KitVisualizer(BaseVisualizer):
             if self.supports_markers():
                 self._sim.vis_marker_registry.dispatch_callbacks()
         provider = self._sim.get_scene_data_provider()
-        self._fabric.update_transforms(provider)
+        rendered = self._fabric.update_transforms(provider)
         self._fabric.update_geometries(provider, self._sim.render_generation)
         if self._runtime_headless and self.cfg.backend.origin_type == "asset":
             self._update_asset_tracking_camera()
@@ -338,8 +340,10 @@ class KitVisualizer(BaseVisualizer):
             with contextlib.suppress(Exception):
                 self._rgb_render_product.resume()
 
-        if not self._app_pumped_this_step:
-            self._pump_kit_app_update()
+        # A pose write after this step's app update needs a new frame.
+        stale = not self._app_pumped_this_step or self._fabric.rendered_transforms_timestamp != rendered
+        if stale and self._pump_kit_app_update():
+            self._fabric.rendered_transforms_timestamp = rendered
 
         raw = self._rgb_annotator.get_data()
         if isinstance(raw, dict):
@@ -451,8 +455,8 @@ class KitVisualizer(BaseVisualizer):
                 self.kit_manager_visualizers[source.manager_name] = DirectScalarLiveVisualizer(source)
 
     def pumps_app_update(self) -> bool:
-        """KitVisualizer calls app.update() in step(), so render() should not do it again."""
-        return True
+        """Headless Kit updates on capture; only a windowed step updates the app."""
+        return not self._runtime_headless
 
     def set_camera_view(
         self, eye: tuple[float, float, float] | list[float], target: tuple[float, float, float] | list[float]

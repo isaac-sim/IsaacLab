@@ -3,6 +3,21 @@ Changelog
 
 .. towncrier release notes start
 
+5.6.1 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the RSL-RL, RL-Games, and Stable-Baselines3 command-line overrides to set the agent device only when
+  ``--device`` is given.
+
+Fixed
+^^^^^
+
+* Fixed RSL-RL LEAPP TorchScript deployment on CUDA by capturing the policy on the environment device instead of embedding a CPU transfer.
+
+
 5.6.0 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~
 

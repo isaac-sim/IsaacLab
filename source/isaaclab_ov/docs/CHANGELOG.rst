@@ -3,6 +3,26 @@ Changelog
 
 .. towncrier release notes start
 
+12.2.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_to_terminal` to print all native OVRTX messages to the
+  terminal.
+
+Changed
+^^^^^^^
+
+* Changed the render product split search to log a warning after each failed try of the first frame. A try can take
+  many seconds, so the warning says that the renderer errors before it are expected and names the layout that the
+  search tries next. The warning after a successful split no longer repeats the failure.
+* Changed the OVRTX renderer to print only fatal native messages to the terminal. The other messages stay in the log
+  file at :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_file_path`, which the error about a failed frame and the
+  warning about smaller render products name.
+
+
 12.1.1 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~~
 

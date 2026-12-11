@@ -39,7 +39,7 @@ MOCK_ITERATIONS_BEFORE_IDLE = 3
 @pytest.fixture(autouse=True)
 def _reset_globals(monkeypatch):
     """Restore module-level state so tests are isolated."""
-    monkeypatch.setattr(rtx_utils, "_last_render_update_key", (0, -1, -1))
+    monkeypatch.setattr(rtx_utils, "_last_render_update_key", (0, -1, -1, -1))
     fabric = types.SimpleNamespace(FabricBackendCfg=types.SimpleNamespace)
     monkeypatch.setitem(sys.modules, "isaaclab_isaacsim.renderers.fabric", fabric)
 
@@ -168,6 +168,10 @@ class TestEnsureIsaacRtxRenderUpdate:
         sim.render_generation = 0
         sim.is_rendering = True
         sim.visualizers = []
+        sim.get_scene_data_provider.return_value.backend.transforms_timestamp = 0
+        fabric = sim.get_or_create_backend.return_value
+        fabric.rendered_transforms_timestamp = -1
+        fabric.update_transforms.side_effect = lambda provider: provider.backend.transforms_timestamp
         return sim
 
     @pytest.fixture()
@@ -207,7 +211,6 @@ class TestEnsureIsaacRtxRenderUpdate:
         mock_app.update.assert_not_called()
         cfg = mock_sim.get_or_create_backend.call_args.args[0]
         assert cfg.stage is mock_sim.stage and cfg.device is mock_sim.device
-        mock_sim.get_or_create_backend.assert_called_once()
         update_transforms.assert_called_once_with(provider)
         mock_sim.backend_manager.forward.assert_not_called()
 
@@ -238,6 +241,24 @@ class TestEnsureIsaacRtxRenderUpdate:
 
         mock_app.update.assert_not_called()
 
+    def test_pose_write_in_the_same_step_renders_a_new_frame(
+        self, mock_sim, mock_sim_context, pumping_visualizer, mock_omni_kit_app
+    ):
+        """A pose write after the visualizer's frame makes a same-step capture render it once."""
+        mock_sim.visualizers = [pumping_visualizer]
+        mock_app = MagicMock()
+        mock_omni_kit_app.get_app.return_value = mock_app
+        mock_sim_context.instance.return_value = mock_sim
+        backend = mock_sim.get_scene_data_provider.return_value.backend
+
+        with patch.object(rtx_utils, "_get_stage_streaming_busy", return_value=False):
+            rtx_utils.ensure_isaac_rtx_render_update()
+            backend.transforms_timestamp += 1
+            rtx_utils.ensure_isaac_rtx_render_update()
+            rtx_utils.ensure_isaac_rtx_render_update()
+
+        assert mock_app.update.call_count == 2
+
     @pytest.mark.parametrize("force", [False, True])
     def test_not_rendering_pumps_only_when_forced(self, mock_sim, mock_sim_context, mock_omni_kit_app, force):
         """Offscreen capture publishes through SDP only when a frame is requested."""
@@ -252,3 +273,24 @@ class TestEnsureIsaacRtxRenderUpdate:
         assert mock_app.update.call_count == int(force)
         assert mock_sim.get_or_create_backend.return_value.update_transforms.call_count == int(force)
         mock_sim.backend_manager.forward.assert_not_called()
+
+    @pytest.mark.parametrize("has_headless_kit_visualizer", [False, True])
+    def test_video_callback_defers_to_headless_kit(
+        self, mock_sim, mock_sim_context, mock_omni_kit_app, has_headless_kit_visualizer
+    ):
+        """Keep the video pump for callers without a Kit visualizer."""
+        mock_sim.get_setting.return_value = True
+        mock_sim_context.instance.return_value = mock_sim
+        if has_headless_kit_visualizer:
+            visualizer = MagicMock()
+            visualizer.cfg.backend.visualizer_type = "kit"
+            visualizer.pumps_app_update.return_value = False
+            mock_sim.visualizers = [visualizer]
+
+        with (
+            patch("isaaclab.utils.version.has_kit", return_value=True),
+            patch.object(rtx_utils, "_get_stage_streaming_busy", return_value=False),
+        ):
+            rtx_utils.pump_kit_app_for_headless_video_render_if_needed(mock_sim)
+
+        assert mock_omni_kit_app.get_app.return_value.update.call_count == int(not has_headless_kit_visualizer)
