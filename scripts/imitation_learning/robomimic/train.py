@@ -199,7 +199,7 @@ def train(config: Config, device: str, log_dir: str, ckpt_dir: str, video_dir: s
     if config.train.hdf5_normalize_obs:
         obs_normalization_stats = trainset.get_obs_normalization_stats()
 
-    # initialize data loaders; their persistent workers serve every epoch
+    # initialize data loaders
     train_loader = DataLoader(
         dataset=trainset,
         sampler=train_sampler,
@@ -226,15 +226,15 @@ def train(config: Config, device: str, log_dir: str, ckpt_dir: str, video_dir: s
     else:
         valid_loader = None
 
-    # Workers are forked when their loader is first iterated. Start them before the environments load assets:
-    # a process forked after remote assets are accessed cannot use the asset cache's native threads and leases.
-    for loader in (train_loader, valid_loader):
-        if loader is not None and loader.num_workers > 0:
-            iter(loader)
-
     # create environment
     envs = OrderedDict()
     if config.experiment.rollout.enabled:
+        # Workers are forked when their loader is first iterated. Start them before the environments load assets:
+        # a process forked after remote assets are accessed cannot use the asset cache's native threads and leases.
+        for loader in (train_loader, valid_loader):
+            if loader is not None and loader.num_workers > 0:
+                iter(loader)
+
         # create environments for validation runs
         env_names = [env_meta["env_name"]]
 
