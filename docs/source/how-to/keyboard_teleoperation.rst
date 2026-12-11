@@ -38,8 +38,8 @@ Run the Session
 #. Move the end effector with the keys below and press ``K`` to open or close the gripper. Stack
    the cubes blue (bottom), red (middle), green (top).
 
-#. Press ``R`` to reset the scene, and close the viewer window or press Ctrl+C in the terminal to
-   stop.
+#. Press ``R`` to reset the scene. The reset also pauses teleoperation; press ``B`` to resume. To
+   stop, close the viewer window or press Ctrl+C in the terminal.
 
 Each session starts a CloudXR runtime with a headset-free profile for Isaac Capture's OpenXR
 session. The runtime keeps running after the session ends; stop it before you start an
@@ -87,7 +87,7 @@ Controls
      - Pause without resetting; the robot holds its position.
    * - Reset
      - ``R``
-     - Reset the environment.
+     - Reset the environment and pause; press ``B`` to resume.
 
 The task sets the motion per key press through its ``teleop_devices`` entry (see
 :ref:`isaac-teleop-keyboard-config`). ``--sensitivity`` scales only the built-in devices that
@@ -125,7 +125,8 @@ demonstrations easier for a policy to imitate. Select the device with ``--teleop
        --teleop_device spacemouse --visualizer newton
 
 Isaac Capture starts a device plugin with the session. The ``B``, ``P``, and ``R`` keys still work
-in the focused viewer window. Buttons are sampled once per frame, so a very quick tap can be missed
+in the focused viewer window. The SpaceMouse has no resume button, so press ``B`` in the viewer
+window to continue after a reset. Buttons are sampled once per frame, so a very quick tap can be missed
 when the simulation runs slowly; press again if the gripper or reset does not respond.
 
 .. list-table:: SpaceMouse
@@ -146,7 +147,7 @@ when the simulation runs slowly; press again if the gripper or reset does not re
      - Open / close the gripper or suction cup (disabled in Reach tasks).
    * - Reset
      - Right button
-     - Reset the environment.
+     - Reset the environment and pause; press ``B`` in the viewer window to resume.
 
 .. list-table:: Gamepad (Reach tasks only)
    :header-rows: 1
