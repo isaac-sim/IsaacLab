@@ -54,7 +54,7 @@ Simulation Context Builder
 Current Simulation
 ------------------
 
-.. autofunction:: simulation_context.use_simulation
+.. autofunction:: isaaclab.sim.simulation_context.use_simulation
 
 Additional Public Classes
 -------------------------
