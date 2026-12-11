@@ -236,6 +236,16 @@ def create_sim_cfg():
 
     import isaaclab.sim as sim_utils
 
+    newton_viewer = NewtonGLBackendCfg(
+        show_particles=SHOW_PARTICLES,
+        particle_color=WATER_COLOR,
+        initial_renderer=args_cli.initial_renderer,
+        rtx_render_settings={
+            "omni:rtx:quality": ("Int", args_cli.rtx_quality),
+            "omni:rtx:rt:reflections:enabled": ("Bool", True),
+            "omni:rtx:rt:reflections:maxBounces": ("Int", 2),
+        },
+    )
     return sim_utils.SimulationCfg(
         dt=1.0 / SIMULATION_HZ,
         gravity=(0.0, 0.0, -9.81),
@@ -245,16 +255,7 @@ def create_sim_cfg():
             focal_length=30.0,
             enable_live_plots=False,
             backend=MultiBackendVisualizerCfg(
-                newton_gl=NewtonGLBackendCfg(
-                    show_particles=SHOW_PARTICLES,
-                    particle_color=WATER_COLOR,
-                    initial_renderer=args_cli.initial_renderer,
-                    rtx_render_settings={
-                        "omni:rtx:quality": ("Int", args_cli.rtx_quality),
-                        "omni:rtx:rt:reflections:enabled": ("Bool", True),
-                        "omni:rtx:rt:reflections:maxBounces": ("Int", 2),
-                    },
-                ),
+                newton_gl=newton_viewer, newton_rtx=newton_viewer.replace(initial_renderer="rtx")
             ),
         ),
         physics=NewtonCfg(
