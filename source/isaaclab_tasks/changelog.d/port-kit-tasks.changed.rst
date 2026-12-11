@@ -4,6 +4,6 @@
 * Changed the Humanoid AMP tasks to :class:`~isaaclab_ov.physics.OvPhysxCfg`. The motion files are matched to the
   robot through the ``mjcf:<axis>:name`` joint attributes, because OVPhysX names multi-axis joint DOFs
   ``<joint>:<n>``.
-* Changed the PhysX physics of the DrLegs Hold Pose and Walk tasks to :class:`~isaaclab_ov.physics.OvPhysxCfg`
-  without joint friction, since OVPhysX cannot convert the asset's legacy PhysX joint friction and no calibrated
-  values exist yet.
+* Changed the PhysX physics of the DrLegs Hold Pose and Walk tasks to :class:`~isaaclab_ov.physics.OvPhysxCfg`.
+  OVPhysX ignores the asset's legacy PhysX joint friction, so the tasks run without it until calibrated actuator
+  friction values exist.

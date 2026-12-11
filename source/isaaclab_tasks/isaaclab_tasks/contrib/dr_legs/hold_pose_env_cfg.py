@@ -69,9 +69,7 @@ class DrLegsPhysicsCfg(PresetCfg):
 
     default: NewtonCfg = _kamino_newton_cfg()
     newton_kamino: NewtonCfg = _kamino_newton_cfg()
-    # OVPhysX cannot convert the asset's legacy PhysX joint friction and no calibrated values exist yet,
-    # so run without joint friction.
-    physx: OvPhysxCfg = OvPhysxCfg(legacy_joint_friction_replacements={".*": (0.0, 0.0, 0.0)})
+    physx: OvPhysxCfg = OvPhysxCfg()
 
 
 def dr_legs_robot_cfg() -> ArticulationCfg:
