@@ -428,6 +428,12 @@ After each physics step, :meth:`~isaaclab.sim.SimulationContext.step` passes the
 to every renderer through :meth:`~isaaclab.renderers.RenderContext.advance`, which does not render.
 Cameras and lidars on one OVRTX engine share its clock: the first capture after a physics step
 steps the engine to that step once for all of them, and later captures at the same step add no time.
+That step renders each camera at the pose of its next capture. A camera that the step did not capture
+takes that image at its first capture at the same step, motion vectors included. Other captures at the
+same step render again with no elapsed time, as do captures after a scene write, a camera pose write
+or a reset, and captures of camera subclasses that compute their own poses. Scene writes are those
+made through Isaac Lab, such as asset poses, materials and markers. After a direct write to the OVRTX
+scene or its USD stage, the first capture can return the image from before that write.
 
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera

@@ -539,3 +539,36 @@ def test_camera_data_allocate_raises_on_unknown_name():
         )
     assert "not_a_real_type" in str(exc_info.value)
     assert "RenderBufferKind" in str(exc_info.value)
+
+
+@pytest.mark.parametrize("track_parent", [True, False], ids=["track_parent", "stored_pose"])
+def test_camera_pose_gives_the_poses_of_the_next_capture(track_parent):
+    """A renderer that renders a camera before its capture reads the poses that capture will store. A camera that
+    tracks its parent takes the view pose in its due environments. Another camera takes it in the environments a reset
+    left pending. Every other environment keeps the pose stored in the camera data."""
+    from isaaclab.sensors.camera.camera import CameraPose
+
+    # Environments 0 to 3: due and pending, due only, pending only, neither.
+    due = wp.array([True, True, False, False], dtype=wp.bool, device="cpu")
+    pending = wp.array([True, False, True, False], dtype=wp.bool, device="cpu")
+    view_pos = np.array([[float(env), 0.0, 0.0] for env in range(4)], dtype=np.float32)
+    stored_pos = view_pos + 10.0
+    stored_quat = np.array([[0.0, 0.0, np.sin(env / 4), np.cos(env / 4)] for env in range(4)], dtype=np.float32)
+    view = SimpleNamespace(
+        get_world_poses=lambda: (
+            ProxyArray(wp.array(view_pos, dtype=wp.vec3f, device="cpu")),
+            ProxyArray(wp.array(np.tile([0.0, 0.0, 0.0, 1.0], (4, 1)), dtype=wp.quatf, device="cpu")),
+        )
+    )
+    data = SimpleNamespace(
+        pos_w=ProxyArray(wp.array(stored_pos, dtype=wp.vec3f, device="cpu")),
+        quat_w_world=ProxyArray(wp.array(stored_quat, dtype=wp.quatf, device="cpu")),
+    )
+    pose = CameraPose(view, track_parent, pending, due, data=data, has_pending=True)
+
+    positions, orientations = (array.numpy() for array in pose.world_poses())
+
+    from_view = [True, True, False, False] if track_parent else [True, False, True, False]
+    np.testing.assert_array_equal(positions, np.where(np.array(from_view)[:, None], view_pos, stored_pos))
+    stored = ~np.array(from_view)
+    np.testing.assert_array_equal(orientations[stored], stored_quat[stored])

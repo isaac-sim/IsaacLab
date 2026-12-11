@@ -90,6 +90,10 @@ class OVRTXVisualMaterialWriter:
         selected = self._buffers if material_offsets is None else material_offsets
         self._dirty_channels.update(selected)
         wp.record_event(self._event)
+        renderer = self._renderer_ref()
+        if renderer is not None:
+            # Images of the last step show the old materials, so the next capture renders again.
+            renderer.backend.scene_version += 1
 
     def publish(self) -> None:
         """Submit dirty buffers to OVRTX after ordering their producer streams."""
