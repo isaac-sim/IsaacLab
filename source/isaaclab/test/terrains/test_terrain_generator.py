@@ -15,6 +15,8 @@ from isaaclab.terrains import (
     FlatPatchSamplingCfg,
     MeshFileTerrainCfg,
     MeshRepeatedBoxesTerrainCfg,
+    MeshRepeatedCylindersTerrainCfg,
+    MeshRepeatedPyramidsTerrainCfg,
     MeshStarTerrainCfg,
     TerrainGenerator,
     TerrainGeneratorCfg,
@@ -115,6 +117,46 @@ def test_repeated_objects_default_object_type():
     # three objects, ground plane and platform
     assert len(meshes) == 5
     assert origin.shape == (3,)
+
+
+def _make_unrotated_box(length, width, height, center, max_yx_angle, degrees):
+    return trimesh.creation.box((length, width, height), trimesh.transformations.translation_matrix(center))
+
+
+@pytest.mark.parametrize(
+    "cfg_class, object_kwargs, size, object_type",
+    [
+        (MeshRepeatedBoxesTerrainCfg, {"size": (0.6, 0.6)}, (8.0, 8.0), None),
+        (MeshRepeatedCylindersTerrainCfg, {"radius": 0.6}, (8.0, 4.0), None),
+        (MeshRepeatedPyramidsTerrainCfg, {"radius": 0.6}, (20.0, 20.0), None),
+        # fits only in strips a millimeter wide beside the platform
+        (MeshRepeatedBoxesTerrainCfg, {"size": (3.449, 3.449)}, (8.0, 8.0), _make_unrotated_box),
+    ],
+)
+def test_repeated_objects_stay_inside_terrain_and_off_platform(cfg_class, object_kwargs, size, object_type):
+    """Object footprints stay inside the terrain and clear of the platform grown by its 10% clearance."""
+    object_cfg = cfg_class.ObjectCfg(num_objects=40, height=0.1, max_yx_angle=30.0, **object_kwargs)
+    cfg = cfg_class(size=size, platform_width=1.0, object_params_start=object_cfg, object_params_end=object_cfg)
+    if object_type is not None:
+        cfg.object_type = object_type
+    np.random.seed(0)
+    meshes, origin = cfg.function(0.5, cfg)
+    # the last two meshes are the ground plane and the platform
+    low, high = np.stack([mesh.bounds[:, :2] for mesh in meshes[:-2]]).transpose(1, 0, 2)
+    assert len(low) == 40
+    assert np.all(low >= -1e-6) and np.all(high <= np.asarray(size) + 1e-6)
+    keep_out_low, keep_out_high = origin[:2] - 0.55, origin[:2] + 0.55
+    assert not np.any(np.all(high > keep_out_low + 1e-6, axis=1) & np.all(low < keep_out_high - 1e-6, axis=1))
+
+
+def test_repeated_objects_too_large_raises():
+    """An object larger than the terrain raises instead of crossing the terrain edge."""
+    object_cfg = MeshRepeatedBoxesTerrainCfg.ObjectCfg(num_objects=1, height=0.1, size=(9.0, 1.0))
+    cfg = MeshRepeatedBoxesTerrainCfg(
+        size=(8.0, 8.0), platform_width=1.0, object_params_start=object_cfg, object_params_end=object_cfg
+    )
+    with pytest.raises(ValueError, match="does not fit"):
+        cfg.function(0.0, cfg)
 
 
 def test_mesh_file_terrain(tmp_path):
