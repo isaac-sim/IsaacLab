@@ -16,13 +16,10 @@ from __future__ import annotations
 
 import logging
 import os
-import tempfile
-from contextlib import ExitStack
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import torch
-from filelock import FileLock
 from pink import solve_ik
 from pink.tasks import Task
 from qpsolvers.exceptions import SolverNotFound
@@ -31,7 +28,6 @@ from ...assets import ArticulationCfg
 from ...utils import instantiate
 from ...utils.assets import retrieve_file_path
 from ...utils.string import resolve_matching_names_values
-from .. import utils as controller_utils
 from .null_space_posture_task import NullSpacePostureTask
 from .pink_kinematics_configuration import PinkKinematicsConfiguration
 from .pink_task_cfg import PinkIKTaskCfg
@@ -88,33 +84,21 @@ class PinkIKController:
         # Validate consistency between controlled_joint_indices and configuration
         self._validate_consistency(cfg, controlled_joint_indices)
 
-        with ExitStack() as stack:
-            # Resolve URDF/mesh paths at runtime. If only usd_path is provided, convert USD→URDF first.
-            if cfg.urdf_path is None and cfg.usd_path is not None:
-                urdf_output_dir = cfg.urdf_output_dir or tempfile.gettempdir()
-                # Conversions share mesh filenames. Protect the output directory until Pinocchio finishes reading it.
-                stack.enter_context(FileLock(os.path.join(urdf_output_dir, ".isaaclab_urdf.lock")))
-                urdf_path, mesh_path = controller_utils.convert_usd_to_urdf(
-                    cfg.usd_path, urdf_output_dir, force_conversion=True
-                )
-            else:
-                urdf_path = retrieve_file_path(cfg.urdf_path) if cfg.urdf_path else cfg.urdf_path
-                # retrieve_file_path raises FileNotFoundError for a local directory, so pass that to Pinocchio as is.
-                mesh_path = (
-                    retrieve_file_path(cfg.mesh_path)
-                    if cfg.mesh_path and not os.path.isdir(cfg.mesh_path)
-                    else cfg.mesh_path
-                )
+        urdf_path = retrieve_file_path(cfg.urdf_path) if cfg.urdf_path else cfg.urdf_path
+        # retrieve_file_path raises FileNotFoundError for a local directory, so pass that to Pinocchio as is.
+        mesh_path = (
+            retrieve_file_path(cfg.mesh_path) if cfg.mesh_path and not os.path.isdir(cfg.mesh_path) else cfg.mesh_path
+        )
 
-            if urdf_path is None:
-                raise ValueError("Either urdf_path or usd_path must be provided in the controller configuration")
+        if urdf_path is None:
+            raise ValueError("urdf_path must be provided in the controller configuration")
 
-            # Initialize the Kinematics model used by pink IK to control robot
-            self.pink_configuration = PinkKinematicsConfiguration(
-                urdf_path=urdf_path,
-                mesh_path=mesh_path,
-                controlled_joint_names=cfg.joint_names,
-            )
+        # Initialize the Kinematics model used by pink IK to control robot
+        self.pink_configuration = PinkKinematicsConfiguration(
+            urdf_path=urdf_path,
+            mesh_path=mesh_path,
+            controlled_joint_names=cfg.joint_names,
+        )
 
         # Find the initial joint positions by matching Pink's joint names to robot_cfg.init_state.joint_pos,
         # where the joint_pos keys may be regex patterns and the values are the initial positions.

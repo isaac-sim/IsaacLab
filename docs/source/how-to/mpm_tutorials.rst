@@ -220,7 +220,7 @@ Run the two-way comparison from a source checkout:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim --extra rsl-rl isaaclab example mpm-g1-coupling \
+   uv run --extra ov --extra rsl-rl isaaclab example mpm-g1-coupling \
      --coupling two_way --viz newton
 
 Then repeat it with ``--coupling one_way``. Both modes let the robot displace
@@ -242,5 +242,5 @@ available in the installed package:
 
 .. code-block:: bash
 
-   uvx --torch-backend cu130 --from 'isaaclab[isaacsim,rsl-rl]' isaaclab example mpm-g1-coupling \
+   uvx --torch-backend cu130 --from 'isaaclab[ov,rsl-rl]' isaaclab example mpm-g1-coupling \
      --coupling two_way --viz newton

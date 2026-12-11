@@ -47,7 +47,7 @@ Install OVXR
 
 The ``ovxr`` extra adds the OVXR session, camera panels, and desktop mirror to the Isaac Capture
 release pinned by the ``teleop`` extra, plus compatible OVRTX, OVStage, and OVPhysX packages. It
-includes the ``teleop`` and ``ov`` extras and can be installed alongside ``isaacsim`` and ``viser``.
+includes the ``teleop`` and ``ov`` extras and can be installed alongside ``viser``.
 
 From the Isaac Lab repository root:
 

@@ -1489,11 +1489,9 @@ def test_floating_articulation_root_and_wrench_response(scene: _Scene, monkeypat
 def test_branching_fixture_physx_ordering_reorders_newton_to_bfs(scene: _Scene) -> None:
     """Resolve the documented Newton ``joint_ordering="physx"`` sim-to-sim workflow on a branching asset.
 
-    Mirrors :func:`isaaclab_isaacsim.test.assets.test_articulation.test_branching_fixture_resolves_distinct_conventions`
-    with the backend roles swapped: here the live backend is Newton (depth-first, so its native view is
-    the MJWarp order), and the request is ``physx``/``body_ordering="physx"``. Cross-backend discovery must
-    resolve the breadth-first PhysX order and reorder the public joint/body axes to it. This is the headline
-    workflow documented in
+    The live backend is Newton (depth-first, so its native view is the MJWarp order), and the request is
+    ``physx``/``body_ordering="physx"``. Cross-backend discovery must resolve the breadth-first PhysX order
+    and reorder the public joint/body axes to it. This is the headline workflow documented in
     ``docs/source/overview/core-concepts/physical-backends/joint_and_body_ordering.rst``.
 
     The same articulation also checks the MJWarp-order emulation used for cross-backend discovery and that

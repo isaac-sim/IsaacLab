@@ -59,13 +59,13 @@ Replace installation commands with ``uv sync`` and launcher commands with ``uv r
 
 .. code-block:: bash
 
-   uv sync --extra isaacsim
-   uv run --extra isaacsim isaaclab train \
+   uv sync
+   uv run isaaclab train \
       --rl_library rsl_rl --task Isaac-Cartpole
 
-Use ``uv run isaaclab ...`` for Newton-only workflows, ``--extra ovphysx`` for OV PhysX, and
-``--extra isaacsim`` for full Isaac Sim support. See :ref:`installation-method-uv` for platform-specific
-setup, the complete extras list, and manually managed environment options.
+Use ``uv run isaaclab ...`` for Newton-only workflows and ``--extra ovphysx`` for OV PhysX. See
+:ref:`installation-method-uv` for platform-specific setup, the complete extras list, and manually
+managed environment options.
 
 
 Multi-Backend Architecture and Presets
@@ -717,11 +717,11 @@ Use ``physics=ovphysx`` to select OvPhysX. The legacy
 .. code-block:: bash
 
    # Run with Newton backend
-   uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
+   uv run isaaclab train --rl_library rsl_rl \
        --task Isaac-Open-Drawer-Franka-Direct physics=newton_mjwarp
 
    # Run with the task's default backend
-   uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
+   uv run isaaclab train --rl_library rsl_rl \
        --task Isaac-Open-Drawer-Franka-Direct
 
 **Adding Multi-Backend Support to an Environment**
@@ -1535,8 +1535,8 @@ The concrete ``root_view`` type is backend-specific. The
 ``get_material_properties()`` call above reads each rigid shape's static friction,
 dynamic friction, and restitution through the PhysX Tensor API; Newton selections
 and OvPhysX bindings use different access methods. Read the
-:ref:`PhysX <physx-native-access>`, :ref:`Newton <newton-native-access>`,
-and :ref:`OvPhysX <ovphysx-native-access>` native-access guides before using
+:ref:`Newton <newton-native-access>` and :ref:`OvPhysX <ovphysx-native-access>`
+native-access guides before using
 ``root_view`` in backend-portable code.
 
 
@@ -3497,7 +3497,7 @@ extra:
 
 .. code-block:: bash
 
-   uv sync --extra teleop --extra isaacsim
+   uv sync --extra teleop
 
 See :ref:`install-isaac-teleop` for complete installation instructions.
 
@@ -3636,6 +3636,25 @@ The Kit visualizer and the Kit GUI have been removed:
 * The Kit env windows and widgets in ``isaaclab.envs.ui`` and ``isaaclab.ui.widgets``
 * The ``ui_window_class_type`` field of environment configs
 * The ``manager_visualizers`` attribute of environments
+
+Isaac Sim and Kit have been removed. ``isaaclab_isaacsim`` stays installed as an empty package:
+
+* The ``isaacsim`` extra; install ``--extra ovphysx`` for OVPhysX and ``--extra ovrtx`` for RTX rendering
+* ``isaaclab_isaacsim.physics.PhysxCfg`` and the ``physx`` backend of the asset, sensor and frame-view
+  factories; use :class:`isaaclab_ov.physics.OvPhysxCfg` or :class:`isaaclab_newton.physics.NewtonCfg`
+* The PhysX assets, sensors, cloner, views and randomization events under ``isaaclab_isaacsim``; the
+  core :mod:`isaaclab.assets` and :mod:`isaaclab.sensors` classes run on OVPhysX and Newton
+* ``AppLauncher``, ``KitLauncher`` and the ``--experience``, ``--kit_args`` and ``require_kit`` launch
+  options; use :func:`isaaclab.app.launch_simulation`
+* The RMPflow controller and ``RMPFlowActionCfg``; use :class:`~isaaclab.controllers.DifferentialIKControllerCfg`
+* USD-to-URDF conversion in Pink IK (``PinkIKControllerCfg.usd_path`` and ``urdf_output_dir``); set
+  ``PinkIKControllerCfg.urdf_path``
+* ``MeshConverter`` and ``MeshConverterCfg``; use the URDF or MJCF converter, or pass a triangle mesh
+* The Kit extension helpers ``enable_extension``, ``disable_extension`` and ``get_extension_path``, and
+  ``get_isaac_sim_version``
+* The Replicator events ``randomize_visual_texture_material`` and ``randomize_visual_color``
+* ``isaaclab_rl.entrypoints.common.enable_cameras_for_video``; cameras need no launcher flag
+* The tasks that needed Isaac Sim, listed in the ``isaaclab_tasks`` changelog
 
 
 Getting Help

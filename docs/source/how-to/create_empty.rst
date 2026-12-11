@@ -50,7 +50,7 @@ Importing python modules
 ------------------------
 
 Isaac Lab configuration classes and utilities can be imported before the simulator is launched. Modules that
-need the running simulator, such as Isaac Sim's ``omni.*`` and ``isaacsim.*`` modules or Isaac Lab classes that
+need the running simulator, such as Isaac Lab classes that
 work on the USD stage, are imported later, after the simulator has been launched, as shown in the following
 tutorials. Here we import the following module:
 

@@ -6,9 +6,8 @@ Welcome to Isaac Lab!
    :alt: H1 Humanoid example using Isaac Lab
 
 **Isaac Lab** is a unified and modular framework for robot learning that aims to simplify common workflows
-in robotics research (such as reinforcement learning, learning from demonstrations, and motion planning). It supports
-`NVIDIA Isaac Sim`_ for photo-realistic scenes and RTX rendering, and can also run standalone with the Newton physics backend
-for fast and efficient simulation without requiring a full Isaac Sim installation.
+in robotics research (such as reinforcement learning, learning from demonstrations, and motion planning). It runs
+with the Newton and OvPhysX physics backends and uses OvRTX for photo-realistic RTX rendering.
 
 Isaac Lab 3.0 introduces a :doc:`multi-backend architecture <source/concepts/backends_and_presets>`
 with shared asset, sensor, and scene APIs. Task presets let you select supported physics and rendering
@@ -203,4 +202,3 @@ Indices and tables
 * :ref:`modindex`
 * :ref:`search`
 
-.. _NVIDIA Isaac Sim: https://docs.isaacsim.omniverse.nvidia.com/latest/index.html

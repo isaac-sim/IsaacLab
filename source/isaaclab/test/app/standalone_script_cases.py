@@ -192,7 +192,7 @@ class SmokeResult:
     fatal_patterns: tuple[str, ...] = ()
 
 
-# newton ships the same NVIDIA Ant model the Kit importer bundles, as in test_mjcf_converter.py.
+# newton ships the NVIDIA Ant model, as in test_mjcf_converter.py.
 _NEWTON_MJCF = str(Path(importlib.util.find_spec("newton").origin).parent / "examples" / "assets" / "nv_ant.xml")
 # The converters exit with an install hint when the standalone importers are unreachable.
 _CONVERTER_SKIP_REASON = None if standalone_importers_available() else "requires the standalone URDF/MJCF importers"
@@ -368,9 +368,6 @@ OVERRIDES = {
     ),
     "scripts/tutorials/00_sim/spawn_prims.py": ScriptOverride(
         fixed_physics_backend="ovphysx", visualizers=(None, "newton")
-    ),
-    "scripts/tutorials/01_assets/run_surface_gripper.py": ScriptOverride(
-        args=("--device", "cpu"), visualizers=(None, "newton")
     ),
     "scripts/tutorials/03_envs/create_cartpole_base_env.py": ScriptOverride(
         readiness_pattern=r"Resetting environment", fixed_physics_backend="ovphysx", visualizers=(None, "newton")

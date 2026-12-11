@@ -88,7 +88,7 @@ uv run --extra ovphysx isaaclab train --rl_library rsl_rl \
   --task <TASK_NAME> physics=ovphysx \
   --device cuda:0 --num_envs 4096 --max_iterations 500
 uv run python validation/parse_tensorboard.py logs/path/to/run --output validation/train_metrics.json
-uv run --extra isaacsim python validation/evaluate_checkpoint.py \
+uv run --extra ov python validation/evaluate_checkpoint.py \
   --checkpoint logs/path/to/run/model_499.pt \
   --num_envs 64 --steps 256 --device cuda:0
 ```
@@ -126,7 +126,7 @@ Map backend parameters through the official schema docs. Current spawner slots m
 
 | Isaac Gym / PhysX concern | Isaac Lab PhysX target | Newton target |
 | --- | --- | --- |
-| Simulation-level PhysX settings | `PhysxCfg` on `SimulationCfg.physics` | `NewtonCfg` with a solver cfg such as `MJWarpSolverCfg` |
+| Simulation-level PhysX settings | `OvPhysxCfg` on `SimulationCfg.physics` | `NewtonCfg` with a solver cfg such as `MJWarpSolverCfg` |
 | Rigid-body settings | `PhysxRigidBodyPropertiesCfg`, backend-portable `RigidBodyBaseCfg`, or fragments such as `UsdPhysicsRigidBodyCfg` plus `PhysxRigidBodyCfg` | `NewtonRigidBodyPropertiesCfg`, `MujocoRigidBodyPropertiesCfg`, or fragments such as `MujocoRigidBodyCfg` |
 | Collision settings | `PhysxCollisionPropertiesCfg`, `CollisionBaseCfg`, or fragments such as `UsdPhysicsCollisionCfg` plus `PhysxCollisionCfg` | `NewtonCollisionPropertiesCfg`, `NewtonMeshCollisionPropertiesCfg`, `NewtonSDFCollisionPropertiesCfg`, or fragments such as `NewtonCollisionCfg` |
 | Mesh cooking settings | `PhysxConvexHullPropertiesCfg`, `PhysxConvexDecompositionPropertiesCfg`, `PhysxTriangleMeshPropertiesCfg`, `PhysxTriangleMeshSimplificationPropertiesCfg`, or `PhysxSDFMeshPropertiesCfg` | `NewtonMeshCollisionPropertiesCfg` or `NewtonSDFCollisionPropertiesCfg` |

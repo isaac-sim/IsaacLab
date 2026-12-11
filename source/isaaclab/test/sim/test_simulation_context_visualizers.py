@@ -567,7 +567,6 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
     cfg.backend.class_type = lambda actual: seen.append(actual) or _FakeVisualizer(actual)
     settings = {}
     physics_cfg = context_module.PhysicsCfg(class_type=Mock())
-    monkeypatch.setattr(context_module, "has_kit", lambda: False)
     monkeypatch.setattr(context_module, "SceneDataProvider", lambda backend: _FakeProvider())
     monkeypatch.setattr(
         context_module, "get_settings_manager", lambda: SimpleNamespace(get=settings.get, set=settings.__setitem__)

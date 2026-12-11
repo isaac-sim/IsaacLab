@@ -2434,7 +2434,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             self._sim.backend_manager.register_state_force_callback(self._viewer_picking_binding.apply)
 
     def close(self) -> None:
-        """Release picking and scene references without destroying Kit's shared GL context."""
+        """Release picking and scene references."""
         if self._is_closed:
             return
         self._close_key_event_source()

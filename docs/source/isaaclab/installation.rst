@@ -3,10 +3,6 @@
 Installation
 ============
 
-.. image:: https://img.shields.io/badge/IsaacSim-6.2.0-silver.svg
-   :target: https://developer.nvidia.com/isaac-sim
-   :alt: Isaac Sim 6.2.0
-
 .. image:: https://img.shields.io/badge/python-3.12-blue.svg
    :target: https://www.python.org/downloads/release/python-3120/
    :alt: Python 3.12
@@ -19,8 +15,7 @@ Installation
    :target: https://www.microsoft.com/en-ca/windows/windows-11
    :alt: Windows 11
 
-**Isaac Lab installs Newton by default.** The standard installation runs without Isaac Sim;
-add Isaac Sim or other optional backends when your workflow needs them. Start with the automatic
+**Isaac Lab installs Newton by default.** Add other optional backends when your workflow needs them. Start with the automatic
 ``uv`` setup, or choose another installation method below.
 
 Choose an installation path
@@ -40,19 +35,13 @@ Choose an installation path
       :link: installation-method-python-env
       :link-type: ref
 
-      Prepare the environment explicitly with ``uv sync``, with optional Isaac Sim support.
+      Prepare the environment explicitly with ``uv sync``.
 
    .. grid-item-card:: **Isaac Lab Python package**
       :link: installation-method-wheel
       :link-type: ref
 
       Install the released Isaac Lab package as a dependency of your own project.
-
-   .. grid-item-card:: **Build Isaac Sim from source**
-      :link: installation-method-source
-      :link-type: ref
-
-      Build or modify Isaac Sim itself. This is an advanced workflow.
 
    .. grid-item-card:: **Docker containers**
       :link: installation-method-container
@@ -72,7 +61,7 @@ System requirements
 -------------------
 
 Isaac Lab installs Newton by default, using **NVIDIA Warp** for simulation. The requirements below
-cover the default Newton and PyTorch training environment; Isaac Sim is an optional addition.
+cover the default Newton and PyTorch training environment.
 
 .. list-table::
    :widths: 24 76
@@ -92,7 +81,6 @@ cover the default Newton and PyTorch training environment; Isaac Sim is an optio
        Use a current production driver for your GPU.
    * - Memory
      - RAM and VRAM needs depend on the task, number of parallel environments, and camera workload.
-       Isaac Sim's workstation memory requirements do not apply to a Newton-only installation.
 
 This release uses Warp 1.17. Its prebuilt wheels include the CUDA components needed by Warp,
 so a separate CUDA Toolkit installation is not needed for standard wheel-based use. See
@@ -111,14 +99,9 @@ See :ref:`rlinf-flash-attn-toolkit` for CUDA 13.0 setup and the GR00T SDPA alter
    Warp's minimum is not enough for the default GPU training environment. See the
    `PyTorch CUDA 13.0 requirements <https://pytorch.org/blog/pytorch-2-12-release-blog/>`__.
 
-Optional Isaac Sim and rendering
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Optional rendering
+~~~~~~~~~~~~~~~~~~
 
-* **Isaac Sim:** Install the ``isaacsim`` extra for Isaac Sim 6.2 / PhysX workflows. On Linux,
-  its wheels require GLIBC 2.35+. For x86_64 workstations, plan for at least 32 GB RAM,
-  16 GB VRAM, and a supported RTX GPU; training and rendering may need more. Check the
-  `Isaac Sim requirements <https://docs.isaacsim.omniverse.nvidia.com/latest/installation/requirements.html>`__
-  for supported GPUs, tested drivers, and DGX Spark support. Isaac Sim 5.1 and older are unsupported.
 * **Rendering:** Headless Newton simulation does not require RTX hardware. Add the requirements
   of your chosen :doc:`renderer </source/concepts/renderers>` or
   :doc:`visualizer </source/concepts/visualization>` when you need camera images or an interactive
@@ -167,7 +150,7 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
 
       .. code-block:: bash
 
-         # Newton backend without Isaac Sim
+         # Newton backend
          uv run isaaclab train --rl_library rsl_rl \
             --task Isaac-Cartpole-Direct physics=newton_mjwarp
 
@@ -200,11 +183,6 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
          # Play a policy
          uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct --viz newton
 
-      .. note::
-
-         For direct Python commands that import Isaac Sim on aarch64, prefix the
-         command with ``LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1``.
-
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
 
@@ -224,7 +202,7 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
 
       .. code-block:: batch
 
-         :: Newton backend without Isaac Sim
+         :: Newton backend
          uv run isaaclab train --rl_library rsl_rl ^
             --task Isaac-Cartpole-Direct physics=newton_mjwarp
 
@@ -241,7 +219,7 @@ before ``isaaclab``; for example, ``--extra ov`` installs both ovphysx and ovrtx
 backends. Pass a comma-separated list or repeat ``--extra``. No extras conflict, so
 any combination resolves into one environment. The ``--extra all`` shortcut installs the
 curated ``ov``, ``rl-games``, ``sb3``, ``skrl``, ``rsl-rl``, ``rerun``, and ``viser`` extras.
-It does not include Isaac Sim or the specialized ``skrl-jax``, ``rlinf``, ``mimic``, ``teleop``,
+It does not include the specialized ``skrl-jax``, ``rlinf``, ``mimic``, ``teleop``,
 ``tetrahedralization``, ``video``, and ``leapp`` extras; request them by name:
 
 .. code-block:: bash
@@ -417,8 +395,8 @@ Optional extras
 
 Add extras only when your project needs them. Most extras work with
 ``uv pip install "isaaclab[<extra>]"`` in a standalone environment or
-``uv add "isaaclab[<extra>]"`` in a uv project. The ``importers`` and ``isaacsim`` extras
-have dedicated commands below.
+``uv add "isaaclab[<extra>]"`` in a uv project. The ``importers`` extra
+has a dedicated command below.
 
 .. list-table::
    :header-rows: 1
@@ -426,9 +404,6 @@ have dedicated commands below.
 
    * - Extra
      - What it installs
-   * - ``isaacsim``
-     - Isaac Sim (``isaacsim[all,extscache]`` version |isaacsim_version|) from
-       `pypi.nvidia.com <https://pypi.nvidia.com>`__.
    * - ``ov``
      - Both OV backends: OV PhysX and OV RTX.
    * - ``ovphysx`` / ``ovrtx``
@@ -458,14 +433,14 @@ have dedicated commands below.
    * - ``leapp``
      - LEAP model export support.
    * - ``importers``
-     - Standalone URDF and MJCF conversion without Isaac Sim.
+     - Standalone URDF and MJCF conversion.
    * - ``all``
      - The curated ``ov``, ``sb3``, ``skrl``, ``rsl-rl``, ``rerun``, and ``viser``
-       extras. Isaac Sim is not included.
+       extras.
    * - ``test``
      - Developer test tooling.
 
-Use ``all`` for the curated list above. Isaac Sim, standalone importers, specialized extras
+Use ``all`` for the curated list above. Standalone importers, specialized extras
 (``optix``, ``skrl-jax``, ``rlinf``, ``mimic``, ``teleop``, ``fovi``, ``tetrahedralization``,
 ``video``, ``leapp``, ``newton-neural``, ``wandb``), and the developer ``test`` tooling remain opt-in.
 
@@ -484,7 +459,7 @@ Use ``all`` for the curated list above. Isaac Sim, standalone importers, special
 Installing the ``importers`` extra
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Install this extra to convert URDF and MJCF files without Isaac Sim.
+Install this extra to convert URDF and MJCF files.
 
 .. warning::
 
@@ -492,17 +467,6 @@ Install this extra to convert URDF and MJCF files without Isaac Sim.
    used by the base Isaac Lab install. The overrides keep Isaac Lab's tested versions.
 
 .. isaaclab-uv-importers-wheel-install::
-
-Installing the ``isaacsim`` extra
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Isaac Sim 6.2 pins dependencies that conflict with Isaac Lab. Install the ``isaacsim`` extra with
-the tested overrides:
-
-.. isaaclab-uv-isaacsim-wheel-install::
-
-Add other extras inside the brackets when needed; for example, use
-``isaaclab[isaacsim,all]`` to include the curated ``all`` list.
 
 .. _installation-cuda-pytorch:
 
@@ -547,25 +511,6 @@ activate that environment and use the command for your platform:
 
       .. isaaclab-torch-install:: cu130
 
-      .. note::
-
-         If Isaac Sim reports OpenMP preload warnings, use the system GNU OpenMP library:
-
-         .. code-block:: bash
-
-            unset LD_PRELOAD
-            export LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1
-
-If you installed the ``isaacsim`` extra, verify it before running your project:
-
-.. code-block:: bash
-
-   isaacsim
-
-The first launch downloads Isaac Sim extensions and can take more than ten minutes. It also asks
-you to accept the NVIDIA Omniverse EULA; set ``OMNI_KIT_ACCEPT_EULA=yes`` for a non-interactive
-environment. Run a project script with ``python my_script.py``.
-
 Generate VS Code or Cursor settings for the current workspace with:
 
 .. code-block:: bash
@@ -577,40 +522,6 @@ Generate VS Code or Cursor settings for the current workspace with:
    This command generates ``.vscode/settings.json`` and ``pyrightconfig.json`` in the workspace.
    The Pyright configuration inherits an existing ``[tool.pyright]`` table and adds paths discovered
    from the active Python environment.
-
-.. _installation-method-source:
-.. _isaaclab-source-installation:
-
-Build Isaac Sim from source
----------------------------
-
-Build Isaac Sim from source only when you need to modify it or test a nightly revision. Building
-requires Ubuntu 22.04 or newer on Linux. For driver requirements, see the `technical requirements
-<https://docs.omniverse.nvidia.com/materials-and-rendering/latest/common/technical-requirements.html>`__.
-On Windows, enable `long-path support
-<https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation?tabs=registry#enable-long-paths-in-windows-10-version-1607-and-later>`__
-before building.
-
-Clone Isaac Sim next to the Isaac Lab checkout. From the Isaac Lab root, run the source-build
-command. It incrementally builds Isaac Sim and links the live release tree as ``_isaac_sim``:
-
-.. code-block:: text
-
-   git clone https://github.com/isaac-sim/IsaacSim.git ../IsaacSim
-   uv run isaaclab --isaacsim_source ../IsaacSim
-
-Isaac Lab runs the active ``uv`` environment through Isaac Sim's generated Python launcher.
-This loads Kit and extensions directly from the source build without creating wheels or
-changing ``pyproject.toml`` and ``uv.lock``. Run Isaac Lab against the source build with:
-
-.. code-block:: text
-
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct
-
-After changing Isaac Sim source, run the same ``--isaacsim_source`` command again. The native
-build is incremental, and the link continues to expose the updated build immediately; no
-wheel packaging or dependency resolution step is required.
-
 
 .. _installation-method-container:
 .. _workflows:

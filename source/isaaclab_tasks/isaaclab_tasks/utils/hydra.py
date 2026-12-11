@@ -787,7 +787,7 @@ def setup_preset_cli(
     ``parse_known_args``'s remainder.
 
     The remainder contains canonical preset selectors, Hydra path overrides,
-    and unknown flags. Launcher arguments, including ``--kit_args``, are parsed
+    and unknown flags. Launcher arguments are parsed
     first so their values are never interpreted as task selectors.
 
     Does not mutate ``sys.argv``; the caller assigns
@@ -888,9 +888,6 @@ def enumerate_task_presets(task_name: str) -> dict[PresetTarget, list[str]] | No
     Loads the env config registered under *task_name* and walks its preset tree
     using the same logic that the CLI help-text renderer uses, so the returned
     view matches what ``--task=<name> --help`` shows at the command line.
-
-    This function is safe to call after :class:`~isaaclab_isaacsim.app.KitLauncher` has
-    booted (i.e. inside a running Isaac Sim session).
 
     Args:
         task_name: Gymnasium task ID (e.g. ``"Isaac-Cartpole"``).

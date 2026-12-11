@@ -14,11 +14,11 @@ Use this when the environment has one supported physics setup and no user-select
 
 ```python
 from isaaclab.sim import SimulationCfg
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 
 class MySimpleEnvCfg:
-    sim: SimulationCfg = SimulationCfg(physics=PhysxCfg())
+    sim: SimulationCfg = SimulationCfg(physics=OvPhysxCfg())
 ```
 
 This is enough when the task only supports PhysX and there are no renderer, sensor, event, or domain variants to expose.
@@ -34,15 +34,14 @@ from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_tasks.utils import PresetCfg
 
 
 @configclass
 class PhysicsCfg(PresetCfg):
-    ovphysx = OvPhysxCfg()
+    ovphysx = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
     physx = ovphysx
-    default = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
+    default = ovphysx
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(njmax=120, nconmax=15),
         num_substeps=1,

@@ -256,7 +256,6 @@ def _run_environments(
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Blueprint",
         "IsaacContrib-Stack-Cube-Instance-Randomize-Franka-IK-Rel",
         "IsaacContrib-Stack-Cube-Instance-Randomize-Franka",
-        "IsaacContrib-PickPlace-G1-InspireFTP-Abs",
     ]:
         return
 

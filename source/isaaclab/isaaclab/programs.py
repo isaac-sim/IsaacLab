@@ -88,7 +88,7 @@ DEMOS = (
         "sonic",
         "examples/demos/sonic.py",
         "Run SONIC walking over gravel and sand with Newton MPM or PhysX PBD.",
-        extras=("isaacsim",),
+        extras=("ov",),
         required_modules=("huggingface_hub", "onnxruntime"),
         newton_gl_args=None,
     ),
@@ -195,7 +195,7 @@ EXAMPLES = (
         "mpm-g1-coupling",
         "examples/mpm/g1_coupling.py",
         "Compare one-way and two-way G1 coupling across particle materials.",
-        extras=("isaacsim", "rsl-rl"),
+        extras=("ovrtx", "rsl-rl"),
         required_modules=("rsl_rl",),
     ),
     ProgramSpec(

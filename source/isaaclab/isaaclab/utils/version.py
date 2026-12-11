@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import functools
 import importlib.machinery
 import sys
 from importlib import metadata
@@ -57,41 +56,6 @@ def standalone_importers_available() -> bool:
     found = importlib.machinery.PathFinder().find_spec("isaacsim")
     # ``origin`` is None only for a namespace package; a regular package reports its __init__.py
     return found is not None and found.origin is None
-
-
-@functools.lru_cache(maxsize=1)
-def get_isaac_sim_version() -> Version:
-    """Get the Isaac Sim version as a Version object, cached for performance.
-
-    This function wraps :func:`isaacsim.core.version.get_version()` and caches the result
-    to avoid repeated file I/O operations. The underlying Isaac Sim function reads from
-    a file each time it's called, which can be slow when called frequently.
-
-    Returns:
-        A :class:`packaging.version.Version` object representing the Isaac Sim version.
-        This object supports rich comparison operators (<, <=, >, >=, ==, !=).
-
-    Example:
-        >>> from isaaclab.utils import get_isaac_sim_version
-        >>> from packaging.version import Version
-        >>>
-        >>> isaac_version = get_isaac_sim_version()
-        >>> print(isaac_version)
-        5.0.0
-        >>>
-        >>> # Natural version comparisons
-        >>> if isaac_version >= Version("5.0.0"):
-        ...     print("Using Isaac Sim 5.0 or later")
-        >>>
-        >>> # Access components
-        >>> print(isaac_version.major, isaac_version.minor, isaac_version.micro)
-        5 0 0
-    """
-    from isaacsim.core.version import get_version
-
-    version_tuple = get_version()
-    # version_tuple[2] = major (year), [3] = minor (release), [4] = micro (patch)
-    return Version(f"{version_tuple[2]}.{version_tuple[3]}.{version_tuple[4]}")
 
 
 def compare_versions(v1: str, v2: str) -> int:

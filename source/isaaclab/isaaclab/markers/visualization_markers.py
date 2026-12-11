@@ -92,7 +92,7 @@ class VisualizationMarkers:
 
     The public API intentionally remains the historical marker API:
     :meth:`set_visibility`, :meth:`is_visible`, and :meth:`visualize`. Backend
-    details are delegated to Kit and Newton marker implementations.
+    details are delegated to the Newton marker implementation.
     """
 
     def __init__(self, cfg: VisualizationMarkersCfg):
@@ -179,8 +179,7 @@ class VisualizationMarkers:
         indices ``[0, 1, 0, 1]``, the first and third markers use the first
         prototype and the second and fourth markers use the second prototype.
 
-        Inputs are normalized to tensors on the simulation's configured device. Standalone Kit
-        markers without a simulation context use CPU tensors.
+        Inputs are normalized to tensors on the simulation's configured device.
 
         .. caution::
             This function updates all markers instanced from the prototypes. If
@@ -256,40 +255,11 @@ class VisualizationMarkers:
     def _ensure_backends_initialized(self) -> None:
         sim = sim_utils.SimulationContext.instance()
         if sim is None:
-            self._ensure_kit_backend()
             return
-
-        # Markers need the Kit (USD) backend to appear in any rendered frame: a native GUI window,
-        # RTX sensor rendering, headless offscreen video capture (``has_offscreen_render``), or
-        # a Kit visualizer. Note that this deliberately does NOT use ``sim.is_rendering``,
-        # which is also true for non-Kit visualizers (e.g. ``newton``) that never pump Kit's
-        # ``app.update()``. Standing up the Kit backend for such a visualizer leaves its raw USD
-        # marker writes undigested by Fabric, which desyncs the point-instancer prototype table
-        # (``FabricManager::initializePointInstancer mismatched prototypes``) and can crash the next
-        # PhysX GPU step.
-        needs_kit_backend = (
-            sim.has_gui
-            or bool(sim.get_setting("/isaaclab/render/rtx_sensors"))
-            or getattr(sim, "has_offscreen_render", False)
-            or any(
-                viz.supports_markers() and viz.cfg.backend.visualizer_type == "kit" and viz.cfg.enable_markers
-                for viz in sim.visualizers
-            )
-        )
-        if needs_kit_backend:
-            self._ensure_kit_backend(sim)
         if sim.vis_marker_registry.has_consumers or any(
-            viz.supports_markers() and viz.cfg.backend.visualizer_type != "kit" and viz.cfg.enable_markers
-            for viz in sim.visualizers
+            viz.supports_markers() and viz.cfg.enable_markers for viz in sim.visualizers
         ):
             self._ensure_newton_backend()
-
-    def _ensure_kit_backend(self, sim: sim_utils.SimulationContext | None = None) -> None:
-        """Create the Kit marker backend if it is not already active."""
-        from isaaclab_visualizers.kit.kit_visualization_markers import KitVisualizationMarkers
-
-        if not any(isinstance(backend, KitVisualizationMarkers) for backend in self._backends):
-            self._backends.append(KitVisualizationMarkers(self.cfg, visible=self._is_visible, sim=sim))
 
     def _ensure_newton_backend(self) -> None:
         """Create the Newton-family marker backend if it is not already active."""

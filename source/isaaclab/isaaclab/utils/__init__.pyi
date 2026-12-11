@@ -56,7 +56,6 @@ __all__ = [
     "find_root_prim_path_from_regex",
     "ArticulationActions",
     "has_kit",
-    "get_isaac_sim_version",
     "compare_versions",
     "configclass",
     "instantiate",
@@ -116,5 +115,5 @@ from .string import (
     find_root_prim_path_from_regex,
 )
 from .types import ArticulationActions
-from .version import has_kit, get_isaac_sim_version, compare_versions
+from .version import has_kit, compare_versions
 from .configclass import checked_apply, clone, configclass, instantiate, replace, validate

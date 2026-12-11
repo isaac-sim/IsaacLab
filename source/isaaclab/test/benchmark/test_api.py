@@ -51,7 +51,6 @@ def test_training_request_builds_complete_cli() -> None:
         launcher=BenchmarkLauncherConfig(
             device="cuda:1",
             visualizers=(),
-            kit_args="--ext-folder=/tmp/extensions",
         ),
     )
 
@@ -90,7 +89,6 @@ def test_training_request_builds_complete_cli() -> None:
         "schema,summary",
         "--device",
         "cuda:1",
-        "--kit_args=--ext-folder=/tmp/extensions",
         "--resume",
         "presets=newton_mjwarp,newton_warp",
         "env.scene.num_envs=32",
@@ -281,15 +279,6 @@ def test_rl_games_registry_cleanup_removes_new_values() -> None:
 
     assert "IsaacRlgWrapper" not in vecenv.vecenv_config
     assert "rlgpu" not in env_configurations.configurations
-
-
-def test_cli_dispatch_fuses_option_like_kit_args(monkeypatch) -> None:
-    received: list[str] = []
-    module = SimpleNamespace(run=lambda argv: received.extend(argv))
-    monkeypatch.setattr(dispatch.importlib, "import_module", lambda module_name: module)
-
-    assert dispatch.run_benchmark_cli(["runtime", "--kit_args", "--ext-folder=/tmp/extensions", "--device", "cpu"]) == 0
-    assert received == ["--kit_args=--ext-folder=/tmp/extensions", "--device", "cpu"]
 
 
 @pytest.mark.parametrize("workflow", ["training", "play"])

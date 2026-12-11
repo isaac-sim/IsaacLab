@@ -25,7 +25,7 @@ Registrations and agent configurations are provided so you can build on the same
 ## Installation
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then create the project environment. The default
-environment uses the Newton backend and does not install Isaac Sim:
+environment uses the Newton backend:
 
 ```bash
 uv sync
@@ -43,9 +43,6 @@ pass each required extra to `uv run`:
 ```bash
 # Standalone OV PhysX
 uv run --extra ovphysx isaaclab random_agent --task <TASK_NAME> physics=ovphysx
-
-# Isaac Sim with the Rerun visualizer
-uv run --extra isaacsim --extra rerun isaaclab random_agent --task <TASK_NAME> --viz rerun
 ```
 
 The `all` extra forwards Isaac Lab's `all` selection. The `ov` extra installs both the `ovphysx` and `ovrtx` runtimes;
@@ -139,13 +136,6 @@ basedpyright in Cursor.
 In VS Code, use Pylance and select the interpreter that ran the setup command. In Cursor, install the
 [basedpyright extension](https://marketplace.visualstudio.com/items?itemName=detachhead.basedpyright) instead of
 Pylance, select the same interpreter, and reload the window. Both language servers read `pyrightconfig.json`.
-
-When using the `isaacsim` extra, include it while generating the editor configuration so the command can discover the
-Isaac Sim installation:
-
-```bash
-uv run --extra isaacsim isaaclab --editor
-```
 
 For an Isaac Sim binaries installation that is not available in the project environment, provide its path explicitly:
 

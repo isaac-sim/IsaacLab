@@ -46,7 +46,6 @@ def _parse_args(argv: list[str]):
     from isaaclab_tasks.utils import setup_preset_cli
 
     add_common_train_args = common.add_common_train_args
-    enable_cameras_for_video = common.enable_cameras_for_video
     from isaaclab_rl.entrypoints.backends import cli_args_rsl_rl as cli_args
 
     parser = argparse.ArgumentParser(description="Benchmark RL training with RSL-RL.")
@@ -102,7 +101,6 @@ def _parse_args(argv: list[str]):
 
     args_cli, remaining_args = setup_preset_cli(parser, argv)
     validate_distributed_args(parser, args_cli)
-    enable_cameras_for_video(args_cli)
     sys.argv = [sys.argv[0]] + remaining_args
 
     return args_cli, remaining_args, cli_args
@@ -204,7 +202,6 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                 formatter_type=formatter_types,
                 output_path=args_cli.output_path,
                 use_recorders=True,
-                frametime_recorders=any(t in ("summary", "omniperf") for t in formatter_types),
                 output_prefix=f"benchmark_training{'_multigpu' if distributed.enabled else ''}_{args_cli.task}",
                 workflow_metadata={
                     "metadata": [

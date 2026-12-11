@@ -36,13 +36,6 @@ that matches your installation from a terminal in that directory.
 
          uv run isaaclab --editor
 
-      If you use Isaac Sim from the ``isaacsim`` extra, include the extra so the
-      setup command can discover its extensions:
-
-      .. code-block:: bash
-
-         uv run --extra isaacsim isaaclab --editor
-
    .. tab-item:: Activated Python environment
 
       Activate the uv environment where Isaac Lab is installed,
@@ -164,14 +157,10 @@ Troubleshoot editor imports
 If an import is still unresolved:
 
 1. Confirm the selected editor interpreter matches ``python`` in the setup command.
-2. Rerun setup with ``uv run --extra isaacsim isaaclab --editor`` if the missing import is from
-   ``omni``, ``pxr``, or ``isaacsim``.
+2. Rerun setup with ``uv run isaaclab --editor`` if the missing import is from
+   ``pxr``.
 3. Reload the editor window.
 4. Inspect the generated ``extraPaths`` in the root ``pyrightconfig.json``.
 
 Remove simulator extension directories that the project does not use if
 language-server indexing consumes too much memory.
-
-For more information about VS Code support in Isaac Sim, see:
-
-* `Isaac Sim VSCode support <https://docs.isaacsim.omniverse.nvidia.com/latest/development_tools/vscode.html#visual-studio-code-vs-code>`__

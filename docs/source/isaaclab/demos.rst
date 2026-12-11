@@ -93,14 +93,6 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
          <span>NIST</span>
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
-               data-demo-name="Pick and Place" data-demo-id="pick-and-place"
-               data-demo-physics="" data-demo-fixed-physics="true" data-demo-visualizers="newton"
-               data-demo-extras="isaacsim,teleop"
-               data-demo-description="Interactively pick up a cube with a parallel robot and place it on a target.">
-         <img src="../../_static/demos/pick_and_place.jpg" alt="Interactive pick and place demo" loading="lazy">
-         <span>Pick and Place</span>
-       </button>
-       <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Newton Block and Tackle" data-demo-id="newton-block-and-tackle"
                data-demo-physics="newton_vbd" data-demo-fixed-physics="true"
                data-demo-visualizers="newton"

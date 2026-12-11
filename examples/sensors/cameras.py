@@ -43,8 +43,6 @@ if args_cli.save_interval < 1:
     parser.error("--save_interval must be at least 1.")
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
-# Camera sensors require the rendering extensions in headless and viewport-free launches.
-args_cli.enable_cameras = True
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg

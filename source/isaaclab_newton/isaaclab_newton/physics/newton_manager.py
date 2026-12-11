@@ -28,7 +28,6 @@ from isaaclab.scene_data import SceneDataBackend, SceneDataProvider
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.timer import Timer
-from isaaclab.utils.version import has_kit
 
 from isaaclab_newton.physics.newton_backend_cfg import NewtonBackendCfg
 from isaaclab_newton.physics.newton_builder_cfg import NewtonBuilderCfg
@@ -198,7 +197,7 @@ class NewtonManager(PhysicsManager):
         return True
 
     def capture(self, fn: Callable[[], None]) -> Any:
-        """Record ``fn`` as the physics step is captured: relaxed, on a stream of its own, while Kit renders."""
+        """Record ``fn`` as the physics step is captured, on a stream of its own."""
         if not self.supports_step_capture():
             return super().capture(fn)
         return self.backend.capture(fn)
@@ -510,18 +509,12 @@ class NewtonManager(PhysicsManager):
         ):
             backend.init_solver(
                 None if plan is None else plan.env_template,
-                relaxed_capture=self._relaxed_capture,
                 observable_kinds=set().union(*(kinds for _, kinds in self._requested_solver_observables)),
                 initial_body_variants=() if self._clone is None else self._clone.initial_body_variants,
             )
         if self._handled_actions is not None:
             self._handle_actions()
         self._mark_transforms_changed()
-
-    def _relaxed_capture(self) -> bool:
-        """Whether Kit rendering requires relaxed CUDA graph capture."""
-        sim = self._sim
-        return sim is not None and has_kit() and (sim.has_gui or sim.has_offscreen_render)
 
     def _prepare_visualizer_for_capture(self) -> None:
         """Let the Newton visualizer register picking forces before the step is captured."""

@@ -274,7 +274,7 @@ def record_windowed(
     crf: int = 18,
     no_auto_crop: bool = False,
     find_timeout_s: float = 60.0,
-    uv_extras: str = "isaacsim,rerun,viser,rsl-rl,ov,video",
+    uv_extras: str = "rerun,viser,rsl-rl,ov,video",
     hydra_overrides: list[str] | None = None,
 ) -> None:
     """Launch ``play.py`` in a real window and record it with the on-screen HUD.
@@ -899,7 +899,7 @@ def _combined_capture_argparser() -> argparse.ArgumentParser:
     parser.add_argument("--record-s", type=float, default=10.0, help="Recorded (real wall-clock) length.")
     parser.add_argument("--speed-factor", type=float, default=1.0, help="Speed up both clips by this factor.")
     parser.add_argument("--find-timeout-s", type=float, default=180.0)
-    parser.add_argument("--uv-extras", default="isaacsim,rerun,viser,rsl-rl,ov,video")
+    parser.add_argument("--uv-extras", default="rerun,viser,rsl-rl,ov,video")
     parser.add_argument("--force-headless", action="store_true")
     parser.add_argument("--seed", type=int, default=None, help="Environment seed forwarded to play.py.")
     parser.add_argument(
@@ -1545,7 +1545,7 @@ def _main_showcase(num_envs: int = 512, skip: list[str] | None = None) -> None:
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    uv_extras = "isaacsim,rerun,viser,rsl-rl,ov,video"
+    uv_extras = "rerun,viser,rsl-rl,ov,video"
     # The windowed row uses control rate decimation=4, sim.dt=1/120s -> 0.0333s/step.
     # pace_speed_factor slows simulation down (more render headroom, less GPU-contention
     # stutter) and speeds the recorded clip back up by the same factor in post (see
@@ -1653,7 +1653,7 @@ _STREAMING_NEWTON_GL_PANEL_KEY = "Streaming View"
 _STREAMING_NEWTON_GL_WINDOW_TITLE = "Newton Visualizer"
 # The Galbot task's config module imports isaaclab_teleop (stack_joint_pos_env_cfg.py); "mimic"
 # is the lightest extra providing it without the heavier full "teleop" extra's deps.
-_STREAMING_NEWTON_GL_UV_EXTRAS = "isaacsim,rerun,viser,rsl-rl,ov,video,mimic"
+_STREAMING_NEWTON_GL_UV_EXTRAS = "rerun,viser,rsl-rl,ov,video,mimic"
 
 
 def _streaming_step_for(env, seconds: float) -> None:

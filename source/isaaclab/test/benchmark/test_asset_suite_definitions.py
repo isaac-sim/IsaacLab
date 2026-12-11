@@ -24,14 +24,11 @@ pytestmark = pytest.mark.benchmark
 @pytest.mark.parametrize(
     ("component", "physics", "definition_count", "workload_count"),
     (
-        ("articulation", "physx", 30, 190),
         ("articulation", "newton_mjwarp", 50, 210),
         ("articulation", "ovphysx", 50, 210),
         # PhysX rigid-object generator replacements drop the body selectors.
-        ("rigid_object", "physx", 13, 65),
         ("rigid_object", "newton_mjwarp", 15, 59),
         ("rigid_object", "ovphysx", 15, 59),
-        ("rigid_object_collection", "physx", 13, 113),
         ("rigid_object_collection", "newton_mjwarp", 15, 75),
         ("rigid_object_collection", "ovphysx", 15, 75),
     ),

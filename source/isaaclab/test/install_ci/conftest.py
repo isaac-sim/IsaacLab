@@ -89,7 +89,7 @@ def wheel() -> Path:
     return path
 
 
-@pytest.fixture(scope="session", params=["base", "isaacsim"])
+@pytest.fixture(scope="session", params=["base"])
 def workspace(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, checkout: Path, run: Callable[..., str]
 ) -> Iterator[tuple[str, Path, dict[str, str]]]:
@@ -97,14 +97,13 @@ def workspace(
     assert not (checkout / "_isaac_sim").exists(), "Run installation CI from a checkout without a local Kit build"
     directory = tmp_path_factory.mktemp(request.param)
     env = {"UV_PROJECT_ENVIRONMENT": str(directory / "venv")}
-    extras = ["--extra", "isaacsim"] if request.param == "isaacsim" else []
     # Validate the committed lock rather than silently resolving or rewriting it.
-    run("uv", "sync", "--locked", *extras, cwd=checkout, env=env, timeout=4500)
+    run("uv", "sync", "--locked", cwd=checkout, env=env, timeout=4500)
     yield request.param, directory, env
     shutil.rmtree(directory / "venv")
 
 
-@pytest.fixture(scope="session", params=["base", "isaacsim"])
+@pytest.fixture(scope="session", params=["base"])
 def installed_wheel(
     request: pytest.FixtureRequest,
     tmp_path_factory: pytest.TempPathFactory,
@@ -115,7 +114,7 @@ def installed_wheel(
     directory = tmp_path_factory.mktemp(f"wheel-{request.param}")
     python = directory / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     run("uv", "venv", "--python", "3.12", str(directory / "venv"), cwd=directory)
-    requirement = str(wheel) + ("[isaacsim]" if request.param == "isaacsim" else "")
+    requirement = str(wheel)
     run(
         "uv",
         "--no-config",

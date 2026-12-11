@@ -113,7 +113,7 @@ callback or particle override is required:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab play --rl_library rsl_rl --task IsaacContrib-Franka-Pour \
+   uv run --extra ov isaaclab play --rl_library rsl_rl --task IsaacContrib-Franka-Pour \
      --checkpoint /path/to/model.pt --num_envs 1 --visualizer newton
 
 

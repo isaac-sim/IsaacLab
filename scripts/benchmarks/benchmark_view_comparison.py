@@ -3,21 +3,19 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Benchmark script comparing FrameView backends and PhysX RigidBodyView.
+"""Benchmark script comparing FrameView backends.
 
 Compares batched transform operation performance across:
 
 - **USD** (baseline): Isaac Lab's FrameView via USD XformCache
-- **Fabric**: Isaac Lab's FrameView via Fabric GPU arrays
 - **Newton**: Isaac Lab's Newton FrameView via Warp site kernels
-- **PhysX**: PhysX RigidBodyView via PhysX tensor API (reference)
 
 Usage:
     # All backends
     uv run python scripts/benchmarks/benchmark_view_comparison.py --num_envs 1024 --device cuda:0
 
     # Select specific backends
-    uv run python scripts/benchmarks/benchmark_view_comparison.py --backends usd fabric newton
+    uv run python scripts/benchmarks/benchmark_view_comparison.py --backends usd newton
 
     # With profiling
     uv run python scripts/benchmarks/benchmark_view_comparison.py --num_envs 1024 --profile
@@ -27,20 +25,18 @@ from __future__ import annotations
 
 import argparse
 
-from isaaclab_isaacsim.physics import PhysxCfg
-
 from isaaclab.app import add_launcher_args, launch_simulation
 
-parser = argparse.ArgumentParser(description="Benchmark FrameView backends and PhysX RigidBodyView.")
+parser = argparse.ArgumentParser(description="Benchmark FrameView backends.")
 
 parser.add_argument("--num_envs", type=int, default=1000, help="Number of environments to simulate.")
 parser.add_argument("--num_iterations", type=int, default=50, help="Number of iterations for each test.")
 parser.add_argument(
     "--backends",
     nargs="+",
-    default=["usd", "fabric", "newton", "physx"],
-    choices=["usd", "fabric", "newton", "physx"],
-    help="Backends to benchmark. Default: all four.",
+    default=["usd", "newton"],
+    choices=["usd", "newton"],
+    help="Backends to benchmark. Default: both.",
 )
 parser.add_argument(
     "--profile",
@@ -61,10 +57,10 @@ import cProfile
 import time
 
 import torch
-import warp as wp
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.sim.views import FrameView
+from isaaclab.sim.views import UsdFrameView
 from isaaclab.utils.warp import ProxyArray
 
 try:
@@ -81,8 +77,8 @@ except ImportError:
 
 
 @torch.no_grad()
-def benchmark_usd_or_fabric(view_type: str, num_iterations: int) -> dict[str, float]:
-    """Benchmark USD or Fabric FrameView."""
+def benchmark_usd(num_iterations: int) -> dict[str, float]:
+    """Benchmark USD FrameView."""
     from pxr import Gf
 
     timing_results = {}
@@ -90,7 +86,7 @@ def benchmark_usd_or_fabric(view_type: str, num_iterations: int) -> dict[str, fl
     print("  Setting up scene")
     sim_utils.create_new_stage()
     start_time = time.perf_counter()
-    sim = sim_utils.SimulationContext(sim_cfgs[view_type])
+    sim = sim_utils.SimulationContext(sim_cfgs["usd"])
     stage = sim_utils.get_current_stage()
     print(f"  SimulationContext: {time.perf_counter() - start_time:.4f}s")
 
@@ -115,13 +111,11 @@ def benchmark_usd_or_fabric(view_type: str, num_iterations: int) -> dict[str, fl
     pattern = "/World/Env_.*/Object/Sensor"
 
     start_time = time.perf_counter()
-    if view_type == "fabric" and "cuda" not in args_cli.device:
-        raise ValueError("Fabric backend requires CUDA.")
-    view = FrameView(pattern, device=args_cli.device, validate_xform_ops=False)
+    view = UsdFrameView(pattern, device=args_cli.device, validate_xform_ops=False)
     num_prims = view.count
     timing_results["init"] = time.perf_counter() - start_time
 
-    print(f"  FrameView ({view_type.upper()}) managing {num_prims} prims")
+    print(f"  FrameView (USD) managing {num_prims} prims")
 
     positions, orientations = view.get_world_poses()
 
@@ -187,77 +181,6 @@ def benchmark_newton(num_iterations: int) -> dict[str, float]:
     _run_pose_benchmarks(view, num_prims, num_iterations, timing_results, positions, orientations)
 
     ctx.__exit__(None, None, None)
-    return timing_results
-
-
-@torch.no_grad()
-def benchmark_physx(num_iterations: int) -> dict[str, float]:
-    """Benchmark PhysX RigidBodyView."""
-    timing_results = {}
-
-    print("  Setting up scene")
-    sim_utils.create_new_stage()
-    start_time = time.perf_counter()
-    sim = sim_utils.SimulationContext(sim_cfgs["physx"])
-    stage = sim_utils.get_current_stage()
-    print(f"  SimulationContext: {time.perf_counter() - start_time:.4f}s")
-
-    object_cfg = sim_utils.ConeCfg(
-        radius=0.15,
-        height=0.5,
-        rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
-        mass_props=sim_utils.MassCfg(mass=1.0),
-        collision_props=sim_utils.UsdPhysicsCollisionCfg(),
-        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 1.0, 0.0)),
-    )
-    for i in range(args_cli.num_envs):
-        sim_utils.create_prim(f"/World/Env_{i}", "Xform", stage=stage, translation=(i * 2.0, 0.0, 0.0))
-        object_cfg.func(f"/World/Env_{i}/Object", object_cfg, translation=(0.0, 0.0, 1.0))
-
-    sim.reset()
-
-    pattern = "/World/Env_*/Object"
-    start_time = time.perf_counter()
-    physics_sim_view = sim.backend_manager.get_physics_sim_view()
-    view = physics_sim_view.create_rigid_body_view(pattern)
-    num_prims = view.count
-    timing_results["init"] = time.perf_counter() - start_time
-
-    print(f"  PhysX RigidBodyView managing {num_prims} prims")
-
-    all_indices = wp.from_torch(torch.arange(num_prims, dtype=torch.int32, device=args_cli.device))
-
-    transforms = view.get_transforms()
-    transforms_t = wp.to_torch(transforms) if isinstance(transforms, wp.array) else transforms
-    positions_t = transforms_t[:, :3]
-    orientations_t = transforms_t[:, 3:7]
-
-    start_time = time.perf_counter()
-    for _ in range(num_iterations):
-        transforms = view.get_transforms()
-    timing_results["get_world_poses"] = (time.perf_counter() - start_time) / num_iterations
-
-    new_positions = positions_t.clone()
-    new_positions[:, 2] += 0.5
-    expected_positions = new_positions.clone()
-    new_transforms = wp.from_torch(torch.cat([new_positions, orientations_t], dim=-1).contiguous())
-    start_time = time.perf_counter()
-    for _ in range(num_iterations):
-        view.set_transforms(new_transforms, indices=all_indices)
-    timing_results["set_world_poses"] = (time.perf_counter() - start_time) / num_iterations
-
-    transforms_after = view.get_transforms()
-    ta = wp.to_torch(transforms_after) if isinstance(transforms_after, wp.array) else transforms_after
-    pos_ok = torch.allclose(ta[:, :3], expected_positions, atol=1e-4, rtol=0)
-    quat_ok = torch.allclose(ta[:, 3:7], orientations_t, atol=1e-4, rtol=0)
-    if pos_ok and quat_ok:
-        print("  Round-trip verification: PASS")
-    else:
-        pos_diff = (ta[:, :3] - expected_positions).abs().max().item()
-        quat_diff = (ta[:, 3:7] - orientations_t).abs().max().item()
-        print(f"  Round-trip verification: FAIL (pos max_diff={pos_diff:.6e}, quat max_diff={quat_diff:.6e})")
-
-    sim.clear_instance()
     return timing_results
 
 
@@ -371,7 +294,6 @@ def print_results(results_dict: dict[str, dict[str, float]], num_prims: int, num
     print("\nNotes:")
     print("  - Times are averaged over all iterations")
     print("  - Speedup > 1.0 means faster than USD baseline")
-    print("  - PhysX RigidBodyView requires rigid body physics; FrameView works with any Xformable prim")
     print()
 
 
@@ -382,7 +304,7 @@ def print_results(results_dict: dict[str, dict[str, float]], num_prims: int, num
 
 def main():
     print("=" * 120)
-    print("FrameView Benchmark: USD vs Fabric vs Newton vs PhysX")
+    print("FrameView Benchmark: USD vs Newton")
     print("=" * 120)
     print(f"  Environments: {args_cli.num_envs}")
     print(f"  Iterations:   {args_cli.num_iterations}")
@@ -399,10 +321,8 @@ def main():
     profile_files = {}
 
     dispatch = {
-        "usd": ("usd", "FrameView (USD)", lambda n: benchmark_usd_or_fabric("usd", n)),
-        "fabric": ("fabric", "FrameView (Fabric)", lambda n: benchmark_usd_or_fabric("fabric", n)),
+        "usd": ("usd", "FrameView (USD)", lambda n: benchmark_usd(n)),
         "newton": ("newton", "FrameView (Newton)", lambda n: benchmark_newton(n)),
-        "physx": ("physx", "PhysX RigidBodyView", lambda n: benchmark_physx(n)),
     }
 
     for backend in args_cli.backends:
@@ -443,12 +363,11 @@ def main():
 
 
 if __name__ == "__main__":
-    # each backend builds its own simulation context; the USD, Fabric, and PhysX views need Kit
+    # each backend builds its own simulation context
     sim_cfgs = {
         name: sim_utils.SimulationCfg(
             dt=1.0 / 60.0 if name == "newton" else 0.01,
-            use_fabric=name == "fabric",
-            physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()) if name == "newton" else PhysxCfg(),
+            physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()) if name == "newton" else OvPhysxCfg(),
         )
         for name in args_cli.backends
         if name != "newton" or HAS_NEWTON

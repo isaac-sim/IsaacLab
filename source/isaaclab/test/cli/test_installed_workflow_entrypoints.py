@@ -47,7 +47,6 @@ def test_resolves_partial_source_checkout_root(tmp_path):
 
 def test_top_level_compatibility_api_is_preserved():
     """The flattened package must retain the aggregate wheel's public shims."""
-    assert callable(isaaclab.bootstrap_kernel)
     with mock.patch.object(package_main, "main", return_value=0) as main, pytest.raises(SystemExit, match="0"):
         isaaclab.main()
 
@@ -153,7 +152,7 @@ def test_example_catalog_lists_packaged_examples(capsys):
     assert "newton-dominoes" in output
     assert "mpm-two-way-coupling" in output
     lines = dict(line.split(maxsplit=1) for line in output.splitlines())
-    assert lines["mpm-g1-coupling"].endswith("[extras: isaacsim, rsl-rl]")
+    assert lines["mpm-g1-coupling"].endswith("[extras: ovrtx, rsl-rl]")
     assert lines["camera"].endswith("[extras: ov]")
     assert "teapot-fill" not in output
 
@@ -303,9 +302,9 @@ def test_program_command_rejects_unknown_name(command):
 def test_program_command_reports_missing_optional_dependencies(capsys):
     """A program with missing modules must name every extra it needs."""
     with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
-        cli.example(["mpm-g1-coupling"])
+        cli.example(["haply-teleoperation"])
 
-    assert "Install the extras: isaacsim, rsl-rl." in capsys.readouterr().err
+    assert "Install the extras: teleop." in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("command_name", "args"), [("demo", ["zoo", "--headless"]), ("example", ["cables"])])

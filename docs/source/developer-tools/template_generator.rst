@@ -270,7 +270,7 @@ Pass each extra required by a command. For example:
    uv run --extra ovphysx isaaclab random_agent \
       --task <TASK_NAME> physics=ovphysx
 
-   uv run --extra isaacsim --extra viser isaaclab play \
+   uv run --extra ov --extra viser isaaclab play \
       --rl_library skrl --task <TASK_NAME> --viz viser
 
 Place ``--extra`` before ``isaaclab`` and repeat it when a command needs several
@@ -402,13 +402,7 @@ To configure VS Code or Cursor, run the generated setup task or invoke it direct
 The command selects the active interpreter and creates a git-ignored
 ``pyrightconfig.json``. This child configuration inherits the checked-in
 Pyright policy from ``pyproject.toml`` and adds the generated project's
-``src`` import root, installed Isaac Lab packages, and any discovered Isaac
-Sim extensions. When using the ``isaacsim`` extra, include it while generating
-the configuration:
-
-.. code-block:: bash
-
-   uv run --extra isaacsim isaaclab --editor
+``src`` import root and installed Isaac Lab packages.
 
 In VS Code, use Pylance and select the interpreter that ran the setup command.
 In Cursor, install the ``detachhead.basedpyright`` extension instead of Pylance,
@@ -467,7 +461,7 @@ Troubleshooting
 
 **An optional backend module is missing**
    Add its extra before the command, such as ``uv run --extra ovphysx
-   isaaclab ...`` or ``uv run --extra isaacsim --extra rerun isaaclab ...``.
+   isaaclab ...`` or ``uv run --extra ov --extra rerun isaaclab ...``.
    Every extra offered by the active Isaac Lab package is copied into the
    generated project's optional dependencies.
 

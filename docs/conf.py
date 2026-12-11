@@ -30,8 +30,6 @@ sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks/isaaclab_tasks"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks_experimental"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks_experimental/isaaclab_tasks_experimental"))
-sys.path.insert(0, os.path.abspath("../source/isaaclab_isaacsim"))
-sys.path.insert(0, os.path.abspath("../source/isaaclab_isaacsim/isaaclab_isaacsim"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_newton"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_newton/isaaclab_newton"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_neural"))
@@ -74,7 +72,7 @@ def _read_pinned_versions() -> dict:
     """Read the ``[tool.isaaclab.versions]`` table from the root pyproject.
 
     This table is the single source of truth for externally-pinned versions
-    (Isaac Sim, the torch stack, the OV renderer/physics wheels).
+    (the torch stack, the OV renderer/physics wheels).
     """
     pyproject = os.path.join(os.path.dirname(__file__), "..", "pyproject.toml")
     with open(pyproject, "rb") as f:
@@ -84,7 +82,6 @@ def _read_pinned_versions() -> dict:
 # Pinned external versions referenced by the installation docs. Shared with the
 # ``isaaclab_docs`` extension via config values of the same name.
 _pinned_versions = _read_pinned_versions()
-isaacsim_version = _pinned_versions["isaacsim"]
 torch_version = _pinned_versions["torch"]
 torchvision_version = _pinned_versions["torchvision"]
 ovrtx_version = _pinned_versions["ovrtx"]
@@ -93,7 +90,6 @@ ovphysx_version = _pinned_versions["ovphysx"]
 
 # Short version strings used in external documentation URLs and badges.
 torch_docs_version = ".".join(torch_version.split(".")[:2])  # e.g. "2.11"
-isaacsim_docs_version = ".".join(isaacsim_version.split(".")[:3])  # e.g. "6.2.0"
 # The rendered OVRTX docs are unversioned, so link its docs sources at the pinned release tag, e.g. "v0.5.1".
 ovrtx_docs_ref = f"v{'.'.join(ovrtx_version.split('.')[:3])}" if ovrtx_version[0].isdigit() else "main"
 
@@ -103,7 +99,6 @@ copybutton_selector = "div.highlight pre"
 rst_prolog = f"""
 .. |isaaclab_latest_branch| replace:: {isaaclab_latest_branch}
 .. |isaaclab_wheel_version| replace:: {isaaclab_wheel_version}
-.. |isaacsim_version| replace:: {isaacsim_version}
 .. |torch_version| replace:: {torch_version}
 .. |torchvision_version| replace:: {torchvision_version}
 .. |ovrtx_spec| replace:: {ovrtx_spec}
@@ -241,32 +236,14 @@ autodoc_mock_imports = [
     "torchvision",
     "matplotlib",
     "scipy",
-    "carb",
     "pxr",
     "isaacsim",
-    "omni",
-    "omni.kit",
-    "omni.log",
-    "omni.usd",
-    "omni.physx",
-    "omni.physics",
     "ovphysx",
     "usdrt",
     "pxr.PhysxSchema",
     "pxr.PhysicsSchemaTools",
-    "omni.replicator",
-    "isaacsim.core.cloner",
-    "isaacsim.core.version",
-    "isaacsim.core.experimental.prims",
-    "isaacsim.core.experimental.utils",
-    "isaacsim.core.rendering_manager",
-    "isaacsim.robot_motion.motion_generation",
-    "isaacsim.gui.components",
     "isaacsim.asset.importer.urdf",
     "isaacsim.asset.importer.mjcf",
-    "omni.syntheticdata",
-    "omni.timeline",
-    "omni.ui",
     "gym",
     "gymnasium",
     "skrl",
@@ -390,12 +367,6 @@ html_theme_options = {
             "type": "fontawesome",
         },
         {
-            "name": "Isaac Sim",
-            "url": "https://developer.nvidia.com/isaac-sim",
-            "icon": f"https://img.shields.io/badge/IsaacSim-{isaacsim_docs_version}-silver.svg",
-            "type": "url",
-        },
-        {
             "name": "Stars",
             "url": "https://img.shields.io/github/stars/isaac-sim/IsaacLab?color=fedcba",
             "icon": "https://img.shields.io/github/stars/isaac-sim/IsaacLab?color=fedcba",
@@ -441,7 +412,8 @@ isaaclab_doc_redirects = {
     "source/concepts/joint_and_body_ordering": "source/how-to/transfer_policies_between_physx_and_newton",
     "source/concepts/native-physics-api/newton": "source/concepts/physics-backends/newton",
     "source/concepts/native-physics-api/ovphysx": "source/concepts/physics-backends/ovphysx",
-    "source/concepts/native-physics-api/physx": "source/concepts/physics-backends/physx",
+    "source/concepts/native-physics-api/physx": "source/concepts/physics_backends",
+    "source/concepts/physics-backends/physx": "source/concepts/physics_backends",
     "source/concepts/ovphysx": "source/concepts/physics-backends/ovphysx",
     "source/concepts/warp_environment_migration": "source/concepts/warp_environments",
     "source/concepts/solver-tuning/index": "source/how-to/index",
@@ -635,10 +607,6 @@ isaaclab_doc_redirect_fragments = {
     "source/concepts/native-physics-api/ovphysx": {
         "": "source/concepts/physics-backends/ovphysx#ovphysx-native-access",
         "ovphysx-tensor-bindings": "source/concepts/physics-backends/ovphysx#ovphysx-native-access",
-    },
-    "source/concepts/native-physics-api/physx": {
-        "": "source/concepts/physics-backends/physx#physx-native-access",
-        "physx-tensor-api": "source/concepts/physics-backends/physx#physx-native-access",
     },
     "source/concepts/warp_environment_migration": {
         "": "source/concepts/warp_environments#warp-env-migration",
