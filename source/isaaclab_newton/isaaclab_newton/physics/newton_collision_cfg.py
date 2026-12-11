@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from typing import Any, Literal
 
@@ -63,6 +64,62 @@ class HydroelasticSDFCfg:
 
     Defaults to ``False`` (same as Newton's default).
     """
+
+    pre_prune_contacts: bool = True
+    """Whether to perform local-first face compaction during generation.
+
+    Only active when :attr:`reduce_contacts` is True. Defaults to ``True``.
+    """
+
+    buffer_mult_broad: int = 1
+    """Multiplier for the preallocated broadphase buffer storing overlapping block pairs. Defaults to ``1``."""
+
+    buffer_mult_iso: int = 1
+    """Multiplier for preallocated iso-surface extraction buffers. Defaults to ``1``."""
+
+    buffer_mult_contact: int = 1
+    """Multiplier for the preallocated face contact buffer. Defaults to ``1``."""
+
+    contact_buffer_fraction: float = 0.5
+    """Fraction of the face contact buffer to allocate when :attr:`reduce_contacts` is True.
+
+    Range: (0, 1]. Ignored when :attr:`reduce_contacts` is False. Defaults to ``0.5``.
+    """
+
+    contact_reduction_hashtable_size_factor: float = 0.25
+    """Multiplier applied to the hydroelastic contact reduction hashtable size.
+
+    Must be positive. Defaults to ``0.25``.
+    """
+
+    grid_size: int = 256 * 8 * 128
+    """Grid size for contact handling. Defaults to ``262144``."""
+
+    moment_matching: bool = False
+    """Whether to adjust per-contact friction scales to preserve maximum friction moment per normal bin.
+
+    Automatically enables :attr:`anchor_contact`. Only active when :attr:`reduce_contacts` is True.
+    Defaults to ``False``.
+    """
+
+    pressure_func: Any = None
+    """Optional Warp ``@wp.func`` defining ``pressure = f(signed_depth, shape_idx, data)``.
+
+    When ``None``, Newton's default linear pressure model is used.
+    """
+
+    pressure_data: Any = None
+    """Optional ``wp.struct`` instance carrying state for :attr:`pressure_func`."""
+
+    mc_edge_clamp_min: float = 0.02
+    """Lower bound for the marching-cubes edge interpolation parameter, in ``[0.0, 0.5]``.
+
+    Set to ``0.0`` for the most faithful contact-surface dynamics on fine features such as threads.
+    Defaults to ``0.02``.
+    """
+
+    generate_damping: bool = False
+    """Whether to generate hydroelastic contact damping from shape ``kd / ke``. Defaults to ``False``."""
 
 
 @configclass
@@ -289,7 +346,11 @@ class NewtonCollisionPipelineCfg:
 
         cfg_dict = to_dict(self)
         cfg_dict.pop("sdf_all_shapes", None)
-        hydro_cfg = cfg_dict.pop("sdf_hydroelastic_config", None)
-        if hydro_cfg is not None:
-            cfg_dict["sdf_hydroelastic_config"] = HydroelasticSDF.Config(**hydro_cfg)
+        cfg_dict.pop("sdf_hydroelastic_config", None)
+        if self.sdf_hydroelastic_config is not None:
+            hydro_kwargs = {
+                field.name: getattr(self.sdf_hydroelastic_config, field.name)
+                for field in dataclasses.fields(self.sdf_hydroelastic_config)
+            }
+            cfg_dict["sdf_hydroelastic_config"] = HydroelasticSDF.Config(**hydro_kwargs)
         return cfg_dict
