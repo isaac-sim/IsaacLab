@@ -85,10 +85,6 @@ The following modules are available in the ``isaaclab_contrib`` extension:
 .. autosummary::
    :toctree: lab_contrib
 
-   actuators
-   assets
-   controllers
-   mdp
    rl
    sensors
 
