@@ -191,6 +191,11 @@ def _tile_columns(num_envs: int) -> int:
     return math.ceil(math.sqrt(num_envs))
 
 
+def _native_stream(stream: wp.Stream | None) -> int:
+    """Encode host writes as 0 and the CUDA default stream as 1 for OVRTX."""
+    return (stream.cuda_stream or 1) if stream is not None else 0
+
+
 def _gpu_side_render_var_sync_enabled() -> bool:
     """Return whether a render-var mapping is ordered by a GPU-side wait rather than a host wait.
 
@@ -1013,19 +1018,19 @@ class OVRTXRenderer(BaseRenderer):
         return render_data
 
     @contextlib.contextmanager
-    def _map_lidar_point_cloud(self, point_cloud: RenderVarOutput, device: Device) -> Iterator[Any]:
-        """Map a lidar point cloud for reads and release it after the consumer returns.
+    def _map_render_var(self, render_var: RenderVarOutput, device: Device) -> Iterator[Any]:
+        """Map a render variable for reads and release it after the consumer returns.
 
         CUDA maps wait for rendering on the consuming Warp stream, or on the host on Linux unless
         :data:`_DISABLE_LINUX_CUDA_CPU_SYNC_ENV` is ``1``. Unmapping records that stream so native
         release waits for queued copies. CPU maps use the native context manager.
 
         Args:
-            point_cloud: OVRTX point-cloud render variable.
+            render_var: OVRTX render variable.
             device: ``Device.CUDA`` or ``Device.CPU``.
         """
         if device is not Device.CUDA:
-            with point_cloud.map(device=device, sync_stream=0) as mapped:
+            with render_var.map(device=device, sync_stream=0) as mapped:
                 if mapped.wait_event is not None:
                     mapped.wait()
                 yield mapped
@@ -1033,7 +1038,7 @@ class OVRTXRenderer(BaseRenderer):
 
         gpu_side_sync = _gpu_side_render_var_sync_enabled()
         stream = self._warp_device.stream.cuda_stream or 1
-        mapping = point_cloud.map(device=Device.CUDA, sync_stream=stream if gpu_side_sync else 0)
+        mapping = render_var.map(device=Device.CUDA, sync_stream=stream if gpu_side_sync else 0)
         try:
             if not gpu_side_sync:
                 mapping.wait()
@@ -1172,7 +1177,7 @@ class OVRTXRenderer(BaseRenderer):
                 count *= int(dim)
             return count
 
-        with self._map_lidar_point_cloud(point_cloud, device) as mapped:
+        with self._map_render_var(point_cloud, device) as mapped:
             if device is Device.CUDA and mapped_point_count(mapped) == 0:
                 raise RuntimeError("OVRTX lidar CUDA point cloud was empty")
 
@@ -1370,7 +1375,7 @@ class OVRTXRenderer(BaseRenderer):
 
     @contextlib.contextmanager
     def _map_render_var_to_dlpack(self, render_var: RenderVarOutput) -> Iterator[wp.array]:
-        """Map ``render_var`` for CUDA reads and yield it as a Warp array.
+        """Map ``render_var`` on the simulation device and yield it as a Warp array.
 
         Wait for rendering on the consuming stream, or on the host on Linux unless
         :data:`_DISABLE_LINUX_CUDA_CPU_SYNC_ENV` is ``1``. Consume the zero-copy view inside the
@@ -1383,16 +1388,9 @@ class OVRTXRenderer(BaseRenderer):
         Yields:
             The render var's contents as a Warp array, valid for the duration of the context.
         """
-        gpu_side_sync = _gpu_side_render_var_sync_enabled()
-        # OVRTX uses 0 for no synchronization and 1 for Torch's legacy default stream (CUDA handle 0).
-        stream = self._warp_device.stream.cuda_stream or 1
-        mapping = render_var.map(device=Device.CUDA, sync_stream=stream if gpu_side_sync else 0)
-        try:
-            if not gpu_side_sync:
-                mapping.wait()
-            yield wp.from_dlpack(mapping)
-        finally:
-            mapping.unmap(stream=stream)
+        device = Device.CPU if self._warp_device == "cpu" else Device.CUDA
+        with self._map_render_var(render_var, device) as mapped:
+            yield wp.from_dlpack(mapped)
 
     def _process_segmentation(
         self, render_data: OVRTXCameraRenderData, frame: FrameOutput, output_buffers: dict[str, wp.array]
@@ -1825,7 +1823,7 @@ class OVRTXRenderer(BaseRenderer):
             self._body_envs = wp.array(env_ids, dtype=wp.int32, device=self._device)
         return self._body_envs
 
-    def _hide_environment_bodies(self, matrices: wp.array, stream: wp.Stream) -> wp.array:
+    def _hide_environment_bodies(self, matrices: wp.array, stream: wp.Stream | None) -> wp.array:
         """Return the body poses with those of hidden environments moved out of view."""
         if self._hidden_envs is None:
             return matrices
@@ -1852,7 +1850,7 @@ class OVRTXRenderer(BaseRenderer):
         timestamp = self._sdp.backend.transforms_timestamp
         if self._transforms_timestamp == timestamp:
             return
-        stream = self._warp_device.stream
+        stream = None if self._warp_device == "cpu" else self._warp_device.stream
         asynchronous = self.cfg.async_rendering and not self.backend.cfg.use_ovstage
         output = self._transform_writes.acquire(stream)
         if not self._sdp.get_transforms(output, allow_passthrough=not asynchronous, scales=self._object_scales):
@@ -1868,12 +1866,12 @@ class OVRTXRenderer(BaseRenderer):
                 tensors=xform_tensor_from_warp(matrices),
                 is_array=False,
                 semantic=ovstage.AttributeSemantic.MATRIX,
-                cuda_stream=stream.cuda_stream or 1,
+                cuda_stream=_native_stream(stream),
             ).wait()
         elif asynchronous:
             self._transform_writes.submit(binding, matrices, stream)
         else:
-            binding.write(matrices, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
+            binding.write(matrices, data_access=DataAccess.ASYNC, cuda_stream=_native_stream(stream))
         self._transforms_timestamp = timestamp
 
     def update_geometries(self) -> None:
@@ -1895,7 +1893,7 @@ class OVRTXRenderer(BaseRenderer):
         binding = self._geometry_points_binding
         if binding is None:
             return
-        stream = self._warp_device.stream
+        stream = None if self._warp_device == "cpu" else self._warp_device.stream
         asynchronous = self.cfg.async_rendering and not self.backend.cfg.use_ovstage
         if asynchronous:
             output = self._geometry_writes.acquire(stream)
@@ -1916,12 +1914,12 @@ class OVRTXRenderer(BaseRenderer):
                 tensors=[points_tensor_from_warp(array) for array in points],
                 is_array=True,
                 semantic=ovstage.AttributeSemantic.POINT,
-                cuda_stream=stream.cuda_stream or 1,
+                cuda_stream=_native_stream(stream),
             ).wait()
         elif asynchronous:
             self._geometry_writes.submit(binding, points, stream)
         else:
-            binding.write(points, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
+            binding.write(points, data_access=DataAccess.ASYNC, cuda_stream=_native_stream(stream))
         self._geometry_timestamp = timestamp
 
     def update_camera(
@@ -1935,7 +1933,7 @@ class OVRTXRenderer(BaseRenderer):
         binding = render_data.camera_xform_binding
         if binding is None:
             return
-        stream = self._warp_device.stream
+        stream = None if self._warp_device == "cpu" else self._warp_device.stream
         matrices = render_data.camera_writes.acquire(stream)
         wp.launch(
             create_camera_transforms_kernel, len(matrices), [positions, orientations, matrices], device=self._device
@@ -1948,7 +1946,7 @@ class OVRTXRenderer(BaseRenderer):
                 tensors=xform_tensor_from_warp(matrices),
                 is_array=False,
                 semantic=ovstage.AttributeSemantic.MATRIX,
-                cuda_stream=stream.cuda_stream or 1,
+                cuda_stream=_native_stream(stream),
             ).wait()
         else:
             operation = render_data.camera_writes.submit(binding, matrices, stream)
@@ -1962,7 +1960,7 @@ class OVRTXRenderer(BaseRenderer):
         errors = self.drain_pending_renders((render_data,))
         if errors:
             raise ExceptionGroup("OVRTX renders failed before calibration update", errors)
-        stream = wp.get_stream(parameters.device).cuda_stream or 1
+        stream = _native_stream(None if parameters.device == "cpu" else wp.get_stream(parameters.device))
         if self.backend.cfg.use_ovstage:
             self.scene.stage.write_attributes(
                 render_data.camera_xform_binding,
@@ -2243,7 +2241,10 @@ class OVRTXRenderer(BaseRenderer):
         """Add the render products of ``render_data`` to the scene, and render them in every later step."""
         scope = render_data.render_scope_name
         usd = build_render_product_as_string(
-            spec, render_data, device_id=self._warp_device.ordinal, enable_shadows=self.cfg.enable_shadows
+            spec,
+            render_data,
+            device_id=None if self._warp_device == "cpu" else self._warp_device.ordinal,
+            enable_shadows=self.cfg.enable_shadows,
         )
         # Registration mutates the shared scene; finish renders using its existing products first.
         errors = self.drain_pending_renders()
@@ -2659,20 +2660,20 @@ class _AsyncWriteBuffers(Generic[_BufferT]):
             (buffer, None, None) for buffer in buffers
         )
 
-    def acquire(self, stream: wp.Stream) -> _BufferT:
+    def acquire(self, stream: wp.Stream | None) -> _BufferT:
         """Wait until the next buffer is writable on the given stream."""
         buffer, operation, producer = self._writes[0]
         if operation is not None:
             operation.wait()
-            if producer != stream:
+            if stream is not None and producer is not None and producer != stream:
                 stream.wait_stream(producer)
         return buffer
 
     def submit(
-        self, binding: AttributeBinding, values: wp.array | list[wp.array], stream: wp.Stream
+        self, binding: AttributeBinding, values: wp.array | list[wp.array], stream: wp.Stream | None
     ) -> Operation[bool]:
         """Submit a write and retain its inputs; a failed submission does not advance the buffers."""
-        operation = binding.write_async(values, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
+        operation = binding.write_async(values, data_access=DataAccess.ASYNC, cuda_stream=_native_stream(stream))
         self._writes[0] = (self._writes[0][0], operation, stream)
         self._writes.rotate(-1)
         return operation
@@ -2683,5 +2684,6 @@ class _AsyncWriteBuffers(Generic[_BufferT]):
             writes.callback(self._writes.clear)
             for _, operation, producer in self._writes:
                 if operation is not None:
-                    writes.callback(wp.synchronize_stream, producer)
+                    if producer is not None:
+                        writes.callback(wp.synchronize_stream, producer)
                     writes.callback(operation.wait)

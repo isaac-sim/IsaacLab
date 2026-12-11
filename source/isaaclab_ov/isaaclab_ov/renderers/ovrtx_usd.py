@@ -124,7 +124,7 @@ def build_render_product_as_string(
     spec: CameraRenderSpec,
     render_data: OVRTXCameraRenderData,
     *,
-    device_id: int,
+    device_id: int | None,
     enable_shadows: bool = False,
 ) -> str:
     """Build a complete render product USD layer as a string.
@@ -138,7 +138,7 @@ def build_render_product_as_string(
         spec: Camera configuration, environment count, and camera paths.
         render_data: Camera's render scope and render products.
         device_id: CUDA device index the render product is pinned to, so its render var buffers are
-            allocated on the same device as the Warp kernels that read them.
+            allocated on the same device as the Warp kernels that read them. Pass None for CPU readback.
         enable_shadows: Whether lights cast shadows in Minimal mode. Defaults to False.
 
     Returns:
@@ -148,6 +148,7 @@ def build_render_product_as_string(
     render_var_configs = get_render_var_configs(data_types, render_data.render_scope_name)
     render_mode, minimal_mode = resolve_rtx_render_mode(spec.cfg.render_settings, data_types)
 
+    device_ids = f"uint[] deviceIds = [{device_id}]" if device_id is not None else ""
     background_color = spec.cfg.background_color
     if background_color is None:
         bg_type_line = 'token omni:rtx:background:source:type = "domeLight"'
@@ -194,7 +195,7 @@ def build_render_product_as_string(
         prepend apiSchemas = ["OmniRtxSettingsCommonAdvancedAPI_1"]
     ) {{
         rel camera = [<{render_data.products[0].camera_paths[0]}>]
-        uint[] deviceIds = [{device_id}]
+        {device_ids}
         {bg_type_line}
         {render_mode_block}
         token[] omni:rtx:waitForEvents = ["AllLoadingFinished", "OnlyOnFirstRequest"]
