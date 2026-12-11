@@ -5,4 +5,5 @@
   robot through the ``mjcf:<axis>:name`` joint attributes, because OVPhysX names multi-axis joint DOFs
   ``<joint>:<n>``.
 * Changed the PhysX physics of the DrLegs Hold Pose and Walk tasks to :class:`~isaaclab_ov.physics.OvPhysxCfg`
-  without joint friction, since OVPhysX has no equivalent of the asset's legacy PhysX joint friction.
+  without joint friction, since OVPhysX cannot convert the asset's legacy PhysX joint friction and no calibrated
+  values exist yet.
