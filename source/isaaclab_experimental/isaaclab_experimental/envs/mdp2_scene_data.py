@@ -14,9 +14,6 @@ from typing import Any
 
 import torch
 import warp as wp
-from isaaclab_newton.physics import NewtonManager
-from isaaclab_newton.renderers import NewtonWarpRendererCfg
-from newton import ModelFlags
 
 from isaaclab.actuators import ActuatorBase
 from isaaclab.scene import InteractiveScene
@@ -84,18 +81,18 @@ class InteractiveSceneData:
         self.sim = sim
         self.step_dt = step_dt
         self.physics_steps = physics_steps
-        # What a CUDA graph can capture. OvPhysX synchronizes on scene writes, so they run between the graphs. Newton
-        # actuators that it cannot capture, such as networks loaded from Torch checkpoints, run on the host: the
-        # physics, which steps them, and the scene reset, which resets them, then run between the graphs. The scene
-        # reset also resets the cameras, which only the Newton renderers do in a graph.
-        self.writes_capturable = isinstance(sim.backend_manager, NewtonManager)
+        # What a CUDA graph can capture, as the backend and the renderers declare it. Backends that synchronize on
+        # scene writes, such as OvPhysX, write between the graphs. Newton actuators that it cannot capture, such as
+        # networks loaded from Torch checkpoints, run on the host: the physics, which steps them, and the scene reset,
+        # which resets them, then run between the graphs. The scene reset also resets the cameras' renderers.
+        self.writes_capturable = sim.backend_manager.supports_write_capture()
         actuators = sim.backend_manager.backend.actuators if self.writes_capturable else None
         self.actuators_capturable = actuators is None or actuators.is_all_graphable
         self.reset_capturable = (
             self.actuators_capturable
             and self.writes_capturable
             and all(
-                isinstance(sensor.cfg.renderer_cfg, NewtonWarpRendererCfg)
+                sim.get_or_create_backend(sensor.cfg.renderer_cfg).is_graphable
                 for sensor in scene.sensors.values()
                 if isinstance(sensor, Camera)
             )
@@ -382,6 +379,8 @@ class InteractiveSceneData:
         as on OvPhysX, it becomes that of the first masked world, which every world's view then holds."""
         manager = self.sim.backend_manager
         if self.schema.capturable_commit:
+            from newton import ModelFlags  # noqa: PLC0415
+
             manager.add_model_change(ModelFlags.MODEL_PROPERTIES)
             return
         gravity = self._views["scene"]["gravity_w"].torch

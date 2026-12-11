@@ -153,9 +153,8 @@ class MDP2Env:
             if worker not in workers:
                 worker.shutdown()
         self._external = workers
-        # OptiX, a subclass of the Newton Warp renderer, refits on the host, so it renders between the graphs.
         self._render_capturable = self._scene_capturable and all(
-            type(camera.cfg.renderer_cfg) is NewtonWarpRendererCfg for camera in self._cameras
+            self.sim.get_or_create_backend(camera.cfg.renderer_cfg).is_graphable for camera in self._cameras
         )
         if previous is None:
             # Startup events write scene fields in place, which the scene commits to the solver, and change the model
