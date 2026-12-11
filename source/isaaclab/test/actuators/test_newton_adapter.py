@@ -6,6 +6,7 @@
 """Tests for the PhysX-side Newton actuator adapter and its host runtime."""
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -745,3 +746,123 @@ def test_masked_reset_resets_only_selected_env_states(device):
         for state in pair:
             if state is not None and isinstance(state.command_interface_state, CommandInterfaceDelay.State):
                 torch.testing.assert_close(wp.to_torch(state.command_interface_state.num_pushes), expected)
+
+
+def test_custom_native_layout_preserves_stock_defaults_and_constructs_its_drive(monkeypatch):
+    """Reuse stock fields while preserving asset values, fallback limits, and custom-drive construction."""
+    from newton._src.actuators import usd_parser
+    from newton.actuators import ComponentKind, register_actuator_component
+
+    from isaaclab.actuators import IdealPDActuator
+
+    monkeypatch.setattr(usd_parser, "_SCHEMA_REGISTRY", dict(usd_parser._SCHEMA_REGISTRY))
+
+    class CustomDrive(ActuatorControlPD):
+        @classmethod
+        def resolve_arguments(cls, args):
+            values = super().resolve_arguments(args)
+            values["kp"] *= 2
+            return values
+
+    class CustomActuator(IdealPDActuator):
+        pass
+
+    class CustomCfg(DelayedPDActuatorCfg):
+        def get_native_actuator_layout(self):
+            return replace(
+                super().get_native_actuator_layout().with_drive("TestCustomDriveAPI"), actuator_class=CustomActuator
+            )
+
+    register_actuator_component("TestCustomDriveAPI", CustomDrive, ComponentKind.CONTROL)
+    stage = _make_actuator_stage()
+    prim = stage.GetPrimAtPath("/World/Robot/pd_a_pd_a_actuator")
+    prim.RemoveAppliedSchema("NewtonPDControlAPI")
+    prim.AddAppliedSchema("TestCustomDriveAPI")
+    UsdPhysics.DriveAPI.Apply(stage.GetPrimAtPath("/World/Robot/pd_b"), "angular").CreateMaxForceAttr(22.0)
+    stage.GetPrimAtPath("/World/Robot/pd_b_pd_b_actuator").SetActive(False)
+    cfg = CustomCfg(class_type=CustomActuator, joint_names_expr=["pd_.*"], stiffness=None, damping=None, max_delay=0)
+    author_actuator_prims(stage, "/World/Robot", {"custom": cfg})
+    assert prim.IsActive()
+    assert prim.GetAttribute("newton:kp").Get() == 11.0
+    assert prim.GetAttribute("newton:maxEffort").Get() == 21.0
+    assert "NewtonActuatorDelayAPI" not in prim.GetMetadata("apiSchemas").GetAddedOrExplicitItems()
+    assert prim.GetAttribute("newton:delaySteps").Get() is None
+    assert _parsed_actuator(stage, "pd_b").component_specs == [(ClampingMaxEffort, {"max_effort": 22.0})]
+    [actuator] = NewtonActuatorAdapter.from_usd(stage, ["pd_a"], 2, 1, "cpu", "/World/Robot").actuators
+    assert type(actuator.control) is CustomDrive
+    np.testing.assert_allclose(actuator.control.kp.numpy(), [22.0, 22.0])
+
+
+@pytest.mark.parametrize("component", ["custom_delay", "multiple_delays"])
+def test_from_usd_rejects_components_the_physx_adapter_cannot_execute(monkeypatch, component):
+    """Reject unsupported components before the PhysX adapter can silently discard their behavior."""
+    from newton._src.actuators import usd_parser
+    from newton.actuators import ComponentKind, register_actuator_component
+
+    monkeypatch.setattr(usd_parser, "_SCHEMA_REGISTRY", dict(usd_parser._SCHEMA_REGISTRY))
+
+    class CustomDelay(CommandInterfaceDelay):
+        pass
+
+    stage = _make_actuator_stage()
+    prim = stage.GetPrimAtPath("/World/Robot/pd_a_pd_a_actuator")
+    # The stage already authors one stock delay on this prim.
+    delay_class = CustomDelay if component == "custom_delay" else CommandInterfaceDelay
+    register_actuator_component("TestUnsupportedAdapterAPI", delay_class, ComponentKind.COMMAND_INTERFACE)
+    prim.AddAppliedSchema("TestUnsupportedAdapterAPI")
+    unsupported = "CustomDelay" if component == "custom_delay" else "multiple delay components"
+    with pytest.raises(NotImplementedError, match=unsupported) as error:
+        NewtonActuatorAdapter.from_usd(stage, ["pd_a"], 1, 1, "cpu", "/World/Robot")
+    assert "PhysX/OVPhysX" in str(error.value)
+    assert str(prim.GetPath()) in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "schema, attribute", [("PhysicsMassAPI", "physics:mass"), ("TestOpaqueRemovalAPI", "newton:customLimit")]
+)
+def test_removed_component_uses_usd_ownership_or_replaces_the_prim(monkeypatch, tmp_path, caplog, schema, attribute):
+    """Block removed schema properties across asset layers, or replace a prim whose ownership is unknown."""
+    from newton._src.actuators import usd_parser
+    from newton.actuators import ComponentKind, register_actuator_component
+
+    monkeypatch.setattr(usd_parser, "_SCHEMA_REGISTRY", dict(usd_parser._SCHEMA_REGISTRY))
+    # Exercise real property metadata without a test-only USD plugin.
+    register_actuator_component(schema, ClampingMaxEffort, ComponentKind.CLAMPING)
+    asset = _make_actuator_stage()
+    prim = asset.GetPrimAtPath("/World/Robot/pd_a_pd_a_actuator")
+    prim.AddAppliedSchema(schema)
+    prim.CreateAttribute(attribute, Sdf.ValueTypeNames.Float).Set(3.0)
+    stage = _make_asset_stage(tmp_path, asset)
+    config = {"custom": IdealPDActuatorCfg(joint_names_expr=["pd_a"], stiffness=None, damping=None)}
+    with caplog.at_level(logging.WARNING):
+        author_actuator_prims(stage, "/World/Robot", config)
+    result = stage.GetPrimAtPath(prim.GetPath())
+    if schema == "TestOpaqueRemovalAPI":
+        assert not result.IsActive()
+        assert "needs their USD schema definitions" in caplog.text
+        assert _parsed_actuator(stage, "pd_a").control_kwargs["kp"] == 0.0
+    else:
+        assert result.GetAttribute(attribute).Get() is None
+        assert result.GetAttribute("newton:kp").Get() == 11.0
+        assert schema not in result.GetMetadata("apiSchemas").GetAddedOrExplicitItems()
+    assert prim.GetAttribute(attribute).Get() == 3.0
+
+
+def test_layout_opt_out_and_unregistered_schemas_are_rejected_before_authoring():
+    """A None layout opts out of native execution, and a layout naming an unregistered drive never reaches USD."""
+
+    class OptOutCfg(IdealPDActuatorCfg):
+        def get_native_actuator_layout(self):
+            return None
+
+    class UnregisteredDriveCfg(IdealPDActuatorCfg):
+        def get_native_actuator_layout(self):
+            return super().get_native_actuator_layout().with_drive("TestUnregisteredDriveAPI")
+
+    stage = _make_robot_stage()
+    before = stage.GetRootLayer().ExportToString()
+    for cfg_class, match in ((OptOutCfg, "does not support"), (UnregisteredDriveCfg, "TestUnregisteredDriveAPI")):
+        cfg = cfg_class(joint_names_expr=["pd_a"], stiffness=1.0, damping=0.1)
+        with pytest.raises(ValueError, match=match):
+            author_actuator_prims(stage, "/World/Robot", {"custom": cfg})
+    assert stage.GetRootLayer().ExportToString() == before

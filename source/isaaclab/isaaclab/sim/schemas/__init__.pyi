@@ -4,6 +4,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
+    "ActuatorField",
+    "ActuatorLayout",
     "MESH_APPROXIMATION_TOKENS",
     "PHYSX_MESH_COLLISION_CFGS",
     "USD_MESH_COLLISION_CFGS",
@@ -111,6 +113,8 @@ from .schemas import (
     modify_spatial_tendon_properties,
 )
 from .schemas_actuators import (
+    ActuatorField,
+    ActuatorLayout,
     define_actuator_properties,
 )
 from .schemas_cfg import (
