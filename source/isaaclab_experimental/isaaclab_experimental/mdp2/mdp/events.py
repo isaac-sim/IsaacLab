@@ -358,13 +358,11 @@ def _init_actuator_gains(ctx: TermContext, *, operation: str = "abs", distributi
     ctx.state["damping"].copy_(asset.data.joint_damping.torch[:, joint_ids])
     all_joints = torch.arange(asset.num_joints, device=joint_ids.device)
     implicit = torch.zeros(asset.num_joints, dtype=torch.bool, device=joint_ids.device)
-    covered = torch.zeros_like(joint_ids, dtype=torch.bool)
     groups = []
     for name, group_joint_indices in actuator_gain_groups(collection).items():
         # The selected joints of the group: their columns in the group and their positions in ``joint_ids``.
         group_joints = all_joints[group_joint_indices]
         columns, positions = (group_joints[:, None] == joint_ids).nonzero(as_tuple=True)
-        covered[positions] = True
         if not len(columns):
             continue
         actuator = collection[name]
@@ -374,10 +372,6 @@ def _init_actuator_gains(ctx: TermContext, *, operation: str = "abs", distributi
         groups.append((name, columns, positions))
         for state, attr in (("stiffness", "kp"), ("damping", "kd")):
             ctx.state[state][:, positions] = actuator_group_gains(collection, name, attr)[:, columns]
-    if not covered.all():
-        raise ValueError(
-            f"randomize_actuator_gains randomizes PD gains, which joints {joint_ids[~covered].tolist()} lack."
-        )
     ctx.cache["implicit"] = wp.from_torch(implicit) if implicit.any() else None
     ctx.cache["groups"] = groups
 
@@ -452,7 +446,7 @@ randomize_actuator_gains = Term(
 
 Each joint's gains are written where its actuator group keeps them: the solver's joint gains for implicit actuators,
 the model's tensors for explicit PD actuators, and the drive's ``kp`` and ``kd`` for actuators that Newton executes.
-Groups without PD gains, such as actuator networks, are not supported.
+The joints of groups without PD gains, such as actuator networks, are left unchanged, as in MDP1.
 """
 
 
