@@ -326,7 +326,6 @@ OVERRIDES = {
     "examples/sensors/multi_mesh_raycaster_camera.py": ScriptOverride(
         fixed_physics_backend="ovphysx", visualizers=(None, "newton")
     ),
-    "examples/arl_robot_1.py": ScriptOverride(fixed_physics_backend="ovphysx", visualizers=(None, "newton")),
     "examples/sensors/newton_raycast.py": ScriptOverride(
         fixed_physics_backend="newton_mjwarp",
         visualizers=(None, "newton", "rerun", "viser"),
