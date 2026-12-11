@@ -9,7 +9,7 @@ launch_test_simulation()
 
 import pytest
 
-from pxr import UsdGeom, UsdPhysics
+from pxr import Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab.sim import SimulationCfg, SimulationContext
@@ -50,6 +50,26 @@ def test_apply_mass_properties_creates_on_every_matched_prim():
         assert prim.HasAPI(UsdPhysics.MassAPI), prim.GetPath()
         assert prim.GetAttribute("physics:mass").Get() == pytest.approx(2.0), prim.GetPath()
         assert prim.GetAttribute("physics:density").Get() == pytest.approx(100.0), prim.GetPath()
+
+
+def test_apply_mass_properties_literal_path_does_not_traverse_stage(monkeypatch):
+    """An exact fragment target costs no stage walk as more prims are spawned."""
+    from isaaclab.sim.schemas import MassCfg, apply_mass_properties
+
+    stage = Usd.Stage.CreateInMemory()
+    target = UsdGeom.Xform.Define(stage, "/World/Cube").GetPrim()
+    target.SetActive(False)
+    decoy = UsdGeom.Xform.Define(stage, "/World/CubeOther").GetPrim()
+    prim_range = Usd.PrimRange
+
+    def guard_stage_traversal(root, *args, **kwargs):
+        assert not root.IsPseudoRoot(), "Literal fragment lookup must not traverse the entire stage."
+        return prim_range(root, *args, **kwargs)
+
+    monkeypatch.setattr(Usd, "PrimRange", guard_stage_traversal)
+    assert apply_mass_properties(target.GetPath(), [MassCfg(mass=2.0)], create_if_missing=True, stage=stage)
+    assert UsdPhysics.MassAPI(target).GetMassAttr().Get() == pytest.approx(2.0)
+    assert not decoy.HasAPI(UsdPhysics.MassAPI)
 
 
 def test_spawn_shape_with_empty_mass_list_is_noop():
