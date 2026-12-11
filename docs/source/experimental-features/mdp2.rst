@@ -422,8 +422,8 @@ neither syncs the host nor copies per step:
   RSL-RL runner reads them once per iteration, in place of the logs of each step.
 - :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_images` renders the camera images of
   :attr:`~isaaclab_experimental.envs.MDP2RLEnvCfg.images`, tiled by an :class:`~isaaclab.visualizers.ImageViewCfg`,
-  at most once per ``image_interval`` steps; the RSL-RL runner logs them as ``images``. A camera renders for them only
-  when they are read.
+  at most once per ``image_interval`` steps, for a logger to record. A camera renders for them only when they are
+  read.
 - ``video_recorders`` record videos as MDP1's do. A camera they record renders every step, so the step needs
   ``Step.RENDER``.
 

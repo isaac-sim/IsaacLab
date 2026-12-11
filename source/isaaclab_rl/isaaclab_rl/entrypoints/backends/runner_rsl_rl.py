@@ -35,20 +35,9 @@ class CheckpointedEnv(Protocol):
 @runtime_checkable
 class LoggedEnv(Protocol):
     """An environment whose logs a logger reads once per iteration, as :class:`~isaaclab_experimental.envs.MDP2RLEnv`
-    does: the means of its ``extras["log"]`` over the iteration's steps, and the images that are due."""
+    does: the means of its ``extras["log"]`` over the iteration's steps."""
 
     def read_logs(self) -> dict[str, torch.Tensor]: ...
-
-    def read_images(self) -> dict[str, torch.Tensor]: ...
-
-
-def _log_env(runner: OnPolicyRunner, it: int, loss_dict: dict, stats_dict: dict) -> None:
-    """Replace the step logs that the runner's logger kept by their means over the iteration, and add the images."""
-    env = runner.env.unwrapped
-    logs = env.read_logs()
-    if runner.logger.writer is not None:
-        runner.logger.ep_extras[:] = [logs]
-        runner.logger.images.update(env.read_images())
 
 
 class _EnvStateRunner:
@@ -100,7 +89,7 @@ def create_rsl_rl_runner(
     A cosine learning-rate schedule without ``num_schedule_updates`` spans this run's
     ``max_iterations`` times ``num_updates`` critic updates. For training, the checkpoints of a
     :class:`CheckpointedEnv` keep its training progress, which loading one restores, and the logger
-    reads the logs and images of a :class:`LoggedEnv` once per iteration.
+    reads the logs of a :class:`LoggedEnv` once per iteration.
 
     Args:
         env: Wrapped RSL-RL vector environment.
@@ -124,7 +113,16 @@ def create_rsl_rl_runner(
         runner_class = type(runner_class.__name__, (_EnvStateRunner, runner_class), {})
     runner = runner_class(env, cfg, log_dir=log_dir, device=agent_cfg.device)
     if not inference and isinstance(env.unwrapped, LoggedEnv):
-        runner.iteration_callbacks.append(_log_env)
+        log = runner.logger.log
+
+        def log_env(*args: Any, **kwargs: Any) -> None:
+            # The means over the iteration replace the step logs that the logger kept.
+            logs = env.unwrapped.read_logs()
+            if runner.logger.writer is not None:
+                runner.logger.ep_extras[:] = [logs]
+            log(*args, **kwargs)
+
+        runner.logger.log = log_env
     return runner
 
 

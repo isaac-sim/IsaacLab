@@ -1062,9 +1062,8 @@ def test_skrl_play_restores_jax_backend(monkeypatch) -> None:
     assert not hasattr(skrl.config.jax, "backend")
 
 
-def test_rsl_rl_logger_records_the_iteration_logs_and_images_of_a_logged_env(tmp_path) -> None:
-    """The logger records the means that an environment reads out for the iteration instead of its step logs, and its
-    images."""
+def test_rsl_rl_logger_records_the_iteration_logs_of_a_logged_env(tmp_path) -> None:
+    """The logger records the means that an environment reads out for the iteration instead of its step logs."""
     pytest.importorskip("rsl_rl")
     from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
     from tensordict import TensorDict
@@ -1078,9 +1077,6 @@ def test_rsl_rl_logger_records_the_iteration_logs_and_images_of_a_logged_env(tmp
 
         def read_logs(self) -> dict[str, torch.Tensor]:
             return {"Metrics/value": torch.tensor(5.0)}
-
-        def read_images(self) -> dict[str, torch.Tensor]:
-            return {"env/image": torch.full((4, 4, 3), 255, dtype=torch.uint8)}
 
     env = SimpleNamespace(
         get_observations=lambda: obs,
@@ -1111,7 +1107,6 @@ def test_rsl_rl_logger_records_the_iteration_logs_and_images_of_a_logged_env(tmp
     events = EventAccumulator(str(tmp_path))
     events.Reload()
     assert [event.value for event in events.Scalars("Metrics/value")] == [5.0]
-    assert events.Tags()["images"] == ["env/image"]
 
 
 @pytest.mark.parametrize("resume_optimizer_state", [False, True])
