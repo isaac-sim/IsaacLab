@@ -43,18 +43,24 @@ from isaaclab.visualizers import VisualizerCfg, add_key_callbacks
 from isaaclab_assets.robots.pick_and_place import PICK_AND_PLACE_CFG
 
 
-def spawn_without_suction_cup_joints(
+def spawn_pick_and_place_robot(
     prim_path: str,
     cfg: sim_utils.UsdFileCfg,
     translation: tuple[float, float, float] | None = None,
     orientation: tuple[float, float, float, float] | None = None,
     **kwargs,
 ):
-    """Spawn the robot without the joints of Isaac Sim's suction gripper, which Newton would load as robot joints."""
+    """Spawn the robot for Newton: drop Isaac Sim's suction-cup joints and damp the head's height limit."""
     robot_prim = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
     for root_prim in sim_utils.find_matching_prims(prim_path, stage=robot_prim.GetStage()):
+        # Newton would load these joints of Isaac Sim's suction gripper as robot joints.
         if joints := root_prim.GetChild("suction_cups_joints"):
             joints.SetActive(False)
+        # Newton's default limit damping (10 N*s/m) lets the 6 kg head bounce off its height limits.
+        for joint in sim_utils.get_all_matching_child_prims(
+            root_prim.GetPath(), lambda prim: prim.GetName() == "z_axis"
+        ):
+            sim_utils.safe_set_attribute_on_usd_prim(joint, "newton:limitDamping", 1000.0, camel_case=False)
     return robot_prim
 
 
@@ -65,15 +71,14 @@ class PickAndPlaceSceneCfg(InteractiveSceneCfg):
     robot: ArticulationCfg = replace(
         PICK_AND_PLACE_CFG,
         prim_path="{ENV_REGEX_NS}/Robot",
-        spawn=replace(PICK_AND_PLACE_CFG.spawn, func=spawn_without_suction_cup_joints),
+        spawn=replace(PICK_AND_PLACE_CFG.spawn, func=spawn_pick_and_place_robot),
     )
     cube: RigidObjectCfg = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Cube",
         spawn=sim_utils.CuboidCfg(
             size=(0.4, 0.4, 0.4),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
-            # The four Newton pads sag m*g/(480 N/m): about 4 mm at 200 g, near their 25 mm break distance at 1 kg.
-            mass_props=sim_utils.MassCfg(mass=0.2),
+            mass_props=sim_utils.MassCfg(mass=1.0),
             collision_props=sim_utils.UsdPhysicsCollisionCfg(),
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.8, 0.0, 0.8)),
         ),
@@ -88,6 +93,8 @@ class PickAndPlaceSceneCfg(InteractiveSceneCfg):
         tool_rotation=(1.0, 0.0, 0.0, 0.0),
         pad_spacing=0.1,
         pad_radius=0.05,
+        # The default 4 N pads hold parcels; ten times stiffer pads carry the 1 kg cube.
+        pad_force_limit=40.0,
     )
     ground: AssetBaseCfg = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     light: AssetBaseCfg = AssetBaseCfg(
@@ -131,7 +138,6 @@ class PickAndPlaceEnvCfg(DirectRLEnvCfg):
     # Initial position of the robot
     initial_x_pos_range = [-2.0, 2.0]
     initial_y_pos_range = [-2.0, 2.0]
-    initial_z_pos_range = [0.0, 0.5]
 
     # Initial position of the cube
     initial_object_x_pos_range = [-2.0, 2.0]
@@ -305,12 +311,6 @@ class PickAndPlaceEnv(DirectRLEnv):
             self.cfg.initial_y_pos_range[0],
             self.cfg.initial_y_pos_range[1],
             joint_pos[:, self._y_dof_idx].shape,
-            self.device,
-        )
-        joint_pos[:, self._z_dof_idx] += sample_uniform(
-            self.cfg.initial_z_pos_range[0],
-            self.cfg.initial_z_pos_range[1],
-            joint_pos[:, self._z_dof_idx].shape,
             self.device,
         )
         joint_vel = self.pick_and_place.data.default_joint_vel.torch[env_ids]
