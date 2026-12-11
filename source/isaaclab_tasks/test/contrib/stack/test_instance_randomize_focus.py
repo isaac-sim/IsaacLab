@@ -12,7 +12,7 @@ from typing import ClassVar
 import pytest
 import torch
 
-from isaaclab.managers import SceneEntityCfg
+from isaaclab.managers import EventTermCfg, SceneEntityCfg
 
 from isaaclab_tasks.contrib.stack import mdp
 from isaaclab_tasks.contrib.stack.mdp.stack_events import randomize_rigid_objects_in_focus
@@ -20,6 +20,7 @@ from isaaclab_tasks.contrib.stack.mdp.stack_events import randomize_rigid_object
 _NUM_ENVS = 4
 _NUM_BODIES = 3
 _CUBES = ("cube_1", "cube_2", "cube_3")
+_ASSET_CFGS = [SceneEntityCfg(name) for name in _CUBES]
 _OBSERVATIONS = (
     mdp.instance_randomize_object_obs,
     mdp.instance_randomize_cube_positions_in_world_frame,
@@ -33,31 +34,34 @@ def env() -> SimpleNamespace:
     scene["ee_frame"] = SimpleNamespace(
         data=SimpleNamespace(target_pos_w=SimpleNamespace(torch=torch.zeros(_NUM_ENVS, 1, 3)))
     )
-    return SimpleNamespace(num_envs=_NUM_ENVS, device="cpu", scene=scene)
+    env = SimpleNamespace(num_envs=_NUM_ENVS, device="cpu", scene=scene)
+    # The event manager constructs the term before the observation manager sizes the observations.
+    cfg = EventTermCfg(func=randomize_rigid_objects_in_focus, mode="reset", params={"asset_cfgs": _ASSET_CFGS})
+    env.randomize_focus = randomize_rigid_objects_in_focus(cfg, env)
+    return env
 
 
 @pytest.mark.parametrize("observation", _OBSERVATIONS, ids=lambda fn: fn.__name__)
-def test_placeholder_before_first_reset_matches_observation_shape(
+def test_observation_before_first_reset_matches_shape_after_reset(
     env: SimpleNamespace, observation: Callable[[SimpleNamespace], torch.Tensor]
 ) -> None:
     """The observation manager sizes the terms by calling them before the first reset."""
-    placeholder = observation(env)
+    before = observation(env)
     _randomize_focus(env, torch.arange(_NUM_ENVS))
     observed = observation(env)
-    assert placeholder.shape == observed.shape
-    assert placeholder.dtype == observed.dtype
+    assert before.shape == observed.shape
+    assert before.dtype == observed.dtype
 
 
 def test_partial_reset_keeps_the_focus_of_the_other_envs(env: SimpleNamespace) -> None:
     _randomize_focus(env, torch.arange(_NUM_ENVS))
-    focus_before = [list(ids) for ids in env.rigid_objects_in_focus]
+    focus_before = env.rigid_objects_in_focus.clone()
     positions_before = mdp.instance_randomize_cube_positions_in_world_frame(env)
 
     _randomize_focus(env, torch.tensor([2]), x_range=(0.7, 0.9))
 
-    assert len(env.rigid_objects_in_focus) == _NUM_ENVS
     kept = [0, 1, 3]
-    assert [env.rigid_objects_in_focus[i] for i in kept] == [focus_before[i] for i in kept]
+    torch.testing.assert_close(env.rigid_objects_in_focus[kept], focus_before[kept])
     positions_after = mdp.instance_randomize_cube_positions_in_world_frame(env)
     torch.testing.assert_close(positions_after[kept], positions_before[kept])
     # the reset env reports the cubes sampled by the partial reset, whose x range is disjoint from the first one
@@ -65,10 +69,10 @@ def test_partial_reset_keeps_the_focus_of_the_other_envs(env: SimpleNamespace) -
 
 
 def _randomize_focus(env: SimpleNamespace, env_ids: torch.Tensor, x_range: tuple[float, float] = (0.4, 0.6)) -> None:
-    randomize_rigid_objects_in_focus(
+    env.randomize_focus(
         env,
         env_ids,
-        asset_cfgs=[SceneEntityCfg(name) for name in _CUBES],
+        asset_cfgs=_ASSET_CFGS,
         out_focus_state=torch.tensor([10.0, 10.0, 10.0, 0.0, 0.0, 0.0, 1.0] + [0.0] * 6),
         pose_range={"x": x_range, "y": (-0.1, 0.1)},
     )
