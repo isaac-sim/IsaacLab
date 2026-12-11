@@ -351,9 +351,6 @@ be active per process: stop it on the instance that started it, and stop it expl
 teardown to receive recording errors. A forced re-warm or a context close ends the active capture.
 After a stop, the simulation keeps stepping and can start another capture.
 
-.. image:: ../../_static/concepts/ovphysx-live-ovd-recording.png
-   :alt: The simulation keeps stepping before, between, and after two separate OVD captures.
-
 This headless example takes several steps before starting a file capture.
 
 .. code-block:: python

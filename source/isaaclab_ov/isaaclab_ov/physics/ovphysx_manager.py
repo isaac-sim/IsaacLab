@@ -331,26 +331,12 @@ class OvPhysxBackend:
             carbonite_overrides.update({"/physics/suppressReadback": True, "/physics/suppressFabricUpdate": True})
         # CPU scenes select CPU dynamics through their scene attributes (see _set_scene_dynamics_device).
         # OVPhysX's process-wide CPU-only mode is irreversible and would block later CUDA scenes.
-        physx = ovphysx.PhysX(
+        self.physx = ovphysx.PhysX(
             config=ovphysx.PhysXConfig(
                 num_threads=8, cooked_collider_cache_dir=cache_dir, carbonite_overrides=carbonite_overrides
             ),
             active_cuda_gpus=cfg.device.removeprefix("cuda:") if is_gpu else None,
         )
-        try:
-            # Another native owner can freeze a different value between configuration and construction.
-            if requested is not None:
-                configured = ovphysx.get_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE)
-                if configured is not requested:
-                    raise RuntimeError(f"OVPhysX ovd_recording_capable changed during startup (requested {requested}).")
-        except Exception as startup_error:
-            try:
-                physx.destroy()
-            except Exception as cleanup_error:
-                startup_error.add_note("If the native instance could not be released, start a new process.")
-                raise startup_error from cleanup_error
-            raise
-        self.physx = physx
         self.scene = scene
         self.owns_scene = scene is None
         self.stage: Any = None

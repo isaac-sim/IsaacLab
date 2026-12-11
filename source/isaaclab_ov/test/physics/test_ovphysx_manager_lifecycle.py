@@ -557,21 +557,6 @@ def test_live_ovd_recording(tmp_path):
     assert capture.stat().st_size > 0
 
 
-def test_ovd_startup_errors(monkeypatch, manager_module):
-    """Release the new native owner if another caller froze a different capability during startup."""
-    from unittest.mock import Mock
-
-    from isaaclab_ov.physics import OvPhysxBackendCfg
-
-    native = Mock()
-    native.get_global_config.side_effect = [True, False]
-    monkeypatch.setattr(manager_module, "ovphysx", native)
-    cfg = OvPhysxBackendCfg(device="cpu", ovd_recording_capable=True, cooked_collider_cache_dir=None)
-    with pytest.raises(RuntimeError, match="ovd_recording_capable changed during startup"):
-        manager_module.OvPhysxBackend(cfg)
-    native.PhysX.return_value.destroy.assert_called_once_with()
-
-
 def test_retained_binding_preserves_uncaught_failure_exit_status():
     script = _retained_binding_script() + '\nraise RuntimeError("EXPECTED_CHILD_FAILURE")\n'
 
