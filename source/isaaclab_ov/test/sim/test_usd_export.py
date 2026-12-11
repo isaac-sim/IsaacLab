@@ -89,7 +89,7 @@ def _round_trip(importer, cfg, sim_cfg, before_reset=None):
     from isaaclab.sim import build_simulation_context
 
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         if before_reset is not None:
             before_reset(sim.stage)
         sim.reset()
@@ -194,7 +194,7 @@ def test_importing_the_export_starts_a_volume_deformable_at_its_reset_state(tmp_
         ),
     )
     with build_simulation_context(sim_cfg=SimulationCfg(device="cuda:0", physics=OvPhysxCfg())) as sim:
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         sim.reset()
         beam = scene.deformable_objects["beam"]
         beam.data.default_nodal_state_w.torch[..., 2] += 0.05  # positions, then velocities, per node

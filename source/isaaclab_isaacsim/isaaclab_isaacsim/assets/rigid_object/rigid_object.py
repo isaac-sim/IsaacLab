@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     import omni.physics.tensors as physx
 
     from isaaclab.assets.rigid_object.rigid_object_cfg import RigidObjectCfg
+    from isaaclab.sim import SimulationContext
 
 
 class RigidObject(BaseRigidObject):
@@ -60,13 +61,14 @@ class RigidObject(BaseRigidObject):
     __backend_name__: str = "physx"
     """The name of the backend for the rigid object."""
 
-    def __init__(self, cfg: RigidObjectCfg):
+    def __init__(self, cfg: RigidObjectCfg, sim: SimulationContext):
         """Initialize the rigid object.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
     """
     Properties
