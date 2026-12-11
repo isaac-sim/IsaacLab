@@ -30,11 +30,6 @@ class KaminoSolver(NewtonSolver):
     solver_class = SolverKamino
 
     @classmethod
-    def shares_materials(cls, cfg: _KaminoSolverCfgBase) -> bool:
-        """Kamino's own collision detector reads one material table; Newton's pipeline reads each shape."""
-        return cfg.use_collision_detector
-
-    @classmethod
     def coupling_error(cls, cfg: _KaminoSolverCfgBase, in_place: bool) -> str | None:
         return (
             "uses a Kamino solver config, whose FK/reset lifecycle cannot yet be preserved inside Newton's"
@@ -90,9 +85,6 @@ class KaminoSolver(NewtonSolver):
         if self.native.model.device.is_cuda or config.dynamics_solver != "padmm":
             return True
         return not config.sparse_dynamics and config.dynamics.linear_solver_type in ("LLTB", "LLTBRCM", "LLTS")
-
-    def uses_collision_pipeline(self) -> bool:
-        return not self.cfg.use_collision_detector
 
     def reset(self, state: State, world_mask: wp.array) -> None:
         """Skip the generic reset; :meth:`eval_fk` performs the masked Kamino reset."""

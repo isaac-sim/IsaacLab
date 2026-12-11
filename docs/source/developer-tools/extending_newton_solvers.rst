@@ -195,7 +195,7 @@ else:
        iterations: int = 16
 
 ``MySolver(cfg, model, mode, env_template)`` calls ``build`` to construct Newton's solver. Methods called before the
-model exists (``solver_classes``, ``prepare_builder``, ``applied_deterministic_mode``, ``shares_materials``,
+model exists (``solver_classes``, ``prepare_builder``, ``applied_deterministic_mode``,
 ``coupling_error``) and ``fixed_tendon_control`` are class methods that take the configuration. The rest are instance
 methods that read ``self.cfg`` and ``self.native``, e.g. ``reset(self, state, world_mask)``. Override only what
 differs:
@@ -221,8 +221,6 @@ differs:
    * - ``applied_deterministic_mode``, ``coupling_error``
      - The determinism mode the solver runs with for a request, and why the solver cannot run as a coupled-solver
        entry.
-   * - ``shares_materials``
-     - Whether contacts read one material table shared by all environments, e.g. Kamino's own collision detector.
    * - ``build``
      - Construct Newton's solver for a model, given the determinism mode and the clone plan's environment template.
    * - ``init_state``
