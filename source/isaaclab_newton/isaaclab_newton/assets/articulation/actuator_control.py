@@ -46,9 +46,8 @@ class NewtonActuatorControl(ArticulationActuatorControl):
         Args:
             articulation: Newton articulation that owns backend simulation handles.
         """
-        # the articulation owns this control, so the control holds it weakly; the hooks the control registers end
-        # with the articulation
-        super().__init__(weakref.proxy(articulation))
+        super().__init__(articulation)
+        # the hooks that the control registers end with the articulation, which owns them
         self._articulation_ref = weakref.ref(articulation)
         self._bam_cfgs: dict[str, BamActuatorCfg] = {}
         self._bam_group_dofs: dict[str, set[int]] = {}

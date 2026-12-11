@@ -2,6 +2,8 @@
   ends at the next safe point after the owner is freed, or through
   :meth:`~isaaclab.physics.PhysicsManager.deregister_owner`; without an owner it lasts until it is deregistered.
   Assets, sensors, managers and the scene register with ``owner=self``.
+* Changed ``ArticulationActuatorControl`` to hold its articulation weakly, since the articulation owns its control.
+  Backends pass the articulation itself.
 * Changed assets and sensors to restore their current debug visualization when they initialize again, instead of
   resetting it to ``cfg.debug_vis``.
 * **Breaking:** Changed ``VisMarkerRegistry.add_debug_vis_callback`` to keep one registration per owner and return

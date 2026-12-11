@@ -595,13 +595,17 @@ def test_root_worker_accepts_selector_widths(env_dtype: type) -> None:
     np.testing.assert_array_equal(sim_env_ids.numpy(), [1, 0])
 
 
+class _WeakNamespace(SimpleNamespace):
+    """A namespace that, like an articulation, its actuator control can reference weakly."""
+
+
 def test_prepare_native_actuators_leaves_implicit_only_articulation_on_standard_path(monkeypatch):
     """Keep implicit-only articulations on the unchanged solver-drive path."""
     runtime_prepare_calls = []
     runtime = SimpleNamespace(
         prepare=lambda *args, **kwargs: runtime_prepare_calls.append(True), wrapper=None, adapter=None
     )
-    articulation = SimpleNamespace(
+    articulation = _WeakNamespace(
         _sim_cfg=SimpleNamespace(use_newton_actuators=True),
         cfg=SimpleNamespace(prim_path="/World/Robot"),
     )

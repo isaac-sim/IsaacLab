@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import warnings
-import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -3762,8 +3761,7 @@ class Articulation(BaseArticulation):
 
     def _process_actuators_cfg(self):
         """Process actuator configs through :class:`ActuatorCollection`."""
-        # the articulation owns its control; a weak proxy keeps the pair out of a reference cycle
-        self._actuator_control = PhysxActuatorControl(weakref.proxy(self))
+        self._actuator_control = PhysxActuatorControl(self)
         self.actuators = ActuatorCollection(
             self.cfg.actuators,
             self._actuator_control,
