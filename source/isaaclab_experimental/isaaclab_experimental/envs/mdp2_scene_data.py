@@ -391,14 +391,9 @@ class InteractiveSceneData:
             manager.set_gravity(tuple(gravity[0].tolist()))
 
     def reset(self, mask: wp.array) -> None:
-        """Reset the assets and sensors of the masked worlds, such as actuator delays and external wrenches, before
-        reset events write their state."""
-        scene = self.scene
-        for asset in (*scene.articulations.values(), *scene.rigid_objects.values(), *scene.surface_grippers.values()):
-            asset.reset(env_mask=mask)
-        # Clear sensor histories, so that a new episode does not see the contacts that ended the last one.
-        for sensor in scene.sensors.values():
-            sensor.reset(env_mask=mask)
+        """Reset the assets and sensors of the masked worlds, such as actuator delays, external wrenches, and contact
+        histories, before reset events write their state."""
+        self.scene.reset(env_mask=mask)
 
     def simulate(self, before_physics: Callable[[], None] | None = None) -> None:
         """Advance the simulation by one control step of ``step_dt``: ``physics_steps`` times, run ``before_physics``,
