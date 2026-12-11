@@ -174,21 +174,23 @@ def test_strata_balance_each_axis_as_the_mdp1_accumulator_does(iterations):
     rates[::7] = 0.0
     target, kappa, eps = 0.66, 1.0, 1e-3
     peak = target ** (kappa * target) * (1.0 - target) ** (kappa * (1.0 - target))
-    score = BalancedStrataScore(
-        BalancedStrataScoreCfg(
-            strata_shape=shape,
-            iterations=iterations,
-            scores=[BetaSamplingScoreCfg(metric="rate", target=target, kappa=kappa, weight=1.0)],
-            uniform_weight=eps / peak,
-        )
+    score = BalancedStrataScoreCfg(
+        strata_shape=shape,
+        iterations=iterations,
+        scores=[BetaSamplingScoreCfg(metric="rate", target=target, kappa=kappa, weight=1.0)],
+        uniform_weight=eps / peak,
     )
-    probabilities = wp.empty(num_states, dtype=float)
-    score.score({"rate": wp.from_torch(rates.contiguous()), "strata": wp.from_torch(strata.int())}, probabilities)
+    metrics = {"rate": wp.from_torch(rates.contiguous()), "strata": wp.from_torch(strata.int())}
+    sampler = ResetStateSampler(
+        ResetStateSamplerCfg(scores=[score], uniform_weight=0.0), 4, num_states, "cpu", metrics=metrics
+    )
 
     mdp1_weights = rates.double() ** (kappa * target) * (1.0 - rates.double()) ** (kappa * (1.0 - target)) + eps
     expected, expected_strata = _balanced_reference(mdp1_weights, strata, shape, iterations)
-    np.testing.assert_allclose(probabilities.numpy(), expected.numpy(), rtol=1e-5)
-    np.testing.assert_allclose(score.stratum_probabilities.warp.numpy(), expected_strata.numpy(), rtol=1e-5)
+    probabilities = sampler.probabilities.warp.numpy()
+    np.testing.assert_allclose(probabilities, expected.numpy(), rtol=1e-5)
+    stratum_probabilities = np.bincount(strata.numpy(), weights=probabilities, minlength=12)
+    np.testing.assert_allclose(stratum_probabilities, expected_strata.numpy(), rtol=1e-5)
     if iterations:
         # The last step equalizes the objects; the strategies converge over the iterations.
         marginals = expected_strata.view(shape)
