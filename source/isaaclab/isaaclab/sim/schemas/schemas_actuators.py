@@ -383,7 +383,7 @@ def _author_group(
         if unowned:
             # Without a USD definition the component's properties cannot be told apart from the ones to keep.
             prim, reason = None, f"removing {unowned} in place needs their USD schema definitions"
-            present, dropped, remove = set(), [], []
+            applied, present, deprecated, dropped, remove = set(), set(), set(), [], []
         removed_properties, kept_properties = set(), set()
         if remove:
             for schema in remove:
