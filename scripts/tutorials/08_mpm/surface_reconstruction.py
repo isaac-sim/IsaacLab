@@ -33,7 +33,6 @@ from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.app.logging_utils import configure_console_logging
 from isaaclab.utils import instantiate
 from isaaclab.visualizers import VisualizerCfg
-from isaaclab.visualizers.visualizer_cfg import VISUALIZER_ALIASES
 
 from isaaclab_tasks.utils import resolve_presets
 from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
@@ -183,8 +182,8 @@ if not 0.0 <= args_cli.surface_opacity <= 1.0:
 if not 0.0 <= args_cli.particle_jitter_fraction <= 0.5:
     parser.error("--particle_jitter_fraction must be in [0, 0.5].")
 if args_cli.fluid_render_mode != "particles":
-    requested_visualizers = {VISUALIZER_ALIASES.get(name, name) for name in args_cli.visualizer or []}
-    if "newton" not in requested_visualizers:
+    requested_visualizers = set(args_cli.visualizer or [])
+    if not {"newton", "newton_gl", "newton_rtx"}.intersection(requested_visualizers):
         parser.error("Surface reconstruction requires the Newton visualizer.")
 
 _preset = SURFACE_PRESETS[args_cli.surface_preset]
