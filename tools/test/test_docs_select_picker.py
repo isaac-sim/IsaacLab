@@ -138,8 +138,13 @@ def test_search_lists_matching_tasks_with_details_and_feeds_the_command(page):
 
 
 def test_best_match_comes_first(page):
-    # A name with one typo, and a name typed in full over the longer names that contain it.
-    for query, label in [("carpole direct", "Isaac-Cartpole-Direct"), ("Isaac-Lift-Franka", "Isaac-Lift-Franka")]:
+    # A name with one typo, a name typed in full over the longer names that contain it, and a word that starts a name
+    # over one letter off in an earlier group, whose group then comes first.
+    for query, label in [
+        ("carpole direct", "Isaac-Cartpole-Direct"),
+        ("Isaac-Lift-Franka", "Isaac-Lift-Franka"),
+        ("open", "Isaac-Open-Drawer-Franka-Direct"),
+    ]:
         open_and_search(page, query)
         choose(page, label)
         page.locator(".environment-command-prefix").first.click()

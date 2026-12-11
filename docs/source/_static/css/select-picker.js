@@ -52,17 +52,34 @@
                 .some((offset) => withinOneEdit(term, word.slice(0, term.length + offset))))));
     };
 
-    const named = (entry, query) => words(entry.text).join(" ") === words(query).join(" ");
+    // How well ``query`` matches an entry, 0 when a word of it matches nowhere: a word that starts a word of the name
+    // counts most, then one inside the name, then one in the second line or value, or one letter off. An entry named
+    // exactly what was typed ranks above every entry that only shares its words (``Isaac-Lift-Franka``).
+    const score = (entry, query) => {
+        const name = entry.text.toLowerCase();
+        const terms = words(query);
+        const scores = terms.map((term) => (name.split(/[^a-z0-9]+/).some((word) => word.startsWith(term)) ? 3
+            : name.includes(term) ? 2
+            : matches(term, `${name} ${entry.description} ${entry.value}`) ? 1 : 0));
+        const exact = words(name).join(" ") === terms.join(" ") ? 3 * terms.length : 0;
+        return scores.includes(0) ? 0 : scores.reduce((total, value) => total + value, exact);
+    };
 
-    // The entries that match ``query`` by name, second line or value, in page order; an entry named exactly what was
-    // typed goes first in its group, before the longer names that contain it (``Isaac-Lift-Franka``).
+    // The entries that match ``query``, best first, so the list re-ranks as the user types: the group with the best
+    // match first, the best entries first within a group, page order between equals. An empty query keeps page order.
     const search = (list, query) => {
-        const shown = list.filter((entry) => matches(query, `${entry.text} ${entry.description} ${entry.value}`));
-        const exact = shown.findIndex((entry) => named(entry, query));
-        if (exact > 0) {
-            shown.splice(shown.findIndex((entry) => entry.group === shown[exact].group), 0, ...shown.splice(exact, 1));
+        if (!words(query).length) {
+            return list;
         }
-        return shown;
+        const scored = list.map((entry) => ({entry, score: score(entry, query)})).filter((item) => item.score);
+        const best = new Map();
+        scored.forEach(({entry, score: value}) => best.set(entry.group, Math.max(best.get(entry.group) || 0, value)));
+        const groups = [...best.keys()];
+        return scored
+            .sort((a, b) => best.get(b.entry.group) - best.get(a.entry.group)
+                || groups.indexOf(a.entry.group) - groups.indexOf(b.entry.group)
+                || b.score - a.score)
+            .map((item) => item.entry);
     };
 
     // Sets the select's value as a user would, so the page's listeners run.
@@ -143,7 +160,7 @@
         };
 
         // Lists the entries that match the box, each group named by its heading so a screen reader announces it; the
-        // exact match, else the first, or with an empty box the chosen entry, is active.
+        // best match, or with an empty box the chosen entry, is active.
         const render = () => {
             shown = search(entries(select), input.value);
             const groups = [...new Set(shown.map((entry) => entry.group))].map((group, number) => {
@@ -154,9 +171,8 @@
                 return box;
             });
             list.replaceChildren(...(groups.length ? groups : [node("div", "select-picker-empty", {}, "No matches")]));
-            setActive(input.value
-                ? Math.max(0, shown.findIndex((entry) => named(entry, input.value)))
-                : shown.findIndex((entry) => entry.value === select.value));
+            const chosen = shown.findIndex((entry) => entry.value === select.value);
+            setActive(input.value ? Math.min(0, shown.length - 1) : chosen);
         };
 
         const open = () => {
