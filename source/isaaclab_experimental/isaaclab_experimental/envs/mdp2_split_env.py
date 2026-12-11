@@ -22,6 +22,7 @@ from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
 from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_experimental import mdp2
+from isaaclab_experimental.mdp2.config import split_shares
 
 from .mdp2_env import MDP2RLEnv
 from .mdp2_env_cfg import MDP2RLEnvCfg
@@ -57,12 +58,8 @@ class MDP2SplitEnv:
             raise ValueError("MDP2SplitEnv runs a task that is an mdp2.split: its subtasks are the groups.")
         if not (cfg.sim.physics is None or isinstance(cfg.sim.physics, NewtonCfg)):
             raise ValueError("MDP2SplitEnv needs Newton physics: only it runs several simulations in a process.")
-        names = list(task.subtasks)
-        shares = task.worlds
-        if shares is None:
-            shares = {name: num_envs // len(names) + (k < num_envs % len(names)) for k, name in enumerate(names)}
-        if set(shares) != set(names) or sum(shares.values()) != num_envs:
-            raise ValueError(f"A split must give its subtasks {names} all of its {num_envs} worlds, got {shares}.")
+        shares = split_shares(task, num_envs)
+        names = list(shares)
 
         self.cfg, self.num_envs = cfg, num_envs
         self.groups: dict[str, MDP2RLEnv] = {}
@@ -70,19 +67,19 @@ class MDP2SplitEnv:
         self._results: dict[str, Any] = {}  # What a step returns, a row per world, which the groups' graphs write
         start = 0
         try:
-            for k, name in enumerate(names):
+            for k, (name, (alone, share)) in enumerate(shares.items()):
                 group_cfg = copy.copy(cfg)
                 group_cfg.scene = copy.copy(cfg.scene)
-                group_cfg.scene.num_envs = shares[name]
+                group_cfg.scene.num_envs = share
                 # The split with only this subtask, as a split runs in each share of the worlds of one simulation.
-                group_cfg.task = dataclasses.replace(task, subtasks={name: task.subtasks[name]}, worlds=None)
+                group_cfg.task = alone
                 if cfg.seed is not None and cfg.seed >= 0:
                     group_cfg.seed = cfg.seed + k  # Equal groups draw different values
-                self.rows[name] = slice(start, start + shares[name])
+                self.rows[name] = slice(start, start + share)
                 # Each group's simulation is built on a stage of its own, and is given to its scene.
                 sim_utils.create_new_stage()
                 self.groups[name] = _GroupEnv(self, name, group_cfg, render_mode, **kwargs)
-                start += shares[name]
+                start += share
             first = self.groups[names[0]]
             for name, env in self.groups.items():
                 if env.single_action_space != first.single_action_space:

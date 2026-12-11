@@ -55,6 +55,7 @@ from .config import (
     last_action,
     progress_field,
     quantities,
+    split_shares,
     step_dt,
     steps,
     term_state,
@@ -1531,18 +1532,10 @@ def _expand(task: TaskCfg, num_worlds: int) -> list[tuple[TaskCfg, int]]:
     the same worlds: a world runs, of each, the subtask of its share.
     """
     if task.mode is TaskMode.SPLIT:
-        names = list(task.subtasks)
-        if not names:
-            raise ValueError("A split needs at least one subtask.")
-        shares = task.worlds
-        if shares is None:
-            shares = {name: num_worlds // len(names) + (k < num_worlds % len(names)) for k, name in enumerate(names)}
-        if set(shares) != set(names) or sum(shares.values()) != num_worlds:
-            raise ValueError(f"A split must give its subtasks {names} all of its {num_worlds} worlds, got {shares}.")
         return [
-            (replace(task, subtasks={name: subtask}, worlds=None), count)
-            for name in names
-            for subtask, count in _expand(task.subtasks[name], shares[name])
+            (replace(alone, subtasks={name: subtask}), count)
+            for name, (alone, share) in split_shares(task, num_worlds).items()
+            for subtask, count in _expand(alone.subtasks[name], share)
         ]
 
     variants = {name: _expand(subtask, num_worlds) for name, subtask in task.subtasks.items()}

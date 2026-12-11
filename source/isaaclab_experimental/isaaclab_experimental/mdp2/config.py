@@ -595,3 +595,19 @@ def split(worlds: dict[str, int] | None = None, **subtasks: TaskCfg) -> TaskCfg:
     that is a split with a simulation per subtask, so that the worlds of some can step while the others stay as they
     are."""
     return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SPLIT, worlds=worlds)
+
+
+def split_shares(task: TaskCfg, num_worlds: int) -> dict[str, tuple[TaskCfg, int]]:
+    """Return, for each subtask of a split in order, the split with only that subtask and its share of the worlds."""
+    names = list(task.subtasks)
+    if not names:
+        raise ValueError("A split needs at least one subtask.")
+    shares = task.worlds
+    if shares is None:
+        shares = {name: num_worlds // len(names) + (k < num_worlds % len(names)) for k, name in enumerate(names)}
+    if set(shares) != set(names) or sum(shares.values()) != num_worlds:
+        raise ValueError(f"A split must give its subtasks {names} all of its {num_worlds} worlds, got {shares}.")
+    return {
+        name: (dataclasses.replace(task, subtasks={name: task.subtasks[name]}, worlds=None), shares[name])
+        for name in names
+    }
