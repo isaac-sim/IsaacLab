@@ -248,13 +248,14 @@ def _mask_of(ids: torch.Tensor, size: int) -> wp.array:
 
 
 def _init_body_defaults(ctx: TermContext, *, operation: str = "add", distribution: str = "uniform", **params) -> None:
-    """Check the randomization and store the startup masses and inertias of the ``body_ids`` bodies.
+    """Check the randomization, store the startup masses and inertias of the ``body_ids`` bodies, and build their mask.
 
     The mass and inertia events share it; ``operation`` defaults to the inertia event's, the mass event requires it.
     """
     _check_randomization(operation, distribution)
     asset = ctx.entity("body_ids")
     body_ids = ctx.inputs["body_ids"].long()
+    ctx.cache["body_mask"] = _mask_of(body_ids, asset.num_bodies)
     ctx.state["mass"].copy_(asset.data.body_mass.torch[:, body_ids])
     ctx.state["inertia"].copy_(asset.data.body_inertia.torch[:, body_ids])
 
@@ -274,13 +275,14 @@ def _randomize_rigid_body_mass(
     inertia: torch.Tensor,
     captured: torch.Tensor,
     *,
+    cache: dict[str, Any],
     mass_distribution_params: tuple[float, float],
     operation: str,
     distribution: str = "uniform",
     recompute_inertia: bool = True,
 ) -> None:
     body_ids = body_ids.long()
-    body_mask, env_mask = _mask_of(body_ids, asset.num_bodies), wp.from_torch(mask)
+    body_mask, env_mask = cache["body_mask"], wp.from_torch(mask)
     # The inertias to scale are those at the event's first call, as in MDP1, so that an event before it at startup,
     # such as an inertia offset, stays in them.
     first = mask & (captured == 0.0)
@@ -321,6 +323,7 @@ def _randomize_rigid_body_inertia(
     body_ids: torch.Tensor,
     inertia: torch.Tensor,
     *,
+    cache: dict[str, Any],
     inertia_distribution_params: tuple[float, float],
     operation: str = "add",
     distribution: str = "uniform",
@@ -334,9 +337,7 @@ def _randomize_rigid_body_inertia(
     randomized[..., elements] = _apply(inertia[..., elements], samples[..., None], operation)
     inertias = asset.data.body_inertia.torch.clone()
     inertias[:, body_ids] = randomized
-    asset.set_inertias_mask(
-        inertias=inertias, body_mask=_mask_of(body_ids, asset.num_bodies), env_mask=wp.from_torch(mask)
-    )
+    asset.set_inertias_mask(inertias=inertias, body_mask=cache["body_mask"], env_mask=wp.from_torch(mask))
 
 
 randomize_rigid_body_inertia = Term(
@@ -526,9 +527,11 @@ event. MDP1's joint position limit randomization is not supported.
 
 
 def _init_rigid_body_com(ctx: TermContext, **params) -> None:
-    """Store the startup center of mass poses of the ``body_ids`` bodies."""
+    """Store the startup center of mass poses of the ``body_ids`` bodies and build their mask."""
     asset = ctx.entity("body_ids")
-    ctx.state["com"].copy_(asset.data.body_com_pose_b.torch[:, ctx.inputs["body_ids"].long()])
+    body_ids = ctx.inputs["body_ids"].long()
+    ctx.cache["body_mask"] = _mask_of(body_ids, asset.num_bodies)
+    ctx.state["com"].copy_(asset.data.body_com_pose_b.torch[:, body_ids])
 
 
 def _randomize_rigid_body_com(
@@ -538,6 +541,7 @@ def _randomize_rigid_body_com(
     body_ids: torch.Tensor,
     com: torch.Tensor,
     *,
+    cache: dict[str, Any],
     com_range: tuple[tuple[float, float], ...],
 ) -> None:
     body_ids = body_ids.long()
@@ -545,7 +549,7 @@ def _randomize_rigid_body_com(
     coms = asset.data.body_com_pose_b.torch.clone()
     coms[:, body_ids] = com
     coms[:, body_ids, :3] += offset[:, None]
-    asset.set_coms_mask(coms=coms, body_mask=_mask_of(body_ids, asset.num_bodies), env_mask=wp.from_torch(mask))
+    asset.set_coms_mask(coms=coms, body_mask=cache["body_mask"], env_mask=wp.from_torch(mask))
 
 
 randomize_rigid_body_com = Term(
