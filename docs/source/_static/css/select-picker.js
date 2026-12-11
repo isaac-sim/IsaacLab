@@ -8,11 +8,8 @@
 // The searchable docs picker: a text box that stands in for a native ``<select data-select-picker>`` and searches its
 // entries, with the list under it in the page. The select stays in the page, hidden, as the source of truth: page
 // scripts keep reading and writing it, and a choice in the picker sets its value and dispatches ``input`` and
-// ``change`` on it. The box shows the chosen entry; opening the list clears it for a search, and Escape or leaving the
-// box puts the chosen entry back.
-//
-// Markup read from the select: ``<optgroup label>`` groups the entries; ``option.dataset.description`` is a second
-// line and ``option.dataset.image`` a thumbnail.
+// ``change`` on it. ``<optgroup label>`` groups the entries; ``option.dataset.description`` is a second line and
+// ``option.dataset.image`` a thumbnail.
 (() => {
     "use strict";
 
@@ -20,24 +17,13 @@
     const TYPO_MIN_LENGTH = 4;
     let pickers = 0;
 
-    const escapeHTML = (text) => String(text).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
-
-    // The inside of one entry: a thumbnail, the name and a second line.
-    const entryHTML = ({text, description, image}) => '<span class="select-picker-entry">'
-        + (image ? `<img class="select-picker-thumb" src="${escapeHTML(image)}" alt="" loading="lazy">` : "")
-        + `<span class="select-picker-text"><span class="select-picker-label">${escapeHTML(text)}</span>`
-        + (description ? `<span class="select-picker-detail">${escapeHTML(description)}</span>` : "")
-        + "</span></span>";
-
-    // The select's options as plain entries, in page order.
-    const entries = (select) => [...select.options].map((option, index) => ({
+    // The select's enabled options as plain entries, in page order.
+    const entries = (select) => [...select.options].filter((option) => !option.matches(":disabled")).map((option) => ({
         value: option.value,
         text: option.text,
         description: option.dataset.description || "",
         image: option.dataset.image || "",
         group: option.parentElement.tagName === "OPTGROUP" ? option.parentElement.label : "",
-        disabled: option.disabled,
-        index,
     }));
 
     const words = (text) => text.toLowerCase().split(/[\s_-]+/).filter(Boolean);
@@ -57,69 +43,26 @@
             || (a[at] === b[at + 1] && a[at + 1] === b[at] && a.slice(at + 2) === b.slice(at + 2));
     };
 
-    // Whether ``term`` matches a word of ``text``, or the start of one, with one letter off.
-    const hasTypo = (term, text) => text.split(/[^a-z0-9]+/).some((word) => {
-        for (let length = term.length - 1; length <= Math.min(term.length + 1, word.length); length += 1) {
-            if (withinOneEdit(term, word.slice(0, length))) {
-                return true;
-            }
-        }
-        return false;
-    });
-
-    // How well ``query`` matches an entry; 0 when a search term is missing from it. Every term must match; terms are
-    // split at spaces, hyphens and underscores, so a task name typed in full is matched word by word. A term matches
-    // as typed, best at the start of a word and in the name rather than the second line or the value; failing that, a
-    // term of four letters or more matches a word, or the start of one, that is one letter off. An entry named
-    // exactly what was typed scores above every entry that only shares its words (``Isaac-Lift-Franka`` and
-    // ``Isaac-Lift-Cable-Franka``).
-    const score = (query, {text = "", value = "", description = ""}) => {
-        const terms = words(query);
-        const fields = [[text.toLowerCase(), 2], [description.toLowerCase(), 1]];
-        let total = 0;
-        for (const term of terms) {
-            let best = 0;
-            for (const [field, weight] of fields) {
-                if (field.includes(term)) {
-                    const atWordStart = field.split(/[^a-z0-9]+/).some((word) => word.startsWith(term));
-                    best = Math.max(best, weight * (atWordStart ? 3 : 2));
-                }
-            }
-            if (!best && value.toLowerCase().includes(term)) {
-                best = 2;
-            }
-            if (!best && term.length >= TYPO_MIN_LENGTH) {
-                best = Math.max(0, ...fields.filter(([field]) => hasTypo(term, field)).map(([, weight]) => weight));
-            }
-            if (!best) {
-                return 0;
-            }
-            total += best;
-        }
-        if (terms.length && [text, value].some((name) => words(name).join(" ") === terms.join(" "))) {
-            total += 6 * terms.length;
-        }
-        return total;
+    // Whether every word of ``query`` is in ``text``; a word of four letters or more may instead be one letter off the
+    // start of one of its words. Words split at spaces, hyphens and underscores, so a name typed in full matches.
+    const matches = (query, text) => {
+        const lower = text.toLowerCase();
+        return words(query).every((term) => lower.includes(term)
+            || (term.length >= TYPO_MIN_LENGTH && lower.split(/[^a-z0-9]+/).some((word) => [-1, 0, 1]
+                .some((offset) => withinOneEdit(term, word.slice(0, term.length + offset))))));
     };
 
-    // The entries that match ``query``, best first: the group with the best match first, the best entries first within
-    // a group, page order between equals. An empty query keeps every entry in page order.
+    const named = (entry, query) => words(entry.text).join(" ") === words(query).join(" ");
+
+    // The entries that match ``query`` by name, second line or value, in page order; an entry named exactly what was
+    // typed goes first in its group, before the longer names that contain it (``Isaac-Lift-Franka``).
     const search = (list, query) => {
-        if (!words(query).length) {
-            return list;
+        const shown = list.filter((entry) => matches(query, `${entry.text} ${entry.description} ${entry.value}`));
+        const exact = shown.findIndex((entry) => named(entry, query));
+        if (exact > 0) {
+            shown.splice(shown.findIndex((entry) => entry.group === shown[exact].group), 0, ...shown.splice(exact, 1));
         }
-        const scored = list.map((entry) => ({entry, score: score(query, entry)})).filter((item) => item.score > 0);
-        const groupBest = new Map();
-        for (const {entry, score: value} of scored) {
-            groupBest.set(entry.group, Math.max(groupBest.get(entry.group) || 0, value));
-        }
-        const groups = [...groupBest.keys()];
-        return scored
-            .sort((a, b) => groupBest.get(b.entry.group) - groupBest.get(a.entry.group)
-                || groups.indexOf(a.entry.group) - groups.indexOf(b.entry.group)
-                || b.score - a.score
-                || a.entry.index - b.entry.index)
-            .map((item) => item.entry);
+        return shown;
     };
 
     // Sets the select's value as a user would, so the page's listeners run.
@@ -131,43 +74,36 @@
         }
     };
 
-    // Calls ``onChange`` once after the select changes: its options, or its value, which page scripts set directly
-    // without an event.
+    // Calls ``onChange`` when the select changes: its options, or its value, which page scripts set without an event.
     const watch = (select, onChange) => {
-        let queued = false;
-        const queue = () => {
-            if (!queued) {
-                queued = true;
-                queueMicrotask(() => {
-                    queued = false;
-                    onChange();
-                });
-            }
-        };
         for (const property of ["value", "selectedIndex"]) {
             const native = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, property);
             Object.defineProperty(select, property, {
-                configurable: true,
-                get() {
-                    return native.get.call(this);
-                },
+                get: native.get,
                 set(next) {
                     native.set.call(this, next);
-                    queue();
+                    onChange();
                 },
             });
         }
-        new MutationObserver(queue).observe(select, {childList: true, subtree: true, attributes: true});
-        select.addEventListener("change", queue);
+        new MutationObserver(onChange).observe(select, {childList: true, subtree: true, attributes: true});
     };
 
-    const node = (tag, className, attributes = {}) => {
-        const element = document.createElement(tag);
-        element.className = className;
-        for (const [name, value] of Object.entries(attributes)) {
-            element.setAttribute(name, value);
-        }
+    const node = (tag, className, attributes = {}, text = "") => {
+        const element = Object.assign(document.createElement(tag), {className, textContent: text});
+        Object.entries(attributes).forEach(([name, value]) => element.setAttribute(name, value));
         return element;
+    };
+
+    // One entry: a thumbnail, the name and a second line.
+    const entryNode = (entry, id) => {
+        const option = node("div", "select-picker-option", {id, role: "option"});
+        option.append(
+            ...(entry.image ? [node("img", "select-picker-thumb", {src: entry.image, alt: "", loading: "lazy"})] : []),
+            node("span", "select-picker-label", {}, entry.text),
+            node("span", "select-picker-detail", {}, entry.description),
+        );
+        return option;
     };
 
     const enhance = (select) => {
@@ -181,12 +117,12 @@
             "aria-autocomplete": "list",
             "aria-expanded": "false",
             "aria-controls": id,
-            "aria-label": select.getAttribute("aria-label") || select.labels[0]?.textContent.trim() || "",
+            "aria-label": select.getAttribute("aria-label") || "",
         });
         const list = node("div", "select-picker-list", {id, role: "listbox"});
         list.hidden = true;
         root.append(input, list);
-        select.classList.add("select-picker-native");
+        select.style.display = "none";
         select.before(root);
         let shown = [];
         let active = -1;
@@ -196,7 +132,7 @@
         const setActive = (index) => {
             list.querySelector("[aria-selected=true]")?.setAttribute("aria-selected", "false");
             active = index;
-            const option = index >= 0 ? list.children.namedItem(`${id}-${index}`) : null;
+            const option = index >= 0 ? document.getElementById(`${id}-${index}`) : null;
             input.setAttribute("aria-activedescendant", option ? option.id : "");
             if (option) {
                 // Scrolls the list, and only the list, to the entry.
@@ -206,24 +142,21 @@
             }
         };
 
-        // Lists the entries that match the box, under their group headings; the best match, or with an empty box the
-        // chosen entry, is active.
+        // Lists the entries that match the box, each group named by its heading so a screen reader announces it; the
+        // exact match, else the first, or with an empty box the chosen entry, is active.
         const render = () => {
-            shown = search(entries(select).filter((entry) => !entry.disabled), input.value);
-            const rows = shown.flatMap((entry, index) => {
-                const option = node("div", "select-picker-option", {id: `${id}-${index}`, role: "option"});
-                option.innerHTML = entryHTML(entry);
-                if (!entry.group || entry.group === shown[index - 1]?.group) {
-                    return [option];
-                }
-                const heading = node("div", "select-picker-group", {role: "presentation"});
-                heading.textContent = entry.group;
-                return [heading, option];
+            shown = search(entries(select), input.value);
+            const groups = [...new Set(shown.map((entry) => entry.group))].map((group, number) => {
+                const heading = `${id}-group-${number}`;
+                const box = node("div", "", group ? {role: "group", "aria-labelledby": heading} : {});
+                box.append(...(group ? [node("div", "select-picker-group", {id: heading}, group)] : []));
+                shown.forEach((entry, at) => entry.group === group && box.append(entryNode(entry, `${id}-${at}`)));
+                return box;
             });
-            const empty = node("div", "select-picker-empty");
-            empty.textContent = "No matches";
-            list.replaceChildren(...(rows.length ? rows : [empty]));
-            setActive(input.value ? Math.min(0, shown.length - 1) : shown.findIndex((e) => e.value === select.value));
+            list.replaceChildren(...(groups.length ? groups : [node("div", "select-picker-empty", {}, "No matches")]));
+            setActive(input.value
+                ? Math.max(0, shown.findIndex((entry) => named(entry, input.value)))
+                : shown.findIndex((entry) => entry.value === select.value));
         };
 
         const open = () => {

@@ -12,10 +12,6 @@
     font-size: 0.875rem;
 }
 
-.select-picker-native {
-    display: none !important;
-}
-
 .select-picker-input {
     box-sizing: border-box;
     width: 100%;
@@ -72,6 +68,9 @@
 }
 
 .select-picker-option {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
     padding: 0.4rem 0.5rem;
     border-radius: 4px;
     cursor: pointer;
@@ -87,34 +86,24 @@
     color: var(--pst-color-text-muted);
 }
 
-.select-picker-entry {
-    display: flex;
-    gap: 0.6rem;
-    align-items: center;
-    min-width: 0;
-}
-
 .select-picker-thumb {
-    flex: none;
+    grid-row: span 2;
     width: 3rem;
     height: 2.25rem;
+    margin-right: 0.6rem;
     object-fit: cover;
     border-radius: 4px;
     background: var(--pst-color-surface);
 }
 
-.select-picker-text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-}
-
 /* Task names that share a long prefix differ only at the end, so a name wraps rather than being cut short. */
 .select-picker-label {
+    grid-column: 2;
     overflow-wrap: anywhere;
 }
 
 .select-picker-detail {
+    grid-column: 2;
     color: var(--pst-color-text-muted);
     font-size: 0.8em;
 }
