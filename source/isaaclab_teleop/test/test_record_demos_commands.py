@@ -7,6 +7,7 @@
 
 import math
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -292,3 +293,14 @@ def test_instruction_display_logs_new_messages(caplog):
             "Current objective: stack",
             "Recorded 1 successful demonstrations.",
         ]
+
+
+def test_setup_output_directories_accepts_bare_file_name(monkeypatch, tmp_path):
+    """A bare dataset file name exports to the working directory without creating anything."""
+    from isaaclab_teleop.entrypoints import record_demos
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(record_demos, "args_cli", SimpleNamespace(dataset_file="dataset.hdf5"), raising=False)
+
+    assert record_demos.setup_output_directories() == ("", "dataset")
+    assert not any(tmp_path.iterdir())

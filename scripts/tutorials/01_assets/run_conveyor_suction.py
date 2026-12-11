@@ -90,7 +90,7 @@ def run_example(sim: sim_utils.SimulationContext) -> None:
         body_count_per_env=1,
         startup_duration_s=0.25,
     )
-    with closing(InteractiveScene(ConveyorSceneCfg(num_envs=1, env_spacing=1.0))) as scene:
+    with closing(InteractiveScene(ConveyorSceneCfg(num_envs=1, env_spacing=1.0), sim)) as scene:
         with closing(Conveyor(cfg, num_envs=scene.num_envs, sim=sim)) as conveyor:
             sim.reset()
             parcel, tool, suction = scene["parcel"], scene["tool"], scene["suction"]

@@ -453,7 +453,7 @@ def test_franka_ik_pose_abs(sim):
 
     # Create robot instance
     robot_cfg = replace(FRANKA_PANDA_HIGH_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
 
     # Create IK controller
     diff_ik_cfg = DifferentialIKControllerCfg(command_type="pose", use_relative_mode=False, ik_method="dls")
@@ -472,7 +472,7 @@ def test_ur10_ik_pose_abs(sim):
     # Create robot instance
     robot_cfg = replace(UR10_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     robot_cfg.spawn.rigid_props.disable_gravity = True
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
 
     # Create IK controller
     diff_ik_cfg = DifferentialIKControllerCfg(command_type="pose", use_relative_mode=False, ik_method="dls")

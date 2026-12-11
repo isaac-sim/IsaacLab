@@ -50,7 +50,7 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
                data-demo-physics="newton_mjwarp"
                data-demo-visualizers="newton,rerun,viser"
                data-demo-visualizers-newton-mjwarp="newton,rerun,viser"
-               data-demo-description="Animate an arm, biped, quadruped, dexterous hand, quadcopter, and rigid props in one deterministic scene.">
+               data-demo-description="Animate an arm, biped, quadruped, and dexterous hand alongside rigid props in one deterministic scene.">
          <img src="../../_static/demos/zoo.jpg" alt="Robots in the Isaac Lab Zoo demo" loading="lazy">
          <span>Zoo</span>
        </button>
@@ -252,7 +252,7 @@ Focused examples
          :width: 100%
          :alt: Three H2 Plus robots comparing cloth pulls in the Cloth Pull Challenge cantina.
 
-         Native Kit viewport with the three pull stations aligned and interior lighting enabled.
+         The three pull stations aligned, with interior lighting enabled.
 
       Three H2 Plus robots with SHARPA hands pull tablecloths at different speeds
       in the Cloth Pull Challenge cantina. Newton VBD simulates the cloth,
@@ -263,18 +263,6 @@ Focused examples
 
          uv run isaaclab example tablecloth --device cuda:0
 
-      Newton is the default visualizer. For the Isaac Sim RTX viewport,
-      install the ``isaacsim`` extra and select ``--visualizer kit``.
-
-      .. code-block:: bash
-
-         uv run --extra isaacsim isaaclab example tablecloth --device cuda:0 --visualizer kit
-
-      Kit videos: `five-speed overview
-      <https://github.com/user-attachments/assets/6a22e791-ed3c-4488-9853-6e8afdbcbcc2>`__
-      and `wider-side grasp and pull
-      <https://github.com/user-attachments/assets/27ac0365-e862-4d60-bd85-51f585a580d5>`__.
-
    .. grid-item-card:: Sharpa RJ45
 
       .. _sharpa-rj45-example:
@@ -283,7 +271,7 @@ Focused examples
          :width: 100%
          :alt: A SHARPA hand holding a green RJ45 connector at a GB300 switch port.
 
-         Kit preview with optional GB300 rack visuals.
+         Preview with optional GB300 rack visuals.
 
       A scripted Rizon 4s and SHARPA hand insert, release, regrasp and extract an
       RJ45 connector in one continuous simulation. The non-RL manager-based
@@ -293,7 +281,7 @@ Focused examples
 
          uv run isaaclab example sharpa-rj45
 
-      The Newton visualizer displays one GB300 rack; ``--viz kit`` and a Newton window that starts in RTX
-      (``initial_renderer="rtx"``) load the full render-only data center without adding physics geometry.
+      The Newton visualizer displays one GB300 rack; a Newton window that starts in RTX
+      (``initial_renderer="rtx"``) loads the full render-only data center without adding physics geometry.
       Requires the external Rizon/SHARPA robot asset bundle; see the
       :download:`asset and recording setup <../../../source/isaaclab_tasks/isaaclab_tasks/contrib/gb300_sharpa_insertion/README.md>`.

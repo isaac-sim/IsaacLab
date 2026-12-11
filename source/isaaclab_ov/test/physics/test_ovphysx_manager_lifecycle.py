@@ -397,7 +397,6 @@ def _retained_binding_script() -> str:
         sim.backend_manager.register_callback(
             lambda _payload: print("OVPHYSX_STOP", flush=True),
             PhysicsEvent.STOP,
-            wrap_weak_ref=False,
         )
         cube_cfg = sim_utils.CuboidCfg(
             size=(0.5, 0.5, 0.5),
@@ -445,7 +444,8 @@ def _device_sequence_script(devices: tuple[str, ...]) -> str:
                             mass_props=sim_utils.MassPropertiesCfg(mass=1.0),
                             collision_props=sim_utils.CollisionBaseCfg(),
                         ),
-                    )
+                    ),
+                    sim,
                 )
                 sim.reset()
 
@@ -494,6 +494,67 @@ def _assert_no_atexit_errors(output: str) -> None:
     assert "ATEXIT_UNRAISABLE" not in output, output[-8000:]
     assert "Exception ignored in atexit callback" not in output, output[-8000:]
     assert "Error in atexit._run_exitfuncs" not in output, output[-8000:]
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _CPU_DEVICES, reason="Requires a selected CPU test device")
+def test_live_ovd_recording(tmp_path):
+    """The startup setting controls live recording, and simulation continues after capture stops."""
+    capture = tmp_path / "live.ovd"
+    script = textwrap.dedent(
+        """
+        from contextlib import closing
+        from unittest.mock import patch
+
+        import ovphysx
+        import pytest
+        from pxr import UsdGeom, UsdPhysics
+        from isaaclab.sim import SimulationCfg, build_simulation_context
+        from isaaclab_ov.physics import OvPhysxBackendCfg, OvPhysxCfg
+        from isaaclab_ov.physics.ovphysx_manager import OvPhysxBackend
+
+        for physics in (OvPhysxCfg(), OvPhysxCfg(ovd_recording_capable=True), OvPhysxCfg(ovd_recording_capable=False)):
+            physics.cooked_collider_cache_dir = cache
+            with build_simulation_context(sim_cfg=SimulationCfg(device="cpu", physics=physics)) as sim:
+                cube = UsdGeom.Cube.Define(sim.stage, "/World/Cube")
+                cube.AddTranslateOp().Set((0, 0, 2))
+                UsdPhysics.RigidBodyAPI.Apply(cube.GetPrim())
+                UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
+                sim.reset()
+                sim.step(render=False)
+                manager = sim.backend_manager
+                physx = manager.get_physx_instance()
+                if physics.ovd_recording_capable is not True:
+                    disabled = ovphysx.OmniPvdDestination.file(f"{capture}.{physics.ovd_recording_capable}.ovd")
+                    with pytest.raises(RuntimeError):
+                        physx.start_recording(disabled)
+                    continue
+
+                default = OvPhysxBackendCfg(device="cpu", cooked_collider_cache_dir=cache)
+                with patch.object(ovphysx, "PhysX", wraps=ovphysx.PhysX) as constructor:
+                    with pytest.raises(RuntimeError, match="cannot change after instance creation"):
+                        sim.get_or_create_backend(default.replace(ovd_recording_capable=False))
+                    constructor.assert_not_called()
+                physx.start_recording(ovphysx.OmniPvdDestination.file(capture))
+                for _ in range(3):
+                    sim.step(render=False)
+                physx.stop_recording()
+                stopped_at = manager.get_simulation_time()
+                sim.step(render=False)
+                assert manager.get_simulation_time() > stopped_at
+            # A live owner permits both a matching request and an inherited setting before stage attachment.
+            capable = default.replace(ovd_recording_capable=True)
+            with closing(OvPhysxBackend(capable)):
+                for peer in (capable, default):
+                    with closing(OvPhysxBackend(peer)):
+                        assert ovphysx.get_global_config(ovphysx.GlobalConfigKey.OVD_RECORDING_CAPABLE)
+        """
+    )
+    paths = f"capture = {str(capture)!r}\ncache = {str(tmp_path / 'cache')!r}\n"
+    completed, output = _run_child(paths + script)
+    assert completed.returncode == 0, output[-8000:]
+    _assert_no_atexit_errors(output)
+    assert capture.stat().st_size > 0
 
 
 def test_retained_binding_preserves_uncaught_failure_exit_status():
@@ -790,7 +851,8 @@ def test_physics_readiness_preserves_priorities_and_stage_writes_across_resets(m
                         rigid_props=[sim_utils.UsdPhysicsRigidBodyCfg()],
                         collision_props=[sim_utils.UsdPhysicsCollisionCfg()],
                     ),
-                )
+                ),
+                sim,
             )
         ]
         events = []
@@ -842,7 +904,7 @@ def test_physics_readiness_preserves_priorities_and_stage_writes_across_resets(m
 
         # Adding an isolated render stage cannot change physics ownership or readiness order.
         sim.get_or_create_backend(OvstageBackendCfg(scene_key=1))
-        consumers.append(RigidObject(RigidObjectCfg(prim_path="/World/Cube", spawn=None)))
+        consumers.append(RigidObject(RigidObjectCfg(prim_path="/World/Cube", spawn=None), sim))
         for rebuild in (False, True):
             events.clear()
             if rebuild:
@@ -905,7 +967,7 @@ def test_warmup_collects_clone_receipt_before_model_init(
     sim.stage = stage
     sim.cfg = SimpleNamespace(
         physics_prim_path="/World/PhysicsScene",
-        physics=SimpleNamespace(cooked_collider_cache_dir=None, legacy_joint_friction_replacements={}),
+        physics=SimpleNamespace(cooked_collider_cache_dir=None),
         dt=1.0 / 60.0,
         enable_scene_query_support=False,
     )

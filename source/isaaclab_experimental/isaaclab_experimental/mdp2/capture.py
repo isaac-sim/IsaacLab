@@ -18,6 +18,7 @@ import warp as wp
 from isaaclab.utils.warp import ProxyArray
 
 from .compiled import MDP, MDPState, Transition
+from .config import FieldSelector
 from .plan import Call
 
 
@@ -49,7 +50,7 @@ class CapturedMDP:
         transition: Transition,
         actions: ProxyArray,
         mask: ProxyArray,
-        commit: Callable[[], None] | None = None,
+        commit: Callable[[frozenset[FieldSelector]], None] | None = None,
     ) -> None:
         self.mdp = mdp
         self.num_graphs = 0  # CUDA graphs replayed by one call of each runtime function, summed over the functions

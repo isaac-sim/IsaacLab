@@ -69,6 +69,8 @@ def test_solver_kwargs_include_configured_options_and_newton_deterministic_mode(
     assert parallel_kwargs["use_parallel_streams"] is True
     assert parallel_kwargs["parallel_tree"] is True
     assert steel_kwargs["parallel_tree"] is False
+    mjwarp_kwargs = solver_kwargs(SolverMuJoCo, MJWarpSolverCfg(), wp.DeterministicMode.GPU_TO_GPU)
+    assert mjwarp_kwargs["kinematic_root_mode"] == "mocap"
 
 
 @pytest.mark.parametrize(
@@ -130,12 +132,13 @@ def test_replicated_joint_properties_follow_schema_precedence(monkeypatch, solve
     physics_cfg = NewtonCfg(solver_cfg=solver_cfg, load_visual_shapes=False)
     sim = object.__new__(SimulationContext)
     sim.cfg = SimpleNamespace(physics=physics_cfg, physics_prim_path="/physicsScene", device="cpu")
+    sim.stage = stage
     sim.backend_manager, sim._backend_registry = NewtonManager(physics_cfg), []
     sim.backend_manager._sim, sim.backend_manager._device = sim, "cpu"
     monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
 
     builder, _ = newton_physics_replicate(
-        stage=stage,
+        sim=sim,
         sources=(root_path,),
         destinations=("/World/envs/env_{}/robot",),
         env_ids=np.array([0], dtype=np.int64),

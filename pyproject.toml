@@ -45,7 +45,7 @@ dependencies = [
     "gymnasium>=1.2.0",
     "trimesh>=4.6.8",  # lower bound inherited from newton[importers]
     "pyglet>=2.1.6,<3",
-    "transformers==5.10.4",
+    "transformers==5.17.0",
     "einops",
     "warp-lang==1.20.0",
     "warp-nn>=0.5.0",
@@ -77,8 +77,8 @@ dependencies = [
     "tensordict>=0.10.0",
     "numba>=0.63.1",
     # ----- rl utilities -----
-    # rc2 is the tested floor for ConfigStore replace=True; switch to stable 1.4 when released.
-    "hydra-core>=1.4.0rc2",
+    # rc2 added ConfigStore replace=True and rc3 the instantiate() security fix; switch to stable 1.4 when released.
+    "hydra-core>=1.4.0rc3",
     "h5py>=3.15.0",
     "packaging",
     "rich",
@@ -87,7 +87,7 @@ dependencies = [
     "rsl-rl-lib-extras==6.1.0.0",
     "gitpython>=3.2.1",  # used by RL training and experiment logging
     # ----- newton (default physics engine) -----
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@ff283c1ce2279bbcb2a021974d0fe3867e014c97",
+    "newton[sim]==1.9.0",
     # Import and mesh-processing packages used by Newton, including the ones that honoring
     # USD-authored ``physics:approximation`` requires. Keep these explicit instead of selecting
     # newton[importers], whose standalone USD dependency would overlap with usd-exchange.
@@ -233,7 +233,7 @@ rlinf = [
     "pandas",
 ]
 leapp = [
-    "leapp @ git+https://github.com/nvidia-isaac/leapp.git@e43b3645edf66f34217ecafd26a11e56f7ac7870",
+    "leapp==0.9.0",
 ]
 # Foveated camera sensors.
 fovi = [
@@ -256,7 +256,7 @@ torchvision = "0.26.0"
 ovphysx = "0.8.1.45833638316"
 ovrtx = "0.7.0.1794596436"
 ovstage = "0.4.0.1794520352"
-newton = "1.9.0rc1"
+newton = "1.9.0"
 warp = "1.20.0"
 
 [tool.ruff]
@@ -447,8 +447,8 @@ override-dependencies = [
     # Isaac Sim 6.2 pins MuJoCo and MuJoCo Warp 3.12; align them with Newton 4.1.
     "mujoco~=4.1.0",
     "mujoco-warp~=4.1.0",
-    "newton[sim] @ git+https://github.com/newton-physics/newton.git@ff283c1ce2279bbcb2a021974d0fe3867e014c97 ; extra != 'optix'",
-    "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@ff283c1ce2279bbcb2a021974d0fe3867e014c97 ; extra == 'optix'",
+    "newton[sim]==1.9.0 ; extra != 'optix'",
+    "newton[sim,optix]==1.9.0 ; extra == 'optix'",
     # Force the Newton-matched schemas over isaacsim's ==0.2.0 pin.
     "newton-usd-schemas>=0.9.0",
     # isaacsim-asset-isolated and isaacsim-robot-schema 6.2 pin usd-exchange ==2.3.0.
@@ -481,6 +481,7 @@ package = false
 egl-probe = { CMAKE_POLICY_VERSION_MINIMUM = "3.5" }
 
 [tool.uv.sources]
+leapp = { index = "pypi-public" }
 newton-neural = { index = "pypi-public" }
 ovstorage = { index = "pypi-public" }
 ovphysx = { index = "pypi-public" }

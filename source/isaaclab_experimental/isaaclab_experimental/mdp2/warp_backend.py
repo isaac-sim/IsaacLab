@@ -202,13 +202,18 @@ def _apply_action_term(code: Fusion, op: TermOp, mdp: MDP) -> None:
         code.world(*_under(_active(code, op), _call(code, op, op.compute)), writes=writes)
         return
 
+    # Warp does not slice an empty range of columns, so a term of no columns gets an empty action of its own.
+    no_columns = None
+    if op.columns.start == op.columns.stop and not op.torch_hooks:
+        no_columns = wp.zeros((mdp.num_worlds, 0), dtype=wp.float32, device=mdp.device)
+
     def run(call: Call) -> None:
         # Torch hooks get Torch views, and hooks that launch kernels Warp ones.
         views = "torch" if op.torch_hooks else "warp"
         active = None if op.active_key is None else call.state.arrays[op.active_key]
         arguments = {
             **call.state.arguments[op.name],
-            "action": getattr(call.actions, views)[:, op.columns],
+            "action": getattr(call.actions, views)[:, op.columns] if no_columns is None else no_columns,
             "mask": None if active is None else getattr(active, views),
         }
         op.compute(**hook_arguments(op.compute, arguments))
@@ -351,7 +356,7 @@ def _emit(code: Fusion, mdp: MDP, steps: Iterable[Step], stepping: bool = False)
             case StepKind.RESET_STATE:
                 _reset_state(code, op, active)
             case StepKind.COMMIT:
-                code.call(lambda call: call.commit(), step.capturable)
+                code.call(lambda call, writes=step.writes: call.commit(writes), step.capturable)
 
 
 def _reset_state(code: Fusion, op: TermOp, conditions: Sequence[str]) -> None:
@@ -411,11 +416,13 @@ def _compute(code: Fusion, mdp: MDP, op: TermOp, conditions: Sequence[str] = (),
             code.world(*_under(conditions, *lines), writes=[*writes, *_computed_state(op)])
         case Phase.REWARDS:
             weights = _array(code, "reward_weights", wp.array2d(dtype=wp.float32))
-            scale = f"{weights}[world, {op.index}] * {code.constant(float, mdp.step_dt)}"
+            reward = f"{weights}[world, {op.index}] * {code.constant(float, mdp.step_dt)} * {_value(code, mdp, op)}"
             if op.scale is not None:
-                scale = f"{scale} * {_array(code, op.scale, wp.array(dtype=wp.float32))}[world]"
+                # A zero scale gates the term out, even where its value is not finite.
+                scale = f"{_array(code, op.scale, wp.array(dtype=wp.float32))}[world]"
+                reward = f"wp.where({scale} == 0.0, 0.0, {scale} * {reward})"
             rewards = _result(code, "rewards")
-            lines = [f"reward = {scale} * {_value(code, mdp, op)}", f"{rewards}[world] = {rewards}[world] + reward"]
+            lines = [f"reward = {reward}", f"{rewards}[world] = {rewards}[world] + reward"]
             writes = ["rewards"]
             if mdp.diagnostics:
                 terms = _result(code, "reward_terms")

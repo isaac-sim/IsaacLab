@@ -12,9 +12,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
+from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
+from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 from isaaclab_experimental.mdp2 import MISSING, Backend, Observation, ObservationGroup, TaskCfg
 from isaaclab_experimental.mdp2.config import group_terms
@@ -78,6 +80,8 @@ class MDP2EnvCfg:
     # Debug: before building, step the task this many times uncaptured and captured, and raise where they differ,
     # naming the value; see verify_capture. 0 to skip.
     verify_capture: int = 0
+    # Videos to record, on the host after each step; the cameras they record render in every step
+    video_recorders: list[VideoRecorderCfg] = []
 
 
 @configclass
@@ -95,7 +99,9 @@ class MDP2RLEnvCfg(MDP2EnvCfg):
     # time limit; holds budget * time-limit steps * 12 bytes per repeating task.
     record_episode_events: bool = False
     log_dir: str | None = None  # Set by the training scripts
-    video_recorders: list = []  # Not supported yet; kept for the training scripts
+    # Images of scene cameras that loggers read, by tag, see MDP2RLEnv.read_images
+    images: dict[str, ImageViewCfg] = {}
+    image_interval: int = 2000  # Control steps between the images that loggers read
 
     def play_mode(self) -> None:
         """Adjust the configuration for playing a trained policy, as MDP1 does: at most 50 worlds, and observations

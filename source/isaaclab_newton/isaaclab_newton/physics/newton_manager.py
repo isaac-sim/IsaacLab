@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import weakref
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -21,7 +22,8 @@ from newton.solvers import SolverBase
 from pxr import UsdGeom
 
 import isaaclab.cloner as cloner
-from isaaclab.physics import CallbackHandle, PhysicsEvent, PhysicsManager
+from isaaclab.physics import OwnedCallback, PhysicsEvent, PhysicsManager
+from isaaclab.physics.collision_filter import CollisionFilter
 from isaaclab.scene_data import SceneDataBackend, SceneDataProvider
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.string import resolve_matching_names
@@ -78,6 +80,7 @@ class NewtonManager(PhysicsManager):
     def __init__(self, cfg: NewtonCfg):
         super().__init__(cfg)
         self._cfg: NewtonCfg = cfg
+        self.collision_filter: CollisionFilter | None = None
         self.builder: ModelBuilder | None = None
         """Shared construction builder, acquired at :meth:`initialize` and kept across hard resets."""
         self.backend: NewtonBackend | None = None
@@ -115,6 +118,9 @@ class NewtonManager(PhysicsManager):
         if not prim.AddAppliedSchema("PhysicsDeformableBodyAPI"):
             raise RuntimeError(f"Failed to set deformable body API on prim '{prim.GetPath().pathString}'.")
 
+    def apply_collision_filter(self, plan, policy: CollisionFilter | None) -> None:
+        self.collision_filter = policy
+
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the manager with simulation context.
 
@@ -139,21 +145,23 @@ class NewtonManager(PhysicsManager):
         Args:
             soft: If True, skip full reinitialization.
         """
+        self.end_freed_owners()
         if not soft:
-            self._close_backend()
+            self._close_backend(self._sim)
             self.start_simulation()
             self.initialize_solver()
 
-    def _close_backend(self, *, dispatch_stop: bool = True) -> None:
-        """Stop consumers, drop their views, and close the backend."""
+    def _close_backend(self, sim: SimulationContext, *, dispatch_stop: bool = True) -> None:
+        """Stop consumers, drop their views, and close the backend, which ``sim`` holds."""
         backend = self.backend
         if backend is None:
             return
         if dispatch_stop:
             self.dispatch_event(PhysicsEvent.STOP)
         self.views.clear()
+        self._imu_sensors = []
         self.backend = None
-        SimulationContext.instance().close_backend(backend)
+        sim.close_backend(backend)
 
     def forward(self) -> None:
         """Update articulation kinematics without stepping physics; see :meth:`NewtonBackend.forward`."""
@@ -185,6 +193,10 @@ class NewtonManager(PhysicsManager):
         the solver supports capture."""
         return self.backend is not None and self.backend.capture is not None
 
+    def supports_write_capture(self) -> bool:
+        """Whether a CUDA graph can record the assets' masked state writes: they launch kernels on Newton's state."""
+        return True
+
     def capture(self, fn: Callable[[], None]) -> Any:
         """Record ``fn`` as the physics step is captured: relaxed, on a stream of its own, while Kit renders."""
         if not self.supports_step_capture():
@@ -196,6 +208,7 @@ class NewtonManager(PhysicsManager):
         sim = self._sim
         if sim is None or not sim.is_playing():
             return 0
+        self.end_freed_owners()
         self.backend.step()
         steps = self.after_replay(1)
         return 0 if self.backend.device.is_capturing else steps
@@ -212,24 +225,15 @@ class NewtonManager(PhysicsManager):
 
     def close(self) -> None:
         """Clean up Newton physics resources."""
+        sim = self._sim  # The base class lets go of the simulation, which holds the backend
         super().close()
+        self._close_backend(sim, dispatch_stop=False)
         self.clear()
         self.builder = None
 
     def get_scene_data_backend(self) -> SceneDataBackend | None:
         """Return the SceneDataBackend for the SceneDataProvider."""
         return self._scene_data_backend
-
-    def register_callback(
-        self,
-        callback: Callable,
-        event: PhysicsEvent,
-        order: int = 0,
-        name: str | None = None,
-        wrap_weak_ref: bool = True,
-    ) -> CallbackHandle:
-        """Register a callback. Passes event to parent class."""
-        return super().register_callback(callback, event, order, name, wrap_weak_ref)
 
     def get_physics_sim_view(self) -> list:
         """Return the registered articulation views."""
@@ -241,9 +245,12 @@ class NewtonManager(PhysicsManager):
 
     def clear(self):
         """Clear all Newton-specific state (callbacks cleared by super().close())."""
-        self._close_backend(dispatch_stop=False)
+        self._close_backend(self._sim, dispatch_stop=False)
         self._decimation = 1
-        self._requested_solver_observables: dict[object, set[str]] = {}
+        # solver-output requests by owner; the owner is referenced weakly, so a removed asset or sensor is freed
+        self._requested_solver_observables: list[tuple[weakref.ref, set[str]]] = []
+        # IMU sensors by owner, which end together with the owner's request for the outputs they read
+        self._imu_sensors: list[tuple[weakref.ref, SensorIMU]] = []
         self._handled_actions: tuple[ActionManager, InteractiveScene] | None = None
         # Site requests and replication outputs survive hard resets.
         # (body_pattern, xform floats) -> (label, transform)
@@ -504,7 +511,7 @@ class NewtonManager(PhysicsManager):
             backend.init_solver(
                 None if plan is None else plan.env_template,
                 relaxed_capture=self._relaxed_capture,
-                observable_kinds=set().union(*self._requested_solver_observables.values()),
+                observable_kinds=set().union(*(kinds for _, kinds in self._requested_solver_observables)),
                 initial_body_variants=() if self._clone is None else self._clone.initial_body_variants,
             )
         if self._handled_actions is not None:
@@ -543,23 +550,69 @@ class NewtonManager(PhysicsManager):
     def request_solver_observables(self, *kinds: str, owner: object) -> None:
         """Request an owner's solver outputs before initialization; requests survive hard resets.
 
-        Release the request with :meth:`release_solver_observables` when its consumer closes.
+        The manager references the owner weakly. The request ends when the owner is freed or deregistered, or earlier
+        through :meth:`release_solver_observables` when its consumer closes.
         """
         if self.backend is not None and self.backend.solver is not None:
             raise RuntimeError("Request solver observables before the first simulation reset.")
-        self._requested_solver_observables[owner] = set(kinds)
+        requests = [(ref, kinds) for ref, kinds in self._requested_solver_observables if ref() is not owner]
+        self._requested_solver_observables = [*requests, (self._owner_ref(owner), set(kinds))]
 
     def release_solver_observables(self, owner: object) -> None:
-        """Remove an owner's requests and invalidate the step graph if the active outputs change.
+        """Remove an owner's requests and invalidate the step graph if the active outputs change."""
+        requests = [(ref, kinds) for ref, kinds in self._requested_solver_observables if ref() is not owner]
+        if len(requests) != len(self._requested_solver_observables):
+            self._requested_solver_observables = requests
+            self._select_solver_observables()
+
+    def end_freed_owners(self) -> None:
+        """End the registrations of freed owners, except while a step is captured; the next step ends them then."""
+        if self._owners_freed and (self.backend is None or not self.backend.device.is_capturing):
+            super().end_freed_owners()
+
+    def _end_registrations(self, ends: Callable[[weakref.ref], bool]) -> None:
+        """Also end the step hooks, IMU sensors and solver-output requests of the selected owners.
+
+        An owner's IMU sensors end together with its request for the outputs they read. Outputs are selected again
+        only when a request ended, and the step graph is captured again only when a hook or sensor ended.
+        """
+        super()._end_registrations(ends)
+        requests = [(ref, kinds) for ref, kinds in self._requested_solver_observables if not ends(ref)]
+        requests_ended = len(requests) != len(self._requested_solver_observables)
+        self._requested_solver_observables = requests
+        backend = self.backend
+        if backend is None:
+            return
+        ended_sensors = [sensor for ref, sensor in self._imu_sensors if ends(ref)]
+        self._imu_sensors = [(ref, sensor) for ref, sensor in self._imu_sensors if not ends(ref)]
+        backend.imu_sensors[:] = [sensor for sensor in backend.imu_sensors if sensor not in ended_sensors]
+        graph_changed = bool(ended_sensors)
+        for hooks in (
+            backend.solver_init_callbacks,
+            backend.pre_actuator_callbacks,
+            backend.post_actuator_callbacks,
+            backend.state_force_callbacks,
+            backend.post_solver_substep_callbacks,
+            backend.post_step_callbacks,
+        ):
+            kept = [hook for hook in hooks if hook.owner_ref is None or not ends(hook.owner_ref)]
+            if len(kept) != len(hooks):
+                hooks[:] = kept
+                graph_changed = True
+        if requests_ended:
+            self._select_solver_observables()
+        if graph_changed:
+            backend.invalidate_graph()
+
+    def _select_solver_observables(self) -> None:
+        """Select the outputs the live requests need; changing them invalidates the step graph.
 
         Retained outputs keep their allocated arrays.
         """
-        if self._requested_solver_observables.pop(owner, None) is None:
-            return
         backend = self.backend
         if backend is None or backend.solver_observables is None:
             return
-        kinds = set().union(*self._requested_solver_observables.values())
+        kinds = set().union(*(kinds for _, kinds in self._requested_solver_observables))
         if kinds == backend.solver_observables.kinds:
             return
         backend.solver_observables = backend.solver_observables.select(kinds) if kinds else None
@@ -582,74 +635,99 @@ class NewtonManager(PhysicsManager):
 
     def get_scene_data_provider(self) -> SceneDataProvider:
         """Return the active scene data provider."""
-        return SimulationContext.instance().get_scene_data_provider()
+        return self._sim.get_scene_data_provider()
 
     def activate_newton_actuator_path(self) -> None:
         """Run the model's Newton actuators inside the step; see :meth:`NewtonBackend.activate_actuators`."""
         self.backend.activate_actuators()
 
-    def register_solver_init_callback(self, callback: Callable[[], None]) -> None:
-        """Append a one-shot hook invoked once the solver exists, before the initial FK and any graph capture."""
-        self.backend.solver_init_callbacks.append(callback)
+    def _hook(self, callback: Callable, owner: object | None) -> OwnedCallback:
+        """Return ``callback`` as a step hook that ends with ``owner``; see :class:`~isaaclab.physics.OwnedCallback`."""
+        return OwnedCallback(callback, self._owner_ref(owner))
+
+    @staticmethod
+    def _unhook(hooks: list[OwnedCallback], callback: Callable) -> bool:
+        """Remove ``callback``'s hooks from ``hooks`` and return whether it was registered."""
+        kept = [hook for hook in hooks if hook.callback != callback]
+        removed = len(kept) != len(hooks)
+        hooks[:] = kept
+        return removed
+
+    def register_solver_init_callback(self, callback: Callable[[], None], *, owner: object | None = None) -> None:
+        """Append a one-shot hook invoked once the solver exists, before the initial FK and any graph capture.
+
+        With an ``owner``, the hook ends with it; see :class:`~isaaclab.physics.OwnedCallback`.
+        """
+        self.backend.solver_init_callbacks.append(self._hook(callback, owner))
 
     def unregister_solver_init_callback(self, callback: Callable[[], None]) -> None:
         """Remove a pending one-shot solver initialization hook, if still registered."""
-        if self.backend is not None and callback in self.backend.solver_init_callbacks:
-            self.backend.solver_init_callbacks.remove(callback)
+        if self.backend is not None:
+            self._unhook(self.backend.solver_init_callbacks, callback)
 
-    def register_pre_actuator_callback(self, callback: Callable[[], None]) -> None:
+    def register_pre_actuator_callback(self, callback: Callable[[], None], *, owner: object | None = None) -> None:
         """Append a hook invoked before the Newton actuators of every physics step.
 
         Each callback is recorded into the captured step, so it must be graph-safe; see
-        :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph`. Hard resets discard these hooks; register them
-        again when the new model is ready.
+        :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph`. With an ``owner``, the hook ends with it; see
+        :class:`~isaaclab.physics.OwnedCallback`. Hard resets discard hooks; register them again when the new model is
+        ready.
         """
-        self.backend.pre_actuator_callbacks.append(callback)
+        self.backend.pre_actuator_callbacks.append(self._hook(callback, owner))
         self.backend.invalidate_graph()
 
-    def register_post_actuator_callback(self, callback: Callable[[], None]) -> None:
+    def register_post_actuator_callback(self, callback: Callable[[], None], *, owner: object | None = None) -> None:
         """Append a hook invoked after the Newton actuators of every physics step.
 
         Each callback is recorded into the captured step right after the Newton actuators and before the solver
         substeps, so its writes to ``state``/``control`` are visible to the integrator on the same iteration, and it
         must be graph-safe; see :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph`. Callbacks fire in
-        registration order. Hard resets discard these hooks; register them again when the new model is ready.
+        registration order. With an ``owner``, the hook ends with it; see :class:`~isaaclab.physics.OwnedCallback`.
+        Hard resets discard hooks; register them again when the new model is ready.
         """
-        self.backend.post_actuator_callbacks.append(callback)
+        self.backend.post_actuator_callbacks.append(self._hook(callback, owner))
         self.backend.invalidate_graph()
 
-    def register_state_force_callback(self, callback: Callable[[State], None]) -> None:
+    def register_state_force_callback(self, callback: Callable[[State], None], *, owner: object | None = None) -> None:
         """Register a graph-safe callback that applies forces before every solver substep.
 
-        See :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph` for what graph-safe requires. Hard resets
-        discard these hooks; register them again when the new model is ready.
+        See :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph` for what graph-safe requires. With an ``owner``,
+        the hook ends with it; see :class:`~isaaclab.physics.OwnedCallback`. Hard resets discard hooks; register them
+        again when the new model is ready.
 
         Args:
             callback: Function that adds forces [N, N·m] to the provided state.
+            owner: Object whose lifetime the hook follows.
         """
-        if callback not in self.backend.state_force_callbacks:
-            self.backend.state_force_callbacks.append(callback)
+        hooks = self.backend.state_force_callbacks
+        if not any(hook.callback == callback for hook in hooks):
+            hooks.append(self._hook(callback, owner))
             self.backend.invalidate_graph()
 
     def unregister_state_force_callback(self, callback: Callable[[State], None]) -> None:
         """Remove a force callback and invalidate Newton's cached step graphs."""
         backend = self.backend
-        if backend is not None and callback in backend.state_force_callbacks:
-            backend.state_force_callbacks.remove(callback)
+        if backend is not None and self._unhook(backend.state_force_callbacks, callback):
             backend.invalidate_graph()
 
     def register_post_solver_substep_callback(
-        self, callback: Callable[[Contacts | None, SolverBase.Observables | None, State, float], None]
+        self,
+        callback: Callable[[Contacts | None, SolverBase.Observables | None, State, float], None],
+        *,
+        owner: object | None = None,
     ) -> None:
         """Register a graph-safe hook after each solve, before state swapping and force clearing.
 
-        Hard resets discard these hooks; register them again when the new model is ready.
+        With an ``owner``, the hook ends with it; see :class:`~isaaclab.physics.OwnedCallback`. Hard resets discard
+        hooks; register them again when the new model is ready.
 
         Args:
             callback: Function receiving contacts, observables, output state and substep duration [s].
+            owner: Object whose lifetime the hook follows.
         """
-        if callback not in self.backend.post_solver_substep_callbacks:
-            self.backend.post_solver_substep_callbacks.append(callback)
+        hooks = self.backend.post_solver_substep_callbacks
+        if not any(hook.callback == callback for hook in hooks):
+            hooks.append(self._hook(callback, owner))
             self.backend.invalidate_graph()
 
     def unregister_post_solver_substep_callback(
@@ -657,24 +735,23 @@ class NewtonManager(PhysicsManager):
     ) -> None:
         """Remove a post-solve callback and invalidate Newton's cached step graphs."""
         backend = self.backend
-        if backend is not None and callback in backend.post_solver_substep_callbacks:
-            backend.post_solver_substep_callbacks.remove(callback)
+        if backend is not None and self._unhook(backend.post_solver_substep_callbacks, callback):
             backend.invalidate_graph()
 
-    def register_post_step_callback(self, callback: Callable[[], None]) -> None:
+    def register_post_step_callback(self, callback: Callable[[], None], *, owner: object | None = None) -> None:
         """Append a hook invoked once per :meth:`step`, after the last solver substep and before sensors update.
 
         The hook reflects the state after all decimation iterations of the step. Callbacks must be graph-safe because
         they are recorded into the captured step; see :attr:`~isaaclab_newton.physics.NewtonCfg.use_cuda_graph`.
-        Hard resets discard these hooks; register them again when the new model is ready.
+        With an ``owner``, the hook ends with it; see :class:`~isaaclab.physics.OwnedCallback`. Hard resets discard
+        hooks; register them again when the new model is ready.
         """
-        self.backend.post_step_callbacks.append(callback)
+        self.backend.post_step_callbacks.append(self._hook(callback, owner))
         self.backend.invalidate_graph()
 
     def unregister_post_step_callback(self, callback: Callable[[], None]) -> None:
         """Remove a post-step callback; removing an absent callback is a no-op."""
-        if self.backend is not None and callback in self.backend.post_step_callbacks:
-            self.backend.post_step_callbacks.remove(callback)
+        if self.backend is not None and self._unhook(self.backend.post_step_callbacks, callback):
             self.backend.invalidate_graph()
 
     def set_decimation(self, decimation: int) -> None:
@@ -733,6 +810,8 @@ class NewtonManager(PhysicsManager):
             verbose,
         )
 
-    def add_imu_sensor(self, sites: list[int]) -> SensorIMU:
-        """Add an IMU sensor at sites; see :meth:`NewtonBackend.add_imu_sensor`."""
-        return self.backend.add_imu_sensor(sites)
+    def add_imu_sensor(self, sites: list[int], *, owner: object) -> SensorIMU:
+        """Add an IMU sensor at sites that ends with ``owner``; see :meth:`NewtonBackend.add_imu_sensor`."""
+        sensor = self.backend.add_imu_sensor(sites)
+        self._imu_sensors.append((self._owner_ref(owner), sensor))
+        return sensor

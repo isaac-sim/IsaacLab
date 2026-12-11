@@ -3,6 +3,62 @@ Changelog
 
 .. towncrier release notes start
 
+13.2.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_to_terminal` to print all native OVRTX messages to the
+  terminal.
+* Added scene collision-group compilation to full-stage OVPhysX imports. Isolation-only scenes retain
+  native environment IDs and USD groups, including heterogeneous cloning. A scene collision filter, or
+  authored groups combined with environment isolation, selects full-stage import and logs a warning.
+* Added :attr:`~isaaclab_ov.physics.OvPhysxBackendCfg.use_environment_ids` to select native GPU clone IDs for
+  environment isolation.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed the OVPhysX assets and sensors and the ``OVRTXLidar`` sensor to take the
+  simulation they belong to as a required constructor argument, ``Articulation(cfg, sim)``.
+* Changed the render product split search to log a warning after each failed try of the first frame. A try can take
+  many seconds, so the warning says that the renderer errors before it are expected and names the layout that the
+  search tries next. The warning after a successful split no longer repeats the failure.
+* Changed the OVRTX renderer to print only fatal native messages to the terminal. The other messages stay in the log
+  file at :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_file_path`, which the error about a failed frame and the
+  warning about smaller render products name.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated :class:`~isaaclab_ov.sim.schemas.PhysxFixedTendonPropertiesCfg` and its ``FixedTendonPropertiesCfg``
+  alias in favor of :class:`~isaaclab_ov.sim.schemas.PhysxTendonAxisRootCfg` in the spawner's
+  ``fixed_tendons_props`` slot. They will be removed in 3.2.
+* Deprecated :class:`~isaaclab_ov.sim.schemas.PhysxSpatialTendonPropertiesCfg` and its
+  ``SpatialTendonPropertiesCfg`` alias in favor of :class:`~isaaclab_ov.sim.schemas.PhysxTendonAttachmentRootCfg`
+  in the spawner's ``spatial_tendons_props`` slot. They will be removed in 3.2.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``OvPhysxCfg.legacy_joint_friction_replacements``. OVPhysX ignores the legacy
+  ``physxJoint:jointFriction`` coefficient, as Newton does, and articulations write the friction efforts of their
+  actuator configuration when they initialize. Declare ``friction``, ``dynamic_friction`` and ``viscous_friction`` on
+  the articulation's actuators instead.
+
+Fixed
+^^^^^
+
+* Fixed OVRTX visualization markers referencing a USD file, such as the velocity command arrows, rendering 100 times
+  too large: the marker stage now authors metres instead of USD's centimeter fallback.
+* Fixed scenes that compose assets authoring legacy ``physxJoint:jointFriction``, such as the ``heterogeneous-scene``
+  example with the Kuka-Allegro tasks, failing in ``sim.reset()`` on OVPhysX.
+* Fixed removed articulations staying alive in a reference cycle with their actuator control.
+* Fixed the docstring of the deprecated ``max_velocity`` alias on :class:`~isaaclab_ov.sim.schemas.PhysxJointCfg`,
+  which named 3.2 as its removal release. The alias is removed in 4.0, as its deprecation warning states.
+
+
 13.1.2 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~~
 
