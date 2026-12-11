@@ -185,8 +185,11 @@ class UsdExporter(BaseUsdExporter):
                 " import runs the solver its consumer builds, with that solver's defaults."
             )
         # Isaac Lab runs Newton's collision pipeline and Newton actuators once per physics step; MuJoCo's own contacts
-        # are found every solver step.
-        pipeline = not getattr(solver_cfg, "use_mujoco_contacts", False)
+        # and Kamino's Moreau contacts are found every solver step.
+        pipeline = (
+            not getattr(solver_cfg, "use_mujoco_contacts", False)
+            and getattr(solver_cfg, "integrator", None) != "moreau"
+        )
         once = [name for name, runs in (("collisions", pipeline), ("actuators", bool(model.actuators))) if runs]
         if physics_cfg.num_substeps > 1 and once:
             logger.warning(

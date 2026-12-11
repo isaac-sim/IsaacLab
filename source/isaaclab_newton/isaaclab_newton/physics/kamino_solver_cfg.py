@@ -20,11 +20,6 @@ if TYPE_CHECKING:
     from newton.solvers import SolverKamino
 
 
-def _non_none_kwargs(cfg: Any) -> dict[str, Any]:
-    """Return serialized configuration fields with ``None`` values omitted."""
-    return {key: value for key, value in to_dict(cfg).items() if value is not None}
-
-
 def _cfg_to_dict(cfg: Any) -> dict[str, Any]:
     """Return a configclass mapping with a type-checker-friendly interface."""
     return to_dict(cfg)
@@ -215,8 +210,13 @@ class _KaminoSolverCfgBase(NewtonSolverCfg):
     solver_type: str = "kamino"
     """Solver type. Can be "kamino"."""
 
-    integrator: Literal["euler", "moreau"] = "moreau"
-    """Integrator type."""
+    integrator: Literal["euler", "moreau"] = "euler"
+    """Integrator type.
+
+    ``"moreau"`` detects contacts at the mid-point of every step, so the solver owns and drives the collision
+    pipeline built from :attr:`~isaaclab_newton.physics.NewtonCfg.collision_cfg`, and
+    :attr:`~isaaclab_newton.physics.NewtonCfg.collision_decimation` does not apply.
+    """
 
     use_fk_solver: bool | None = None
     """Whether to enable the forward kinematics solver for state resets.

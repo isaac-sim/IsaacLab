@@ -200,7 +200,7 @@ class NewtonSolver:
     # ----- Contacts -----
 
     def uses_collision_pipeline(self) -> bool:
-        """Whether contacts come from Newton's :class:`~newton.CollisionPipeline` instead of the solver."""
+        """Whether the backend runs Newton's :class:`~newton.CollisionPipeline` and passes its contacts in."""
         return True
 
     def create_collision_pipeline(self, **kwargs) -> CollisionPipeline:

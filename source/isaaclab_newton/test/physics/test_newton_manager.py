@@ -388,6 +388,7 @@ def test_reset_lets_consumers_bind_each_new_backend_before_the_solver_exists(mon
         pytest.param(FeatherstoneSolverCfg, newton.solvers.SolverFeatherstone, True, id="featherstone"),
         pytest.param(SteelSolverCfg, newton.solvers.SolverSteel, True, id="steel"),
         pytest.param(KaminoPADMMSolverCfg, SolverKamino, True, id="kamino"),
+        pytest.param(P(KaminoPADMMSolverCfg, integrator="moreau"), SolverKamino, True, id="kamino_moreau"),
         pytest.param(P(MPMSolverCfg, max_iterations=2, voxel_size=0.05), SolverImplicitMPM, False, id="mpm"),
     ],
 )
