@@ -415,17 +415,21 @@
     };
 
     // RL libraries · physics backends · renderers: the second line of a task's entry in the --task box.
-    const taskDetail = (task) => [task.rl.join(", ") || "No RL", task.physics.join(", "), task.renderer.join(", ")]
+    const taskDetail = (task) => [
+        task.rl.join(", ") || "RL not supported",
+        task.physics.join(", "),
+        task.renderer.join(", "),
+    ]
         .filter(Boolean)
         .join(" · ");
 
-    // What the task browser and the --task box both search: the name, the second line, and the words the browser has
-    // always searched for an empty list, "Default" for physics or renderers and "Not supported" for RL.
+    // What the task browser and the --task box both search, as the browser always has: the name and the RL libraries,
+    // physics backends and renderers, with "Default" for no physics or renderer presets and "Not supported" for no RL.
     const taskSearchText = (task) => [
         task.task,
-        taskDetail(task),
-        task.physics.length && task.renderer.length ? "" : "Default",
-        task.rl.length ? "" : "Not supported",
+        ...(task.physics.length ? task.physics : ["Default"]),
+        ...(task.renderer.length ? task.renderer : ["Default"]),
+        ...(task.rl.length ? task.rl : ["Not supported"]),
     ].join(" ");
 
     // Task dropdown entries, grouped like the category filter. The searchable picker shows the RL libraries, physics
