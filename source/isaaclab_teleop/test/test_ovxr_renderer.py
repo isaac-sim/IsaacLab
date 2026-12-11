@@ -315,6 +315,7 @@ def test_ordinary_ovrtx_clone_preparation_leaves_the_session_pair(leased_rendere
 
     monkeypatch.setattr(ovrtx_renderer_module, "Renderer", lambda _cfg: MagicMock())
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda _cfg: None)
+    monkeypatch.setattr(ovrtx_renderer_module, "acquire_settings_applier", lambda _cfg: lambda _setting: True)
     renderer = leased_renderer
     sim = renderer._sim
     lease = renderer.acquire_render_lease()
