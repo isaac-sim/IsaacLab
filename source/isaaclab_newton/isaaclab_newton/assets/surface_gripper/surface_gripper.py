@@ -41,7 +41,6 @@ if TYPE_CHECKING:
 
 _SEAL_GAP = 0.006
 _BREAK_DISTANCE = 0.025
-_PAD_FORCE_LIMIT = 4.0
 
 
 @wp.func
@@ -214,6 +213,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         for name, value in (
             ("pad_spacing", cfg.pad_spacing),
             ("pad_radius", cfg.pad_radius),
+            ("pad_force_limit", cfg.pad_force_limit),
         ):
             if not math.isfinite(value) or value <= 0:
                 raise ValueError(f"Surface-gripper {name} must be finite and positive.")
@@ -431,26 +431,26 @@ class SurfaceGripper(BaseSurfaceGripper):
             gripper = NewtonSurfaceGripper(
                 bodies[0], wp.transform(self.cfg.tool_offset, wp.quat(*self.cfg.tool_rotation)), world=world
             )
-            # Four compliant pads share each payload. These fixed hardware gains
-            # keep the 30 g / 40 mm parcel stable at 120 Hz; the 200 g parcel's
-            # static deflection is about 4 mm (m*g / (4*120 N/m)). The upstream
-            # damper still uses each actual body's mass and inertia every step.
+            # Four compliant pads share each payload. These gains keep the 30 g / 40 mm
+            # parcel stable at 120 Hz with a 4 N limit; other limits scale them. The
+            # upstream damper still uses each actual body's mass and inertia every step.
+            scale = self.cfg.pad_force_limit / 4.0
             gripper.set_stiffness_damping(
-                120.0,
-                0.6,
-                _PAD_FORCE_LIMIT,
-                50.0,
-                0.4,
-                50.0,
-                0.4,
-                _PAD_FORCE_LIMIT,
-                0.001,
-                0.00003,
-                0.001,
-                0.00003,
+                120.0 * scale,
+                0.6 * scale,
+                self.cfg.pad_force_limit,
+                50.0 * scale,
+                0.4 * scale,
+                50.0 * scale,
+                0.4 * scale,
+                self.cfg.pad_force_limit,
+                0.001 * scale,
+                0.00003 * scale,
+                0.001 * scale,
+                0.00003 * scale,
                 0.15,
-                0.0005,
-                0.00002,
+                0.0005 * scale,
+                0.00002 * scale,
                 0.08,
             )
             for x, y in ((-1, -1), (-1, 1), (1, -1), (1, 1)):
