@@ -29,8 +29,7 @@ optional arguments:
   --joint_target_type       The type of control to use for the joint drive. (default: "position")
 
 The standard launcher arguments are also accepted. In particular, ``--viz`` previews the converted
-asset: ``--viz kit`` opens it in the Isaac Sim viewport, while ``--viz newton`` (or ``rerun`` /
-``viser``) opens it kitlessly. Run with ``--help`` for the full list.
+asset: ``--viz newton`` (or ``rerun`` / ``viser``) opens it. Run with ``--help`` for the full list.
 
 """
 
@@ -122,7 +121,7 @@ def preview(usd_path: str, sim_cfg: sim_utils.SimulationCfg) -> None:
         prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=3000.0, color=(0.75, 0.75, 0.75))
     )
     scene_cfg.asset = AssetBaseCfg(prim_path="/World/ConvertedAsset", spawn=sim_utils.UsdFileCfg(usd_path=usd_path))
-    _scene = instantiate(scene_cfg)
+    _scene = instantiate(scene_cfg, sim)
     sim.reset()
 
     # Checked per visualizer rather than through ``SimulationContext.is_running``:

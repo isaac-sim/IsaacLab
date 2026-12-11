@@ -61,7 +61,7 @@ if TYPE_CHECKING:
     from isaaclab.sensors.ray_caster import RayCasterCamera
 
 
-def define_sensor() -> "RayCasterCamera":
+def define_sensor(sim: sim_utils.SimulationContext) -> "RayCasterCamera":
     """Defines the ray-cast camera sensor to add to the scene."""
     # Camera base frames
     # In contras to the USD camera, we associate the sensor to the prims at these locations.
@@ -85,12 +85,12 @@ def define_sensor() -> "RayCasterCamera":
         ),
     )
     # Create camera
-    camera = instantiate(camera_cfg)
+    camera = instantiate(camera_cfg, sim)
 
     return camera
 
 
-def design_scene():
+def design_scene(sim: sim_utils.SimulationContext):
     # Populate scene
     # -- Rough terrain
     cfg = sim_utils.UsdFileCfg(usd_path=f"{ISAAC_NUCLEUS_DIR}/Environments/Terrains/rough_plane.usd")
@@ -99,7 +99,7 @@ def design_scene():
     cfg = sim_utils.DistantLightCfg(intensity=600.0, color=(0.75, 0.75, 0.75))
     cfg.func("/World/Light", cfg)
     # -- Sensors
-    camera = define_sensor()
+    camera = define_sensor(sim)
 
     # return the scene information
     scene_entities = {"camera": camera}
@@ -175,9 +175,9 @@ def main():
         # Set main camera
         sim.set_camera_view([2.5, 2.5, 3.5], [0.0, 0.0, 0.0])
         # Design scene
-        scene_entities = design_scene()
+        scene_entities = design_scene(sim)
         # Play simulator
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         # Now we are ready!
         print("[INFO]: Setup complete...")

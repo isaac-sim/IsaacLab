@@ -83,7 +83,9 @@ def _simulation_registry(monkeypatch):
         vis_marker_registry=VisMarkerRegistry(),
         _backend_registry=registry,
         _render_context=RenderContext(registry),
-        backend_manager=types.SimpleNamespace(clone_context_type=None, backend=None, _clone_recipes=[]),
+        backend_manager=types.SimpleNamespace(
+            clone_context_type=None, backend=None, _clone_recipes=[], apply_collision_filter=lambda plan, groups: None
+        ),
         clone_contexts={},
         stage=Usd.Stage.CreateInMemory(),
         plan=None,
@@ -315,6 +317,7 @@ def test_ordinary_ovrtx_clone_preparation_leaves_the_session_pair(leased_rendere
 
     monkeypatch.setattr(ovrtx_renderer_module, "Renderer", lambda _cfg: MagicMock())
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda _cfg: None)
+    monkeypatch.setattr(ovrtx_renderer_module, "acquire_settings_applier", lambda _cfg: lambda _setting: True)
     renderer = leased_renderer
     sim = renderer._sim
     lease = renderer.acquire_render_lease()
