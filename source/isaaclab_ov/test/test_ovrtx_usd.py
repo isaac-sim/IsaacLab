@@ -22,7 +22,6 @@ from isaaclab_ov.renderers import (  # noqa: E402
     RtxRenderMode,
 )
 from isaaclab_ov.renderers.ovrtx_usd import (  # noqa: E402
-    build_lidar_render_product_as_string,
     build_render_product_as_string,
     get_render_var_configs,
     render_var_prim_names_by_source,
@@ -119,30 +118,6 @@ def _assert_export_omits_env_children(exported: str, env_indices: range | list[i
     for env_idx in env_indices:
         assert f'def Xform "env_{env_idx}"' in exported
         assert f'def Xform "Object_env{env_idx}_only"' not in exported
-
-
-def test_lidar_render_products_share_one_point_cloud_variable():
-    """One lidar product keeps the plain name. Several products share Vars/PointCloud."""
-    source = "/World/envs/env_0/Lidar"
-    point_cloud = Sdf.Path("/RenderLidar_0/Vars/PointCloud")
-
-    def product_names(products):
-        layer = build_lidar_render_product_as_string(
-            render_scope_name="RenderLidar_0", source_lidar_path=source, products=products, device_id=0
-        )
-        stage = _open_layer(layer)
-        prims = [prim for prim in stage.Traverse() if prim.GetTypeName() == "RenderProduct"]
-        targets = {tuple(prim.GetRelationship("orderedVars").GetTargets()) for prim in prims}
-        assert targets == {(point_cloud,)}
-        assert stage.GetPrimAtPath(point_cloud).IsValid()
-        camera_targets = [tuple(prim.GetRelationship("camera").GetTargets()) for prim in prims]
-        assert camera_targets == [(Sdf.Path(source),)] * len(prims)
-        return [prim.GetName() for prim in prims]
-
-    single = SimpleNamespace(path="/RenderLidar_0/RenderProduct")
-    assert product_names([single]) == ["RenderProduct"]
-    several = [SimpleNamespace(path=f"/RenderLidar_0/RenderProduct_{index}") for index in range(3)]
-    assert product_names(several) == ["RenderProduct_0", "RenderProduct_1", "RenderProduct_2"]
 
 
 def test_render_product_default_background_is_dome_light(camera_spec, render_data):

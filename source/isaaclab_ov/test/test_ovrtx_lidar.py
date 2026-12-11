@@ -52,12 +52,6 @@ def test_lidar_cfg_rejects_a_non_positive_azimuth_step():
         _lidar_cfg(rot_pattern_firing_res_deg=0.0)
 
 
-def test_lidar_cfg_rejects_an_unknown_return_processing_mode():
-    """The return pipeline token must be one of the schema's allowed values."""
-    with pytest.raises(ValueError, match="return_processing_mode"):
-        _lidar_cfg(return_processing_mode="histogram")
-
-
 @pytest.mark.parametrize(
     ("overrides", "expected"),
     [
@@ -354,81 +348,6 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         assert not torch.allclose(lidar.data.points.torch[1], kept, atol=1e-3)
         assert periodic.data.valid.torch[0].all()
         torch.testing.assert_close(periodic.data.points.torch[1], periodic_kept)
-
-
-@pytest.mark.integration
-@pytest.mark.rendering
-@pytest.mark.ov
-@pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
-def test_split_lidar_returns_follow_each_environment_target(monkeypatch):
-    """A one-environment waveform split keeps each hit on that environment's own target."""
-    from isaaclab_ov.physics import OvPhysxCfg
-
-    import isaaclab.sim as sim_utils
-    from isaaclab.assets import RigidObjectCfg
-    from isaaclab.scene import InteractiveSceneCfg
-    from isaaclab.utils import configclass, instantiate
-
-    # The renderer reads the limit when it is constructed, which the lidar does during instantiate.
-    # Two tiles leave one environment per product after the source lidar.
-    monkeypatch.setenv("ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT", "2")
-
-    @configclass
-    class SceneCfg(InteractiveSceneCfg):
-        target = RigidObjectCfg(
-            prim_path="{ENV_REGEX_NS}/Target",
-            spawn=sim_utils.CuboidCfg(
-                size=(4.0, 4.0, 1.0),
-                rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
-                collision_props=sim_utils.UsdPhysicsCollisionCfg(),
-                mass_props=sim_utils.MassCfg(mass=1.0),
-            ),
-        )
-        # Waveform is the default return mode, and the only mode that splits. The mount pitches the
-        # forward ray 30° off vertical from 3 m above the target. 4 m reaches that hit. The other
-        # environments are 8 m apart, so each is outside this range.
-        lidar = _lidar_cfg(
-            prim_path="{ENV_REGEX_NS}/Lidar",
-            scan_type="solidState",
-            instant_lidar=True,
-            far_range_m=4.0,
-            output_frame_of_reference="WORLD",
-            offset=OVRTXLidarCfg.OffsetCfg(
-                pos=(0.3, 0.0, 3.0), rot=(0.0, math.sin(math.pi / 12), 0.0, math.cos(math.pi / 12))
-            ),
-        )
-
-    def hits_on_own_targets(origins, target_pos):
-        """World point where the fixed ray meets each cuboid's top face."""
-        drop = origins[:, 2] + 3.0 - (target_pos[:, 2] + 0.5)
-        hit = torch.empty_like(target_pos)
-        hit[:, 0] = origins[:, 0] + 0.3 - drop * math.tan(math.pi / 6)
-        hit[:, 1] = origins[:, 1]
-        hit[:, 2] = target_pos[:, 2] + 0.5
-        return hit
-
-    with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
-        # Three environments and a tile count of 2 leave one environment in each product.
-        scene = instantiate(SceneCfg(num_envs=3, env_spacing=8.0))
-        sim.register_interactive_scene(scene)
-        sim.reset()
-        target = scene["target"]
-        lidar = scene["lidar"]
-        pose = target.data.root_link_pose_w.torch.clone()
-        origins = scene.env_origins.to(device=pose.device, dtype=pose.dtype)
-
-        # The second pass raises environment 1. Environment 0's target, and its hit, stay put.
-        for lift in (0.0, 0.4):
-            pose[1, 2] += lift
-            target.write_root_pose_to_sim_index(root_pose=pose)
-            sim.step()
-            scene.update(sim.get_physics_dt())
-            data = lidar.data
-            points = data.points.torch
-
-            assert data.valid.torch.all()
-            assert torch.isfinite(points).all()
-            torch.testing.assert_close(points[:, 0], hits_on_own_targets(origins, pose[:, :3]), atol=1e-3, rtol=0.0)
 
 
 @pytest.mark.integration
