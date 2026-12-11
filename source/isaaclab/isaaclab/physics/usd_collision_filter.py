@@ -133,8 +133,8 @@ def author_collider_groups(
         invert_attr: Physics-scene attribute that reads every group's filtered groups as an allow-list.
 
     Raises:
-        RuntimeError: If a collider lies outside the planned worlds, or authored groups are already read
-            through ``invert_attr``.
+        RuntimeError: If a collider lies in an environment beyond the planned worlds, or authored groups are
+            already read through ``invert_attr``.
     """
     from pxr import Sdf, Usd, UsdPhysics  # noqa: PLC0415
 
@@ -203,7 +203,7 @@ def _shared_templates(plan: ClonePlan) -> tuple[str, ...]:
 
 
 def _collider_worlds(plan: ClonePlan, collider_paths: tuple[str, ...]) -> dict[str, int | None]:
-    """Assign each collider its world; colliders of shared assets belong to every world (``None``)."""
+    """Assign each collider its world; shared and out-of-namespace colliders belong to every world (``None``)."""
     num_worlds = len(plan.topology.world_prototype_layout)
     shared = _shared_templates(plan)
     worlds = {}
@@ -212,7 +212,7 @@ def _collider_worlds(plan: ClonePlan, collider_paths: tuple[str, ...]) -> dict[s
         world = int(matched.instance) if matched is not None and matched.instance.isdigit() else None
         if any(clone_path.relative_to(collider, root) is not None for root in shared):
             world = None
-        elif num_worlds > 1 and (world is None or world >= num_worlds):
+        elif num_worlds > 1 and world is not None and world >= num_worlds:
             raise RuntimeError(f"Collider {collider!r} is outside the planned worlds; declare it as a shared asset.")
         worlds[collider] = world
     return worlds

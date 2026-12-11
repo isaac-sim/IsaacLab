@@ -31,7 +31,8 @@ class CollisionGroupCfg:
     """Names of collision groups used by this group's filtering rule."""
 
     invert_filtered_groups: bool = False
-    """Whether :attr:`filtered_groups` is the allow-list rather than the deny-list."""
+    """Whether :attr:`filtered_groups` is the allow-list rather than the deny-list; colliders in no group are then
+    filtered too."""
 
     def validate_config(self) -> None:
         """Reject a bare string, which would otherwise be read as a sequence of one-character names."""

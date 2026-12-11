@@ -251,6 +251,9 @@ def test_compiles_scene_and_authored_groups_with_environment_isolation() -> None
     objects.CreateFilteredGroupsRel().SetTargets([ground.GetPath()])
     filtered_pairs = UsdPhysics.FilteredPairsAPI.Apply(stage.GetPrimAtPath("/World/cells/cell_0/Robot/shape"))
     filtered_pairs.CreateFilteredPairsRel().SetTargets(["/World/cells/cell_0/Object/shape"])
+    # A collider outside the plan, such as a ground spawned before the scene, collides with every world.
+    floor = "/World/defaultGroundPlane/shape"
+    _collider(stage, floor)
     groups = {
         "robot": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Robot/shape",), filtered_groups=("support",)),
         "object": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Object/shape",)),
@@ -267,6 +270,7 @@ def test_compiles_scene_and_authored_groups_with_environment_isolation() -> None
     assert not _collides(stage, robot, support)
     assert not _collides(stage, obj, "/World/Ground/shape")
     assert not _collides(stage, robot, "/World/cells/cell_1/Robot/shape")
+    assert _collides(stage, robot, floor) and _collides(stage, "/World/cells/cell_1/Robot/shape", floor)
     assert filtered_pairs.GetFilteredPairsRel().GetTargets() == [Sdf.Path(obj)]
 
 

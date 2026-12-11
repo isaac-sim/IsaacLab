@@ -255,7 +255,9 @@ table and object able to contact one another without destination placeholders.
 Only declared asset subtrees are copied; unrelated authored assets are retained.
 
 Original worlds are isolated with USD collision groups. Native GPU physics copies additionally use
-native environment-ID filtering. When :ref:`shared OVStage cloning <ov-clone-routing>` is enabled,
+native environment-ID filtering. A scene collision filter, or authored collision groups across several
+worlds, instead imports the full stage without native environment IDs, so it cannot use shared OVStage
+cloning. When :ref:`shared OVStage cloning <ov-clone-routing>` is enabled,
 both backends attach to one OVStage and clone it once; these copies use the authored USD collision groups.
 Native physics cloning remains the default while shared-stage cold binding lookup is slow in OVPhysX 0.6.3.
 CPU has no native environment-ID filtering

@@ -22,6 +22,8 @@ interactive Scene
     :members:
     :exclude-members: __init__
 
+.. _scene-collision-relationships:
+
 Collision relationships
 -----------------------
 

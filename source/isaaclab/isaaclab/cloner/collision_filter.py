@@ -23,6 +23,9 @@ def filter_collisions(
 ) -> None:
     """Deprecated and ignored.
 
+    .. deprecated::
+        Cloned worlds are isolated during replication.
+
     :func:`~isaaclab.cloner.replicate` isolates cloned worlds while assembling them; assets declared
     outside the environment namespace in the clone plan collide with every world. Declare other
     collider relationships with :attr:`~isaaclab.scene.InteractiveSceneCfg.collision_filter`, or
