@@ -539,8 +539,8 @@ class MDP2RLEnv(MDP2Env, gym.Env):
     :meth:`step` returns copies of the observations after resets, and the rewards and the terminated and truncated
     flags of the step as Torch views of buffers that the next step overwrites. A world is truncated only if it did not
     terminate. ``extras["log"]`` holds, per term, the average over worlds of their last finished episode: the reward
-    sum per second, whether the term ended it, and the value that each recorded quantity had at its end, as views of
-    values that the captured step updates. A logger reads their means over its iteration with :meth:`read_logs`, and
+    sum per second, whether the term ended it, and the value that each recorded quantity had at its end, as copies
+    of the step's values. A logger reads their means over its iteration with :meth:`read_logs`, and
     the images of :attr:`~MDP2RLEnvCfg.images` with :meth:`read_images`. With
     :attr:`~MDP2RLEnvCfg.compute_final_obs`, ``extras["final_obs"]`` holds the observations that the worlds that
     ended had before their reset, also as views; only the rows of the worlds that ended are of this step.
@@ -689,7 +689,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
             columns.append(f"wp.where({ran}, 1.0, 0.0)")
 
         self._last_episodes = torch.zeros(len(columns), n, device=device)
-        # The sums of the columns over the worlds, which the logs view, and their sums over the steps since read_logs
+        # The sums of the columns over the worlds, which the logs copy, and their sums over the steps since read_logs
         self._log_values = torch.zeros(len(columns), device=device)
         self._log_sums = torch.zeros(len(columns), device=device)
         self._log_steps = 0
@@ -700,7 +700,6 @@ class MDP2RLEnv(MDP2Env, gym.Env):
             logged = [k for k in logged if k not in ran]
             self._log_ratios = tuple(torch.tensor(k, device=device) for k in (done, ran))
         self._logged = dict(zip(names, logged))
-        self._logs = {name: self._log_values[k] for name, k in self._logged.items()}
         if columns:
             ended = self._ended if self.cfg.episode_budget is not None else transition.done
             last = argument(self._last_episodes, wp.array2d(dtype=wp.float32))
@@ -730,7 +729,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
                 ]
             code.world(*lines)
         self._log_kernels = code.steps()
-        self.extras["log"] = dict(self._logs)
+        self.extras["log"] = {name: self._log_values[k].clone() for name, k in self._logged.items()}
 
     @property
     def max_episode_length(self) -> int | float:
@@ -769,8 +768,9 @@ class MDP2RLEnv(MDP2Env, gym.Env):
     def step(self, action: torch.Tensor) -> VecEnvStepReturn:
         """Apply the actions, step the physics, evaluate the MDP, reset the worlds that ended, and observe."""
         self._step_or_replay(action)
-        # A new dict, as learners may replace its entries: the tensors are the same views every step.
-        self.extras["log"] = dict(self._logs)
+        # Copies, as learners may keep the logs of each step, and the next step overwrites the values.
+        values = self._log_values.clone()
+        self.extras["log"] = {name: values[k] for name, k in self._logged.items()}
         self.obs_buf = _clone(self.observations)
 
         transition = self.transition

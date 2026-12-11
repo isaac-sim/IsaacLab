@@ -2,8 +2,7 @@
   of an asset, and a writable ``gravity_w`` scene field on OvPhysX, whose commits set the scene-wide gravity to that
   of the first committed world.
 * Added :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs`, the mean of the logs over the steps since the last
-  read. The environment reduces and sums its logs inside the step's CUDA graph, so logging neither syncs the host nor
-  copies per step, and ``extras["log"]`` holds views of the last step's values.
+  read. The environment reduces and sums its logs inside the step's CUDA graph, so logging does not sync the host.
 * Added :attr:`~isaaclab_experimental.envs.MDP2RLEnvCfg.images` and
   :attr:`~isaaclab_experimental.envs.MDP2RLEnvCfg.image_interval`, camera images tiled by an
   :class:`~isaaclab.visualizers.ImageViewCfg`, which :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_images` renders

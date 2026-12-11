@@ -24,9 +24,6 @@
   as ``"Curriculum/adr"``; ``True`` logs it under ``Metrics/<name>`` as before. ``Op.record`` holds the tag, or ``None``.
 * **Breaking:** Moved ``video_recorders`` from :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg`, where it did nothing,
   to :class:`~isaaclab_experimental.envs.MDP2EnvCfg`.
-* **Breaking:** ``extras["log"]`` of :class:`~isaaclab_experimental.envs.MDP2RLEnv` holds the same tensors at every
-  step, which the captured step updates in place, instead of new ones. A learner that keeps them across steps must
-  copy them, or read their means with :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs`.
 * **Breaking:** The ``commit`` callback of :func:`~isaaclab_experimental.mdp2.reset` takes the scene fields to commit,
   those written since the last commit, and environments commit only
   :attr:`~isaaclab_experimental.mdp2.MDP.final_reset_writes` after a reset.
