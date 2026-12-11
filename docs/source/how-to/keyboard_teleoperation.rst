@@ -232,6 +232,9 @@ dataset:
        --teleop_device keyboard --visualizer newton \
        --dataset_file ./datasets/franka_stack.hdf5 --num_demos 10
 
+After a successful attempt, the scene resets and teleoperation keeps running, so you can start the
+next attempt right away. ``R`` discards the current attempt and pauses until you press ``B``.
+
 Replay the dataset to check it:
 
 .. code-block:: bash

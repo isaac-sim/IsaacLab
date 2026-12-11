@@ -537,9 +537,10 @@ machine locally:
 
 ``R`` and the SpaceMouse right button reset the environment and leave teleoperation paused; another
 reset while paused does not resume it. Press ``B`` in the focused visualizer window to resume. The
-pause lets the operator get back into position before the robot follows their input again. A reset
-requested by the script keeps teleoperation running: :meth:`~isaaclab_teleop.IsaacTeleopDevice.reset`
-does not pause by default, and the recording script uses it after a successful demonstration.
+pause lets the operator get back into position before the robot follows their input again.
+Automatic resets keep teleoperation running: when the task ends an episode (for example, on
+success) and when the recording script resets after a successful demonstration. A script can reset
+the same way with :meth:`~isaaclab_teleop.IsaacTeleopDevice.reset`, which does not pause by default.
 
 Both paths flow through the same state machine, so
 :meth:`~isaaclab_teleop.IsaacTeleopDevice.request_start` /
