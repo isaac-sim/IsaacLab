@@ -93,9 +93,9 @@ These are starting budgets, not fidelity guarantees. Use MuJoCo contacts by defa
 ### Task-Level Smoke And Reset Validation
 
 ```bash
-uv run python scripts/environments/zero_agent.py --task TASK --num_envs 4 physics=physx
+uv run --extra ovphysx python scripts/environments/zero_agent.py --task TASK --num_envs 4 physics=ovphysx
 uv run python scripts/environments/zero_agent.py --task TASK --num_envs 4 physics=newton_mjwarp
-uv run python scripts/environments/random_agent.py --task TASK --num_envs 4 physics=physx
+uv run --extra ovphysx python scripts/environments/random_agent.py --task TASK --num_envs 4 physics=ovphysx
 uv run python scripts/environments/random_agent.py --task TASK --num_envs 4 physics=newton_mjwarp
 ```
 

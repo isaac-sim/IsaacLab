@@ -44,7 +44,7 @@ pass each required extra to `uv run`:
 # Standalone OV PhysX
 uv run --extra ovphysx isaaclab random_agent --task <TASK_NAME> physics=ovphysx
 
-# Isaac Sim with the Rerun visualizer
+# Rerun visualizer
 uv run --extra rerun isaaclab random_agent --task <TASK_NAME> --viz rerun
 ```
 
@@ -139,12 +139,6 @@ basedpyright in Cursor.
 In VS Code, use Pylance and select the interpreter that ran the setup command. In Cursor, install the
 [basedpyright extension](https://marketplace.visualstudio.com/items?itemName=detachhead.basedpyright) instead of
 Pylance, select the same interpreter, and reload the window. Both language servers read `pyrightconfig.json`.
-
-Generate the editor configuration from the project environment:
-
-```bash
-uv run isaaclab --editor
-```
 
 For an Isaac Sim binaries installation that is not available in the project environment, provide its path explicitly:
 

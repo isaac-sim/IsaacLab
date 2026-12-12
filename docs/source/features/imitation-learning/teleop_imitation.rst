@@ -97,7 +97,7 @@ the environment by quitting the script with Ctrl+C.
 
 .. code:: bash
 
-   uv run --extra teleop,isaacsim isaaclab teleop run \
+   uv run --extra teleop isaaclab teleop run \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
    --viz newton \
    --num_envs 1 \
@@ -148,7 +148,7 @@ Select the tab that matches your input device:
 
       .. code:: bash
 
-         uv run --extra teleop,isaacsim isaaclab teleop record \
+         uv run --extra teleop isaaclab teleop record \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
          --viz newton \
          --dataset_file ./datasets/dataset.hdf5 \
@@ -159,7 +159,7 @@ Select the tab that matches your input device:
 
       .. code:: bash
 
-         uv run --extra teleop,isaacsim isaaclab teleop record \
+         uv run --extra teleop isaaclab teleop record \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
          --viz newton \
          --dataset_file ./datasets/dataset.hdf5 \
@@ -187,7 +187,7 @@ You can replay the collected demonstrations by running:
 
 .. code:: bash
 
-   uv run --extra teleop,isaacsim isaaclab teleop replay \
+   uv run --extra teleop isaaclab teleop replay \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
    --viz newton \
    --num_envs 1 \

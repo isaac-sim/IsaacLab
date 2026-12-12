@@ -105,7 +105,7 @@ You can replay the collected demonstrations by running the following command:
 
 .. code:: bash
 
-   uv run --extra teleop,isaacsim isaaclab teleop replay \
+   uv run --extra teleop isaaclab teleop replay \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
    --visualizer newton \
    --device cpu \
@@ -434,7 +434,7 @@ Follow the same data collection, annotation, and generation process as demonstra
 
    .. code:: bash
 
-      uv run --extra teleop,isaacsim isaaclab teleop replay \
+      uv run --extra teleop isaaclab teleop replay \
       --device cpu \
       --visualizer newton \
       --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
