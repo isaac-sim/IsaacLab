@@ -354,7 +354,7 @@ imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra i
 
 These tasks do not support OVXR yet: ``IsaacContrib-Stack-Cube-Franka-IK-Abs``,
 ``IsaacContrib-NutPour-GR1T2-Pink-IK-Abs``, ``IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs``,
-``IsaacContrib-PickPlace-G1-InspireFTP-Abs``, ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` with a
+``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` with a
 headset, and the G1 locomanipulation SDG task.
 
 Differences to plan for:

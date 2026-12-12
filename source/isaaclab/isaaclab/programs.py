@@ -68,7 +68,6 @@ def _run_script(path: Path) -> None:
 _RESET_CALLBACK_NAME = "isaaclab.programs"
 """Name of the simulation reset callback installed while a program runs."""
 
-_ISAACSIM = {"extras": ("isaacsim",), "required_modules": ("isaacsim",)}
 _OV = {"extras": ("ov",)}
 _TETRAHEDRALIZATION = {"extras": ("tetrahedralization",), "required_modules": ("pytetwild",)}
 _TELEOP = {"extras": ("teleop",), "required_modules": ("isaaclab_teleop", "websockets")}
@@ -261,12 +260,6 @@ EXAMPLES = (
         "examples/sensors/ppisp_camera.py",
         "Compare PPISP camera renderers.",
         newton_gl_args=None,
-    ),
-    ProgramSpec(
-        "tactile-sensor",
-        "examples/sensors/tacsl_sensor.py",
-        "Inspect camera and force-field tactile data.",
-        **_ISAACSIM,
     ),
     ProgramSpec(
         "foveated-camera",

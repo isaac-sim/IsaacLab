@@ -55,9 +55,6 @@ class VisuoTactileSensor(SensorBase):
         (:math:`F_n = k_n \cdot \text{depth}`, :math:`F_t = \min(k_t \cdot \|v_t\|, \mu \cdot F_n)`)
         to compute normal and shear forces at discrete tactile points.
 
-    **Example Usage:**
-        Run ``isaaclab example tactile-sensor`` for a complete working example.
-
     **Current Limitations:**
         - SDF collision meshes must be pre-computed and objects specified before simulation starts
         - Force field computation requires specific rigid body and mesh configurations

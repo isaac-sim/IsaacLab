@@ -253,11 +253,11 @@ The RGB tactile rendering follows this pipeline:
 For accurate tactile sensing, configure PhysX parameters:
 
 ```python
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 sim_cfg = sim_utils.SimulationCfg(
     dt=0.005,  # 5ms timestep for stable contact simulation
-    physics=PhysxCfg(
+    physics=OvPhysxCfg(
         gpu_collision_stack_size=2**30,  # Increase for contact-rich scenarios
     ),
 )
@@ -278,26 +278,6 @@ solver_velocity_iteration_count = 1
 - **SDF Computation**: Initial SDF generation may take time for complex meshes
 
 </details>
-
-### Standalone Example
-
-A complete demonstration of TacSL tactile sensor is available:
-
-```bash
-# Run the TacSL tactile sensor example with RGB and force field sensing
-uv run --extra isaacsim isaaclab example tactile-sensor \
-    --use_tactile_rgb \
-    --use_tactile_ff \
-    --num_envs 16 \
-    --contact_object_type nut
-
-# Save visualization data
-uv run --extra isaacsim isaaclab example tactile-sensor \
-    --use_tactile_rgb \
-    --use_tactile_ff \
-    --save_viz \
-    --save_viz_dir tactile_output
-```
 
 ---
 
