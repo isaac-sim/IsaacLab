@@ -26,8 +26,6 @@ from isaaclab_fovi.sensors.native_grid import (
 
 from isaaclab.test.utils import DeviceScope, test_devices
 
-pytestmark = pytest.mark.kitless
-
 
 def make_coords(resolution: int = 64, coverage: str = "circular", field: str = "spherical") -> SamplingCoords:
     """A wide grid; ``"square_shells"`` is the square footprint with square (infinity-norm) shells."""

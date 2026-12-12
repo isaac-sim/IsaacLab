@@ -5,8 +5,8 @@
 
 """Rerun visualizer backend.
 
-.. deprecated:: 3.2.0
-    The Rerun visualizer will be removed in Isaac Lab 3.3. Use the Viser visualizer
+.. deprecated:: 3.1.0
+    The Rerun visualizer will be removed in Isaac Lab 3.2. Use the Viser visualizer
     (:mod:`isaaclab_visualizers.viser`) instead.
 
 This package keeps imports lazy so configuration-only imports avoid pulling the

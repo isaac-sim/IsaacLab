@@ -19,7 +19,7 @@ import gymnasium as gym
 import numpy as np
 import pytest
 
-from isaaclab.envs.utils.video_recorder import VideoRecorder
+from isaaclab.envs.utils.video_recorder import VideoRecorder, check_video_extra_installed
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg, parse_video_source
 from isaaclab.utils import validate
 from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
@@ -58,6 +58,7 @@ class _FakeViz:
         self.cfg = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type=viz_type))
         self._frame = frame if frame is not None else _FRAME.copy()
         self.render_calls = 0
+        self.has_tracking_view = True
 
     def render_rgb_array(self) -> np.ndarray:
         self.render_calls += 1
@@ -65,6 +66,11 @@ class _FakeViz:
 
     def supports_markers(self) -> bool:
         return True
+
+
+def _without_tracking_view(viz: _FakeViz) -> _FakeViz:
+    viz.has_tracking_view = False
+    return viz
 
 
 def _make_env(visualizers=(), sensors: dict | None = None):
@@ -91,7 +97,6 @@ def _make_env(visualizers=(), sensors: dict | None = None):
     "source,expected",
     [
         ("viz", ("viz", "", "")),
-        ("kit", ("viz", "kit", "")),
         ("newton", ("viz", "newton", "")),
         ("newton_gl", ("viz", "newton", "")),
         ("viser", ("viz", "viser", "")),
@@ -100,12 +105,13 @@ def _make_env(visualizers=(), sensors: dict | None = None):
         ("sensor:tiled_camera", ("sensor", "tiled_camera", "")),
         ("sensor:tiled_camera:depth", ("sensor", "tiled_camera", "depth")),
         # ``visualizer`` is the long form of ``viz``
-        ("visualizer:kit", ("viz", "kit", "")),
+        ("visualizer:rerun", ("viz", "rerun", "")),
         # ``newton_gl`` is a silent alias of ``newton``
         ("visualizer:newton_gl:streaming_view", ("viz", "newton", "streaming_view")),
         ("a=b", "Invalid video source"),
         ("viz:foo", "Invalid video source"),
-        ("viz:kit:bar", "Invalid video source"),
+        ("viz:newton:bar", "Invalid video source"),
+        ("viz:kit", "Invalid video source"),
         ("sensor", "Invalid video source"),
         ("sensor:", "Invalid video source"),
         ("sensor:cam:foo", "Invalid video source"),
@@ -191,7 +197,7 @@ def test_cfg_validate_clip_schedule(overrides, error):
 )
 def test_step_schedule_writes_expected_clips(tmp_path, schedule, num_steps, expected_clips):
     """Each written clip holds the frames of exactly the env steps its schedule captures, then close() flushes."""
-    viz = _FakeViz("kit")
+    viz = _FakeViz("newton")
     step = 0
     viz.render_rgb_array = lambda: np.full_like(_FRAME, step)
     written = []
@@ -200,7 +206,9 @@ def test_step_schedule_writes_expected_clips(tmp_path, schedule, num_steps, expe
         written.append(([int(frame[0, 0, 0]) for frame in frames], fps))
         return MagicMock()
 
-    recorder = VideoRecorder(_cfg(source="viz:kit", output_dir=str(tmp_path), **schedule), _make_env(visualizers=[viz]))
+    recorder = VideoRecorder(
+        _cfg(source="viz:newton", output_dir=str(tmp_path), **schedule), _make_env(visualizers=[viz])
+    )
     with patch.object(recorder, "_clip_class", side_effect=write_clip):
         for step in range(1, num_steps + 1):
             recorder.step()
@@ -240,7 +248,7 @@ def _rgb_sensor():
 @pytest.mark.parametrize(
     "source,make_env",
     [
-        ("viz", lambda: _make_env(visualizers=[_FakeViz("kit")])),
+        ("viz", lambda: _make_env(visualizers=[_FakeViz("newton")])),
         ("viz:newton", lambda: _make_env(visualizers=[_FakeViz("newton")])),
         ("sensor:tiled_camera", lambda: _make_env(sensors={"tiled_camera": _rgb_sensor()})),
     ],
@@ -264,6 +272,15 @@ def test_source_resolves_frame(source, make_env, caplog):
     assert not caplog.records
 
 
+def test_a_tracking_source_records_the_tracking_camera_not_the_selected_one():
+    viz = _FakeViz("newton")
+    task_frame = np.full_like(_FRAME, 7)
+    viz.render_tracking_rgb_array = lambda: task_frame
+    recorder = VideoRecorder(_cfg(source="viz:newton:tracking"), _make_env(visualizers=[viz]))
+    assert recorder._capture() is task_frame
+    assert viz.render_calls == 0
+
+
 @pytest.mark.parametrize(
     "source,make_env,error,message",
     [
@@ -274,6 +291,12 @@ def test_source_resolves_frame(source, make_env, caplog):
             lambda: _make_env(visualizers=[_FakeViz("newton")]),
             RuntimeError,
             "Enable streaming_view",
+        ),
+        (
+            "viz:newton:tracking",
+            lambda: _make_env(visualizers=[_without_tracking_view(_FakeViz("newton"))]),
+            RuntimeError,
+            "has no tracking camera to record",
         ),
         ("sensor:missing", lambda: _make_env(sensors={"tiled_camera": MagicMock()}), ValueError, "missing"),
         ("sensor:tiled_camera:depth", lambda: _make_env(sensors={"tiled_camera": _rgb_sensor()}), KeyError, "depth"),
@@ -313,3 +336,11 @@ def test_clip_files_resume_and_prune_only_matching_indices(tmp_path, existing, e
         recorder.step()
 
     assert sorted(path.name for path in tmp_path.iterdir()) == expected
+
+
+def test_video_extra_check_names_the_extra_when_moviepy_is_missing():
+    """The pre-launch check looks the package up instead of importing it, and names the extra when it is absent."""
+    with patch("importlib.util.find_spec", return_value=None):
+        with pytest.raises(ModuleNotFoundError, match="'video' extra") as info:
+            check_video_extra_installed()
+    assert info.value.name == "moviepy"

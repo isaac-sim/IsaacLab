@@ -44,11 +44,8 @@ pass each required extra to `uv run`:
 # Standalone OV PhysX
 uv run --extra ovphysx isaaclab random_agent --task <TASK_NAME> physics=ovphysx
 
-# Isaac Sim with PhysX and RTX rendering
-uv run --extra isaacsim isaaclab random_agent --task <TASK_NAME> physics=isaacsim_physx
-
-# Isaac Sim with the Rerun visualizer
-uv run --extra isaacsim --extra rerun isaaclab random_agent --task <TASK_NAME> --viz rerun
+# Rerun visualizer
+uv run --extra rerun isaaclab random_agent --task <TASK_NAME> --viz rerun
 ```
 
 The `all` extra forwards Isaac Lab's `all` selection. The `ov` extra installs both the `ovphysx` and `ovrtx` runtimes;
@@ -143,13 +140,6 @@ In VS Code, use Pylance and select the interpreter that ran the setup command. I
 [basedpyright extension](https://marketplace.visualstudio.com/items?itemName=detachhead.basedpyright) instead of
 Pylance, select the same interpreter, and reload the window. Both language servers read `pyrightconfig.json`.
 
-When using the `isaacsim` extra, include it while generating the editor configuration so the command can discover the
-Isaac Sim installation:
-
-```bash
-uv run --extra isaacsim isaaclab --editor
-```
-
 For an Isaac Sim binaries installation that is not available in the project environment, provide its path explicitly:
 
 ```bash
@@ -160,14 +150,6 @@ uv run isaaclab --editor --isaac_path <isaac-sim-path>
 uv run isaaclab --editor --isaac_path <isaac-sim-path>
 ```
 
-{% if include_ui_extension %}
-## Isaac Sim UI extension
-
-Add the project root to the Isaac Sim Extension Manager search paths, refresh, and enable the extension under
-`Third Party`. Launch Isaac Sim through the project's `isaacsim` extra so the UI dependencies are available. Kit loads
-`src/{{ name }}/ui_extension_example.py` through `config/extension.toml`.
-
-{% endif %}
 ## Troubleshooting
 
 If Pylance or basedpyright cannot resolve modules, confirm that the selected interpreter matches the one used to run the

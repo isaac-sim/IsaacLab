@@ -39,8 +39,8 @@ if not hasattr(_TT_module, "RIGID_BODY_POSE"):
 # ---------------------------------------------------------------------------
 import torch  # noqa: E402
 import warp as wp  # noqa: E402
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg  # noqa: E402
 
 import isaaclab.sim as sim_utils  # noqa: E402
 import isaaclab.utils.math as math_utils  # noqa: E402
@@ -83,7 +83,7 @@ def _spawn_envs(num_envs: int) -> None:
         sim_utils.create_prim(f"/World/env_{i}", "Xform", translation=(i * 5.0, 0.0, 0.0))
 
 
-def _spawn_balls(num_envs: int, height: float = 0.5) -> RigidObject:
+def _spawn_balls(sim: sim_utils.SimulationContext, num_envs: int, height: float = 0.5) -> RigidObject:
     """Spawn a sphere rigid body at ``/World/env_<i>/ball`` for each env.
 
     Returns the :class:`RigidObject` whose binding pattern matches all spawned
@@ -104,10 +104,10 @@ def _spawn_balls(num_envs: int, height: float = 0.5) -> RigidObject:
         spawn=spawn_cfg,
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, height)),
     )
-    return RigidObject(cfg)
+    return RigidObject(cfg, sim)
 
 
-def _spawn_cubes(num_envs: int, height: float = 0.5) -> RigidObject:
+def _spawn_cubes(sim: sim_utils.SimulationContext, num_envs: int, height: float = 0.5) -> RigidObject:
     """Spawn a cube rigid body at ``/World/env_<i>/cube`` for each env."""
     spawn_cfg = sim_utils.CuboidCfg(
         size=(0.25, 0.25, 0.25),
@@ -121,10 +121,10 @@ def _spawn_cubes(num_envs: int, height: float = 0.5) -> RigidObject:
         spawn=spawn_cfg,
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, -2.0, height)),
     )
-    return RigidObject(cfg)
+    return RigidObject(cfg, sim)
 
 
-def _spawn_anymal(num_envs: int) -> Articulation:
+def _spawn_anymal(sim: sim_utils.SimulationContext, num_envs: int) -> Articulation:
     """Spawn the Anymal-C articulation at ``/World/env_<i>/robot`` for each env.
 
     Uses :data:`~isaaclab_assets.robots.anymal.ANYMAL_C_CFG` directly so the
@@ -139,15 +139,15 @@ def _spawn_anymal(num_envs: int) -> Articulation:
     physx_articulation = next(frag for frag in cfg.spawn.articulation_props if isinstance(frag, PhysxArticulationCfg))
     physx_articulation.solver_position_iteration_count = 32
     physx_articulation.solver_velocity_iteration_count = 32
-    return Articulation(cfg)
+    return Articulation(cfg, sim)
 
 
-def _make_imu(prim_path: str, offset: ImuCfg.OffsetCfg | None = None) -> Imu:
+def _make_imu(sim: sim_utils.SimulationContext, prim_path: str, offset: ImuCfg.OffsetCfg | None = None) -> Imu:
     """Create an :class:`Imu` with the given prim path and optional offset."""
     cfg = ImuCfg(prim_path=prim_path)
     if offset is not None:
         cfg.offset = offset
-    return Imu(cfg)
+    return Imu(cfg, sim)
 
 
 @configclass
@@ -204,10 +204,10 @@ def test_constant_velocity(sim_ctx, device):
     finite-difference derivative settles to zero (plus the gravity bias).
     """
     _spawn_envs(NUM_ENVS)
-    balls = _spawn_balls(NUM_ENVS)
-    cubes = _spawn_cubes(NUM_ENVS)
-    imu_ball = _make_imu("/World/env_[^/]+/ball")
-    imu_cube = _make_imu("/World/env_[^/]+/cube")
+    balls = _spawn_balls(sim_ctx, NUM_ENVS)
+    cubes = _spawn_cubes(sim_ctx, NUM_ENVS)
+    imu_ball = _make_imu(sim_ctx, "/World/env_[^/]+/ball")
+    imu_cube = _make_imu(sim_ctx, "/World/env_[^/]+/cube")
     sim_ctx.reset()
 
     prev_lin_acc_ball = torch.zeros((NUM_ENVS, 3), dtype=torch.float32, device=device)
@@ -260,8 +260,8 @@ def test_constant_acceleration(sim_ctx, device):
     ``-g`` of the fall cancels the ``+g`` accelerometer bias and only ``F/m`` remains.
     """
     _spawn_envs(NUM_ENVS)
-    balls = _spawn_balls(NUM_ENVS)
-    imu_ball = _make_imu("/World/env_[^/]+/ball")
+    balls = _spawn_balls(sim_ctx, NUM_ENVS)
+    imu_ball = _make_imu(sim_ctx, "/World/env_[^/]+/ball")
     sim_ctx.reset()
 
     dt = sim_ctx.get_physics_dt()
@@ -328,9 +328,10 @@ def test_offset_calculation(sim_ctx, device):
     offset and produce identical readings.
     """
     _spawn_envs(NUM_ENVS)
-    robot = _spawn_anymal(NUM_ENVS)
-    imu_robot_imu_link = _make_imu("/World/env_[^/]+/robot/base/imu_link")
+    robot = _spawn_anymal(sim_ctx, NUM_ENVS)
+    imu_robot_imu_link = _make_imu(sim_ctx, "/World/env_[^/]+/robot/base/imu_link")
     imu_robot_base = _make_imu(
+        sim_ctx,
         "/World/env_[^/]+/robot/base",
         offset=ImuCfg.OffsetCfg(pos=POS_OFFSET, rot=ROT_OFFSET),
     )
@@ -390,8 +391,8 @@ def test_reset(sim_ctx, device):
     re-fill that masks reset bugs.
     """
     _spawn_envs(NUM_ENVS)
-    balls = _spawn_balls(NUM_ENVS)
-    imu_ball = _make_imu("/World/env_[^/]+/ball")
+    balls = _spawn_balls(sim_ctx, NUM_ENVS)
+    imu_ball = _make_imu(sim_ctx, "/World/env_[^/]+/ball")
     sim_ctx.reset()
 
     dt = sim_ctx.get_physics_dt()
@@ -443,7 +444,7 @@ def test_reset(sim_ctx, device):
 def test_no_stale_data_after_scene_reset(sim_ctx, device):
     """Test ``scene.reset(env_ids)`` does not expose stale native velocity through ``imu.data``."""
     scene_cfg = _StaleResetSceneCfg(num_envs=1, env_spacing=2.0, lazy_sensor_update=False)
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim_ctx)
     sim_ctx.reset()
     scene.reset()
 
@@ -489,6 +490,6 @@ def test_attachment_validity(sim_ctx, device):
 
     imu_world_cfg = ImuCfg(prim_path="/World/env_0")
     with pytest.raises(RuntimeError) as exc_info:
-        imu_world = Imu(imu_world_cfg)
+        imu_world = Imu(imu_world_cfg, sim_ctx)
         imu_world._initialize_impl()
     assert exc_info.type is RuntimeError and "find a rigid body ancestor prim" in str(exc_info.value)

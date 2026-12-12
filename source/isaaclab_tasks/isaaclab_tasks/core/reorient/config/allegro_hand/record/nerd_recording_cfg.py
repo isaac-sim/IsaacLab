@@ -57,12 +57,12 @@ class AllegroHandNeRDRecordingEnvCfg(ManagerBasedRLEnvCfg):
             default=replace(
                 _TASK.sim.physics.newton_mjwarp,
                 num_substeps=1,
-                solver_cfg=replace(_TASK.sim.physics.newton_mjwarp.solver_cfg, update_data_interval=1, njmax=256),
+                solver_cfg=replace(_TASK.sim.physics.newton_mjwarp.solver_cfg, njmax=256),
             ),
             newton_mjwarp=replace(
                 _TASK.sim.physics.newton_mjwarp,
                 num_substeps=1,
-                solver_cfg=replace(_TASK.sim.physics.newton_mjwarp.solver_cfg, update_data_interval=1, njmax=256),
+                solver_cfg=replace(_TASK.sim.physics.newton_mjwarp.solver_cfg, njmax=256),
             ),
         ),
     )

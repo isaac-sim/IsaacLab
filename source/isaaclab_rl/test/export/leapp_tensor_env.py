@@ -30,10 +30,10 @@ class _JointDataSemantics:
 
 
 class _JointData(_JointDataSemantics):
-    def __init__(self, width: int):
-        self.positions = torch.full((1, width), 0.25)
-        self.velocities = torch.full((1, width), 0.125)
-        self._defaults = torch.zeros(1, width)
+    def __init__(self, width: int, device: str):
+        self.positions = torch.full((1, width), 0.25, device=device)
+        self.velocities = torch.full((1, width), 0.125, device=device)
+        self._defaults = torch.zeros(1, width, device=device)
 
     @property
     def joint_pos(self) -> ProxyArray:
@@ -51,9 +51,9 @@ class _JointData(_JointDataSemantics):
 class _TensorArticulation(BaseArticulation):
     """Expose only the articulation API used by observation and joint action terms."""
 
-    def __init__(self, width: int):
+    def __init__(self, width: int, device: str):
         self._width = width
-        self._data = _JointData(width)
+        self._data = _JointData(width, device)
         self._joint_names = [f"joint_{index}" for index in range(width)]
         self.targets = []
         self.actuators = SimpleNamespace(
@@ -77,7 +77,9 @@ class _TensorArticulation(BaseArticulation):
             raise NotImplementedError("The tensor scene only supports whole-articulation joint selection")
         indices, names = resolve_matching_names(name_keys, self.joint_names, preserve_order)
         if as_proxy:
-            return ProxyArray(wp.from_torch(torch.tensor(indices, dtype=torch.long))), names
+            return ProxyArray(
+                wp.from_torch(torch.tensor(indices, dtype=torch.long, device=self.data.positions.device))
+            ), names
         return indices, names
 
 
@@ -86,11 +88,16 @@ _TensorArticulation.__abstractmethods__ = frozenset()
 
 
 class _TensorScene(dict):
-    def __init__(self, width: int):
-        robot = _TensorArticulation(width)
+    def __init__(self, width: int, device: str = "cpu"):
+        robot = _TensorArticulation(width, device)
         camera_data = CameraData()
         self.pixels = torch.randint(
-            0, 256, (1, 4, 4, 3), dtype=torch.uint8, generator=torch.Generator().manual_seed(13)
+            0,
+            256,
+            (1, 4, 4, 3),
+            dtype=torch.uint8,
+            device=device,
+            generator=torch.Generator(device=device).manual_seed(13),
         )
         camera_data._output = {"rgb": ProxyArray(wp.from_torch(self.pixels))}
         camera = SimpleNamespace(data=camera_data)
@@ -106,14 +113,15 @@ class _ActionCfg(dict):
 class TensorManagerEnv(ManagerBasedRLEnv):
     """Run the real managers against owned tensor buffers instead of a physics scene."""
 
-    def __init__(self, cfg, *, task: str, backend: str, width: int, render_mode=None):
+    def __init__(self, cfg, *, task: str, backend: str, width: int, device: str = "cpu", render_mode=None):
         self.cfg = cfg
+        self._device = device
         self.spec = SimpleNamespace(id=task)
         self.env = self  # ExportPatcher accepts a Gym wrapper whose inner env is unwrapped.
         self.render_mode = render_mode
         self.sim = SimpleNamespace(is_playing=lambda: True)
-        self.scene = _TensorScene(width)
-        self._generator = torch.Generator().manual_seed(17)
+        self.scene = _TensorScene(width, device)
+        self._generator = torch.Generator(device=device).manual_seed(17)
 
         policy = {
             "joint_pos": ObservationTermCfg(
@@ -174,7 +182,7 @@ class TensorManagerEnv(ManagerBasedRLEnv):
 
     @property
     def device(self) -> str:
-        return "cpu"
+        return self._device
 
     @property
     def num_envs(self) -> int:

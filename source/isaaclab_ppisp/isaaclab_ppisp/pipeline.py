@@ -110,8 +110,8 @@ class PpispProcessor(TensorProcessor):
     ) -> PpispProcessorCfg | None:
         """Resolve the camera's PPISP coefficients and check that the camera's exposure is neutral.
 
-        PPISP applies its own exposure to scene-linear HDR. Isaac RTX and OVRTX apply the camera prim's exposure
-        to their HDR output, so on them the camera needs ``CameraCfg.exposure = ExposureCfg(mode="neutral")``.
+        PPISP applies its own exposure to scene-linear HDR. OVRTX applies the camera prim's exposure
+        to its HDR output, so with OVRTX the camera needs ``CameraCfg.exposure = ExposureCfg(mode="neutral")``.
 
         Args:
             cfg: Processor configuration whose ``isp_cfg`` holds coefficients or a discovery mode.
@@ -124,7 +124,7 @@ class PpispProcessor(TensorProcessor):
             PPISP camera attributes; the camera then drops the processor.
 
         Raises:
-            ValueError: If the renderer is Isaac RTX or OVRTX and a camera prim's exposure is not neutral.
+            ValueError: If the renderer is OVRTX and a camera prim's exposure is not neutral.
         """
         isp_cfg = resolve_and_normalize(cfg.isp_cfg, stage, camera_prim_paths[0])
         if isp_cfg is None:
@@ -135,12 +135,12 @@ class PpispProcessor(TensorProcessor):
                 cfg.isp_cfg,
             )
             return None
-        if renderer_cfg.renderer_type in ("isaac_rtx", "ovrtx") and not all(
+        if renderer_cfg.renderer_type == "ovrtx" and not all(
             has_neutral_exposure(stage.GetPrimAtPath(path)) for path in camera_prim_paths
         ):
             # Changing the exposure here would also change every other color output of the camera without notice.
             raise ValueError(
-                "PPISP applies its own exposure, so on Isaac RTX and OVRTX the camera's exposure must be neutral. "
+                "PPISP applies its own exposure, so on OVRTX the camera's exposure must be neutral. "
                 'Set CameraCfg.exposure = ExposureCfg(mode="neutral"); it applies to every color output of the camera.'
             )
         return replace(cfg, isp_cfg=isp_cfg)

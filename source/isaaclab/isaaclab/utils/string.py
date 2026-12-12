@@ -10,6 +10,7 @@ import functools
 import importlib
 import inspect
 import re
+import sys
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -69,12 +70,12 @@ def string_to_slice(s: str):
         The slice object.
     """
     # extract the content inside the slice()
-    match = re.match(r"slice\((.*),(.*),(.*)\)", s)
+    match = re.fullmatch(r"slice\((.*),(.*),(.*)\)", s.strip())
     if not match:
         raise ValueError(f"Invalid slice string format: {s}")
 
     # extract start, stop, and step values
-    start_str, stop_str, step_str = match.groups()
+    start_str, stop_str, step_str = (part.strip() for part in match.groups())
 
     # convert 'None' to None and other strings to integers
     start = None if start_str == "None" else int(start_str)
@@ -126,7 +127,7 @@ def callable_to_string(value: Callable, separator: str = ":") -> str:
         separator: The separator between the module path and the function name. Defaults to ":".
 
     Raises:
-        ValueError: When the input argument is not a callable object.
+        ValueError: When the input argument is not a callable object, or a lambda's source cannot be located.
 
     Returns:
         A string representation of the callable object.
@@ -134,19 +135,25 @@ def callable_to_string(value: Callable, separator: str = ":") -> str:
     # check if callable
     if not callable(value):
         raise ValueError(f"The input argument is not callable: {value}.")
-    # check if lambda function
+    # read a lazy reference's metadata, since resolving it would import its module
+    if isinstance(value, ResolvableString):
+        return str(value) if is_lambda_expression(value) else f"{value.__module__}{separator}{value.__qualname__}"
     if value.__name__ == "<lambda>":
-        # we resolve the lambda expression by checking the source code and extracting the line with lambda expression
-        # we also remove any comments from the line
-        lambda_line = inspect.getsourcelines(value)[0][0].strip().split("lambda")[1].strip().split(",")[0]
-        lambda_line = re.sub(r"#.*$", "", lambda_line).rstrip()
-        return f"lambda {lambda_line}"
-    else:
-        # get the module and function name
-        module_name = value.__module__
-        function_name = value.__name__
-        # return the string
-        return f"{module_name}{separator}{function_name}"
+        return _lambda_source(value)
+    module_name, name = value.__module__, value.__name__
+    qualname = getattr(value, "__qualname__", name)
+    owner = getattr(value, "__self__", None)
+    if isinstance(owner, type):
+        # name a classmethod through the class it is bound to, which may be a subclass
+        module_name, qualname = owner.__module__, f"{owner.__qualname__}.{name}"
+    if qualname != name:
+        # use the dotted path only if it leads back to the callable (not for local or instance-bound ones)
+        target = sys.modules.get(module_name)
+        for attr in qualname.split("."):
+            target = getattr(target, attr, None)
+        if target == value:
+            name = qualname
+    return f"{module_name}{separator}{name}"
 
 
 def string_to_callable(name: str, separator: str = ":") -> Callable:
@@ -154,7 +161,8 @@ def string_to_callable(name: str, separator: str = ":") -> Callable:
 
     Args:
         name: The function name. The format should be 'module:attribute_name' or a
-            lambda expression of format: 'lambda x: x'.
+            lambda expression of format: 'lambda x: x'. Attribute names may contain
+            dots to resolve callables nested under classes or other module attributes.
         separator: The separator between the module path and the function name. Defaults to ":".
 
     Raises:
@@ -169,7 +177,9 @@ def string_to_callable(name: str, separator: str = ":") -> Callable:
         _validate_lambda_expression(name)
         return eval(name, {"__builtins__": {}}, {})
     mod_name, attr_name = name.rsplit(separator, 1)
-    callable_object = getattr(importlib.import_module(mod_name), attr_name)
+    callable_object = importlib.import_module(mod_name)
+    for attr in attr_name.split("."):
+        callable_object = getattr(callable_object, attr)
     if not callable(callable_object):
         raise AttributeError(f"The imported object is not callable: '{name}'")
     return callable_object
@@ -273,7 +283,7 @@ def _resolve_matching_names_impl(
     for target_index, potential_match_string in enumerate(list_of_strings):
         for key_index, re_key in enumerate(keys):
             if re.fullmatch(re_key, potential_match_string):
-                if target_strings_match_found[target_index]:
+                if target_strings_match_found[target_index] is not None:
                     raise ValueError(
                         f"Multiple matches for '{potential_match_string}':"
                         f" '{target_strings_match_found[target_index]}' and '{re_key}'!"
@@ -450,7 +460,7 @@ def find_unique_string_name(initial_name: str, is_unique_fn: Callable[[str], boo
     return result
 
 
-def find_root_prim_path_from_regex(prim_path_regex: str) -> tuple[str, int]:
+def find_root_prim_path_from_regex(prim_path_regex: str) -> tuple[str | None, int | None]:
     """Find the first prim above the regex pattern prim and its position.
 
     Args:
@@ -460,7 +470,7 @@ def find_root_prim_path_from_regex(prim_path_regex: str) -> tuple[str, int]:
         The prim path to the parent of the regex prim and the level of the regex prim in the USD stage tree.
         Both are None when the path contains no regex pattern.
     """
-    regex_chars = set("[]*|^")
+    regex_chars = set(r".^$*+?{}[]\|()")
     prim_paths_list = str(prim_path_regex).split("/")
     for root_idx, prim_path in enumerate(prim_paths_list):
         if regex_chars.intersection(prim_path):
@@ -485,3 +495,43 @@ def list_intersection(list1: list[Any], list2: list[Any] | None) -> list[Any]:
         return list1
     set2 = set(list2)
     return [x for x in list1 if x in set2]
+
+
+@functools.lru_cache(maxsize=16)
+def _lambdas_by_line(source: str) -> dict[int, list[ast.Lambda]]:
+    """Index the lambdas of a source file by line, parsing the file once."""
+    index = {}
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Lambda):
+            index.setdefault(node.lineno, []).append(node)
+    return index
+
+
+def _lambda_source(value: Callable) -> str:
+    """Extract a lambda expression from the source file that defines it."""
+    code = value.__code__
+    lines, _ = inspect.findsource(value)
+    positions = {(line, col, end_line, end_col) for line, end_line, col, end_col in code.co_positions() if end_col}
+
+    def contains_code(node: ast.Lambda) -> bool:
+        span = (node.lineno, node.col_offset, node.end_lineno, node.end_col_offset)
+        # an enclosing lambda's code creates this one with exactly its span; its own code lies strictly inside
+        return span not in positions and all(span[:2] <= pos[:2] and pos[2:] <= span[2:] for pos in positions)
+
+    candidates = _lambdas_by_line("".join(lines)).get(code.co_firstlineno, [])
+    # without column positions (python -X no_debug_ranges) lambdas sharing a line cannot be told apart
+    if not positions and len(candidates) > 1:
+        raise ValueError(
+            f"Could not locate the source of lambda {value}: line {code.co_firstlineno} of {code.co_filename} holds"
+            " several lambdas and the interpreter recorded no column positions."
+        )
+    # several lambdas may share a line: the innermost one containing the code's positions is the source
+    nodes = [node for node in candidates if contains_code(node)]
+    if not nodes:
+        raise ValueError(f"Could not locate the source of lambda: {value}.")
+    node = nodes[-1]
+    if node.lineno == node.end_lineno:
+        # AST columns are UTF-8 byte offsets
+        return lines[node.lineno - 1].encode()[node.col_offset : node.end_col_offset].decode()
+    # a lambda spanning lines may rely on its enclosing brackets, so join it into one expression
+    return ast.unparse(node)

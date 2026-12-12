@@ -3,6 +3,59 @@ Changelog
 
 .. towncrier release notes start
 
+8.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added procedurally generated mountain-bike trail terrains, :class:`~isaaclab_contrib.terrains.TrailTerrainCfg`,
+  with twelve trail features, semantic vertex colors, and the ``TRAIL_TERRAINS_CFG`` generator configuration.
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_contrib.assets.Multirotor` to build on the OVPhysX articulation of ``isaaclab_ov``
+  instead of the Isaac Sim one, so it runs without Kit. The thrust wrench now goes through the instantaneous wrench
+  composer, so a wrench set on the permanent wrench composer is applied as well; before, it was ignored.
+
+Removed
+^^^^^^^
+
+* Removed the ``Multirotor`` asset, the ``Thruster`` actuator, the Lee geometric controllers, the ``ThrustAction``
+  and ``NavigationAction`` terms, and the ``isaaclab_contrib.actuators``, ``isaaclab_contrib.assets``,
+  ``isaaclab_contrib.controllers``, ``isaaclab_contrib.mdp`` and ``isaaclab_contrib.utils`` modules.
+
+
+7.1.1 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed :class:`~isaaclab_contrib.assets.Multirotor` and
+  :class:`~isaaclab_contrib.sensors.VisuoTactileSensor` to take the simulation they belong to as a required
+  constructor argument, ``Multirotor(cfg, sim)``.
+
+
+7.1.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added split-aware RLinf policy image resizing with matching GR00T metadata and driver-side validation.
+* Added configurable terminal-success metrics that preserve completed-episode results across action chunks.
+
+Fixed
+^^^^^
+
+* Fixed RLinf environment workers to register the selected Isaac Lab task and discover installed
+  external tasks in the simulator subprocess.
+* Fixed a device mismatch when RLinf sends CPU action chunks to a GPU Isaac Lab environment
+  with hold-on-reset enabled.
+
+
 7.0.3 (2026-11-17)
 ~~~~~~~~~~~~~~~~~~
 

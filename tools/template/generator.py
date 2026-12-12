@@ -219,15 +219,6 @@ def _external(specification: dict) -> None:
         content=template.render(specifications=specifications, **specification),
     )
 
-    if specification.get("include_ui_extension", False):
-        print("  |-- Copying Isaac Sim UI extension files...")
-        config_dir = os.path.join(project_dir, "config")
-        os.makedirs(config_dir, exist_ok=True)
-        template = jinja_env.get_template("extension/config/extension.toml")
-        _write_file(os.path.join(config_dir, "extension.toml"), content=template.render(**specification))
-        template = jinja_env.get_template("extension/ui_extension_example.py")
-        _write_file(os.path.join(module_dir, "ui_extension_example.py"), content=template.render(**specification))
-
     print("  |-- Copying vscode files...")
     vscode_dir = os.path.join(project_dir, ".vscode")
     shutil.copytree(os.path.join(TEMPLATE_DIR, "external", ".vscode"), vscode_dir, dirs_exist_ok=True)
@@ -358,7 +349,6 @@ def generate(specification: dict) -> None:
     if specification["external"]:
         specification.setdefault("task_name", "balance")
         specification.setdefault("robot_name", "cartpole")
-        specification.setdefault("include_ui_extension", False)
         specification.setdefault("initial_content", "cartpole")
         specification.setdefault("authors", ["Isaac Lab Project Developers"])
         specification["copyright_year"] = date.today().year
@@ -366,7 +356,6 @@ def generate(specification: dict) -> None:
         assert specification["authors"] and all(author.strip() for author in specification["authors"]), (
             "At least one author is required"
         )
-        specification["authors_toml"] = json.dumps(", ".join(specification["authors"]))[1:-1]
         assert specification["initial_content"] in ("blank", "cartpole", "stubbed"), "Invalid initial project content"
         assert specification["task_name"].isascii() and specification["task_name"].isidentifier(), (
             "Task family name must be an ASCII identifier"

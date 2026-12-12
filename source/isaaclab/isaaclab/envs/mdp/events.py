@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Mapping
 from types import ModuleType
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
     from pxr import Usd
 
     from ...assets import Articulation, RigidObject
+    from ...sim import SimulationContext
     from ...terrains import TerrainImporter
     from .. import ManagerBasedEnv
 
@@ -191,6 +193,19 @@ class randomize_rigid_body_material(ManagerTermBase):
     for engine-specific zero stiffness. Gains use force-based units and affect Newton
     solvers that consume ke/kd; OVPhysX runtime gain updates are unsupported.
 
+    The sampled values are per-shape material properties. The friction applied at a contact also depends
+    on the material of the other shape, such as the terrain, and on how the solver combines the two:
+
+    - **PhysX** and **OVPhysX**: Combined according to the materials' friction combine mode, see
+      :attr:`~isaaclab_ov.sim.spawners.materials.PhysxRigidBodyMaterialCfg.friction_combine_mode`.
+    - **Newton with the MuJoCo Warp solver**: When both shapes have the same MuJoCo contact priority
+      (``mjc:priority``, which defaults to 0), the solver uses the larger of the two friction coefficients.
+      If the terrain friction is at or above the upper end of ``static_friction_range``, every contact
+      between the asset and the terrain uses the terrain friction, so this randomization has no effect on
+      them. To make it effective, set the terrain friction below the sampled range, or give the asset's
+      colliders a higher priority with
+      :attr:`~isaaclab_newton.sim.schemas.MujocoCollisionCfg.priority` so that their friction is used.
+
     .. attention::
         On PhysX, this function uses CPU tensors to assign the material properties. It is recommended to
         use this function only during the initialization of the environment.
@@ -227,7 +242,7 @@ class randomize_rigid_body_material(ManagerTermBase):
                 "Contact stiffness must be positive: zero means rigid contact on PhysX and zero spring stiffness "
                 "on Newton. Use a custom event for engine-specific zero stiffness."
             )
-        self._impl = _get_backend_events(env).randomize_rigid_body_material(cfg, env)
+        self._impl = get_backend_events(env.sim).randomize_rigid_body_material(cfg, env)
 
     def __call__(
         self,
@@ -584,7 +599,7 @@ class randomize_rigid_body_collider_offsets(ManagerTermBase):
                 f" '{self.asset_cfg.name}' with type: '{type(self.asset)}'."
             )
 
-        self._impl = _get_backend_events(env).randomize_rigid_body_collider_offsets(cfg, env)
+        self._impl = get_backend_events(env.sim).randomize_rigid_body_collider_offsets(cfg, env)
 
     def __call__(
         self,
@@ -619,6 +634,8 @@ class randomize_physics_scene_gravity(ManagerTermBase):
 
     The distribution parameters are tuples of two lists with three floats each,
     representing the lower and upper bounds for the x, y, and z gravity components [m/s^2].
+    ``"add"`` and ``"scale"`` apply to the current ``env.sim.cfg.gravity`` on every call, so repeated calls
+    do not accumulate. Curricula can change the distribution parameters at runtime.
 
     Args:
         cfg: The configuration of the event term.
@@ -633,7 +650,7 @@ class randomize_physics_scene_gravity(ManagerTermBase):
             env: Environment owning this term.
         """
         super().__init__(cfg, env)
-        self._impl = _get_backend_events(env).randomize_physics_scene_gravity(cfg, env)
+        self._impl = get_backend_events(env.sim).randomize_physics_scene_gravity(cfg, env)
 
     def __call__(
         self,
@@ -644,6 +661,54 @@ class randomize_physics_scene_gravity(ManagerTermBase):
         distribution: Literal["uniform", "log_uniform", "gaussian"] = "uniform",
     ) -> None:
         self._impl(env, env_ids, gravity_distribution_params, operation, distribution)
+
+
+def actuator_gain_groups(collection: Mapping[str, Any]) -> dict[str, slice | torch.Tensor]:
+    """Return the joint indices of the actuator groups that have PD gains, by group name.
+
+    These are the implicit groups, whose gains the articulation keeps, the groups that Newton executes, whose gains
+    their drives keep, and the :class:`~isaaclab.actuators.IdealPDActuator` groups, which keep their own. Other groups,
+    such as actuator networks, have none.
+
+    Args:
+        collection: The articulation's actuators.
+
+    Returns:
+        The joint indices of each group with PD gains, in the collection's order.
+    """
+    from ...actuators import IdealPDActuator  # noqa: PLC0415
+
+    native_group_names = getattr(collection, "_native_group_names", set())
+    group_joint_indices = getattr(collection, "_group_joint_indices", None)
+    return {
+        name: group_joint_indices[name] if group_joint_indices is not None else actuator.joint_indices
+        for name, actuator in collection.items()
+        if name in native_group_names
+        or getattr(actuator, "is_implicit_model", False)
+        or isinstance(actuator, IdealPDActuator)
+    }
+
+
+def actuator_group_gains(collection: Mapping[str, Any], name: str, attr: Literal["kp", "kd"]) -> torch.Tensor:
+    """Return the live stiffness (``"kp"``) or damping (``"kd"``) of a group of :func:`actuator_gain_groups`.
+
+    Args:
+        collection: The articulation's actuators.
+        name: The group's name.
+        attr: ``"kp"`` for the stiffness, ``"kd"`` for the damping.
+
+    Returns:
+        The gains of the group's joints, of shape ``(num_instances, group joints)``: the actuator's own tensor, or a
+        copy of the drive's for groups that Newton executes.
+    """
+    from ...actuators import ActuatorBase  # noqa: PLC0415
+
+    actuator = collection[name]
+    if isinstance(actuator, ActuatorBase):
+        return actuator.stiffness if attr == "kp" else actuator.damping
+    from ...actuators.newton import read_group_parameter  # noqa: PLC0415
+
+    return read_group_parameter(collection, name, "drive", attr)
 
 
 class randomize_actuator_gains(ManagerTermBase):
@@ -680,37 +745,16 @@ class randomize_actuator_gains(ManagerTermBase):
         self.default_joint_stiffness = self.asset.data.joint_stiffness.torch.clone()
         self.default_joint_damping = self.asset.data.joint_damping.torch.clone()
 
-        # Ownership decides the gain source and write path per group: implicit groups are
-        # articulation-owned, Newton-executed groups are controller-owned (their mapping
-        # entries are the Newton actuator objects), and Lab explicit groups own their tensors.
-        from ...actuators import IdealPDActuator  # noqa: PLC0415
-
         collection = self.asset.actuators
         self._native_group_names = getattr(collection, "_native_group_names", set())
-        self._gain_actuators = {
-            name: actuator
-            for name, actuator in collection.items()
-            if name in self._native_group_names
-            or getattr(actuator, "is_implicit_model", False)
-            or isinstance(actuator, IdealPDActuator)
-        }
-        group_joint_indices = getattr(collection, "_group_joint_indices", None)
-        self._group_joint_indices = {
-            name: (group_joint_indices[name] if group_joint_indices is not None else actuator.joint_indices)
-            for name, actuator in self._gain_actuators.items()
-        }
+        self._group_joint_indices = actuator_gain_groups(collection)
+        self._gain_actuators = {name: collection[name] for name in self._group_joint_indices}
         self.default_actuator_stiffness: dict[str, torch.Tensor] = {}
         self.default_actuator_damping: dict[str, torch.Tensor] = {}
-        from ...actuators.newton import read_group_parameter  # noqa: PLC0415
-
         for name, actuator in self._gain_actuators.items():
             joint_ids = self._group_joint_indices[name]
-            if name in self._native_group_names:
-                stiffness = read_group_parameter(collection, name, "drive", "kp")
-                damping = read_group_parameter(collection, name, "drive", "kd")
-            else:
-                stiffness = actuator.stiffness
-                damping = actuator.damping
+            stiffness = actuator_group_gains(collection, name, "kp")
+            damping = actuator_group_gains(collection, name, "kd")
             if not getattr(actuator, "is_implicit_model", False):
                 # Explicit and Newton PD gains replace the zeroed solver gains in the defaults.
                 self.default_joint_stiffness[:, joint_ids] = stiffness
@@ -1714,6 +1758,12 @@ def reset_scene_to_default(env: ManagerBasedEnv, env_ids: torch.Tensor | slice, 
         rigid_object.write_root_velocity_to_sim_index(root_velocity=default_root_vel, env_ids=env_ids)
     # articulations
     for articulation_asset in env.scene.articulations.values():
+        # obtain default joint positions
+        default_joint_pos = articulation_asset.data.default_joint_pos.torch[env_ids].clone()
+        default_joint_vel = articulation_asset.data.default_joint_vel.torch[env_ids].clone()
+        # set into the physics simulation before the root, which a world-jointed root places at these coordinates
+        articulation_asset.write_joint_position_to_sim_index(position=default_joint_pos, env_ids=env_ids)
+        articulation_asset.write_joint_velocity_to_sim_index(velocity=default_joint_vel, env_ids=env_ids)
         # obtain default and deal with the offset for env origins
         default_root_pose = articulation_asset.data.default_root_pose.torch[env_ids].clone()
         default_root_vel = articulation_asset.data.default_root_vel.torch[env_ids].clone()
@@ -1721,12 +1771,6 @@ def reset_scene_to_default(env: ManagerBasedEnv, env_ids: torch.Tensor | slice, 
         # set into the physics simulation
         articulation_asset.write_root_pose_to_sim_index(root_pose=default_root_pose, env_ids=env_ids)
         articulation_asset.write_root_velocity_to_sim_index(root_velocity=default_root_vel, env_ids=env_ids)
-        # obtain default joint positions
-        default_joint_pos = articulation_asset.data.default_joint_pos.torch[env_ids].clone()
-        default_joint_vel = articulation_asset.data.default_joint_vel.torch[env_ids].clone()
-        # set into the physics simulation
-        articulation_asset.write_joint_position_to_sim_index(position=default_joint_pos, env_ids=env_ids)
-        articulation_asset.write_joint_velocity_to_sim_index(velocity=default_joint_vel, env_ids=env_ids)
         # reset joint targets if required
         if reset_joint_targets:
             articulation_asset.set_joint_position_target_index(target=default_joint_pos, env_ids=env_ids)
@@ -1957,9 +2001,19 @@ def _validate_randomization_params(
             raise ValueError(f"{name}: {first_name} must be {bound} when using the 'scale' operation (got {first}).")
 
 
-def _get_backend_events(env: ManagerBasedEnv) -> ModuleType:
-    """Select event implementations from the simulation's resolved physics configuration."""
-    physics_cfg = env.sim.cfg.physics
+def get_backend_events(sim: SimulationContext) -> ModuleType:
+    """Select event implementations from the simulation's resolved physics configuration.
+
+    Args:
+        sim: The simulation.
+
+    Returns:
+        The physics backend's event module, such as :mod:`isaaclab_newton.envs.mdp.events`.
+
+    Raises:
+        NotImplementedError: If the physics backend has no event implementations.
+    """
+    physics_cfg = sim.cfg.physics
     # Task-specific subclasses may live outside the backend package.
     physics_cfg_modules = {cls.__module__.split(".")[0] for cls in type(physics_cfg).__mro__}
     if "isaaclab_newton" in physics_cfg_modules:
@@ -1985,7 +2039,7 @@ def _get_backend_events(env: ManagerBasedEnv) -> ModuleType:
 
 
 class _GravityRandomization(ManagerTermBase):
-    """Cache distribution bounds and sample gravity values."""
+    """Cache distribution bounds and sample gravity from the simulation's configured gravity."""
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv, device: str) -> None:
         super().__init__(cfg, env)
@@ -1996,23 +2050,31 @@ class _GravityRandomization(ManagerTermBase):
         if cfg.params["operation"] not in ("add", "scale", "abs"):
             raise NotImplementedError(f"Unknown gravity operation: {cfg.params['operation']!r}.")
         self._last_gravity_params = None
+        self._last_configured_gravity = None
 
     def _sample_gravity(
         self,
         gravity: torch.Tensor,
+        rows: torch.Tensor | slice,
         params: tuple[list[float], list[float]],
         operation: Literal["add", "scale", "abs"],
-    ) -> torch.Tensor:
+    ) -> None:
+        """Write configured gravity randomized by ``operation`` into ``gravity[rows]``, so calls never accumulate."""
+        if not isinstance(rows, slice):
+            rows = torch.as_tensor(rows, device=gravity.device)
+            if rows.dtype == torch.bool:
+                rows = torch.arange(gravity.shape[0], device=gravity.device)[rows]
         # Curricula can change bounds without rebuilding the term.
         key = (tuple(params[0]), tuple(params[1]))
         if key != self._last_gravity_params:
             self._last_gravity_params = key
             self._bounds = torch.tensor(params, device=self._sampling_device, dtype=torch.float32)
-        return _randomize_prop_by_op(
-            gravity.clone(),
-            (self._bounds[0], self._bounds[1]),
-            None,
-            slice(None),
-            operation=operation,
-            distribution=self._distribution,
+        # Runtime edits to the simulation config move the baseline.
+        configured = tuple(self._env.sim.cfg.gravity)
+        if configured != self._last_configured_gravity:
+            self._last_configured_gravity = configured
+            self._configured_gravity = torch.tensor(configured, device=self._sampling_device, dtype=torch.float32)
+        gravity[rows] = self._configured_gravity
+        _randomize_prop_by_op(
+            gravity, (self._bounds[0], self._bounds[1]), rows, slice(None), operation, self._distribution
         )

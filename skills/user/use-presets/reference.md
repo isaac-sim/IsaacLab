@@ -15,7 +15,7 @@ Use `PresetCfg` when a field has multiple meaningful named variants that users s
 Good candidates:
 
 - Physics backend settings, such as PhysX versus Newton MJWarp.
-- Renderer settings, such as Isaac RTX, Newton Warp, or OVRTX renderers.
+- Renderer settings, such as Newton Warp or OVRTX renderers.
 - Camera data types, such as RGB, depth, albedo, or segmentation.
 - Backend-specific event or sensor configs.
 - Backend-specific schema cfg choices when PhysX, Newton, or MuJoCo require different USD physics attributes.
@@ -49,7 +49,6 @@ From the Isaac Lab checkout, use `uv run python scripts/environments/list_envs.p
 Import paths:
 
 ```python
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
@@ -63,10 +62,9 @@ Pattern:
 ```python
 @configclass
 class PhysicsCfg(PresetCfg):
-    isaacsim_physx = PhysxCfg()
     ovphysx = OvPhysxCfg()
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
-    default = isaacsim_physx
+    physx = ovphysx
+    default = PhysxCfg()
     newton_mjwarp = NewtonCfg(solver_cfg=MJWarpSolverCfg())
 
 
@@ -77,13 +75,13 @@ class MyEnvCfg:
 
 For multi-backend tasks, keep backend-specific solver values in the preset wrapper. Do not branch on backend names inside step, reward, or reset logic unless behavior truly cannot be represented as config.
 
-When a task currently defaults to `PhysxAutoCfg`, replace that default with the concrete `isaacsim_physx` variant. Preserve explicit Newton and other backend defaults. Keep `physx` as the explicit automatic selector through `PhysxAutoCfg`, matching the renderer convention where `isaacsim_rtx` is concrete and `rtx` is automatic.
+The `physx` selector is OvPhysX: alias it to the `ovphysx` variant. Preserve explicit Newton and other backend defaults.
 
-For schema presets, import universal fragments and base cfgs from `isaaclab.sim.schemas`, PhysX-specific cfgs from `isaaclab_isaacsim.sim.schemas`, and Newton or MuJoCo cfgs from `isaaclab_newton.sim.schemas`.
+For schema presets, import universal fragments and base cfgs from `isaaclab.sim.schemas`, PhysX-specific cfgs from `isaaclab_ov.sim.schemas`, and Newton or MuJoCo cfgs from `isaaclab_newton.sim.schemas`.
 
 ## Validation Checklist
 
-- A default that previously aliased `PhysxAutoCfg` now aliases `isaacsim_physx`; explicit backend defaults remain unchanged.
+- `physx` aliases the `ovphysx` variant; explicit backend defaults remain unchanged.
 - Every named variant is tested.
 - Selector names match existing conventions such as `physx`, `newton_mjwarp`, `newton_kamino`, `ovphysx`, `rgb`, and `depth`.
 - A small random-agent rollout succeeds for each variant.

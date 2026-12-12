@@ -179,7 +179,6 @@ def main(
         physics_cfg.solver_cfg.ls_iterations = 40
         physics_cfg.solver_cfg.cone = "elliptic"
         physics_cfg.solver_cfg.impratio = 100
-        physics_cfg.solver_cfg.ls_parallel = False
         physics_cfg.solver_cfg.integrator = "implicitfast"
         physics_cfg.num_substeps = 2
 
@@ -190,7 +189,7 @@ def main(
     # Start the timer for creating the scene
     setup_time_begin = time.perf_counter_ns()
     # Design scene
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     # Stop the timer for creating the scene
     setup_time_end = time.perf_counter_ns()
 
@@ -236,7 +235,7 @@ if __name__ == "__main__":
 
     # Build the scene configuration before measuring app startup so scene-config imports are measured separately.
     scene_cfg = RobotSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-    sim_cfg = sim_utils.SimulationCfg(device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg()
 
     # Start the timer for app start
     app_start_time_begin = time.perf_counter_ns()

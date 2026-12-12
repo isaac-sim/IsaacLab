@@ -3,6 +3,309 @@ Changelog
 
 .. towncrier release notes start
 
+13.3.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added opt-in ``ovd_recording_capable`` to :class:`~isaaclab_ov.physics.OvPhysxCfg` for
+  live OVD start and stop with the native OVPhysX handle.
+* Added :meth:`~isaaclab_ov.assets.Articulation.invalidate_state_mask` and
+  :meth:`~isaaclab_ov.assets.RigidObject.invalidate_state_mask`.
+* Added :func:`~isaaclab_ov.envs.mdp.events.write_material_properties`, which writes the materials of rows of a
+  material binding and keeps the stiffness of compliant contacts, for
+  :class:`~isaaclab_ov.envs.mdp.events.randomize_rigid_body_material`, and
+  :class:`~isaaclab_ov.envs.mdp.events.RigidBodyMaterialWriter`, which writes the materials of an asset in the masked
+  worlds.
+
+Fixed
+^^^^^
+
+* Fixed the root state writers of :class:`~isaaclab_ov.assets.Articulation` and
+  :class:`~isaaclab_ov.assets.RigidObject` refreshing their cached root state from the simulation before writing
+  it. A stale cache overwrote the input when it was the asset's own data buffer, and the refresh cost a read.
+
+
+13.2.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_to_terminal` to print all native OVRTX messages to the
+  terminal.
+* Added scene collision-group compilation to full-stage OVPhysX imports. Isolation-only scenes retain
+  native environment IDs and USD groups, including heterogeneous cloning. A scene collision filter, or
+  authored groups combined with environment isolation, selects full-stage import and logs a warning.
+* Added :attr:`~isaaclab_ov.physics.OvPhysxBackendCfg.use_environment_ids` to select native GPU clone IDs for
+  environment isolation.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed the OVPhysX assets and sensors and the ``OVRTXLidar`` sensor to take the
+  simulation they belong to as a required constructor argument, ``Articulation(cfg, sim)``.
+* Changed the render product split search to log a warning after each failed try of the first frame. A try can take
+  many seconds, so the warning says that the renderer errors before it are expected and names the layout that the
+  search tries next. The warning after a successful split no longer repeats the failure.
+* Changed the OVRTX renderer to print only fatal native messages to the terminal. The other messages stay in the log
+  file at :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_file_path`, which the error about a failed frame and the
+  warning about smaller render products name.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated :class:`~isaaclab_ov.sim.schemas.PhysxFixedTendonPropertiesCfg` and its ``FixedTendonPropertiesCfg``
+  alias in favor of :class:`~isaaclab_ov.sim.schemas.PhysxTendonAxisRootCfg` in the spawner's
+  ``fixed_tendons_props`` slot. They will be removed in 3.2.
+* Deprecated :class:`~isaaclab_ov.sim.schemas.PhysxSpatialTendonPropertiesCfg` and its
+  ``SpatialTendonPropertiesCfg`` alias in favor of :class:`~isaaclab_ov.sim.schemas.PhysxTendonAttachmentRootCfg`
+  in the spawner's ``spatial_tendons_props`` slot. They will be removed in 3.2.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``OvPhysxCfg.legacy_joint_friction_replacements``. OVPhysX ignores the legacy
+  ``physxJoint:jointFriction`` coefficient, as Newton does, and articulations write the friction efforts of their
+  actuator configuration when they initialize. Declare ``friction``, ``dynamic_friction`` and ``viscous_friction`` on
+  the articulation's actuators instead.
+
+Fixed
+^^^^^
+
+* Fixed OVRTX visualization markers referencing a USD file, such as the velocity command arrows, rendering 100 times
+  too large: the marker stage now authors metres instead of USD's centimeter fallback.
+* Fixed scenes that compose assets authoring legacy ``physxJoint:jointFriction``, such as the ``heterogeneous-scene``
+  example with the Kuka-Allegro tasks, failing in ``sim.reset()`` on OVPhysX.
+* Fixed removed articulations staying alive in a reference cycle with their actuator control.
+* Fixed the docstring of the deprecated ``max_velocity`` alias on :class:`~isaaclab_ov.sim.schemas.PhysxJointCfg`,
+  which named 3.2 as its removal release. The alias is removed in 4.0, as its deprecation warning states.
+
+
+13.1.2 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Add an experimental OVRTX and OVStage 1.0 runtime path for Newton rendering with local
+  wheels. The standard dependency pins and legacy renderer route are preserved.
+
+
+13.1.1 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Moved OVRTX startup-mode resolution from :func:`~isaaclab.app.validate_launch` into
+  :class:`~isaaclab_ov.app.OvrtxLauncher`, which resolves it when :func:`~isaaclab.app.launch_simulation` starts
+  the runtimes, so validation no longer imports runtime launchers. A Minimal OVRTX camera with an HDR input now
+  fails in :func:`~isaaclab.app.launch_simulation` instead of :func:`~isaaclab.app.validate_launch`.
+* Move OVRTX startup-mode selection to launch configuration resolution and native resource acquisition to
+  :class:`~isaaclab_ov.renderers.OVRTXRenderer`. Clone preparation only determines scene ownership.
+* **Breaking change:** Reject late cameras that require modes disabled at startup instead of silently changing
+  their rendering mode. Declare all cameras in the configuration passed to
+  :func:`~isaaclab.app.launch_simulation`. Compatible late cameras remain supported.
+
+Fixed
+^^^^^
+
+* Fixed the OVRTX split-search warning, which said that failed render products stay in the scene, and
+  noted that the renderer errors before it come from the failed first frame.
+* Fixed native rendering copies to resolve regex clone sources to concrete source and destination paths.
+* Fixed OvPhysX frame views to preserve regex source mappings and repeated destination names.
+
+
+13.1.0 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added Minimal-only OVRTX startup: when every OVRTX consumer is a Minimal camera of the scene, clone preparation
+  starts the native engine without real-time path tracing and path tracing, so it does not reserve their memory.
+  A later simulation that needs other modes first releases the resources OVRTX retained.
+* Added :mod:`isaaclab_ov.sim.schemas` and :mod:`isaaclab_ov.sim.spawners.materials` with the PhysX USD schema
+  and physics material configurations, moved from ``isaaclab_isaacsim``. They only author USD and do not need Kit.
+
+Changed
+^^^^^^^
+
+* Demoted OVRTX cameras that request real-time path tracing to Minimal mode, with a logged warning, when they are
+  created after OVRTX started with only Minimal available. Declare them in the scene to keep their mode.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab_ov.renderers.ovrtx_lidar_sensor.OVRTXLidar` overwriting the returns of
+  every environment when only some were due. A capture still traces all tiles, but with
+  ``update_period > 0`` it writes only the due environments, so each environment keeps its own
+  sampling period after partial resets.
+* Fixed :class:`~isaaclab_ov.renderers.OVRTXLidarCfg` schema authoring, point-cloud readback, and complete-scan selection for upcoming ``ovrtx`` 1.0 (``0.8.0.dev``) builds while preserving ``ovrtx`` 0.7 compatibility.
+
+
+13.0.0 (2026-12-06)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* **Breaking:** Resolved contact filter regexes to rigid bodies and static colliders before native
+  binding, sharing discovery with Isaac Sim PhysX. Multi-body expressions now create one column per
+  body; use explicit descendant regexes for containers and ``{ENV_REGEX_NS}`` for environments.
+  Unmatched or nonphysical filters now fail initialization instead of silently reporting zero forces.
+
+
+12.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Register OVRTX camera captures with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+
+Fixed
+^^^^^
+
+* Fixed gravity randomization using the ambient device instead of its CPU sampling buffers.
+* Fixed :meth:`~isaaclab_ov.assets.Articulation.set_inertias_index`,
+  :meth:`~isaaclab_ov.assets.Articulation.set_inertias_mask`,
+  :meth:`~isaaclab_ov.assets.RigidObject.set_inertias_index`,
+  :meth:`~isaaclab_ov.assets.RigidObject.set_inertias_mask`,
+  :meth:`~isaaclab_ov.assets.RigidObjectCollection.set_inertias_index` and
+  :meth:`~isaaclab_ov.assets.RigidObjectCollection.set_inertias_mask` leaving the cached center-of-mass pose stale.
+  OVPhysX recomputes the principal-axis rotation when inertia is set, so ``body_com_quat_b`` and the
+  world-frame center-of-mass quantities derived from it kept the old principal axes after writing a rotated,
+  non-diagonal inertia. The writes now invalidate the cache.
+* Fixed articulation-root relocation leaving authored properties on the former root by using the shared relocation operation.
+
+
+11.0.0 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``frame_rate`` to :class:`~isaaclab_ov.renderers.ovrtx_lidar_cfg.OVRTXLidarCfg` and authored it as ``omni:sensor:frameRate``.
+  The default is ``(10.0, 1.0)`` (10 Hz). The numerator and denominator must be finite and positive.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed ``instant_lidar`` to default to ``False``, so rays are spread across the lidar frame instead of emitted in one render step.
+  Set ``instant_lidar=True`` on the config passed to ``spawn_lidar`` to restore a complete scan per capture.
+* Changed lidar capture to copy the newest complete scan. OVRTX 1.0 and newer copy that frame directly.
+  Older OVRTX skips one unmapped in-progress frame and copies the previous complete frame.
+  A second map failure is raised. When a step has no frames, or the only candidate frame is incomplete, the previous returns stay in place.
+  A partial or unmapped point cloud is no longer copied from a CPU fallback.
+* Removed the authored ``cameraSensorType`` attribute from spawned OmniLidar prims.
+* **Breaking:** Changed OVRTX camera registration to return a stable capture data path.
+  Pass it to subsequent renderer calls, including after a change in native tile layout.
+
+
+10.0.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added an OvPhysX compiled-stage cache opt-out to avoid long attach times in large deformable
+  scenes. The option preserves cooked-collider caching.
+* Added optional OvPhysX scene solver, iteration-bound, friction-offset, and GPU partition
+  settings so migrated tasks retained their Isaac Sim PhysX tuning.
+* Preserved configured semantic class colors and matching segmentation metadata when migrating Isaac RTX cameras to OVRTX.
+* Added ``bounce_threshold_velocity``, ``friction_correlation_distance`` and
+  ``solve_articulation_contact_last`` to :class:`~isaaclab_ov.physics.OvPhysxCfg`. Unset values keep
+  the stage's scene settings.
+* Added :meth:`~isaaclab_ov.renderers.OVRTXRenderer.set_environment_visibility` to hide the bodies and markers of
+  cloned environments in the scene shared by every OVRTX camera.
+* Added tiled OmniLidar capture and firing-pattern configuration for OvRTX. Both spherical and Cartesian native returns publish XYZ positions in meters.
+* Added :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.max_envs_per_render_product` to split the camera sensors
+  of an OVRTX renderer over several render products. Each render product renders a contiguous range of
+  environments into its own, smaller tiled image, so a very large camera sensor can render. An integer sets the
+  maximum number of environments in one render product, and ``"all"`` keeps one render product. Added a note that
+  names this setting to the error about a failed frame.
+* Added a split search to the OVRTX renderer for the default ``"auto"``. If the first frame fails, the renderer
+  halves the environments per render product of one camera sensor and renders the frame again. One frame tries at
+  most four smaller layouts. If a smaller layout renders, a warning gives the integer that skips the search on
+  later runs. The new render products get the attributes of the failed render product, so render settings that a
+  script wrote onto it stay in effect. With asynchronous rendering, a step waits for its frame until every camera
+  sensor on the engine has a rendered frame.
+* Added explicit per-camera RTX render modes and Minimal shading levels, with validated output compatibility.
+  Simple-shading output shortcuts overrode the configured render mode and shading level.
+* Exposed ``RtxRenderMode`` and ``RtxMinimalShadingMode`` aliases through the renderer configuration module
+  and package, keeping their shared definitions private.
+* Added ``apply_render_mode`` and ``apply_minimal_shading_mode`` methods on ``OVRTXRendererCfg`` for per-camera render-product
+  attributes, allowing different modes to share one renderer without RTX fields on its configuration.
+
+Changed
+^^^^^^^
+
+* Removed PPISP from the OVRTX renderer; cameras apply it through ``CameraCfg.tensor_processors``.
+* **Breaking:** Removed ``physics.ovphysx_compat``, ``ovstage_compat``, and
+  ``renderers.ovrtx_compat`` and their older SDK fallbacks. Callers must use the
+  pinned SDK APIs, typed handles, and named segmentation tensors directly.
+  PhysX schema discovery moved to ``physics.schemas.physx_schema_paths()``.
+* Removed OVRTX workarounds for eco-mode GPU transform updates and reusing runtime
+  mesh paths, and adopted the current ``MinimalRendering`` mode token.
+* Enabled native cloning for acceleration-spring contact materials after the
+  OvPhysX 0.8 material-cloning fix.
+* Replaced ``OVRTXRendererCfg.max_envs_per_render_product`` by the environment variable
+  ``ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT``, because the render product split is a temporary workaround for a
+  renderer limit and not a feature. The attribute was never in a release. Unset or ``auto`` keeps the search after a
+  failed first frame, ``all`` keeps one render product, and an integer sets the maximum number of environments in one
+  render product.
+* Replaced the unreleased internal binding event with direct physics-consumer preparation on
+  borrowed stages, preserving initialization before render copies and public readiness callbacks.
+  Owned-stage callback ordering remained unchanged.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated ``OVRTXCameraRenderData.render_product_path``, ``num_cols`` and ``num_rows``, because a camera sensor
+  can now have several render products. Use ``OVRTXCameraRenderData.products`` instead. Each entry has the
+  ``path``, ``num_cols`` and ``num_rows`` of one render product. The deprecated properties raise an error for a
+  camera sensor with several render products.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``get_world_poses()`` and ``count`` from the OVPhysX ray casters, which now track their
+  mount through a frame view. Read sensor poses from ``sensor.data.pos_w`` and ``sensor.data.quat_w``, and the
+  number of mounts from ``sensor.num_instances``.
+* Removed ``OVRTXCameraRenderData.render_product_path``, ``num_cols`` and ``num_rows``, which this version
+  deprecated, because ``OVRTXCameraRenderData`` is opaque to the caller. Each entry of
+  ``OVRTXCameraRenderData.products`` has the ``path``, ``num_cols`` and ``num_rows`` of one render product.
+
+Fixed
+^^^^^
+
+* Submit delayed implicit position and velocity targets to the OVPhysX solver.
+* Reduced shared-OVStage joint-wrench initialization work by resolving native articulation
+  selections from clone-plan paths.
+* Fixed ``rgb_hdr`` extraction after OVRTX falls back from the requested CUDA device.
+* Fixed cloned deformable state and material bindings to follow clone-plan environment order,
+  preventing reads, indexed writes, and resets from targeting another environment once indices
+  reach two digits. Removed redundant path remapping from deformable geometry publication.
+* Fixed the OVRTX renderer stepping temporal effects such as motion blur and motion vectors with a fixed
+  1/60 s delta, by passing the simulation's rendering time step to each render submission.
+* Fixed environment-root frames to use clone-plan placements and ray-caster mounts to use frame views.
+  Frame views read shared scene-data poses instead of creating separate native pose bindings.
+* Preserved resolved contact body names in sensor data for LEAPP pose input labels.
+* Fixed initialization of zero-joint articulations used by assembly fixtures.
+* Fixed frame lookup beneath camera declarations with regular-expression paths by
+  resolving frames through the owning authored asset.
+* Added a shared material-property view interface for articulation and rigid-body friction updates.
+* Reused the known rigid-body or articulation binding family for material access instead of probing the wrong native family.
+* Fixed OvPhysX initialization with newer runtimes that complete construction and GPU upload during
+  attach and clone tasks, while retaining explicit warmup for pinned runtimes.
+* Fixed :meth:`~isaaclab_ov.renderers.OVRTXRenderer.log_mesh` failing with a USD type mismatch when the mesh color
+  was a NumPy row or a sequence of NumPy scalars rather than a three-float tuple.
+
+
 9.2.1 (2026-11-19)
 ~~~~~~~~~~~~~~~~~~
 

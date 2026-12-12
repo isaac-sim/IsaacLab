@@ -30,10 +30,10 @@ import pytest
 import torch
 import warp as wp
 from flaky import flaky
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_newton.physics import KaminoPADMMSolverCfg, SteelSolverCfg, VBDSolverCfg, XPBDSolverCfg
 from isaaclab_newton.physics.newton_backend import _compile_label_pattern
 from isaaclab_newton.sensors.contact_sensor import ContactSensorCfg as NewtonContactSensorCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 from newton._src.utils.selection import match_labels
 from physics.physics_test_utils import (
     COLLISION_PIPELINES,
@@ -144,7 +144,7 @@ def test_contact_lifecycle(device: str, use_mujoco_contacts: bool, shape_type: S
             track_air_time=True,
         )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -302,7 +302,7 @@ def test_horizontal_collision_detects_contact(device: str, use_mujoco_contacts: 
             history_length=3,
         )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -366,7 +366,7 @@ def test_horizontal_collision_detects_contact(device: str, use_mujoco_contacts: 
             ("xpbd", XPBDSolverCfg()),
             ("vbd", VBDSolverCfg()),
             ("kamino", KaminoPADMMSolverCfg()),
-            ("kamino_native", KaminoPADMMSolverCfg(use_collision_detector=True)),
+            ("kamino_moreau", KaminoPADMMSolverCfg(integrator="moreau")),
             ("steel", SteelSolverCfg()),
         )
     ],
@@ -429,7 +429,7 @@ def test_resting_object_contact_force(device: str, use_mujoco_contacts: bool, so
             prim_path="{ENV_REGEX_NS}/BoxB", update_period=0.0, history_length=1
         )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -574,7 +574,7 @@ def test_filtered_contact_forces_and_points(device: str, use_mujoco_contacts: bo
             track_contact_points=True,
         )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -811,7 +811,7 @@ def test_finger_contact_sensor_isolation(device: str, use_mujoco_contacts: bool,
             init_state=RigidObjectCfg.InitialStateCfg(pos=default_drop_pos),
         )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -952,7 +952,7 @@ def test_sensor_metadata(device: str):
             history_length=1,
         )
         with pytest.warns(UserWarning, match="'track_pose' is not supported by the Newton backend"):
-            scene = InteractiveScene(scene_cfg)
+            scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -1073,7 +1073,7 @@ def test_first_transition_with_aged_clock(device: str, history_length: int):
             track_air_time=True,
         )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

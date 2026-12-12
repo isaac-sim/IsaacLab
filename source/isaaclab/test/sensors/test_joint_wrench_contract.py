@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Ensure every joint-wrench backend collects the same physical contract tests."""
+"""Ensure every standalone joint-wrench backend collects the same physical contract tests."""
 
 import ast
 
@@ -20,9 +20,13 @@ def test_joint_wrench_contract_registration(source_checkout_root):
     assert tests
     assert not (source / "isaaclab/isaaclab/test/utils/joint_wrench.py").exists()
 
-    implementations = list(source.glob("isaaclab_*/isaaclab_*/sensors/joint_wrench/joint_wrench_sensor.py"))
+    implementations = [
+        path
+        for path in source.glob("isaaclab_*/isaaclab_*/sensors/joint_wrench/joint_wrench_sensor.py")
+        if path.parents[2].name != "isaaclab_isaacsim"
+    ]
     backend_packages = {path.parents[2].name for path in implementations}
-    assert backend_packages >= {"isaaclab_newton", "isaaclab_isaacsim", "isaaclab_ov"}
+    assert backend_packages >= {"isaaclab_newton", "isaaclab_ov"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             modules = [alias.name for alias in node.names]
@@ -30,7 +34,9 @@ def test_joint_wrench_contract_registration(source_checkout_root):
             modules = [node.module or ""]
         else:
             continue
-        assert not {module.split(".")[0] for module in modules} & (backend_packages | {"newton", "ovphysx", "isaacsim"})
+        assert not {module.split(".")[0] for module in modules} & (
+            backend_packages | {"isaaclab_isaacsim", "newton", "ovphysx", "isaacsim"}
+        )
 
     for implementation in implementations:
         suite = implementation.parents[3] / "test/sensors/test_joint_wrench_sensor.py"

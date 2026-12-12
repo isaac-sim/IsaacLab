@@ -178,7 +178,6 @@ class ShadowHandCameraEnvCfg(ShadowHandEnvCfg):
         pretrained_checkpoint=preset(  # type: ignore[arg-type]
             default=_DIRECT_NEWTON_FEATURE_EXTRACTOR_CHECKPOINT,
             newton_mjwarp=_DIRECT_NEWTON_FEATURE_EXTRACTOR_CHECKPOINT,
-            isaacsim_physx=_DIRECT_PHYSX_FEATURE_EXTRACTOR_CHECKPOINT,
             ovphysx=_DIRECT_PHYSX_FEATURE_EXTRACTOR_CHECKPOINT,
             physx=_DIRECT_PHYSX_FEATURE_EXTRACTOR_CHECKPOINT,
         )
@@ -203,6 +202,7 @@ class ShadowHandCameraEnvCfg(ShadowHandEnvCfg):
             viewer.eye = CAMERA_VISUALIZER_CFG.eye
             viewer.lookat = CAMERA_VISUALIZER_CFG.lookat
             viewer.focal_length = CAMERA_VISUALIZER_CFG.focal_length
+            viewer.cameras = [camera.replace() for camera in CAMERA_VISUALIZER_CFG.cameras]
         # inference for CNN
         self.feature_extractor.train = False
         self.feature_extractor.load_checkpoint = True

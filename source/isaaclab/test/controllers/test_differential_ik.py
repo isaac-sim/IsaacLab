@@ -3,11 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-from isaaclab.utils import replace
-
-launch_test_simulation()
-
 import math
 
 import numpy as np
@@ -18,7 +13,13 @@ import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.assets import Articulation
 from isaaclab.controllers import DifferentialIKController, DifferentialIKControllerCfg
-from isaaclab.test.utils import DeviceScope, test_devices
+from isaaclab.test.utils import DeviceScope, launch_test_simulation, test_devices
+from isaaclab.utils import replace
+
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+launch_test_simulation(cfg=OvPhysxCfg())
 
 from isaaclab.utils.math import (  # isort:skip
     compute_pose_error,
@@ -33,7 +34,7 @@ from isaaclab.utils.math import (  # isort:skip
 ##
 from isaaclab_assets import FRANKA_PANDA_HIGH_PD_CFG, UR10_CFG  # isort:skip
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 _IK_METHODS = ("pinv", "svd", "trans", "dls", "adaptive_dls")
 _NUM_ENVS = 4
@@ -352,8 +353,8 @@ def test_orientation_weight_and_joint_limit_avoidance_match_reference():
     cfg = _make_cfg("adaptive_dls", orientation_weight=(0.5, 0.25, 0.0), joint_limit_avoidance_gain=0.4)
     ee_pos, ee_quat, command, joint_pos = _pose_inputs()
     jacobian = _well_conditioned_jacobian()
-    joint_pos[:, 0] = 0.95
-    lower = torch.full((_NUM_JOINTS,), -1.0)
+    joint_pos[:, 0], joint_pos[:, 1] = 0.95, -1.55
+    lower = torch.full((_NUM_JOINTS,), -1.5)
     upper = torch.full((_NUM_JOINTS,), 1.0)
 
     actual = _compute(cfg, ee_pos, ee_quat, jacobian, joint_pos, command, (lower, upper))
@@ -387,6 +388,16 @@ def test_joint_limits_accept_float64_cpu_tensors_and_later_updates(device: str):
     controller.set_joint_pos_limits(lower - 0.5, upper + 0.5)
     away_from_limit = controller.compute(ee_pos, ee_quat, jacobian, joint_pos)
     assert not torch.allclose(near_limit, away_from_limit)
+    # Without two finite bounds there is no center to seek; restoring them reactivates avoidance.
+    for bounds, expected in (
+        ((-math.inf, math.inf), away_from_limit),
+        ((-math.inf, 1.0), away_from_limit),
+        ((-1.0, math.inf), away_from_limit),
+        ((-1.0, 1.0), near_limit),
+    ):
+        lower[0], upper[0] = bounds
+        controller.set_joint_pos_limits(lower, upper)
+        torch.testing.assert_close(controller.compute(ee_pos, ee_quat, jacobian, joint_pos), expected)
 
 
 ##
@@ -401,8 +412,8 @@ def sim():
     stage = sim_utils.create_new_stage()
     # Constants
     num_envs = 1
-    # Load kit helper
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
+    # Load physics helper
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)
     # TODO: Remove this once we have a better way to handle this.
     sim._app_control_on_stop_handle = None
@@ -442,7 +453,7 @@ def test_franka_ik_pose_abs(sim):
 
     # Create robot instance
     robot_cfg = replace(FRANKA_PANDA_HIGH_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
 
     # Create IK controller
     diff_ik_cfg = DifferentialIKControllerCfg(command_type="pose", use_relative_mode=False, ik_method="dls")
@@ -461,7 +472,7 @@ def test_ur10_ik_pose_abs(sim):
     # Create robot instance
     robot_cfg = replace(UR10_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     robot_cfg.spawn.rigid_props.disable_gravity = True
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
 
     # Create IK controller
     diff_ik_cfg = DifferentialIKControllerCfg(command_type="pose", use_relative_mode=False, ik_method="dls")

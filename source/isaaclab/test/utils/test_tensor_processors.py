@@ -13,7 +13,7 @@ import warp as wp
 
 import isaaclab.utils.tensor_processors as tensor_processors
 from isaaclab.test.utils import test_devices
-from isaaclab.utils import configclass, to_dict
+from isaaclab.utils import configclass, to_dict, validate
 from isaaclab.utils.warp import ProxyArray
 
 pytestmark = pytest.mark.unit
@@ -73,14 +73,17 @@ class TensorProcessorTestCfg:
         (tensor_processors.clip, {"bounds": (1.5, 2.5)}, [1.5, 2.0, 2.5]),
         (tensor_processors.clip, {"bounds": (1.5, None)}, [1.5, 2.0, 3.0]),
         (tensor_processors.clip, {"bounds": (None, 2.5)}, [1.0, 2.0, 2.5]),
+        (tensor_processors.clip, {"bounds": (None, None)}, [1.0, 2.0, 3.0]),
     ],
-    ids=["scale", "bias", "clip", "clip_no_upper_bound", "clip_no_lower_bound"],
+    ids=["scale", "bias", "clip", "clip_no_upper_bound", "clip_no_lower_bound", "clip_unbounded"],
 )
 def test_stateless_tensor_processors(func, params, result):
     """Test the stateless scale, bias, and clip tensor processors."""
     cfg = tensor_processors.TensorProcessorCfg(func=func, params=params)
-    output = cfg.func(torch.tensor([1.0, 2.0, 3.0]), **cfg.params)
+    data = torch.tensor([1.0, 2.0, 3.0])
+    output = cfg.func(data, **cfg.params)
     assert torch.allclose(output, torch.tensor(result))
+    assert output.data_ptr() != data.data_ptr()
 
 
 class ScaledSumProcessor(tensor_processors.TensorProcessor):
@@ -167,6 +170,22 @@ def test_digital_filter(device):
         torch.testing.assert_close(processed_data, test_cfg.result)
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_digital_filter_integer_coefficients(dtype: torch.dtype) -> None:
+    """Integer configuration literals must work with floating-point history."""
+    previous_dtype = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(dtype)
+        # y[i] = x[i-2] + y[i-2]: a three-sample history in which every lag maps to a distinct slot.
+        cfg = tensor_processors.DigitalFilterCfg(A=[0, -1], B=[0, 0, 1])
+        processor = cfg.func(cfg, (2,), device="cpu")
+        scale = torch.tensor([1.0, 2.0], dtype=dtype)
+        outputs = torch.stack([processor(step * scale) for step in range(1, 6)])
+        torch.testing.assert_close(outputs, torch.tensor([0.0, 0.0, 1.0, 2.0, 4.0], dtype=dtype)[:, None] * scale)
+    finally:
+        torch.set_default_dtype(previous_dtype)
+
+
 @pytest.mark.parametrize("device", test_devices())
 def test_integral(device):
     """Test integral tensor processor."""
@@ -211,18 +230,27 @@ def test_integral(device):
     [
         # y[i] = 0.5 x[i] + 0.5 x[i-1] - 0.1 y[i-2] on a unit step: 0.5, 1.0, 0.95
         (tensor_processors.DigitalFilterCfg(A=[0.0, 0.1], B=[0.5, 0.5]), 0.5, 0.95),
+        (tensor_processors.DigitalFilterCfg(A=[], B=[0.5, 0.5]), 0.5, 1.0),
         # trapezoidal integral of a unit step with dt = 0.1: 0.05, 0.15, 0.25
         (tensor_processors.IntegratorCfg(dt=0.1), 0.05, 0.25),
     ],
 )
-def test_stateful_tensor_processor_mask_reset(cfg, first, third):
-    """A mask reset restarts the history of the selected environments; the others continue."""
+def test_stateful_tensor_processor_reset(cfg: tensor_processors.TensorProcessorCfg, first: float, third: float) -> None:
+    """Reset selected histories by mask or indices, or restart all histories."""
     processor = cfg.func(cfg, (3, 2), device="cpu")
-    data = torch.ones(3, 2)
-    for _ in range(2):
+    data = torch.tensor([2.0, 4.0, 6.0])[:, None].expand(3, 2)
+    for selection in ({"env_mask": wp.array([True, False, True], dtype=wp.bool, device="cpu")}, {"env_ids": [0, 2]}):
+        processor.reset()
+        torch.testing.assert_close(processor(data), first * data)
         processor(data)
+        processor.reset(**selection)
+        torch.testing.assert_close(processor(data), torch.tensor([first, third, first])[:, None] * data)
 
-    processor.reset(env_mask=wp.array([True, False, True], dtype=wp.bool, device="cpu"))
-    output = processor(data)
 
-    torch.testing.assert_close(output, torch.tensor([first, third, first])[:, None].expand(3, 2))
+@pytest.mark.parametrize(
+    "A, B, message",
+    [(None, [1.0], "must not be None"), ([], None, "must not be None"), ([], [], "B must contain at least one")],
+)
+def test_digital_filter_invalid_coefficients(A: list[float] | None, B: list[float] | None, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        validate(tensor_processors.DigitalFilterCfg(A=A, B=B))

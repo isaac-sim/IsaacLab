@@ -13,7 +13,7 @@ from isaaclab_teleop.tools import check_cuda_peer
 
 from isaaclab.test.utils import DeviceScope, test_devices
 
-pytestmark = [pytest.mark.kitless, pytest.mark.ov]
+pytestmark = pytest.mark.ov
 
 
 def _run(monkeypatch, *devices):

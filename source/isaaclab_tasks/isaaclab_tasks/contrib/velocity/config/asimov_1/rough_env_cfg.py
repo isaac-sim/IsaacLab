@@ -5,12 +5,11 @@
 """Asimov-1 velocity configurations.
 
 The task builds on the shared rough-terrain velocity configuration and supports the OvPhysX backend.
-The policy is blind: the height scanner and the terrain curriculum of the shared configuration are disabled.
+The policy is blind: terrain heights are used only for termination, and the terrain curriculum is disabled.
 """
 
 import math
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
@@ -22,7 +21,7 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
+from isaaclab.scene import CollisionGroupCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.terrains import TerrainImporterCfg
@@ -147,14 +146,13 @@ def _feet_sensor_cfg() -> SceneEntityCfg:
 class Asimov1PhysicsCfg(PresetCfg):
     """Physics configuration for the Asimov-1 velocity environment."""
 
-    isaacsim_physx = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
     ovphysx = OvPhysxCfg(
         bounce_threshold_velocity=0.5,
         friction_correlation_distance=0.025,
         friction_offset_threshold=0.04,
         gpu_max_rigid_patch_count=10 * 2**15,
     )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx = ovphysx
     default = ovphysx
 
 
@@ -165,7 +163,6 @@ class Asimov1SceneCfg(MySceneCfg):
         terrain_type="generator",
         terrain_generator=COBBLESTONE_ROAD_CFG,
         max_init_terrain_level=COBBLESTONE_ROAD_CFG.num_rows - 1,
-        collision_group=-1,
         physics_material=sim_utils.RigidBodyMaterialCfg(
             friction_combine_mode="multiply",
             restitution_combine_mode="multiply",
@@ -175,8 +172,15 @@ class Asimov1SceneCfg(MySceneCfg):
         debug_vis=False,
     )
     robot: ArticulationCfg = ASIMOV_1_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+    collision_filter = {
+        "head": CollisionGroupCfg(
+            prim_path_exprs=("{ENV_REGEX_NS}/Robot/neck_pitch_link/.*",),
+            filtered_groups=("torso",),
+        ),
+        "torso": CollisionGroupCfg(prim_path_exprs=("{ENV_REGEX_NS}/Robot/waist_yaw_link/.*",)),
+    }
     # the policy is blind
-    height_scanner = None
+    height_scanner = replace(MySceneCfg().height_scanner, prim_path="{ENV_REGEX_NS}/Robot/pelvis_link")
     self_collision = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/.*_(elbow|knee|ankle_roll)_link",
         filter_prim_paths_expr=SELF_COLLISION_FILTER_PATHS,
@@ -491,6 +495,18 @@ class RewardsCfg:
 class TerminationsCfg:
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
     fell_over = DoneTerm(func=mdp.bad_orientation, params={"limit_angle": math.radians(70.0)})
+    base_contact = DoneTerm(
+        func=mdp.illegal_contact,
+        params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names=TORSO_BODY), "threshold": 1.0},
+    )
+    base_height = DoneTerm(
+        func=mdp.pelvis_below_terrain_clearance,
+        params={
+            "minimum_height": 0.4,
+            "asset_cfg": SceneEntityCfg("robot"),
+            "sensor_cfg": SceneEntityCfg("height_scanner"),
+        },
+    )
 
 
 @configclass

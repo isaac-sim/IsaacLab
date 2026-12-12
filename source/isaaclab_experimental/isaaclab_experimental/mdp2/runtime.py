@@ -12,6 +12,7 @@ Each function runs its launches eagerly. To replay them as CUDA graphs, bind fix
 from __future__ import annotations
 
 import itertools
+import warnings
 from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
@@ -21,21 +22,28 @@ import warp as wp
 from isaaclab.utils.warp import ProxyArray
 
 from .compiled import MDP, MDPState, Transition
-from .config import FieldSelector
+from .config import FieldSelector, steps, term_state
 from .eager import call_init
 from .plan import Call, TermOp
 
 
-def startup(mdp: MDP, state: MDPState) -> None:
-    """Run the ``init`` hooks of the terms, then the startup events, once, in every world."""
+def startup(mdp: MDP, state: MDPState, commit: Callable[[frozenset[FieldSelector]], None] | None = None) -> None:
+    """Run the ``init`` hooks of the terms, then the startup events, once, in every world, then ``commit`` their
+    :attr:`~.compiled.MDP.startup_writes` of every world to the scene, then the ``init`` hooks that run after them."""
     for op in mdp.term_ops:
-        if op.init is not None:
+        if op.init is not None and not op.init_after_startup:
             call_init(mdp, op, state, op.init)
 
     mask = ProxyArray(wp.ones(mdp.num_worlds, dtype=wp.bool, device=mdp.device))
     call = Call(state, mask=mask)
     for launch in mdp.launches.startup:
         launch(call)
+    if commit is not None:
+        commit(mdp.startup_writes)
+
+    for op in mdp.term_ops:
+        if op.init is not None and op.init_after_startup:
+            call_init(mdp, op, state, op.init)
 
 
 def process_actions(mdp: MDP, state: MDPState, actions: ProxyArray) -> None:
@@ -47,6 +55,13 @@ def process_actions(mdp: MDP, state: MDPState, actions: ProxyArray) -> None:
         launch(call)
 
 
+def actions_capturable(mdp: MDP) -> bool:
+    """Return whether a CUDA graph can capture :func:`process_actions` and :func:`apply_actions`, which run with the
+    physics: whether no action term runs on the host."""
+    launches = mdp.launches
+    return all(launch.capturable for launch in (*launches.process_actions, *launches.apply_actions))
+
+
 def apply_actions(mdp: MDP, state: MDPState, actions: ProxyArray) -> None:
     """Write the actions that apply before every physics step to their target fields; call it before each."""
     call = Call(state, actions=actions)
@@ -55,17 +70,21 @@ def apply_actions(mdp: MDP, state: MDPState, actions: ProxyArray) -> None:
 
 
 def evaluate(mdp: MDP, state: MDPState, transition: Transition) -> None:
-    """Compute terminations and rewards, resample due commands, run due interval events, and observe."""
+    """Compute terminations and rewards, resample due commands, and run due interval events. With final observations,
+    also observe the worlds that ended, into :attr:`~.compiled.Transition.final_observations`."""
     call = Call(state, transition=transition, observations=transition.observations)
     for launch in mdp.launches.evaluate:
         launch(call)
 
 
-def reset(mdp: MDP, state: MDPState, mask: ProxyArray, commit: Callable[[], None] | None = None) -> None:
+def reset(
+    mdp: MDP, state: MDPState, mask: ProxyArray, commit: Callable[[frozenset[FieldSelector]], None] | None = None
+) -> None:
     """Reset the masked worlds: restart timers, run reset events, resample commands, then reset term state.
 
-    ``commit`` makes the scene see the writes of the reset events so far. It is called before every event that asks
-    for it, and tasks without such events need none. The caller commits the writes once more after the reset.
+    ``commit`` makes the scene see the scene fields it is given, those that the reset events wrote since the last
+    commit. It is called before every event that asks for it, and tasks without such events need none. The caller
+    commits :attr:`~.compiled.MDP.final_reset_writes` after the reset.
     """
     call = Call(state, mask=mask, commit=commit)
     for launch in mdp.launches.reset:
@@ -73,10 +92,10 @@ def reset(mdp: MDP, state: MDPState, mask: ProxyArray, commit: Callable[[], None
 
 
 def observe(mdp: MDP, state: MDPState, observations: dict[str, ProxyArray], mask: ProxyArray) -> None:
-    """Compute observations for the masked worlds and leave the others unchanged.
+    """Compute the observations of every world, once per step, after :func:`evaluate` and :func:`reset`.
 
-    Recomputes the quantities that observations read, and fills the observation histories of new episodes, in the
-    masked worlds. Changes no other MDP state.
+    The masked worlds start new episodes: their quantities that observations read are recomputed, and their observation
+    histories filled. The histories of the other worlds advance. Changes no other MDP state but the observations' own.
     """
     call = Call(state, mask=mask, observations=observations)
     for launch in mdp.launches.observe:
@@ -123,6 +142,45 @@ def tune(
         state.arrays["revision"].torch.add_(selected.int())
 
 
+def _checkpointed(mdp: MDP) -> dict[str, FieldSelector]:
+    """Return the arrays that checkpoints keep, by name: the control steps and the term state declared so."""
+    keys = [
+        steps,
+        *(term_state(op.use, name) for op in mdp.term_ops for name, spec in op.state.items() if spec.checkpoint),
+    ]
+    return {f"{key.entity}.{key.field}": key for key in keys}
+
+
+def checkpoint(mdp: MDP, state: MDPState) -> dict[str, torch.Tensor]:
+    """Return copies of what a resumed training run continues from, by name: the control steps, :data:`~.config.steps`,
+    and the term state declared :attr:`~.terms.State.checkpoint`, such as a curriculum's progress."""
+    return {name: state.arrays[key].torch.clone() for name, key in _checkpointed(mdp).items()}
+
+
+def restore(mdp: MDP, state: MDPState, saved: dict[str, torch.Tensor]) -> None:
+    """Copy a :func:`checkpoint` into the state, in place, so that captured steps read it.
+
+    The control steps carry over to any number of worlds. The term state needs the number of worlds that saved it:
+    with another, it keeps its own values, and the curricula start over. Values of uses that the MDP no longer has are
+    left out, and the MDP's other values keep theirs. Values that a reset event applies to the scene, such as a terrain
+    level's origin, take effect at each world's next reset.
+    """
+    clock = f"{steps.entity}.{steps.field}"
+    if clock in saved:
+        state.arrays[steps].torch.fill_(int(saved[clock].max()))
+        if saved[clock].shape[0] != mdp.num_worlds:
+            warnings.warn(
+                f"The checkpoint has {saved[clock].shape[0]} worlds and this MDP {mdp.num_worlds}: its term state,"
+                " such as the curricula's progress, starts over.",
+                UserWarning,
+                stacklevel=2,
+            )
+            return
+    for name, key in _checkpointed(mdp).items():
+        if name in saved and name != clock:
+            state.arrays[key].torch.copy_(saved[name])
+
+
 _CARRIED = ("timer", "history", "on", "entered")
 """Kinds of the arrays of single ops that :func:`migrate` carries over, by the first part of their keys."""
 
@@ -131,15 +189,20 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
     """Carry the state of an MDP over to another built on the same scene, such as for an edited task.
 
     Every array of the MDP that both key alike and shape alike carries over: the state, timers, and histories of the
-    uses that both have, the commands, quantities, and progress, the episode lengths, and the last actions. So do the
-    random streams of the uses that both have, and the values that both declare :class:`~.config.Tunable`, with those
+    uses that both have, the commands, quantities, and progress, the episode lengths, the last actions, and, with
+    episode streams in both, the episode numbers. So do the random streams of the uses that both have, with their keys,
+    and the values that both declare :class:`~.config.Tunable`, with those
     waiting for the next reset, as they may have been tuned; other reward weights and params are the new task's. The
     host objects that the Python hooks of the uses that both have keep in their cache carry over too. The init hooks of
     the uses that the previous MDP did not have, or whose hooks, params, bound fields, or worlds changed, run, as at
     startup.
     """
     for key, array in state.arrays.items():
-        carried = isinstance(key, FieldSelector) and not key.scene or key == "revision"
+        carried = (
+            isinstance(key, FieldSelector)
+            and not key.scene
+            or key in ("revision", "episode_number", "next_episode_number")
+        )
         carried |= isinstance(key, tuple) and key[0] in _CARRIED
         old = previous_state.arrays.get(key)
         if (
@@ -150,15 +213,19 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
         ):
             array.torch.copy_(old.torch)
 
+    keys = state.arrays.get("rng_keys"), previous_state.arrays.get("rng_keys")
     for row, name in enumerate(mdp.streams):
         if name in previous.streams:
-            state.rng.torch[row] = previous_state.rng.torch[previous.streams.index(name)]
+            old_row = previous.streams.index(name)
+            state.rng.torch[row] = previous_state.rng.torch[old_row]
+            if None not in keys:  # The key that a reset restarts the stream from, which a reseed may have changed
+                keys[0].torch[row] = keys[1].torch[old_row]
     _migrate_tuned(previous, previous_state, mdp, state)
 
     # A use of several world configs has an op per params, bindings, and worlds: one that the previous MDP had, with
     # the same hooks, keeps its state, with the host objects of its Python hooks, such as what its init hook built.
     def bound(op: TermOp) -> tuple:
-        return op.use, op.params, op.inputs, op.writes, op.worlds, op.compute, op.update, op.reset, op.init
+        return op.use, op.params, op.inputs, op.writes, op.worlds, op.compute, op.update, op.reset, op.init, op.external
 
     uses = [(bound(op), op.name) for op in previous.term_ops]
     for op in mdp.term_ops:

@@ -9,9 +9,9 @@ from types import SimpleNamespace
 import pytest
 import torch
 from gymnasium.envs.registration import registry
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_newton.controllers.ik.newton_ik_objectives_cfg import NewtonIKPoseObjectiveCfg
 from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.envs.mdp as mdp
 from isaaclab.actuators import IdealPDActuatorCfg
@@ -51,7 +51,7 @@ def _without_controller_dependent_cfg(cfg):
 @pytest.mark.parametrize(
     ("task", "presets"),
     [
-        (_TASK, ("isaacsim_physx", "diffik")),
+        (_TASK, ("ovphysx", "diffik")),
         (_OSC_TASK, ("newton_mjwarp",)),
         ("Isaac-Lift-Franka", ("ovphysx",)),
     ],
@@ -69,29 +69,26 @@ def test_minimal_preset_changes_only_collision_scope(task, presets):
 def test_reach_diffik_abs_legacy_task_is_a_deprecated_alias():
     spec = registry[_CONTRIB_DIFFIK_ABS_TASK]
 
-    assert spec.kwargs["deprecated"] == {"alias": "--task Isaac-Reach-Franka physics=isaacsim_physx presets=diffik_abs"}
+    assert spec.kwargs["deprecated"] == {"alias": "--task Isaac-Reach-Franka physics=ovphysx presets=diffik_abs"}
     legacy_cfg = load_cfg_from_registry(_CONTRIB_DIFFIK_ABS_TASK, "env_cfg_entry_point")
 
-    canonical_cfg = _load_env_cfg("diffik_abs", "isaacsim_physx")
+    canonical_cfg = _load_env_cfg("diffik_abs", "ovphysx")
     legacy_cfg = resolve_presets(legacy_cfg)
     assert to_dict(legacy_cfg) == to_dict(canonical_cfg)
 
 
 _REACH_PRESET_CASES = [
     (_TASK, (), "JointPositionActionCfg", "NewtonCfg"),
-    (_TASK, ("isaacsim_physx",), "JointPositionActionCfg", "PhysxCfg"),
     (_TASK, ("ovphysx",), "JointPositionActionCfg", "OvPhysxCfg"),
     (_TASK, ("diffik",), "DifferentialInverseKinematicsActionCfg", "NewtonCfg"),
-    (_TASK, ("diffik", "isaacsim_physx"), "DifferentialInverseKinematicsActionCfg", "PhysxCfg"),
-    (_TASK, ("diffik_abs", "isaacsim_physx"), "DifferentialInverseKinematicsActionCfg", "PhysxCfg"),
+    (_TASK, ("diffik", "ovphysx"), "DifferentialInverseKinematicsActionCfg", "OvPhysxCfg"),
     (_TASK, ("diffik_abs", "newton_mjwarp"), "DifferentialInverseKinematicsActionCfg", "NewtonCfg"),
     (_TASK, ("diffik_abs", "ovphysx"), "DifferentialInverseKinematicsActionCfg", "OvPhysxCfg"),
     (_TASK, ("newton_ik", "newton_mjwarp"), "NewtonInverseKinematicsActionCfg", "NewtonCfg"),
     (_OSC_TASK, (), "OperationalSpaceControllerActionCfg", "NewtonCfg"),
-    (_OSC_TASK, ("isaacsim_physx",), "OperationalSpaceControllerActionCfg", "PhysxCfg"),
     (_OSC_TASK, ("ovphysx",), "OperationalSpaceControllerActionCfg", "OvPhysxCfg"),
     ("Isaac-Reach-UR10", (), "JointPositionActionCfg", "NewtonCfg"),
-    ("Isaac-Reach-UR10", ("isaacsim_physx",), "JointPositionActionCfg", "PhysxCfg"),
+    ("Isaac-Reach-UR10", ("ovphysx",), "JointPositionActionCfg", "OvPhysxCfg"),
 ]
 
 
@@ -113,7 +110,7 @@ def test_reach_presets_resolve_supported_combinations(task, presets, action_type
 
 def test_reach_ur10_physics_presets_change_only_physics():
     """UR10 backend selections must preserve the task configuration."""
-    physx = _load_reach_env_cfg("Isaac-Reach-UR10", "isaacsim_physx")
+    physx = _load_reach_env_cfg("Isaac-Reach-UR10", "ovphysx")
     newton = _load_reach_env_cfg("Isaac-Reach-UR10", "newton_mjwarp")
 
     physx_cfg = to_dict(physx)
@@ -162,8 +159,8 @@ def test_reach_hold_pose_error_uses_robot_base_frame_and_commanded_body():
 
 
 def test_reach_action_presets_preserve_controller_independent_configuration():
-    joint_pos_physx = _load_env_cfg("joint_pos", "isaacsim_physx")
-    diffik_physx = _load_env_cfg("diffik", "isaacsim_physx")
+    joint_pos_physx = _load_env_cfg("joint_pos", "ovphysx")
+    diffik_physx = _load_env_cfg("diffik", "ovphysx")
     joint_pos_newton = _load_env_cfg("joint_pos", "newton_mjwarp")
     diffik_newton = _load_env_cfg("diffik", "newton_mjwarp")
     newton_ik = _load_env_cfg("newton_ik", "newton_mjwarp")
@@ -176,7 +173,7 @@ def test_reach_action_presets_preserve_controller_independent_configuration():
 
 @pytest.mark.parametrize(
     ("action_preset", "physics_preset"),
-    [("diffik", "isaacsim_physx"), ("newton_ik", "newton_mjwarp")],
+    [("diffik", "ovphysx"), ("newton_ik", "newton_mjwarp")],
 )
 def test_reach_relative_ik_presets_configure_six_dof_native_teleop_devices(action_preset, physics_preset):
     cfg = _load_env_cfg(action_preset, physics_preset)
@@ -194,7 +191,7 @@ def test_reach_relative_ik_presets_configure_six_dof_native_teleop_devices(actio
 
 
 def test_reach_diffik_physx_configures_teleop_physics():
-    cfg = _load_env_cfg("diffik", "isaacsim_physx")
+    cfg = _load_env_cfg("diffik", "ovphysx")
     rigid_props = cfg.scene.robot.spawn.rigid_props
 
     physx_props = next(props for props in rigid_props if isinstance(props, PhysxRigidBodyCfg))
@@ -207,7 +204,7 @@ def test_reach_diffik_physx_configures_teleop_physics():
 
 
 def test_reach_diffik_abs_normalizes_position_actions_to_command_workspace():
-    cfg = _load_env_cfg("diffik_abs", "isaacsim_physx")
+    cfg = _load_env_cfg("diffik_abs", "ovphysx")
     action = cfg.actions.arm_action
     ranges = cfg.commands.ee_pose.ranges
 
@@ -291,7 +288,7 @@ def test_reach_osc_diffik_abs_is_a_deprecated_no_op_alias():
 
 
 def test_reach_newton_ik_rejects_physx():
-    cfg = _load_env_cfg("newton_ik", "isaacsim_physx")
+    cfg = _load_env_cfg("newton_ik", "ovphysx")
 
     with pytest.raises(ValueError, match="requires a Newton physics preset"):
         validate(cfg)

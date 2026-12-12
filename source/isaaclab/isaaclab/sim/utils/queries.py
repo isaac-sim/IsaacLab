@@ -339,11 +339,11 @@ def matches_path_expr_prefix(path_expr: str, prim_path: str) -> bool:
     return re.fullmatch(prefix_expr, prim_path) is not None
 
 
-def _iter_matching_prims_in_subtree(prim_path_regex: str, root_prim: Usd.Prim) -> Iterator[Usd.Prim]:
+def _iter_matching_prims_in_subtree(prim_path_regex: str | re.Pattern[str], root_prim: Usd.Prim) -> Iterator[Usd.Prim]:
     """Yield full-path regex matches from an explicitly supplied subtree."""
     from pxr import Usd  # noqa: PLC0415
 
-    if not prim_path_regex.startswith("/"):
+    if isinstance(prim_path_regex, str) and not prim_path_regex.startswith("/"):
         raise ValueError(f"Prim path '{prim_path_regex}' is not global. It must start with '/'.")
     pattern = re.compile(prim_path_regex)
     if not root_prim.IsValid():
@@ -375,7 +375,59 @@ def find_matching_prims(prim_path_regex: str, stage: Usd.Stage | None = None) ->
         ValueError: If the prim path is not global (i.e: does not start with '/').
     """
     stage = get_current_stage() if stage is None else stage
+    if prim_path_regex.startswith("/") and re.escape(prim_path_regex) == prim_path_regex:
+        # a literal path names at most one prim; look it up instead of walking the stage
+        prim = stage.GetPrimAtPath(prim_path_regex)
+        return [prim] if prim.IsValid() else []
     return list(_iter_matching_prims_in_subtree(prim_path_regex, stage.GetPseudoRoot()))
+
+
+def resolve_prim_path_mapping(
+    source_path_regex: str,
+    destination_path_expr: str,
+    stage: Usd.Stage | None = None,
+    *,
+    suffix_regex: str = "",
+) -> list[tuple[Usd.Prim, str, str]]:
+    """Resolve matching prims and their source-to-destination root mapping.
+
+    Source and destination share the relative hierarchy expression; the destination can
+    additionally carry an environment selector or occurrence suffix. This is not an arbitrary
+    regex-replacement API. Matching uses the whole-path Python regex semantics of
+    :func:`find_matching_prims`. No clone plan is selected.
+
+    Args:
+        source_path_regex: Absolute source-root expression to match against the stage.
+        destination_path_expr: Destination-root expression containing the same hierarchy expression.
+        stage: Stage containing the source prims. Defaults to the current stage.
+        suffix_regex: Descendant expression appended to the source expression, including its leading
+            slash. May reference captures in ``source_path_regex``. Empty selects the source roots.
+
+    Returns:
+        A list of ``(matched_prim, concrete_source_root, resolved_destination_root)`` triples.
+        Destination roots preserve their environment selector or ``{}`` slot. Duplicate
+        source-prim/destination-path pairs are returned once, in first-match order.
+        Returns an empty list when no prims match.
+    """
+    stage = get_current_stage() if stage is None else stage
+    prefix = source_path_regex
+    while re.escape(prefix) != prefix:
+        prefix = prefix.rpartition("/")[0] or "/"
+    expression = source_path_regex[len(prefix) :]
+    sources = find_matching_prims(source_path_regex, stage)
+    matches = {}
+    for source in sources:
+        source_path = source.GetPath().pathString
+        target = destination_path_expr.replace(expression, source_path[len(prefix) :], 1)
+        prims = (source,)
+        if suffix_regex:
+            # Keep source captures for suffix backreferences, but pin the source/descendant boundary.
+            pattern = re.compile(f"(?:{source_path_regex})(?<=\\A{re.escape(source_path)}){suffix_regex}")
+            prims = _iter_matching_prims_in_subtree(pattern, source)
+        for prim in prims:
+            path = prim.GetPath().pathString
+            matches.setdefault((path, target + path[len(source_path) :]), (prim, source_path, target))
+    return list(matches.values())
 
 
 def resolve_matching_prims_from_source(
@@ -408,9 +460,11 @@ def resolve_matching_prims_from_source(
     Raises:
         RuntimeError: If no prim matches ``path_expr`` and ``raise_if_no_matches`` is True.
     """
+    stage = get_current_stage()
     plan = SimulationContext.instance().get_clone_plan()
     matches = []
-    if plan is not None:
+    # Only replicated memberships can remap a path. The first slice contains shared assets.
+    if plan is not None and plan.topology.world_prototype_starts[-1] > plan.topology.world_prototype_starts[1]:
         sources = cloner.path.get_asset_prototype_paths(plan)
         templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
             plan, include_world_indices=True
@@ -424,10 +478,15 @@ def resolve_matching_prims_from_source(
     if matches:
         index, matched = min(matches, key=lambda item: len(item[1].suffix))
         source_path, destination = sources[plan.topology.world_prototypes[index]], templates[index]
-        dest_expr = destination.format("[^/]+")
-        source_prim = get_current_stage().GetPrimAtPath(source_path)
-        prims = _iter_matching_prims_in_subtree(source_path + matched.suffix, source_prim)
-        results = [(prim, dest_expr + prim.GetPath().pathString[len(source_path) :]) for prim in prims]
+        # Keep a literal instance; normalize wildcards to the segment form the glob conversion handles.
+        literal = re.escape(matched.instance) == matched.instance
+        dest_expr = destination.format(matched.instance if literal else "[^/]+")
+        results = [
+            (prim, destination + prim.GetPath().pathString[len(root) :])
+            for prim, root, destination in resolve_prim_path_mapping(
+                source_path, dest_expr, stage, suffix_regex=matched.suffix
+            )
+        ]
     else:
         # No clone plan, or ``path_expr`` is not owned by any plan row. Resolve from the stage
         # in two phases (mirroring the clone-plan branch above): (1) locate ONE instance root to
@@ -449,23 +508,20 @@ def resolve_matching_prims_from_source(
             instance_seg = len(ns_segments) - 1
         else:
             instance_seg = next((i for i, seg in enumerate(segments) if not seg.isidentifier()), None)
-        first = find_first_matching_prim(path_expr)
-        if first is None:
+        if instance_seg is None:
+            # a concrete path names its single prim, mapped to itself; do not scan the stage for it
+            prim = stage.GetPrimAtPath(path_expr)
+            results = [(prim, prim.GetPath().pathString)] if prim.IsValid() else []
+        elif (first := find_first_matching_prim(path_expr, stage)) is None:
             results = []
-        elif instance_seg is None:
-            # Fully concrete path: a single instance, mapped to itself.
-            results = [(first, first.GetPath().pathString)]
         else:
             instance_expr = "/" + "/".join(segments[: instance_seg + 1])
             match_segments = first.GetPath().pathString.strip("/").split("/")
             instance_root = "/" + "/".join(match_segments[: instance_seg + 1])
             trailing = segments[instance_seg + 1 :]
             walk_root = instance_root + ("/" + "/".join(trailing) if trailing else "")
-            results = []
-            for prim in find_matching_prims(walk_root):
-                path = prim.GetPath().pathString
-                if path == instance_root or path.startswith(instance_root + "/"):
-                    results.append((prim, instance_expr + path[len(instance_root) :]))
+            prims = _iter_matching_prims_in_subtree(walk_root, first.GetStage().GetPrimAtPath(instance_root))
+            results = [(prim, instance_expr + prim.GetPath().pathString[len(instance_root) :]) for prim in prims]
     if predicate is not None:
         # Whole-path regexes can select both a prim and its ancestors; their descendant sets overlap.
         unique_matches = {}
@@ -511,10 +567,10 @@ def find_global_fixed_joint_prim(
     between the two bodies. When a fixed joint has only one target body, it is considered to attach the body
     to the simulation world.
 
-    If the prim itself is a fixed joint that attaches a rigid body to the world, as for an articulation rooted at
-    its fixed world joint, that joint is returned (see :func:`_is_world_fixed_joint`). Otherwise, this function
-    finds the joint prim that has only one target under the specified prim path. If no such joint prim exists, it
-    returns None.
+    Fixed joints on the prim itself or below it are recognized as world attachments using
+    :func:`_is_world_fixed_joint`, including joints whose world endpoint targets a non-rigid Xform.
+    For compatibility with assets using generic joint schemas, joints at or below the prim with an empty body
+    target are also returned. If no such joint prim exists, this function returns None.
 
     Args:
         prim_path: The prim path to search for the fixed joint prim.
@@ -542,12 +598,6 @@ def find_global_fixed_joint_prim(
     if not prim.IsValid():
         raise ValueError(f"Prim at path '{prim_path}' is not valid.")
 
-    # an articulation rooted at its fixed world joint: the prim itself is that joint
-    if _is_world_fixed_joint(prim):
-        joint_prim = UsdPhysics.Joint(prim)
-        if not check_enabled_only or joint_prim.GetJointEnabledAttr().Get():
-            return joint_prim
-
     # note: some assets author fixed joints with the generic "Joint" schema, so every joint is checked
     # and a joint missing one of its two body targets is taken to attach the asset to the world.
     for child_prim in Usd.PrimRange(prim):
@@ -556,7 +606,11 @@ def find_global_fixed_joint_prim(
             continue
         if check_enabled_only and not joint_prim.GetJointEnabledAttr().Get():
             continue
-        if not joint_prim.GetBody0Rel().GetTargets() or not joint_prim.GetBody1Rel().GetTargets():
+        if (
+            not joint_prim.GetBody0Rel().GetTargets()
+            or not joint_prim.GetBody1Rel().GetTargets()
+            or _is_world_fixed_joint(child_prim)
+        ):
             return joint_prim
     return None
 
@@ -567,8 +621,6 @@ def _is_world_fixed_joint(prim: Usd.Prim) -> bool:
     One body target of the joint must be a rigid body or a prim under one. The other side counts as the world when
     its body target is empty or names no prim, or when neither the target nor an ancestor is a rigid body or a
     collider. A collider without a rigid-body ancestor is a static body, not the world.
-    :func:`find_global_fixed_joint_prim` applies this rule to the prim it is called on; for the joints under that
-    prim it treats only an empty body target as the world.
 
     Args:
         prim: The USD prim to check.

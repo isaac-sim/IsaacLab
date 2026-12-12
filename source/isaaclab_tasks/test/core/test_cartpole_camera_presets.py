@@ -39,18 +39,12 @@ def test_newton_renderer_rejects_simple_shading(cfg_cls):
 @pytest.mark.parametrize(
     ("cfg_cls", "renderer_preset", "data_type"),
     [
-        (
-            CartpoleDirectCameraEnvCfg,
-            "isaacsim_rtx",
-            "simple_shading_constant_diffuse",
-        ),
         (CartpoleDirectCameraEnvCfg, "ovrtx", "simple_shading_diffuse_mdl"),
-        (CartpoleManagerCameraEnvCfg, "isaacsim_rtx", "simple_shading_full_mdl"),
         (CartpoleManagerCameraEnvCfg, "ovrtx", "simple_shading_full_mdl"),
     ],
 )
 def test_rtx_renderers_accept_simple_shading(cfg_cls, renderer_preset, data_type):
-    """Simple-shading selectors retain their requested outputs with either RTX backend."""
+    """Simple-shading selectors retain their requested outputs with OVRTX."""
     cfg = resolve_presets(cfg_cls(), {renderer_preset, data_type})
     validate(cfg)
     assert cfg.scene.tiled_camera.data_types == [data_type]

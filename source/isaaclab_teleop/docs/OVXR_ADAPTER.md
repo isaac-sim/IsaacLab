@@ -49,7 +49,7 @@ error and raises, so teardown destroys neither under a live render owner.
 The lease currently requires one environment, and the session renders on its own OVStage.
 Ownership transfer is single-use. Failed retirement must preserve resources;
 a failed drain is not successful shutdown. Importing `OvLibrariesXrSession` requires a Capture release with OVXR
-session support; see [Installing kitless XR](kitless_xr_source.md). The
+session support; see [Install OVXR](../../../docs/source/how-to/ovxr_teleoperation.rst#install-ovxr). The
 `OvLibrariesXrCfg` dataclass lives in `isaaclab_teleop.ovxr_cfg` and imports
 without those packages.
 
@@ -186,3 +186,35 @@ ISAACLAB_RUN_NATIVE_OVRTX_TRANSFER=1 uv run python -m pytest \
 ```
 
 Without `ISAACLAB_RUN_NATIVE_OVRTX_TRANSFER=1`, every case is skipped.
+
+## Split-GPU publication
+
+When the rendering GPUs (`--ovrtx_active_cuda_gpus`) exclude the physics GPU, the renderer copies
+deforming geometry and rigid transforms from the physics GPU to reusable buffers on the first
+rendering GPU, and OVStage reads them after the copy completes. Other rendering GPUs, and other
+inputs such as camera poses, markers, runtime meshes and visual materials, read the physics GPU
+directly and have no completed-copy guarantee. CPU data and already-local geometry keep their
+placement; mixed CPU/CUDA geometry batches are unsupported by OVStage.
+
+OVRTX fixes the rendering GPU selection at the first native initialization in each process. The
+OVXR renderer guards its own selection: the first OVXR session fixes it, recreating a session with
+the same selection is supported, and a different selection is rejected, including after teardown or
+failed startup. Ordinary OVRTX cameras render on the simulation GPU; when the session renders on any
+other GPUs, the renderer rejects an ordinary OVRTX camera registered in the same simulation, and the
+OVXR entrypoints remove such cameras. The guard does not cover an ordinary OVRTX camera created in
+another simulation of the same process.
+
+Custom geometry producers must order updates on their current Warp stream and avoid concurrent
+mutation during publication.
+
+## Contract tests
+
+The adapter contract tests need the `ovxr` selection; the ordinary Kit selection cannot run them:
+
+```bash
+uv sync --python 3.12 --locked --extra ovxr --extra test
+uv run --no-sync python -m pytest source/isaaclab_teleop/test/test_ov_libraries_xr.py
+uv run --no-sync python -m pytest source/isaaclab_teleop/test/test_ovxr_session.py
+```
+
+Native GPU, desktop and headset qualification are separate from these contract tests.

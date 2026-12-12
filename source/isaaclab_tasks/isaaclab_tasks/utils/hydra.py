@@ -34,7 +34,7 @@ import warnings
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import is_dataclass
 from types import SimpleNamespace
-from typing import ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import hydra
 from hydra.core.config_store import ConfigStore
@@ -53,7 +53,6 @@ from isaaclab.utils import (
     update_from_dict,
     validate,
 )
-from isaaclab.utils.backend_utils import warn_kit_selector
 from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
 from isaaclab.visualizers.visualizer_cfg import migrate_visualizer_cfgs
 
@@ -64,7 +63,6 @@ _LEGACY_PRESET_ALIASES = {
     "newton": "newton_mjwarp",
     "kamino": "newton_kamino",
     "ovrtx_renderer": "ovrtx",
-    "isaacsim_rtx_renderer": "isaacsim_rtx",
     "newton_renderer": "newton_warp",
 }
 
@@ -153,27 +151,15 @@ def _normalize_preset_name(
     return replacement
 
 
-def _kit_selectors_in_use(env_cfg) -> set[str]:
-    """Names of the Kit selectors whose backend the resolved *env_cfg* uses.
-
-    A preset named like a Kit selector can change an unrelated field, so the warning follows the resolved backend.
-    """
-    from isaaclab_isaacsim.physics import PhysxCfg
-    from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
-
-    from isaaclab.app.sim_launcher import _walk_runtime_configs
-
-    nodes = _walk_runtime_configs(env_cfg)
-    in_use = set()
-    if any(isinstance(node, PhysxCfg) for node in nodes):
-        in_use.add("isaacsim_physx")
-    if any(isinstance(node, IsaacRtxRendererCfg) for node in nodes):
-        in_use.add("isaacsim_rtx")
-    return in_use
+# Type checkers take a preset for the config that it resolves to, such as ``physics=ReachPhysicsCfg()``.
+if TYPE_CHECKING:
+    _Resolved = Any
+else:
+    _Resolved = object
 
 
 @configclass
-class PresetCfg:
+class PresetCfg(_Resolved):
     """Base class for declarative preset definitions.
 
     Subclass this and define fields as preset options.
@@ -718,12 +704,6 @@ def register_task(
             viewer.backend = resolve_presets(choices, overrides={"": selectors[PresetTarget.VISUALIZER.matches]})
         env_cfg.sim.visualizer_cfgs = viewers
 
-    # A deprecated Kit backend warns once its selection resolved, so a rejected choice reports only its own error.
-    kit_selectors = _kit_selectors_in_use(env_cfg)
-    for name in dict.fromkeys(global_presets):
-        if name in consumed_presets and name in kit_selectors:
-            warn_kit_selector(name, stacklevel=user_stacklevel() - 1)
-
     # apply play-mode overrides after preset resolution so they act on the resolved
     # config, and before scalar overrides so explicit user values still win
     if play_mode and hasattr(env_cfg, "play_mode"):
@@ -976,7 +956,7 @@ def _launchable_env_cfg(task_name: str, run: tuple[str | None, str | None, str |
             warnings.filterwarnings("ignore", message="Selecting '.*' runs on Isaac Sim")
             env_cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(env_cfg)
-        validate_launch(env_cfg, {"livestream": 0})
+        validate_launch(env_cfg)
     except ValueError:
         return None
     return env_cfg
@@ -997,7 +977,7 @@ def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str 
 
     Each physics and renderer preset, or leaving that axis to the config, is crossed with each domain
     preset in turn. Every combination is resolved, validated with the env config's own checks, and
-    checked with :func:`~isaaclab.app.validate_launch` for a headless launch without livestreaming. Combinations
+    checked with :func:`~isaaclab.app.validate_launch` for a headless launch. Combinations
     that resolve to the same config, such as ``physics=physx`` and the backend it selects, are
     reported once, by their most explicit spelling.
 

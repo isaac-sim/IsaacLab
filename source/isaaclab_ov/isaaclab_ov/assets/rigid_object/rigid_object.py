@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import warnings
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -17,9 +18,11 @@ import warp as wp
 
 from pxr import UsdPhysics
 
+from isaaclab import cloner
 from isaaclab.assets.rigid_object.base_rigid_object import BaseRigidObject
 from isaaclab.assets.rigid_object.rigid_object_cfg import RigidObjectCfg
 from isaaclab.sim.utils.queries import path_expr_to_glob, resolve_matching_prims_from_source
+from isaaclab.utils.buffers import reset_timestamps
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.warp import ProxyArray, memory
 from isaaclab.utils.warp.memory import resolve_1d_mask, resolve_ids
@@ -28,9 +31,12 @@ from isaaclab.utils.wrench_composer import WrenchComposer
 from isaaclab_ov import tensor_types as TT
 from isaaclab_ov.assets import kernels as shared_kernels
 from isaaclab_ov.assets.kernels import _body_wrench_to_world
-from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView, _expand_env_pattern
 
+from ...sim.views.ovphysx_view import OvPhysxView
 from .rigid_object_data import RigidObjectData
+
+if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
 
 
 class RigidObject(BaseRigidObject):
@@ -56,13 +62,14 @@ class RigidObject(BaseRigidObject):
     __backend_name__: str = "ovphysx"
     """The name of the backend for the rigid object."""
 
-    def __init__(self, cfg: RigidObjectCfg):
+    def __init__(self, cfg: RigidObjectCfg, sim: SimulationContext):
         """Initialize the rigid object.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         # The binding manager is created in ``_initialize_impl``; it owns all
         # TensorBinding creation, caching, and the CPU/GPU device policy.
         self._root_view: OvPhysxView | None = None
@@ -365,7 +372,7 @@ class RigidObject(BaseRigidObject):
             shared_kernels.set_root_link_pose_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
             inputs=[root_pose, env_ids],
-            outputs=[self.data.root_link_pose_w, sim_env_ids],
+            outputs=[self.data._root_link_pose_w.data, sim_env_ids],
             device=self._device,
         )
         # Invalidate dependent timestamps.
@@ -404,7 +411,7 @@ class RigidObject(BaseRigidObject):
             shared_kernels.set_root_link_pose_to_sim_mask,
             dim=self._num_instances,
             inputs=[root_pose, env_mask_wp],
-            outputs=[self.data.root_link_pose_w],
+            outputs=[self.data._root_link_pose_w.data],
             device=self._device,
         )
         if not skip_forward:
@@ -447,7 +454,7 @@ class RigidObject(BaseRigidObject):
             shared_kernels.set_root_com_pose_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
             inputs=[root_pose, self.data.body_com_pose_b, env_ids],
-            outputs=[self.data.root_com_pose_w, self.data.root_link_pose_w, sim_env_ids],
+            outputs=[self.data.root_com_pose_w, self.data._root_link_pose_w.data, sim_env_ids],
             device=self._device,
         )
         if not skip_forward:
@@ -485,7 +492,7 @@ class RigidObject(BaseRigidObject):
             shared_kernels.set_root_com_pose_to_sim_mask,
             dim=self._num_instances,
             inputs=[root_pose, self.data.body_com_pose_b, env_mask_wp],
-            outputs=[self.data.root_com_pose_w, self.data.root_link_pose_w],
+            outputs=[self.data.root_com_pose_w, self.data._root_link_pose_w.data],
             device=self._device,
         )
         if not skip_forward:
@@ -530,7 +537,7 @@ class RigidObject(BaseRigidObject):
             shared_kernels.set_root_com_velocity_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
             inputs=[root_velocity, env_ids, 1],
-            outputs=[self.data.root_com_vel_w, self.data.body_com_acc_w, sim_env_ids],
+            outputs=[self.data._root_com_vel_w.data, self.data.body_com_acc_w, sim_env_ids],
             device=self._device,
         )
         # Invalidate dependent timestamps.
@@ -574,7 +581,7 @@ class RigidObject(BaseRigidObject):
             shared_kernels.set_root_com_velocity_to_sim_mask,
             dim=self._num_instances,
             inputs=[root_velocity, env_mask_wp, 1],
-            outputs=[self.data.root_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._root_com_vel_w.data, self.data.body_com_acc_w],
             device=self._device,
         )
         if not skip_forward:
@@ -624,7 +631,12 @@ class RigidObject(BaseRigidObject):
                 env_ids,
                 1,  # num_bodies is always 1 for RigidObject
             ],
-            outputs=[self.data.root_link_vel_w, self.data.root_com_vel_w, self.data.body_com_acc_w, sim_env_ids],
+            outputs=[
+                self.data.root_link_vel_w,
+                self.data._root_com_vel_w.data,
+                self.data.body_com_acc_w,
+                sim_env_ids,
+            ],
             device=self._device,
         )
         if not skip_forward:
@@ -667,7 +679,7 @@ class RigidObject(BaseRigidObject):
             shared_kernels.set_root_link_velocity_to_sim_mask,
             dim=self._num_instances,
             inputs=[root_velocity, self.data.body_com_pose_b, self.data.root_link_pose_w, env_mask_wp, 1],
-            outputs=[self.data.root_link_vel_w, self.data.root_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data.root_link_vel_w, self.data._root_com_vel_w.data, self.data.body_com_acc_w],
             device=self._device,
         )
         if not skip_forward:
@@ -675,6 +687,16 @@ class RigidObject(BaseRigidObject):
         self._root_view.set_attribute(
             TT.RIGID_BODY_VELOCITY, self.data._root_com_vel_w.data.view(wp.float32), mask=env_mask_wp
         )
+
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate the cached data derived from the root state. The caches hold every instance, so the mask
+        does not narrow it.
+
+        Args:
+            env_mask: Environment mask. Shape is (num_instances,).
+        """
+        self.data._reset_pose()
+        self.data._reset_velocity()
 
     """
     Operations - Setters.
@@ -870,6 +892,9 @@ class RigidObject(BaseRigidObject):
         self._root_view.set_attribute(
             TT.RIGID_BODY_INERTIA, self._cpu_body_inertia.reshape((self._num_instances, 9)), indices=cpu_env_ids
         )
+        # OVPhysX recomputes the principal-axis rotation when setting inertia, so the cached COM pose is stale.
+        reset_timestamps([self.data._body_com_pose_b])
+        self.data._reset_body_com_pose_b_dependents()
 
     def set_inertias_mask(
         self,
@@ -909,6 +934,9 @@ class RigidObject(BaseRigidObject):
             self._cpu_body_inertia.reshape((self._num_instances, 9)),
             mask=self._get_cpu_env_mask(env_mask_wp),
         )
+        # OVPhysX recomputes the principal-axis rotation when setting inertia, so the cached COM pose is stale.
+        reset_timestamps([self.data._body_com_pose_b])
+        self.data._reset_body_com_pose_b_dependents()
 
     """
     Internal helper.
@@ -942,7 +970,7 @@ class RigidObject(BaseRigidObject):
         # Eagerly create every binding the data container reads at init, so failures
         # surface here with a helpful message rather than as a raw wheel exception
         # (or a KeyError) at first writer call.
-        paths = _expand_env_pattern(pattern, self._backend_manager._sim.get_clone_plan())
+        paths = cloner.path.expand_env_pattern(pattern, self._backend_manager._sim.get_clone_plan())
         self._root_view = OvPhysxView(self._ovphysx, prim_paths=paths, device=self._device)
         for tt in (
             TT.RIGID_BODY_POSE,

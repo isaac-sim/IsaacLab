@@ -351,7 +351,7 @@ class OperationalSpaceControllerAction(ActionTerm):
             and self.cfg.controller_cfg.contact_wrench_stiffness_task is not None
         ):
             self._contact_sensor_cfg = ContactSensorCfg(prim_path=self._asset.cfg.prim_path + "/" + self._ee_body_name)
-            self._contact_sensor = ContactSensor(self._contact_sensor_cfg)
+            self._contact_sensor = ContactSensor(self._contact_sensor_cfg, self._env.sim)
             if not self._contact_sensor.is_initialized:
                 self._contact_sensor._initialize_impl()
                 self._contact_sensor._is_initialized = True
@@ -380,7 +380,7 @@ class OperationalSpaceControllerAction(ActionTerm):
                     ),
                 ],
             )
-            self._task_frame_transformer = FrameTransformer(task_frame_transformer_cfg)
+            self._task_frame_transformer = FrameTransformer(task_frame_transformer_cfg, self._env.sim)
             if not self._task_frame_transformer.is_initialized:
                 self._task_frame_transformer._initialize_impl()
                 self._task_frame_transformer._is_initialized = True

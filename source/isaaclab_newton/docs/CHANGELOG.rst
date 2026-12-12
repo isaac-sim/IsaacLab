@@ -3,6 +3,350 @@ Changelog
 
 .. towncrier release notes start
 
+23.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.kinematic_root_mode` to choose how kinematic root bodies
+  are exported to MuJoCo.
+* Added :class:`~isaaclab_newton.sim.schemas.MPMCollisionCfg` to author Newton's per-shape MPM collider margin,
+  friction, adhesion and projection threshold through collision properties. Newton imports and replicates these
+  attributes without changing rigid contact margin, gap or friction.
+* Added :attr:`~isaaclab_newton.physics.NewtonCfg.monitors` with
+  :class:`~isaaclab_newton.physics.MJWarpOverflowMonitorCfg`, which retains every substep's overflow flags on the
+  device, including inside CUDA graphs, and warns or raises at a configured interval.
+* Added :meth:`~isaaclab_newton.assets.Articulation.invalidate_state_mask` and
+  :meth:`~isaaclab_newton.assets.RigidObject.invalidate_state_mask`.
+* Added :meth:`~isaaclab_newton.physics.NewtonManager.supports_write_capture`, which is ``True``, and
+  :attr:`~isaaclab_newton.renderers.NewtonWarpRenderer.is_graphable`, which is ``True`` unless it ray traces with OptiX,
+  and :attr:`~isaaclab_newton.renderers.NewtonWarpRenderer.is_reset_graphable`, which is ``True``.
+* Added :func:`~isaaclab_newton.envs.mdp.events.rigid_body_material_bindings`, which binds the friction and
+  restitution of an asset's collision shapes in Newton's model for
+  :class:`~isaaclab_newton.envs.mdp.events.randomize_rigid_body_material`, and
+  :class:`~isaaclab_newton.envs.mdp.events.RigidBodyMaterialWriter`, which writes them in the masked worlds inside
+  CUDA graphs.
+
+Changed
+^^^^^^^
+
+* Changed MJWarp to export kinematic root bodies as MuJoCo mocap bodies by default, which removes their degrees of
+  freedom and weld constraints. Such a root can no longer become dynamic at runtime, and contacts see its velocity
+  only in friction. Set :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.kinematic_root_mode` to ``"weld"`` to keep
+  the previous behavior.
+* Changed the default :attr:`~isaaclab_newton.physics.KaminoSCCSolverCfg.integrator` of the Kamino solver configs
+  from ``"moreau"`` to ``"euler"``, which Kamino already ran: Newton 1.9 fell back to Euler whenever Newton's
+  collision pipeline supplied the contacts.
+* Changed Kamino solvers with the ``"moreau"`` integrator to own their Newton collision pipeline, built from
+  :attr:`~isaaclab_newton.physics.NewtonCfg.collision_cfg`, because Moreau-Jean detects contacts at the mid-point of
+  every step. :attr:`~isaaclab_newton.physics.NewtonCfg.collision_decimation` does not apply to them.
+* **Breaking:** Changed :class:`~isaaclab_newton.physics.NewtonSolver` construction to take a fifth argument,
+  ``collision_args``, with the :class:`~newton.CollisionPipeline` arguments of
+  :attr:`~isaaclab_newton.physics.NewtonCfg.collision_cfg`, so that a solver owning its pipeline can build it in
+  ``build``. Custom solvers that override ``__init__`` must accept and forward it.
+* **Breaking:** Changed ``NewtonSolver.check_step(debug)`` to ``check_step()`` for mandatory completion checks and
+  removed ``NewtonSolver.diagnostic_kinds`` and ``init_diagnostics``; custom solvers report optional diagnostics
+  through a :class:`~isaaclab_newton.physics.monitors.NewtonMonitor`.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated :attr:`~isaaclab_newton.physics.NewtonCfg.debug_mode`. Validation translates it into a warning MJWarp
+  overflow monitor when no monitors are configured. It no longer logs MJWarp iteration statistics or iteration-cap
+  warnings on any solver.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``use_collision_detector`` and ``collision_detector`` from the Kamino solver configs, and
+  ``KaminoCollisionDetectorCfg``, because Newton retired Kamino's internal collision detector. Kamino now
+  always takes contacts from Newton's collision pipeline; configure it with
+  :attr:`~isaaclab_newton.physics.NewtonCfg.collision_cfg`.
+* Removed ``NewtonManager.shares_materials`` and ``NewtonSolver.shares_materials``. Only Kamino's internal
+  detector shared one material table across environments, so material randomization is now always per
+  environment and shape.
+
+Fixed
+^^^^^
+
+* Fixed CUDA graph capture running a full garbage collection after every capture, which made each capture slower the
+  more objects the process held.
+* Fixed the Newton backend keeping the CUDA graph of its own step after an enclosing capture recorded the step, which
+  held the memory of a graph that nothing replays.
+* Fixed :class:`~isaaclab_newton.physics.NewtonManager` closing its backend through the current simulation instead of
+  its own.
+
+
+22.1.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added scene collision-group compilation to native clone assembly, preserving compact source-local
+  filter blocks, imported filtered pairs, and all generated convex shapes. With MuJoCo contacts, which
+  apply the first world's filters to every world, selectors that differ between worlds raise an error.
+
+Changed
+^^^^^^^
+
+* Changed the Newton step hooks to take an explicit ``owner``, and solver-output requests and
+  :meth:`~isaaclab_newton.physics.NewtonManager.add_imu_sensor` to reference their owner weakly. An owner's hooks,
+  IMU sensors and requests end together, at the next step that is not being captured after the owner is freed, or
+  through :meth:`~isaaclab.physics.PhysicsManager.deregister_owner`. The step graph is captured again only when a
+  hook or sensor ended, and outputs are selected again only when a request ended. Actuator controls register their
+  hooks with the articulation as owner.
+* **Breaking:** Changed :meth:`~isaaclab_newton.physics.NewtonManager.add_imu_sensor` to require ``owner``,
+  ``copy_newton_clone_source`` to require ``sim``, and
+  ``newton_physics_replicate`` to take the simulation instead of its stage.
+* **Breaking:** Changed the Newton assets and sensors to take the simulation they belong to as a required
+  constructor argument, ``Articulation(cfg, sim)``. :class:`~isaaclab_newton.assets.SurfaceGripper` takes it
+  positionally instead of as an optional keyword.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the ``__del__`` method of :class:`~isaaclab_newton.sim.views.NewtonSiteFrameView`, which only
+  ended the model-ready registration that now ends with the view.
+  :meth:`~isaaclab_newton.sim.views.NewtonSiteFrameView.close` still ends it early.
+* Removed the Kit Fabric mirror from :class:`~isaaclab_newton.sim.views.NewtonSiteFrameView`. Pose writes no longer
+  stamp site poses onto Kit's Fabric transforms, so the deprecated Kit visualizer viewport no longer follows them.
+
+Fixed
+^^^^^
+
+* Fixed Newton neural actuators running their network up to about twice as slowly at large environment counts. Their
+  Warp-NN kernels adapt to the actuator count again, and compile without libmathdx GEMMs so that a new environment
+  count still compiles quickly.
+* Fixed removed Newton articulations and IMU, PVA and joint-wrench sensors, with their GPU buffers, staying alive
+  after their scene dropped them: solver-output requests, native-actuator and post-step hooks, actuator controls and
+  tendon controls held them, some until the simulation was cleared.
+
+
+22.0.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added MJWarp capacity-overflow diagnostics in ``NewtonCfg.debug_mode`` that name the exhausted
+  ``nconmax``, ``njmax``, or collision-pipeline contact buffer, and each other MuJoCo Warp
+  overflow buffer, once per solver instance. Retained failures from every substep and checked them after
+  completed steps and outer CUDA graph replays.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed ``NewtonSolver.check_step(captured, debug)`` to ``check_step(debug)``; custom solvers must
+  remove the ``captured`` argument and capture guard because the manager checks only completed work. Changed
+  ``NewtonBackend.step()`` to return ``None`` rather than a capture flag. ``NewtonManager.step()`` now returns zero
+  during graph recording; outer graph callers must call ``SimulationContext.after_replay(num_steps)`` after every
+  replay, including the first. Backports require these caller updates alongside the diagnostics changes.
+* Changed :class:`~isaaclab_newton.actuators.DriveBam` to derive from Newton's
+  ``ActuatorControlBase`` and register as a ``ComponentKind.CONTROL`` component, following Newton
+  1.9's rename of actuator drives to actuator controls. Use ``actuator.control`` instead of
+  ``actuator.drive`` to reach a Newton actuator's BAM drive.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``margin_contact_area`` from :class:`~isaaclab_newton.physics.HydroelasticSDFCfg`.
+  Newton no longer accepts this option, so every hydroelastic configuration, including the default one,
+  raised a ``TypeError`` when the collision pipeline was built. Delete the argument from configurations
+  that set it.
+
+Fixed
+^^^^^
+
+* Fixed redundant Warp-NN compilation when Newton initializes neural actuators at different environment counts.
+
+
+21.0.2 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Newton joint effort-limit updates unnecessarily rebuilding MuJoCo's reference-pose constants.
+* Fixed Newton joint stiffness, damping, friction, viscous-friction, velocity-limit, and position-limit updates
+  unnecessarily rebuilding MuJoCo's model constants in every world, which slowed each step after
+  reset-time gain randomization such as :class:`~isaaclab.envs.mdp.randomize_actuator_gains`.
+* Fixed :class:`~isaaclab_newton.physics.MPMSolver` ignoring sparse-grid capacity overflows on eager steps; the rebuild
+  status is now checked after every step, so a run without CUDA graph capture raises the overflow too.
+* Fixed geometry synchronization for imported periodic cables so closed curves follow their simulated capsule segments,
+  including the closing seam. Cable bindings now carry each cable's ``(shape indices, closed)`` topology.
+* Fixed Newton volume deformables losing their authored visual topology and texture mapping during setup.
+* Fixed camera frame views to resolve regex source paths before binding Newton state.
+
+
+21.0.1 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the collision pipeline to be built once with the solver's contact capacity as its rigid contact capacity,
+  for solvers that copy the contacts into a buffer of their own (MuJoCo Warp with ``use_mujoco_contacts=False``),
+  unless an explicit pipeline or model contact capacity is larger, instead of
+  growing the contacts after construction. The solver copies at most its capacity, so the simulation is unchanged
+  while the contacts fit it.
+* Changed :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.njmax` to default to ``None``, which lets the solver
+  size the constraint capacity from the model, consistent with ``nconmax``. Set ``njmax=300`` to keep the
+  previous fixed capacity.
+
+
+21.0.0 (2026-12-05)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Register Newton camera captures with ``create_render_data(spec, data_path=path)``.
+  The caller supplies the absolute path, uses it for subsequent operations, and receives no return value.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.envs.mdp.randomize_physics_scene_gravity` on Newton accumulating repeated ``"add"`` and
+  ``"scale"`` calls, which could flip gravity upward. Each call now starts from ``env.sim.cfg.gravity``, as on PhysX.
+  Boolean environment masks are resolved before sampling, so the sample count matches the selected rows.
+
+
+20.0.0 (2026-12-04)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_newton.physics.MPMSolver` to keep convex-hull shapes as convex hulls instead of
+  retyping every convex hull of the scene as a triangle mesh. The retyping also moved those shapes, such as robot
+  links, to the much slower mesh path of Newton's rigid collision detection. Newton's implicit MPM solver accepts
+  convex hulls as colliders directly.
+* **Breaking:** Changed Newton Warp and OptiX camera registration to return a data path.
+  Pass it to subsequent renderer calls.
+
+
+19.0.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Extended native body variant selection to rigid object collections, updating geometry, inertia and COM-dependent
+  state together while preserving unselected environments.
+* Share identical collision-only mesh sources across slots so native SDF cooking reuses their textures.
+  Visual meshes, prebuilt SDFs and meshes with surface velocities retain separate ownership.
+* Implemented the Conveyor controller using the force model from the pinned Newton example and exposed solved-contact callbacks.
+* Made solver-output requests consumer-owned and preserved late contact-sensor bindings. Releasing a request keeps cached CUDA graphs when the active outputs stay the same.
+* Added :meth:`~isaaclab_newton.physics.NewtonManager.get_non_finite_worlds`, the
+  :func:`~isaaclab_newton.envs.mdp.solver_fault` termination and the
+  :func:`~isaaclab_newton.envs.mdp.zero_reward_on_solver_fault` reward term, plus
+  :func:`~isaaclab_newton.envs.mdp.zero_final_obs_on_solver_fault` as a first reset event to zero complete
+  faulted terminal observation rows, including history. Unflagged rows remain unchanged. Detection covers Newton body,
+  joint and particle state and MuJoCo persistent solver buffers, including coupled solver entries.
+  Fault queries are evaluated lazily once per state timestamp and shared by all three MDP terms.
+  Configure the reward term last to zero faulted rewards before summation and episode accumulation.
+  MJWarp recovers individual worlds through the existing reset lifecycle. CPU MuJoCo has global solver
+  history, so a fault in its private buffers terminates every world.
+* Added optional all-shapes SDF provisioning for Newton collision scenes, including finite analytic colliders and strict validation of generated SDF resources.
+* Added ``include_static_kinematic_pairs`` to :class:`~isaaclab_newton.physics.NewtonCollisionPipelineCfg`
+  (default ``True``) to forward Newton's immovable-body pair filtering to ``CollisionPipeline``.
+* Added reset-time rigid-object mesh selection using Newton body variants with shared shape storage.
+  Newton owns selected IDs, shape rows, geometry, materials, and mass properties. MJWarp requires external
+  contacts and disabled sleeping; XPBD also supports selection. All variant sources are authored in one prototype
+  namespace before cloning.
+  Apply contact-material randomization after selecting a variant.
+  Initial selections are applied after solver compilation, allowing alternatives with different collider types and counts.
+  Selection uses the caller's active Warp stream; callers coordinate Torch/Warp streams and input lifetimes.
+* Translate static global USD dome and distant lights during Newton cloning and consume the finalized model's
+  lighting in Warp and OptiX cameras. Scene light assets own color, intensity, exposure and direction; no renderer
+  color overrides are needed. Uniform domes and one distant light are supported. Unsupported textured domes,
+  area lights, light linking and per-world lights emit warnings and retain native fallback illumination when no
+  supported lights are authored. Hidden or zero-intensity supported lights intentionally disable that fallback.
+* Added :attr:`~isaaclab_newton.physics.NewtonCfg.sdf_mesh_reduction` to reduce SDF collision triangles
+  with Newton's quadratic mesh approximation during source import, before replication and SDF generation.
+  Original visual geometry, body inertia and non-SDF colliders are preserved. Tasks can compose ordinary
+  USD asset configurations without defining cooking subclasses or spawning hooks.
+* Added ``contact_gap_gate`` to :class:`~isaaclab_newton.physics.SteelSolverCfg` to forward Newton's Steel
+  contact gap gate (default ``None``, every contact). ``0`` solves touching contacts only.
+* Implemented the surface-gripper API using Newton's four-pad compliant suction model for single-box parcels, with fixed force/seal thresholds and configurable tool geometry. Seal measurements refresh after completed physics steps.
+* Added the step capture hooks of :class:`~isaaclab_newton.physics.NewtonManager`: it captures environment steps as
+  it captures its own, relaxed on a stream of its own while Kit renders, and accounts for replayed steps in its
+  simulation time.
+
+Changed
+^^^^^^^
+
+* Changed BAM actuators to keep the joint's own viscous friction when
+  :attr:`~isaaclab.actuators.BamMotorCfg.friction_viscous` is None.
+* **Breaking:** Changed BAM actuators to raise at start-up when their USD actuators model gearbox backlash but
+  the group sets no :attr:`~isaaclab.actuators.BamActuatorCfg.backlash_joint_template`. Set the template for
+  such assets.
+* Improved the performance of :class:`~isaaclab_newton.sensors.ContactSensor` with filter objects: its history update runs one thread per sensor and filter object, about 4x faster for a robot's self-contacts.
+* Removed PPISP from the Newton Warp renderer; cameras apply it through ``CameraCfg.tensor_processors``.
+* **Breaking:** Updated Newton for MuJoCo and MuJoCo Warp 4.1.0, with Warp 1.20
+  and Newton USD schemas 0.8. Removed ``NewtonManager.request_extended_contact_attribute``; use solver
+  observables or contact sensors for contact forces. Removed ``NewtonManager.request_extended_state_attribute``;
+  request ``body_qdd`` or ``body_parent_f`` through ``NewtonManager.request_solver_observables`` instead.
+  IMU, PVA, and joint-wrench readings now use those solver outputs, including with MuJoCo sensors disabled. Renamed ``NewtonCollisionPipelineCfg.soft_contact_margin``
+  to ``soft_contact_gap`` to match Newton's detection-only gap setting.
+* **Breaking:** Removed ``MJWarpSolverCfg.update_data_interval`` and the ignored ``ls_parallel`` option.
+  Newton synchronizes state on every solver step and infers world separation from the model. Remove
+  those options from task configurations; use ``ls_iterations`` to tune iterative line search.
+  MuJoCo CPU simulation now requires a single-world model instead of simulating only template world 0.
+* **Breaking:** Removed ``MujocoCollisionCfg.solmix`` because MuJoCo 4.1 removed per-collider mixing weights.
+  Equal-priority colliders use equal weights; use ``priority`` to prefer one collider's contact parameters.
+* **Breaking:** Removed ``KaminoPADMMCfg.compl_tolerance``. Newton's P-ADMM solver now converges
+  using only primal and dual residuals; remove the obsolete setting from task configurations.
+* Changed :class:`~isaaclab_newton.physics.NewtonBackend` to drop the model changes queued before the solver is
+  built, since a new solver already reflects them. They were delivered again at the first step, and a solver that
+  ignores a kind of change logged its warning for setup edits.
+* **Breaking:** Renamed the Newton backend state counter to ``timestamp`` and the asset cache clock accessor to ``_timestamp``,
+  aligning derived-data and solver fault caches with ``TimestampedBuffer.timestamp``.
+* Changed the visualizer type that :class:`~isaaclab_newton.physics.NewtonManager` reports from ``newton_gl`` to
+  ``newton``.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated :class:`~isaaclab_newton.physics.KaminoDVISolverCfg` in favor of
+  :class:`~isaaclab_newton.physics.KaminoSCCSolverCfg`. It will be removed in a future release.
+  The replacement accepts the same solver settings. Use :class:`~isaaclab_newton.physics.KaminoSCCCfg`
+  for the nested settings. ``KaminoDVICfg`` remains available as an alias.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``get_world_poses()`` and ``count`` from the Newton ray casters, which now track their
+  mount through a frame view. Read sensor poses from ``sensor.data.pos_w`` and ``sensor.data.quat_w``, and the
+  number of mounts from ``sensor.num_instances``.
+* **Breaking:** Removed per-world site registration: the ``per_world`` argument of
+  :meth:`~isaaclab_newton.physics.NewtonManager.register_site`, the third (world-root sites) result of
+  :meth:`~isaaclab_newton.physics.NewtonManager.inject_sites` and the ``env_root_sites`` argument of
+  ``replicate_builder_mapping``. Track environment-root frames with :class:`~isaaclab.sim.views.FrameView`
+  on the environment-root expression, such as ``"/World/envs/env_.*"``.
+
+Fixed
+^^^^^
+
+* Fixed rigid object collections checking destination prims before replication when variants are authored
+  under the prototype root. Construction now resolves authored sources through the existing clone-plan query.
+  Collections also use Newton's body layout independently of shape layout, allowing members with different
+  collider counts while preserving batched body state access.
+* Fixed late post-solver substep callback registration so captured steps include newly registered callbacks.
+* Fixed Lab actuator updates being skipped during physics decimation when another articulation
+  used native Newton actuators, preserving delayed implicit commands' physics-step timing.
+* Fixed ``CableObject`` initialization for periodic USD cables by accounting for the closing segment.
+* Rebuilt ``CollisionPipeline`` instead of constructing a bare ``Contacts`` when solver contact capacity exceeds the pipeline estimate in non-deterministic mode, preserving hydroelastic per-contact properties, contact matching, and custom contact attributes.
+* Fixed ray-caster mounts to use frame views and explicit existing-frame configuration. Removed mount-name
+  inference, sensor-specific pose kernels, and unused per-world site injection. Environment-root frame views
+  now resolve clone-plan placements.
+* Fixed Newton CUDA graph capture conflicting with concurrent legacy-stream uploads, such as renderer
+  or input uploads, by capturing on a nonblocking stream.
+* Forwarded ordered contact-sensor names to data containers for exported element labels.
+
+
 18.1.0 (2026-11-19)
 ~~~~~~~~~~~~~~~~~~~
 

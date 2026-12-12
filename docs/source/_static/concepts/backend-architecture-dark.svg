@@ -35,7 +35,7 @@
 <text x="687.0" y="249" text-anchor="middle" class="lbl" font-size="13.5" fill="#ffcc80">Physics preset  (isaaclab_tasks, configuration time)</text>
 <text x="687.0" y="266" text-anchor="middle" class="mono" font-size="11" fill="#e6edf3">physics=newton_mjwarp → PresetCfg alternative</text>
 <text x="687.0" y="283" text-anchor="middle" class="mono" font-size="11" fill="#e6edf3">SimulationCfg.physics: PhysicsCfg | None</text>
-<text x="687.0" y="300" text-anchor="middle" class="body" font-size="11" fill="#aab4be">PhysxAutoCfg resolves to a concrete PhysX cfg at launch</text>
+<text x="687.0" y="300" text-anchor="middle" class="body" font-size="11" fill="#aab4be">physics=ovphysx selects OvPhysxCfg</text>
 <text x="687.0" y="317" text-anchor="middle" class="body" font-size="11" fill="#aab4be">core receives a concrete PhysxCfg, NewtonCfg or OvPhysxCfg</text>
 <line x1="490" y1="284" x2="442" y2="284" stroke="#aab4be" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
 <text x="466" y="276" text-anchor="middle" class="body" font-size="11" font-style="italic" fill="#aab4be">selects</text>
@@ -50,7 +50,7 @@
 <text x="154.0" y="422" text-anchor="middle" class="mono" font-size="11" fill="#e6edf3">PhysxManager</text>
 <text x="154.0" y="439" text-anchor="middle" class="mono" font-size="11" fill="#e6edf3">assets.Articulation, sensors.Imu, ...</text>
 <text x="154.0" y="456" text-anchor="middle" class="mono" font-size="11" fill="#e6edf3">PhysxSceneDataBackend</text>
-<text x="154.0" y="473" text-anchor="middle" class="body" font-size="11" fill="#aab4be">physics=isaacsim_physx · physx</text>
+<text x="154.0" y="473" text-anchor="middle" class="body" font-size="11" fill="#aab4be">set PhysxCfg directly</text>
 <rect x="312" y="384" width="276" height="128" rx="7" fill="#2d1a33" stroke="#ba68c8" stroke-width="1.5"/>
 <text x="450.0" y="405" text-anchor="middle" class="mono lbl" font-size="13.5" fill="#e1bee7">isaaclab_newton</text>
 <text x="450.0" y="422" text-anchor="middle" class="mono" font-size="11" fill="#e6edf3">NewtonManager</text>

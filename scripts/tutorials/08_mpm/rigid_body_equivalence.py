@@ -261,7 +261,6 @@ def create_sim_cfg():
     )
     return sim_utils.SimulationCfg(
         dt=1.0 / SIMULATION_HZ,
-        device=args_cli.device,
         gravity=(0.0, 0.0, -9.81),
         visualizer_cfgs=VisualizerCfg(
             eye=CAMERA_EYE,
@@ -438,7 +437,7 @@ def main() -> None:
         import isaaclab.sim as sim_utils
 
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
         particle_count = sum(len(points) for points in SHAPE_POINTS.values())

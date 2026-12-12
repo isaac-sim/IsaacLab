@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from isaaclab.actuators import ActuatorCollection
 from isaaclab.actuators.actuator_base_cfg import _is_implicit_actuator_cfg
 from isaaclab.actuators.actuator_control import ArticulationActuatorControl
-from isaaclab.actuators.newton.adapter import LightArticulationView, NewtonActuatorSelection
+from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
 from isaaclab.actuators.newton.physx_runtime import PhysxActuatorRuntime
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.sim.schemas.schemas_actuators import validate_newton_native_actuator_cfgs
@@ -90,26 +90,17 @@ class PhysxActuatorControl(ArticulationActuatorControl):
     def finalize_native_actuators(self, collection: ActuatorCollection) -> NewtonActuatorSelection | None:
         if not self._native_actuator_path_active or self._actuator_runtime is None:
             return None
-        self._actuator_runtime.finalize(collection)
-        adapter = self._actuator_runtime.adapter
-        if adapter is None:
-            return None
-        articulation = self._articulation
-        return NewtonActuatorSelection(
-            view=LightArticulationView(articulation.num_instances, articulation.num_joints, articulation.device),
-            actuators=adapter.actuators,
-        )
+        return self._actuator_runtime.finalize(collection)
 
     def compute_native_actuators(self, collection: ActuatorCollection, dt: float) -> bool:
         if not self._native_actuator_path_active or self._actuator_runtime is None:
             return False
 
         articulation = self._articulation
-        if articulation.data.has_joint_ordering:
-            # Non-identity ordering binds the wrapper to public shadow buffers. Refresh before
-            # stepping so the native controller observes this PhysX step's state.
-            articulation._data._refresh_joint_pos()
-            articulation._data._refresh_joint_vel()
+        # Identity ordering aliases TensorAPI buffers, which still need their getters called
+        # to fetch this physics step's state before the native controller reads them.
+        articulation._data._refresh_joint_pos()
+        articulation._data._refresh_joint_vel()
         self._actuator_runtime.compute(collection, dt)
         return True
 

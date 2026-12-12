@@ -14,10 +14,6 @@ source by dotted paths. These tests catch two kinds of drift:
   signals that new coverage may need to be added)
 """
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import importlib
 import inspect
 import json

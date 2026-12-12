@@ -55,11 +55,8 @@ class MJWarpNeRDSolver(MJWarpSolver):
         require_articulation(nerd)
         # Collect matching MJWarpSolverCfg constructor kwargs (no determinism overrides since NOT_GUARANTEED).
         options = solver_kwargs(self.solver_class, self.cfg, mode)
-        options.pop("ls_parallel", None)  # Deprecated in Newton; omit to avoid deprecation warning
         if options.get("compile") is None:
             options["compile"] = default_compile(device)
-        if model._has_body_variants:
-            options["separate_worlds"] = True
         options["articulation"] = articulation_pattern(model, self.cfg.articulation, env_template)
         # Disable internal solver graphs because Isaac Lab captures the full physics step itself.
         solver = self.solver_class(model, nerd, use_cuda_graph=False, **options)

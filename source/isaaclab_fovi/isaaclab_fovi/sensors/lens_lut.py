@@ -15,7 +15,7 @@ A lookup-table lens is defined by two HDR textures attached to a camera prim:
   Inverse map: given a ray direction (octahedral-encoded over ``[0,1]²``),
   returns the sensor NDC ``(u, v)`` of the nearest sample.
 
-Isaac RTX and OVRTX both render through this API; the legacy generalized-projection camera attributes are not used.
+OVRTX renders through this API; the legacy generalized-projection camera attributes are not used.
 
 Coordinate conventions:
 

@@ -397,7 +397,6 @@ def _retained_binding_script() -> str:
         sim.backend_manager.register_callback(
             lambda _payload: print("OVPHYSX_STOP", flush=True),
             PhysicsEvent.STOP,
-            wrap_weak_ref=False,
         )
         cube_cfg = sim_utils.CuboidCfg(
             size=(0.5, 0.5, 0.5),
@@ -445,7 +444,8 @@ def _device_sequence_script(devices: tuple[str, ...]) -> str:
                             mass_props=sim_utils.MassPropertiesCfg(mass=1.0),
                             collision_props=sim_utils.CollisionBaseCfg(),
                         ),
-                    )
+                    ),
+                    sim,
                 )
                 sim.reset()
 
@@ -496,6 +496,67 @@ def _assert_no_atexit_errors(output: str) -> None:
     assert "Error in atexit._run_exitfuncs" not in output, output[-8000:]
 
 
+@pytest.mark.integration
+@pytest.mark.skipif(not _CPU_DEVICES, reason="Requires a selected CPU test device")
+def test_live_ovd_recording(tmp_path):
+    """The startup setting controls live recording, and simulation continues after capture stops."""
+    capture = tmp_path / "live.ovd"
+    script = textwrap.dedent(
+        """
+        from contextlib import closing
+        from unittest.mock import patch
+
+        import ovphysx
+        import pytest
+        from pxr import UsdGeom, UsdPhysics
+        from isaaclab.sim import SimulationCfg, build_simulation_context
+        from isaaclab_ov.physics import OvPhysxBackendCfg, OvPhysxCfg
+        from isaaclab_ov.physics.ovphysx_manager import OvPhysxBackend
+
+        for physics in (OvPhysxCfg(), OvPhysxCfg(ovd_recording_capable=True), OvPhysxCfg(ovd_recording_capable=False)):
+            physics.cooked_collider_cache_dir = cache
+            with build_simulation_context(sim_cfg=SimulationCfg(device="cpu", physics=physics)) as sim:
+                cube = UsdGeom.Cube.Define(sim.stage, "/World/Cube")
+                cube.AddTranslateOp().Set((0, 0, 2))
+                UsdPhysics.RigidBodyAPI.Apply(cube.GetPrim())
+                UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
+                sim.reset()
+                sim.step(render=False)
+                manager = sim.backend_manager
+                physx = manager.get_physx_instance()
+                if physics.ovd_recording_capable is not True:
+                    disabled = ovphysx.OmniPvdDestination.file(f"{capture}.{physics.ovd_recording_capable}.ovd")
+                    with pytest.raises(RuntimeError):
+                        physx.start_recording(disabled)
+                    continue
+
+                default = OvPhysxBackendCfg(device="cpu", cooked_collider_cache_dir=cache)
+                with patch.object(ovphysx, "PhysX", wraps=ovphysx.PhysX) as constructor:
+                    with pytest.raises(RuntimeError, match="cannot change after instance creation"):
+                        sim.get_or_create_backend(default.replace(ovd_recording_capable=False))
+                    constructor.assert_not_called()
+                physx.start_recording(ovphysx.OmniPvdDestination.file(capture))
+                for _ in range(3):
+                    sim.step(render=False)
+                physx.stop_recording()
+                stopped_at = manager.get_simulation_time()
+                sim.step(render=False)
+                assert manager.get_simulation_time() > stopped_at
+            # A live owner permits both a matching request and an inherited setting before stage attachment.
+            capable = default.replace(ovd_recording_capable=True)
+            with closing(OvPhysxBackend(capable)):
+                for peer in (capable, default):
+                    with closing(OvPhysxBackend(peer)):
+                        assert ovphysx.get_global_config(ovphysx.GlobalConfigKey.OVD_RECORDING_CAPABLE)
+        """
+    )
+    paths = f"capture = {str(capture)!r}\ncache = {str(tmp_path / 'cache')!r}\n"
+    completed, output = _run_child(paths + script)
+    assert completed.returncode == 0, output[-8000:]
+    _assert_no_atexit_errors(output)
+    assert capture.stat().st_size > 0
+
+
 def test_retained_binding_preserves_uncaught_failure_exit_status():
     script = _retained_binding_script() + '\nraise RuntimeError("EXPECTED_CHILD_FAILURE")\n'
 
@@ -508,7 +569,6 @@ def test_retained_binding_preserves_uncaught_failure_exit_status():
     _assert_no_atexit_errors(output)
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
     ("device", "rate", "override", "expected"),
     [("cpu", 60, None, True), ("gpu", 120, None, True), ("gpu", 120, False, False), ("cpu", 60, True, True)],
@@ -552,7 +612,6 @@ def test_scene_settings(monkeypatch, manager, device, rate, override, expected):
             assert not prim.GetAttribute("physxScene:gpuMaxNumPartitions").HasAuthoredValue()
 
 
-@pytest.mark.kitless
 def test_scene_contact_settings_are_authored_only_when_selected(monkeypatch, manager):
     """Optional contact tuning reaches the scene prim; unset fields keep the stage value."""
     from isaaclab_ov.physics.ovphysx_manager_cfg import OvPhysxCfg
@@ -663,7 +722,6 @@ def test_default_cache_dir_rejects_a_directory_owned_by_another_user(manager_mod
         manager_module._prepare_default_cache_dir(str(target))
 
 
-@pytest.mark.kitless
 @pytest.mark.integration
 @pytest.mark.parametrize("device", _CPU_DEVICES)
 def test_shared_cpu_stage_materializes_clone_worlds(monkeypatch, device):
@@ -724,7 +782,6 @@ def test_cpu_and_cuda_scenes_run_sequentially_in_one_process():
     assert "DEVICE_SEQUENCE_OK" in output, output[-8000:]
 
 
-@pytest.mark.kitless
 @pytest.mark.integration
 @pytest.mark.skipif(not _CUDA_DEVICES, reason="Requires a selected CUDA test device")
 def test_shared_stage_rejects_joint_only_native_recipe():
@@ -762,15 +819,19 @@ def test_shared_stage_rejects_joint_only_native_recipe():
         assert sim.backend_manager.get_physx_instance() is None
 
 
-@pytest.mark.kitless
 @pytest.mark.integration
-@pytest.mark.skipif(not _CPU_DEVICES, reason="Requires a selected CPU test device")
-@pytest.mark.parametrize("shared", [False, True])
-def test_binding_readiness_preserves_priorities_across_resets(monkeypatch, shared):
-    """Binding callbacks preserve priority and initialize late consumers without replaying construction."""
+@pytest.mark.parametrize(
+    "device,shared",
+    [(device, shared) for device in _CPU_DEVICES for shared in (False, True)]
+    + [(device, True) for device in _CUDA_DEVICES],
+)
+def test_physics_readiness_preserves_priorities_and_stage_writes_across_resets(monkeypatch, device, shared):
+    """Shared consumers precede public readiness; owned priorities and ordinal safety stay intact."""
+    import warp as wp
     from isaaclab_ov.assets import RigidObject
     from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_ov.stage import OvstageBackendCfg
+    from ovphysx.types import TensorType
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import RigidObjectCfg
@@ -779,7 +840,7 @@ def test_binding_readiness_preserves_priorities_across_resets(monkeypatch, share
 
     # A flag without a shared renderer must not change headless callback ordering.
     monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", "1")
-    cfg = SimulationCfg(physics=OvPhysxCfg(), device=_CPU_DEVICES[0], gravity=(0.0, 0.0, 0.0))
+    cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0.0, 0.0, 0.0))
     with build_simulation_context(sim_cfg=cfg) as sim:
         consumers = [
             RigidObject(
@@ -790,15 +851,33 @@ def test_binding_readiness_preserves_priorities_across_resets(monkeypatch, share
                         rigid_props=[sim_utils.UsdPhysicsRigidBodyCfg()],
                         collision_props=[sim_utils.UsdPhysicsCollisionCfg()],
                     ),
-                )
+                ),
+                sim,
             )
         ]
         events = []
         manager = sim.backend_manager
+
+        def runtime_ready(_):
+            events.append(("ready_first", tuple(asset.is_initialized for asset in consumers)))
+            # Native buffers are queryable independently of wrapper initialization order.
+            with manager.get_physx_instance().create_tensor_binding(
+                prim_paths=["/World/Cube"], tensor_type=TensorType.RIGID_BODY_POSE
+            ) as binding:
+                assert binding.count == 1
+                poses = wp.zeros(tuple(binding.shape), dtype=wp.float32, device=cfg.device)
+                binding.read(poses)
+                assert wp.to_torch(poses).isfinite().all()
+            if shared:
+                assert not manager.backend.scene.render_copies_pending
+            # A public callback may author a control ordinal immediately. Deferred render
+            # copies must already be sealed, including after a forced runtime rebuild.
+            manager.set_gravity((0.0, 0.0, -3.72))
+            assert manager.get_gravity() == pytest.approx((0.0, 0.0, -3.72))
+
+        manager.register_callback(runtime_ready, PhysicsEvent.PHYSICS_READY, order=-1000)
         for name, event, order in [
             ("model_init", PhysicsEvent.MODEL_INIT, -100),
-            ("ready_first", PhysicsEvent.PHYSICS_READY, 0),
-            ("bindings", manager.binding_init_event, 11),
             ("ready_last", PhysicsEvent.PHYSICS_READY, 20),
         ]:
             manager.register_callback(
@@ -808,32 +887,34 @@ def test_binding_readiness_preserves_priorities_across_resets(monkeypatch, share
             )
         # Stage sharing is selected after assets and listeners have already registered.
         if shared:
-            sim.get_or_create_backend(OvstageBackendCfg(populate_physics=True, defer_render_copies=True))
-        sim.reset()
-        assert events == [("model_init", (False,))] + (
-            [("bindings", (True,)), ("ready_first", (True,)), ("ready_last", (True,))]
-            if shared
-            else [("ready_first", (False,)), ("bindings", (True,)), ("ready_last", (True,))]
-        )
+            scene = sim.get_or_create_backend(OvstageBackendCfg(populate_physics=True, defer_render_copies=True))
+            complete_copies = scene.complete_render_copies
 
-        # An isolated rendering stage must not change physics ownership or readiness ordering.
+            def check_consumers_before_copies():
+                assert all(asset.is_initialized for asset in consumers)
+                complete_copies()
+
+            monkeypatch.setattr(scene, "complete_render_copies", check_consumers_before_copies)
+        sim.reset()
+        assert events == [
+            ("model_init", (False,)),
+            ("ready_first", (shared,)),
+            ("ready_last", (True,)),
+        ]
+
+        # Adding an isolated render stage cannot change physics ownership or readiness order.
         sim.get_or_create_backend(OvstageBackendCfg(scene_key=1))
-        consumers.append(RigidObject(RigidObjectCfg(prim_path="/World/Cube", spawn=None)))
+        consumers.append(RigidObject(RigidObjectCfg(prim_path="/World/Cube", spawn=None), sim))
         for rebuild in (False, True):
             events.clear()
             if rebuild:
                 manager._warmup_done = False
             sim.reset()
             construction = [("model_init", (False, False))] if rebuild else []
-            assert events == construction + (
-                [("bindings", (True, True)), ("ready_first", (True, True)), ("ready_last", (True, True))]
-                if shared
-                else [
-                    ("ready_first", (not rebuild, False)),
-                    ("bindings", (True, True)),
-                    ("ready_last", (True, True)),
-                ]
-            )
+            assert events == construction + [
+                ("ready_first", (shared or not rebuild, shared)),
+                ("ready_last", (True, True)),
+            ]
         events.clear()
         sim.reset(soft=True)
         assert events == []
@@ -886,7 +967,7 @@ def test_warmup_collects_clone_receipt_before_model_init(
     sim.stage = stage
     sim.cfg = SimpleNamespace(
         physics_prim_path="/World/PhysicsScene",
-        physics=SimpleNamespace(cooked_collider_cache_dir=None, legacy_joint_friction_replacements={}),
+        physics=SimpleNamespace(cooked_collider_cache_dir=None),
         dt=1.0 / 60.0,
         enable_scene_query_support=False,
     )

@@ -63,8 +63,7 @@ class NewtonWarpRendererCfg(RendererCfg):
 
     - ``"none"``: leave background depth at ``0.0``.
     - ``"zero"``: leave background depth at ``0.0`` (identical to ``"none"`` for this backend).
-    - ``"max"``: replace background depth with the far clip [m], mirroring
-      :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.depth_clipping_behavior`.
+    - ``"max"``: replace background depth with the far clip [m].
     """
 
     create_default_light: bool = True
@@ -74,8 +73,8 @@ class NewtonWarpRendererCfg(RendererCfg):
     """A string or list specifying a semantic filter predicate for :attr:`semantic_segmentation` and
     :attr:`instance_segmentation`. Defaults to ``"*:*"`` (all semantic types and labels).
 
-    Mirrors :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.semantic_filter`. If a string, it is a
-    disjunctive-normal-form predicate over ``(semantic_type, labels)`` clauses separated by ``;``. Each
+    If a string, it is a disjunctive-normal-form predicate over ``(semantic_type, labels)`` clauses
+    separated by ``;``. Each
     clause is ``type:labels`` where ``labels`` supports ``&`` (and), ``|`` / ``,`` (or), ``!`` (not), and
     ``*`` (any); ``type`` may be ``*``. For example ``"class:* ; * : shelf"`` keeps every prim with a
     ``class`` label or any prim carrying the label ``shelf``. If a list, each entry is a bare semantic
@@ -109,7 +108,7 @@ class NewtonWarpRendererCfg(RendererCfg):
     """Optional mapping from ``"type:label"`` to an explicit RGBA color tuple for
     :attr:`semantic_segmentation` when :attr:`colorize_semantic_segmentation` is True. Defaults to ``{}``.
 
-    Mirrors :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.semantic_segmentation_mapping`. For
+    Mirrors :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.semantic_segmentation_mapping`. For
     example ``{"class:cube": (255, 36, 66, 255)}`` forces cube-labeled pixels to that color. Labels absent
     from the mapping fall back to the deterministic palette shared with the RTX renderer.
     """

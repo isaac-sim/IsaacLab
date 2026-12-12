@@ -6,10 +6,9 @@
 import os
 from dataclasses import MISSING
 
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
@@ -23,7 +22,6 @@ from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg, FrameTransformerCfg
 from isaaclab.sim.schemas import MassCfg
@@ -202,12 +200,6 @@ class TerminationsCfg:
 class PhysicsCfg(PresetCfg):
     """Physics backend presets for Agibot place tasks."""
 
-    isaacsim_physx = PhysxCfg(
-        bounce_threshold_velocity=0.01,
-        gpu_found_lost_aggregate_pairs_capacity=1024 * 1024 * 4,
-        gpu_total_aggregate_pairs_capacity=16 * 1024,
-        friction_correlation_distance=0.00625,
-    )
     ovphysx = OvPhysxCfg(
         friction_offset_threshold=0.04,
         bounce_threshold_velocity=0.01,
@@ -223,10 +215,8 @@ class PhysicsCfg(PresetCfg):
             nconmax=200,
             impratio=10.0,
             cone="elliptic",
-            update_data_interval=2,
             iterations=100,
             ls_iterations=15,
-            ls_parallel=False,
             use_mujoco_contacts=False,
             ccd_iterations=35,
         ),
@@ -235,7 +225,7 @@ class PhysicsCfg(PresetCfg):
         num_substeps=2,
         debug_mode=False,
     )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx = ovphysx
     default = ovphysx
 
 

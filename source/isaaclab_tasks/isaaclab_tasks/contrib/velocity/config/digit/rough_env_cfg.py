@@ -5,7 +5,6 @@
 
 import math
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -16,7 +15,6 @@ from isaaclab.managers import (
     SceneEntityCfg,
     TerminationTermCfg,
 )
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
@@ -45,11 +43,6 @@ _ROUGH_NEWTON_MJWARP = RoughPhysicsCfg().newton_mjwarp
 class DigitPhysicsCfg(PresetCfg):
     """Physics configuration for the Digit velocity environments."""
 
-    isaacsim_physx = PhysxCfg(
-        gpu_max_rigid_patch_count=10 * 2**15,
-        gpu_found_lost_pairs_capacity=2**23,
-        gpu_total_aggregate_pairs_capacity=2**23,
-    )
     ovphysx = OvPhysxCfg(
         bounce_threshold_velocity=0.5,
         friction_correlation_distance=0.025,
@@ -58,7 +51,7 @@ class DigitPhysicsCfg(PresetCfg):
         gpu_found_lost_pairs_capacity=2**23,
         gpu_total_aggregate_pairs_capacity=2**23,
     )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    physx = ovphysx
     newton_mjwarp = replace(
         _ROUGH_NEWTON_MJWARP,
         solver_cfg=replace(_ROUGH_NEWTON_MJWARP.solver_cfg, njmax=5000, nconmax=2000),

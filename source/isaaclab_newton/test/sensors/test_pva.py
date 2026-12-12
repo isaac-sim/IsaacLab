@@ -71,7 +71,7 @@ def test_at_rest_reports_gravity_and_zero_velocity(sim):
     acceleration: (0, 0, -9.81) in the body frame of the upright cube, with a growing downward speed.
     """
     scene_cfg = PvaTestSceneCfg(num_envs=2)
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     sim.reset()
 
     pva: Pva = scene["pva"]
@@ -153,7 +153,7 @@ def test_offset_and_rotated_body(sim):
     frame should be approximately (0, -1, 0) instead of (0, 0, -1).
     """
     scene_cfg = OffsetRotatedSceneCfg(num_envs=2)
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     sim.reset()
 
     sim.step()
@@ -198,7 +198,7 @@ def test_no_stale_data_after_scene_reset(sim):
     and full reset establish zero measurements and identity orientations.
     """
     scene_cfg = PvaTestSceneCfg(num_envs=2)
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     sim.reset()
     pva: Pva = scene["pva"]
     reset_pose = torch.zeros((2, 7), device=scene.device)
@@ -249,7 +249,7 @@ def test_pose_only_sensor_updates_without_acceleration_state(sim):
 
     cfg = PvaTestSceneCfg(num_envs=2)
     cfg.pva = PvaCfg(prim_path="{ENV_REGEX_NS}/Cube", class_type=PoseOnlyPva, data_types=["pose"])
-    scene = InteractiveScene(cfg)
+    scene = InteractiveScene(cfg, sim)
     sim.reset()
     sensor = scene["pva"]
     for _ in range(10):

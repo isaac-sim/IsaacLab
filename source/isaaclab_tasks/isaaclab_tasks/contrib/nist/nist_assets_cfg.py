@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxCollisionCfg, PhysxRigidBodyCfg
 from isaaclab_newton.sim.schemas import (
     MujocoRigidBodyCfg,
     NewtonArticulationCfg,
@@ -13,6 +12,7 @@ from isaaclab_newton.sim.schemas import (
     NewtonSDFCollisionCfg,
 )
 from isaaclab_newton.sim.spawners.materials import NewtonMaterialCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxCollisionCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
@@ -45,8 +45,7 @@ class _SocketCollisionPropsCfg(PresetCfg):
 
     default = [PhysxCollisionCfg(contact_offset=0.0025, rest_offset=0.0)]
     newton_mjwarp = [PhysxCollisionCfg(rest_offset=0.0), NewtonCollisionCfg(contact_gap=0.005)]
-    isaacsim_physx = default
-    physx = isaacsim_physx
+    physx = default
 
 
 @configclass
@@ -55,8 +54,7 @@ class _PlugCollisionPropsCfg(PresetCfg):
 
     default = [PhysxCollisionCfg(contact_offset=0.0025, rest_offset=0.0)]
     newton_mjwarp = [PhysxCollisionCfg(contact_offset=0.0025, rest_offset=0.0), NewtonCollisionCfg(contact_gap=0.005)]
-    isaacsim_physx = default
-    physx = isaacsim_physx
+    physx = default
 
 
 ASSEMBLY_SOCKET_COLLISION_PROPS_CFG = _SocketCollisionPropsCfg()

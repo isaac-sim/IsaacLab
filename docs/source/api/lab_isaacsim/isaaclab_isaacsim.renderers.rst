@@ -13,15 +13,7 @@ The following classes are part of the public :mod:`isaaclab_isaacsim.renderers` 
 .. autosummary::
    :nosignatures:
 
-   IsaacRtxRenderer
-   IsaacRtxRendererCfg
    IsaacRtxRendererGlobalSettingsCfg
-
-.. autoclass:: IsaacRtxRenderer
-   :show-inheritance:
-
-.. autoclass:: IsaacRtxRendererCfg
-   :show-inheritance:
 
 .. autoclass:: IsaacRtxRendererGlobalSettingsCfg
    :show-inheritance:

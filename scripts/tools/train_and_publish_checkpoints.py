@@ -87,6 +87,7 @@ from isaaclab_rl.utils.pretrained_checkpoint import (
     WORKFLOW_EXPERIMENT_NAME_VARIABLE,
     WORKFLOWS,
     get_latest_job_run_path,
+    get_pretrained_checkpoint_agent_entry_point,
     get_pretrained_checkpoint_backend_names,
     get_pretrained_checkpoint_filename,
     get_pretrained_checkpoint_path,
@@ -243,9 +244,11 @@ def _is_core_task(task_spec: gym.EnvSpec) -> bool:
 def _select_workflow(task_spec: gym.EnvSpec, env_cfg) -> tuple[str, str | None, str | None]:
     """Select the preferred RL workflow and optional agent arguments."""
     if isinstance(env_cfg, DirectMARLEnvCfg):
-        if "skrl_mappo_cfg_entry_point" not in task_spec.kwargs:
-            raise ValueError(f"Multi-agent task {task_spec.id!r} does not register an SKRL MAPPO config")
-        return "skrl", "skrl_mappo_cfg_entry_point", "MAPPO"
+        # Multi-agent tasks publish SKRL MAPPO policies (skrl_mappo_cfg_entry_point).
+        agent = get_pretrained_checkpoint_agent_entry_point("skrl", env_cfg)
+        if agent not in task_spec.kwargs:
+            raise ValueError(f"Multi-agent task {task_spec.id!r} does not register an SKRL MAPPO config ({agent!r})")
+        return "skrl", agent, None
     if "rsl_rl_cfg_entry_point" in task_spec.kwargs:
         return "rsl_rl", None, None
     if "rl_games_cfg_entry_point" in task_spec.kwargs:
@@ -264,9 +267,7 @@ def _select_physics_variants(
     for backend in requested_backends:
         selector = None
         if variants:
-            if backend == "physx" and "isaacsim_physx" in variants:
-                selector = "isaacsim_physx"
-            elif backend == "newtonmjwarp":
+            if backend == "newtonmjwarp":
                 selector = next(
                     (candidate for candidate in ("newton_mjwarp", "newton_mjwarp_vbd_proxy") if candidate in variants),
                     None,
@@ -304,9 +305,7 @@ def _select_render_variants(
     for backend in requested_backends:
         selector = None
         if backend == "rtx":
-            selector = next(
-                (candidate for candidate in ("isaacsim_rtx", "rtx", "ovrtx") if candidate in variants), None
-            )
+            selector = next((candidate for candidate in ("rtx", "ovrtx") if candidate in variants), None)
         elif backend == "newton" and "newton_warp" in variants:
             selector = "newton_warp"
         if selector is not None:

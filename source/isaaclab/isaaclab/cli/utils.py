@@ -30,8 +30,8 @@ _PYTHON_SCRIPT_ALIASES = {
 # ANSI colors.
 _ANSI_COLOR_RESET = "\033[0m"
 _ANSI_COLOR_INFO = "\033[36m"  # cyan
-_ANSI_COLOR_WARNING = "\033[33m"  # yellow
-_ANSI_COLOR_ERROR = "\033[31m"  # red
+_ANSI_COLOR_WARNING = "\033[1;93m"  # bold bright yellow, as in ColoredFormatter
+_ANSI_COLOR_ERROR = "\033[1;91m"  # bold bright red, as in ColoredFormatter
 _ANSI_COLOR_DEBUG = "\033[1;32m"  # bold green
 
 
@@ -132,19 +132,15 @@ def _colorize(text: str, color: str, stream: IO[str]) -> str:
     Returns:
         Colorized text when supported; otherwise the original text.
     """
-
+    # The CLI keeps its own copy of the color check, because it must load before the runtime dependencies of
+    # isaaclab.utils are installed.
     if os.environ.get("NO_COLOR"):
-        return f"{text}"
-
-    if os.environ.get("TERM") == "dumb":
-        return f"{text}"
-
-    color_supported = hasattr(stream, "isatty") and stream.isatty()
-
-    if not color_supported:
-        return f"{text}"
-    else:
-        return f"{color}{text}{_ANSI_COLOR_RESET}"
+        return text
+    if not os.environ.get("FORCE_COLOR") and (
+        os.environ.get("TERM") == "dumb" or not (hasattr(stream, "isatty") and stream.isatty())
+    ):
+        return text
+    return f"{color}{text}{_ANSI_COLOR_RESET}"
 
 
 def print_info(message: str, stream: IO[str] = sys.stdout) -> None:
@@ -231,17 +227,17 @@ def _print_debug_env(prefix: str, env: dict[str, str] | None) -> None:
 _CMD_METACHARACTERS = frozenset("<>|&^")
 
 
-def _escape_for_cmd_exe(cmd: list[str] | tuple[str, ...]) -> list[str]:
-    """Wrap .bat/.cmd calls in cmd.exe /c so args with < > | & ^ stay literal.
+def _escape_for_cmd_exe(cmd: list[str] | tuple[str, ...]) -> str | list[str]:
+    """Build the ``cmd.exe`` command line for a .bat/.cmd call; return other commands unchanged.
 
-    Uses cmd.exe caret-escaping (``^<``) for metacharacters in args without
-    whitespace; double-quotes args that contain whitespace. Avoids wrapping a
-    metacharacter-bearing arg in double quotes -- ``cmd.exe /c "...\"X<Y\""``
-    leaks the literal quotes through to the inner program because cmd.exe and
-    Python's subprocess.list2cmdline don't share a quoting convention, and
-    pip then sees the literal ``"setuptools<82.0.0"`` and rejects it.
+    The line is returned as a string because :func:`subprocess.list2cmdline` would escape its quotes
+    as ``\\"``, which cmd.exe does not understand. ``/s`` makes cmd.exe strip only the outer quote pair.
+
+    Args with whitespace or ``"`` are double-quoted with inner quotes doubled, which keeps
+    cmd.exe's quote state in step and reaches the program as one argument. Metacharacters
+    ``< > | & ^`` in other args are caret-escaped rather than quoted, so pip receives
+    ``setuptools<82.0.0`` without literal quotes.
     """
-    # only .bat/.cmd needs wrapping
     exe = str(cmd[0]).lower()
     if not (exe.endswith(".bat") or exe.endswith(".cmd")):
         return list(cmd)
@@ -249,16 +245,11 @@ def _escape_for_cmd_exe(cmd: list[str] | tuple[str, ...]) -> list[str]:
     parts: list[str] = []
     for arg in cmd:
         s = str(arg)
-        has_meta = any(c in s for c in _CMD_METACHARACTERS)
-        has_space = " " in s or "\t" in s
-        # cmd.exe does not interpret metacharacters inside double quotes.
-        if has_space:
-            parts.append(f'"{s}"')
-        elif has_meta:
-            parts.append("".join(f"^{c}" if c in _CMD_METACHARACTERS else c for c in s))
+        if " " in s or "\t" in s or '"' in s:
+            parts.append('"' + s.replace('"', '""') + '"')
         else:
-            parts.append(s)
-    return ["cmd.exe", "/c", " ".join(parts)]
+            parts.append("".join(f"^{c}" if c in _CMD_METACHARACTERS else c for c in s))
+    return f'cmd.exe /s /c "{" ".join(parts)}"'
 
 
 def run_command(
@@ -296,7 +287,7 @@ def run_command(
     print_debug(f'run_command(): CMD: "{command_str}"')
     _print_debug_env("run_command()", env)
 
-    # On Windows, escape cmd.exe metacharacters when invoking .bat/.cmd files.
+    # On Windows, .bat/.cmd files run through one prebuilt cmd.exe command line.
     if isinstance(cmd, (list, tuple)) and is_windows():
         cmd = _escape_for_cmd_exe(cmd)
 

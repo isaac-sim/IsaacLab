@@ -20,11 +20,6 @@ if TYPE_CHECKING:
     from newton.solvers import SolverKamino
 
 
-def _non_none_kwargs(cfg: Any) -> dict[str, Any]:
-    """Return serialized configuration fields with ``None`` values omitted."""
-    return {key: value for key, value in to_dict(cfg).items() if value is not None}
-
-
 def _cfg_to_dict(cfg: Any) -> dict[str, Any]:
     """Return a configclass mapping with a type-checker-friendly interface."""
     return to_dict(cfg)
@@ -42,9 +37,6 @@ class KaminoPADMMCfg:
 
     dual_tolerance: float = 1e-4
     """Dual residual convergence tolerance."""
-
-    compl_tolerance: float = 1e-4
-    """Complementarity residual convergence tolerance."""
 
     restart_tolerance: float = 0.999
     """Combined primal-dual residual tolerance for acceleration restarts."""
@@ -187,35 +179,6 @@ class KaminoFKCfg:
 
 
 @configclass
-class KaminoCollisionDetectorCfg:
-    """Internal Kamino collision-detector parameters."""
-
-    pipeline: Literal["primitive", "unified"] | None = None
-    """Collision-detection pipeline. ``None`` uses Newton's default (``unified``)."""
-
-    broadphase: Literal["nxn", "sap", "explicit"] | None = None
-    """Broad-phase algorithm. ``None`` uses Newton's default."""
-
-    bvtype: Literal["aabb", "bs"] | None = None
-    """Bounding-volume type. ``None`` uses Newton's default."""
-
-    max_contacts: int | None = None
-    """Model-wide contact buffer capacity cap."""
-
-    max_contacts_per_world: int | None = None
-    """Per-world contact buffer capacity override."""
-
-    max_contacts_per_pair: int | None = None
-    """Maximum contacts generated per candidate geometry pair."""
-
-    max_triangle_pairs: int | None = None
-    """Maximum triangle-primitive shape pairs in narrow phase."""
-
-    default_gap: float | None = None
-    """Default detection gap [m] applied as a floor to per-geometry gaps."""
-
-
-@configclass
 class KaminoMaterialsCfg:
     """Material mixing parameters for Kamino contacts."""
 
@@ -247,11 +210,13 @@ class _KaminoSolverCfgBase(NewtonSolverCfg):
     solver_type: str = "kamino"
     """Solver type. Can be "kamino"."""
 
-    integrator: Literal["euler", "moreau"] = "moreau"
-    """Integrator type."""
+    integrator: Literal["euler", "moreau"] = "euler"
+    """Integrator type.
 
-    use_collision_detector: bool = False
-    """Whether to use Kamino's internal collision detector instead of Newton's pipeline."""
+    ``"moreau"`` detects contacts at the mid-point of every step, so the solver owns and drives the collision
+    pipeline built from :attr:`~isaaclab_newton.physics.NewtonCfg.collision_cfg`, and
+    :attr:`~isaaclab_newton.physics.NewtonCfg.collision_decimation` does not apply.
+    """
 
     use_fk_solver: bool | None = None
     """Whether to enable the forward kinematics solver for state resets.
@@ -312,9 +277,6 @@ class _KaminoSolverCfgBase(NewtonSolverCfg):
     fk: KaminoFKCfg = field(default_factory=KaminoFKCfg)
     """Forward-kinematics reset solver parameters."""
 
-    collision_detector: KaminoCollisionDetectorCfg = field(default_factory=KaminoCollisionDetectorCfg)
-    """Internal collision-detector parameters."""
-
     materials: KaminoMaterialsCfg = field(default_factory=KaminoMaterialsCfg)
     """Material mixing parameters."""
 
@@ -341,7 +303,6 @@ class _KaminoSolverCfgBase(NewtonSolverCfg):
             A ``SolverKamino.Config`` instance ready for solver construction.
         """
         from newton._src.solvers.kamino.config import (
-            CollisionDetectorConfig,
             ConstrainedDynamicsConfig,
             ConstraintStabilizationConfig,
             ForwardKinematicsSolverConfig,
@@ -356,10 +317,6 @@ class _KaminoSolverCfgBase(NewtonSolverCfg):
         use_fk_solver = self.use_fk_solver
         if use_fk_solver is None:
             use_fk_solver = True
-
-        collision_detector = None
-        if self.use_collision_detector:
-            collision_detector = CollisionDetectorConfig(**_non_none_kwargs(self.collision_detector))
 
         # Initialize all solver configs with default values.
         solver_config_types = {
@@ -376,7 +333,6 @@ class _KaminoSolverCfgBase(NewtonSolverCfg):
         config = SolverKamino.Config(
             dynamics_solver=dynamics_solver,
             integrator=self.integrator,
-            use_collision_detector=self.use_collision_detector,
             use_fk_solver=use_fk_solver,
             sparse_jacobian=self.sparse_jacobian,
             sparse_dynamics=self.sparse_dynamics,
@@ -384,7 +340,6 @@ class _KaminoSolverCfgBase(NewtonSolverCfg):
             angular_velocity_damping=self.angular_velocity_damping,
             collect_solver_info=self.collect_solver_info,
             compute_solution_metrics=self.compute_solution_metrics,
-            collision_detector=collision_detector,
             fk=ForwardKinematicsSolverConfig(**_cfg_to_dict(self.fk)),
             constraints=ConstraintStabilizationConfig(**_cfg_to_dict(self.constraints)),
             dynamics=None if self.dynamics is None else ConstrainedDynamicsConfig(**_cfg_to_dict(self.dynamics)),

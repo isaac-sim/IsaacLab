@@ -97,7 +97,7 @@ and is a good starting point for GPU-based training.
      - ``uv run --extra sb3 isaaclab train --rl_library sb3 ...``
    * - ``rlinf``
      - VLA model fine-tuning
-     - ``uv run --extra rlinf isaaclab train --rl_library rlinf ...``
+     - Follow :ref:`rlinf-post-training`, then use ``uv run --no-sync isaaclab train --rl_library rlinf ...``
    * - ``torchrl``
      - PPO with PyTorch-native RL components
      - ``uv run --extra torchrl isaaclab train --rl_library torchrl ...``
@@ -208,11 +208,8 @@ without spaces, such as ``--viz newton,viser``.
      - Open the web-based Viser visualizer, useful for remote connections.
      - ``viser``
    * - ``--viz rerun``
-     - Stream the task to the Rerun visualizer. Deprecated in Isaac Lab 3.2 and removed in 3.3; use ``--viz viser``.
+     - Stream the task to the Rerun visualizer. Deprecated in Isaac Lab 3.1 and removed in 3.2; use ``--viz viser``.
      - ``rerun``
-   * - ``--viz kit``
-     - Open the Kit visualizer when it is available in your environment.
-     - ``isaacsim``
    * - Omit ``--viz``
      - Run without a visualizer.
      - None
@@ -331,19 +328,13 @@ machine-local editor configuration from the repository root:
 
    uv run isaaclab --editor
 
-If you use the ``isaacsim`` extra, include it so the command can discover the
-Isaac Sim extensions:
-
-.. code-block:: bash
-
-   uv run --extra isaacsim isaaclab --editor
-
 VS Code uses Pylance. Cursor users should install basedpyright instead. See
 :ref:`setup-vs-code` for complete editor and troubleshooting instructions.
 
 Next steps
 ----------
 
+- Explore Isaac Lab and train a policy in Jupyter notebooks: `notebooks/ <https://github.com/isaac-sim/IsaacLab/tree/main/notebooks>`__
 - Browse registered environments and build a command: :doc:`/source/isaaclab/environments`
 - Learn how backends and presets fit together: :doc:`/source/concepts/backends_and_presets`
 - Learn how to override task configuration: :doc:`/source/features/hydra`

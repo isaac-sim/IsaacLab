@@ -32,17 +32,15 @@ following changes to the config before passing it to the ``ManagerBasedRLEnv``.
    .. literalinclude:: ../../../scripts/tutorials/03_envs/policy_inference_in_usd.py
       :language: python
       :linenos:
-      :emphasize-lines: 53-60
+      :emphasize-lines: 48-55
 
 
-The script uses ``--device`` for both policy loading and simulation. It disables Fabric only
-when ``--device cpu`` is explicitly selected.
+The policy loads on the environment's device, so ``--device`` selects both. The script disables
+Fabric only when ``--device cpu`` is given.
 The height scanner starts below the warehouse roof so its downward rays measure the floor.
 
 Keep the same physics preset for training, export, and inference. The commands below use
-Newton MJWarp with the ``newton`` visualizer and do not require Isaac Sim. For a PhysX
-checkpoint trained with Isaac Sim, use ``physics=isaacsim_physx`` throughout and install Isaac Sim;
-the Newton viewer can still be used.
+Newton MJWarp with the ``newton`` visualizer and do not require Isaac Sim.
 Cross-backend policy transfer needs additional validation; see
 :doc:`transfer_policies_between_physx_and_newton`.
 

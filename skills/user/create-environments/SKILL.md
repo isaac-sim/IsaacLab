@@ -29,7 +29,7 @@ uv run isaaclab --new
 
 `-n` is equivalent. Use a terminal for the prompts; do not invent non-interactive flags. Choose:
 
-- **External** for a standalone project; supply a parent directory outside Isaac Lab, a Python-compatible project name, task family, and robot/config name. The generator appends the project name and initializes a Git repository with an initial commit. Leave the optional Isaac Sim UI extension off unless needed.
+- **External** for a standalone project; supply a parent directory outside Isaac Lab, a Python-compatible project name, task family, and robot/config name. The generator appends the project name and initializes a Git repository with an initial commit.
 - **Internal** for a contribution under `source/isaaclab_tasks`; this option requires a source checkout and is unavailable in installed wheels.
 - The chosen workflow and only the RL libraries/algorithms needed. Direct multi-agent tasks use the supported multi-agent choices shown by the prompts.
 
@@ -46,7 +46,7 @@ uv run pytest tests/test_registration.py
 uv run isaaclab random_agent --task <TASK_NAME> --num_envs 16
 ```
 
-Use the task ID listed by the project, rather than guessing its spelling or suffix. Default dependencies provide Newton without Isaac Sim. For a PhysX target, use `uv run --extra isaacsim isaaclab random_agent --task <TASK_NAME> physics=isaacsim_physx --num_envs 16`; keep the extra on subsequent commands that need it. See the generator guide for other backend extras.
+Use the task ID listed by the project, rather than guessing its spelling or suffix. Default dependencies provide Newton without Isaac Sim. For a PhysX target, use `uv run --extra ovphysx isaaclab random_agent --task <TASK_NAME> physics=ovphysx --num_envs 16`; keep the extra on subsequent commands that need it. See the generator guide for other backend extras.
 
 For internal tasks, run commands from the Isaac Lab root and list tasks with `uv run python scripts/environments/list_envs.py --show_presets`.
 

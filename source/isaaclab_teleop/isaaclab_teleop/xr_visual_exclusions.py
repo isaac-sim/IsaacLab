@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from isaaclab.cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE
+from isaaclab.sim.utils import make_ancestors_uninstanceable
 
 if TYPE_CHECKING:
     from pxr import Usd
@@ -79,15 +80,7 @@ def exclude_visual_meshes(
     try:
         with Usd.EditContext(stage, layer):
             for path in paths:
-                while stage.GetPrimAtPath(path).IsInstanceProxy():
-                    parent = stage.GetPrimAtPath(path).GetParent()
-                    while parent and not parent.IsInstance():
-                        parent = parent.GetParent()
-                    if not parent:
-                        raise RuntimeError(f"Cannot author XR visual exclusion: {path}")
-                    parent.SetInstanceable(False)
-                    if parent.IsInstance():
-                        raise RuntimeError(f"Stronger source opinion prevents XR deinstancing: {parent.GetPath()}")
+                make_ancestors_uninstanceable(path, stage)
                 visibility = UsdGeom.Imageable(stage.GetPrimAtPath(path)).CreateVisibilityAttr()
                 visibility.Set(UsdGeom.Tokens.invisible)
                 if visibility.Get() != UsdGeom.Tokens.invisible:

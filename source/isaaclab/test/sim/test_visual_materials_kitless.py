@@ -17,8 +17,6 @@ from isaaclab.sim.spawners.meshes.meshes_cfg import MeshRectangleCfg
 from isaaclab.sim.utils.prims import bind_visual_material
 from isaaclab.utils.assets import NVIDIA_NUCLEUS_DIR
 
-pytestmark = pytest.mark.kitless
-
 
 @pytest.fixture
 def stage():
@@ -45,6 +43,19 @@ def test_spawn_preview_surface_without_kit(stage):
     assert shader.GetOutput("displacement").GetTypeName() == Sdf.ValueTypeNames.Token
     assert material.GetSurfaceOutput().HasConnectedSource()
     assert material.GetDisplacementOutput().HasConnectedSource()
+
+
+def test_preview_surface_reads_diffuse_color_from_a_primvar(stage):
+    """A diffuse color primvar, such as a mesh's vertex colors, drives the diffuse input."""
+    cfg = PreviewSurfaceCfg(diffuse_color_primvar="displayColor")
+
+    shader = UsdShade.Shader(visual_materials.spawn_preview_surface("/Looks/VertexColors", cfg))
+
+    (source,) = shader.GetInput("diffuseColor").GetConnectedSources()[0]
+    reader = UsdShade.Shader(source.source.GetPrim())
+    assert reader.GetIdAttr().Get() == "UsdPrimvarReader_float3"
+    assert reader.GetInput("varname").Get() == "displayColor"
+    assert not shader.GetInput("diffuseColorPrimvar")
 
 
 def test_spawn_and_bind_mdl_material_without_kit(stage):

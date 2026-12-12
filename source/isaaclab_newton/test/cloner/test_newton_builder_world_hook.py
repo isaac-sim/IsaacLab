@@ -14,12 +14,16 @@ import numpy as np
 import pytest
 import warp as wp
 from isaaclab_newton.cloner import copy_newton_clone_source, newton_builder_world_hook
+from isaaclab_newton.cloner.newton_clone_utils import replicate_builder_mapping
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
+from isaaclab_newton.physics.collision_filter import NewtonCollisionFilter, collider_shape_map
 
 from pxr import Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
 
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.cloner import make_clone_plan
+from isaaclab.physics import CollisionGroupCfg
+from isaaclab.physics.collision_filter import compile_collision_filter
 from isaaclab.sim import SimulationCfg, SimulationContext, SpawnerCfg, build_simulation_context
 
 replicate_module = importlib.import_module("isaaclab_newton.cloner.replicate")
@@ -65,9 +69,8 @@ def test_copy_newton_clone_source_owns_mutable_geometry(monkeypatch):
     mesh = newton.Mesh(vertices=[(0, 0, 0), (1, 0, 0), (0, 1, 0)], indices=[0, 1, 2])
     source.add_shape_mesh(body, mesh=mesh)
     sim = SimpleNamespace(backend_manager=SimpleNamespace(get_clone_source_builders=lambda: {"/World/Source": source}))
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
 
-    copied = copy_newton_clone_source("/World/Source")
+    copied = copy_newton_clone_source("/World/Source", sim=sim)
 
     assert copied.shape_source[0] is not source.shape_source[0]
 
@@ -114,9 +117,12 @@ def test_explicit_global_import_uses_global_world(
     monkeypatch.setattr(newton.ModelBuilder, "add_usd", import_usd)
     terrain_import = mock.Mock(return_value=[])
     monkeypatch.setattr(replicate_module, "inject_terrain_heightfields", terrain_import)
-    manager = SimpleNamespace(inject_sites=mock.Mock(return_value=({}, {}, {})), record_clone=mock.Mock())
+    manager = SimpleNamespace(
+        collision_filter=None, inject_sites=mock.Mock(return_value=({}, {})), record_clone=mock.Mock()
+    )
     sim = SimpleNamespace(
         backend_manager=manager,
+        stage=stage,
         device="cpu",
         cfg=SimpleNamespace(
             physics=NewtonCfg(load_visual_shapes=load_visual_shapes), physics_prim_path="/physicsScene", device="cpu"
@@ -131,7 +137,7 @@ def test_explicit_global_import_uses_global_world(
     monkeypatch.setattr(replicate_module, "_PER_WORLD_BUILDER_HOOKS", ())
 
     env_ids, mapping = np.arange(2, dtype=np.int64), np.empty((0, 2), dtype=np.bool_)
-    builder, _ = replicate_module.newton_physics_replicate(stage, (), (), env_ids, mapping, global_paths=global_paths)
+    builder, _ = replicate_module.newton_physics_replicate(sim, (), (), env_ids, mapping, global_paths=global_paths)
 
     assert [kwargs["root_path"] for kwargs in imports] == ["/physicsScene", *global_paths]
     assert all(kwargs["load_visual_shapes"] is expected for kwargs in imports[1:])
@@ -246,3 +252,181 @@ def test_imported_deformables_follow_plan_and_publish_geometry(heterogeneous):
             vertices = np.asarray(builder.particle_q)[tet]
             np.testing.assert_allclose((vertices[1:] - vertices[0]).T @ pose, np.eye(3), atol=1e-6)
         np.testing.assert_allclose(builder.particle_radius, 0.008)
+
+
+def _builder_with_colliders(*paths: str) -> newton.ModelBuilder:
+    builder = newton.ModelBuilder()
+    for path in paths:
+        body = builder.add_body(label=path.rpartition("/")[0])
+        builder.add_shape_box(body, hx=0.1, hy=0.1, hz=0.1, label=path)
+    return builder
+
+
+def _replicate(
+    groups: dict[str, CollisionGroupCfg],
+    sources: tuple[str, ...],
+    mapping: np.ndarray,
+    source_builders: dict[str, newton.ModelBuilder],
+    builder: newton.ModelBuilder | None = None,
+    uniform_worlds: bool = False,
+) -> tuple[newton.ModelBuilder, dict[tuple[int, int], int]]:
+    builder = newton.ModelBuilder() if builder is None else builder
+    num_worlds = mapping.shape[1]
+    worlds = tuple(tuple(np.flatnonzero(mapping[:, i])) for i in range(num_worlds))
+    plan = make_clone_plan(
+        tuple(
+            SimpleNamespace(prim_path=source.replace("env_0", "env_.*"), spawn=SimpleNamespace(spawn_path=source))
+            for source in sources
+        ),
+        worlds,
+        num_worlds,
+    )
+    source_shapes = {
+        source: collider_shape_map(
+            source_builder,
+            {
+                path: index
+                for index, path in enumerate(source_builder.shape_label)
+                if isinstance(path, str) and path.startswith("/") and "_convex_" not in path
+            },
+        )
+        for source, source_builder in source_builders.items()
+    }
+    collision_filter = NewtonCollisionFilter(
+        compile_collision_filter(groups, plan.env_template),
+        plan,
+        builder,
+        source_builders,
+        source_shapes,
+        uniform_worlds=uniform_worlds,
+    )
+    offsets = {}
+
+    def record(source, destination, shape_offset, particle_offset):
+        collision_filter.record_copy(source, destination, shape_offset)
+        world = int(destination.split("env_")[1].split("/")[0])
+        offsets[sources.index(source), world] = shape_offset
+
+    replicate_builder_mapping(
+        builder,
+        plan,
+        np.zeros((num_worlds, 3), dtype=np.float32),
+        np.tile(np.asarray((0.0, 0.0, 0.0, 1.0), dtype=np.float32), (num_worlds, 1)),
+        source_builders,
+        source_inverse={source: np.array((0, 0, 0, 0, 0, 0, 1), dtype=np.float32) for source in sources},
+        env_ids=np.arange(num_worlds),
+        source_builder_added=record,
+    )
+    collision_filter.apply_to_replicated_builder(builder)
+    return builder, offsets
+
+
+def _denied_labels(builder: newton.ModelBuilder) -> set[frozenset[str]]:
+    return {
+        frozenset((builder.shape_label[first], builder.shape_label[second]))
+        for first, second in builder.shape_collision_filter_pairs
+    }
+
+
+def test_three_groups_filter_only_robot_support_per_environment():
+    sources = tuple(f"/World/envs/env_0/{name}" for name in ("Robot", "Object", "Support"))
+    source_builders = {source: _builder_with_colliders(f"{source}/collider") for source in sources}
+    mapping = np.ones((3, 2), dtype=np.bool_)
+    groups = {
+        "robot": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Robot/collider",), filtered_groups=("supports",)),
+        "objects": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Object/collider",)),
+        "supports": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Support/collider",)),
+    }
+    builder, _ = _replicate(groups, sources, mapping, source_builders)
+
+    assert _denied_labels(builder) == {
+        frozenset((f"/World/envs/env_{env}/Robot/collider", f"/World/envs/env_{env}/Support/collider"))
+        for env in range(2)
+    }
+
+    # MuJoCo contacts apply the first world's filters to every world, so selectors must not depend on the world.
+    groups["robot"] = CollisionGroupCfg(
+        prim_path_exprs=(r"/World/envs/env_1/Robot/collider",), filtered_groups=("supports",)
+    )
+    source_builders = {source: _builder_with_colliders(f"{source}/collider") for source in sources}
+    with pytest.raises(ValueError, match="differently across worlds"):
+        _replicate(groups, sources, mapping, source_builders, uniform_worlds=True)
+
+
+def test_generated_collider_shapes_use_compact_homogeneous_filtering():
+    source = "/World/envs/env_0"
+    source_builder = _builder_with_colliders(f"{source}/Robot/collider", f"{source}/Support/collider")
+    robot_primary, support = 0, 1
+    robot_part = source_builder.add_shape_box(
+        source_builder.shape_body[robot_primary],
+        hx=0.1,
+        hy=0.1,
+        hz=0.1,
+        label=f"{source}/Robot/collider_convex_1",
+    )
+    source_shapes = {
+        source: collider_shape_map(
+            source_builder,
+            {f"{source}/Robot/collider": robot_primary, f"{source}/Support/collider": support},
+        )
+    }
+    groups = {
+        "robot": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Robot/collider",), filtered_groups=("support",)),
+        "support": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Support/collider",)),
+    }
+    num_worlds = 1024
+    mapping = np.ones((1, num_worlds), dtype=np.bool_)
+    builder, _ = _replicate(groups, (source,), mapping, {source: source_builder})
+    assert source_shapes[source][f"{source}/Robot/collider"] == (robot_primary, robot_part)
+    local_pairs = set(source_builder.shape_collision_filter_pairs)
+    assert {(min(shape, support), max(shape, support)) for shape in (robot_primary, robot_part)} <= local_pairs
+    assert len(builder.shape_collision_filter_pairs) == num_worlds * len(local_pairs)
+
+
+def test_inverted_group_filters_unmatched_local_and_global_shapes():
+    source = "/World/envs/env_0/Tool"
+    source_builder = _builder_with_colliders(f"{source}/selected")
+    source_builder.add_shape_box(source_builder.add_body(), hx=0.1, hy=0.1, hz=0.1)
+    global_builder = _builder_with_colliders("/World/Ground/collider")
+    mapping = np.ones((1, 2), dtype=np.bool_)
+    groups = {
+        "selected": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Tool/selected",), invert_filtered_groups=True)
+    }
+    builder, offsets = _replicate(groups, (source,), mapping, {source: source_builder}, global_builder)
+
+    expected = set()
+    for world in range(2):
+        selected, unmatched = offsets[0, world], offsets[0, world] + 1
+        expected.update({(0, selected), (min(selected, unmatched), max(selected, unmatched))})
+    assert set(builder.shape_collision_filter_pairs) == expected
+
+
+def test_importer_filtered_pairs_remain_replicated_alongside_declarative_policy():
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdPhysics.Scene.Define(stage, "/physicsScene")
+    source = "/World/envs/env_0"
+    colliders = {}
+    for name in ("A", "B", "C"):
+        body = UsdGeom.Xform.Define(stage, f"{source}/{name}")
+        UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
+        collider = UsdGeom.Cube.Define(stage, f"{source}/{name}/collider").GetPrim()
+        UsdPhysics.CollisionAPI.Apply(collider)
+        colliders[name] = collider
+    UsdPhysics.FilteredPairsAPI.Apply(colliders["A"]).CreateFilteredPairsRel().AddTarget(colliders["B"].GetPath())
+    groups = {
+        "b": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/B/collider",), filtered_groups=("c",)),
+        "c": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/C/collider",)),
+    }
+    plan = make_clone_plan((AssetBaseCfg(prim_path="/World/envs/env_.*"),), ((0,),), 2)
+    with build_simulation_context(
+        device="cpu", sim_cfg=SimulationCfg(physics=NewtonCfg(load_visual_shapes=False))
+    ) as sim:
+        sim.backend_manager.apply_collision_filter(plan, compile_collision_filter(groups, plan.env_template))
+        builder, *_ = replicate_module._replicate_newton(stage, np.arange(2), sim, plan=plan, asset_prototype_ids=(0,))
+
+    assert _denied_labels(builder) == {
+        frozenset((f"/World/envs/env_{env}/{first}/collider", f"/World/envs/env_{env}/{second}/collider"))
+        for env in range(2)
+        for first, second in (("A", "B"), ("B", "C"))
+    }

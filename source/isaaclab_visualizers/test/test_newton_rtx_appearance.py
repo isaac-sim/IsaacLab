@@ -82,7 +82,9 @@ def _appearance(native=None, background_color=None, ovstage=False):
         _Prim("/World/sun", "DistantLight", 3000.0, (0.75, 0.75, 0.75)),
         _Prim("/World/cube", "Cube", 1.0, (1, 1, 1)),
     ]
-    renderer = SimpleNamespace(_use_ovstage=ovstage, backend=SimpleNamespace(renderer=native or _Native()))
+    renderer = SimpleNamespace(
+        backend=SimpleNamespace(cfg=SimpleNamespace(use_ovstage=ovstage), renderer=native or _Native())
+    )
     return RtxAppearance(
         _Stage(prims), renderer, "/RenderCamera_0/RenderProduct", background_color
     ), renderer.backend.renderer

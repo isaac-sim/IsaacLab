@@ -24,6 +24,8 @@ from newton import Axis, CollisionPipeline, Contacts, GeoType, Mesh, Model, Mode
 from newton.sensors import SensorContact, SensorIMU
 from newton.solvers import SolverBase
 
+from isaaclab.actuators.newton.adapter import without_mathdx_gemm
+from isaaclab.physics import OwnedCallback
 from isaaclab.sim import SimulationContext
 from isaaclab.utils import instantiate
 from isaaclab.utils.buffers import TimestampedBuffer
@@ -40,6 +42,7 @@ if TYPE_CHECKING:
     from isaaclab.actuators.newton import NewtonActuatorAdapter
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
 
+    from .monitors import NewtonMonitor
     from .newton_backend_cfg import NewtonBackendCfg
     from .newton_solver import NewtonSolver
 
@@ -106,8 +109,8 @@ class NewtonCloneRecord:
     """Per-source builders, keyed by clone-plan source path."""
     particle_ranges: dict[str, tuple[int, int]]
     """``(start, count)`` particle range per replicated deformable prim path."""
-    cable_bindings: dict[str, list[int]]
-    """Shape indices per replicated cable prim path."""
+    cable_bindings: dict[str, tuple[list[int], bool]]
+    """``(shape indices, closed)`` per replicated cable prim path."""
     cable_scales: dict[int, wp.vec3]
     """Authored cable capsule scales retained across hard resets."""
     geometry_batches: list
@@ -365,8 +368,10 @@ class NewtonBackend:
             else None
         )
         sdf_shapes = _configure_sdf_all_shapes(builder, sdf_cfg) if sdf_cfg is not None else ()
-        self.model = builder.finalize(device=cfg.device)
-        """Finalized Newton model; :attr:`model.num_envs` is its world count."""
+        # finalizing the model constructs (and compiles) its native actuators
+        with without_mathdx_gemm():
+            self.model = builder.finalize(device=cfg.device)
+            """Finalized Newton model; :attr:`model.num_envs` is its world count."""
         if sdf_shapes:
             _validate_sdf_all_shapes(self.model, sdf_shapes)
         self.geometry_change_version = 0
@@ -470,7 +475,11 @@ class NewtonBackend:
         ] = []
         """Run after each solve, before output-state swapping and force clearing."""
         self.solver_observables: SolverBase.Observables | None = None
-        """Requested solver outputs populated by every substep, or ``None``."""
+        """Consumer-requested outputs populated by every substep, or ``None``."""
+        self.step_observables: SolverBase.Observables | None = None
+        """Consumer and monitor outputs populated by every substep, or ``None``."""
+        self.monitors: list[NewtonMonitor] = []
+        """Configured observable consumers, with the same lifetime as the native solver."""
         self.post_step_callbacks: list[Callable[[], None]] = []
         """Run once after the last solver substep of a :meth:`step`."""
         self.solver_init_callbacks: list[Callable[[], None]] = []
@@ -487,15 +496,18 @@ class NewtonBackend:
         return VisualMaterialWriter(self.model, batches)
 
     def close(self) -> None:
-        """Drop native handles after consumers release their bindings."""
+        """Report pending monitor samples, then drop native handles after consumers release their bindings."""
         self.model = self.state_0 = self.state_1 = self.control = None
         self.particle_ranges, self.deformable_ranges, self.geometry_offsets = {}, {}, {}
         self.bvh_refit = TimestampedBuffer()
         self.optix_refit = TimestampedBuffer()
         if self.cfg is not None:
+            for monitor in self.monitors:
+                monitor.flush()
             self.solver = self.solver_ops = self.collision_pipeline = self.contacts = self.contact_observables = None
             self.actuators = None
-            self.staged_body_f = self.capture = self.solver_observables = None
+            self.staged_body_f = self.capture = self.solver_observables = self.step_observables = None
+            self.monitors = []
             self.post_solver_substep_callbacks = []
             self.graphs = {}
             self.contact_sensors, self.imu_sensors = {}, []
@@ -509,6 +521,7 @@ class NewtonBackend:
         *,
         relaxed_capture: Callable[[], bool] | None = None,
         observable_kinds: set[str] | None = None,
+        step: int = 0,
         initial_body_variants: tuple[tuple[int, int], ...] = (),
     ) -> None:
         """Build the solver and its contacts, run the solver-init callbacks, and evaluate the initial FK.
@@ -518,6 +531,7 @@ class NewtonBackend:
             initial_body_variants: Clone selections applied after the solver compiles the shared shape layout.
             relaxed_capture: Returns, when the step is captured, whether to capture in relaxed mode; see
                 :func:`capture_graph`. Defaults to strict capture.
+            step: Completed physics steps at construction, anchoring monitor deadlines.
             observable_kinds: Solver output kinds to allocate before solver-init callbacks bind their consumers.
         """
         solver_cfg, mode = self.cfg.solver_cfg, self.deterministic_mode
@@ -529,7 +543,7 @@ class NewtonBackend:
         if self.cfg.collision_cfg is not None and (contact_max := self.cfg.collision_cfg.rigid_contact_max) is not None:
             # Solver scratch and the collision pipeline must agree on the explicit contact capacity.
             self.model.rigid_contact_max = contact_max
-        ops = self.solver_ops = instantiate(solver_cfg, self.model, mode, env_template)
+        ops = self.solver_ops = instantiate(solver_cfg, self.model, mode, env_template, self._collision_args())
         solver = self.solver = ops.native
         # A newly built solver already reflects the setup-time model. Subsequent changes remain queued.
         self.model_changes.clear()
@@ -546,12 +560,15 @@ class NewtonBackend:
         if not ops.single_state:
             ops.init_state(self.state_1)
         self._allocate_contacts()
-        requested = set(observable_kinds or ())
+        kinds = set(observable_kinds or ())
+        requested = kinds.union(*(cfg.class_type.observable_kinds for cfg in self.cfg.monitors))
         if self.contact_sensors:
             requested.update(SensorContact.solver_observable_kinds)
         outputs = solver.observables(requested, contacts=self.contacts) if requested else None
-        self.solver_observables = outputs.select(observable_kinds) if observable_kinds else None
+        self.monitors = [instantiate(cfg, solver, outputs, step) for cfg in self.cfg.monitors]
+        self.post_solver_substep_callbacks.extend(OwnedCallback(monitor.sample) for monitor in self.monitors)
         self.contact_observables = outputs if self.contact_sensors else None
+        self.select_observables(outputs, kinds)
         state_0 = self.state_0
         self.staged_body_f = wp.zeros_like(state_0.body_f) if state_0.body_count else None
         callbacks, self.solver_init_callbacks = self.solver_init_callbacks, []
@@ -716,18 +733,17 @@ class NewtonBackend:
                 counterpart_shapes=_compile_label_pattern(contact_partners_shape_expr),
                 measure_total=True,
                 verbose=verbose,
-                request_contact_attributes=False,
             )
         self.contact_sensors[key] = sensor
         if self.solver is not None:
             if self.contacts is None:
                 self._allocate_contacts()
             if self.contact_observables is None:
-                self.contact_observables = self.solver_observables
+                self.contact_observables = self.step_observables
                 if self.contact_observables is None or not SensorContact.solver_observable_kinds.issubset(
                     self.contact_observables.kinds
                 ):
-                    existing = self.solver_observables
+                    existing = self.step_observables
                     self.contact_observables = self.solver.observables(
                         SensorContact.solver_observable_kinds | (existing.kinds if existing is not None else set()),
                         contacts=self.contacts,
@@ -741,7 +757,7 @@ class NewtonBackend:
         return sensor
 
     def add_imu_sensor(self, sites: list[int]) -> SensorIMU:
-        """Add an IMU sensor at sites; the ``body_qdd`` state attribute must be requested before finalization.
+        """Add an IMU sensor at sites; the ``body_qdd`` solver observable must be requested before initialization.
 
         Args:
             sites: Site index of each environment.
@@ -749,7 +765,7 @@ class NewtonBackend:
         Returns:
             The Newton sensor, updated at the end of every step.
         """
-        sensor = SensorIMU(self.model, sites=sites, request_state_attributes=False)
+        sensor = SensorIMU(self.model, sites=sites)
         self.imu_sensors.append(sensor)
         return sensor
 
@@ -761,22 +777,27 @@ class NewtonBackend:
         """Set the physics steps per environment step."""
         self.decimation = max(1, decimation)
 
+    def select_observables(self, outputs: SolverBase.Observables | None, kinds: set[str]) -> None:
+        """Expose the consumer-requested ``kinds`` and step them with the monitors' kinds, sharing ``outputs``."""
+        step_kinds = kinds.union(*(monitor.observable_kinds for monitor in self.monitors))
+        self.solver_observables = outputs.select(kinds) if kinds else None
+        self.step_observables = outputs.select(step_kinds) if step_kinds else None
+        if self.contact_observables is not None:
+            self.contact_observables = outputs.select(step_kinds | SensorContact.solver_observable_kinds)
+
     def invalidate_graph(self) -> None:
         """Drop the captured step; with capture enabled, the next step runs eagerly and is captured again."""
         self.graphs = {}
 
-    def step(self) -> bool:
+    def step(self) -> None:
         """Advance one physics step, or the whole decimation loop when :meth:`handles_decimation`.
 
         Each physics step runs :meth:`_before_actuators`, the Newton actuators, then :meth:`_after_actuators`, and
         the step ends with :meth:`_finish_step`. With capture-safe actuators the whole loop replays from one CUDA
         graph; otherwise the actuators run eagerly between the captured :meth:`_before_actuators` and
         :meth:`_after_actuators` graphs. Each part runs eagerly the first time and is then captured. Inside an
-        enclosing capture the step records into it instead. The solver then checks the step for asynchronous failures
-        (:meth:`NewtonSolver.check_step`).
-
-        Returns:
-            Whether the step replays captured graphs.
+        enclosing capture the step records into it instead. The simulation context checks asynchronous failures
+        after publishing the completed work, outside capture.
         """
         steps = self.decimation if self.handles_decimation() else 1
         actuators = self.actuators
@@ -799,10 +820,6 @@ class NewtonBackend:
                 self._launch("finish_step", self._finish_step)
         # Graph replays skip the per-substep increments.
         self.timestamp += 1
-        captured = bool(self.graphs)
-        if not self.device.is_capturing:
-            self.solver_ops.check_step(captured, self.cfg.debug_mode)
-        return captured
 
     def get_non_finite_worlds(self) -> wp.array:
         """Return a borrowed per-world mask of nonfinite Newton state and persistent solver buffers.
@@ -870,7 +887,10 @@ class NewtonBackend:
         self.invalidate_graph()
         model, solver, ops = self.model, self.solver, self.solver_ops
         collision_cfg = self.cfg.collision_cfg
-        if not ops.uses_collision_pipeline():
+        if solver.collision_pipeline is not None:
+            # The solver owns its pipeline, e.g. Kamino's Moreau integrator, and detects into its own contacts.
+            self.contacts = solver.contacts
+        elif not ops.uses_collision_pipeline():
             if collision_cfg is not None:
                 raise ValueError(
                     f"NewtonCfg.collision_cfg cannot be set while {type(solver).__name__} does not use Newton's"
@@ -884,28 +904,26 @@ class NewtonBackend:
                     rigid_contact_max=model.rigid_contact_max or 0,
                     soft_contact_max=0,
                     device=self.device,
-                    requested_attributes=model.get_requested_contact_attributes(),
                 )
         else:
-            args = collision_cfg.to_pipeline_args() if collision_cfg is not None else {"broad_phase": "explicit"}
-            args["deterministic"] = self.deterministic_mode != wp.DeterministicMode.NOT_GUARANTEED
-            required = getattr(solver, "get_max_contact_count", lambda: 0)()
             if self.collision_pipeline is None:
-                self.collision_pipeline = ops.create_collision_pipeline(**args)
+                self.collision_pipeline = ops.create_collision_pipeline(**self._collision_args())
             self.contacts = self.collision_pipeline.contacts()
-            # MuJoCo Warp can require more contacts than the pipeline estimates; rebuild the
-            # pipeline so Contacts retains per-contact hydroelastic properties, matching, and
-            # custom contact attributes alongside any implicit deterministic sort buffers.
-            if required > self.contacts.rigid_contact_max:
-                args["rigid_contact_max"] = required
-                self.collision_pipeline = ops.create_collision_pipeline(**args)
-                self.contacts = self.collision_pipeline.contacts()
         if self.contacts is not None:
             ops.prepare_contacts(self.contacts, self.collision_pipeline)
+
+    def _collision_args(self) -> dict[str, Any]:
+        """Return the :class:`~newton.CollisionPipeline` arguments of :attr:`NewtonCfg.collision_cfg`."""
+        collision_cfg = self.cfg.collision_cfg
+        args = collision_cfg.to_pipeline_args() if collision_cfg is not None else {"broad_phase": "explicit"}
+        args["deterministic"] = self.deterministic_mode != wp.DeterministicMode.NOT_GUARANTEED
+        return args
 
     def _launch(self, key: str | tuple[str, int], fn: Callable[[], None]) -> None:
         """Replay ``fn`` from its captured graph, or run it and capture it; inside an enclosing capture, record it."""
         if self.device.is_capturing:
+            # The enclosing graph replays this work from now on, in place of a graph of its own.
+            self.graphs.pop(key, None)
             fn()
             return
         graph = self.graphs.get(key)
@@ -948,7 +966,7 @@ class NewtonBackend:
             callback()
         contacts = (
             self.contacts
-            if self.collision_pipeline is not None or observables is not None or self.solver_observables is not None
+            if self.collision_pipeline is not None or observables is not None or self.step_observables is not None
             else None
         )
         self._run_solver_substeps(contacts, observables=observables)
@@ -981,8 +999,8 @@ class NewtonBackend:
             for callback in self.state_force_callbacks:
                 callback(state)
             state_out = state if ops.single_state else self.state_1
-            # Substep consumers need every solve; sensors alone need only the final one.
-            step_observables = self.solver_observables
+            # Consumers and diagnostics need every solve; contact sensors alone need only the final one.
+            step_observables = self.step_observables
             if observables is not None and i == num_substeps - 1:
                 step_observables = observables
             ops.step(state, state_out, control, contacts, dt, observables=step_observables)
@@ -1004,7 +1022,7 @@ class NewtonBackend:
     def _update_sensors(self) -> None:
         """Push the current state to IMU and contact sensors."""
         for sensor in self.imu_sensors:
-            sensor.update(self.state_0)
+            sensor.update(self.state_0, observables=self.solver_observables)
         if self.contact_sensors:
             for sensor in self.contact_sensors.values():
                 sensor.update(self.state_0, self.contacts, observables=self.contact_observables)
@@ -1091,5 +1109,5 @@ def _paused_gc():
         yield
     finally:
         if was_enabled:
+            # Collection resumes on its own schedule: a full collection here would walk the whole heap per capture.
             gc.enable()
-            gc.collect()

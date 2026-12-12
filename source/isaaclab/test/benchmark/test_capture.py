@@ -272,13 +272,13 @@ def test_run_config_uses_concrete_backend_configuration(
 ):
     env_cfg = SimpleNamespace(
         sim=SimpleNamespace(physics=physics_cfg),
-        camera=SimpleNamespace(renderer_cfg=SimpleNamespace(renderer_type="isaac_rtx")),
+        camera=SimpleNamespace(renderer_cfg=SimpleNamespace(renderer_type="ovrtx")),
     )
     cfg = run_config_from_env_cfg(env_cfg)
     assert cfg.physics_backend == expected_backend
     assert cfg.physics_solvers == expected_solvers
     assert cfg.physics_coupling == expected_coupling
-    assert cfg.rendering_backend == "isaacsim_rtx"
+    assert cfg.rendering_backend == "ovrtx"
     assert cfg.presets == []
 
     if physics_cfg is not None:

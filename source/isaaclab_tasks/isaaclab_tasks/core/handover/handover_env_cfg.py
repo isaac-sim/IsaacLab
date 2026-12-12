@@ -6,17 +6,15 @@
 """Configuration for the direct-workflow Shadow Hand handover environment."""
 
 import torch
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
 from isaaclab.assets.articulation import ArticulationCfg
 from isaaclab.envs import DirectMARLEnvCfg
 from isaaclab.markers import VisualizationMarkersCfg
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import RigidBodyMaterialBaseCfg, SimulationCfg
 from isaaclab.utils import configclass, replace
@@ -27,7 +25,6 @@ from isaaclab_tasks.utils import PresetCfg
 from isaaclab_assets.robots.shadow_hand import (
     FINGERTIP_NAMES,
     JOINT_NAMES,
-    SHADOW_HAND_FRICTION_REPLACEMENTS,
     SHADOW_HAND_NEWTON_CFG,
     SHADOW_HAND_PHYSX_CFG,
     TENDON_NAMES,
@@ -80,9 +77,8 @@ class RightHandCfg(PresetCfg):
     """The right hand on every engine; only the asset's physics variant differs."""
 
     newton_mjwarp = _hand_cfg(SHADOW_HAND_NEWTON_CFG, *_RIGHT_POSE)
-    isaacsim_physx = _hand_cfg(SHADOW_HAND_PHYSX_CFG, *_RIGHT_POSE)
-    physx = isaacsim_physx
-    ovphysx = isaacsim_physx
+    ovphysx = _hand_cfg(SHADOW_HAND_PHYSX_CFG, *_RIGHT_POSE)
+    physx = ovphysx
     default = newton_mjwarp
 
 
@@ -91,9 +87,8 @@ class LeftHandCfg(PresetCfg):
     """The left hand on every engine; only the asset's physics variant differs."""
 
     newton_mjwarp = _hand_cfg(SHADOW_HAND_NEWTON_CFG, *_LEFT_POSE)
-    isaacsim_physx = _hand_cfg(SHADOW_HAND_PHYSX_CFG, *_LEFT_POSE)
-    physx = isaacsim_physx
-    ovphysx = isaacsim_physx
+    ovphysx = _hand_cfg(SHADOW_HAND_PHYSX_CFG, *_LEFT_POSE)
+    physx = ovphysx
     default = newton_mjwarp
 
 
@@ -132,11 +127,6 @@ class PhysicsCfg(PresetCfg):
     solver iterations, and 4 substeps (the single-agent port uses 2) for sustained ball-palm contact.
     """
 
-    isaacsim_physx = PhysxCfg(
-        bounce_threshold_velocity=0.2,
-        gpu_max_rigid_contact_count=2**23,
-        gpu_max_rigid_patch_count=2**23,
-    )
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             solver="newton",
@@ -145,7 +135,6 @@ class PhysicsCfg(PresetCfg):
             nconmax=70,
             impratio=10.0,
             cone="elliptic",
-            update_data_interval=4,
             ccd_iterations=50,  # bumped from default 35 for multi-finger contact geometry
         ),
         # 4 substeps (vs reorient's 2): sustained ball-palm contact drives a small fraction of
@@ -153,10 +142,8 @@ class PhysicsCfg(PresetCfg):
         num_substeps=4,
         debug_mode=False,
     )
-    ovphysx = OvPhysxCfg(
-        legacy_joint_friction_replacements=SHADOW_HAND_FRICTION_REPLACEMENTS,
-    )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+    ovphysx = OvPhysxCfg()
+    physx = ovphysx
     default = newton_mjwarp
 
 
@@ -164,7 +151,7 @@ class PhysicsCfg(PresetCfg):
 class HandoverSceneCfg(InteractiveSceneCfg):
     """Two Shadow Hands and the object passed between them."""
 
-    ground = AssetBaseCfg(prim_path="/World/ground", collision_group=-1, spawn=sim_utils.GroundPlaneCfg())
+    ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     right_robot: RightHandCfg = RightHandCfg()
     left_robot: LeftHandCfg = LeftHandCfg()
     object: RigidObjectCfg = BALL_CFG
