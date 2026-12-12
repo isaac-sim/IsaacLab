@@ -598,6 +598,46 @@ def test_lent_files_live_until_their_lease_closes(isolated_cache, asset_server):
     assert asset_server.downloads() == 2
 
 
+def test_open_leases_keep_their_files_in_the_cache(isolated_cache, asset_server, monkeypatch):
+    """Leases hold the cached copies of their files, not only links to them: until a lease closes, the cache keeps its
+    files whatever else it stores, and other lookups read them without downloading them again."""
+    monkeypatch.setattr(asset_cache, "_MAX_CACHE_BYTES", 3000)
+    (asset_server.directory / "policy.pt").write_bytes(b"weights")
+    (asset_server.directory / "robot.usda").write_text("#usda 1.0\n(subLayers = [@./base.usda@])\n")
+    (asset_server.directory / "base.usda").write_text("#usda 1.0\n")
+    fillers = []
+
+    def read(name: str) -> None:
+        assets_utils.read_file(f"{asset_server.url}/{name}")
+
+    def fill_cache() -> None:
+        # more distinct 1000-byte files than the cache keeps besides the files of open leases
+        for _ in range(4):
+            fillers.append(f"filler{len(fillers)}")
+            (asset_server.directory / fillers[-1]).write_bytes(bytes([len(fillers)]) * 1000)
+            read(fillers[-1])
+
+    assets_utils.retrieve_file_path(f"{asset_server.url}/policy.pt")
+    # borrowing the cached copy again releases the duplicate delegate, not the one holding the copy
+    assets_utils.retrieve_file_path(f"{asset_server.url}/policy.pt", force_download=True)
+    lease = assets_utils.lease_file_path(f"{asset_server.url}/robot.usda")
+    fill_cache()
+    for name in ("policy.pt", "robot.usda", "base.usda"):
+        read(name)
+    assert [asset_server.downloads(name) for name in ("policy.pt", "robot.usda", "base.usda")] == [1, 1, 1]
+
+    lease.close()
+    fill_cache()
+    read("base.usda")
+    read("policy.pt")
+    assert asset_server.downloads("base.usda") == 2 and asset_server.downloads("policy.pt") == 1
+
+    asset_cache._close_process_lease()
+    fill_cache()
+    read("policy.pt")
+    assert asset_server.downloads("policy.pt") == 2
+
+
 def test_presenting_a_file_never_writes_over_a_cached_copy(isolated_cache, asset_server):
     """Sources that share a local path, such as URLs differing in their query, are presented side by side."""
     (asset_server.directory / "robot.urdf").write_text("<robot/>")
