@@ -3,6 +3,30 @@ Changelog
 
 .. towncrier release notes start
 
+13.3.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added opt-in ``ovd_recording_capable`` to :class:`~isaaclab_ov.physics.OvPhysxCfg` for
+  live OVD start and stop with the native OVPhysX handle.
+* Added :meth:`~isaaclab_ov.assets.Articulation.invalidate_state_mask` and
+  :meth:`~isaaclab_ov.assets.RigidObject.invalidate_state_mask`.
+* Added :func:`~isaaclab_ov.envs.mdp.events.write_material_properties`, which writes the materials of rows of a
+  material binding and keeps the stiffness of compliant contacts, for
+  :class:`~isaaclab_ov.envs.mdp.events.randomize_rigid_body_material`, and
+  :class:`~isaaclab_ov.envs.mdp.events.RigidBodyMaterialWriter`, which writes the materials of an asset in the masked
+  worlds.
+
+Fixed
+^^^^^
+
+* Fixed the root state writers of :class:`~isaaclab_ov.assets.Articulation` and
+  :class:`~isaaclab_ov.assets.RigidObject` refreshing their cached root state from the simulation before writing
+  it. A stale cache overwrote the input when it was the asset's own data buffer, and the refresh cost a read.
+
+
 13.2.0 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~~
 
