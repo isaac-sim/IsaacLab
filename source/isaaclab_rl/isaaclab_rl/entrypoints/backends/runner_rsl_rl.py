@@ -113,8 +113,23 @@ def create_rsl_rl_runner(
     """
     from rsl_rl.utils import resolve_callable
 
+    from ...rsl_rl import compile_symmetry
+
     cfg = to_dict(agent_cfg)
     alg_cfg = cfg["algorithm"]
+    # An algorithm configuration declares symmetry_cfg when its algorithm takes one. Training calls the augmentation
+    # function even with both symmetry losses off, to log the mirror loss; a loaded policy never does.
+    if alg_cfg.get("symmetry_cfg") is not None:
+        symmetry = agent_cfg.algorithm.symmetry_cfg
+        if inference:
+            alg_cfg["symmetry_cfg"] = None
+        else:
+            alg_cfg["symmetry_cfg"] = {
+                "use_data_augmentation": symmetry.use_data_augmentation,
+                "use_mirror_loss": symmetry.use_mirror_loss,
+                "mirror_loss_coeff": symmetry.mirror_loss_coeff,
+                "data_augmentation_func": symmetry.data_augmentation_func or compile_symmetry(symmetry, env),
+            }
     if inference and "use_cuda_graph" in alg_cfg:
         alg_cfg["use_cuda_graph"] = False
     if alg_cfg.get("learning_rate_schedule") == "cosine" and alg_cfg.get("num_schedule_updates") is None:

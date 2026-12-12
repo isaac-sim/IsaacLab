@@ -134,6 +134,27 @@ we can use the ``--agent`` argument to specify the configuration instance to use
             --run_name ppo_without_symmetry_data_augmentation \
             agent.algorithm.symmetry_cfg.use_data_augmentation=false
 
+  The environment knows nothing about symmetry. The agent's :class:`~isaaclab_rl.rsl_rl.RslRlSymmetryCfg` describes
+  the reflection planes and the data pattern of each observation and action term, by term name. The runner compiles
+  them once from the environment's term layout into one gather per observation group, and rejects patterns that do
+  not match the terms. Each joint's sign follows from the joint axes in the asset's USD. For example, the cartpole
+  reflection negates the cart and pole states and the cart effort:
+
+  .. code-block:: python
+
+     CARTPOLE_SYMMETRY_CFG = RslRlSymmetryCfg(
+         use_data_augmentation=True,
+         reflections={"y": {}},  # the plane normal to the rail; no joint, body, or group swaps sides
+         observations={"joint_pos_rel": ("joints",), "joint_vel_rel": ("joints",)},
+         actions={"joint_effort": ("joints",)},
+     )
+
+  Vector terms list their components, such as ``("x", "y", "angular_z")`` for a velocity command: polar components
+  along the plane normal and axial components across it flip sign. Joint, body, ray, and image terms swap their
+  elements with their mirror images. The velocity agents share these patterns, and each robot adds its rules for
+  naming mirror joints in :mod:`isaaclab_tasks.core.velocity.config.symmetry_cfg`. ANYmal reflects across two planes,
+  which yields the identity, left-right, front-back, and diagonal samples.
+
 The ``--run_name`` argument is used to specify the name of the run. This is used to
 create a directory for the run in the ``logs/rsl_rl/cartpole`` directory.
 
