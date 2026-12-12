@@ -76,6 +76,15 @@ class ActionTerm(ManagerTermBase):
         raise NotImplementedError
 
     @property
+    def action_names(self) -> list[str] | None:
+        """Names of the action components, in the order of the action vector, or None if the term leaves them unnamed.
+
+        Joint and tendon action terms name each component by its resolved joint or tendon, and task-space terms by its
+        coordinate, such as ``pos_x``.
+        """
+        return None
+
+    @property
     @abstractmethod
     def raw_actions(self) -> torch.Tensor:
         """The input/raw actions sent to the term."""

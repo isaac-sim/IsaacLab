@@ -31,6 +31,7 @@ class _JointDataSemantics:
 
 class _JointData(_JointDataSemantics):
     def __init__(self, width: int, device: str):
+        self.joint_names = [f"joint_{index}" for index in range(width)]
         self.positions = torch.full((1, width), 0.25, device=device)
         self.velocities = torch.full((1, width), 0.125, device=device)
         self._defaults = torch.zeros(1, width, device=device)
