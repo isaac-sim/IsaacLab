@@ -342,6 +342,25 @@ class NewtonCollisionCfg(CollisionFragment):
 
 
 @configclass
+class NewtonCollisionRolesCfg(CollisionFragment):
+    """Which kinds of Newton contact a collider takes part in.
+
+    Newton imports every enabled collider for both rigid-shape and particle contact. These attributes narrow that per
+    shape, for example a thin container mesh that only holds MPM media while a simpler proxy carries its rigid
+    contacts. Isaac Lab applies them to the imported shapes' collision flags before the scene is replicated.
+    ``None`` writes nothing and keeps Newton's import.
+    """
+
+    _usd_namespace: ClassVar[str | None] = "isaaclab:newton"
+
+    collide_shapes: bool | None = None
+    """Whether the shape collides with other shapes. Written to ``isaaclab:newton:collideShapes``."""
+
+    collide_particles: bool | None = None
+    """Whether the shape collides with particles. Written to ``isaaclab:newton:collideParticles``."""
+
+
+@configclass
 class MPMCollisionCfg(CollisionFragment):
     """Per-shape MPM collider properties, authored before Newton imports and replicates the colliders.
 

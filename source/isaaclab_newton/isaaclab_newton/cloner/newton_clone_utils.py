@@ -145,6 +145,19 @@ def build_source_builders(
             return_deformable_results=True,
             allow_unsafe_torch_checkpoints=True,
         )
+        # Newton imports every enabled collider for both rigid-shape and particle contact; apply the authored
+        # :class:`~isaaclab_newton.sim.schemas.NewtonCollisionRolesCfg` before anything reads the collision flags.
+        for path, index in import_result["path_shape_map"].items():
+            prim = stage.GetPrimAtPath(path)
+            for name, flag in (
+                ("collideShapes", ShapeFlags.COLLIDE_SHAPES),
+                ("collideParticles", ShapeFlags.COLLIDE_PARTICLES),
+            ):
+                attr = prim.GetAttribute(f"isaaclab:newton:{name}")
+                if attr.HasAuthoredValue():
+                    builder.shape_flags[index] = (
+                        builder.shape_flags[index] | flag if attr.Get() else builder.shape_flags[index] & ~flag
+                    )
         if sdf_mesh_reduction is not None and not skip_mesh_approximation:
             sdf_shapes = [
                 i
