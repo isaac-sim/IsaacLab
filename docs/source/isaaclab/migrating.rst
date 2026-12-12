@@ -3654,7 +3654,9 @@ Isaac Sim and Kit have been removed. ``isaaclab_isaacsim`` stays installed as an
   ``get_isaac_sim_version``
 * The Replicator events ``randomize_visual_texture_material`` and ``randomize_visual_color``
 * ``isaaclab_rl.entrypoints.common.enable_cameras_for_video``; cameras need no launcher flag
-* The tasks that needed Isaac Sim, listed in the ``isaaclab_tasks`` changelog
+* ``isaaclab.utils.has_kit``; to replicate spawned prims on the USD stage, list
+  :class:`~isaaclab.cloner.UsdReplicateContext` in ``cloning_contexts``
+* The tasks that needed Isaac Sim, listed in the ``isaaclab_tasks`` changelog, and the ``tactile-sensor`` example
 
 
 Getting Help
