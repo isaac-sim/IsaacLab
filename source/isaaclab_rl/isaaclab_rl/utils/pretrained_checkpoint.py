@@ -15,6 +15,8 @@ import posixpath
 import sys
 from collections.abc import Sequence
 
+import gymnasium as gym
+
 from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
@@ -210,6 +212,28 @@ def get_pretrained_checkpoint_preset_names(task_name: str, overrides: Sequence[s
     return _normalize_pretrained_checkpoint_preset_names(
         name for name in selected_names if name in non_default_domain_names
     )
+
+
+def get_pretrained_checkpoint_task(task_name: str) -> str:
+    """Return the task whose published checkpoints a task plays.
+
+    An MDP2 task, registered as ``<task>-MDP2``, plays the checkpoints of ``<task>``, the task it migrates, when that
+    task is registered. Every other task plays its own. A registration overrides this with its
+    ``pretrained_checkpoint_task`` keyword, set to its own name when the migrated task's checkpoints do not fit it.
+
+    Args:
+        task_name: Registered task name.
+
+    Returns:
+        The task name to look published checkpoints up with.
+    """
+    spec = gym.registry.get(task_name)
+    if spec is not None and "pretrained_checkpoint_task" in spec.kwargs:
+        return spec.kwargs["pretrained_checkpoint_task"]
+    migrated_task_name = task_name.removesuffix("-MDP2")
+    if migrated_task_name != task_name and migrated_task_name in gym.registry:
+        return migrated_task_name
+    return task_name
 
 
 def get_pretrained_checkpoint_backend_names(

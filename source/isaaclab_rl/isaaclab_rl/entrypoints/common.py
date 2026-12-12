@@ -608,7 +608,8 @@ def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, agent: s
 
     Args:
         library: RL library name.
-        task: Gym task id; namespaces are ignored.
+        task: Gym task id; namespaces are ignored. An MDP2 task plays the checkpoint of the task it migrates, as
+            :func:`~isaaclab_rl.utils.pretrained_checkpoint.get_pretrained_checkpoint_task` resolves it.
         env_cfg: Resolved environment config used to identify the active backends.
         agent: Resolved agent configuration entry point. One other than the published configuration
             resolves to its own checkpoint.
@@ -620,13 +621,14 @@ def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, agent: s
     from ..utils.pretrained_checkpoint import (
         get_pretrained_checkpoint_agent_variant,
         get_pretrained_checkpoint_backend_names,
+        get_pretrained_checkpoint_task,
         get_published_pretrained_checkpoint,
     )
 
     backend_names = get_pretrained_checkpoint_backend_names(env_cfg)
     return get_published_pretrained_checkpoint(
         library,
-        normalize_task_name(task),
+        get_pretrained_checkpoint_task(normalize_task_name(task)),
         *backend_names,
         agent_variant=get_pretrained_checkpoint_agent_variant(library, agent, env_cfg),
     )
@@ -644,7 +646,9 @@ def resolve_play_checkpoint(
     Args:
         checkpoint: Local or Nucleus checkpoint path.
         framework: RL library name.
-        task: Gym task id; namespaces are ignored for published lookups.
+        task: Gym task id; namespaces are ignored for published lookups. An MDP2 task plays the checkpoint of the
+            task it migrates, as :func:`~isaaclab_rl.utils.pretrained_checkpoint.get_pretrained_checkpoint_task`
+            resolves it.
         env_cfg: Resolved environment config used to identify the active backends.
         agent: Resolved agent configuration entry point. One other than the published configuration
             resolves to its own checkpoint. Requires :paramref:`env_cfg`.
@@ -661,6 +665,7 @@ def resolve_play_checkpoint(
     from ..utils.pretrained_checkpoint import (
         get_pretrained_checkpoint_agent_variant,
         get_pretrained_checkpoint_backend_names,
+        get_pretrained_checkpoint_task,
         get_published_pretrained_checkpoint,
     )
 
@@ -672,7 +677,10 @@ def resolve_play_checkpoint(
         if agent is not None:
             agent_variant = get_pretrained_checkpoint_agent_variant(framework, agent, env_cfg)
     path = get_published_pretrained_checkpoint(
-        framework, normalize_task_name(task), *backend_names, agent_variant=agent_variant
+        framework,
+        get_pretrained_checkpoint_task(normalize_task_name(task)),
+        *backend_names,
+        agent_variant=agent_variant,
     )
     if path is None:
         raise FileNotFoundError(

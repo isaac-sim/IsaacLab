@@ -17,5 +17,7 @@ gym.register(
         "env_cfg_entry_point": f"{__name__}.kuka_allegro_env_cfg:KukaAllegroLiftEnvCfg",
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:KukaAllegroLiftPPORunnerCfg",
         "default_agent": "rsl_rl",
+        # Isaac-Lift-KukaAllegro's checkpoints do not fit: this task observes the object's pose, not its orientation
+        "pretrained_checkpoint_task": "Isaac-Lift-KukaAllegro-MDP2",
     },
 )

@@ -7,7 +7,9 @@
 
 from pathlib import Path
 
+import gymnasium as gym
 import pytest
+from gymnasium.envs.registration import EnvSpec
 from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import (
     KaminoDVISolverCfg,
@@ -70,6 +72,25 @@ def test_get_pretrained_checkpoint_filename_includes_backends():
 def test_get_pretrained_checkpoint_agent_variant_qualifies_only_unpublished_agents(workflow, agent, env_cfg, expected):
     """Test that the agent configuration published checkpoints are trained with keeps the unqualified name."""
     assert pretrained_checkpoint.get_pretrained_checkpoint_agent_variant(workflow, agent, env_cfg) == expected
+
+
+@pytest.mark.parametrize(
+    ("task_name", "kwargs", "expected"),
+    [
+        ("Isaac-Task-MDP2", {}, "Isaac-Task"),
+        ("Isaac-Task-MDP2", {"pretrained_checkpoint_task": "Isaac-Task-MDP2"}, "Isaac-Task-MDP2"),
+        ("Isaac-Unmigrated-MDP2", {}, "Isaac-Unmigrated-MDP2"),
+        ("Isaac-Task", {}, "Isaac-Task"),
+    ],
+)
+def test_get_pretrained_checkpoint_task_plays_the_migrated_task(
+    monkeypatch: pytest.MonkeyPatch, task_name: str, kwargs: dict, expected: str
+):
+    """Test that an MDP2 task plays the checkpoints of the task it migrates unless its registration names another."""
+    monkeypatch.setitem(gym.registry, "Isaac-Task", EnvSpec("Isaac-Task", entry_point="module:Env"))
+    monkeypatch.setitem(gym.registry, task_name, EnvSpec(task_name, entry_point="module:Env", kwargs=kwargs))
+
+    assert pretrained_checkpoint.get_pretrained_checkpoint_task(task_name) == expected
 
 
 @pytest.mark.parametrize("resolver", ["resolve_published_checkpoint", "resolve_play_checkpoint"])
