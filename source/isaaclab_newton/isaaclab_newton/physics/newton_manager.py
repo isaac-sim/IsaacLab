@@ -88,12 +88,6 @@ class NewtonManager(PhysicsManager):
         self.clear()
         self._scene_data_backend = NewtonSceneDataBackend(self)
 
-    @property
-    def shares_materials(self) -> bool:
-        """Whether contacts read one material table shared by all environments instead of per-shape values."""
-        solver_cfg = self._cfg.solver_cfg
-        return solver_cfg.class_type.shares_materials(solver_cfg)
-
     @classmethod
     def provides_implicit_damping(cls) -> bool:
         # Newton's symplectic integrator has no implicit damping.
@@ -193,6 +187,10 @@ class NewtonManager(PhysicsManager):
         the solver supports capture."""
         return self.backend is not None and self.backend.capture is not None
 
+    def supports_write_capture(self) -> bool:
+        """Whether a CUDA graph can record the assets' masked state writes: they launch kernels on Newton's state."""
+        return True
+
     def capture(self, fn: Callable[[], None]) -> Any:
         """Record ``fn`` as the physics step is captured: relaxed, on a stream of its own, while Kit renders."""
         if not self.supports_step_capture():
@@ -217,7 +215,9 @@ class NewtonManager(PhysicsManager):
     def check_step(self) -> None:
         """Check completed device work, including outer graph replays, after publishing state and time."""
         if self.backend is not None and not self.backend.device.is_capturing:
-            self.backend.solver_ops.check_step(self._cfg.debug_mode)
+            self.backend.solver_ops.check_step()
+            for monitor in self.backend.monitors:
+                monitor.report(self._sim.get_physics_step_count())
 
     def close(self) -> None:
         """Clean up Newton physics resources."""
@@ -508,6 +508,7 @@ class NewtonManager(PhysicsManager):
                 None if plan is None else plan.env_template,
                 relaxed_capture=self._relaxed_capture,
                 observable_kinds=set().union(*(kinds for _, kinds in self._requested_solver_observables)),
+                step=0 if sim is None else sim.get_physics_step_count(),
                 initial_body_variants=() if self._clone is None else self._clone.initial_body_variants,
             )
         if self._handled_actions is not None:
@@ -611,18 +612,8 @@ class NewtonManager(PhysicsManager):
         kinds = set().union(*(kinds for _, kinds in self._requested_solver_observables))
         if kinds == backend.solver_observables.kinds:
             return
-        backend.solver_observables = backend.solver_observables.select(kinds) if kinds else None
-        diagnostic = (
-            backend.solver_ops.diagnostic_kinds & backend.solver.supported_observables
-            if self._cfg.debug_mode
-            else frozenset()
-        )
-        step_kinds = kinds | diagnostic
-        backend.step_observables = backend.step_observables.select(step_kinds) if step_kinds else None
-        if backend.contact_observables is not None:
-            backend.contact_observables = backend.contact_observables.select(
-                step_kinds | SensorContact.solver_observable_kinds
-            )
+        outputs = backend.step_observables if backend.contact_observables is None else backend.contact_observables
+        backend.select_observables(outputs, kinds)
         backend.invalidate_graph()
 
     def get_solver_observables(self) -> SolverBase.Observables | None:

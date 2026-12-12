@@ -47,6 +47,14 @@ class OvPhysxCfg(PhysicsCfg):
     This does not disable the cooked-collider cache.
     """
 
+    ovd_recording_capable: bool | None = field(default=None, kw_only=True)
+    """Provision OVD recording capability at startup, without starting a capture.
+
+    The default (``None``) inherits the SDK setting, which is off in a fresh process.
+    The setting is shared by all native OVPhysX instances in a process. Changing it
+    requires full native runtime shutdown before creating the next instance.
+    """
+
     enable_enhanced_determinism: bool = False
     """Enable/disable improved determinism at the expense of performance. Defaults to False.
 

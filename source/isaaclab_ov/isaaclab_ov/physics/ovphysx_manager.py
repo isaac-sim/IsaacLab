@@ -404,6 +404,7 @@ class OvPhysxManager(PhysicsManager):
                 device=self._device,
                 use_environment_ids=not full_stage,
                 cooked_collider_cache_dir=self._cfg.cooked_collider_cache_dir,
+                ovd_recording_capable=self._cfg.ovd_recording_capable,
             ),
             scene=shared_scene,
         )

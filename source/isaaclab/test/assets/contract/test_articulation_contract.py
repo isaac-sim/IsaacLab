@@ -382,6 +382,17 @@ def test_root_writes_invalidate_dependent_caches(monkeypatch, backend, body_orde
     _assert_buffers_stale(art.data, buffers)
 
 
+def test_invalidate_state_does_the_forward_that_skipping_writes_leave(monkeypatch, backend):
+    art, _ = _articulation(backend, "cpu", monkeypatch, num_joints=3, num_bodies=4)
+    art.data.update(dt=0.01)
+    names = ["_root_link_vel_w", "_body_link_vel_w", "_projected_gravity_b", *_ROOT_BODY_FRAME_VELOCITIES]
+    art.write_root_link_pose_to_sim_mask(root_pose=_payload((N,), 7, wp.transformf, "cpu"), skip_forward=True)
+    art.write_joint_velocity_to_sim_mask(velocity=_payload((N, 3), 0, wp.float32, "cpu"), skip_forward=True)
+    buffers = _prime_timestamped_properties(art.data, names)
+    art.invalidate_state_mask(env_mask=_mask(N, [0], "cpu"))
+    _assert_buffers_stale(art.data, buffers)
+
+
 @_BODY_ORDERINGS
 def test_set_coms_invalidates_same_timestamp_dependents(monkeypatch, backend, body_ordering):
     art, _ = _articulation(backend, "cpu", monkeypatch, num_joints=3, num_bodies=4, body_ordering=body_ordering)

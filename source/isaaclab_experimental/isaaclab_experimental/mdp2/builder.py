@@ -581,6 +581,10 @@ class MDPBuilder:
         mixed = {buffer.split("/")[0] for buffer in observation_layouts if "/" in buffer} & set(observation_dims)
         if mixed:
             errors.append(f"The world configs disagree on whether the groups {sorted(mixed)} are concatenated.")
+        tags = [op.record for op in ops[Phase.QUANTITIES] if op.record]
+        if len(set(tags)) < len(tags):
+            repeated = sorted({tag for tag in tags if tags.count(tag) > 1})
+            errors.append(f"Several recorded quantities log under {repeated}: give them distinct tags.")
         if errors:
             raise ValueError("Invalid MDP:\n  " + "\n  ".join(errors))
         subsets = {selector: ids for context in contexts for selector, ids in context.subsets.items()}
@@ -980,12 +984,14 @@ class MDPBuilder:
                 observation=observation,
                 timer=timer,
                 random=term.random,
-                capturable=term.capturable,
+                # Hooks that call scene entities write to the solver like the scene's commit.
+                capturable=term.capturable and (self.schema.capturable_commit or not entities),
                 torch_hooks=context.backend is Backend.WARP and implementation is term.torch,
                 init=term.init,
+                init_after_startup=term.init_after_startup,
                 commit=cfg.commit if isinstance(cfg, Event) else False,
                 start=isinstance(cfg, Event) and cfg.mode is EventMode.START,
-                record=isinstance(cfg, Quantity) and cfg.record,
+                record=_record_tag(cfg, str(entry)),
                 columns=columns,
                 slot=(entry.name or entry.path[-1]) if isinstance(cfg, Action) else "",
                 external=term if isinstance(term, ExternalTerm) else None,
@@ -1166,6 +1172,14 @@ def _checked_observation(entry: ScheduleEntry) -> ScheduleEntry:
     return entry
 
 
+def _record_tag(cfg: TermCfg, name: str) -> str | None:
+    """Return the tag that a use logs under, ``Metrics/<name>`` for a recorded quantity without one, None if it does
+    not record."""
+    if not isinstance(cfg, Quantity) or not cfg.record:
+        return None
+    return cfg.record if isinstance(cfg.record, str) else f"Metrics/{name.split('.', 1)[1]}"
+
+
 def _check_event(entry: ScheduleEntry, errors: list[str]) -> None:
     """Record why an event cannot be compiled: its interval or its commit."""
     cfg = entry.cfg
@@ -1196,8 +1210,10 @@ def _check_action(
     the actions that its outputs name.
     """
     term = entry.cfg.term
-    if term.random or term.init is not None:
-        errors.append(f"{entry}: action terms cannot be random or have an init hook.")
+    if term.random:
+        # Actions apply before every physics step, which would draw from the stream as often; a value drawn per
+        # episode, such as a delay, is a command.
+        errors.append(f"{entry}: action terms cannot be random; draw per-episode values with a command.")
     if output_shape is not None and len(output_shape) != 1:
         errors.append(f"{entry}: an action's shape is ('worlds', columns), got {term.shape}.")
     if isinstance(term, ExternalTerm) and (output_shape != (0,) or outputs or not supplies):

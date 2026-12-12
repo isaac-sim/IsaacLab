@@ -75,6 +75,10 @@ class OvPhysxBackend:
         """
         ovphysx.bootstrap()
         self.device = cfg.device
+        # Process-wide and frozen once a native instance exists; the SDK then rejects any write, even an equal one.
+        requested = cfg.ovd_recording_capable
+        if requested is not None and requested != ovphysx.get_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE):
+            ovphysx.set_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
         is_gpu = cfg.device.startswith("cuda:")
         cache_dir = cfg.cooked_collider_cache_dir
         if cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR:

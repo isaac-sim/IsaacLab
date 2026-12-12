@@ -27,16 +27,23 @@ from .eager import call_init
 from .plan import Call, TermOp
 
 
-def startup(mdp: MDP, state: MDPState) -> None:
-    """Run the ``init`` hooks of the terms, then the startup events, once, in every world."""
+def startup(mdp: MDP, state: MDPState, commit: Callable[[frozenset[FieldSelector]], None] | None = None) -> None:
+    """Run the ``init`` hooks of the terms, then the startup events, once, in every world, then ``commit`` their
+    :attr:`~.compiled.MDP.startup_writes` of every world to the scene, then the ``init`` hooks that run after them."""
     for op in mdp.term_ops:
-        if op.init is not None:
+        if op.init is not None and not op.init_after_startup:
             call_init(mdp, op, state, op.init)
 
     mask = ProxyArray(wp.ones(mdp.num_worlds, dtype=wp.bool, device=mdp.device))
     call = Call(state, mask=mask)
     for launch in mdp.launches.startup:
         launch(call)
+    if commit is not None:
+        commit(mdp.startup_writes)
+
+    for op in mdp.term_ops:
+        if op.init is not None and op.init_after_startup:
+            call_init(mdp, op, state, op.init)
 
 
 def process_actions(mdp: MDP, state: MDPState, actions: ProxyArray) -> None:
@@ -46,6 +53,13 @@ def process_actions(mdp: MDP, state: MDPState, actions: ProxyArray) -> None:
     call = Call(state, actions=actions)
     for launch in mdp.launches.process_actions:
         launch(call)
+
+
+def actions_capturable(mdp: MDP) -> bool:
+    """Return whether a CUDA graph can capture :func:`process_actions` and :func:`apply_actions`, which run with the
+    physics: whether no action term runs on the host."""
+    launches = mdp.launches
+    return all(launch.capturable for launch in (*launches.process_actions, *launches.apply_actions))
 
 
 def apply_actions(mdp: MDP, state: MDPState, actions: ProxyArray) -> None:
@@ -63,11 +77,14 @@ def evaluate(mdp: MDP, state: MDPState, transition: Transition) -> None:
         launch(call)
 
 
-def reset(mdp: MDP, state: MDPState, mask: ProxyArray, commit: Callable[[], None] | None = None) -> None:
+def reset(
+    mdp: MDP, state: MDPState, mask: ProxyArray, commit: Callable[[frozenset[FieldSelector]], None] | None = None
+) -> None:
     """Reset the masked worlds: restart timers, run reset events, resample commands, then reset term state.
 
-    ``commit`` makes the scene see the writes of the reset events so far. It is called before every event that asks
-    for it, and tasks without such events need none. The caller commits the writes once more after the reset.
+    ``commit`` makes the scene see the scene fields it is given, those that the reset events wrote since the last
+    commit. It is called before every event that asks for it, and tasks without such events need none. The caller
+    commits :attr:`~.compiled.MDP.final_reset_writes` after the reset.
     """
     call = Call(state, mask=mask, commit=commit)
     for launch in mdp.launches.reset:

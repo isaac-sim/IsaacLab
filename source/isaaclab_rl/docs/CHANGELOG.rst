@@ -3,6 +3,23 @@ Changelog
 
 .. towncrier release notes start
 
+5.8.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added logging of MDP2 environments to the RSL-RL runner: once per iteration, it logs
+  :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs` in place of the logs of each step, and the images of
+  :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_images`.
+
+Fixed
+^^^^^
+
+* Fixed in-process training, playback and export runs leaving PyTorch determinism enabled for the caller after a
+  ``--deterministic`` run; the dispatcher now restores the caller's settings when the run returns.
+
+
 5.7.1 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~
 

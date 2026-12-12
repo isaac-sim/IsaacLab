@@ -39,3 +39,6 @@ class OvPhysxBackendCfg(BackendCfg):
 
     cooked_collider_cache_dir: str | None = DEFAULT_COOKED_COLLIDER_CACHE_DIR
     """Cooked-collider cache directory; every backend in a process must use the same one."""
+
+    ovd_recording_capable: bool | None = None
+    """Set process-wide OVD recording capability, or inherit the SDK setting with ``None``."""

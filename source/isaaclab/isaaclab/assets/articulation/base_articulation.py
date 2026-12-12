@@ -53,10 +53,10 @@ class BaseArticulation(AssetBase):
     An articulation is a collection of rigid bodies connected by joints. The joints can be either
     fixed or actuated. The joints can be of different types, such as revolute, prismatic, D-6, etc.
     However, the articulation class has currently been tested with revolute and prismatic joints.
-    The class supports both floating-base and fixed-base articulations. The type of articulation
-    is determined based on the root joint of the articulation. If the root joint is fixed, then
-    the articulation is considered a fixed-base system. Otherwise, it is considered a floating-base
-    system. This can be checked using the :attr:`Articulation.is_fixed_base` attribute.
+    The type of articulation is determined by its root joint. A fixed root joint makes a fixed-base
+    system, which :attr:`Articulation.is_fixed_base` reports, and a free root joint makes a floating-base
+    system. Some backends, such as Newton, also allow a root link jointed to the world by another joint,
+    such as the slider of a cart; such a root is neither. In every case, the root state reports the root link.
 
     For an asset to be considered an articulation, the root prim of the asset must have the
     `USD ArticulationRootAPI`_. This API is used to define the sub-tree of the articulation using
@@ -1100,6 +1100,18 @@ class BaseArticulation(AssetBase):
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
         raise NotImplementedError()
+
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate what the asset derives from the root and joint state of the masked worlds: its cached data,
+        and the kinematics, which the next forward recomputes.
+
+        This is the work that a state write skips with ``skip_forward``: after several such writes, one call does it
+        once for all of them.
+
+        Args:
+            env_mask: Environment mask. If None, then all the instances are invalidated. Shape is (num_instances,).
+        """
+        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not invalidate its state over a mask.")
 
     """
     Operations - Simulation Parameters Writers.
