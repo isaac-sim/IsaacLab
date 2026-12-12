@@ -26,6 +26,7 @@ from isaaclab_newton.envs.mdp import solver_fault
 from isaaclab_newton.physics import (
     FeatherstoneSolverCfg,
     KaminoPADMMSolverCfg,
+    MJWarpOverflowMonitorCfg,
     MJWarpSolver,
     MJWarpSolverCfg,
     MPMSolverCfg,
@@ -401,7 +402,6 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
         physics=NewtonCfg(
             solver_cfg=solver_cfg,
             use_cuda_graph=False,
-            debug_mode=isinstance(solver_cfg, MJWarpSolverCfg) and solver_cfg.use_mujoco_cpu,
         ),
     )
 
@@ -839,13 +839,13 @@ class _Requester:
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 @pytest.mark.parametrize("replay", [False, True], ids=["eager", "replay"])
-def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, replay: bool, caplog) -> None:
-    """Diagnostics survive consumer release and a clean final substep, eagerly and on the first replay."""
+def test_mjwarp_overflow_monitor_reports_nconmax(device: str, replay: bool, caplog) -> None:
+    """The monitor survives consumer release and a clean final substep, eagerly and on the first replay."""
     cfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=1, iterations=1, ls_iterations=1),
         collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=64),
         num_substeps=2,
-        debug_mode=True,
+        monitors=[MJWarpOverflowMonitorCfg(interval=1)],
     )
     with build_simulation_context(sim_cfg=SimulationCfg(dt=1.0 / 60.0, device=device, physics=cfg)) as sim:
         manager = sim.backend_manager
@@ -869,11 +869,11 @@ def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, replay: bool, cap
         assert manager.get_solver_observables() is None
         assert backend.solver_observables is None
 
-        with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.mjwarp_solver"):
+        with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.monitors"):
             if replay:
                 graph = manager.capture(lambda: sim.step(render=False))
                 assert sim.get_physics_step_count() == 0  # Recording does not advance time or inspect device data.
-                assert not caplog.records
+                assert not any("nconmax" in record.getMessage() for record in caplog.records)
                 wp.capture_launch(graph)
                 sim.after_replay(1)
             else:

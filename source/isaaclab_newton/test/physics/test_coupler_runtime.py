@@ -43,6 +43,7 @@ def _bind_coupler(builder: ModelBuilder, solver_cfg: CouplerProxyCfg | CouplerAd
         get_or_create_backend=lambda _: builder,
         get_clone_plan=lambda: SimpleNamespace(env_template="/Lab/Cells/Cell{}"),
         _prepare_newton_visualizer_for_capture=lambda: None,
+        get_physics_step_count=lambda: 0,
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(SimulationContext, "instance", lambda: manager._sim)

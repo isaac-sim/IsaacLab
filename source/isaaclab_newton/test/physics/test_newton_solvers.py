@@ -12,6 +12,7 @@ import logging
 from types import SimpleNamespace
 
 import isaaclab_newton.physics.mjwarp_solver as mjwarp_solver_module
+import isaaclab_newton.physics.monitors as monitors_module
 import newton
 import numpy as np
 import pytest
@@ -26,6 +27,7 @@ from isaaclab_newton.physics import (
     KaminoPADMMSolverCfg,
     KaminoSCCCfg,
     KaminoSCCSolverCfg,
+    MJWarpOverflowMonitorCfg,
     MJWarpSolver,
     MJWarpSolverCfg,
     MPMSolver,
@@ -37,6 +39,7 @@ from isaaclab_newton.physics import (
     VBDSolverCfg,
     XPBDSolverCfg,
 )
+from isaaclab_newton.physics.monitors import MJWarpOverflowMonitor
 from isaaclab_newton.physics.mpm_solver import _make_solver_config, implicit_mpm_solvers, mpm_supports_graph_capture
 from isaaclab_newton.physics.newton_builder import register_builder_attributes
 from isaaclab_newton.physics.newton_solver import solver_kwargs
@@ -250,37 +253,78 @@ def test_mujoco_cpu_reports_an_explicit_mode_instead_of_applying_it(caplog):
     assert any("already reproducible" in record.getMessage() for record in caplog.records)
 
 
-def test_mjwarp_reports_only_new_capacity_overflows(recorded_mujoco_kwargs, caplog) -> None:
+def test_monitor_configs_validate_policies_and_translate_debug_mode():
+    """Invalid policies and unsupported solvers fail validation; deprecated debug mode becomes default monitors."""
+    for invalid in (
+        MJWarpOverflowMonitorCfg(interval=0),
+        MJWarpOverflowMonitorCfg(action="ignore"),
+        NewtonCfg(solver_cfg=XPBDSolverCfg(), monitors=[MJWarpOverflowMonitorCfg()]),
+        NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_cpu=True), monitors=[MJWarpOverflowMonitorCfg()]),
+    ):
+        with pytest.raises(ValueError):
+            invalid.validate()
+    for solver_cfg, expected in ((MJWarpSolverCfg(), 1), (XPBDSolverCfg(), 0)):
+        cfg = NewtonCfg(solver_cfg=solver_cfg, debug_mode=True)
+        with pytest.warns(FutureWarning, match="debug_mode is deprecated"):
+            cfg.validate()
+        assert len(cfg.monitors) == expected
+    explicit = [MJWarpOverflowMonitorCfg(action="raise")]
+    cfg = NewtonCfg(debug_mode=True, monitors=explicit)
+    with pytest.warns(FutureWarning):
+        cfg.validate()
+    assert cfg.monitors == explicit
+
+
+def test_mjwarp_overflow_monitor_reports_only_new_capacity_overflows(caplog) -> None:
     """Name exhausted buffers once, count only newly affected worlds, and exclude iteration limits."""
     _, mujoco_warp = SolverMuJoCo.import_mujoco()
     limits = int(mujoco_warp.OverflowType.ITERATIONS | mujoco_warp.OverflowType.LS_ITERATIONS)
     nconmax = int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
     pipeline = int(SolverMuJoCo.OverflowBits.CONTACT_PIPELINE)
     constraints = int(mujoco_warp.OverflowType.NEFC | mujoco_warp.OverflowType.NJMAX_NNZ)
-    driver = MJWarpSolver(MJWarpSolverCfg(), None, wp.DeterministicMode.NOT_GUARANTEED)
-    driver.native.mjw_data = SimpleNamespace(solver_niter=wp.zeros(1, dtype=wp.int32, device="cpu"))
-    driver.native.mjw_model = SimpleNamespace(opt=SimpleNamespace(iterations=100))
-    driver.check_step(False)  # Must not read diagnostics outside debug mode.
-    driver.init_diagnostics(SimpleNamespace(overflow=wp.zeros(3, dtype=wp.int32, device="cpu")))
-    masks = driver._overflow
-    masks.assign(np.array([limits, 0, 0], dtype=np.int32))
-    with caplog.at_level(logging.WARNING, logger=mjwarp_solver_module.__name__):
-        driver.check_step(True)
-        assert not caplog.records
-        masks.assign(np.array([nconmax | limits, constraints, 0], dtype=np.int32))
-        driver.check_step(True)
-        driver.check_step(True)
+    masks = wp.zeros(3, dtype=wp.int32, device="cpu")
+    monitor = MJWarpOverflowMonitor(
+        MJWarpOverflowMonitorCfg(interval=1), SolverMuJoCo, SimpleNamespace(overflow=masks), 0
+    )
+    with caplog.at_level(logging.WARNING, logger=monitors_module.__name__):
+        for step, values in enumerate(
+            ([limits, 0, 0], [nconmax | limits, constraints, 0], [nconmax | limits, constraints, 0]), start=1
+        ):
+            masks.assign(np.array(values, dtype=np.int32))
+            monitor.sample(None, None, None, 0.01)
+            monitor.report(step)
         assert len(caplog.records) == 1
         first = caplog.records[0].getMessage()
         assert "nconmax" in first and "constraint rows (njmax)" in first and "njmax_nnz" in first
         assert "2 local worlds; global world: False" in first
         assert "iterations" not in first
         masks.assign(np.array([nconmax, pipeline, pipeline], dtype=np.int32))
-        driver.check_step(True)
+        monitor.sample(None, None, None, 0.01)
+        monitor.report(4)
     assert len(caplog.records) == 2
     second = caplog.records[1].getMessage()
     assert "rigid_contact_max" in second and "nconmax" not in second
     assert "1 local worlds; global world: True" in second
+
+
+def test_raising_monitor_reports_on_its_interval_and_when_flushed() -> None:
+    """A due report consumes the batch once, and a flush reports samples pending before the deadline."""
+    nconmax = int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
+    masks = wp.array([nconmax, 0], dtype=wp.int32, device="cpu")
+    cfg = MJWarpOverflowMonitorCfg(action="raise", interval=2)
+    monitor = MJWarpOverflowMonitor(cfg, SolverMuJoCo, SimpleNamespace(overflow=masks), 17)
+    monitor.sample(None, None, None, 0.01)
+    masks.zero_()
+    monitor.sample(None, None, None, 0.01)
+    monitor.report(18)
+    with pytest.raises(RuntimeError, match="nconmax"):
+        monitor.report(19)
+    monitor.report(21)
+    masks.fill_(nconmax)
+    monitor.sample(None, None, None, 0.01)
+    monitor.report(22)
+    with pytest.raises(RuntimeError, match="nconmax"):
+        monitor.flush()
 
 
 # ----- Kamino ------------------------------------------------------------------------------
@@ -636,7 +680,7 @@ def test_mpm_checks_sparse_grid_status():
     solver.check_sparse_grid_rebuild_status = lambda: calls.append("check")
 
     driver = solver_driver(MPMSolver, MPMSolverCfg(), solver)
-    driver.check_step(False)
+    driver.check_step()
 
     assert calls == ["check"]
 
