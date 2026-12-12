@@ -18,6 +18,7 @@ from isaaclab.utils.warp import ProxyArray
 from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_1d_mask, resolve_ids
 
 from isaaclab_newton.sim.spawners.mpm.mpm import _SIMULATION_POINTS_SUFFIX
+from isaaclab_newton.sim.spawners.mpm.streaming import StreamingMPMGridCfg, sample_particle_tile
 
 from .kernels import (
     compute_particle_state_w,
@@ -73,12 +74,33 @@ class MPMObject(BaseDeformableObject):
         """Number of particles generated for each environment instance."""
         return self._particles_per_object
 
+    @property
+    def streaming_pool(self):
+        """Newton's streaming pool of this object, or None without :attr:`MPMObjectCfg.streaming`.
+
+        The pool exists once the solver is initialized.
+        """
+        return self._streaming_pool
+
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
-        """Reset selected particle instances to their default particle state."""
+        """Reset selected particle instances to their default particle state.
+
+        A streaming pool forgets the sand it kept for the selected environments and places their pools anew.
+        """
         if env_mask is not None:
             self.write_nodal_state_to_sim_mask(self.data.default_nodal_state_w.warp, env_mask=env_mask)
         else:
             self.write_nodal_state_to_sim_index(self.data.default_nodal_state_w.warp, env_ids=env_ids, full_data=True)
+        if self._streaming_pool is not None:
+            # Newton's mask has one entry per environment and a last one for global entities.
+            selected = np.zeros(self._num_instances + 1, dtype=bool)
+            if env_mask is not None:
+                selected[:-1] = self._resolve_mask(env_mask).numpy()
+            elif env_ids is None or isinstance(env_ids, slice):
+                selected[:-1][slice(None) if env_ids is None else env_ids] = True
+            else:
+                selected[:-1][torch.as_tensor(env_ids).cpu().numpy()] = True
+            self._streaming_pool.reset(wp.array(selected, dtype=wp.bool, device=self.device))
 
     def write_data_to_sim(self):
         """No-op; MPM particle writes are applied immediately by write methods."""
@@ -247,6 +269,118 @@ class MPMObject(BaseDeformableObject):
         )
         self._create_buffers()
         self.update(0.0)
+        self._streaming_pool = None
+        if self.cfg.streaming is not None:
+            # The solver is built after the assets; the pool is created once it exists.
+            self._backend_manager.register_solver_init_callback(self._create_streaming_pool)
+
+    def _create_streaming_pool(self) -> None:
+        """Make the object's particles a pool that follows the anchor bodies of :attr:`MPMObjectCfg.streaming`.
+
+        The pool is recycled before every solver substep and its kinematic ring is pinned after every step;
+        both hooks are graph-safe and stay registered with the backend.
+
+        Raises:
+            RuntimeError: The Newton build has no particle streaming, or the scene does not have exactly one
+                implicit MPM solver.
+            ValueError: The solver holds other particles, an anchor body is missing or ambiguous, no shape
+                matches the surface prim path, a tile cache lacks its spawner, or Newton rejects the settings.
+        """
+        # Imported here because the physics package imports the assets.
+        from isaaclab_newton.physics.mpm_solver import implicit_mpm_solvers  # noqa: PLC0415
+
+        cfg = self.cfg.streaming
+        cfg.validate()
+        manager = self._backend_manager
+        backend = manager.backend
+        model = backend.model
+        solvers = implicit_mpm_solvers(backend.solver)
+        if len(solvers) != 1:
+            raise RuntimeError(f"A streaming pool needs exactly one implicit MPM solver; the scene has {len(solvers)}.")
+        solver = solvers[0]
+        if not hasattr(solver, "set_particle_streaming"):
+            raise RuntimeError("Particle streaming requires a Newton build that provides set_particle_streaming().")
+        if self._num_instances * self._particles_per_object != model.particle_count:
+            raise ValueError(
+                f"A streaming pool takes all particles of its solver, but '{self.cfg.prim_path}' holds"
+                f" {self._num_instances * self._particles_per_object} of {model.particle_count}."
+            )
+        # A coupled solver steps the pool's particles in one of its entries; the pool reads that entry's state.
+        coupled = solver is not backend.solver
+        state = backend.state_0
+        if coupled:
+            entry = next(name for name in backend.solver.entry_names() if backend.solver.solver(name) is solver)
+            state = backend.solver.entry_state(entry, phase="input")
+
+        names = [cfg.tracked_body_names] if isinstance(cfg.tracked_body_names, str) else list(cfg.tracked_body_names)
+        cache = None
+        if cfg.particle_cache is None:
+            if len(names) != 1:
+                raise ValueError("A streaming pool without a tile cache follows exactly one anchor body.")
+            body_indices = self._world_body_indices(model, names[0])
+        else:
+            if not isinstance(self.cfg.spawn, StreamingMPMGridCfg):
+                raise ValueError("A tile cache needs particles spawned with StreamingMPMGridCfg.")
+            # One row per environment, one column per anchor.
+            body_indices = list(zip(*(self._world_body_indices(model, name) for name in names), strict=True))
+            template, _, radius = sample_particle_tile(self.cfg.spawn)
+            cache = {
+                "depth": self.cfg.spawn.upper[2] - self.cfg.spawn.lower[2],
+                "tile_template": template,
+                "tile_radius": radius,
+                "max_cached_particles_per_world": cfg.particle_cache.max_cached_particles_per_env,
+                "max_visited_tiles_per_world": cfg.particle_cache.max_visited_tiles_per_env,
+                "settle_time_s": cfg.particle_cache.settle_time_s,
+                "settle_speed": cfg.particle_cache.settle_speed,
+                "settle_dt": backend.solver_dt,
+            }
+            if cfg.particle_cache.cache_property is not None:
+                cache["cache_property"] = list(cfg.particle_cache.cache_property)
+        surface_shapes = [
+            index for index, label in enumerate(model.shape_label) if re.fullmatch(cfg.surface_prim_path, label)
+        ]
+        if not surface_shapes:
+            raise ValueError(f"StreamingCfg.surface_prim_path matches no collision shape: {cfg.surface_prim_path!r}.")
+        # The pools start at the environment origins, on the surface at the object's spawn height.
+        plan = self._sim.get_clone_plan()
+        origins = np.zeros((self._num_instances, 3), dtype=np.float32)
+        if plan is not None and plan.positions is not None:
+            origins[:] = np.asarray(plan.positions, dtype=np.float32)
+        backend.invalidate_graph()
+        pool = solver.set_particle_streaming(
+            state,
+            body_indices=body_indices,
+            size=cfg.patch_size,
+            margin=cfg.patch_margin,
+            tile_size=cfg.tile_size,
+            surface_shapes=surface_shapes,
+            world_origins=origins,
+            spawn_heights=origins[:, 2] + self.cfg.init_state.pos[2],
+            model=model if coupled else None,
+            particle_cache=cache,
+        )
+        # Place the initial pools before the first step, then recycle inside the captured step.
+        pool.update(backend.state_0)
+        pool.check_status()
+        manager.register_state_force_callback(pool.update)
+        manager.register_post_step_callback(lambda: pool.post_step(manager.backend.state_0))
+        self._streaming_pool = pool
+
+    @staticmethod
+    def _world_body_indices(model, name: str) -> list[int]:
+        """Return the one body with this leaf name in each world, ordered by world."""
+        body_worlds = model.body_world.numpy()
+        indices = []
+        for world in range(model.world_count):
+            matches = [
+                index
+                for index, label in enumerate(model.body_label)
+                if body_worlds[index] == world and label and label.rsplit("/", 1)[-1] == name
+            ]
+            if len(matches) != 1:
+                raise ValueError(f"Expected one {name!r} body in environment {world}, got {matches}.")
+            indices.append(matches[0])
+        return indices
 
     def _create_buffers(self):
         self._ALL_INDICES = wp.array(np.arange(self._num_instances, dtype=np.int32), device=self.device)
