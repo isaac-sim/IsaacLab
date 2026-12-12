@@ -129,6 +129,9 @@ class RigStep:
 class _Camera:
     """The parts of a foveated camera a rig gaze action uses, which counts its gaze writes as the camera does."""
 
+    turns_pose_by_gaze = False
+    """Like Isaac RTX, the stand-in writes the gaze when it is set, so hybrid gaze does not make it hold the gaze."""
+
     def __init__(self, mount: torch.Tensor):
         self.gaze_angles = ProxyArray(wp.zeros(1, dtype=wp.vec2f, device="cpu"))
         self.mount = ProxyArray(wp.from_torch(mount.contiguous(), dtype=wp.quatf))

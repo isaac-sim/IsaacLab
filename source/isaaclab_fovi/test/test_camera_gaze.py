@@ -39,6 +39,7 @@ from isaaclab.utils.math import (
     convert_camera_frame_orientation_convention,
     create_rotation_matrix_from_view,
     matrix_from_quat,
+    quat_apply,
     quat_from_matrix,
     quat_mul,
 )
@@ -317,6 +318,41 @@ def test_pose_update_records_the_mount_before_the_gaze() -> None:
     camera.orientation[0] = mount[0]
     camera._apply_gaze_pose([0])
     torch.testing.assert_close(camera.orientation[1], untouched)
+
+
+def test_a_holding_camera_keeps_its_line_of_sight_while_its_mount_turns(monkeypatch) -> None:
+    """A camera that holds its gaze, as hybrid gaze makes it, re-aims the stored gaze in each pose update, so a mount
+    turning between gaze writes leaves the world line of sight where the last write put it."""
+    camera = GazeHarness()
+    camera._gaze_pose_reads_angles = True
+    mount = torch.nn.functional.normalize(torch.tensor([[0.2, -0.4, 0.1, 0.9], [0.0, 0.3, -0.5, 0.6]]), dim=-1)
+    base = [mount]
+
+    def pose_update() -> None:
+        # A pose update reads the mount's world orientation, then turns it by the gaze.
+        camera.orientation.copy_(base[0])
+        camera._apply_gaze_pose()
+
+    def sight() -> torch.Tensor:
+        tilt, pan = camera.gaze_angles.torch.deg2rad().unbind(-1)
+        local = torch.stack((-tilt.cos() * pan.sin(), -tilt.sin(), tilt.cos() * pan.cos()), -1)
+        return quat_apply(camera.mount_quat_w_ros.torch, local)
+
+    monkeypatch.setattr(camera, "update_mount", lambda: (pose_update(), camera.mount_quat_w_ros)[1])
+    camera.holds_gaze = True
+    camera.set_gaze_angles(torch.tensor([[6.0, -11.0], [-9.0, 17.0]]))
+    held, angles = sight(), camera.gaze_angles.torch.clone()
+    # The mount turns 10 degrees about the world's vertical, as a head turning on its neck.
+    turn = torch.tensor([[0.0, 0.0, math.sin(math.radians(5)), math.cos(math.radians(5))]]).expand(2, -1)
+    base[0] = quat_mul(turn, mount)
+    pose_update()
+    torch.testing.assert_close(sight(), held, atol=1e-5, rtol=0)
+    assert not torch.allclose(camera.gaze_angles.torch, angles, atol=1.0)
+    # Without the hold, the mount carries the line of sight with it.
+    camera.holds_gaze = False
+    base[0] = mount
+    pose_update()
+    assert not torch.allclose(sight(), held, atol=1e-2)
 
 
 @pytest.mark.parametrize("device", CUDA)
