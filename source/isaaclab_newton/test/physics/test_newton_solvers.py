@@ -542,8 +542,9 @@ def test_mpm_solver_accepts_convex_hull_colliders():
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, device):
-    """Collision fragments reach every cloned shape before solver preparation; rigid contacts stay independent."""
-    from isaaclab_newton.sim.schemas import MPMCollisionCfg, NewtonCollisionCfg
+    """Collision fragments and roles reach every cloned shape before solver preparation; rigid contacts stay
+    independent."""
+    from isaaclab_newton.sim.schemas import MPMCollisionCfg, NewtonCollisionCfg, NewtonCollisionRolesCfg
 
     from pxr import Usd, UsdGeom, UsdPhysics
 
@@ -565,7 +566,9 @@ def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, de
         f"{root_path}/.*/.*", [NewtonCollisionCfg(contact_margin=0.013, contact_gap=0.017)], stage=stage
     )
     foot_cfg = MPMCollisionCfg(margin=0.02, friction=0.3, adhesion=250.0, projection_threshold=0.004)
-    apply_collision_properties(f"{root_path}/foot/.*", [foot_cfg], stage=stage)
+    # The foot touches only the media, like a container mesh; the shin keeps Newton's default roles.
+    foot_roles = NewtonCollisionRolesCfg(collide_shapes=False)
+    apply_collision_properties(f"{root_path}/foot/.*", [foot_cfg, foot_roles], stage=stage)
     toe_cfg = MPMCollisionCfg(margin=0.0, friction=0.0)
     apply_collision_properties(f"{root_path}/foot/toe", [toe_cfg], stage=stage)
     # Unset fields must preserve the authored values and the shin's fallbacks to its rigid shape and Newton.
@@ -588,11 +591,15 @@ def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, de
     )
     # Replication must produce complete collision properties, without any solver preparation.
     names = ("margin", "friction", "adhesion", "projection_threshold")
+    roles = newton.ShapeFlags.COLLIDE_SHAPES | newton.ShapeFlags.COLLIDE_PARTICLES
     for env_id in (0, 1):
         for shape, expected in (("sole", (0.02, 0.3, 250.0, 0.004)), ("toe", (0.0, 0.0, 250.0, 0.004))):
             index = builder.shape_label.index(f"/World/envs/env_{env_id}/Robot/foot/{shape}")
             for name, value in zip(names, expected):
                 assert builder.custom_attributes[f"mpm:collider_{name}"].values[index].value == pytest.approx(value)
+            assert builder.shape_flags[index] & roles == newton.ShapeFlags.COLLIDE_PARTICLES
+        shin = builder.shape_label.index(f"/World/envs/env_{env_id}/Robot/shin/shape")
+        assert builder.shape_flags[shin] & roles == roles
     builder.add_particles(
         pos=[(0.0, 0.0, 0.1)],
         vel=[(0.0, 0.0, 0.0)],
