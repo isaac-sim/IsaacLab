@@ -84,6 +84,15 @@ class OVRTXRendererCfg(RendererCfg):
     _minimal_only: bool = False
     """Derived at launch from all declared consumers; undeclared consumers retain all modes by default."""
 
+    initial_max_envs_per_render_product: int | None = None
+    """Initial environment limit per camera render product in automatic split mode.
+
+    Use a positive integer to start large tiled cameras with smaller render products and lower
+    first-frame GPU memory. The automatic search can still try smaller groups if a frame fails.
+    With ``None``, the search starts with all environments in one render product. An explicit
+    integer or ``all`` in ``ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT`` overrides this field.
+    """
+
     async_rendering: bool = False
     """Trade one capture of camera latency for pipelined rendering. Defaults to False (synchronous).
 
