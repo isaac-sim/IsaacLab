@@ -708,7 +708,7 @@ def test_windows_timeout_keeps_output_and_kills_the_process_tree(monkeypatch, tm
     """A timeout on Windows must keep what the test printed before it hung and kill what it started.
 
     Windows has no process groups, so ``taskkill /T`` is the only thing that reaches a process the test
-    launched, such as Kit.
+    launched, such as a renderer.
     """
     orchestrator = _load_orchestrator_module()
     monkeypatch.setattr(orchestrator, "_capture_system_diagnostics", lambda: "")

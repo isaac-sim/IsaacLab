@@ -20,20 +20,18 @@ parser = argparse.ArgumentParser(description="Keyboard control for Isaac Lab Pic
 parser.add_argument("--num_envs", type=int, default=32, help="Number of environments to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-# surface grippers only run on CPU, and the launcher applies --device to the environment
-parser.set_defaults(visualizer=["newton"], device="cpu")
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
-from isaaclab_isaacsim.assets import SurfaceGripperCfg
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_newton.physics import NewtonCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
+from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg, SurfaceGripperCfg
 from isaaclab.envs import DirectRLEnv, DirectRLEnvCfg
 from isaaclab.markers import SPHERE_MARKER_CFG
 from isaaclab.scene import InteractiveSceneCfg
@@ -62,13 +60,8 @@ class PickAndPlaceSceneCfg(InteractiveSceneCfg):
         init_state=RigidObjectCfg.InitialStateCfg(),
     )
 
-    # Surface Gripper, the prim_expr need to point to a unique surface gripper per environment.
     gripper = SurfaceGripperCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/picker_head/SurfaceGripper",
-        max_grip_distance=0.1,
-        shear_force_limit=500.0,
-        coaxial_force_limit=500.0,
-        retry_interval=0.2,
+        prim_path="{ENV_REGEX_NS}/Robot/picker_head", target_prim_path="{ENV_REGEX_NS}/Robot/Cube"
     )
     ground: AssetBaseCfg = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     light: AssetBaseCfg = AssetBaseCfg(
@@ -92,15 +85,10 @@ class PickAndPlaceEnvCfg(DirectRLEnvCfg):
     observation_space = 9
     state_space = 0
 
-    # Simulation cfg. Surface grippers are currently only supported on CPU.
-    # Surface grippers also require scene query support to function.
     sim: SimulationCfg = SimulationCfg(
         dt=1 / 60,
-        device="cpu",
-        physics=PhysxCfg(),
+        physics=NewtonCfg(),
         render_interval=decimation,
-        use_fabric=True,
-        enable_scene_query_support=True,
         visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg()),
     )
     debug_vis = True

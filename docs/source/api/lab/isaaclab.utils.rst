@@ -347,16 +347,3 @@ so callers must not retain a scratch result across another resolution using the 
 
 .. automodule:: isaaclab.utils.warp.memory
    :members:
-
-Warp Fabric kernels
-^^^^^^^^^^^^^^^^^^^
-
-Warp kernels for reading and writing Fabric ``Matrix4d`` attributes
-(``omni:fabric:worldMatrix`` / ``omni:fabric:localMatrix``) via
-:class:`wp.fabricarray` and :class:`wp.indexedfabricarray`. Used by
-:class:`~isaaclab_isaacsim.sim.views.FabricFrameView` to keep child world and
-local matrices consistent without round-tripping through USD.
-
-.. automodule:: isaaclab.utils.warp.fabric
-   :members:
-   :show-inheritance:

@@ -20,7 +20,6 @@ import torch
 
 import isaaclab.sim as sim_utils
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
-from isaaclab.utils.version import has_kit
 
 logger = logging.getLogger(__name__)
 
@@ -311,10 +310,3 @@ class KitVisualizationMarkers:
                     type_to_create_if_not_exist=Sdf.ValueTypeNames.Bool,
                 )
             all_prims += child_prim.GetChildren()
-
-        # Remove any remaining physics on the markers because they are only for
-        # visualization.
-        if has_kit():
-            import omni.physx.scripts.utils as physx_utils  # noqa: PLC0415
-
-            physx_utils.removeRigidBodySubtree(prim)

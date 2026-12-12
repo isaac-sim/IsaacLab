@@ -9,7 +9,7 @@ Use :class:`controllers.DifferentialIKController` to command an end-effector pos
 and compute joint position targets. This is useful for reaching and teleoperation,
 where specifying a hand pose is often easier than choosing each joint angle.
 
-This tutorial uses OvPhysX and the Newton RTX visualizer. Install the ``ov`` extra; Isaac Sim is not required.
+This tutorial uses OvPhysX and the Newton RTX visualizer. Install the ``ov`` extra.
 For controller selection and the control-loop walkthrough, see
 :doc:`../concepts/motion_generators`.
 

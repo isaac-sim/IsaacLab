@@ -13,13 +13,12 @@ from ...utils.backend_utils import FactoryBase
 from .base_contact_sensor_data import BaseContactSensorData
 
 if TYPE_CHECKING:
-    from isaaclab_isaacsim.sensors.contact_sensor import ContactSensorData as PhysXContactSensorData
     from isaaclab_newton.sensors.contact_sensor.contact_sensor_data import ContactSensorData as NewtonContactSensorData
 
 
 class ContactSensorData(FactoryBase, BaseContactSensorData):
     """Factory for creating contact sensor data instances."""
 
-    def __new__(cls, *args, **kwargs) -> BaseContactSensorData | PhysXContactSensorData | NewtonContactSensorData:
+    def __new__(cls, *args, **kwargs) -> BaseContactSensorData | NewtonContactSensorData:
         """Create a new instance of a contact sensor data based on the backend."""
         return super().__new__(cls, *args, **kwargs)

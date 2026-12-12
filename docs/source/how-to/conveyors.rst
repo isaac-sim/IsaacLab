@@ -32,7 +32,7 @@ Close the conveyor and scene before tearing down the simulation.
       :language: python
       :linenos:
 
-See :ref:`tutorial-interact-surface-gripper` for backend-specific gripper configuration.
+See :ref:`tutorial-interact-surface-gripper` for gripper configuration.
 
 Configuring a controller
 ------------------------

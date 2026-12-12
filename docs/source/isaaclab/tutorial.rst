@@ -79,8 +79,7 @@ Navigate the tutorial
 ---------------------
 
 You need Python 3.12, `uv <https://docs.astral.sh/uv/>`__, Git with `Git LFS <https://git-lfs.com/>`__, and an
-NVIDIA GPU on Linux or Windows. The tutorial uses Newton with the MJWarp solver, so it does not require the Isaac Sim
-application. Review the :ref:`system requirements <installation-system-requirements>` before starting.
+NVIDIA GPU on Linux or Windows. The tutorial uses Newton with the MJWarp solver. Review the :ref:`system requirements <installation-system-requirements>` before starting.
 
 Every command on this page is a single line, so it runs unchanged in bash, PowerShell, and Command Prompt.
 

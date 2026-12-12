@@ -20,7 +20,7 @@ command (if any) maps onto its target.
 
 This module imports only the standard library and Isaac Lab's config utilities;
 it must stay free of ``import newton`` so action/env configs remain importable
-before Kit has launched. Matching runtime implementations live in
+before the simulation has launched. Matching runtime implementations live in
 :mod:`isaaclab_newton.controllers.ik.newton_ik_objectives`.
 """
 

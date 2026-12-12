@@ -1653,7 +1653,7 @@ _STREAMING_NEWTON_GL_PANEL_KEY = "Streaming View"
 _STREAMING_NEWTON_GL_WINDOW_TITLE = "Newton Visualizer"
 # The Galbot task's config module imports isaaclab_teleop (stack_joint_pos_env_cfg.py); "mimic"
 # is the lightest extra providing it without the heavier full "teleop" extra's deps.
-_STREAMING_NEWTON_GL_UV_EXTRAS = "isaacsim,rerun,viser,rsl-rl,ov,video,mimic"
+_STREAMING_NEWTON_GL_UV_EXTRAS = "rerun,viser,rsl-rl,ov,video,mimic"
 
 
 def _streaming_step_for(env, seconds: float) -> None:

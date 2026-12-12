@@ -17,10 +17,6 @@ from typing import Any, ClassVar
 import gymnasium as gym
 import numpy as np
 import torch
-
-# import omni.kit.app
-# import omni.log
-# import omni.physx
 import warp as wp
 
 from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
@@ -36,10 +32,6 @@ from isaaclab.utils.seed import configure_seed
 from isaaclab.utils.timer import Timer
 
 from isaaclab_experimental.deprecated.utils.warp_graph_cache import WarpGraphCache
-
-# from isaacsim.core.simulation_manager import SimulationManager
-# from isaacsim.core.version import get_version
-
 
 # import logger
 logger = logging.getLogger(__name__)
@@ -563,14 +555,6 @@ class DirectRLEnvWarp(DirectRLEnv):
             if self.cfg.events:
                 del self.event_manager
             del self.scene
-
-            # # clear callbacks and instance
-            # if float(".".join(get_version()[2])) >= 5:
-            #     if self.cfg.sim.create_stage_in_memory:
-            #         # detach physx stage
-            #         omni.physx.get_physx_simulation_interface().detach_stage()
-            #         self.sim.stop()
-            #         self.sim.clear()
 
             # self.sim.clear_all_callbacks()
             self.sim.clear_instance()

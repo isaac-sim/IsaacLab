@@ -85,7 +85,6 @@ from ._ovxr_runtime import (
     close_teleop_resources,
     hold_teleop_frame,
     pace_ovxr_control_loop,
-    requires_hard_sim_reset,
     warn_rejected_teleop_frame,
 )
 
@@ -132,8 +131,8 @@ def _build_parser() -> argparse.ArgumentParser:
         default=True,
         help=(
             "Call env.sim.reset() before the initial episode and between recording attempts."
-            " Use --no-reset_sim_buffer_each_episode to preserve simulation buffers. With --ovxr, kitless"
-            " physics keeps its simulator, as in MCAP replay."
+            " Use --no-reset_sim_buffer_each_episode to preserve simulation buffers. With --ovxr, physics"
+            " keeps its simulator, as in MCAP replay."
         ),
     )
     parser.add_argument(
@@ -388,9 +387,9 @@ def create_environment_config(
     if isinstance(teleop_cfg, IsaacTeleopCfg):
         if args_cli.using_ovxr or teleop_cfg.prepare_environment is not None:
             # Resolve automatic backend choices that the preparation hook depends on.
-            configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
+            configs = validate_launch(env_cfg, vars(args_cli).copy())
             if args_cli.using_ovxr:
-                reject_ovxr_runtime_conflicts(configs, kit_sources)
+                reject_ovxr_runtime_conflicts(configs)
         # Preparation may select the task's action policy, which the recording loop applies.
         if teleop_cfg.prepare_environment is not None:
             teleop_cfg.prepare_environment(env_cfg)
@@ -470,15 +469,13 @@ def process_success_condition(env: gym.Env, success_term: object | None, success
     return success_step_count, False
 
 
-def _reset_sim_buffer(env: gym.Env) -> bool:
+def _reset_sim_buffer() -> bool:
     """Return whether to rebuild the simulator before a recording attempt.
 
-    With ``--ovxr`` this follows the replay agent: kitless physics keeps its solver and the stage
-    leased to the XR render worker.
+    With ``--ovxr`` this follows the replay agent: physics keeps its solver and the stage leased to
+    the XR render worker.
     """
-    return args_cli.reset_sim_buffer_each_episode and (
-        not args_cli.using_ovxr or requires_hard_sim_reset(env.scene.physics_backend)
-    )
+    return args_cli.reset_sim_buffer_each_episode and not args_cli.using_ovxr
 
 
 def handle_reset(
@@ -505,7 +502,7 @@ def handle_reset(
         Reset success step count (0).
     """
     print("Resetting environment...")
-    if _reset_sim_buffer(env):
+    if _reset_sim_buffer():
         env.sim.reset()
     env.recorder_manager.reset()
     env.reset()
@@ -676,7 +673,7 @@ def run_simulation_loop(  # noqa: C901
         nonlocal running_recording_instance, label_text, skipped_tracking_frames
 
         # Reset before starting
-        if _reset_sim_buffer(env):
+        if _reset_sim_buffer():
             env.sim.reset()
         env.reset()
         teleop_interface.reset()

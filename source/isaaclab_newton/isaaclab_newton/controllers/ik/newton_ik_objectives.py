@@ -15,7 +15,7 @@ a numeric :attr:`~NewtonIKPoseObjective.command_code` / relative flag, a Warp
 these directly into a Warp kernel; nothing here touches Torch.
 
 Importing this module pulls ``newton`` (and ``pxr``), so it is loaded lazily via
-the package ``lazy_export`` only after Kit has launched. Custom objectives
+the package ``lazy_export`` only after the simulation has launched. Custom objectives
 integrate by subclassing :class:`NewtonIKObjective`, taking ``(cfg, ctx)`` in
 ``__init__`` -- pulling only the :class:`NewtonIKBuildContext` fields they need --
 and populating :attr:`NewtonIKObjective.solver_objectives`.

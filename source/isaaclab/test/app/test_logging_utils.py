@@ -64,21 +64,13 @@ def test_console_handlers_print_isaaclab_info_and_all_warnings(monkeypatch, caps
     assert err == "[WARNING]: careful\n"
 
 
-@pytest.mark.parametrize("other_handler_first", [True, False], ids=["user_config", "kit_bridge"])
-def test_other_handler_prints_warnings_once(monkeypatch, capsys, other_handler_first):
-    """When another handler prints warnings, the stderr fallback is not added (or is removed) to avoid duplicates."""
+def test_other_handler_prints_warnings_once(monkeypatch, capsys):
+    """When another handler prints warnings, the stderr fallback is not added to avoid duplicates."""
     with _isolated_root(monkeypatch) as root:
         other = logging.StreamHandler(sys.stderr)
         other.setFormatter(logging.Formatter("other: %(message)s"))
-        if other_handler_first:
-            root.addHandler(other)
-            logging_utils.configure_console_logging()
-        else:
-            # Kit flow: configured before Kit starts, then Kit's log bridge appears
-            logging_utils.configure_console_logging()
-            root.addHandler(other)
-            logging_utils.apply_python_logging_level(logging.WARNING)
-            logging_utils.ensure_console_handlers(logging.WARNING, fallback=False)
+        root.addHandler(other)
+        logging_utils.configure_console_logging()
 
         logging.getLogger("isaaclab.envs").info("env created")
         logging.getLogger("third_party").warning("careful")

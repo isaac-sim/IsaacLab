@@ -276,9 +276,9 @@ Visualizer Overview
       **RTX rendering**
 
       The **Renderer** selector in the Rendering Options section switches the main view to the OVRTX path tracer for
-      photorealistic rendering without a Kit process. It is available when the scene has the OVRTX viewer camera, which
+      photorealistic rendering. It is available when the scene has the OVRTX viewer camera, which
       is off by default because it adds startup time and some frame time. Launch with ``--viz newton_rtx`` (or set
-      ``NewtonGLBackendCfg(rtx_camera=True)``) to add it (``ovrtx`` installed, physics not Kit-based PhysX); without it
+      ``NewtonGLBackendCfg(rtx_camera=True)``) to add it (requires ``ovrtx``); without it
       the selector is greyed out and says how to enable it. Set
       ``NewtonGLBackendCfg(initial_renderer="rtx")`` to start in RTX. RTX rendering is slightly slower than OpenGL.
 
@@ -294,13 +294,6 @@ Visualizer Overview
       the RTX view of a windowed Newton visualizer, and picking draws the drag arrow there. Joint, contact, spring,
       center-of-mass, and inertia overlays are drawn in the RTX view too; the collision, visual, edge, and wireframe
       overlays apply to the OpenGL view only.
-
-      .. warning::
-
-         OVRTX is a kitless renderer and cannot be used in the same process as Kit
-         (for example, Isaac Sim PhysX). ``presets=ovphysx`` is itself kitless and works fine with
-         RTX rendering. Use ``presets=newton_mjwarp`` or ``presets=ovphysx`` with
-         ``--viz newton``, or switch to ``--viz viser`` or ``--viz rerun``.
 
       .. dropdown:: NewtonGLBackendCfg source
          :icon: code
@@ -917,14 +910,6 @@ scene lights for an unlit scene, and set ``InteractiveSceneCfg.env_spacing`` for
 Particle color overrides and rigid-body picking remain GL-only. Viser uses a single ambient light
 with no directional key light, so scenes tend to look darker and flatter than the other backends.
 Rerun uses fixed built-in viewer shading with no scene-driven lighting.
-
-**Newton RTX rendering: incompatible with Kit**
-
-Starting Newton in RTX (``initial_renderer="rtx"``) raises a ``RuntimeError`` at startup if the active physics backend is
-Isaac Sim PhysX (``PhysxCfg``), since OVRTX is a kitless renderer and cannot share
-a process with Kit. ``presets=ovphysx`` is itself kitless and remains supported. Use
-``presets=newton_mjwarp,ovrtx`` or ``presets=ovphysx,ovrtx`` with ``--viz newton``, or switch
-to ``--viz viser``.
 
 **Rerun: large environment performance**
 

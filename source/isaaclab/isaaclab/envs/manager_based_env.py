@@ -187,12 +187,7 @@ class ManagerBasedEnv:
         # counter for simulation steps
         self._sim_step_counter = 0
 
-        # -- controls camera/Kit rendering in step().
-        # When False, the Kit app loop (app.update()) and camera/RTX sensor updates are
-        # skipped, but standalone visualizers (Newton, Rerun, Viser) continue to update.
-        # This is because Kit bundles camera rendering with its app loop and the two
-        # cannot be separated.  Non-Kit visualizers have independent step() methods
-        # that do not trigger camera or GUI updates, so they remain active.
+        # -- when False, step() skips post-reset re-renders of RTX sensors.
         self.render_enabled: bool = True
 
         # allocate dictionary to store metrics
@@ -554,17 +549,6 @@ class ManagerBasedEnv:
         simulation steps per environment step) and the :attr:`ManagerBasedEnvCfg.sim.dt` (physics time-step).
         Based on these parameters, the environment time-step is computed as the product of the two.
 
-        Rendering can be controlled per-step via :attr:`render_enabled`.
-
-        When ``render_enabled`` is False:
-
-        - The Kit app loop (``app.update()``) is **skipped**, which also disables
-          camera/RTX sensor rendering and GUI viewport updates.  Kit bundles these
-          operations together, so they cannot be separated.
-        - Standalone visualizers (Newton, Rerun, Viser) **continue to update**
-          normally because their ``step()`` methods are independent of the Kit
-          app loop.
-
         Args:
             action: The actions to apply on the environment. Shape is (num_envs, action_dim).
 
@@ -589,9 +573,8 @@ class ManagerBasedEnv:
                 self.action_manager.apply_action()
                 self.scene.write_data_to_sim()
             self.sim.step(render=False)
-            # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render(skip_app_pumping=not self.render_enabled)
+                self.sim.render()
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step: step interval event

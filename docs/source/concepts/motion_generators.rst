@@ -53,8 +53,7 @@ motion along its surface while maintaining a force normal to it.
 
 The :doc:`IK walkthrough <../how-to/run_diff_ik>` and
 :doc:`OSC walkthrough <../how-to/run_osc>` provide complete scenes, state extraction,
-and runnable demonstrations. Both tutorial scripts use Isaac Sim PhysX and require
-an Isaac Sim installation.
+and runnable demonstrations. Both tutorial scripts use OvPhysX and require the ``ov`` extra.
 
 .. grid:: 1 1 2 2
    :gutter: 2

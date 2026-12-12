@@ -61,7 +61,6 @@ def simulation(monkeypatch):
     sim.get_clone_plan = lambda: sim.plan
     sim.set_clone_plan = lambda plan: setattr(sim, "plan", plan)
     monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
-    monkeypatch.setattr(replicate_session, "has_kit", lambda: False)
     return sim
 
 
@@ -294,9 +293,9 @@ def test_multi_spawner_creates_concrete_asset_prototypes(simulation, unused_vari
 
 
 @pytest.mark.parametrize("env_template", ["/World/envs/env_{}", "/World/envs/env_{}_robot/Scene"])
-def test_usd_replicate_orders_environments_by_index(simulation, monkeypatch, env_template):
+def test_usd_replicate_orders_environments_by_index(simulation, env_template):
     """Simulation views follow stage child order, which must match environment indices."""
-    monkeypatch.setattr(replicate_session, "has_kit", lambda: True)
+    simulation.render_context.clone_contexts.add(UsdReplicateContext)
     for name in ("aux_a", "aux_b"):
         UsdGeom.Xform.Define(simulation.stage, f"/World/envs/{name}")
     parent = simulation.stage.GetPrimAtPath("/World/envs")

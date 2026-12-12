@@ -31,7 +31,6 @@ from ..utils import instantiate
 from ..utils.device import reserve_cuda_graph_memory
 from ..utils.images import resolve_display_channels, sensor_key_for_gt_type
 from ..utils.string import clear_resolve_matching_names_cache, string_to_callable
-from ..utils.version import has_kit
 from ..visualizers.base_visualizer import BaseVisualizer
 from ..visualizers.image_view import ImageView
 from ..visualizers.visualizer_cfg import (
@@ -135,7 +134,6 @@ class SimulationContext:
         self.clone_contexts: dict[type[cloner.ReplicateContext], cloner.ReplicateContext] = {}
         """Clone-context instances registered by type before plan dispatch; not native resource owners."""
 
-        use_isaac_sim = has_kit()
         if self.cfg.physics is None:
             self.cfg.physics = NewtonCfg()
         elif not isinstance(self.cfg.physics, PhysicsCfg):
@@ -166,12 +164,6 @@ class SimulationContext:
         # Set as current stage in thread-local context for get_current_stage()
         stage_utils._context.stage = self.stage
 
-        if use_isaac_sim:
-            from isaaclab_isaacsim.app.kit_stage import KitStageBackendCfg  # noqa: PLC0415
-
-            # Kit extensions (PhysX views, articulations, the viewport) find the stage through Kit's USD context
-            self.get_or_create_backend(KitStageBackendCfg(stage=self.stage))
-
         # Acquire settings interface (SettingsManager: standalone dict or Omniverse when available)
         self.settings = get_settings_manager()
         self.cfg.visualizer_cfgs = migrate_visualizer_cfgs(self.cfg.visualizer_cfgs, self.cfg.default_visualizer_cfg)
@@ -185,13 +177,9 @@ class SimulationContext:
         # Initialize USD physics scene and physics manager
         self._init_usd_physics_scene()
 
-        # Normalize "cuda" -> "cuda:<id>" now that the USD physics scene is initialized
-        # and /physics/cudaDevice is available. Update cfg.device in-place so all
-        # downstream code (physics backends, assets, sensors) sees a consistent value.
-        if "cuda" in self.cfg.device and ":" not in self.cfg.device:
-            cuda_device = self.get_setting("/physics/cudaDevice")
-            device_id = max(0, int(cuda_device) if cuda_device is not None else 0)
-            self.cfg.device = f"cuda:{device_id}"
+        # Update cfg.device in-place so all downstream code (physics backends, assets, sensors) sees "cuda:0".
+        if self.cfg.device == "cuda":
+            self.cfg.device = "cuda:0"
 
         # Select the process device before constructing any physics, rendering, or visualization backend.
         if "cuda" in self.cfg.device:
@@ -232,9 +220,6 @@ class SimulationContext:
         # cameras rather than inheriting a stale True from a previously torn-down simulation. RTX
         # cameras created for this instance re-set it to True before it is read.
         self.set_setting("/isaaclab/render/rtx_sensors", False)
-        # Preserve rendering initialization, then avoid continuous Fabric synchronization when
-        # the only visualizer is used for on-demand headless capture.
-        self.set_setting("/physics/fabricUpdateTransformations", self.is_rendering)
         # Set by camera sensors, which draw visual-only geometry regardless of renderer backend.
         self._visual_shapes_required = False
         self._pending_camera_view: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
@@ -371,7 +356,7 @@ class SimulationContext:
     def is_rendering(self) -> bool:
         """Returns whether *continuous* rendering is active (GUI, RTX sensors, or visualizers).
 
-        This drives the per-step render/Kit-pump loop, so it deliberately excludes headless
+        This drives the per-step render loop, so it deliberately excludes headless
         offscreen rendering (``--video`` / ``rgb_array``). Offscreen frames are produced on
         demand when a frame is actually requested (via :meth:`render`), not on every step; see
         :meth:`has_offscreen_render` and :meth:`can_render_rgb_array` for the capability checks.
@@ -629,45 +614,28 @@ class SimulationContext:
         self._physics_step_count += self.backend_manager.after_replay(num_steps)
         self.backend_manager.check_step()
 
-    def render(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
+    def render(self, mode: int | None = None) -> None:
         """Update visualizers and render the scene.
 
         Calls update_visualizers() so visualizers run at the render cadence (not at
         every physics step). Camera sensors drive their configured renderer when
-        fetching data. Physics-backend recording hooks (e.g. Kit/RTX headless video pump) fire through
+        fetching data. Physics-backend recording hooks fire through
         :meth:`add_render_callback` so they are not hard-coded in this class.
-
-        **Kit vs. standalone visualizers:**  The Kit app loop (``app.update()``) is the
-        only way to drive camera/RTX sensor rendering and viewport GUI updates; it
-        cannot be split into "cameras only" and "GUI only".  Standalone visualizers
-        (Newton, Rerun, Viser) have self-contained ``step()`` methods that never call
-        ``app.update()``, so they can run independently of camera rendering.  The
-        ``skip_app_pumping`` flag exploits this distinction: when True, Kit is skipped
-        while standalone visualizers continue to update.
 
         Args:
             mode: Unused. Kept for backward compatibility.
-            skip_app_pumping: When True, skip visualizers whose :meth:`~BaseVisualizer.pumps_app_update`
-                returns True.  This disables the Kit app loop and camera
-                updates while still stepping standalone visualizers (Newton, Rerun, Viser).
-                Used by environment ``step()`` when ``render_enabled`` is False.
         """
         self.backend_manager.pre_render()
-        self.update_visualizers(self.get_rendering_dt(), skip_app_pumping=skip_app_pumping)
-        self.backend_manager.after_visualizers_render()
+        self.update_visualizers(self.get_rendering_dt())
         for _, callback in sorted(self._render_callbacks.values(), key=lambda x: x[0]):
             callback(None)
         self._render_generation += 1
 
-    def update_visualizers(self, dt: float, skip_app_pumping: bool = False) -> None:
+    def update_visualizers(self, dt: float) -> None:
         """Update visualizers without triggering renderer/GUI.
 
         Args:
             dt: Simulation time-step in seconds.
-            skip_app_pumping: When True, skip visualizers whose :meth:`~BaseVisualizer.pumps_app_update`
-                returns True. This is used when the environment's ``render_enabled``
-                flag is False — cameras and the Kit app loop are skipped, but standalone visualizers
-                (Newton, Rerun, Viser) still receive updates.
         """
         if not self._visualizers:
             return
@@ -690,22 +658,13 @@ class SimulationContext:
         visualizers_to_remove = []
         for viz in self._visualizers:
             try:
-                # When skip_app_pumping is set, skip Kit-like visualizers that call app.update()
-                if skip_app_pumping and viz.pumps_app_update():
-                    continue
                 if viz.is_closed or not viz.is_running():
                     state = "closed" if viz.is_closed else "not running"
                     logger.info("Visualizer %s: %s", state, type(viz).__name__)
                     visualizers_to_remove.append(viz)
                     continue
-                if viz.is_rendering_paused():
-                    # Keep non-Kit visualizer event loops responsive while rendering is paused.
-                    # Newton/Rerun/Viser need step(0.0) so GL/UI can process input (e.g. Resume).
-                    # Kit is skipped: step() would call app.update(), which must not run during pause.
-                    if not viz.pumps_app_update():
-                        viz.step(0.0)
-                    continue
-                if viz.is_training_paused():
+                if viz.is_rendering_paused() or viz.is_training_paused():
+                    # Keep visualizer event loops responsive (e.g. to process Resume) while paused.
                     viz.step(0.0)
                     continue
                 viz.step(dt)
@@ -749,7 +708,7 @@ class SimulationContext:
         self._is_stopped = True
 
     def request_reset(self) -> None:
-        """Request an episode reset from a UI control (e.g. the Kit window button).
+        """Request an episode reset from a UI control.
 
         The request is consumed on the next call to :meth:`consume_reset_request`.
         """
@@ -888,8 +847,7 @@ class SimulationContext:
             self._pending_visualizers.clear()
 
             self.clone_contexts.clear()
-            # Newest first: the Kit USD-context backend, registered first, closes last but
-            # before close_stage() releases the stage.
+            # Newest first, before close_stage() releases the stage.
             for cfg, resource in reversed(self._backend_registry):
                 if isinstance(cfg, BackendCfg) and not isinstance(cfg, RendererCfg):
                     run_cleanup(lambda resource=resource: resource.close())

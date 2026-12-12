@@ -13,7 +13,6 @@ import warp as wp
 
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors.ray_caster.base_ray_caster import BaseRayCaster
-from isaaclab.utils.version import has_kit
 from isaaclab.utils.warp import ProxyArray
 
 from ...physics import NewtonBuilderCfg, newton_backend
@@ -179,7 +178,7 @@ class NewtonRaycastSensor(BaseRayCaster):
             return
         pointers = backend.state_pointers()
         if self._graph is None or self._graph[0] != pointers:
-            graph = newton_backend.capture_graph(backend.device, self._launch_raycast, relaxed=has_kit())
+            graph = newton_backend.capture_graph(backend.device, self._launch_raycast)
             self._graph = pointers, graph
         wp.capture_launch(self._graph[1])
 

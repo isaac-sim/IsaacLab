@@ -184,8 +184,8 @@ def test_format_presets_rst_keeps_ovphysx_on_physics():
 
 
 def test_physics_names_for_docs_infers_physx_from_default(monkeypatch):
-    from isaaclab_isaacsim.physics import PhysxCfg
     from isaaclab_newton.physics import NewtonCfg
+    from isaaclab_ov.physics import OvPhysxCfg
 
     from isaaclab.sim import SimulationCfg
     from isaaclab.utils import configclass
@@ -194,7 +194,7 @@ def test_physics_names_for_docs_infers_physx_from_default(monkeypatch):
 
     @configclass
     class LegacyPhysicsCfg(PresetCfg):
-        default = PhysxCfg()
+        default = OvPhysxCfg()
         newton_mjwarp = NewtonCfg()
 
     @configclass

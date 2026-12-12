@@ -119,7 +119,7 @@ The Code Execution
 ~~~~~~~~~~~~~~~~~~
 
 
-This script uses OvPhysX and the Newton RTX visualizer without Isaac Sim. Install the ``ov`` extra
+This script uses OvPhysX and the Newton RTX visualizer. Install the ``ov`` extra
 and run the command below:
 
 .. tab-set::

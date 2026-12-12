@@ -1,6 +1,5 @@
 {
     "files.associations": {
-        "*.kit": "toml",
         "*.rst": "restructuredtext"
     },
     "editor.rulers": [120],
@@ -10,7 +9,6 @@
         "**/.git/objects/**": true,
         "**/.git/subtree-cache/**": true,
         "**/node_modules/**": true,
-        "**/_isaac_sim/**": true,
         "**/_compiler/**": true
     },
     // This enables python language server. Seems to work slightly better than jedi:

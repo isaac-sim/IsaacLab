@@ -159,6 +159,8 @@ jobs:
     name: Docker Dependency Licenses Check
     runs-on: [self-hosted, gpu]
     timeout-minutes: 90
+    env:
+      BASE_IMAGE: ubuntu:24.04
 
     steps:
     - name: Checkout code
@@ -172,43 +174,14 @@ jobs:
       shell: bash
       run: |
         set -euo pipefail
-        config=.github/workflows/config.yaml
-        # The tag may carry a digest, so strip the key rather than splitting on every colon.
-        base_image="$(awk '$1 == "isaacsim_image_name:" { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$config")"
-        base_tag="$(awk '$1 == "isaacsim_image_tag:" { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$config")"
-        if [[ -z "$base_image" || -z "$base_tag" ]]; then
-          echo "::error::Missing Isaac Sim image configuration in $config"
-          exit 1
-        fi
         # build.yaml pushes its CI image under the unsuffixed tag in the same ECR repository.
-        image_tag="isaac-lab-ci:pr-${{ github.event.pull_request.number }}-${{ github.sha }}-base"
-        echo "base_image=${base_image}:${base_tag}" >> "$GITHUB_OUTPUT"
-        echo "base_image_name=${base_image}" >> "$GITHUB_OUTPUT"
-        echo "base_image_tag=${base_tag}" >> "$GITHUB_OUTPUT"
-        echo "image_tag=${image_tag}" >> "$GITHUB_OUTPUT"
+        echo "image_tag=isaac-lab-ci:pr-${{ github.event.pull_request.number }}-${{ github.sha }}-base" >> "$GITHUB_OUTPUT"
 
-    - name: Set up uv
-      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
-      with:
-        # As above, a pull request's uv cache cannot serve any other pull request.
-        enable-cache: false
-
-    # The only x86 build of the base image, so it checks for bundled files that break Isaac Sim
-    # imports (nvbugs 6343978).
     - name: Build or fetch Isaac Lab image
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ steps.config.outputs.image_tag }}
-        isaacsim-base-image: ${{ steps.config.outputs.base_image_name }}
-        isaacsim-version: ${{ steps.config.outputs.base_image_tag }}
-        dockerfile-path: docker/Dockerfile.base
-        cache-tag: cache-base
-        verify-test-path: docker/test/test_image_invariants.py
-
-    - name: Log in to NGC for the base image
-      uses: ./.github/actions/_lib/setup-docker-config
-      with:
-        base-image-ref: ${{ steps.config.outputs.base_image }}
+        base-image: ${{ env.BASE_IMAGE }}
 
     - name: Ensure Isaac Lab image is available locally
       shell: bash
@@ -232,9 +205,9 @@ jobs:
         docker pull "$ECR_IMAGE"
         docker tag "$ECR_IMAGE" "$image_tag"
 
-    - name: Pull Isaac Sim base image
+    - name: Pull base image
       shell: bash
-      run: docker pull "${{ steps.config.outputs.base_image }}"
+      run: docker pull "$BASE_IMAGE"
 
     # setup-trivy downloads through get.trivy.dev, which these runners cannot resolve.
     - name: Install Trivy from GitHub release
@@ -251,7 +224,7 @@ jobs:
         "${trivy_dir}/trivy" --version
         echo "$trivy_dir" >> "$GITHUB_PATH"
 
-    - name: Scan Isaac Sim base dependency licenses
+    - name: Scan base image dependency licenses
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
       env:
         TRIVY_PKG_TYPES: os,library
@@ -259,10 +232,10 @@ jobs:
       with:
         skip-setup-trivy: true
         scan-type: image
-        image-ref: ${{ steps.config.outputs.base_image }}
+        image-ref: ${{ env.BASE_IMAGE }}
         scanners: license
         format: json
-        output: trivy-isaacsim-licenses.json
+        output: trivy-base-licenses.json
         exit-code: '0'
         severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
         timeout: 30m
@@ -327,7 +300,7 @@ jobs:
         set -euo pipefail
 
         CURRENT_REPORT=trivy-isaaclab-licenses.json
-        BASE_REPORT=trivy-isaacsim-licenses.json
+        BASE_REPORT=trivy-base-licenses.json
         EXCEPTIONS_FILE=.github/workflows/license-exceptions.json
         FINDINGS_DELIMITER=$'\x1f'
         ALLOWED_LICENSES=(
@@ -430,7 +403,7 @@ jobs:
         fi
         extract_findings "$BASE_REPORT" > base-findings.tsv
         if [ ! -s base-findings.tsv ]; then
-          echo "::error::Trivy found no package licenses in the Isaac Sim base image"
+          echo "::error::Trivy found no package licenses in the base image"
           exit 1
         fi
 
@@ -584,7 +557,7 @@ jobs:
           echo "| Result | Count |"
           echo "|---|---:|"
           echo "| Total package-license findings | $TOTAL_FINDINGS |"
-          echo "| Inherited at the same version from Isaac Sim base image | $INHERITED_FINDINGS |"
+          echo "| Inherited at the same version from the base image | $INHERITED_FINDINGS |"
           echo "| Allowed permissive licenses | $ALLOWED_FINDINGS |"
           echo "| NVIDIA package policy | $NVIDIA_FINDINGS |"
           echo "| Reviewed exceptions | $EXCEPTED_FINDINGS |"
@@ -619,7 +592,7 @@ jobs:
       with:
         name: docker-license-reports
         path: |
-          trivy-isaacsim-licenses.json
+          trivy-base-licenses.json
           trivy-isaaclab-licenses.json
           bundled-components.tsv
           bundled-ffmpeg-inspection.txt

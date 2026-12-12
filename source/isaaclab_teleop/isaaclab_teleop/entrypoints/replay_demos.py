@@ -82,8 +82,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         sys.argv = [sys.argv[0], *argv]
     parser = _build_parser()
     args_cli, hydra_args = setup_preset_cli(parser)
-    # The task's physics, cameras and visualizers decide whether Kit runs; the pause/resume keys work
-    # with any visualizer.
+    # The pause/resume keys work with any visualizer.
 
     # Call an external callback if requested.
     if args_cli.external_callback:

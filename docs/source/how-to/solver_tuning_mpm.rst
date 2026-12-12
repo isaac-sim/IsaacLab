@@ -153,7 +153,7 @@ following the other deformable tuning examples.
 Material Response
 ~~~~~~~~~~~~~~~~~
 
-The selected material clips were recorded in Kit at 1920 × 1080. Their
+The selected material clips were recorded at 1920 × 1080. Their
 annotations belong to those recordings; do not treat video duration as
 simulation time.
 

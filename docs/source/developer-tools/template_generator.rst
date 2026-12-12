@@ -226,8 +226,7 @@ Enter the generated project and create its environment:
    cd <parent-directory>/my_robot_project
    uv sync
 
-This default environment includes the selected RL library and the kit-less
-Newton backend. It does **not** install Isaac Sim.
+This default environment includes the selected RL library and the Newton backend.
 
 For Cartpole content, list the task name and its available presets:
 
@@ -256,7 +255,7 @@ Isaac Lab itself:
 Choose optional features and a simulation backend
 -------------------------------------------------
 
-The default ``uv sync`` installs the kit-less Newton backend without Isaac Sim.
+The default ``uv sync`` installs the Newton backend.
 The generated project's ``[project.optional-dependencies]`` table mirrors every
 extra declared by the Isaac Lab package used to create it. This keeps backend,
 visualizer, RL, teleoperation, and other feature extras aligned with that Isaac
@@ -461,7 +460,7 @@ Troubleshooting
 
 **An optional backend module is missing**
    Add its extra before the command, such as ``uv run --extra ovphysx
-   isaaclab ...`` or ``uv run --extra rerun isaaclab ...``.
+   isaaclab ...`` or ``uv run --extra ovphysx --extra rerun isaaclab ...``.
    Every extra offered by the active Isaac Lab package is copied into the
    generated project's optional dependencies.
 

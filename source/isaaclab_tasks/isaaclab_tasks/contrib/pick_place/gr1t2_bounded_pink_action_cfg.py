@@ -22,7 +22,7 @@ class GR1T2BoundedPinkIKActionCfg(PinkInverseKinematicsActionCfg):
     """Pink action with backend-specific target conditioning for GR1T2.
 
     OVPhysX and Newton preparation replace the task's Pink action term
-    with this one; the regular Kit/PhysX path keeps the base term. Preparation
+    with this one. Preparation
     fills the hand metadata while conditioning the spawned USD before physics
     parses it.
     """

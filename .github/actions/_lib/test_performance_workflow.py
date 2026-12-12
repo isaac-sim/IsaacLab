@@ -48,7 +48,6 @@ def test_ci_activation_and_runner_selection() -> None:
         "cases": cases,
         "runner": jobs["build"]["runs-on"].removeprefix("${{").removesuffix("}}"),
         "perf_route": jobs["performance-regression-route"]["if"],
-        "curobo": jobs["build-curobo"]["if"],
         "ovstage": jobs["test-rendering-correctness-kitless-ovstage"]["if"],
         "stop": next(step for step in jobs["build"]["steps"] if step.get("name") == "Explain missing PR activation"),
         "cancel": workflow["concurrency"]["cancel-in-progress"].removeprefix("${{").removesuffix("}}"),
@@ -84,13 +83,12 @@ const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
       [
         evaluate(input.runner),
         evaluate(input.perf_route),
-        evaluate(input.curobo),
         evaluate(input.stop.if),
         evaluate(input.cancel),
         evaluate(input.ovstage),
       ],
       [activated ? ['self-hosted', 'gpu'] : ['ubuntu-latest'],
-       eventName === 'pull_request' && activated, activated, !activated, expectedCancel, expectedOvstage],
+       eventName === 'pull_request' && activated, !activated, expectedCancel, expectedOvstage],
       name);
   }
 })();
@@ -323,8 +321,7 @@ def test_benchmark_cancellation(tmp_path: Path) -> None:
         "CI_IMAGE_TAG": "fixture-image",
     }
     expected_mounts = {
-        f"{tmp_path}/{path}:/workspace/isaaclab/{path}:{mode}"
-        for path, mode in (("source", "rw"), ("scripts", "ro"), ("apps", "ro"))
+        f"{tmp_path}/{path}:/workspace/isaaclab/{path}:{mode}" for path, mode in (("source", "rw"), ("scripts", "ro"))
     }
     for path in ("source/isaaclab/isaaclab/benchmark", "source/isaaclab/isaaclab/utils/timer.py"):
         expected_mounts.add(f"{controller}/measurement/{path}:/workspace/isaaclab/{path}:ro")

@@ -3,10 +3,9 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab_isaacsim.assets import SurfaceGripperCfg
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
-from isaaclab.assets import RigidObjectCfg
+from isaaclab.assets import RigidObjectCfg, SurfaceGripperCfg
 from isaaclab.envs.mdp.actions.actions_cfg import SurfaceGripperBinaryActionCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import SceneEntityCfg
@@ -18,14 +17,8 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 from isaaclab_tasks.contrib.stack import mdp
 from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
-from isaaclab_tasks.contrib.stack.stack_env_cfg import (
-    StackEnvCfg,
-    raise_if_surface_gripper_on_gpu,
-    raise_if_surface_gripper_on_newton,
-)
+from isaaclab_tasks.contrib.stack.stack_env_cfg import PhysicsCfg, StackEnvCfg
 from isaaclab_tasks.utils import preset
-
-from ...surface_gripper_physics_cfg import SURFACE_GRIPPER_PHYSX_CFG
 
 from isaaclab_assets.robots.universal_robots import (  # isort: skip
     UR10_LONG_SUCTION_CFG,
@@ -91,17 +84,12 @@ class UR10CubeStackEnvCfg(StackEnvCfg):
     marker_cfg.markers["frame"].scale = (0.1, 0.1, 0.1)
     marker_cfg.prim_path = "/Visuals/FrameTransformer"
 
-    def validate_config(self):
-        # Surface grippers used by these suction robots are PhysX-only.
-        raise_if_surface_gripper_on_newton(self)
-        raise_if_surface_gripper_on_gpu(self)
-
     def __post_init__(self):
         # post init of parent
         super().__post_init__()
-        # SurfaceGripper still uses Isaac Sim's GripperView.
-        physics = SURFACE_GRIPPER_PHYSX_CFG.copy()
-        self.sim.physics = preset(default=physics, physx=physics)
+        # Newton is the only surface-gripper backend.
+        physics = PhysicsCfg().newton_mjwarp
+        self.sim.physics = preset(default=physics, newton_mjwarp=physics)
 
         # Set events
         self.events = EventCfgLongSuction()
@@ -161,22 +149,14 @@ class UR10LongSuctionCubeStackEnvCfg(UR10CubeStackEnvCfg):
         # post init of parent
         super().__post_init__()
 
-        # Suction grippers currently require CPU simulation
-        self.sim.device = "cpu"
-
         # Set events
         self.events = EventCfgLongSuction()
 
         # Set UR10 as robot
         self.scene.robot = replace(UR10_LONG_SUCTION_CFG, prim_path="{ENV_REGEX_NS}/Robot")
 
-        # Set surface gripper: Ensure the SurfaceGripper prim has the required attributes
         self.scene.surface_gripper = SurfaceGripperCfg(
-            prim_path="{ENV_REGEX_NS}/Robot/ee_link/SurfaceGripper",
-            max_grip_distance=0.0075,
-            shear_force_limit=5000.0,
-            coaxial_force_limit=5000.0,
-            retry_interval=0.05,
+            prim_path="{ENV_REGEX_NS}/Robot/ee_link", tool_offset=(0.22, 0.0, 0.0)
         )
 
         self.scene.ee_frame = FrameTransformerCfg(
@@ -201,19 +181,11 @@ class UR10ShortSuctionCubeStackEnvCfg(UR10CubeStackEnvCfg):
         # post init of parent
         super().__post_init__()
 
-        # Suction grippers currently require CPU simulation
-        self.sim.device = "cpu"
-
         # Set UR10 as robot
         self.scene.robot = replace(UR10_SHORT_SUCTION_CFG, prim_path="{ENV_REGEX_NS}/Robot")
 
-        # Set surface gripper: Ensure the SurfaceGripper prim has the required attributes
         self.scene.surface_gripper = SurfaceGripperCfg(
-            prim_path="{ENV_REGEX_NS}/Robot/ee_link/SurfaceGripper",
-            max_grip_distance=0.0075,
-            shear_force_limit=5000.0,
-            coaxial_force_limit=5000.0,
-            retry_interval=0.05,
+            prim_path="{ENV_REGEX_NS}/Robot/ee_link", tool_offset=(0.1585, 0.0, 0.0)
         )
 
         self.scene.ee_frame = FrameTransformerCfg(

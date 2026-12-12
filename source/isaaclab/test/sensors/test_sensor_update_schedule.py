@@ -25,7 +25,7 @@ pytestmark = pytest.mark.unit
 
 
 def test_sensor_lifecycle_has_single_owners():
-    """Backends retain shared scheduling, lazy state reads, and one Fabric initialization owner."""
+    """Backends retain shared scheduling and lazy state reads."""
     for directory in (ISAACLAB_ROOT / "source").glob("isaaclab*/isaaclab*/sensors"):
         for path in directory.rglob("*.py"):
             for node in ast.walk(ast.parse(path.read_text())):
@@ -48,17 +48,6 @@ def test_sensor_lifecycle_has_single_owners():
                             and call.func.attr == "forward"
                             for call in ast.walk(node)
                         ), f"{path}:{node.lineno} bypasses the lazy state read boundary"
-    for name in (
-        "isaaclab/isaaclab/sim/views/fabric_xform_selection.py",
-        "isaaclab_isaacsim/isaaclab_isaacsim/sim/views/fabric_frame_view.py",
-        "isaaclab_newton/isaaclab_newton/sim/views/newton_site_frame_view.py",
-    ):
-        path = ISAACLAB_ROOT / "source" / name
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.FunctionDef):
-                assert node.name not in {"_sync_fabric_from_usd_initial", "parent_world_rw_ifa"}, path
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                assert node.func.attr not in {"SetLocalXformFromUsd", "SetWorldXformFromUsd", "forward"}, path
 
 
 class _RefreshLogSensor(SensorBase):

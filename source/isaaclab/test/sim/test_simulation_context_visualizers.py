@@ -91,7 +91,6 @@ class _FakeVisualizer(BaseVisualizer):
         training_paused_steps=0,
         raises_on_step=False,
         requires_forward=False,
-        pumps_app_update=False,
     ):
         super().__init__(cfg or VisualizerCfg())
         self._env_ids = env_ids
@@ -101,7 +100,6 @@ class _FakeVisualizer(BaseVisualizer):
         self._training_paused_steps = training_paused_steps
         self._raises_on_step = raises_on_step
         self._requires_forward = requires_forward
-        self._pumps_app_update = pumps_app_update
         self.step_calls = []
         self.close_calls = 0
 
@@ -139,9 +137,6 @@ class _FakeVisualizer(BaseVisualizer):
 
     def requires_forward_before_step(self):
         return self._requires_forward
-
-    def pumps_app_update(self):
-        return self._pumps_app_update
 
     def supports_markers(self):
         return False
@@ -220,16 +215,6 @@ def test_is_running_until_the_last_visualizer_closes():
 
     assert ctx._visualizers == []
     assert not ctx.is_running()
-
-
-def test_update_visualizers_skips_zero_dt_for_paused_app_pumping_visualizer():
-    provider = _FakeProvider()
-    paused_app_pumping_viz = _FakeVisualizer(rendering_paused=True, pumps_app_update=True)
-    ctx = _make_context([paused_app_pumping_viz], provider=provider)
-
-    ctx.update_visualizers(0.3)
-
-    assert paused_app_pumping_viz.step_calls == []
 
 
 def test_step_waits_for_visualizer_training_pause_before_physics():
@@ -567,7 +552,6 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
     cfg.backend.class_type = lambda actual: seen.append(actual) or _FakeVisualizer(actual)
     settings = {}
     physics_cfg = context_module.PhysicsCfg(class_type=Mock())
-    monkeypatch.setattr(context_module, "has_kit", lambda: False)
     monkeypatch.setattr(context_module, "SceneDataProvider", lambda backend: _FakeProvider())
     monkeypatch.setattr(
         context_module, "get_settings_manager", lambda: SimpleNamespace(get=settings.get, set=settings.__setitem__)

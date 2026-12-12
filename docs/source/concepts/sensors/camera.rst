@@ -33,13 +33,13 @@ when the renderer must be fixed:
    * - Renderer configuration
      - Characteristics
    * - :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`
-     - Kit-less RTX rendering through ``isaaclab_ov``
+     - RTX rendering through ``isaaclab_ov``
    * - :class:`~isaaclab_newton.renderers.NewtonWarpRendererCfg`
-     - Kit-less Warp rasterization through Newton
+     - Warp rasterization through Newton
 
 For an environment that exposes renderer presets, select the renderer at launch instead of editing
 the scene configuration. Pass ``physics=`` and ``renderer=`` together, since the renderer must match
-your setup path. The command below is for the kit-less Newton path. See
+your setup path. The command below is for the Newton path. See
 :doc:`/source/how-to/configure_rendering` for each pairing:
 
 .. tab-set::
@@ -396,53 +396,6 @@ configuration and discovered USD attributes are fixed for the camera lifetime.
    matched camera prim, so RTX does not expose the image a second time. It applies to every color output
    of the camera. Do not combine PPISP with separately authored RTX tonemapping settings. The Newton Warp
    and OptiX renderers apply no exposure, so they do not need the setting.
-
-Run the ``ppisp-camera`` example for a complete PPISP workflow. It renders with
-``--renderer newton_warp`` (Newton Warp). The example runs 0 warmup steps before saving images;
-override this with ``--warmup_steps``.
-
-.. tab-set::
-   :sync-group: os
-
-   .. tab-item:: :icon:`fa-brands fa-linux` Linux
-      :sync: linux
-
-      .. code-block:: bash
-
-         uv run isaaclab example ppisp-camera \
-             --renderer newton_warp --max_steps 60
-
-         uv run isaaclab example ppisp-camera \
-             --input_scene /path/to/scene.usd --renderer newton_warp \
-             --camera_prim_path /usd/path/to/camera --max_steps 60
-
-   .. tab-item:: :icon:`fa-brands fa-windows` Windows
-      :sync: windows
-
-      .. code-block:: batch
-
-         uv run isaaclab example ppisp-camera ^
-             --renderer newton_warp --max_steps 60
-
-         uv run isaaclab example ppisp-camera ^
-             --input_scene C:/path/to/scene.usd --renderer newton_warp ^
-             --camera_prim_path /usd/path/to/camera --max_steps 60
-
-``--input_scene`` accepts a local path or URL to a USD or USDZ scene containing the Gaussian PPISP
-setup. If omitted, the example uses the ``Samples/Scene_ParticleField/valiant_auto.usdz``
-sample from ``ISAAC_NUCLEUS_DIR``.
-
-``--camera_prim_path`` is an optional absolute USD prim path in the input scene; in both commands
-above, replace ``/usd/path/to/camera`` with the path of a camera in your scene. The prim must exist,
-have type ``Camera``, and carry ``ppisp:*`` attributes. If omitted, the example selects the first
-camera with PPISP attributes. The input scene must have a ``defaultPrim`` and
-the camera must be a descendant of it (for example, a camera at ``/World/Cameras/front_cam`` requires
-``/World`` as the ``defaultPrim``).
-
-Images are saved to ``output/ppisp_camera`` in the current working directory; use ``--output_dir``
-to change it. ``--max_steps`` sets the number of steps after warmup (default: 120), and
-``--save_interval`` sets the image-saving interval in steps (default: 20).
-For all options, run ``uv run isaaclab example ppisp-camera --help``.
 
 Performance and validation
 --------------------------

@@ -27,7 +27,6 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="Example on using the different camera sensor implementations.")
 parser.add_argument("--num_envs", type=int, default=4, help="Number of environments to spawn.")
-parser.add_argument("--disable_fabric", action="store_true", help="Disable Fabric API and use USD instead.")
 parser.add_argument("--log_interval", type=int, default=100, help="Steps between compact sensor summaries.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 parser.add_argument("--save", action="store_true", help="Save sampled RGB and depth images.")
@@ -231,7 +230,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
 
 def main() -> None:
     """Run the camera example."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg(), use_fabric=not args_cli.disable_fabric)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg())
     scene_cfg = SensorsSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
     with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)

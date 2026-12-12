@@ -32,13 +32,10 @@ _CONFIG = MethodBenchmarkRunnerConfig(
 @pytest.mark.parametrize(
     ("physics", "component", "expected_width"),
     (
-        ("physx", "articulation", 7),
         ("newton_mjwarp", "articulation", 3),
         ("ovphysx", "articulation", 7),
-        ("physx", "rigid_object", 7),
         ("newton_mjwarp", "rigid_object", 3),
         ("ovphysx", "rigid_object", 7),
-        ("physx", "rigid_object_collection", 7),
         ("newton_mjwarp", "rigid_object_collection", 3),
         ("ovphysx", "rigid_object_collection", 7),
     ),
@@ -56,33 +53,12 @@ def test_set_coms_preserves_backend_shape_in_every_mode(physics, component, expe
             assert generator(_CONFIG)["coms"].shape == (2, 3, expected_width)
 
 
-def test_physx_rigid_object_omits_body_ids_in_every_index_mode() -> None:
-    """PhysX rigid-object property setters should avoid advanced body indexing."""
-    adapter = get_asset_benchmark_adapter("physx", "rigid_object")
-    definitions = resolve_method_benchmarks(get_asset_benchmark_suite("rigid_object"), adapter)
-
-    for method_name in ("set_masses", "set_coms", "set_inertias"):
-        definition = next(definition for definition in definitions if definition.method_name == method_name)
-        for mode in definition.input_generators:
-            assert "body_ids" not in definition.input_generators[mode](_CONFIG)
-
-
-def test_physx_collection_inertia_uses_flattened_shape_in_every_index_mode() -> None:
-    """PhysX collection inertia setters should retain their flattened matrix inputs."""
-    adapter = get_asset_benchmark_adapter("physx", "rigid_object_collection")
-    definitions = resolve_method_benchmarks(get_asset_benchmark_suite("rigid_object_collection"), adapter)
-    definition = next(definition for definition in definitions if definition.method_name == "set_inertias")
-
-    for mode in definition.input_generators:
-        assert definition.input_generators[mode](_CONFIG)["inertias"].shape == (2, 3, 9)
-
-
 def test_tensor_fill_preserves_item_selector_width() -> None:
     """Fill workloads should slice environment data without truncating item selectors."""
-    adapter = get_asset_benchmark_adapter("physx", "rigid_object_collection")
+    adapter = get_asset_benchmark_adapter("newton_mjwarp", "rigid_object_collection")
     definitions = resolve_method_benchmarks(get_asset_benchmark_suite("rigid_object_collection"), adapter)
     fills = build_fill_benchmarks(definitions, capabilities=adapter.capabilities)
-    definition = next(definition for definition in fills if definition.method_name == "write_body_state_to_sim")
+    definition = next(definition for definition in fills if definition.method_name == "set_masses")
     config = MethodBenchmarkRunnerConfig(
         num_iterations=1,
         warmup_steps=0,
@@ -94,7 +70,7 @@ def test_tensor_fill_preserves_item_selector_width() -> None:
 
     inputs = definition.input_generators["tensor_5pct"](config)
 
-    assert inputs["body_states"].shape == (1, 4, 13)
+    assert inputs["masses"].shape == (1, 4)
     assert inputs["env_ids"].shape == (1,)
     assert inputs["body_ids"].shape == (4,)
 

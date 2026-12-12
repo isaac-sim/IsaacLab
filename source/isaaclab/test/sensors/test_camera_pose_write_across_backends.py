@@ -35,7 +35,7 @@ from isaaclab_ov.renderers import OVRTXRendererCfg  # noqa: E402
 
 launch_test_simulation(cfg={"physics": OvPhysxCfg(), "renderer": OVRTXRendererCfg()})
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci, pytest.mark.ov]
+pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.ov]
 
 BACKEND_CFGS = [OvPhysxCfg(), NewtonCfg(solver_cfg=MJWarpSolverCfg())]
 BACKEND_IDS = ["ovphysx", "newton"]
@@ -153,7 +153,6 @@ def test_physx_mounted_warp_camera_tracks_motion_and_state_writes(device):
         )
         scene = InteractiveScene(scene_cfg, sim)
         camera = scene["camera"]
-        sim.set_setting("/physics/fabricUpdateTransformations", False)
         sim.reset()
         camera.reset()
         cube = scene["cube"]

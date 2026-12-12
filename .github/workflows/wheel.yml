@@ -44,7 +44,6 @@ jobs:
           # branch-protection checks are always reported. The build steps below
           # run only when inputs that can affect the wheel have changed.
           patterns=(
-            $'^apps/\tStandalone apps packaged in the wheel'
             $'^examples/\tDemos and examples packaged in the wheel'
             $'^scripts/\tScripts packaged in the wheel'
             $'^pyproject\.toml$\tWheel dependency metadata and resolver overrides'
@@ -272,14 +271,6 @@ jobs:
             --overrides "$overrides" \
             --torch-backend cu130 \
             "${wheel}[importers]"
-
-          bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" uv pip install \
-            --dry-run \
-            --overrides "$overrides" \
-            --extra-index-url https://pypi.nvidia.com \
-            --torch-backend cu130 \
-            --index-strategy unsafe-best-match \
-            "${wheel}[all]"
 
       - name: Test installed base wheel
         if: steps.changes.outputs.run_build == 'true'

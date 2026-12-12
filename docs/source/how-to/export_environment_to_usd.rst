@@ -39,7 +39,7 @@ From a script, set it before creating the environment:
    env_cfg.scene.export_usd_path = "/tmp/anymal_d.usda"
    env = gym.make("Isaac-Velocity-Flat-AnymalD", cfg=env_cfg)
 
-Assets keep the path Isaac Lab loaded them from, a URL by default. Isaac Sim and OVPhysX fetch URLs; Newton opens
+Assets keep the path Isaac Lab loaded them from, a URL by default. OVPhysX fetches URLs; Newton opens
 the file with OpenUSD's asset resolver, which in plain OpenUSD reads local files only. For it, export with a local
 asset root (see :ref:`manage-asset-downloads`).
 
@@ -49,20 +49,6 @@ Loading the file
 Each engine imports the file from its path:
 
 .. tab-set::
-
-   .. tab-item:: PhysX
-
-      .. code-block:: python
-
-         from isaacsim import SimulationApp
-
-         app = SimulationApp({"headless": True})
-
-         import omni.usd
-         from isaacsim.core.simulation_manager import SimulationManager
-
-         omni.usd.get_context().open_stage(path)
-         SimulationManager.initialize_physics()
 
    .. tab-item:: OVPhysX
 
@@ -99,7 +85,7 @@ Each engine imports the file from its path:
 
 To simulate it as Isaac Lab did:
 
-* Step at the file's physics step. Isaac Sim reads it from the file; on OVPhysX it is
+* Step at the file's physics step. On OVPhysX it is
   ``1 / physxScene:timeStepsPerSecond`` of the physics scene; Newton's import returns it as
   ``result["physics_dt"]``.
 * On Newton, create the solver from the model, such as ``newton.solvers.SolverMuJoCo(model)``, which reads the

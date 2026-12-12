@@ -31,7 +31,6 @@ def temp_dir():
 
 @pytest.mark.parametrize("task_name", ["IsaacContrib-Stack-Cube-Franka-IK-Rel"])
 @pytest.mark.parametrize("device,num_envs", [("cuda:0", 2), ("cpu", 1)])
-@pytest.mark.isaacsim_ci
 def test_observations_after_reset_are_not_outdated(temp_dir, task_name, device, num_envs):
     """Sensor-based observations returned by reset match those after a first idle step.
 

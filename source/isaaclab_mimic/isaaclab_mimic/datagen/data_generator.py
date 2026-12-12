@@ -7,7 +7,6 @@
 
 import asyncio
 import contextlib
-import copy
 import logging
 from typing import Any
 
@@ -691,9 +690,6 @@ class DataGenerator:
 
         prev_src_demo_datagen_info_pool_size = 0
 
-        if self.env_cfg.datagen_config.use_navigation_controller:
-            was_navigating = False
-
         # While loop that runs per time step
         while True:
             await asyncio.sleep(0)
@@ -887,53 +883,8 @@ class DataGenerator:
             # Update success state
             generated_success = generated_success or exec_success
 
-            # Get the navigation state
-            if self.env_cfg.datagen_config.use_navigation_controller:
-                processed_nav_subtask = False
-                navigation_state = self.env.get_navigation_state(env_id)
-                assert navigation_state is not None, "Navigation state cannot be None when using navigation controller"
-                is_navigating = navigation_state["is_navigating"]
-                navigation_goal_reached = navigation_state["navigation_goal_reached"]
-
             for eef_name in self.env_cfg.subtask_configs.keys():
                 current_eef_subtask_step_indices[eef_name] += 1
-
-                # Execute locomanip navigation controller if it is enabled via the use_navigation_controller flag
-                if self.env_cfg.datagen_config.use_navigation_controller:
-                    if "body" not in self.env_cfg.subtask_configs.keys():
-                        error_msg = (
-                            'End effector with name "body" not found in subtask configs. "body" must be a valid end'
-                            " effector to use the navigation controller.\n"
-                        )
-                        logger.error(error_msg)
-                        raise RuntimeError(error_msg)
-
-                    # Repeat the last nav subtask action if the robot is navigating and hasn't reached the waypoint goal
-                    if (
-                        current_eef_subtask_step_indices["body"] == len(current_eef_subtask_trajectories["body"]) - 1
-                        and not processed_nav_subtask
-                    ):
-                        if is_navigating and not navigation_goal_reached:
-                            for name in self.env_cfg.subtask_configs.keys():
-                                current_eef_subtask_step_indices[name] -= 1
-                            processed_nav_subtask = True
-
-                    # Else skip to the end of the nav subtask if the robot has reached the waypoint goal before the end
-                    # of the human recorded trajectory
-                    elif was_navigating and not is_navigating and not processed_nav_subtask:
-                        number_of_steps_to_skip = len(current_eef_subtask_trajectories["body"]) - (
-                            current_eef_subtask_step_indices["body"] + 1
-                        )
-                        for name in self.env_cfg.subtask_configs.keys():
-                            if current_eef_subtask_step_indices[name] + number_of_steps_to_skip < len(
-                                current_eef_subtask_trajectories[name]
-                            ):
-                                current_eef_subtask_step_indices[name] = (
-                                    current_eef_subtask_step_indices[name] + number_of_steps_to_skip
-                                )
-                            else:
-                                current_eef_subtask_step_indices[name] = len(current_eef_subtask_trajectories[name]) - 1
-                        processed_nav_subtask = True
 
                 subtask_ind = current_eef_subtask_indices[eef_name]
                 if current_eef_subtask_step_indices[eef_name] == len(
@@ -976,9 +927,6 @@ class DataGenerator:
                     else:
                         current_eef_subtask_step_indices[eef_name] = None
                         current_eef_subtask_indices[eef_name] += 1
-
-            if self.env_cfg.datagen_config.use_navigation_controller:
-                was_navigating = copy.deepcopy(is_navigating)
 
             # Check if all eef_subtasks_done values are True
             if all(eef_subtasks_done.values()):

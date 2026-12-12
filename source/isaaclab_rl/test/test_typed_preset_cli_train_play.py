@@ -25,7 +25,7 @@ This test invokes each entrypoint via the unified dispatcher with
 * the resolver's own ``Unknown preset(s)`` error is **present** (the token
   reached the resolver).
 
-Resolve fails before any Kit/sim launch, so each subprocess exits in a
+Resolve fails before any sim launch, so each subprocess exits in a
 few seconds without needing GPU.
 
 ``rlinf`` is intentionally excluded: those scripts manage their own

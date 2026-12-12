@@ -20,17 +20,17 @@ collision mesh details, see the `PhysX documentation`_.
 .. note::
 
    This tutorial automatically tetrahedralizes volume deformables. Run it with the
-   ``tetrahedralization`` extra:
+   ``ovphysx`` and ``tetrahedralization`` extras:
 
    .. code-block:: bash
 
-      uv run --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --visualizer newton
+      uv run --extra ovphysx --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --visualizer newton
 
    To install the optional dependencies explicitly:
 
    .. code-block:: bash
 
-      uv sync --extra tetrahedralization
+      uv sync --extra ovphysx --extra tetrahedralization
 
 
 The Code
@@ -179,7 +179,7 @@ Now that we have gone through the code, let's run the script and see the result:
 
       .. code-block:: bash
 
-         uv run --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --visualizer newton
+         uv run --extra ovphysx --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --visualizer newton
 
 To run the same tutorial with the experimental Newton deformable backend:
 

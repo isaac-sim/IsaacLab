@@ -6,7 +6,7 @@ Cloud Deployment
 Isaac Lab can be run in various cloud infrastructures with the use of
 `Isaac Automator <https://github.com/isaac-sim/IsaacAutomator>`__ (v4).
 
-Isaac Automator deploys Isaac Sim, Isaac Lab, and Isaac Lab Arena to AWS, GCP,
+Isaac Automator deploys Isaac Lab and Isaac Lab Arena to AWS, GCP,
 Azure, and Alibaba Cloud. The resulting Isaac Workstation provides a remote desktop
 for development and testing. You can stop and restart instances, transfer data,
 and run startup scripts through the same tools.
@@ -110,13 +110,12 @@ for other cloud providers.
 
 .. note::
 
-   The ``--isaaclab`` and ``--isaacsim`` flags accept any valid Git reference
-   to specify the version to deploy. Use ``--isaaclab no`` or ``--isaacsim no``
-   to skip installation of the respective component.
+   The ``--isaaclab`` flag accepts any valid Git reference to specify the version
+   to deploy. Isaac Lab does not need Isaac Sim; pass ``--isaacsim no`` to skip it.
 
    .. code-block:: bash
 
-      ./deploy-aws --isaaclab v3.0.0 --isaacsim main
+      ./deploy-aws --isaaclab v3.0.0 --isaacsim no
 
 On the first run (or when credentials expire), you will be prompted to enter
 your cloud credentials. Credentials are stored in ``state/`` and persist
@@ -126,7 +125,7 @@ options.
 Key deployment options:
 
 - ``--instance-type`` -- Cloud VM instance type.
-- ``--isaacsim`` / ``--isaaclab`` / ``--isaaclab-arena`` -- Git ref for the version
+- ``--isaaclab`` / ``--isaaclab-arena`` -- Git ref for the version
   to install, or ``no`` to skip.
 - ``--existing`` -- What to do if a deployment already exists: ``ask`` (default),
   ``repair``, ``modify``, ``replace``, or ``run_ansible``.

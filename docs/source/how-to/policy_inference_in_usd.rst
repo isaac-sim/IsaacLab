@@ -40,7 +40,7 @@ Fabric only when ``--device cpu`` is given.
 The height scanner starts below the warehouse roof so its downward rays measure the floor.
 
 Keep the same physics preset for training, export, and inference. The commands below use
-Newton MJWarp with the ``newton`` visualizer and do not require Isaac Sim.
+Newton MJWarp with the ``newton`` visualizer.
 Cross-backend policy transfer needs additional validation; see
 :doc:`transfer_policies_between_physx_and_newton`.
 

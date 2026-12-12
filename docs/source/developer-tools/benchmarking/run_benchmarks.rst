@@ -429,9 +429,7 @@ and sensor preset explicitly:
        --output_path ./benchmark_results/rendered \
        physics=ovphysx renderer=ovrtx presets=rgb
 
-Selecting ``summary`` enables the available Kit physics, rendering,
-application, and GPU frame-time recorders. Some recorders may be unavailable in
-a particular installation or backend combination. The camera task, 1024
+The camera task, 1024
 environments, RTX renderer, and RGB preset make this a different workload from
 the headless ``Isaac-Cartpole-Direct`` walkthrough. Do not compare their FPS as
 a backend-only delta.
@@ -459,8 +457,7 @@ different consumers:
 
 * ``schema`` writes the stable typed bundle. Use it for analysis, comparison,
   and archival evidence.
-* ``summary`` prints a terminal report and also writes flat metrics JSON. It
-  enables available Kit frame-time recorders for runtime, play, and training.
+* ``summary`` prints a terminal report and also writes flat metrics JSON.
 * ``json`` writes all legacy flat phases, measurements, and metadata.
 * ``osmo`` writes per-phase, single-value KPI documents for Osmo ingestion.
 * ``omniperf`` writes phase-grouped KPI JSON for performance tracking and
@@ -562,10 +559,9 @@ Invalid counts
    ``--num_steps`` and an explicitly supplied ``--max_iterations`` must be
    greater than zero. ``--warmup_steps`` must be non-negative.
 
-Missing resource or frame-time metrics
+Missing resource metrics
    Very short runs may finish before the periodic resource monitor samples
-   enough data. Frame-time metrics require the corresponding Kit recorder to be
-   available and are enabled by ``summary`` or ``omniperf``.
+   enough data.
 
 Incompatible renderer
    Check that the physics backend, renderer, camera task, sensor preset, and

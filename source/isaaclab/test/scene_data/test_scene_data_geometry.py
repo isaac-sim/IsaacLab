@@ -23,7 +23,7 @@ from isaaclab.scene_data.scene_data_provider import SceneDataProvider
 
 
 def test_geometry_transport_does_not_cross_backend_ownership():
-    """Renderers consume SDP; physics does not own Fabric destinations or shadow remapping."""
+    """Renderers consume SDP; physics does not own shadow remapping."""
     repo_root = Path(__file__).resolve().parents[4]
     for path in (repo_root / "source/isaaclab_ov/isaaclab_ov/renderers").glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
@@ -35,11 +35,6 @@ def test_geometry_transport_does_not_cross_backend_ownership():
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.ClassDef):
                 assert node.name not in {"ShadowDeformableEntity", "ShadowDeformableRegistryGroup"}, path
-            if isinstance(node, ast.FunctionDef):
-                assert not any(
-                    argument.annotation is not None and "fabricarray" in ast.unparse(argument.annotation)
-                    for argument in node.args.args
-                ), (path, node.name)
 
 
 def test_geometry_views_alias_native_ranges_and_follow_pointer_swaps(monkeypatch):
@@ -80,13 +75,10 @@ def test_geometry_views_alias_native_ranges_and_follow_pointer_swaps(monkeypatch
     assert released() is None
 
 
-@pytest.mark.parametrize("fabric", [False, True])
 @pytest.mark.parametrize(
     "source_device,destination_device", [("cpu", "cpu"), ("cpu", "cuda:0"), ("cuda:0", "cpu"), ("cuda:0", "cuda:0")]
 )
-def test_geometry_interpolation_and_reordering_write_once_per_timestamp(
-    monkeypatch, fabric, source_device, destination_device
-):
+def test_geometry_interpolation_and_reordering_write_once_per_timestamp(monkeypatch, source_device, destination_device):
     """One conversion writes barycentric vertices directly into the consumer's reordered layout."""
     if "cuda:0" in (source_device, destination_device) and not wp.is_cuda_available():
         pytest.skip("CUDA is unavailable")
@@ -102,32 +94,10 @@ def test_geometry_interpolation_and_reordering_write_once_per_timestamp(
     provider = SceneDataProvider(backend)
     output = wp.full(6, wp.vec3f(-7), device=destination_device)
     offsets = {"/Second/visual": 0, "/First/visual": 3}
-    destination = output
-    if fabric:
-        pointers = wp.array([output.ptr, output[3:].ptr], dtype=wp.uint64, device=destination_device)
-        lengths = wp.array([1, 2], dtype=wp.uint64, device=destination_device)
-        storage = SimpleNamespace(
-            __fabric_arrays_interface__={
-                "version": 1,
-                "device": destination_device,
-                "attribs": {
-                    "points": {
-                        "type": (True, "f4", 3, 1, "vector"),
-                        "access": 2,
-                        "pointers": [pointers.ptr],
-                        "counts": [2],
-                        "array_lengths": [lengths.ptr],
-                    }
-                },
-            }
-        )
-        destination = SceneDataFormat.FabricPoints()
-        destination.points = wp.fabricarrayarray(data=storage, attrib="points", dtype=wp.vec3f)
-        offsets = {"/Second/visual": 0, "/First/visual": 1}
     launch = Mock(wraps=wp.launch)
     monkeypatch.setattr(wp, "launch", launch)
-    assert provider.get_geometry_points(output=destination, offsets=offsets) is destination
-    assert provider.get_geometry_points(output=destination, offsets=offsets) is destination
+    assert provider.get_geometry_points(output=output, offsets=offsets) is output
+    assert provider.get_geometry_points(output=output, offsets=offsets) is output
     destination_launches = 1 + (source_device != destination_device)
     assert launch.call_count == destination_launches
     expected = np.full((6, 3), -7, dtype=np.float32)
@@ -140,21 +110,12 @@ def test_geometry_interpolation_and_reordering_write_once_per_timestamp(
     np.testing.assert_allclose(shared["/First/visual"].numpy(), interpolated[:2])
     source.points.assign(nodes + 10)
     backend.geometry_timestamp += 1
-    assert provider.get_geometry_points(output=destination, offsets=offsets) is destination
+    assert provider.get_geometry_points(output=output, offsets=offsets) is output
     assert provider.get_geometry_points() is shared
     assert launch.call_count == 2 * (destination_launches + 1)
     expected[[0, 3, 4]] += 10
     np.testing.assert_allclose(output.numpy(), expected)
     np.testing.assert_allclose(shared["/Second/visual"].numpy(), interpolated[2:] + 10)
-    if fabric:
-        provider = SceneDataProvider(
-            SimpleNamespace(geometry_timestamp=0, get_geometry_batches=lambda _: [(destination, {})])
-        )
-        native = SceneDataFormat.FabricPoints()
-        launch.reset_mock()
-        assert provider.get_geometry_points(output=native) is native
-        assert native.points is destination.points
-        launch.assert_not_called()
 
 
 def test_cable_endpoint_conversion_composes_shape_poses_and_averages_joints():

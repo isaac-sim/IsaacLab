@@ -78,7 +78,7 @@ class ViewerEyeball:
     def parts(cls) -> list[tuple[str, list, list[int], tuple[float, float, float], float, float]]:
         """The eyeball's meshes: name, points, triangle indices, color, opacity and roughness."""
         if cls._parts is None:
-            # USD comes from Kit when the selected backends start it, so it is imported once the simulation runs.
+            # USD is imported once the simulation runs.
             from pxr import Usd, UsdGeom, UsdShade
 
             parts = []

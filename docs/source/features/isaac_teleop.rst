@@ -31,7 +31,7 @@ Get Started
 Keyboard teleoperation
 ~~~~~~~~~~~~~~~~~~~~~~
 
-Teleoperate a Franka arm with relative IK from the keyboard. This needs no headset and no Isaac Sim:
+Teleoperate a Franka arm with relative IK from the keyboard. This needs no headset:
 
 .. code-block:: bash
 
@@ -47,7 +47,7 @@ Bimanual teleoperation with an XR headset
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Teleoperate a Unitree G1 humanoid with two motion controllers through OVXR, which streams the
-scene to the headset without Isaac Sim:
+scene to the headset:
 
 .. code-block:: bash
 
@@ -56,8 +56,7 @@ scene to the headset without Isaac Sim:
        --device cpu physics=ovphysx --ovxr
 
 Prepare the workstation and connect a headset with :ref:`cloudxr-teleoperation`, then follow
-:ref:`ovxr-teleoperation` to run, record, and replay XR sessions. Kit XR (``--xr`` with Isaac Sim)
-was removed; see :ref:`ovxr-teleoperation-migrate-from-kit`.
+:ref:`ovxr-teleoperation` to run, record, and replay XR sessions.
 
 
 .. _isaac-teleop-supported-devices:
@@ -186,9 +185,6 @@ The ``B`` / ``P`` / ``R`` start/pause/reset keys work with every pipeline, inclu
 and gamepad ones: :class:`~isaaclab_teleop.IsaacTeleopDevice` reads them from the focused visualizer
 window.
 
-Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow tasks load Isaac Sim's
-``lula`` library, and suction-gripper tasks run only on Isaac Sim PhysX.
-
 .. list-table::
    :header-rows: 1
    :widths: 34 18 48
@@ -206,8 +202,6 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
      - Same as ``IsaacContrib-Stack-Cube-Franka-IK-Rel``; success requires the cubes stacked in
        the order named in the task ID.
    * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow``
-
-       **Requires Isaac Sim.**
      - Keyboard, SpaceMouse
      - **Arm:** end-effector pose via RMPFlow.
        **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
@@ -218,37 +212,25 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
        controller to overtune and the arm to drift. Move the
        end-effector close to and just above the cube, stop, then
        close the suction cup.
-
-       **Requires Isaac Sim.** **CPU simulation only:** pass ``--device cpu`` for teleoperation.
      - Keyboard, SpaceMouse
      - **Arm:** end-effector pose via RMPFlow.
        **Suction:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor``
-
-       **Requires Isaac Sim.**
      - Keyboard, SpaceMouse
      - Same as left-arm gripper above with camera observations.
    * - ``IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow``
-
-       **Requires Isaac Sim.**
      - Keyboard, SpaceMouse
      - **Arm:** left-arm end-effector pose via RMPFlow.
        **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow``
-
-       **Requires Isaac Sim.**
      - Keyboard, SpaceMouse
      - **Arm:** right-arm end-effector pose via RMPFlow.
        **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel``
-
-       **Requires Isaac Sim.** **CPU simulation only:** pass ``--device cpu`` for teleoperation.
      - Keyboard, SpaceMouse
      - **Arm:** relative IK end-effector control.
        **Suction:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel``
-
-       **Requires Isaac Sim.** **CPU simulation only:** pass ``--device cpu`` for teleoperation.
      - Keyboard, SpaceMouse
      - Same as long-suction UR10 above with a shorter suction cup.
    * - ``Isaac-Reach-Franka`` with ``presets=diffik``
@@ -915,8 +897,7 @@ starts it asks for it on stdin:
 
 There is no terminal to answer on in a headless, container or CI run, so the launch fails with
 ``RuntimeError: CloudXR EULA was not accepted; cannot start the runtime``. Set
-``ISAACLAB_CXR_ACCEPT_EULA=1`` to accept it up front, the same way ``OMNI_KIT_ACCEPT_EULA``
-works for the Omniverse license:
+``ISAACLAB_CXR_ACCEPT_EULA=1`` to accept it up front:
 
 .. code-block:: bash
 
@@ -924,8 +905,8 @@ works for the Omniverse license:
        --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
        --device cpu physics=ovphysx --ovxr
 
-``y``, ``yes`` and ``1`` accept it, case-insensitively and ignoring surrounding whitespace --
-the same spellings ``OMNI_KIT_ACCEPT_EULA`` takes; leaving the variable unset, or setting any
+``y``, ``yes`` and ``1`` accept it, case-insensitively and ignoring surrounding whitespace;
+leaving the variable unset, or setting any
 other value, keeps the interactive prompt. Acceptance is recorded in
 ``~/.cloudxr/run/eula_accepted``, so once the license has been accepted -- interactively or
 through this variable -- later runs no longer prompt. The variable applies to every script
@@ -1234,8 +1215,7 @@ Optimize XR Performance
           --disable_external_cameras
 
    The flag strips the environment's camera sensors (equivalent to calling
-   :func:`~isaaclab_teleop.remove_camera_configs` on the env config) and selects a lighter Kit
-   experience. For ``teleop_se3_agent.py`` it is also the master PiP gate: task-default and
+   :func:`~isaaclab_teleop.remove_camera_configs` on the env config). For ``teleop_se3_agent.py`` it is also the master PiP gate: task-default and
    task-configured feeds are ignored and no camera panel is created. Omit it to keep cameras enabled
    (the default) -- required when recording camera observations, showing XR camera feedback, or when
    you want ``teleop_replay_agent.py`` to mirror the production render load.

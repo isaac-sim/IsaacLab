@@ -501,8 +501,6 @@ def main() -> None:
         if checkpoint is None:
             from isaaclab_rl.utils.pretrained_checkpoint import get_published_pretrained_checkpoint
 
-            # Download only after the application is running so remote asset
-            # access does not import Kit modules before SimulationApp starts.
             published_checkpoint = get_published_pretrained_checkpoint("rsl_rl", TASK, *POLICY_BACKEND_NAMES)
             if published_checkpoint is None:
                 raise FileNotFoundError(f"No published rsl_rl checkpoint is available for {TASK!r}.")

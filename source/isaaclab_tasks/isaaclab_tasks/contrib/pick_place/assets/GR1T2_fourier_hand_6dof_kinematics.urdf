@@ -7,12 +7,11 @@ SPDX-License-Identifier: BSD-3-Clause
 
 Kinematics-only model of the Isaac 6.2 asset
 Robots/FourierIntelligence/GR-1/GR1T2_fourier_hand_6dof/GR1T2_fourier_hand_6dof.usd, the robot
-spawned by GR1T2_CFG. Kit converts that USD at runtime for Pink; kitless Pink uses this copy.
+spawned by GR1T2_CFG. Pink uses this copy.
 
 Generated from the asset with SHA-256
 4c10726748b53e431bcc80d5b872fd0457e5458ec2714f735e8940cfb25d4215 by Isaac Sim's
-isaacsim.asset.exporter.urdf 2.2.10, through the same call Kit's Pink path makes, inside a
-Kit application (for example after AppLauncher(headless=True)):
+isaacsim.asset.exporter.urdf 2.2.10, through:
 
     isaaclab.controllers.utils.convert_usd_to_urdf(PickPlaceGR1T2EnvCfg().scene.robot.spawn.usd_path, out_dir)
 

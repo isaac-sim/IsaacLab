@@ -4,18 +4,18 @@ requires-python = ">=3.12"
 
 [[package]]
 name = "isaaclab"
-version = "25.0.0"
+version = "55.0.0"
 source = { editable = "../isaaclab" }
 
 [[package]]
 name = "isaaclab-assets"
-version = "1.0.0"
+version = "3.0.3"
 source = { editable = "../isaaclab_assets" }
 dependencies = [
     { name = "isaaclab" },
     { name = "isaaclab-contrib" },
     { name = "isaaclab-newton" },
-    { name = "isaaclab-isaacsim" },
+    { name = "isaaclab-ov" },
 ]
 
 [package.metadata]
@@ -23,12 +23,12 @@ requires-dist = [
     { name = "isaaclab", editable = "../isaaclab" },
     { name = "isaaclab-contrib", editable = "../isaaclab_contrib" },
     { name = "isaaclab-newton", editable = "../isaaclab_newton" },
-    { name = "isaaclab-isaacsim", editable = "../isaaclab_isaacsim" },
+    { name = "isaaclab-ov", editable = "../isaaclab_ov" },
 ]
 
 [[package]]
 name = "isaaclab-contrib"
-version = "2.0.1"
+version = "7.1.1"
 source = { editable = "../isaaclab_contrib" }
 dependencies = [
     { name = "isaaclab" },
@@ -38,8 +38,23 @@ dependencies = [
 requires-dist = [{ name = "isaaclab", editable = "../isaaclab" }]
 
 [[package]]
+name = "isaaclab-experimental"
+version = "5.0.0"
+source = { editable = "../isaaclab_experimental" }
+dependencies = [
+    { name = "isaaclab" },
+    { name = "isaaclab-newton" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "isaaclab", editable = "../isaaclab" },
+    { name = "isaaclab-newton", editable = "../isaaclab_newton" },
+]
+
+[[package]]
 name = "isaaclab-newton"
-version = "6.4.0"
+version = "22.1.0"
 source = { editable = "../isaaclab_newton" }
 dependencies = [
     { name = "isaaclab" },
@@ -49,19 +64,23 @@ dependencies = [
 requires-dist = [{ name = "isaaclab", editable = "../isaaclab" }]
 
 [[package]]
-name = "isaaclab-isaacsim"
-version = "7.1.4"
-source = { editable = "../isaaclab_isaacsim" }
+name = "isaaclab-ov"
+version = "13.2.0"
+source = { editable = "../isaaclab_ov" }
 dependencies = [
     { name = "isaaclab" },
+    { name = "ovstage" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "isaaclab", editable = "../isaaclab" }]
+requires-dist = [
+    { name = "isaaclab", editable = "../isaaclab" },
+    { name = "ovstage", specifier = "==0.4.0.1794520352" },
+]
 
 [[package]]
 name = "isaaclab-rl"
-version = "1.0.0"
+version = "5.7.1"
 source = { editable = "." }
 dependencies = [
     { name = "isaaclab" },
@@ -78,15 +97,27 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-tasks"
-version = "21.0.0"
+version = "36.0.0"
 source = { editable = "../isaaclab_tasks" }
 dependencies = [
     { name = "isaaclab" },
     { name = "isaaclab-assets" },
+    { name = "isaaclab-experimental" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "isaaclab", editable = "../isaaclab" },
     { name = "isaaclab-assets", editable = "../isaaclab_assets" },
+    { name = "isaaclab-experimental", editable = "../isaaclab_experimental" },
+]
+
+[[package]]
+name = "ovstage"
+version = "0.4.0.1794520352"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c4/5f/68eb2aa9649d3fc46391b3f08bd7f93e86c4d4c0c51f9b2ab048caecf619/ovstage-0.4.0.1794520352-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:b63c91a11d04e07c30b7ee31647e2a00918f0b1ded3dd4e939326d31cda4e462", size = 59678093, upload-time = "2026-11-13T07:22:36.065Z" },
+    { url = "https://files.pythonhosted.org/packages/19/26/add7902c6f0d78358a736d4cd993cb1cfb6e5e627d0b4c3c9d90b14e8192/ovstage-0.4.0.1794520352-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:7473a79763af4f8fe8dc70cbd4d99468d822a8f96a0c58891c25801390958f0a", size = 62435549, upload-time = "2026-11-13T07:22:03.287Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/05/b1792a891ebda88345716f01e7260410063e9bdbd955a5b3dffb0bd513ae/ovstage-0.4.0.1794520352-py3-none-win_amd64.whl", hash = "sha256:c611727f27ba21222649137ffaed83c35ece44374e8e6686c660d1fa21b2d4ab", size = 37822368, upload-time = "2026-11-13T07:23:03.906Z" },
 ]

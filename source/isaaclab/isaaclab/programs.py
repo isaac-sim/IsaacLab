@@ -68,7 +68,6 @@ def _run_script(path: Path) -> None:
 _RESET_CALLBACK_NAME = "isaaclab.programs"
 """Name of the simulation reset callback installed while a program runs."""
 
-_ISAACSIM = {"required_modules": ("isaacsim",)}
 _OV = {"extras": ("ov",)}
 _TETRAHEDRALIZATION = {"extras": ("tetrahedralization",), "required_modules": ("pytetwild",)}
 _TELEOP = {"extras": ("teleop",), "required_modules": ("isaaclab_teleop", "websockets")}
@@ -101,8 +100,7 @@ DEMOS = (
         "pick-and-place",
         "examples/demos/pick_and_place.py",
         "Interactively pick and place a cube.",
-        extras=("teleop",),
-        required_modules=_ISAACSIM["required_modules"],
+        **_TELEOP,
         newton_gl_args=None,
     ),
     ProgramSpec(
@@ -230,7 +228,6 @@ EXAMPLES = (
         "multi-mesh-ray-caster-camera",
         "examples/sensors/multi_mesh_raycaster_camera.py",
         "Render depth and normals with a multi-mesh ray caster.",
-        **_ISAACSIM,
     ),
     ProgramSpec(
         "newton-raycast",
@@ -257,17 +254,9 @@ EXAMPLES = (
         newton_gl_args=None,
     ),
     ProgramSpec(
-        "ppisp-camera",
-        "examples/sensors/ppisp_camera.py",
-        "Compare PPISP camera renderers.",
-        **_ISAACSIM,
-        newton_gl_args=None,
-    ),
-    ProgramSpec(
         "tactile-sensor",
         "examples/sensors/tacsl_sensor.py",
         "Inspect camera and force-field tactile data.",
-        **_ISAACSIM,
     ),
     ProgramSpec(
         "foveated-camera",
@@ -294,10 +283,8 @@ def run_program(command: str, program: ProgramSpec, args: list[str] | None = Non
     missing_modules = program.missing_modules()
     if missing_modules:
         missing = ", ".join(missing_modules)
-        extras = ", ".join(program.extras)
-        raise ModuleNotFoundError(
-            f"{command} {program.name!r} requires missing module(s): {missing}. Install the extras: {extras}."
-        )
+        install = f" Install the extras: {', '.join(program.extras)}." if program.extras else ""
+        raise ModuleNotFoundError(f"{command} {program.name!r} requires missing module(s): {missing}.{install}")
     path = program.path
     if not path.is_file():
         raise FileNotFoundError(f"{command} {program.name!r} is not installed at {path}")
@@ -398,6 +385,6 @@ def run_program_cli(command: str, catalog: tuple[ProgramSpec, ...], args: list[s
     missing_modules = program.missing_modules()
     if missing_modules:
         missing = ", ".join(missing_modules)
-        extras = ", ".join(program.extras)
-        parser.error(f"{command} {program.name!r} requires missing module(s): {missing}. Install the extras: {extras}.")
+        install = f" Install the extras: {', '.join(program.extras)}." if program.extras else ""
+        parser.error(f"{command} {program.name!r} requires missing module(s): {missing}.{install}")
     run_program(command, program, args[1:])

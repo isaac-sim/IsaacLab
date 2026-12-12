@@ -25,7 +25,7 @@ Registrations and agent configurations are provided so you can build on the same
 ## Installation
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then create the project environment. The default
-environment uses the Newton backend and does not install Isaac Sim:
+environment uses the Newton backend:
 
 ```bash
 uv sync
@@ -132,23 +132,13 @@ uv run isaaclab --editor
 ```
 
 The setup command selects the active interpreter and writes a git-ignored `pyrightconfig.json`. The resulting
-configuration inherits the project's checked-in Pyright settings and adds the Isaac Sim extensions, project `src` root,
+configuration inherits the project's checked-in Pyright settings and adds the project `src` root
 and any Isaac Lab packages discovered in the active Python environment. This supports both Pylance in VS Code and
 basedpyright in Cursor.
 
 In VS Code, use Pylance and select the interpreter that ran the setup command. In Cursor, install the
 [basedpyright extension](https://marketplace.visualstudio.com/items?itemName=detachhead.basedpyright) instead of
 Pylance, select the same interpreter, and reload the window. Both language servers read `pyrightconfig.json`.
-
-For an Isaac Sim binaries installation that is not available in the project environment, provide its path explicitly:
-
-```bash
-# Linux
-uv run isaaclab --editor --isaac_path <isaac-sim-path>
-
-# Windows
-uv run isaaclab --editor --isaac_path <isaac-sim-path>
-```
 
 ## Troubleshooting
 

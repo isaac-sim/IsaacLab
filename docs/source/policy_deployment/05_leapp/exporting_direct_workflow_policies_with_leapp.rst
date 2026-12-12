@@ -57,7 +57,7 @@ tutorial environment into the task package:
 
 After your environment includes the required LEAPP input, output, and state
 annotations, export a trained policy with the same backend extra pattern as training.
-For example, on Isaac Sim PhysX:
+For example, on OV PhysX:
 
 .. tab-set::
    :sync-group: os
@@ -67,9 +67,9 @@ For example, on Isaac Sim PhysX:
 
       .. code-block:: bash
 
-         # OV PhysX: uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=ovphysx
-         uv run --extra leapp isaaclab leapp export --rl_library rsl_rl \
-             --task <TASK_NAME> \
+         # Newton: uv run --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=newton_mjwarp
+         uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl \
+             --task <TASK_NAME> physics=ovphysx \
              --checkpoint <PATH_TO_CHECKPOINT> \
              --export_save_path <EXPORT_PATH>
 
@@ -78,9 +78,9 @@ For example, on Isaac Sim PhysX:
 
       .. code-block:: batch
 
-         :: OV PhysX: uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=ovphysx
-         uv run --extra leapp isaaclab leapp export --rl_library rsl_rl ^
-             --task <TASK_NAME> ^
+         :: Newton: uv run --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=newton_mjwarp
+         uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ^
+             --task <TASK_NAME> physics=ovphysx ^
              --checkpoint <PATH_TO_CHECKPOINT> ^
              --export_save_path <EXPORT_PATH>
 

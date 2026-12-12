@@ -3,7 +3,7 @@
 Reproducibility and Determinism
 -------------------------------
 
-Given the same hardware and Isaac Sim (and consequently PhysX) version, the simulation produces
+Given the same hardware and PhysX version, the simulation produces
 identical results for scenes with rigid bodies and articulations. However, the simulation results can
 vary across different hardware configurations due to floating point precision and rounding errors.
 At present, PhysX does not guarantee determinism for any scene with non-rigid bodies, such as cloth
@@ -26,7 +26,6 @@ The ``--deterministic`` flag
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The ``--deterministic`` flag is provided by :func:`isaaclab.app.add_launcher_args`.
-:class:`~isaaclab_isaacsim.app.KitLauncher` publishes ``/isaaclab/render/deterministic``.
 
 **Strict PyTorch determinism** (calling :meth:`~isaaclab.utils.seed.configure_seed` with
 ``torch_deterministic=True`` when you pass ``--deterministic``) is wired into the RL training entrypoints
@@ -59,8 +58,8 @@ render a few pixels differently from identical simulation state. An explicitly c
 set :attr:`~isaaclab.physics.PhysicsCfg.deterministic` on the backend resolved by presets. That
 field is the backend-agnostic request: each physics manager translates it into its own settings
 when the simulation starts, and raises when its configuration cannot provide the guarantee. Newton
-selects ``deterministic_mode="run_to_run"`` and applies the MJWarp prerequisite; PhysX and OvPhysX
-enable enhanced determinism, which is best-effort on OvPhysX and not verified end to end. Set
+selects ``deterministic_mode="run_to_run"`` and applies the MJWarp prerequisite; OvPhysX
+enables enhanced determinism, which is best-effort and not verified end to end. Set
 :attr:`~isaaclab.physics.PhysicsCfg.deterministic` directly to get the same behavior from a script
 that does not use the RL entrypoints; ``--deterministic`` alone configures Torch and rendering
 only.

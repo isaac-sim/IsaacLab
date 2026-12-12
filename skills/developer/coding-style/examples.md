@@ -49,5 +49,5 @@ Expected workflow:
 
 1. Avoid eager runtime imports in the config module.
 2. Use a resolvable string for the runtime reference and a `TYPE_CHECKING` guard for its annotation, as documented.
-3. Keep the config constructable before `SimulationApp` launches.
+3. Keep the config constructable before the simulation launches.
 4. Run existing coverage for the resolved runtime path. Apply the test-audit authoring gate before adding coverage.

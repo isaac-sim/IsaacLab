@@ -12,7 +12,7 @@ tactile sensing with the GelSight finger setup.
 .. code-block:: bash
 
     # Usage
-    uvx --from 'isaaclab' isaaclab example tactile-sensor \
+    uvx --from 'isaaclab[ov]' isaaclab example tactile-sensor \
         --use_tactile_rgb \
         --use_tactile_ff \
         --tactile_compliance_stiffness 100.0 \
@@ -79,8 +79,8 @@ if args_cli.use_tactile_rgb:
 import cv2
 import numpy as np
 import torch
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxCollisionCfg, PhysxRigidBodyCfg
 from isaaclab_ov.sim.spawners.materials import PhysxRigidBodyMaterialCfg
 
@@ -376,7 +376,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
 
 def main() -> None:
     """Run the tactile-sensor example."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=PhysxCfg())
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg())
     with launch_simulation(sim_cfg, args_cli) as physics_cfg:
         # Note: We set the gpu_collision_stack_size to prevent buffer overflow in contact-rich environments.
         physics_cfg.gpu_collision_stack_size = 2**30

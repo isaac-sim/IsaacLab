@@ -5,8 +5,7 @@
 
 """Render tests for the foveated camera on the OVRTX renderer, with Newton physics.
 
-Runs without Kit: ``ovrtx`` and Isaac Sim Kit ship conflicting RTX libraries that cannot load in one process. The
-cases live in :mod:`foveated_render_cases`.
+The cases live in :mod:`foveated_render_cases`.
 """
 
 import importlib.util

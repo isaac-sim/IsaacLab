@@ -18,7 +18,6 @@ from isaaclab.utils.backend_utils import FactoryBase
     "backend, package",
     [
         ("ovphysx", "isaaclab_ov"),
-        ("physx", "isaaclab_isaacsim"),
         ("newton", "isaaclab_newton"),
     ],
 )

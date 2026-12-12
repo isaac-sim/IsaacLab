@@ -9,7 +9,8 @@ Most Isaac Lab packages are open-sourced under the
 `Apache-2.0 <https://www.apache.org/licenses/LICENSE-2.0>`_; see ``LICENSE-mimic`` in the
 repository. Individual files identify their license with an SPDX header.
 
-NVIDIA Isaac Sim is also licensed under Apache-2.0. See the bundled
+The optional ``importers`` extra installs NVIDIA Isaac Sim's asset importer, licensed under Apache-2.0.
+See the bundled
 `Isaac Sim license <https://github.com/isaac-sim/IsaacLab/blob/main/docs/licenses/dependencies/isaacsim-license.txt>`_
 and the `Isaac Sim dependency and asset licenses <https://docs.isaacsim.omniverse.nvidia.com/latest/common/licenses.html>`_.
 Third-party dependency license texts are collected under ``docs/licenses/dependencies``.

@@ -28,8 +28,8 @@ ENV PYTHONUNBUFFERED=1
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
 
 # Install package-build dependencies and the native runtime libraries loaded by
-# Isaac Sim and the standalone OV backends. Keep this consistent with the
-# runtime set in docker/Dockerfile.kitless so clean pip/uv environments do not
+# the standalone OV backends. Keep this consistent with the
+# runtime set in docker/Dockerfile.base so clean pip/uv environments do not
 # depend on libraries inherited accidentally from a runner image.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \

@@ -16,7 +16,7 @@ import isaaclab.benchmark.asset_suites.cli as cli
 @pytest.mark.parametrize(
     ("script_variant", "component", "variant_argv", "expected_variant"),
     [
-        ("physx", "rigid_object_collection", [], "physx"),
+        ("ovphysx", "rigid_object_collection", [], "ovphysx"),
         # The factory-selected exact variant should override the wrapper default.
         ("newton_mjwarp", "articulation", ["--physics_variant", "newton_kamino"], "newton_kamino"),
     ],
@@ -96,7 +96,7 @@ def test_script_cli_reports_invalid_arguments(monkeypatch, capsys, option: str, 
 
     with pytest.raises(SystemExit) as exc_info:
         cli.run_asset_benchmark_cli(
-            "physx",
+            "ovphysx",
             "rigid_object",
             [option, value, "--device", "cpu"],
             include_app_launcher_args=False,

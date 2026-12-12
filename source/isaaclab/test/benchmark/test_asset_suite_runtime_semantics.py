@@ -15,7 +15,6 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_isaacsim.benchmark.assets import runtime as physx_runtime
 from isaaclab_newton.benchmark.assets import runtime as newton_runtime
 from isaaclab_ov.benchmark.assets import runtime as ovphysx_runtime
 
@@ -57,15 +56,6 @@ class _RecordingView:
         self.calls[name] = tuple(value.shape)
         self._attributes[name] = value.numpy()
 
-    def set_mock_transforms(self, value) -> None:
-        self._record("transforms", value)
-
-    def set_mock_velocities(self, value) -> None:
-        self._record("velocities", value)
-
-    def set_mock_accelerations(self, value) -> None:
-        self._record("accelerations", value)
-
     def set_mock_coms(self, value) -> None:
         self._record("coms", value)
 
@@ -86,46 +76,6 @@ class _RecordingView:
 
     def set_mock_masses(self, value) -> None:
         self._record("masses", value)
-
-
-def test_physx_rigid_object_refresh_regenerates_all_source_buffers(monkeypatch) -> None:
-    """PhysX rigid-object preparation should refresh transforms, velocities, accelerations, and CoMs."""
-    view = _RecordingView()
-    data = SimpleNamespace(_sim_timestamp=0.0)
-    monkeypatch.setattr(physx_runtime, "torch", torch, raising=False)
-    monkeypatch.setattr(physx_runtime, "wp", wp, raising=False)
-    refresh = getattr(physx_runtime, "_refresh_rigid_object_data", None)
-
-    assert refresh is not None
-    refresh(view, data, _CONFIG)
-
-    assert view.calls == {
-        "transforms": (2, 7),
-        "velocities": (2, 6),
-        "accelerations": (2, 6),
-        "coms": (2, 7),
-    }
-    assert data._sim_timestamp == 1.0
-
-
-def test_physx_collection_refresh_uses_flattened_body_count(monkeypatch) -> None:
-    """PhysX collection preparation should regenerate one source record per environment/body pair."""
-    view = _RecordingView()
-    data = SimpleNamespace(_sim_timestamp=0.0)
-    monkeypatch.setattr(physx_runtime, "torch", torch, raising=False)
-    monkeypatch.setattr(physx_runtime, "wp", wp, raising=False)
-    refresh = getattr(physx_runtime, "_refresh_collection_data", None)
-
-    assert refresh is not None
-    refresh(view, data, _CONFIG)
-
-    assert view.calls == {
-        "transforms": (6, 7),
-        "velocities": (6, 6),
-        "accelerations": (6, 6),
-        "coms": (6, 7),
-    }
-    assert data._sim_timestamp == 1.0
 
 
 def test_newton_rigid_object_refresh_regenerates_kinematics_and_mass_properties(monkeypatch) -> None:
@@ -239,71 +189,6 @@ def test_newton_articulation_open_targets_constructs_real_method_and_data_target
         sim_timestamp = targets.data_target._sim_timestamp
         targets.refresh_data(_CONFIG)
         assert targets.data_target._sim_timestamp == sim_timestamp + 1.0
-
-
-def test_physx_cpu_boundary_reuses_int32_scratch_for_int64_env_ids(monkeypatch) -> None:
-    physx_runtime._load_runtime_symbols()
-    zeros = wp.zeros
-    empty = wp.empty
-    monkeypatch.setattr(wp, "zeros", lambda *args, **kwargs: zeros(*args, **(kwargs | {"pinned": False})))
-    monkeypatch.setattr(wp, "empty", lambda *args, **kwargs: empty(*args, **(kwargs | {"pinned": False})))
-    physx_runtime.PhysxManager.get_physics_sim_view.return_value.get_gravity.return_value = (0.0, 0.0, -9.81)
-    target = physx_runtime.create_test_rigid_object(num_instances=2, num_bodies=1, device="cpu")[0]
-    env_ids = wp.array([1, 0], dtype=wp.int64, device="cpu")
-    sim_env_ids = wp.array([1, 0], dtype=wp.int32, device="cpu")
-
-    assert target._get_cpu_env_ids(env_ids, sim_env_ids).ptr == sim_env_ids.ptr
-
-    # The PhysX CPU API receives int32 simulation ids even when the caller passes int64 env ids.
-    set_masses_indices = []
-    monkeypatch.setattr(target.root_view, "set_masses", lambda masses, indices=None: set_masses_indices.append(indices))
-    target.set_masses_index(masses=wp.ones((2, 1), dtype=wp.float32, device="cpu"), env_ids=env_ids)
-    (indices,) = set_masses_indices
-    assert indices.dtype == wp.int32
-    assert str(indices.device) == "cpu"
-    np.testing.assert_array_equal(indices.numpy(), [1, 0])
-
-
-def test_physx_collection_reuses_bounded_flat_view_id_scratch(monkeypatch) -> None:
-    physx_runtime._load_runtime_symbols()
-    physx_runtime.PhysxManager.get_physics_sim_view.return_value.get_gravity.return_value = (0.0, 0.0, -9.81)
-    zeros = wp.zeros
-    empty = wp.empty
-    monkeypatch.setattr(wp, "zeros", lambda *args, **kwargs: zeros(*args, **(kwargs | {"pinned": False})))
-    monkeypatch.setattr(wp, "empty", lambda *args, **kwargs: empty(*args, **(kwargs | {"pinned": False})))
-    target = physx_runtime.create_test_collection(num_instances=2, num_bodies=2, device="cpu")[0]
-    env_ids = wp.array([1, 0], dtype=wp.int64, device="cpu")
-    body_ids = wp.array([0, 1], dtype=wp.int64, device="cpu")
-
-    first = target._env_body_ids_to_view_ids(env_ids, body_ids, device="cpu")
-    second = target._env_body_ids_to_view_ids(env_ids, body_ids, device="cpu")
-
-    assert first.ptr == second.ptr
-    np.testing.assert_array_equal(first.numpy(), [1, 0, 3, 2])
-
-    with pytest.raises(AssertionError, match="env_ids"):
-        target.set_masses_index(
-            masses=wp.ones((3, 2), dtype=wp.float32, device="cpu"),
-            env_ids=wp.array([0, 0, 1], dtype=wp.int64, device="cpu"),
-            body_ids=body_ids,
-        )
-
-    target._device = "cuda:0"
-    gpu_ids = SimpleNamespace(device="cuda:0", shape=(1,))
-    sim_ids = object()
-    cpu_ids = object()
-    calls = []
-    monkeypatch.setattr(target, "_sim_view_ids_view", lambda count: sim_ids)
-    monkeypatch.setattr(target, "_cpu_view_ids_view", lambda count: cpu_ids)
-    monkeypatch.setattr(
-        importlib.import_module(target.__class__.__module__), "resolve_view_ids_kernel", lambda *_: None
-    )
-    monkeypatch.setattr(wp, "launch", lambda *args, **kwargs: None)
-    monkeypatch.setattr(wp, "copy", lambda *args: calls.append("copy"))
-    monkeypatch.setattr(wp, "synchronize_stream", lambda device: calls.append(("sync", device)))
-
-    assert target._env_body_ids_to_view_ids(gpu_ids, gpu_ids, device="cpu") is cpu_ids
-    assert calls == ["copy", ("sync", "cuda:0")]
 
 
 @pytest.mark.parametrize(

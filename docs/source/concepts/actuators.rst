@@ -440,10 +440,9 @@ stiction and drag, not to stabilize a controller.
 
 .. note::
 
-    Friction conventions depend on the backend. PhysX uses dimensionless static and dynamic
-    coefficients in Isaac Sim 4.5, and effort values [N or N·m, depending on joint type] in 5.0
-    and later. OVPhysX uses static and dynamic effort values [N or N·m, depending on joint type]. Newton uses a dry-friction
-    effort and has no separate dynamic-friction value. All three use viscous damping
+    Friction conventions depend on the backend. OVPhysX uses static and dynamic effort values
+    [N or N·m, depending on joint type]. Newton uses a dry-friction
+    effort and has no separate dynamic-friction value. Both use viscous damping
     [N·s/m or N·m·s/rad, depending on joint type].
 
 .. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/actuators/friction_clip.webp

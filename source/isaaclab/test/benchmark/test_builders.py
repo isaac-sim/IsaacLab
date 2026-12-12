@@ -27,8 +27,6 @@ from isaaclab.benchmark.serialize import write_bundle_file
 def _versions():
     return Versions(
         isaaclab="4.6.8",
-        isaacsim=None,
-        kit=None,
         newton=None,
         warp=None,
         mjwarp=None,
@@ -63,9 +61,9 @@ def _resources():
 
 
 def test_run_config_presets_default_empty():
-    cfg = builders.build_run_config("physx")
+    cfg = builders.build_run_config("ovphysx")
     assert cfg.presets == []
-    assert cfg.physics_solvers == ["physx"]
+    assert cfg.physics_solvers == ["ovphysx"]
     assert cfg.physics_coupling is None
     cfg = builders.build_run_config(
         "newton_mjwarp", physics_solvers=["newton_mjwarp", "newton_vbd"], physics_coupling="proxy"
@@ -267,7 +265,7 @@ def test_build_training_bundle_round_trips(tmp_path):
     run = builders.build_run_identity(
         run_id="x",
         framework="rsl_rl",
-        config=builders.build_run_config("physx"),
+        config=builders.build_run_config("ovphysx"),
         task="t",
         seed=0,
         start_utc="2026-04-22T13:15:00+00:00",

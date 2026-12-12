@@ -168,8 +168,7 @@ Select the tab that matches your input device:
 
    .. tab-item:: XR Headset (Meta Quest / Pico)
 
-      XR recording of this task used Kit XR (``--xr``), which was removed. The task does not
-      support OVXR yet; see :ref:`ovxr-teleoperation` for the tasks that do.
+      XR recording is not supported for this task yet; see :ref:`ovxr-teleoperation` for the tasks that do.
 
 .. important::
    The order of the stacked cubes should be blue (bottom), red (middle), green (top).

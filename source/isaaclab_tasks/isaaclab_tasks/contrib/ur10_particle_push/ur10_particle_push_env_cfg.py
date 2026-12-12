@@ -157,9 +157,7 @@ def _spawn_fixed_paddle(
     **kwargs,
 ) -> Usd.Prim:
     """Spawn a mass-bearing paddle welded to its parent rigid body."""
-    # Keep both the USD imports and clone-wrapper resolution behind SimulationApp startup.
-    # Importing either at config-parse time loads the kit-less ``usd-core`` bindings and
-    # corrupts Kit's own USD binding registration.
+    # Keep the USD imports out of config parsing.
     from pxr import Gf, Sdf, UsdGeom, UsdPhysics  # noqa: PLC0415
 
     @sim_utils.clone

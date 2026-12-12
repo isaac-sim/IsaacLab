@@ -19,7 +19,7 @@ Port Isaac Gym code directly to the current Isaac Lab APIs; do not introduce an 
 ## Workflow
 
 1. Identify the Isaac Gym task structure: assets, environment state tensors, observations, rewards, resets, and training runner.
-2. If the user needs a new full-feature Isaac Sim setup, point them to the automatic uv installation guide first. If the user expects PhysX or Kit execution, run a runtime preflight from the Isaac Lab checkout before a long port: verify `uv run python` uses the intended Python environment and checkout, imports `isaacsim` and `omni`, and provides the requested RL library.
+2. If the user needs a new setup, point them to the automatic uv installation guide first. If the user expects PhysX execution, run a runtime preflight from the Isaac Lab checkout before a long port: verify `uv run --extra ovphysx python` uses the intended Python environment and checkout, imports `ovphysx`, and provides the requested RL library.
 3. Read the IsaacGymEnvs migration guide and direct workflow docs before proposing edits. Treat the guide as a direct mapping to the current Isaac Lab APIs, including physics presets, `ProxyArray` access, XYZW quaternions, and explicit indexed or masked write methods.
 4. For a new scratch or external migration project, follow the [template scaffolding workflow](../create-environments/SKILL.md#scaffold-a-new-task). Use `uv run isaaclab --new`, choose External, a parent path outside Isaac Lab, project/task-family/robot names, direct single-agent for ordinary Isaac Gym tasks, and the needed RL library. Preserve existing project layouts when migrating into an established package.
 5. Migrate to a direct workflow first by default. This preserves the single-class structure that most Isaac Gym tasks already use.
@@ -49,7 +49,7 @@ For policy validation, follow the policy-success loop in [Reference](reference.m
 Runtime preflight for execution/training requests:
 
 ```bash
-uv run python -c "import importlib.util, sys; print(sys.executable); print(sys.version); print(importlib.util.find_spec('isaacsim')); print(importlib.util.find_spec('omni'))"
+uv run --extra ovphysx python -c "import importlib.util, sys; print(sys.executable); print(sys.version); print(importlib.util.find_spec('ovphysx'))"
 ```
 
 For skill changes, run:

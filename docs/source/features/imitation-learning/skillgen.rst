@@ -38,19 +38,19 @@ Before using SkillGen, you must understand:
 Installation
 ~~~~~~~~~~~~
 
-SkillGen requires Isaac Lab, Isaac Sim, and cuRobo. Follow these steps in your Isaac Lab environment (uv), matching the installation method used in Step 1.
+SkillGen requires Isaac Lab and cuRobo. Follow these steps in your Isaac Lab environment (uv), matching the installation method used in Step 1.
 
-Step 1: Install and verify Isaac Sim and Isaac Lab
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Step 1: Install and verify Isaac Lab
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Follow :ref:`installation-method-python-env` in the official Isaac Sim and Isaac Lab installation guide.
+Follow :ref:`installation-method-python-env` in the Isaac Lab installation guide.
 
 Step 2: Install cuRobo
 ^^^^^^^^^^^^^^^^^^^^^^
 
 cuRobo provides the motion planning capabilities for SkillGen. Compile it with the CUDA 13.0 toolkit
-(``nvcc``) to match Isaac Lab's PyTorch build. The toolkit is needed at build time; PyTorch and Isaac Sim
-supply their runtime libraries. Select the compiler through ``CUDA_HOME`` and ``PATH`` without adding
+(``nvcc``) to match Isaac Lab's PyTorch build. The toolkit is needed at build time; PyTorch supplies
+the runtime libraries. Select the compiler through ``CUDA_HOME`` and ``PATH`` without adding
 toolkit libraries to ``LD_LIBRARY_PATH``.
 
 Install the host compiler and Git on Ubuntu x86_64:

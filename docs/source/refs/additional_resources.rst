@@ -25,14 +25,9 @@ Eureka uses an LLM to generate and tune reinforcement-learning reward functions.
 Simulation Features
 -------------------
 
-The following resources cover Isaac Sim workflows. For Isaac Lab's physics and
-rendering options, see :doc:`/source/concepts/physics_backends` and
+For Isaac Lab's physics and rendering options, see :doc:`/source/concepts/physics_backends` and
 :doc:`/source/concepts/renderers`.
 
 * `Simulation Performance Guide <https://docs.omniverse.nvidia.com/kit/docs/omni_physics/latest/dev_guide/guides/physics-performance.html>`_ is a best practice guide for obtaining the best simulation performance from OmniPhysics.
-
-* `Deploying Policies in Isaac Sim <https://docs.isaacsim.omniverse.nvidia.com/latest/isaac_lab_tutorials/tutorial_policy_deployment.html>`_ is an Isaac Sim tutorial on how to use trained policies within the simulation.
-
-* `Supercharge Robotics Workflows with AI and Simulation Using NVIDIA Isaac Sim 4.0 and NVIDIA Isaac Lab <https://developer.nvidia.com/blog/supercharge-robotics-workflows-with-ai-and-simulation-using-nvidia-isaac-sim-4-0-and-nvidia-isaac-lab/>`_ describes the features introduced in Isaac Sim 4.0.
 
 * `Fast-Track Robot Learning in Simulation Using NVIDIA Isaac Lab <https://developer.nvidia.com/blog/fast-track-robot-learning-in-simulation-using-nvidia-isaac-lab/>`_ introduces Isaac Lab's robot-learning workflows.

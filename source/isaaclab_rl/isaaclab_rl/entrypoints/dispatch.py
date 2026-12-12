@@ -94,7 +94,7 @@ def run_cli(action: str, argv: list[str] | None = None) -> int:
     if action not in _BACKEND_MODULES:
         raise ValueError(f"Unsupported RL action {action!r}. Expected one of: {sorted(_BACKEND_MODULES)}.")
     configure_console_logging()
-    argv = _normalize_argv(argv)
+    argv = sys.argv[1:] if argv is None else argv
     # Distributed workers bypass the top-level CLI, including its task discovery.
     load_external_tasks()
     backends = _BACKEND_MODULES[action]
@@ -126,27 +126,13 @@ def _run_simple_agent_cli(policy: PolicyName, argv: list[str] | None) -> int:
     from .simple_agents import run
 
     configure_console_logging()
-    argv = _normalize_argv(argv)
+    argv = sys.argv[1:] if argv is None else argv
     original_argv = sys.argv
     try:
         run(argv, policy=policy)
     finally:
         sys.argv = original_argv
     return 0
-
-
-def _normalize_argv(argv: list[str] | None) -> list[str]:
-    """Return the command line to dispatch with space-separated Kit arguments fused.
-
-    The backends parse this explicit list rather than ``sys.argv``, so the fusing that
-    :func:`~isaaclab.app.add_launcher_args` applies to ``sys.argv`` never reaches it.
-    """
-    # imported here so that importing this module stays lightweight
-    from isaaclab.app.sim_launcher import fuse_kit_args
-
-    if argv is None:
-        argv = sys.argv[1:]
-    return fuse_kit_args(argv)
 
 
 def _resolve_default_library(argv: list[str], backends: dict[str, str]) -> str | None:

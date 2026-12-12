@@ -61,22 +61,13 @@ jobs:
         - key: base
           tag_suffix: ""
           dockerfile: docker/Dockerfile.base
-          isaacsim_base: "true"
-          # Empty: follow whatever the Isaac Sim base image supports.
-          platforms: ""
-          build_args: --build-arg DOCKER_USER_HOME_ARG=/root
-          # Default-branch CI tests only the kit-less image.
-          branches: release/*
+          branches: main
+        # Release branches still define the image as Dockerfile.kitless.
         - key: kitless
           # Same repository as the base image, distinguished by a tag suffix.
           tag_suffix: "-kitless"
           dockerfile: docker/Dockerfile.kitless
-          # Builds on ubuntu, so it takes none of the Isaac Sim build arguments.
-          isaacsim_base: "false"
-          # Ubuntu and the pinned build/runtime artifacts support both architectures.
-          platforms: linux/amd64,linux/arm64
-          build_args: --build-arg DOCKER_USER_HOME_ARG=/home/isaaclab
-          branches: "*"
+          branches: release/*
     concurrency:
       group: publish-images-${{ matrix.branch }}-${{ matrix.image.key }}
       cancel-in-progress: true
@@ -105,17 +96,13 @@ jobs:
           sed -n "s/^$1:[[:space:]]*//p" "$f"
         }
 
-        isaacsim_image_name="$(read_config isaacsim_image_name)"
-        isaacsim_image_tag="$(read_config isaacsim_image_tag)"
         isaaclab_image_name="$(read_config isaaclab_image_name)"
 
-        if [ -z "$isaacsim_image_name" ] || [ -z "$isaacsim_image_tag" ] || [ -z "$isaaclab_image_name" ]; then
+        if [ -z "$isaaclab_image_name" ]; then
           echo "::error::Missing required image configuration in $f on $BRANCH_NAME"
           exit 1
         fi
 
-        echo "isaacsim_image_name=$isaacsim_image_name" >> "$GITHUB_OUTPUT"
-        echo "isaacsim_image_tag=$isaacsim_image_tag" >> "$GITHUB_OUTPUT"
         echo "isaaclab_image_name=$isaaclab_image_name" >> "$GITHUB_OUTPUT"
 
     - name: Set up QEMU
@@ -146,7 +133,6 @@ jobs:
 
     - name: Build and Push Docker Images
       run: |
-        IMAGE_BASE_VERSION="${{ steps.config.outputs.isaacsim_image_tag }}"
         IMAGE="${{ steps.config.outputs.isaaclab_image_name }}"
         DOCKERFILE="${{ matrix.image.dockerfile }}"
         SUFFIX="${{ matrix.image.tag_suffix }}"
@@ -166,7 +152,6 @@ jobs:
 
         echo "Branch: $BRANCH_NAME"
         echo "Commit: $FULL_SHA"
-        echo "IsaacSim base image: ${{ steps.config.outputs.isaacsim_image_name }}:$IMAGE_BASE_VERSION"
         echo "Target Isaac Lab image: $IMAGE"
 
         # Build the tag list for the branch.
@@ -218,49 +203,8 @@ jobs:
           TAGS+=("$LEGACY_MOVING_TAG")
         fi
 
-        EXPLICIT_PLATFORMS="${{ matrix.image.platforms }}"
-
-        if [ -n "$EXPLICIT_PLATFORMS" ]; then
-          # An image that does not build on the Isaac Sim base pins its own
-          # platforms; the Isaac Sim manifest does not describe it.
-          BUILD_PLATFORMS="$EXPLICIT_PLATFORMS"
-          echo "Using explicit platforms: $BUILD_PLATFORMS"
-        else
-          # Inspect the pinned manifest index. Unlike `docker manifest inspect`,
-          # Buildx handles the tag@digest references used for reproducible CI.
-          echo "🔵 Checking if base image supports multiarch..."
-          BASE_IMAGE_FULL="${{ steps.config.outputs.isaacsim_image_name }}:${IMAGE_BASE_VERSION}"
-          if ! MANIFEST=$(docker buildx imagetools inspect "$BASE_IMAGE_FULL" --raw); then
-            echo "::error::Could not inspect base image manifest: $BASE_IMAGE_FULL"
-            exit 1
-          fi
-          ARCHITECTURES=$(echo "$MANIFEST" | jq -r '.manifests[]? | select(.platform.os == "linux") | .platform.architecture // empty' | sort -u)
-          if [ -z "$ARCHITECTURES" ]; then
-            echo "::error::Base image manifest contains no Linux platform entries: $BASE_IMAGE_FULL"
-            exit 1
-          fi
-
-          echo "Base image architectures found:"
-          echo "$ARCHITECTURES" | sed 's/^/  - /'
-
-          HAS_AMD64=$(echo "$ARCHITECTURES" | grep -c "amd64" || true)
-          HAS_ARM64=$(echo "$ARCHITECTURES" | grep -c "arm64" || true)
-
-          if [ "$HAS_AMD64" -gt 0 ] && [ "$HAS_ARM64" -gt 0 ]; then
-            echo "🟢 Base image supports multiarch (amd64 + arm64)"
-            BUILD_PLATFORMS="linux/amd64,linux/arm64"
-          elif [ "$HAS_AMD64" -gt 0 ]; then
-            echo "Base image only supports amd64"
-            BUILD_PLATFORMS="linux/amd64"
-          elif [ "$HAS_ARM64" -gt 0 ]; then
-            echo "Base image only supports arm64"
-            BUILD_PLATFORMS="linux/arm64"
-          else
-            echo "::error::Base image supports neither amd64 nor arm64: $BASE_IMAGE_FULL"
-            exit 1
-          fi
-        fi
-
+        # Ubuntu and the pinned build/runtime artifacts support both architectures.
+        BUILD_PLATFORMS="linux/amd64,linux/arm64"
         echo "Target platforms: $BUILD_PLATFORMS"
         echo "Tags to publish:"
         printf '  - %s\n' "${TAGS[@]}"
@@ -273,17 +217,8 @@ jobs:
 
         BUILD_ARG_FLAGS=(
           --build-arg "ISAACLAB_PATH_ARG=/workspace/isaaclab"
-          ${{ matrix.image.build_args }}
+          --build-arg "DOCKER_USER_HOME_ARG=/home/isaaclab"
         )
-        # Only the Isaac Sim-based image declares these; passing them to an image
-        # that does not leaves unconsumed build arguments in the build log.
-        if [ "${{ matrix.image.isaacsim_base }}" = "true" ]; then
-          BUILD_ARG_FLAGS+=(
-            --build-arg "ISAACSIM_BASE_IMAGE_ARG=${{ steps.config.outputs.isaacsim_image_name }}"
-            --build-arg "ISAACSIM_VERSION_ARG=$IMAGE_BASE_VERSION"
-            --build-arg "ISAACSIM_ROOT_PATH_ARG=/isaac-sim"
-          )
-        fi
 
         echo "🔵 Building and pushing image with tags listed above..."
         if ! docker buildx build \

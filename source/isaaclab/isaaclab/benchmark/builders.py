@@ -50,7 +50,7 @@ def build_run_config(
 
     Args:
         physics_backend: Physics solver preset used by the run
-            (e.g. ``"physx"``, ``"newton_mjwarp"``).
+            (e.g. ``"ovphysx"``, ``"newton_mjwarp"``).
         rendering_backend: Rendering backend, or ``"none"`` for headless runs
             with no camera sensors.
         presets: Active Hydra preset tokens (e.g. ``["rgb"]``).  ``None``

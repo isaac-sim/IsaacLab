@@ -85,40 +85,23 @@ jobs:
           ^source/ :: Library source code
           ^docker/ :: Container build inputs
           ^tools/ :: Build tooling
-          ^apps/ :: Standalone apps
           ^scripts/ :: Standalone scripts
           ^\.dockerignore$ :: Docker build context filter
           ^uv\.lock$ :: Dependency lockfile
           ^pyproject\.toml$ :: Root Python project (OV pins + Docker copy)
           ^\.github/workflows/arm-ci\.yml$ :: This workflow file
-          ^\.github/workflows/config\.yaml$ :: Base image config
           ^\.github/actions/ :: CI actions
 
-  # Loads the Isaac Sim base image name/tag from config.yaml and computes the
-  # per-run CI image tag. Inlined here (rather than shared with build.yaml)
-  # because arm-ci builds its own independent -arm64 image and only needs three
-  # of the values build.yaml's config job produces.
+  # Computes the per-run CI image tag. Inlined here (rather than shared with
+  # build.yaml) because arm-ci builds its own independent -arm64 image.
   config:
     name: Load Config
     needs: [changes]
     if: needs.changes.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     outputs:
-      isaacsim_image_name: ${{ steps.load.outputs.isaacsim_image_name }}
-      isaacsim_image_tag: ${{ steps.load.outputs.isaacsim_image_tag }}
       ci_image_tag: ${{ steps.image_tag.outputs.ci_image_tag }}
     steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        sparse-checkout: .github/workflows/config.yaml
-        sparse-checkout-cone-mode: false
-    - id: load
-      run: |
-        set -euo pipefail
-        f=.github/workflows/config.yaml
-        echo "isaacsim_image_name=$(yq -r .isaacsim_image_name "$f")" >> "$GITHUB_OUTPUT"
-        echo "isaacsim_image_tag=$(yq -r .isaacsim_image_tag "$f")" >> "$GITHUB_OUTPUT"
     # NOTE: this ci_image_tag formula is intentionally duplicated in build.yaml's
     # config job — the two images are independent (-arm64 here vs x86 there), so
     # they are not shared. Keep the two formulas in sync if either changes.
@@ -162,9 +145,6 @@ jobs:
       uses: ./.github/actions/docker-build
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}-arm64
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        dockerfile-path: docker/Dockerfile.base
         platform: linux/arm64
         # The Spark runner is long-lived self-hosted with no ECR, so its local
         # deps-cache tags accumulate; evict ones older than 14 days each run.
@@ -192,10 +172,6 @@ jobs:
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}-arm64
         platform: linux/arm64
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        dockerfile-path: docker/Dockerfile.base
-        cache-tag: cache-base
         ci-marker: arm_ci
         # ovstage rendering cases are post-merge only on x86 as well.
         test-k-expr: not ovstage

@@ -4,18 +4,16 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 name: 'Build Docker Image'
-description: 'Builds a Docker image with IsaacSim and IsaacLab dependencies'
+description: 'Builds a Docker image with Isaac Lab dependencies'
 
 inputs:
   image-tag:
     description: 'Docker image tag to use'
     required: true
-  isaacsim-base-image:
-    description: 'IsaacSim base image'
-    required: true
-  isaacsim-version:
-    description: 'IsaacSim version'
-    required: true
+  base-image:
+    description: 'Base image reference, passed as BASE_IMAGE_ARG'
+    default: 'ubuntu:24.04'
+    required: false
   dockerfile-path:
     description: 'Path to Dockerfile'
     default: 'docker/Dockerfile.base'
@@ -66,7 +64,7 @@ runs:
     - name: Setup docker config and login to nvcr.io
       uses: ./.github/actions/_lib/setup-docker-config
       with:
-        base-image-ref: ${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}
+        base-image-ref: ${{ inputs.base-image }}
 
     ##### 2: Host disk snapshot (pre) #####
 
@@ -118,8 +116,7 @@ runs:
       uses: ./.github/actions/_lib/compute-deps-hash
       with:
         dockerfile-path: ${{ inputs.dockerfile-path }}
-        isaacsim-base-image: ${{ inputs.isaacsim-base-image }}
-        isaacsim-version: ${{ inputs.isaacsim-version }}
+        base-image: ${{ inputs.base-image }}
         platform: ${{ inputs.platform }}
 
     - name: Check deps-tag locally
@@ -150,15 +147,11 @@ runs:
         steps.local-deps.outputs.hit != 'true'
       shell: bash
       run: |
-        # Dockerfile.kitless takes the whole base reference; the Isaac Sim Dockerfiles take the
-        # repository and tag separately. BuildKit ignores the ones a Dockerfile does not declare.
         BUILD_ARGS=(
           --progress=plain
           --platform "${{ inputs.platform }}"
           -f "${{ inputs.dockerfile-path }}"
-          --build-arg "BASE_IMAGE_ARG=${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}"
-          --build-arg "ISAACSIM_BASE_IMAGE_ARG=${{ inputs.isaacsim-base-image }}"
-          --build-arg "ISAACSIM_VERSION_ARG=${{ inputs.isaacsim-version }}"
+          --build-arg "BASE_IMAGE_ARG=${{ inputs.base-image }}"
           -t "${{ inputs.image-tag }}"
         )
         if [ -n "${{ inputs.cache-from }}" ]; then

@@ -48,11 +48,10 @@ The system has three layers:
    - :attr:`SceneDataBackend.transform_count`: number of transforms.
    - :attr:`SceneDataBackend.transform_paths`: list of USD prim paths, one per transform.
    - :attr:`SceneDataBackend.native_transform_formats`: formats published without conversion.
-     PhysX publishes either packed poses or Fabric matrices and refreshes only the requested representation.
    - :meth:`SceneDataBackend.get_geometry_batches`: native point arrays or interpolation inputs,
      paired with exact visual prim paths and ranges compiled during backend construction. It returns
      the requested native representation when available, otherwise the primary representations for
-     SDP to convert. The return type is always a list of batches, including native Fabric.
+     SDP to convert. The return type is always a list of batches.
    - :attr:`SceneDataBackend.geometry_timestamp`: logical update timestamp, advanced for same-step
      writes and native pointer swaps. Cached outputs record the timestamp they contain, like asset
      data buffers. This is not elapsed simulation time or a shared dirty flag that a reader clears.
@@ -71,7 +70,7 @@ The system has three layers:
    - :meth:`SceneDataProvider.get_geometry_points`: read-only world-space point views keyed by
      exact visual prim path. Native point ranges alias the producer; interpolation and destination
      reordering are fused into one cached conversion. Consumers with fixed native storage pass
-     that array or ``FabricPoints`` as ``output`` and visual-path offsets as ``offsets``. These
+     that array as ``output`` and visual-path offsets as ``offsets``. These
      calls return the supplied destination. Destination caches retain indexing metadata, not the
      consumer's buffers, and expire with the destination.
    - :meth:`SceneDataProvider.get_camera_transforms`: discovers per-camera, per-env world
@@ -81,22 +80,18 @@ The system has three layers:
 
 3. Backend implementations:
 
-   - ``PhysxSceneDataBackend`` (internal to :mod:`isaaclab_isaacsim.physics`) wraps PhysX's
-     ``RigidBodyView`` and exposes its transforms as :class:`SceneDataFormat.Transform`. When
-     deformable bodies are present it also exposes flattened simulation nodal positions through
-     :class:`SceneDataFormat.Points`.
-   - ``OvPhysxSceneDataBackend`` (internal to :mod:`isaaclab_ov.physics`) mirrors the PhysX
-     contract for rigid transforms and OVPhysX deformable nodal tensors.
+   - ``OvPhysxSceneDataBackend`` (internal to :mod:`isaaclab_ov.physics`) fills
+     :class:`SceneDataFormat.Transform` from the runtime's rigid-body view. When deformable bodies
+     are present it also exposes simulation nodal positions through :class:`SceneDataFormat.Points`.
    - ``NewtonSceneDataBackend`` (internal to :mod:`isaaclab_newton.physics`) wraps the Newton
      model's ``body_q`` and exposes it as :class:`SceneDataFormat.Transform`.
 
-PhysX backend
--------------
+OvPhysX backend
+---------------
 
-When PhysX is the active physics backend, the provider reads transforms directly from PhysX's
-``RigidBodyView`` (a wildcard-expanded tensor view covering every rigid body across all envs).
-The transforms are returned as :class:`SceneDataFormat.Transform` (Warp ``transformf`` array),
-so consumers that want this format get them zero-copy.
+When OvPhysX is the active physics backend, the runtime's rigid-body view (covering every rigid
+body across all envs) fills one :class:`SceneDataFormat.Transform` (Warp ``transformf``) buffer
+directly, so consumers that want this format get it zero-copy.
 
 Newton visualizers, Rerun, Viser, and the Newton Warp renderer also need a Newton
 ``Model``/``State``. Their clone contexts build it before initialization. Its rigid
@@ -111,36 +106,7 @@ packing; consumers need no intermediate buffer or remapping.
 
 OVRTX receives the same exact visual-path publications through SDP. It neither imports Newton
 managers nor requests a Newton model. Meshes, particle clouds, and cable curves use one point-binding
-path.
-
-PhysX publishes native Fabric matrices through SDP without fetching packed poses.
-``isaaclab_isaacsim.renderers.fabric.FabricBackend`` owns the stage and hierarchy
-handles, keyed by stage and device. After physics initializes, Kit and
-explicit Fabric synchronization share the resource through
-``sim.get_or_create_backend(FabricBackendCfg(stage=sim.stage, device=sim.device))``.
-
-Consumers call ``update_transforms(provider)`` with the simulation's SDP. For other
-physics backends, it converts poses into Fabric local matrices and updates the GPU
-hierarchy. Transform bindings belong to this resource; ``RenderContext`` owns none.
-Rigid destinations use Fabric-only reset-stack roots because physics provides
-absolute poses. Visual descendants still inherit their body's transform, and USD
-is unchanged.
-
-Source indices and world scales are bound once. When Fabric reports a structural
-change, the resource refreshes array views without repeating path matching or scale
-capture. Otherwise, it reuses the hierarchy. Unchanged requests do not acquire
-writable Fabric arrays. Renderers use this same path regardless of physics backend.
-
-``update_geometries(provider, frame)`` handles geometry. PhysX publishes native
-``FabricPoints`` directly; other backends interpolate mesh points into GPU Fabric
-storage. SDP updates ``Points`` and ``BasisCurves`` when their update interval
-elapses, without writing USD. World-space points reset their transform stack to avoid
-applying the body or environment pose twice. ``FabricMatrix44`` and ``FabricPoints``
-hold arrays only, not bindings or engine handles.
-
-All geometry stays on the simulation device. This includes meshes, particle clouds such as
-MPM particles (``Points``), and cables (``BasisCurves``). On a GPU, Kit RTX reads the positions
-directly from GPU Fabric, so the CPU does not wait for the GPU.
+path. All geometry stays on the simulation device.
 
 Newton backend
 --------------
@@ -150,9 +116,7 @@ directly. No shadow model or per-frame sync is needed: Newton already owns the a
 model and state, and the provider exposes that state as :class:`SceneDataFormat.Transform`.
 
 Native reads reconcile pending authored state writes once. A new physics publication does not
-itself request forward kinematics. Kit/RTX requests current Fabric transforms through SDP
-before rendering, without issuing an additional physics ``forward()``. Headless viewport
-capture requests these transforms on demand rather than on every visualizer step.
+itself request forward kinematics.
 
 Externally replayed CUDA graphs do not call Python write hooks. After writes have been captured,
 Newton conservatively republishes transforms when read so an unannounced replay cannot leave
@@ -177,16 +141,13 @@ ranges. Consumers bind to those completed resources, never rediscovering the com
    # A consumer with fixed native storage receives the conversion directly.
    provider.get_geometry_points(output=state.particle_q, offsets=visual_path_offsets)
 
-   # A Fabric consumer supplies native storage and its exact visual-path row indices.
-   provider.get_geometry_points(output=fabric_points, offsets=visual_path_rows)
-
 The internal flat-node queries and physics-owned geometry sync methods were removed. Rendering
 consumers use ``get_geometry_points``; physics managers no longer run geometry writers from ``pre_render``.
 
 Transform conversion caches use :class:`~isaaclab.utils.buffers.TimestampedBuffer`, the same
 data-and-timestamp container used by asset data. Storage is allocated only when conversion is needed;
 freshness is committed after conversion succeeds. Native matching formats still pass through without
-allocation. Fabric destination replacement invalidates the cached binding even if physics is unchanged.
+allocation. Destination replacement invalidates the cached binding even if physics is unchanged.
 
 As in articulation and rigid-object data, the current timestamp and a cached buffer's timestamp
 serve different purposes: one identifies current state; the other identifies the state in that buffer.
@@ -215,7 +176,7 @@ call the operation without inspecting its guard. Reordered articulation views st
 own derived arrays. Sensors and Newton's shared BVH similarly use dirty flags, while device masks
 select the environments requiring work. Keep eager contact reads to detect contact loss.
 
-Sampling periods and finite differences use simulation time [s]; Fabric geometry cadence uses render
+Sampling periods and finite differences use simulation time [s]; geometry cadence uses render
 frames. Neither is a publication counter. Python guards do not execute during CUDA graph replay:
 captured work must remain in the graph or use device-side invalidation. Newton retains its selective
 reset masks and conservative reads after externally replayed writes.

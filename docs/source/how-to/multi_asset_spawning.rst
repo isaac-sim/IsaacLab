@@ -198,6 +198,6 @@ The Newton commands exercise the :class:`~assets.RigidObjectCollectionCfg` and `
 demonstrate per-environment object or articulation variants because of the uniform-layout restriction described above.
 See the
 :doc:`installation guide </source/isaaclab/installation>` before running
-the kitless command.
+these commands.
 
 To stop the simulation, you can close the window, or press ``Ctrl+C`` in the terminal.

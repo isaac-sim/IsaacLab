@@ -5,7 +5,7 @@
 import os
 import tempfile
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.envs.mdp as base_mdp
 import isaaclab.sim as sim_utils
@@ -579,12 +579,12 @@ class PickPlaceG1InspireFTPEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.dt = 1 / 120  # 120Hz
         self.sim.render_interval = 2
 
-        self.sim.physics = PhysxCfg(
+        self.sim.physics = OvPhysxCfg(
             gpu_found_lost_pairs_capacity=2**26,
             gpu_found_lost_aggregate_pairs_capacity=2**25,
         )
 
-        # Defer USD→URDF conversion to controller initialization (requires Isaac Sim at runtime).
+        # Defer USD→URDF conversion to controller initialization.
         self.actions.pink_ik_cfg.controller.usd_path = self.scene.robot.spawn.usd_path
         self.actions.pink_ik_cfg.controller.urdf_output_dir = self.temp_urdf_dir
 

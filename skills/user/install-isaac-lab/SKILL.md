@@ -1,6 +1,6 @@
 ---
 name: isaaclab-installing-isaac-lab
-description: Installs Isaac Lab end-to-end with minimal user interaction. Auto-detects the system with read-only checks, picks the right install method (uv checkout, uv-managed environment, Isaac Sim source build, Isaac Lab wheel, or Docker) from the install docs, applies the documented China Asset Region Profile when requested, shows one consolidated plan, and after a single confirmation executes the docs-prescribed commands unattended through verification. Use when installing Isaac Lab for the first time, picking between install combinations, configuring China asset access during installation, or asking for install commands for a specific platform.
+description: Installs Isaac Lab end-to-end with minimal user interaction. Auto-detects the system with read-only checks, picks the right install method (uv checkout, uv-managed environment, Isaac Lab wheel, or Docker) from the install docs, applies the documented China Asset Region Profile when requested, shows one consolidated plan, and after a single confirmation executes the docs-prescribed commands unattended through verification. Use when installing Isaac Lab for the first time, picking between install combinations, configuring China asset access during installation, or asking for install commands for a specific platform.
 audience: user
 status: experimental
 owners:
@@ -25,7 +25,7 @@ Do not vendor install commands, version pins, or troubleshooting steps into this
    installation documentation for platform, driver, disk, and native build prerequisites.
 2. Use uv for every installation. Default to the source checkout's automatic environment.
    Honor an explicit environment directory through `UV_PROJECT_ENVIRONMENT`. Route wheel,
-   source-build, container, and cloud workflows through the corresponding documented uv instructions.
+   container, and cloud workflows through the corresponding documented uv instructions.
 3. Report unmet prerequisites before changing the environment. For existing installations,
    use `isaaclab-setup-troubleshooting` instead of reinstalling over them.
 4. Read the selected installation section and use its current commands. For China storage,
@@ -52,10 +52,9 @@ Keep this skill synchronized with the following install docs. If commands or ver
 
 - `docs/source/isaaclab/installation.rst` — the installation entrypoint. Every install method is a section on this page with a stable ref anchor. Contains "System requirements" (driver minimums, GLIBC, Python, OS support), the method-picker cards, and the per-method command sequences.
 - `docs/source/isaaclab/installation.rst` — includes the automatic uv setup steps under `installation-method-uv`.
-- `docs/source/isaaclab/installation.rst` — `installation-method-uv` steps (Newton-only default without Isaac Sim).
-- `docs/source/isaaclab/installation.rst` — `installation-method-python-env` steps (managed uv sync).
+- `docs/source/isaaclab/installation.rst` — `installation-method-uv` steps (Newton default).
+- `docs/source/isaaclab/installation.rst` — `installation-method-python-env` steps (explicit uv environment).
 - `docs/source/isaaclab/installation.rst` — `installation-method-wheel` steps (Isaac Lab Python package for external projects).
-- `docs/source/isaaclab/installation.rst` — `installation-method-source` steps (Isaac Sim source build).
 - `docs/source/how-to/manage_asset_downloads.rst` — the `installation-asset-region-profiles` workflow and asset caching notes.
 - `docs/source/isaaclab/installation.rst` — Docker and cloud-workstation deep dive; complements `installation-method-container` and `installation-method-cloud` in `installation.rst`.
 - `docs/source/refs/troubleshooting.rst` — hand-off target for post-install diagnostics.
@@ -69,9 +68,8 @@ This skill is a router and executor, not a copy of the install pages. Adding ins
 - [Examples](examples.md)
 - Installation entrypoint: `docs/source/isaaclab/installation.rst`
 - Automatic setup with uv (docs-Recommended): section `installation-method-uv` in `installation.rst`
-- Python environment with Isaac Sim (uv sync): section `installation-method-python-env` in `installation.rst`
+- Explicit uv environment (uv sync): section `installation-method-python-env` in `installation.rst`
 - Isaac Lab Python package (external projects): section `installation-method-wheel` in `installation.rst`
-- Isaac Sim source build: section `installation-method-source` in `installation.rst`
 - Asset Region Profiles: section `installation-asset-region-profiles` in
   `docs/source/how-to/manage_asset_downloads.rst`
 - Docker: section `installation-method-container` in `installation.rst`; HPC: `docs/source/features/hpc_clusters.rst`

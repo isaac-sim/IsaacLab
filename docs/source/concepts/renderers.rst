@@ -47,8 +47,8 @@ Choosing a renderer backend
          :alt: Six material spheres falling onto a table in OVRTX RGB output.
          :width: 100%
 
-      Kit-less RTX rendering with path-traced and Minimal modes. Use it for RTX image quality and
-      RTX outputs without Isaac Sim.
+      RTX rendering with path-traced and Minimal modes. Use it for RTX image quality and
+      RTX outputs.
 
       ``renderer=ovrtx``
 
@@ -78,8 +78,8 @@ use case.
 
 .. dropdown:: Newton Warp renderer
 
-   - **Runtime and physics:** A lightweight, kit-less Warp ray tracer included in the base install.
-     Pairs with Newton, OvPhysX, or Isaac Sim PhysX.
+   - **Runtime and physics:** A lightweight Warp ray tracer included in the base install.
+     Pairs with Newton or OvPhysX.
    - **Output coverage:** Produces RGB, albedo, depth, normals, semantic segmentation, and instance
      segmentation with direct lighting. It does not produce motion vectors or RTX material transport.
    - **Configuration:** :class:`~isaaclab_newton.renderers.NewtonWarpRendererCfg`
@@ -103,9 +103,8 @@ use case.
 
 .. dropdown:: OVRTX renderer
 
-   - **Runtime and physics:** Provides kit-less RTX rendering through the ``isaaclab_ov`` extension
-     and the ``ovrtx`` |ovrtx_docs_ref| runtime. Pairs with Newton or OvPhysX; it cannot share a
-     process with Kit.
+   - **Runtime and physics:** Provides RTX rendering through the ``isaaclab_ov`` extension
+     and the ``ovrtx`` |ovrtx_docs_ref| runtime. Pairs with Newton or OvPhysX.
    - **Output coverage:** Provides RTX Minimal and photo-real rendering with geometry, motion, and
      label outputs, plus :ref:`asynchronous rendering <renderers-async-data-flow>`.
    - **Configuration:** :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`
@@ -113,7 +112,7 @@ use case.
      :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_file_path` and prints only fatal messages to the terminal.
      Set :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_to_terminal` to ``True`` to print all of them to the
      terminal.
-   - **Best for:** RTX image quality without running Isaac Sim.
+   - **Best for:** RTX image quality.
 
 Installing the OVRTX renderer
 ------------------------------
@@ -122,7 +121,7 @@ The OVRTX renderer is provided by the ``isaaclab_ov`` extension. The extension's
 source package ships with the core install, but the renderer's ``ovrtx`` runtime
 wheel (the `ovrtx <https://github.com/NVIDIA-Omniverse/ovrtx>`_ package, published
 on public PyPI) is **not** installed by default. You must request it
-explicitly — OVRTX does **not** require Isaac Sim.
+explicitly.
 
 Add the ``ovrtx`` extra to the uv environment:
 
@@ -210,7 +209,7 @@ documentation for the renderer-level settings and limitations.
 
                With shadows
 
-      Newton Warp is the kit-less choice when a lightweight RGB observation is sufficient.
+      Newton Warp is the choice when a lightweight RGB observation is sufficient.
 
       .. code-block:: bash
 
@@ -254,8 +253,7 @@ Photo-real rendering
 ~~~~~~~~~~~~~~~~~~~~
 
 **Photo-real rendering** uses RTX Real-Time Path-Tracing (RTPT) for reflections,
-transparency, and lighting. It is a rendering mode, not a preset name. OVRTX runs
-it without Kit. See
+transparency, and lighting. It is a rendering mode, not a preset name. See
 :ovrtx-docs:`OVRTX Real-Time Path-Tracing <sensors/cameras/render_modes/real_time_path_tracing.rst>`.
 
 .. code-block:: bash
@@ -396,7 +394,7 @@ The renderer system consists of:
    from isaaclab.renderers import BaseRenderer
    from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
-   # Create a Newton Warp renderer (no Isaac Sim required)
+   # Create a Newton Warp renderer
    sim_ctx = sim_utils.SimulationContext.instance()
    # Reuse a matching renderer or construct one through instantiate(cfg).
    renderer: BaseRenderer = sim_ctx.get_or_create_backend(NewtonWarpRendererCfg())

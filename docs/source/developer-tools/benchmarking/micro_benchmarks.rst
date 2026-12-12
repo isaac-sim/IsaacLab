@@ -22,10 +22,9 @@ Choose a suite and backend
 --------------------------
 
 Run commands from the repository root through ``uv run isaaclab``. The active
-Python environment must contain the backend being measured. PhysX and Newton
-asset benchmarks run kitless with mock views. PhysX sensor benchmarks launch
-Isaac Sim. Newton sensor benchmarks run kitless with the installed Newton
-runtime. OVPhysX runs kitless with its optional ``ovphysx`` runtime wheel. Use
+Python environment must contain the backend being measured. Asset benchmarks
+run with mock views. Newton sensor benchmarks run with the installed Newton
+runtime. OVPhysX runs with its optional ``ovphysx`` runtime wheel. Use
 CUDA for representative GPU numbers. CPU execution is useful for correctness or
 profiling, but it is a different workload. Do not mix CPU and CUDA results.
 
@@ -40,43 +39,43 @@ profiling, but it is a different workload. Do not mix CPU and CUDA results.
    * - How fast is one asset method or data property?
      - ``articulation``
      - Backend-specific mock view with no physics
-     - ``physics=physx``, ``physics=newton_mjwarp``,
-       ``physics=newton_kamino``, ``physics=ovphysx``
+     - ``physics=newton_mjwarp``, ``physics=newton_kamino``,
+       ``physics=ovphysx``
    * - How fast is one asset method or data property?
      - ``rigid_object``
      - Backend-specific mock view with no physics
-     - ``physics=physx``, ``physics=newton_mjwarp``,
-       ``physics=newton_kamino``, ``physics=ovphysx``
+     - ``physics=newton_mjwarp``, ``physics=newton_kamino``,
+       ``physics=ovphysx``
    * - How fast is one asset method or data property?
      - ``rigid_object_collection``
      - Backend-specific mock view with no physics
-     - ``physics=physx``, ``physics=newton_mjwarp``,
-       ``physics=newton_kamino``, ``physics=ovphysx``
+     - ``physics=newton_mjwarp``, ``physics=newton_kamino``,
+       ``physics=ovphysx``
    * - How fast is one production sensor update?
      - ``contact_sensor``
      - Live scene with an untimed physics step
-     - ``physics=physx``, ``physics=newton_mjwarp``,
-       ``physics=newton_kamino``, ``physics=ovphysx``
+     - ``physics=newton_mjwarp``, ``physics=newton_kamino``,
+       ``physics=ovphysx``
    * - How fast is one production sensor update?
      - ``frame_transformer``
      - Live scene with an untimed physics step
-     - ``physics=physx``, ``physics=newton_mjwarp``,
-       ``physics=newton_kamino``, ``physics=ovphysx``
+     - ``physics=newton_mjwarp``, ``physics=newton_kamino``,
+       ``physics=ovphysx``
    * - How fast is one production sensor update?
      - ``imu`` or ``pva``
      - Live scene with an untimed physics step
-     - ``physics=physx``, ``physics=newton_mjwarp``,
-       ``physics=newton_kamino``, ``physics=ovphysx``
+     - ``physics=newton_mjwarp``, ``physics=newton_kamino``,
+       ``physics=ovphysx``
    * - How fast is one production sensor update?
      - ``joint_wrench``
      - Live scene with an untimed physics step
-     - ``physics=physx``, ``physics=newton_mjwarp``,
-       ``physics=newton_kamino``, ``physics=ovphysx``
+     - ``physics=newton_mjwarp``, ``physics=newton_kamino``,
+       ``physics=ovphysx``
    * - How fast is one production sensor update?
      - ``ray_caster``
      - Live scene with an untimed physics step
-     - ``physics=physx``, ``physics=newton_mjwarp``,
-       ``physics=newton_kamino``, ``physics=ovphysx``
+     - ``physics=newton_mjwarp``, ``physics=newton_kamino``,
+       ``physics=ovphysx``
 
 Asset entry points are under each backend's ``benchmark/assets`` directory.
 Sensor entry points are under ``benchmark/sensors``. The top-level command
@@ -100,38 +99,33 @@ timed asset calls, then its previous state is restored.
 
 Equivalent sets exist under:
 
-* ``source/isaaclab_isaacsim/benchmark/assets/``
 * ``source/isaaclab_newton/benchmark/assets/``
 * ``source/isaaclab_ov/benchmark/assets/``
 
 .. list-table::
    :header-rows: 1
-   :widths: 34 22 22 22
+   :widths: 34 33 33
 
    * - Benchmark file
-     - PhysX
      - Newton
      - OVPhysX
    * - ``benchmark_articulation.py``
      - Method + data
      - Method + data
-     - Method + data
    * - ``benchmark_rigid_object.py``
-     - Method + data
      - Method + data
      - Method + data
    * - ``benchmark_rigid_object_collection.py``
      - Method + data
      - Method + data
-     - Method + data
 
 Use the same file, dimensions, and mode when comparing backends or commits.
 
-For example, run the complete PhysX articulation workload:
+For example, run the complete OVPhysX articulation workload:
 
 .. code-block:: bash
 
-   uv run isaaclab microbenchmark --component articulation physics=physx \
+   uv run isaaclab microbenchmark --component articulation physics=ovphysx \
        --num_instances 4096 \
        --num_bodies 12 \
        --num_joints 11 \
@@ -139,7 +133,7 @@ For example, run the complete PhysX articulation workload:
        --num_iterations 1000 \
        --mode all \
        --backend json \
-       --output_dir results/physx_articulation
+       --output_dir results/ovphysx_articulation
 
 Use ``rigid_object`` or ``rigid_object_collection`` for the other asset
 components. Other backends use these commands:
@@ -156,10 +150,6 @@ components. Other backends use these commands:
       uv run isaaclab microbenchmark --component articulation physics=newton_kamino \
           --num_instances 4096 --warmup_steps 10 --num_iterations 1000
 
-   .. code-block:: bash
-
-      uv run isaaclab microbenchmark --component articulation physics=ovphysx \
-          --num_instances 4096 --warmup_steps 10 --num_iterations 1000
 
 Run a sensor benchmark
 ----------------------
@@ -169,11 +159,11 @@ defaults reduce timing noise: 4096 environments, 50 warm-up updates, and 500
 timed updates. The benchmark steps the selected backend to create fresh source
 data. It does not time that physics step.
 
-For example, run the complete PhysX contact-sensor workload:
+For example, run the complete Newton contact-sensor workload:
 
 .. code-block:: bash
 
-   uv run isaaclab microbenchmark --component contact_sensor physics=physx \
+   uv run isaaclab microbenchmark --component contact_sensor physics=newton_mjwarp \
        --num_envs 4096 --warmup_steps 50 --num_steps 500 \
        --decimation 4 --history_length 0
 
@@ -182,12 +172,6 @@ components are ``frame_transformer``, ``imu``, ``pva``, ``joint_wrench``, and
 ``ray_caster``.
 
 .. dropdown:: Additional sensor backend and component commands
-
-   .. code-block:: bash
-
-      uv run isaaclab microbenchmark --component contact_sensor physics=newton_mjwarp \
-          --num_envs 4096 --warmup_steps 50 --num_steps 500 \
-          --decimation 4 --history_length 0
 
    .. code-block:: bash
 
@@ -206,7 +190,7 @@ components are ``frame_transformer``, ``imu``, ``pva``, ``joint_wrench``, and
 
    .. code-block:: bash
 
-      uv run isaaclab microbenchmark --component pva physics=physx \
+      uv run isaaclab microbenchmark --component pva physics=ovphysx \
           --num_envs 4096 --warmup_steps 50 --num_steps 500
 
    .. code-block:: bash
@@ -272,7 +256,7 @@ To isolate one selector representation, name its exact mode:
 
 .. code-block:: bash
 
-   uv run isaaclab microbenchmark --component articulation physics=physx \
+   uv run isaaclab microbenchmark --component articulation physics=ovphysx \
        --mode torch_tensor_int64
 
 Methods indexed only by ``env_ids`` support five selector modes:
@@ -369,11 +353,7 @@ Sensor arguments
 The default sensor ``summary`` formatter prints a terminal report and writes
 JSON. Add ``--output_path results/sensors`` to keep artifacts outside the
 repository root. ``--benchmark_formatter json`` writes JSON without the terminal
-summary. Use ``osmo`` or ``omniperf`` to select their ingestion formats. PhysX
-scripts also expose ``--disable_graph`` or ``--disable_recorded_launch`` where
-applicable. These diagnostic controls compare production cached or graph paths
-with eager launches. Leave them disabled when measuring default production
-behavior.
+summary. Use ``osmo`` or ``omniperf`` to select their ingestion formats.
 
 Understand the timing boundary
 ------------------------------
@@ -514,8 +494,8 @@ not be presented as official reference numbers.
 
 .. important::
 
-   Contact protocols are not yet identical across backends. PhysX and Newton
-   measure a configurable ``--decimation`` physics-step cadence plus a data
+   Contact protocols are not yet identical across backends. Newton
+   measures a configurable ``--decimation`` physics-step cadence plus a data
    read. OVPhysX measures one forced update after every physics step. Use contact
    results for within-backend regressions unless the protocols are aligned.
 
@@ -559,8 +539,7 @@ Import or backend errors
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 Confirm the backend is installed in the Python environment selected by
-``uv run isaaclab``. OVPhysX requires its optional runtime wheel. PhysX sensor
-benchmarks require Isaac Sim.
+``uv run isaaclab``. OVPhysX requires its optional runtime wheel.
 
 CUDA out of memory
 ~~~~~~~~~~~~~~~~~~

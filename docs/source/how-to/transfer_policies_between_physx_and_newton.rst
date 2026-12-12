@@ -261,13 +261,6 @@ The exact entry point can vary by RL library. With the unified Isaac Lab entry p
 Drop the two ordering overrides when the task's joint and body order already agrees across
 backends. See `Articulation joint and body ordering`_.
 
-A checkpoint trained in PhysX without ``physx`` set uses Isaac Sim PhysX's own order, which can
-differ from ``physx``. To replay it, record ``joint_names`` and ``body_names`` from a PhysX run
-without an ordering, using the same asset and Isaac Sim version, and set them as explicit
-``joint_ordering`` and ``body_ordering`` lists. The lists must match the target backend's names
-exactly, so assets whose backends name joints or bodies differently, such as Humanoid-AMP's
-multi-axis joints, or that repeat a body name on Newton, cannot be replayed this way.
-
 
 Validated transfer examples
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -350,11 +343,6 @@ The backend selection described in :ref:`backend-architecture` controls which
 native view is created. The
 ordering selection controls how the high-level API presents that view.
 
-The two PhysX backends also differ from each other. Both list links breadth-first,
-but Isaac Sim PhysX visits the child links of each link in authored joint-prim
-order, while OVPhysX visits them by joint type, then joint prim path. They agree
-whenever sibling joints are authored in that order.
-
 
 Public and backend order
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -363,8 +351,7 @@ Set ``joint_ordering`` and ``body_ordering`` on
 :class:`~isaaclab.assets.ArticulationCfg`. Each field accepts one of:
 
 * ``None`` -- backend-native order and the zero-conversion default (see below).
-* ``"physx"`` -- OVPhysX articulation-view order. Other backends, Isaac Sim PhysX
-  included, resolve it from the asset with Newton's USD parser and map their own
+* ``"physx"`` -- OVPhysX articulation-view order. Other backends resolve it from the asset with Newton's USD parser and map their own
   order to it. Resolution raises when it cannot reproduce that order: Newton
   cannot import the asset, the backends name its joints or bodies differently,
   or a floating articulation rooted on a container prim has tied graph centers,

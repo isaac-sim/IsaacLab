@@ -17,7 +17,7 @@ from .. import sim as sim_utils
 from ..cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE
 from ..sensors import camera, contact_sensor
 from ..utils.buffers import TimestampedBuffer
-from .geometry_points import convert_geometry_fabric_kernel, convert_geometry_points_kernel
+from .geometry_points import convert_geometry_points_kernel
 from .scene_data_backend import SceneDataBackend, SceneDataFormat
 
 REQUIRES_STAGE_AND_MODEL: dict[str, tuple[bool, bool]] = {
@@ -71,9 +71,8 @@ class SceneDataProvider:
         | SceneDataFormat.Transform
         | SceneDataFormat.Matrix44
         | SceneDataFormat.Vec3_Matrix33
-        | SceneDataFormat.TransposedMatrix44d
-        | SceneDataFormat.FabricMatrix44,
-        mapping: wp.array | wp.fabricarray | None = None,
+        | SceneDataFormat.TransposedMatrix44d,
+        mapping: wp.array | None = None,
         allow_passthrough: bool = True,
         *,
         count: int | None = None,
@@ -84,18 +83,16 @@ class SceneDataProvider:
         With passthrough enabled, matching native arrays are borrowed without a copy; other
         layouts share SDP-owned buffers converted once per producer timestamp. Treat these arrays
         as read-only. With passthrough disabled, conversion writes directly into ``output``.
-        Fabric destinations must already be bound by their rendering owner.
 
         Args:
             output: A :class:`SceneDataFormat` struct instance specifying the requested format.
-                Missing non-Fabric arrays are allocated when passthrough is disabled.
+                Missing arrays are allocated when passthrough is disabled.
             mapping: Native-to-output indices from :meth:`create_mapping`, or identity ordering.
-                Fabric destinations use their native output-to-source index attribute.
             allow_passthrough: Whether to bind shared arrays instead of writing caller-owned arrays.
             count: Destination count when remapping, or the native transform count.
-            scales: Static output scales for ``TransposedMatrix44d``, shape [count], or
-                source-indexed authored scales for Fabric. Mapping and scales are immutable
-                for a binding's lifetime; replace their arrays when the layout changes.
+            scales: Static output scales for ``TransposedMatrix44d``, shape [count]. Mapping and
+                scales are immutable for a binding's lifetime; replace their arrays when the layout
+                changes.
 
         Returns:
             True if transforms are available in ``output``, False if no transforms are published
@@ -103,7 +100,6 @@ class SceneDataProvider:
         """
         # Warp exposes the struct's field/type descriptor as _cls, not its Python type.
         output_format = output._cls
-        fabric = output_format is SceneDataFormat.FabricMatrix44
         source = self.backend.get_transforms(output_format)
         source_format = source._cls
         timestamp = self.backend.transforms_timestamp
@@ -115,10 +111,7 @@ class SceneDataProvider:
         count = native_count if count is None else count
         if mapping is None and count != native_count:
             raise ValueError("A different destination count requires an explicit transform mapping.")
-        if scales is not None and output_format not in (
-            SceneDataFormat.TransposedMatrix44d,
-            SceneDataFormat.FabricMatrix44,
-        ):
+        if scales is not None and output_format is not SceneDataFormat.TransposedMatrix44d:
             raise ValueError("Static scales require double-precision row-vector matrix destinations.")
         if source_format is output_format and mapping is None and scales is None:
             result = source
@@ -129,33 +122,32 @@ class SceneDataProvider:
                 return True
         else:
             layout = (output_format, mapping, count, scales)
-            key = ref(output, self._cache.pop) if fabric else layout
-            cached = self._cache.get(key) if allow_passthrough else None
+            cached = self._cache.get(layout) if allow_passthrough else None
             result = output
-            if allow_passthrough and not fabric:
+            if allow_passthrough:
                 result = cached.data if cached is not None else output_format()
-            if cached is None or cached.timestamp != timestamp or (fabric and cached.data != layout):
-                format_name = "TransposedMatrix44d" if fabric else output_format.__name__
-                kernel = getattr(ConversionKernels, f"convert_{source_format.__name__}_to_{format_name}", None)
+            if cached is None or cached.timestamp != timestamp:
+                kernel = getattr(
+                    ConversionKernels, f"convert_{source_format.__name__}_to_{output_format.__name__}", None
+                )
                 if kernel is None:
                     return False
                 device = _publication_device(source)
                 _init_output(result, count, device)
                 inputs = [source, mapping if mapping is not None else wp.array(dtype=wp.int32)]
-                if output_format is SceneDataFormat.TransposedMatrix44d or fabric:
+                if output_format is SceneDataFormat.TransposedMatrix44d:
                     inputs.append(scales)
                 wp.launch(
                     kernel,
-                    dim=len(result.matrices) if fabric else native_count,
+                    dim=native_count,
                     inputs=inputs,
                     outputs=[result],
                     device=device,
                 )
                 if allow_passthrough:
                     if cached is None:
-                        cached = self._cache[key] = TimestampedBuffer()
-                    # Shared requests own the result; Fabric owns its destination, not SDP.
-                    cached.data, cached.timestamp = (layout if fabric else result), timestamp
+                        cached = self._cache[layout] = TimestampedBuffer()
+                    cached.data, cached.timestamp = result, timestamp
         for name in output_format.vars:
             setattr(output, name, getattr(result, name))
         return True
@@ -304,8 +296,8 @@ class SceneDataProvider:
         return self._transform_mappings[key]
 
     def get_geometry_points(
-        self, *, output: wp.array | SceneDataFormat.FabricPoints | None = None, offsets: dict[str, int] | None = None
-    ) -> dict[str, wp.array] | wp.array | SceneDataFormat.FabricPoints:
+        self, *, output: wp.array | None = None, offsets: dict[str, int] | None = None
+    ) -> dict[str, wp.array] | wp.array:
         """Borrow visual point views or convert directly into the requested native destination.
 
         Producers supply exact visual prim paths, native pointers and immutable interpolation
@@ -313,27 +305,19 @@ class SceneDataProvider:
         update timestamp and output layout. Only cross-device destinations require staging.
 
         Args:
-            output: Consumer-owned world-space point buffer [m] or native Fabric destination.
-                Omit to borrow shared point views. ``FabricPoints`` without offsets borrows
-                native Fabric storage when the producer publishes it.
-            offsets: Visual prim paths mapped to flat-buffer offsets or Fabric array indices.
+            output: Consumer-owned world-space point buffer [m]. Omit to borrow shared point views.
+            offsets: Visual prim paths mapped to flat-buffer offsets.
                 Keep this mapping immutable for the destination's lifetime.
 
         Returns:
             Read-only world-space views by visual prim path when no output is supplied;
             otherwise the supplied destination, populated directly on the same device.
         """
-        fabric = output is not None and not isinstance(output, wp.array)
-        requested_format = SceneDataFormat.FabricPoints if fabric and offsets is None else SceneDataFormat.Points
-        batches = self.backend.get_geometry_batches(requested_format)
-        if fabric and len(batches) == 1 and batches[0][0]._cls is SceneDataFormat.FabricPoints:
-            output.points = batches[0][0].points
-            return output
+        batches = self.backend.get_geometry_batches(SceneDataFormat.Points)
         if output is not None and offsets is None:
             raise ValueError("A geometry destination requires its visual-path offsets.")
         if output is None and offsets is not None:
             raise ValueError("Geometry offsets require a destination.")
-        destination = output.points if fabric else output
         key = ref(output, self._cache.pop) if output is not None else SceneDataFormat.Points
         cached = self._cache.get(key)
         if cached is None or cached.data[2] is not offsets:
@@ -352,28 +336,20 @@ class SceneDataProvider:
                 else:
                     selected = {path: bounds for path, bounds in ranges.items() if path in offsets}
                     count = sum(count for _, count in selected.values())
-                    indices = np.empty((3 if fabric else 2, count), dtype=np.int32)
+                    indices = np.empty((2, count), dtype=np.int32)
                     cursor = 0
                     for path, (start, count) in selected.items():
+                        if offsets[path] < 0 or offsets[path] + count > len(output):
+                            raise ValueError("Geometry destination range exceeds its output buffer.")
                         vertices = np.arange(count)
                         indices[0, cursor : cursor + count] = start + vertices
-                        indices[1, cursor : cursor + count] = offsets[path] if fabric else offsets[path] + vertices
-                        if fabric:
-                            indices[2, cursor : cursor + count] = vertices
-                        elif offsets[path] < 0 or offsets[path] + count > len(output):
-                            raise ValueError("Geometry destination range exceeds its output buffer.")
+                        indices[1, cursor : cursor + count] = offsets[path] + vertices
                         cursor += count
                     source_indices = wp.array(indices[0], device=device)
-                    destination_indices = wp.array(
-                        indices[1:].T if fabric else indices[1],
-                        dtype=wp.vec2i if fabric else wp.int32,
-                        device=destination.device,
-                    )
-                    if cursor and device != destination.device:
+                    destination_indices = wp.array(indices[1], dtype=wp.int32, device=output.device)
+                    if cursor and device != output.device:
                         staging = SceneDataFormat.Points()
-                        staging.points = wp.empty(
-                            cursor, wp.vec3f, device=destination.device, pinned=destination.device.is_cpu
-                        )
+                        staging.points = wp.empty(cursor, wp.vec3f, device=output.device, pinned=output.device.is_cpu)
                         transfer = (wp.empty(cursor, wp.vec3f, device=device), staging, wp.array(dtype=wp.int32))
                     bound.update(selected)
                 jobs.append((source_indices, destination_indices, buffer, transfer))
@@ -393,7 +369,7 @@ class SceneDataProvider:
                         jobs[index] = (source_indices, destination_indices, buffer, transfer)
                         views.update((path, buffer[start : start + count]) for path, (start, count) in ranges.items())
                     continue
-                target = buffer if output is None else destination
+                target = buffer if output is None else output
                 count = len(buffer) if output is None else len(source_indices)
                 if not count:
                     continue
@@ -410,7 +386,7 @@ class SceneDataProvider:
                         wp.synchronize_stream(packed.device)
                     source, source_indices = staging, identity
                 wp.launch(
-                    convert_geometry_fabric_kernel if fabric else convert_geometry_points_kernel,
+                    convert_geometry_points_kernel,
                     dim=count,
                     inputs=[source, source_indices, destination_indices, target],
                     device=target.device,
@@ -433,10 +409,6 @@ class ConversionKernels:
         """Return source, destination, and authored-scale indices."""
         index = ConversionKernels.get_output_index(tid, mapping)
         return tid, index, index
-
-    @wp.func
-    def matrix_indices(tid: int, mapping: wp.fabricarray(dtype=wp.int32)):  # noqa: F811 - Warp overload
-        return mapping[tid], tid, mapping[tid]
 
     @wp.func
     def transposed_matrix(matrix: wp.mat44f, scales: wp.array(dtype=wp.vec3f), index: int) -> wp.mat44d:

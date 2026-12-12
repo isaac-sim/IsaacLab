@@ -7,10 +7,8 @@
 
 set -u
 
-ISAACSIM_IMAGE="${1:-}"
-ISAACSIM_IMAGE_PIN_CONTAINER="${2:-isaacsim-pin-run-package-tests}"
-CLEANUP_CONTEXT="${3:-docker-cleanup}"
-FAIL_IF_STILL_HIGH="${4:-false}"
+CLEANUP_CONTEXT="${1:-docker-cleanup}"
+FAIL_IF_STILL_HIGH="${2:-false}"
 
 DOCKER_STORAGE_PATH="${DOCKER_STORAGE_PATH:-/var/lib/docker}"
 DOCKER_CLEANUP_THRESHOLD_PERCENT="${DOCKER_CLEANUP_THRESHOLD_PERCENT:-85}"
@@ -38,24 +36,6 @@ print_docker_storage_usage() {
     echo "[${CLEANUP_CONTEXT}] Docker storage usage:"
     df -h "${DOCKER_STORAGE_PATH}" || true
     docker system df || true
-}
-
-pin_isaacsim_image_if_present() {
-    if [ -z "${ISAACSIM_IMAGE}" ]; then
-        echo "[${CLEANUP_CONTEXT}] No IsaacSim base image provided; skipping image pin."
-        return
-    fi
-
-    if docker image inspect "${ISAACSIM_IMAGE}" >/dev/null 2>&1; then
-        echo "[${CLEANUP_CONTEXT}] Pinning IsaacSim base image: ${ISAACSIM_IMAGE}"
-        docker create --name "${ISAACSIM_IMAGE_PIN_CONTAINER}" "${ISAACSIM_IMAGE}" true >/dev/null 2>&1 || true
-    else
-        echo "[${CLEANUP_CONTEXT}] IsaacSim base image is not present locally; skipping image pin."
-    fi
-}
-
-remove_isaacsim_image_pin() {
-    docker rm "${ISAACSIM_IMAGE_PIN_CONTAINER}" >/dev/null 2>&1 || true
 }
 
 run_volume_cleanup() {
@@ -100,8 +80,6 @@ main() {
 
     if [ -z "${usage_percent}" ]; then
         echo "[${CLEANUP_CONTEXT}] Could not determine Docker storage usage; running conservative cleanup."
-        pin_isaacsim_image_if_present
-        trap remove_isaacsim_image_pin EXIT
         run_conservative_cleanup
         run_volume_cleanup
         print_docker_storage_usage
@@ -111,9 +89,6 @@ main() {
         fi
         return 0
     fi
-
-    pin_isaacsim_image_if_present
-    trap remove_isaacsim_image_pin EXIT
 
     if [ "${usage_percent}" -ge "${DOCKER_CLEANUP_THRESHOLD_PERCENT}" ]; then
         echo "[${CLEANUP_CONTEXT}] Docker storage is at ${usage_percent}%, meeting the ${DOCKER_CLEANUP_THRESHOLD_PERCENT}% threshold."

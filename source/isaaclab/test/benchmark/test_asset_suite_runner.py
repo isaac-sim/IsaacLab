@@ -41,8 +41,8 @@ class _FakeRunner:
 
 
 class _FakeAdapter:
-    physics = "physx"
-    physics_variant = "physx"
+    physics = "ovphysx"
+    physics_variant = "ovphysx"
     component = "rigid_object"
     method_benchmark_name = "rigid_object_benchmark"
     data_benchmark_name = "rigid_object_data_benchmark"
@@ -91,7 +91,7 @@ def test_asset_command_writes_method_and_data_artifacts_in_order(tmp_path) -> No
             num_joints=0,
             device="cpu",
         ),
-        physics_variant="physx",
+        physics_variant="ovphysx",
         formatter_type="json",
         output_path=tmp_path,
     )
@@ -103,7 +103,7 @@ def test_asset_command_writes_method_and_data_artifacts_in_order(tmp_path) -> No
         Path("rigid_object_data_benchmark.json"),
     )
     create_events = [event for event in _FakeRunner.events if event[0] == "create"]
-    assert [event[3] for event in create_events] == ["physx", "physx"]
+    assert [event[3] for event in create_events] == ["ovphysx", "ovphysx"]
     assert [event[:2] for event in _FakeRunner.events] == [
         ("enter", 4),
         ("create", "rigid_object_benchmark"),
@@ -130,7 +130,7 @@ def test_target_context_exits_when_method_benchmark_fails(tmp_path) -> None:
     _FakeRunner.next_index = 0
     request = AssetBenchmarkRequest(
         config=MethodBenchmarkRunnerConfig(num_iterations=1, warmup_steps=0, device="cpu"),
-        physics_variant="physx",
+        physics_variant="ovphysx",
         formatter_type="json",
         output_path=tmp_path,
     )

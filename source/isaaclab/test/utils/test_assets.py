@@ -31,22 +31,20 @@ def test_asset_root_environment_override_takes_precedence(monkeypatch):
     """Test the documented Isaac Sim asset-root environment override."""
     monkeypatch.setenv("ISAACSIM_ASSET_ROOT", "/tmp/isaacsim_assets/Assets/Isaac/X.Y/")
     monkeypatch.setenv("ISAACSIM_ASSET_REGION_PROFILE", "china")
-    monkeypatch.setattr(assets_utils, "_parse_kit_asset_root", lambda: "https://example.com/kit-assets")
 
     assert assets_utils._resolve_asset_root() == "/tmp/isaacsim_assets/Assets/Isaac/X.Y"
 
 
-def test_asset_root_falls_back_to_kit_file(monkeypatch):
-    """Test kitless asset-root resolution when the environment override is absent."""
+def test_asset_root_falls_back_to_us_asset_root(monkeypatch):
+    """Test asset-root resolution when the environment override is absent."""
     monkeypatch.delenv("ISAACSIM_ASSET_ROOT", raising=False)
     monkeypatch.delenv("ISAACSIM_ASSET_REGION_PROFILE", raising=False)
-    monkeypatch.setattr(assets_utils, "_parse_kit_asset_root", lambda: "https://example.com/kit-assets")
 
-    assert assets_utils._resolve_asset_root() == "https://example.com/kit-assets"
+    assert assets_utils._resolve_asset_root() == assets_utils._US_ASSET_ROOT
 
 
-def test_us_asset_root_is_parsed_from_kit_file(monkeypatch):
-    """Test the US asset region profile initializes its root from the shipped experience."""
+def test_us_asset_root_profile(monkeypatch):
+    """Test the US asset region profile selects the US asset root."""
     monkeypatch.delenv("ISAACSIM_ASSET_ROOT", raising=False)
     monkeypatch.setenv("ISAACSIM_ASSET_REGION_PROFILE", "us")
 
@@ -54,13 +52,12 @@ def test_us_asset_root_is_parsed_from_kit_file(monkeypatch):
 
 
 def test_asset_root_ignores_unknown_storage_profile(monkeypatch, caplog):
-    """Test an unknown profile warns and falls back to the experience file."""
+    """Test an unknown profile warns and falls back to the US asset root."""
     monkeypatch.delenv("ISAACSIM_ASSET_ROOT", raising=False)
     monkeypatch.setenv("ISAACSIM_ASSET_REGION_PROFILE", "unknown")
-    monkeypatch.setattr(assets_utils, "_parse_kit_asset_root", lambda: "https://example.com/kit-assets")
 
     with caplog.at_level(logging.WARNING, logger=assets_utils.logger.name):
-        assert assets_utils._resolve_asset_root() == "https://example.com/kit-assets"
+        assert assets_utils._resolve_asset_root() == assets_utils._US_ASSET_ROOT
 
     assert "no asset region profile named 'unknown'" in caplog.text
 
@@ -68,7 +65,6 @@ def test_asset_root_ignores_unknown_storage_profile(monkeypatch, caplog):
 def test_asset_root_environment_override_strips_windows_separator(monkeypatch):
     """Test the documented Windows form of the environment override."""
     monkeypatch.setenv("ISAACSIM_ASSET_ROOT", "C:\\assets\\Assets\\Isaac\\X.Y\\")
-    monkeypatch.setattr(assets_utils, "_parse_kit_asset_root", lambda: "https://example.com/kit-assets")
 
     assert assets_utils._resolve_asset_root() == "C:\\assets\\Assets\\Isaac\\X.Y"
 
@@ -77,35 +73,8 @@ def test_asset_root_ignores_empty_environment_override(monkeypatch):
     """Test an empty override falls back, matching when ``isaacsim.storage.native`` skips it."""
     monkeypatch.setenv("ISAACSIM_ASSET_ROOT", "")
     monkeypatch.delenv("ISAACSIM_ASSET_REGION_PROFILE", raising=False)
-    monkeypatch.setattr(assets_utils, "_parse_kit_asset_root", lambda: "https://example.com/kit-assets")
 
-    assert assets_utils._resolve_asset_root() == "https://example.com/kit-assets"
-
-
-def test_kit_asset_root_prefers_default_setting(tmp_path, monkeypatch):
-    """Test the experience-file fallback reads the setting that Isaac Sim resolves."""
-    kit_file = tmp_path / "isaaclab.python.kit"
-    kit_file.write_text(
-        "[settings]\n"
-        'persistent.isaac.asset_root.default = "https://example.com/default-assets"\n'
-        'persistent.isaac.asset_root.cloud = "https://example.com/cloud-assets"\n',
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(assets_utils, "_KIT_EXPERIENCE_PATH", str(kit_file))
-
-    assert assets_utils._parse_kit_asset_root() == "https://example.com/default-assets"
-
-
-def test_kit_asset_root_falls_back_to_cloud_setting(tmp_path, monkeypatch):
-    """Test the experience-file fallback still reads legacy files without a default setting."""
-    kit_file = tmp_path / "isaaclab.python.kit"
-    kit_file.write_text(
-        '[settings]\npersistent.isaac.asset_root.cloud = "https://example.com/cloud-assets"\n',
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(assets_utils, "_KIT_EXPERIENCE_PATH", str(kit_file))
-
-    assert assets_utils._parse_kit_asset_root() == "https://example.com/cloud-assets"
+    assert assets_utils._resolve_asset_root() == assets_utils._US_ASSET_ROOT
 
 
 def test_exported_asset_root_constants_follow_environment_override(monkeypatch):
@@ -126,7 +95,7 @@ def test_exported_asset_root_constants_follow_environment_override(monkeypatch):
 
 
 def test_exported_asset_root_constants_follow_china_storage_profile(monkeypatch):
-    """Test kitless asset constants follow the selected China asset region profile."""
+    """Test asset constants follow the selected China asset region profile."""
     try:
         with monkeypatch.context() as patched_env:
             patched_env.delenv("ISAACSIM_ASSET_ROOT", raising=False)

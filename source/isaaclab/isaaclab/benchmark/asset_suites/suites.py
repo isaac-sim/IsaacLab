@@ -17,14 +17,7 @@ from .generators import (
 from .types import AssetBenchmarkSuite, AssetMethodSpec, AssetPropertySpec
 
 
-def _indexed(
-    method_name: str,
-    tensor_shapes,
-    index_dimensions,
-    category: str,
-    *,
-    requires: str | None = None,
-) -> AssetMethodSpec:
+def _indexed(method_name: str, tensor_shapes, index_dimensions, category: str) -> AssetMethodSpec:
     item_keys = tuple(name for name in index_dimensions if name in {"body_ids", "joint_ids"})
     if item_keys:
         input_generators = make_item_selector_generators(tensor_shapes, index_dimensions)
@@ -35,7 +28,6 @@ def _indexed(
         method_name=method_name,
         input_generators=input_generators,
         category=category,
-        requires=requires,
     )
 
 
@@ -437,82 +429,6 @@ def _rigid_masks(prefix: str) -> tuple[AssetMethodSpec, ...]:
     )
 
 
-_RIGID_LEGACY = (
-    _indexed(
-        "write_root_state_to_sim",
-        {"root_state": ("instances", 13)},
-        {"env_ids": "instances"},
-        "root_state",
-        requires="physx_legacy_state",
-    ),
-    _indexed(
-        "write_root_com_state_to_sim",
-        {"root_state": ("instances", 13)},
-        {"env_ids": "instances"},
-        "root_state",
-        requires="physx_legacy_state",
-    ),
-    _indexed(
-        "write_root_link_state_to_sim",
-        {"root_state": ("instances", 13)},
-        {"env_ids": "instances"},
-        "root_state",
-        requires="physx_legacy_state",
-    ),
-    _indexed(
-        "write_root_pose_to_sim",
-        {"root_pose": ("instances", 7)},
-        {"env_ids": "instances"},
-        "root_pose",
-        requires="physx_legacy_state",
-    ),
-    _indexed(
-        "write_root_velocity_to_sim",
-        {"root_velocity": ("instances", 6)},
-        {"env_ids": "instances"},
-        "root_velocity",
-        requires="physx_legacy_state",
-    ),
-)
-
-_COLLECTION_LEGACY = (
-    _indexed(
-        "write_body_state_to_sim",
-        {"body_states": ("instances", "bodies", 13)},
-        {"env_ids": "instances", "body_ids": "bodies"},
-        "body_state",
-        requires="physx_legacy_state",
-    ),
-    _indexed(
-        "write_body_link_state_to_sim",
-        {"body_states": ("instances", "bodies", 13)},
-        {"env_ids": "instances", "body_ids": "bodies"},
-        "body_state",
-        requires="physx_legacy_state",
-    ),
-    _indexed(
-        "write_body_com_state_to_sim",
-        {"body_states": ("instances", "bodies", 13)},
-        {"env_ids": "instances", "body_ids": "bodies"},
-        "body_state",
-        requires="physx_legacy_state",
-    ),
-    _indexed(
-        "write_body_pose_to_sim",
-        {"body_poses": ("instances", "bodies", 7)},
-        {"env_ids": "instances", "body_ids": "bodies"},
-        "body_pose",
-        requires="physx_legacy_state",
-    ),
-    _indexed(
-        "write_body_velocity_to_sim",
-        {"body_velocities": ("instances", "bodies", 6)},
-        {"env_ids": "instances", "body_ids": "bodies"},
-        "body_velocity",
-        requires="physx_legacy_state",
-    ),
-)
-
 # Property definitions are the shared union; backend adapters select their supported subset.
 _RIGID_PROPERTIES = tuple(
     AssetPropertySpec(name)
@@ -702,12 +618,12 @@ _SUITES = {
     ),
     "rigid_object": AssetBenchmarkSuite(
         component="rigid_object",
-        methods=_RIGID_LEGACY + _rigid_common("root") + _rigid_masks("root"),
+        methods=_rigid_common("root") + _rigid_masks("root"),
         properties=_RIGID_PROPERTIES,
     ),
     "rigid_object_collection": AssetBenchmarkSuite(
         component="rigid_object_collection",
-        methods=_COLLECTION_LEGACY + _rigid_common("body") + _rigid_masks("body"),
+        methods=_rigid_common("body") + _rigid_masks("body"),
         properties=_COLLECTION_PROPERTIES,
     ),
 }

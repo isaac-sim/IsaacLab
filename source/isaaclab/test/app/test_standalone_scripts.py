@@ -141,7 +141,7 @@ def check_launch(cfg, args):
         shared, = shared
     assert isinstance(shared, VisualizerCfg)
     assert [backend.visualizer_type for backend in shared.backend] == ['newton', 'rerun']
-    configs, _ = isaaclab.app.validate_launch(cfg, args)
+    configs = isaaclab.app.validate_launch(cfg, args)
     viewers = [cfg for cfg in configs if isinstance(cfg, VisualizerCfg)]
     assert [cfg.backend.visualizer_type for cfg in viewers] == ['newton', 'rerun']
     assert all(viewer.eye == shared.eye and viewer.focal_length == shared.focal_length for viewer in viewers)
@@ -188,7 +188,7 @@ sys.argv = [script, '--visualizer', 'newton', '--fluid_render_mode', 'both']
 namespace = runpy.run_path(script)
 parser = namespace['parser']
 for option, value in (
-    ('--visualizer', 'newton_rtx'), ('--viz', 'kit'), ('--viz', 'newton_gl,rerun'), ('--viz', 'none')
+    ('--visualizer', 'newton_rtx'), ('--viz', 'newton_gl,rerun'), ('--viz', 'none')
 ):
     try:
         parser.parse_args([option, value])

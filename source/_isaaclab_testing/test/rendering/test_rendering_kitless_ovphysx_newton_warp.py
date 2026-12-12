@@ -9,7 +9,7 @@ import pytest
 from rendering_cases import RenderCase, kitless_rendering_cases
 from rendering_runner import run_kitless_rendering_case
 
-pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.arm_ci, pytest.mark.ov]
+pytestmark = [pytest.mark.arm_ci, pytest.mark.ov]
 
 _CASES = [
     pytest.param(stage, case, id=f"{stage}-{case.id}", marks=case.marks)

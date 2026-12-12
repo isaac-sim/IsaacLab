@@ -56,7 +56,6 @@ jobs:
           patterns: |
             ^source/ :: Library source code
             ^tools/ :: Build tooling
-            ^apps/ :: Standalone apps
             ^scripts/ :: Standalone scripts
             (^|/)pyproject\.toml$ :: Python project metadata
             ^uv\.lock$ :: Locked dependency graph

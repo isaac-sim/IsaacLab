@@ -8,7 +8,7 @@ Teleoperating a Robot Arm with a Keyboard
 .. currentmodule:: isaaclab
 
 Teleoperate a Franka arm with a keyboard to stack cubes, then record the session as demonstrations.
-This is the quickest way to try teleoperation in Isaac Lab: it needs no headset and no Isaac Sim.
+This is the quickest way to try teleoperation in Isaac Lab: it needs no headset.
 The keyboard drives the end effector through relative differential inverse kinematics (IK), and
 `Isaac Capture <https://github.com/NVIDIA/IsaacCapture>`__ turns key presses into actions, the
 same way it handles XR headsets.
