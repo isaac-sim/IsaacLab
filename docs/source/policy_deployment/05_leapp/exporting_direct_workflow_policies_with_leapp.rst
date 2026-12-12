@@ -28,7 +28,7 @@ annotation pattern to your own Direct RL environment.
 This export flow requires ``leapp``. ``leapp`` is a specialized optional extra (it is not
 part of ``--extra all``). Select extras the same way as ``isaaclab train``: add
 ``--extra leapp`` on every ``uv run``, and add the backend extra that matches your task
-(``isaacsim``, ``ovphysx``, or none for kitless Newton). See
+(``ovphysx``, or none for Newton). See
 :ref:`uv-run-training` and
 :doc:`/source/policy_deployment/05_leapp/exporting_policies_with_leapp`.
 
@@ -67,10 +67,8 @@ For example, on Isaac Sim PhysX:
 
       .. code-block:: bash
 
-         # Newton:     uv run --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=newton_mjwarp
-         # OV PhysX:   uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=ovphysx
-         # Isaac Sim:
-         OMNI_KIT_ACCEPT_EULA=Y ACCEPT_EULA=Y uv run --extra isaacsim --extra leapp isaaclab leapp export --rl_library rsl_rl \
+         # OV PhysX: uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=ovphysx
+         uv run --extra leapp isaaclab leapp export --rl_library rsl_rl \
              --task <TASK_NAME> \
              --checkpoint <PATH_TO_CHECKPOINT> \
              --export_save_path <EXPORT_PATH>
@@ -80,12 +78,8 @@ For example, on Isaac Sim PhysX:
 
       .. code-block:: batch
 
-         :: Newton:   uv run --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=newton_mjwarp
          :: OV PhysX: uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=ovphysx
-         :: Isaac Sim:
-         set OMNI_KIT_ACCEPT_EULA=Y
-         set ACCEPT_EULA=Y
-         uv run --extra isaacsim --extra leapp isaaclab leapp export --rl_library rsl_rl ^
+         uv run --extra leapp isaaclab leapp export --rl_library rsl_rl ^
              --task <TASK_NAME> ^
              --checkpoint <PATH_TO_CHECKPOINT> ^
              --export_save_path <EXPORT_PATH>

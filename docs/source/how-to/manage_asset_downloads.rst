@@ -31,14 +31,14 @@ Launch Isaac Sim:
 
       .. code-block:: bash
 
-         uv run --extra isaacsim isaaclab -s
+         uv run isaaclab -s
 
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
 
       .. code-block:: batch
 
-         uv run --extra isaacsim isaaclab -s
+         uv run isaaclab -s
 
 Select the ``CACHE:`` message in the upper-right corner and enable `Hub Workstation Cache
 <https://docs.omniverse.nvidia.com/utilities/latest/cache/hub-workstation.html>`__. The first load
@@ -60,7 +60,7 @@ still downloads each asset; later runs use the local cache.
    If you run into cases where assets take a few minutes to load for each run,
    we recommend enabling asset caching following the below steps.
 
-   Launch Isaac Sim with ``uv run --extra isaacsim isaaclab -s`` as shown above.
+   Launch Isaac Sim with ``uv run isaaclab -s`` as shown above.
 
    On the top right of the Isaac Lab or Isaac Sim app, look for the icon labeled ``CACHE:``.
    You may see a message such as ``HUB NOT DETECTED`` or ``NEW VERSION DETECTED``.

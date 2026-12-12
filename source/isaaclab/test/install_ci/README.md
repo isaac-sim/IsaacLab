@@ -1,6 +1,6 @@
 # Installation tests
 
-Run these from a clean checkout without a local `_isaac_sim` build. Each runtime gets one
+Run these from a clean checkout without a local `_isaac_sim` build. The workspace and wheel each get one
 fresh uv environment, shared by its import and CLI checks. Wheel probes run outside the
 checkout with Python environment variables cleared, so editable imports cannot mask missing
 packaged resources. Commands have subprocess timeouts and report their captured output on failure.

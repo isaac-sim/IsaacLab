@@ -89,33 +89,30 @@ def wheel() -> Path:
     return path
 
 
-@pytest.fixture(scope="session", params=["base", "isaacsim"])
+@pytest.fixture(scope="session")
 def workspace(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, checkout: Path, run: Callable[..., str]
-) -> Iterator[tuple[str, Path, dict[str, str]]]:
-    """Each supported runtime installs once, then shares its environment with probes."""
+    tmp_path_factory: pytest.TempPathFactory, checkout: Path, run: Callable[..., str]
+) -> Iterator[dict[str, str]]:
+    """The workspace installs once, then shares its environment with probes."""
     assert not (checkout / "_isaac_sim").exists(), "Run installation CI from a checkout without a local Kit build"
-    directory = tmp_path_factory.mktemp(request.param)
+    directory = tmp_path_factory.mktemp("workspace")
     env = {"UV_PROJECT_ENVIRONMENT": str(directory / "venv")}
-    extras = ["--extra", "isaacsim"] if request.param == "isaacsim" else []
     # Validate the committed lock rather than silently resolving or rewriting it.
-    run("uv", "sync", "--locked", *extras, cwd=checkout, env=env, timeout=4500)
-    yield request.param, directory, env
+    run("uv", "sync", "--locked", cwd=checkout, env=env, timeout=4500)
+    yield env
     shutil.rmtree(directory / "venv")
 
 
-@pytest.fixture(scope="session", params=["base", "isaacsim"])
+@pytest.fixture(scope="session")
 def installed_wheel(
-    request: pytest.FixtureRequest,
     tmp_path_factory: pytest.TempPathFactory,
     checkout: Path,
     wheel: Path,
     run: Callable[..., str],
-) -> Iterator[tuple[str, Path, Path]]:
-    directory = tmp_path_factory.mktemp(f"wheel-{request.param}")
+) -> Iterator[tuple[Path, Path]]:
+    directory = tmp_path_factory.mktemp("wheel")
     python = directory / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     run("uv", "venv", "--python", "3.12", str(directory / "venv"), cwd=directory)
-    requirement = str(wheel) + ("[isaacsim]" if request.param == "isaacsim" else "")
     run(
         "uv",
         "--no-config",
@@ -123,7 +120,7 @@ def installed_wheel(
         "install",
         "--python",
         str(python),
-        requirement,
+        str(wheel),
         "--overrides",
         str(checkout / "tools/wheel_builder/uv-overrides.txt"),
         "--extra-index-url",
@@ -154,5 +151,5 @@ def installed_wheel(
         cwd=directory,
         timeout=4500,
     )
-    yield request.param, directory, python
+    yield directory, python
     shutil.rmtree(directory / "venv")
