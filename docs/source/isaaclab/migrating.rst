@@ -4576,8 +4576,7 @@ engine for both Isaac Gym and Isaac Lab, albeit with different versions.
 
 .. important::
 
-   This comparison is specific to the Isaac Sim PhysX backend. Newton and OvPhysX do not use
-   the Isaac Sim OmniPVD recording workflow described on this page.
+   In Isaac Lab, OVD traces come from the OVPhysX backend.
 
 
 **Recording to PXD2 in Isaac Gym Preview Release**
@@ -4599,20 +4598,8 @@ For detailed instructions, refer to the tuning documentation included with Isaac
 
 **Recording to OVD in Isaac Lab**
 
-To record an OVD simulation trace file in Isaac Lab, run a task whose default physics is Isaac Sim
-PhysX and set the appropriate Isaac Sim Kit arguments. It is important that the ``omniPvdOvdRecordingDirectory`` variable is set **before**
-``omniPvdOutputEnabled`` is set to ``true``.
-
-.. code-block:: bash
-
-    uv run --extra isaacsim isaaclab benchmark runtime --task <task_name> \
-        --kit_args="--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/myovds/ \
-        --/physics/omniPvdOutputEnabled=true"
-
-This example outputs a series of OVD files to the ``/tmp/myovds/`` directory.
-
-Do not edit Isaac Sim's installed ``SimulationApp`` sources to set these values. Pass them through
-``--kit_args`` so the command remains reproducible across Isaac Sim installations.
+To record an OVD simulation trace file in Isaac Lab, use the OVPhysX backend as described in
+:ref:`ovphysx-live-ovd-recording`.
 
 
 **Inspecting PXD2 and OVD Files**
