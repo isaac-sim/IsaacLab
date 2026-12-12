@@ -7,14 +7,39 @@ from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.utils import configclass
 
 from isaaclab_tasks.core.velocity import mdp
+from isaaclab_tasks.utils import preset
+
+from ..mdp import root_outside_box
+from .scene_cfg import PATCH_MARGIN, TEST_BED_SIZE
+
+TEST_BED_KEEP_OUT = PATCH_MARGIN + 0.8
+"""Distance from the edge of the test bed at which an episode ends [m].
+
+At the edge of its surface the pool cannot follow the robot any further, and the ring of snow that the pool
+holds in place stands in the robot's way. The episode ends before the feet reach that ring: the width of the ring
+plus the reach of the feet from the middle of the trunk.
+"""
 
 
 @configclass
 class TerminationsCfg:
-    """An episode ends when its time is up or the robot has fallen over.
+    """An episode ends when its time is up, the robot has fallen over, or it nears the edge of its test bed.
 
     The fall is read from the tilt of the trunk, because the coupled solver does not support contact sensors.
     """
 
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
     base_tilt = DoneTerm(func=mdp.bad_orientation, params={"limit_angle": 1.0})
+    left_test_bed = preset(
+        default=None,
+        testbed=DoneTerm(
+            func=root_outside_box,
+            params={
+                "half_extent": (
+                    0.5 * TEST_BED_SIZE[0] - TEST_BED_KEEP_OUT,
+                    0.5 * TEST_BED_SIZE[1] - TEST_BED_KEEP_OUT,
+                )
+            },
+            time_out=True,
+        ),
+    )
