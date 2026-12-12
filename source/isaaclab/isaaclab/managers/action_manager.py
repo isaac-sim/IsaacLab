@@ -80,7 +80,7 @@ class ActionTerm(ManagerTermBase):
         """Names of the action components, in the order of the action vector, or None if the term leaves them unnamed.
 
         Joint and tendon action terms name each component by its resolved joint or tendon, and task-space terms by its
-        coordinate, such as ``pos_x``. The keys of :attr:`~isaaclab.managers.ActionTermCfg.clip` match these names.
+        coordinate, such as ``pos_x``.
         """
         return None
 
