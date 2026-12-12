@@ -479,6 +479,25 @@ def test_environment_browser_rows_include_concrete_core_and_contributed_selector
     assert "const preserved = true;" in updated
 
 
+def test_environment_browser_rows_name_the_checkpoint_task_of_migrated_tasks():
+    """An MDP2 row names the task whose published checkpoints it plays; other rows leave the field out."""
+    rows = [
+        EnvironmentDocRow(task_name="Isaac-Cartpole", rl_libraries={"rsl_rl": ["PPO"]}, presets=None),
+        EnvironmentDocRow(
+            task_name="Isaac-Cartpole-MDP2",
+            rl_libraries={"rsl_rl": ["PPO"]},
+            presets=None,
+            pretrained_checkpoint_task="Isaac-Cartpole",
+        ),
+    ]
+
+    rendered = render_environment_browser_task_rows(rows, {})
+    torch_row, mdp2_row = (json.loads(line.strip().rstrip(",")) for line in rendered.splitlines() if '"Isaac-' in line)
+
+    assert mdp2_row[-1] == "Isaac-Cartpole"
+    assert "Isaac-Cartpole" not in torch_row[1:]
+
+
 def test_environment_browser_rows_include_mappo_as_the_skrl_default():
     """Tasks offering MAPPO must make it the generated SKRL command default."""
     rows = [

@@ -271,6 +271,7 @@ configuration. If none is available, the command exits with a message. Train the
 task locally and use ``latest`` or an explicit checkpoint path instead.
 Checkpoints are published for each library's default agent configuration. Multi-agent
 tasks publish SKRL MAPPO policies instead, so play them with ``--agent skrl_mappo_cfg_entry_point``.
+An MDP2 task, ``<task>-MDP2``, plays the checkpoint published for ``<task>``, the task it migrates.
 
 Maintainers can generate the preferred core-task checkpoint matrix with
 ``scripts/tools/train_and_publish_checkpoints.py``. Use ``--list --all --core``

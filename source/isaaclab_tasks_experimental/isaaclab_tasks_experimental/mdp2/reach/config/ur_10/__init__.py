@@ -17,5 +17,7 @@ gym.register(
         "env_cfg_entry_point": f"{__name__}.joint_pos_env_cfg:UR10ReachEnvCfg",
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UR10ReachPPORunnerCfg",
         "default_agent": "rsl_rl",
+        # Isaac-Reach-UR10's checkpoints do not fit: this task's arm adds joint armature and drops collisions
+        "pretrained_checkpoint_task": "Isaac-Reach-UR10-MDP2",
     },
 )

@@ -34,6 +34,7 @@ from isaaclab.app import validate_launch
 from isaaclab.utils import validate
 
 from isaaclab_rl.rsl_rl import RslRlDistillationRunnerCfg
+from isaaclab_rl.utils.pretrained_checkpoint import get_pretrained_checkpoint_task
 
 from isaaclab_tasks.utils.hydra import (
     _LEGACY_PRESET_ALIASES,
@@ -162,6 +163,8 @@ class EnvironmentDocRow:
     # Each launchable selector combination carries the extras required by its resolved config.
     run_extras: dict[tuple[str | None, str | None, str | None], tuple[str, ...]] = field(default_factory=dict)
     training_checkpoint_libraries: tuple[str, ...] = ()
+    # The task whose published checkpoints this one plays, when not its own.
+    pretrained_checkpoint_task: str = ""
 
 
 def is_training_task(task_id: str) -> bool:
@@ -682,6 +685,7 @@ def collect_environment_doc_rows(
         }
         if default_checkpoint_presets:
             checkpoint_preset_compatibility["*"] = default_checkpoint_presets
+        checkpoint_task = get_pretrained_checkpoint_task(spec.id)
 
         rows.append(
             EnvironmentDocRow(
@@ -691,6 +695,7 @@ def collect_environment_doc_rows(
                 pretrained_checkpoint_preset_compatibility=checkpoint_preset_compatibility,
                 run_extras=run_extras,
                 training_checkpoint_libraries=training_checkpoint_libraries,
+                pretrained_checkpoint_task=checkpoint_task if checkpoint_task != spec.id else "",
             )
         )
 
@@ -751,8 +756,9 @@ def render_environment_browser_task_rows(
             default_algorithms,
             {"|".join(name or "" for name in run): extras for run, extras in row.run_extras.items()},
             row.training_checkpoint_libraries,
+            row.pretrained_checkpoint_task,
         ]
-        optional_defaults = ["", {}, {}, {}, ()]
+        optional_defaults = ["", {}, {}, {}, (), ""]
         last_value = next(
             (
                 index
