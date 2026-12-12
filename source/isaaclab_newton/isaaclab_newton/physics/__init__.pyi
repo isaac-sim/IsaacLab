@@ -20,6 +20,7 @@ __all__ = [
     "KaminoSCCCfg",
     "KaminoSCCSolverCfg",
     "KaminoSolver",
+    "MJWarpOverflowMonitorCfg",
     "MJWarpSolver",
     "MJWarpSolverCfg",
     "MjWarpActuatorBridge",
@@ -32,6 +33,7 @@ __all__ = [
     "NewtonCloneRecord",
     "NewtonCollisionPipelineCfg",
     "NewtonManager",
+    "NewtonMonitorCfg",
     "reset_mpm_solver_state",
     "NewtonShapeCfg",
     "NewtonSoftContactCfg",
@@ -65,6 +67,7 @@ from .kamino_solver_cfg import (
 from .mjwarp_actuator_bridge import MjWarpActuatorBridge
 from .mjwarp_solver import MJWarpSolver
 from .mjwarp_solver_cfg import MJWarpSolverCfg
+from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg
 from .mpm_solver import MPMSolver, reset_mpm_solver_state
 from .mpm_solver_cfg import MPMSolverCfg
 from .newton_backend import NewtonBackend, NewtonCloneRecord
