@@ -34,8 +34,8 @@ drawn by its :attr:`~TrailFeatureCfg.proportion`; the others shape the trail its
 - :attr:`~TrailTerrainCfg.decorations` place trees, roots, and rocks beside the trail. They are off by default.
 
 The start and goal platforms are level and :attr:`~TrailTerrainCfg.platform_width` wide. Each terrain is a solid block
-standing on level ground at :attr:`~TrailTerrainCfg.ground_height`. Neighboring terrains meet edge to edge, or, with
-a :attr:`~TrailTerrainCfg.border_width`, on that ground.
+standing on level ground at :attr:`~TrailTerrainCfg.ground_height`, inset by :attr:`~TrailTerrainCfg.border_width`
+so that neighboring terrains are separated by an even strip of that ground.
 
 Roll and deformation terms are named; set one to ``None`` to disable it.
 
@@ -49,7 +49,7 @@ be a range.
    from isaaclab_contrib.terrains import Curriculum, TrailRootsCfg, TrailSlalomCfg, TrailTerrainCfg, TrailWavesCfg
 
    TERRAINS_CFG = TerrainGeneratorCfg(
-       size=(46.0, 24.0),
+       size=(48.0, 26.0),
        num_rows=10,
        num_cols=20,
        curriculum=True,

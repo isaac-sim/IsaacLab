@@ -99,9 +99,10 @@ def test_trail_leads_from_spawn_to_goal(decorations, difficulty, downhill):
         cfg = replace(cfg, size=SIZE, seed=0, downhill=downhill)
         (mesh,), origin = cfg.function(difficulty, cfg)
 
-        # Without a border, the block above the ground reaches every edge of the tile, to meet its neighbors.
+        # The block above the ground fills the tile inside its border, leaving an even gap to its neighbors.
         block = mesh.vertices[mesh.vertices[:, 2] > cfg.ground_height + 1e-6]
-        np.testing.assert_allclose([block.min(0)[:2], block.max(0)[:2]], [[0.0, 0.0], SIZE], atol=1e-6, err_msg=name)
+        inset = np.array([[1.0, 1.0], [-1.0, -1.0]]) * cfg.border_width + [[0.0, 0.0], SIZE]
+        np.testing.assert_allclose([block.min(0)[:2], block.max(0)[:2]], inset, atol=1e-6, err_msg=name)
         ground = mesh.ray.intersects_location([origin + [0.0, 0.0, 50.0]], [[0.0, 0.0, -1.0]])[0][:, 2]
         assert np.min(np.abs(ground - origin[2])) < 0.1, name
         goal = mesh.vertices[np.all(mesh.visual.vertex_colors[:, :3] == GOAL, axis=1)]

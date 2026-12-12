@@ -138,8 +138,8 @@ def trail_terrain(difficulty: float, cfg: TrailTerrainCfg) -> tuple[list[trimesh
         points += term.function(term, points, sample)
     terrain.vertices = points[: len(terrain.vertices)]
     path, spawns = points[len(terrain.vertices) : -2], points[-2:]
-    # Keep the deformed terrain within its tile, ends flush with the tile's, to meet its neighbors.
-    end = cfg.platform_length + cfg.border_width
+    # Keep the deformed terrain inside its border, ends flush with it, for an even gap to its neighbors.
+    end = cfg.platform_length
     terrain.vertices[:, 0] = np.clip(terrain.vertices[:, 0], -end, length + end)
     terrain.vertices[slices[0, 0] + np.arange(len(profile)), 0] = -end
     terrain.vertices[slices[-1, 0] + np.arange(len(profile)), 0] = length + end
