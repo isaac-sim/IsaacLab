@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from isaaclab.envs.mdp import reset_joints_within_limits_range
+from isaaclab.envs.mdp import randomize_rigid_body_inertia, reset_joints_within_limits_range
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
 
 JOINT_NAMES = ["j0", "j1", "j2", "j3"]
@@ -70,3 +70,37 @@ def test_reset_joints_within_limits_range_clamps_only_listed_joints(position_ran
         torch.testing.assert_close(written["vel"][:, sampled].aminmax(dim=0), (-limit, limit))
         torch.testing.assert_close(written["vel"][:, other], data.default_joint_vel.torch[:, other])
         torch.testing.assert_close(written["pos"], data.default_joint_pos.torch)
+
+
+@pytest.mark.parametrize("env_ids", [None, torch.arange(2)], ids=["all_envs", "env_ids"])
+@pytest.mark.parametrize("diagonal_only", [True, False], ids=["diagonal", "full"])
+def test_randomize_rigid_body_inertia_starts_from_defaults(monkeypatch, env_ids, diagonal_only) -> None:
+    """Repeated calls apply the operation to the default inertia, not to the previously randomized one."""
+    import isaaclab.assets  # noqa: PLC0415
+
+    # the term only accepts rigid bodies and articulations; the namespace stands in for them
+    for name in ("BaseArticulation", "BaseRigidObject", "BaseRigidObjectCollection"):
+        monkeypatch.setitem(vars(isaaclab.assets), name, SimpleNamespace)
+    default_inertia = torch.eye(3).flatten().repeat(2, 3, 1)
+    written = []
+    asset = SimpleNamespace(
+        device="cpu",
+        data=SimpleNamespace(body_inertia=SimpleNamespace(torch=default_inertia.clone())),
+        set_inertias_index=lambda inertias, body_ids, env_ids: written.append(inertias.clone()),
+    )
+    env = SimpleNamespace(num_envs=2, device="cpu", scene={"object": asset})
+    params = {
+        "asset_cfg": SceneEntityCfg("object"),
+        "inertia_distribution_params": (0.5, 0.5),
+        "operation": "add",
+        "diagonal_only": diagonal_only,
+    }
+    term = randomize_rigid_body_inertia(EventTermCfg(func=randomize_rigid_body_inertia, params=params), env)
+
+    for _ in range(3):
+        term(env, env_ids, **params)
+
+    expected = default_inertia + 0.5 * (torch.eye(3).flatten() if diagonal_only else 1.0)
+    for inertias in written:
+        torch.testing.assert_close(inertias, expected)
+    torch.testing.assert_close(term.default_inertia, default_inertia)
