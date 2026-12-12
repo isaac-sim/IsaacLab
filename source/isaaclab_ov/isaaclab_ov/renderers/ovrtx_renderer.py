@@ -64,9 +64,11 @@ from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers.rtx_renderer_cfg import SIMPLE_SHADING_MODES, resolve_rtx_render_mode
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors.camera.camera_data import CameraData
+from isaaclab.sensors.lidar.lidar_data import LidarData
 from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, create_new_stage, use_stage
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp import ProxyArray
+from isaaclab.utils.warp.memory import make_masked_copy, make_masked_fill, resolve_1d_mask
 
 from isaaclab_ov.cloner import ovrtx_replicate
 from isaaclab_ov.renderers.ovrtx_annotator_utils import (
@@ -82,6 +84,7 @@ from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
+    clear_reset_motion_vectors_kernel,
     create_camera_transforms_kernel,
     create_lidar_transforms_kernel,
     create_marker_transforms_kernel,
@@ -90,6 +93,8 @@ from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     hide_environment_bodies_kernel,
     normalize_mesh_normals,
     remap_semantic_colors_kernel,
+    select_sweep_envs_kernel,
+    start_reset_sweeps_kernel,
 )
 from isaaclab_ov.renderers.ovrtx_shader_cache import acquire_settings_applier, redirect_shader_cache
 from isaaclab_ov.renderers.ovrtx_usd import (
@@ -117,9 +122,9 @@ if TYPE_CHECKING:
     from ovrtx import AttributeBinding, FrameOutput, Operation, PendingFetch, RenderVarOutput
 
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
-    from isaaclab.sensors import LidarData
 
     from isaaclab_ov.renderers.ovrtx_lidar_cfg import OVRTXLidarCfg
+    from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidarPose
     from isaaclab_ov.stage import OvstageBackend
 
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
@@ -325,8 +330,18 @@ class OVRTXBackend:
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
+        # The engine has one clock, so every renderer on it shares these physics steps: the step that the next timed
+        # step renders, recorded by advance(), and the step reached by accepted steps.
+        self.target_step = 0
+        self.rendered_step = 0
+        # Lidars of every renderer on this engine, and their renderers. Every timed step scans all of them.
+        self.lidars: dict[OVRTXLidarRenderData, OVRTXRenderer] = {}
+        # Camera sensors of every renderer on this engine, and their renderers. Every step renders all of them.
+        self.cameras: dict[OVRTXCameraRenderData, OVRTXRenderer] = {}
         # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
         self.unrendered: dict[OVRTXCameraRenderData, OVRTXRenderer] = {}
+        # Counts scene writes made between steps. A kept camera image is current while this count is unchanged.
+        self.scene_version = 0
         # Resolve the wheel's native dependency here, including callers without a viewer.
         dependency = Path(ovstage.__file__).parent / "bin/plugins/libosdCPU.so.3.6.0"
         if dependency.exists():
@@ -369,6 +384,58 @@ class OVRTXBackend:
             acquire_settings_applier(native_cfg)("--/log/outputStreamLevel=Fatal")
         self.renderer = Renderer(native_cfg)
         _started_native_cfg = native_cfg
+
+    def advance(self, step: int) -> None:
+        """Record the physics step that the next timed step renders.
+
+        An engine without sensors keeps its clock at this step, so its first sensor spends only the time since it
+        registered.
+        """
+        self.target_step = step
+        if not self.render_products and not self.lidars:
+            self.rendered_step = step
+
+    def pending_steps(self) -> int:
+        """Return the physics steps from the last accepted step to the recorded step."""
+        return max(self.target_step - self.rendered_step, 0)
+
+    def submit(self, products: set[str], dt: float, *, ordinal: int | None = None) -> Operation:
+        """Submit one step of ``products`` to the recorded step, and mark that step reached once OVRTX accepts it.
+
+        A rejected submission leaves the interval for a retry. A failure while waiting or reading results has already
+        spent it.
+
+        Args:
+            products: Render product paths to step.
+            dt: Simulated time [s] since the last accepted step.
+            ordinal: Stage ordinal to render, for the ovstage path.
+        """
+        kwargs = {} if ordinal is None else {"ordinal": ordinal}
+        operation = self.renderer.step_async(render_products=products, delta_time=dt, **kwargs)
+        self.rendered_step = max(self.rendered_step, self.target_step)
+        return operation
+
+    def keep(self, operation: Operation, delivered: Sequence[OVRTXCameraRenderData]) -> None:
+        """Keep the image of a timed step for each camera that it posed from a pose source and did not deliver to.
+
+        The camera's first capture at the same physics step takes that image, with the motion of the timed step.
+        """
+        for data in self.cameras:
+            pose = data.spec.pose
+            data.kept = None
+            if pose is not None and data not in delivered:
+                data.kept = (operation, self.rendered_step, self.scene_version, pose.version)
+
+    def kept_image(self, data: OVRTXCameraRenderData) -> Operation | None:
+        """Return the step that rendered the current image of a camera, or None if its capture must render again.
+
+        The image is current while no physics step and no scene write through Isaac Lab came after that step, and the
+        camera was not reset or posed explicitly since.
+        """
+        if data.kept is None or data.spec.pose is None or self.pending_steps():
+            return None
+        operation, *stamp = data.kept
+        return operation if stamp == [self.rendered_step, self.scene_version, data.spec.pose.version] else None
 
     def detach(self) -> None:
         """Release the borrowed stage before it is rebuilt or destroyed."""
@@ -491,6 +558,17 @@ class OVRTXCameraRenderData:
         self.pending: tuple[Operation[PendingFetch[RenderProductSetOutputs]], dict | None] | None = None
         self.ready: tuple[Operation[PendingFetch[RenderProductSetOutputs]], dict | None] | None = None
         self.capture: dict[str, ProxyArray] = {}
+        # A timed step that rendered this camera for another sensor, with the physics step, scene version and pose
+        # version of that image. The camera's next capture takes it once. None when a capture must render.
+        self.kept: tuple[Operation[PendingFetch[RenderProductSetOutputs]], int, int, int] | None = None
+        # Pose version last written to the engine, so a camera whose poses do not move writes them once.
+        self.written_pose_version: int | None = None
+        # Capture time [s] of the motion vectors in the camera data, and that time at the last reset. A render at the
+        # time of the reset moves nothing, so it keeps the motion vectors that led up to the reset.
+        self.motion_time: float | None = None
+        self.motion_reset_time: float | None = None
+        # Environments reset since the last image. Their next image has no earlier image to measure motion from.
+        self.motion_reset: wp.array | None = None
         # Per-output metadata collected during render() and copied into CameraData.info by read_output().
         # Populated for "semantic_segmentation" (with an "idToLabels" mapping) and
         # "instance_segmentation" (with "idToLabels" and "idToSemantics" mappings).
@@ -557,22 +635,57 @@ class OVRTXCameraRenderData:
 
 
 class OVRTXLidarRenderData:
-    """Native resources and capture interval for one tiled lidar."""
+    """Native resources and newest scan of one tiled lidar."""
 
-    def __init__(self, scope: str, sample_dt: float, lidar_paths: list[str]):
+    def __init__(self, scope: str, lidar_paths: list[str], scan: LidarData, group_slots: tuple[int, int] | None = None):
+        self.pose: OVRTXLidarPose | None = None
+        # Pose version last written to the engine, so a lidar whose parent does not move writes its poses once.
+        self.written_pose_version: int | None = None
         self.lidar_paths = lidar_paths
         self.render_product_path = f"/{scope}/RenderProduct"
         self.point_cloud_path = f"/{scope}/Vars/PointCloud"
         self.xform_binding: AttributeBinding[wp.array] | ovstage.Query | None = None
         self.resources = contextlib.ExitStack()
         self.pose_writes = _AsyncWriteBuffers[wp.array]()
-        self.sample_dt = sample_dt
+        self.scan = scan
+        """Newest complete scan of every environment. Any sensor on the engine can take the timed step, so the scan
+        waits here until this lidar publishes it."""
+        self.group_slots = group_slots
+        """Output slots per firing group in the sensor data and in :attr:`scan`, which also holds the returns of the
+        guard ticks after each group. ``None`` without guard ticks."""
+        self.all_envs = wp.ones(len(lidar_paths), dtype=wp.bool, device=scan.points.warp.device)
+        self.sweep_starts = wp.full(len(lidar_paths), -math.inf, dtype=wp.float64, device=scan.points.warp.device)
+        """Per environment, the earliest start time [s] of a sweep that its scan may take. Infinite after a reset
+        until the next timed step ends, because that step moves the lidar from its pose before the reset."""
+        self.latest_sweep_start = -math.inf
+        """Latest of :attr:`sweep_starts`, or infinity while a reset waits for its timed step. A sweep that starts at
+        this time or later is taken by every environment."""
+        self.stepped = False
+        """Whether a timed step scanned this lidar. Before that, no sweep started before a reset."""
+
+    def copy_scan(self, lidar_data: LidarData, env_mask: wp.array) -> None:
+        """Copy the newest scan of the environments in ``env_mask`` into ``lidar_data``, without guard returns."""
+        for name in ("points", "intensity", "valid"):
+            source, target = getattr(self.scan, name).warp, getattr(lidar_data, name).warp
+            if self.group_slots is not None:
+                public, native = self.group_slots
+                groups = target.shape[1] // public
+                target = target.reshape((target.shape[0], groups, public))
+                source = source.reshape((source.shape[0], groups, native))[:, :, :public]
+            wp.launch(
+                make_masked_copy(target.dtype, target.ndim),
+                dim=target.shape,
+                inputs=[source, env_mask, None],
+                outputs=[target],
+                device=target.device,
+            )
 
     def cleanup(self) -> None:
         """Release the pose writes before releasing the binding."""
         with self.resources:
             self.pose_writes.close()
         self.xform_binding = None
+        self.pose = None
 
 
 class OVRTXRenderer(BaseRenderer):
@@ -599,6 +712,8 @@ class OVRTXRenderer(BaseRenderer):
         self._camera_render_data: dict[str, OVRTXCameraRenderData] = {}
         self.meshes: dict[str, OVRTXMesh] = {}
         self.markers: dict[Any, OVRTXMarkers] = {}
+        # Marker registry revision of the last marker write. None writes every marker at the next scene update.
+        self._marker_revision: int | None = None
         self.marker_groups: Iterable = ()
         self.geometry_callbacks: dict[Any, Callable[[OVRTXRenderer], None]] = {}
         self.geometry_resources = contextlib.ExitStack()
@@ -624,6 +739,8 @@ class OVRTXRenderer(BaseRenderer):
 
         # Clone preparation resolves scene ownership before acquiring native resources.
         self._needs_transform_initialization = False
+        # Whether a lidar fires a timed sweep, which needs the motion BVH to trace the scene at each firing time.
+        self._needs_sweep_motion = False
         self.scene: OvstageBackend | OVRTXBackend | None = None
         self.backend: OVRTXBackend | None = None
         """Native engine borrowed from the simulation registry after clone preparation."""
@@ -643,12 +760,30 @@ class OVRTXRenderer(BaseRenderer):
         self._visual_material_writer_ref = weakref.ref(writer)
         return writer
 
+    def require_sweep_motion(self) -> None:
+        """Enable the motion BVH at engine startup unless :attr:`~OVRTXRendererCfg.motion_bvh` is ``"disable"``.
+
+        A lidar whose solid-state sweep fires at several times per scan calls this before the engine starts, so the
+        engine interpolates the scene between physics steps. The motion BVH mode is fixed once the engine runs.
+        """
+        self._needs_sweep_motion = True
+        if self.backend is not None and self.backend.cfg.motion_bvh != "enable":
+            logger.warning(
+                "A timed lidar sweep was added after OVRTX startup, so it sees the scene at the end of each physics"
+                " step. Create the lidar before the simulation starts, or set motion_bvh='enable'."
+            )
+
     def prepare_native_resources(self, *, use_ovstage: bool, share_ovstage: bool) -> None:
         """Acquire the configured engine and its stage after clone routing settles scene ownership."""
         validate_ovrtx_stage_route(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
         read_gpu_transforms = os.environ.get("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1").strip()
         if read_gpu_transforms not in {"0", "1"}:
             raise ValueError(f"Invalid ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS: {read_gpu_transforms!r}. Expected 0 or 1.")
+        motion_bvh = self.cfg.motion_bvh
+        # A shared OVStage has one engine for every renderer, so any timed sweep enables the motion BVH for all.
+        renderers = self._sim.get_backends(OVRTXRendererCfg) if share_ovstage else (self,)
+        if motion_bvh in (None, "auto") and any(renderer._needs_sweep_motion for renderer in renderers):
+            motion_bvh = "enable"
         backend_cfg = OVRTXBackendCfg(
             scene_key=None if share_ovstage else self.cfg,
             log_file_path=self.cfg.log_file_path,
@@ -656,7 +791,7 @@ class OVRTXRenderer(BaseRenderer):
             log_to_terminal=self.cfg.log_to_terminal,
             use_ovstage=use_ovstage,
             read_gpu_transforms=read_gpu_transforms == "1",
-            motion_bvh=self.cfg.motion_bvh,
+            motion_bvh=motion_bvh,
             device=self._sim.device,
             _minimal_only=self.cfg._minimal_only,
         )
@@ -677,6 +812,8 @@ class OVRTXRenderer(BaseRenderer):
                 )
             )
         self.backend = self._sim.get_or_create_backend(backend_cfg)
+        # Record the current physics step, so the engine's first step does not count steps taken before it existed.
+        self.backend.advance(self._sim.get_physics_step_count())
         self.scene = scene if use_ovstage else self.backend
         if self.cfg.async_rendering and use_ovstage:
             logger.warning("Asynchronous OVRTX rendering is unsupported with ovstage; rendering synchronously.")
@@ -891,9 +1028,19 @@ class OVRTXRenderer(BaseRenderer):
         return prim_paths, partitions
 
     def create_lidar_render_data(
-        self, cfg: OVRTXLidarCfg, lidar_paths: list[str], num_envs: int
+        self,
+        cfg: OVRTXLidarCfg,
+        lidar_paths: list[str],
+        num_envs: int,
+        *,
+        sweep_group_rows: tuple[int, int] | None = None,
     ) -> OVRTXLidarRenderData:
-        """Register a tiled lidar product with one prim per environment."""
+        """Register a tiled lidar product with one prim per environment.
+
+        ``sweep_group_rows`` is the ``isaaclab:sweepGroupRows`` custom data of a lidar prim whose solid-state sweep was
+        authored as timed firing ticks: the rays per firing group in ``cfg`` and in the native output, which adds a
+        ray per guard tick.
+        """
         prim_path = cfg.prim_path
         if not lidar_paths:
             raise RuntimeError(f"OVRTX lidar '{prim_path}' expected {num_envs} prims in environment order, found 0.")
@@ -908,8 +1055,11 @@ class OVRTXRenderer(BaseRenderer):
             )
 
         scope = f"RenderLidar_{self.scene.next_camera_id}"
-        update_period = float(cfg.update_period)
-        render_data = OVRTXLidarRenderData(scope, update_period or self._sim.get_physics_dt(), lidar_paths)
+        num_rays, group_slots = cfg.num_rays(), None
+        if sweep_group_rows is not None and sweep_group_rows[1] != sweep_group_rows[0]:
+            group_slots = (sweep_group_rows[0] * cfg.max_returns, sweep_group_rows[1] * cfg.max_returns)
+            num_rays = num_rays // group_slots[0] * group_slots[1]
+        render_data = OVRTXLidarRenderData(scope, lidar_paths, LidarData(num_envs, num_rays, self._device), group_slots)
         product_path = render_data.render_product_path
 
         usd = build_lidar_render_product_as_string(
@@ -1002,6 +1152,8 @@ class OVRTXRenderer(BaseRenderer):
 
         self.scene.next_camera_id += 1
         self._lidars.append(render_data)
+        self.backend.lidars[render_data] = self
+        render_data.resources.callback(self.backend.lidars.pop, render_data, None)
         return render_data
 
     @contextlib.contextmanager
@@ -1034,54 +1186,18 @@ class OVRTXRenderer(BaseRenderer):
             mapping.unmap(stream=stream)
 
     def render_lidar(self, render_data: OVRTXLidarRenderData, lidar_data: LidarData, *, env_mask: wp.array) -> None:
-        """Capture one tiled lidar product and publish its point cloud.
-
-        The capture submits only this lidar. Another lidar's pose is written when that lidar
-        captures, so including it here would replace its buffers with a scan from a stale pose.
-        Camera products stay on the camera step. A lidar needs the point cloud immediately, so this
-        submission waits. The product traces every tile; only the tiles in ``env_mask`` are written.
-        """
-        if not self._initialized_scene:
-            raise RuntimeError("Scene not initialized. Call initialize() first.")
-
-        lidars = self._lidars
-        if self.backend is None or self.backend.renderer is None:
-            raise RuntimeError(f"Cannot capture {render_data.render_product_path!r}: OvRTX renderer is unavailable.")
-        if render_data not in lidars:
+        """Deprecated method. Pass the lidar's render product path to :meth:`render_batch` instead, then copy the
+        environments in ``env_mask`` with :meth:`OVRTXLidarRenderData.copy_scan`."""
+        warnings.warn(
+            "OVRTXRenderer.render_lidar is deprecated. Pass the lidar's render product path to render_batch, then copy"
+            " the newest scan from the lidar render data.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        if render_data not in self._lidars:
             raise RuntimeError(f"OvRTX lidar product {render_data.render_product_path!r} is not registered.")
-
-        delta_time = render_data.sample_dt
-
-        # The first step initializes GPU transforms from authored poses and must not advance any
-        # lidar clock. The capture itself includes only the lidar whose pose was just written.
-        products = {data.render_product_path for data in lidars}
-        requested = {render_data.render_product_path}
-
-        material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
-        try:
-            if material_writer is not None:
-                material_writer.publish()
-            if self._needs_transform_initialization:
-                self.backend.renderer.step(render_products=products, delta_time=0.0)
-                self._needs_transform_initialization = False
-            if self.backend.cfg.use_ovstage:
-                ordinal = self.scene.commit()
-            else:
-                result = self.backend.renderer.step(render_products=requested, delta_time=delta_time)
-        finally:
-            if material_writer is not None:
-                primary_active = sys.exc_info()[0] is not None
-                try:
-                    material_writer.drain()
-                except Exception as exc:
-                    if not primary_active:
-                        raise
-                    logger.warning("Error draining material writes after a failed render: %s", exc, exc_info=True)
-
-        if self.backend.cfg.use_ovstage:
-            result = self.backend.renderer.step(render_products=requested, delta_time=delta_time, ordinal=ordinal)
-
-        self._publish_lidar_output(render_data, result, lidar_data, env_mask=env_mask)
+        self.render_batch((render_data.render_product_path,))
+        render_data.copy_scan(lidar_data, env_mask)
 
     def _publish_lidar_output(
         self,
@@ -1109,10 +1225,7 @@ class OVRTXRenderer(BaseRenderer):
         # ovrtx 1.0 and above (0.8.0.dev on main) will not return incomplete lidar scans.
         if uses_ovrtx_08():
             if frames:
-                frame = max(frames, key=lambda frame: frame.end_time)
-                self._copy_mapped_lidar_point_cloud(
-                    frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA, env_mask=env_mask
-                )
+                self._copy_lidar_frame(render_data, max(frames, key=lambda frame: frame.end_time), lidar_data, env_mask)
 
             return
 
@@ -1125,9 +1238,7 @@ class OVRTXRenderer(BaseRenderer):
 
         for i in range(len(frames)):
             try:
-                self._copy_mapped_lidar_point_cloud(
-                    frames[i].render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA, env_mask=env_mask
-                )
+                self._copy_lidar_frame(render_data, frames[i], lidar_data, env_mask)
 
                 # A complete lidar scan was produced in this step. Break the loop.
                 break
@@ -1139,6 +1250,26 @@ class OVRTXRenderer(BaseRenderer):
                     "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV"
                 ):
                     raise
+
+    def _copy_lidar_frame(
+        self, render_data: OVRTXLidarRenderData, frame: FrameOutput, lidar_data: LidarData, env_mask: wp.array
+    ) -> None:
+        """Copy the sweep of ``frame`` into the environments of ``env_mask`` whose scans may take a sweep that started
+        at its start time. See :attr:`OVRTXLidarRenderData.sweep_starts`."""
+        # OVRTX rounds frame times to nanoseconds, but not the step times that the sweep starts come from.
+        start_time = frame.start_time + 0.5e-9
+        if start_time < render_data.latest_sweep_start:
+            selected = wp.empty_like(env_mask)
+            wp.launch(
+                select_sweep_envs_kernel,
+                dim=env_mask.shape,
+                inputs=[render_data.sweep_starts, start_time, env_mask, selected],
+                device=env_mask.device,
+            )
+            env_mask = selected
+        self._copy_mapped_lidar_point_cloud(
+            frame.render_vars[render_data.point_cloud_path], lidar_data, Device.CUDA, env_mask=env_mask
+        )
 
     def _copy_mapped_lidar_point_cloud(
         self, point_cloud: RenderVarOutput, lidar_data: LidarData, device: Device, *, env_mask: wp.array
@@ -1205,6 +1336,27 @@ class OVRTXRenderer(BaseRenderer):
             operation = render_data.pose_writes.submit(binding, matrices, stream)
             if not self.cfg.async_rendering:
                 operation.wait()
+
+    def reset_lidar(self, render_data: OVRTXLidarRenderData, env_mask: wp.array) -> None:
+        """Keep sweeps that started before a reset out of the scans of the reset environments.
+
+        A sweep fires its beams over time, and the first timed step after the reset moves the lidar from its pose before
+        the reset to its new pose. The scan of a reset environment therefore takes the first sweep that starts at the
+        end of that step or later. The other environments keep taking every sweep.
+
+        Args:
+            render_data: The lidar's render data from :meth:`create_lidar_render_data`.
+            env_mask: The reset environments.
+        """
+        if not render_data.stepped:
+            return
+        wp.launch(
+            make_masked_fill(wp.float64, 1),
+            dim=env_mask.shape,
+            inputs=[math.inf, env_mask, None, render_data.sweep_starts],
+            device=env_mask.device,
+        )
+        render_data.latest_sweep_start = math.inf
 
     def cleanup_lidar(self, render_data: OVRTXLidarRenderData | None) -> None:
         """Release one lidar's native resources."""
@@ -1302,6 +1454,8 @@ class OVRTXRenderer(BaseRenderer):
         self.scene.next_camera_id += 1
         # Native product paths can change during the first-frame split search.
         self._camera_render_data[data_path] = render_data
+        self.backend.cameras[render_data] = self
+        render_data.resources.callback(self.backend.cameras.pop, render_data, None)
         self.backend.unrendered[render_data] = self
         render_data.resources.callback(self.backend.unrendered.pop, render_data, None)
 
@@ -1749,19 +1903,46 @@ class OVRTXRenderer(BaseRenderer):
         error.add_note("\n".join(paragraphs))
 
     def reset(self, render_data: str, env_ids: Sequence[int] | None = None) -> None:
-        """Retire pre-reset frames. The next capture primes every tiled render product of this sensor.
+        """Reset the environments of ``env_ids``, or every environment, as :meth:`reset_mask` does."""
+        self._reset_camera(render_data, env_ids=env_ids)
 
-        Pending captures cover every environment tile, so they are not separable per environment
-        and ``env_ids`` is not consulted.
+    def reset_mask(self, render_data: str, env_mask: wp.array, *, env_ids: Sequence[int] | None = None) -> None:
+        """Retire pre-reset frames, and zero the motion vectors of the environments of ``env_mask`` in the next image.
+
+        Pending captures cover every environment tile, so they are not separable per environment. The image of the
+        last step is pre-reset too, so a capture before the next step renders again. A reset environment has no earlier
+        image in its episode to measure motion from. A render at the time of the reset moves nothing, so the other
+        environments keep their motion vectors until the next step. See
+        :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.reset_mask` for the arguments.
         """
+        self._reset_camera(render_data, env_mask=env_mask)
+
+    def _reset_camera(
+        self, render_data: str, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None
+    ) -> None:
+        """Reset the environments of ``env_mask``, else of ``env_ids``, else every environment."""
         path = find_camera_capture_path(self._camera_render_data, render_data)
         if path is None:
             raise KeyError(render_data)
         data = self._camera_render_data[path]
-        del env_ids
         errors = self.drain_pending_renders((path,))
         data.pending = data.ready = None
         data.capture = {}
+        data.kept = None
+        motion = data.warp_buffers.get("motion_vectors")
+        if motion is not None:
+            data.motion_reset_time = data.motion_time
+            if env_mask is None:
+                all_envs = wp.ones(data.num_envs, dtype=wp.bool, device=motion.device)
+                env_mask = resolve_1d_mask(ids=env_ids, all_mask=all_envs, scratch_mask=wp.empty_like(all_envs))
+            if data.motion_reset is None:
+                data.motion_reset = wp.zeros(data.num_envs, dtype=wp.bool, device=motion.device)
+            wp.launch(
+                make_masked_fill(wp.bool, 1),
+                dim=env_mask.shape,
+                inputs=[True, env_mask.to(motion.device), None, data.motion_reset],
+                device=motion.device,
+            )
         if errors:
             raise ExceptionGroup("OVRTX renders failed during camera reset", errors)
 
@@ -1780,7 +1961,21 @@ class OVRTXRenderer(BaseRenderer):
                 # camera outputs on the latest capture without assuming the returned list's order.
                 captures = products[path].frames
                 frames.append(captures[0] if len(captures) == 1 else max(captures, key=lambda frame: frame.end_time))
-            self._process_render_frames(data, frames, data.warp_buffers)
+            buffers = data.warp_buffers
+            motion = buffers.get("motion_vectors")
+            if motion is not None and frames[0].end_time == data.motion_reset_time:
+                buffers = {name: buffer for name, buffer in buffers.items() if name != "motion_vectors"}
+            self._process_render_frames(data, frames, buffers)
+            if motion is not None:
+                data.motion_time = frames[0].end_time
+                if data.motion_reset is not None:
+                    wp.launch(
+                        clear_reset_motion_vectors_kernel,
+                        dim=motion.shape[:3],
+                        inputs=[motion, data.motion_reset],
+                        device=motion.device,
+                    )
+                    data.motion_reset = None
 
     def set_environment_visibility(self, visible: Sequence[bool]) -> None:
         """Show or hide whole cloned environments' bodies and markers in every camera that renders the scene.
@@ -1800,6 +1995,7 @@ class OVRTXRenderer(BaseRenderer):
             raise ValueError(f"Expected {num_envs} visibility flags, got {len(visible)}.")
         self._visible_envs = np.asarray(visible, dtype=bool)
         self._hidden_marker_rows = None
+        self._marker_revision = None
         hidden = np.zeros(num_envs + 1, dtype=np.uint8)  # The last entry stands for bodies outside any environment.
         hidden[:num_envs] = ~self._visible_envs
         self._hidden_envs = wp.array(hidden, dtype=wp.uint8, device=self._device) if hidden.any() else None
@@ -1860,6 +2056,14 @@ class OVRTXRenderer(BaseRenderer):
         )
         return hidden
 
+    def advance(self, physics_step_count: int) -> None:
+        """Record the step that the engine's next timed step renders.
+
+        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.advance`.
+        """
+        if self.backend is not None:
+            self.backend.advance(physics_step_count)
+
     def update_transforms(self) -> None:
         """Write changed SDP transforms to OVRTX."""
         binding = self._object_xform_binding
@@ -1891,16 +2095,25 @@ class OVRTXRenderer(BaseRenderer):
         else:
             binding.write(matrices, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
         self._transforms_timestamp = timestamp
+        self.backend.scene_version += 1
 
     def update_geometries(self) -> None:
-        """Write changed SDP geometry to OVRTX."""
+        """Write changed SDP geometry to OVRTX.
+
+        Markers are written again only when the marker registry changed. Geometry callbacks write on every call, so
+        with one no image outlives a later capture.
+        """
         for callback in self.geometry_callbacks.values():
             callback(self)
+            self.backend.scene_version += 1
         for marker in tuple(self.markers):
             if marker not in self.marker_groups:
                 self.markers.pop(marker).close()
+                self.backend.scene_version += 1
+        # The registry revision changes when a marker group is added, updated, hidden or removed.
+        revision = self._sim.vis_marker_registry.revision if self.marker_groups else None
         for marker in self.marker_groups:
-            if marker.translations is None:
+            if marker.translations is None or (marker in self.markers and revision == self._marker_revision):
                 continue
             if marker not in self.markers:
                 self.markers[marker] = OVRTXMarkers(self, marker.cfg)
@@ -1908,6 +2121,8 @@ class OVRTXRenderer(BaseRenderer):
                 *self._visible_marker_rows(marker),
                 visible=marker.is_visible(),
             )  # fmt: skip
+            self.backend.scene_version += 1
+        self._marker_revision = revision
         binding = self._geometry_points_binding
         if binding is None:
             return
@@ -1939,6 +2154,7 @@ class OVRTXRenderer(BaseRenderer):
         else:
             binding.write(points, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
         self._geometry_timestamp = timestamp
+        self.backend.scene_version += 1
 
     def update_camera(
         self,
@@ -1947,8 +2163,19 @@ class OVRTXRenderer(BaseRenderer):
         orientations: ProxyArray,
         intrinsics: ProxyArray,
     ) -> None:
-        """Update camera poses using the camera's reusable conversion buffers."""
+        """Update camera poses using the camera's reusable conversion buffers.
+
+        A camera with a pose source in its render spec is posed by each step from that source instead, so this writes
+        nothing for it.
+        """
         data = get_camera_capture_data(self._camera_render_data, render_data)
+        if data.spec.pose is None:
+            self._write_camera_pose(data, positions, orientations)
+
+    def _write_camera_pose(
+        self, data: OVRTXCameraRenderData, positions: ProxyArray | wp.array, orientations: ProxyArray | wp.array
+    ) -> None:
+        """Write a camera's world poses into the engine scene."""
         binding = data.camera_xform_binding
         if binding is None:
             return
@@ -1983,6 +2210,7 @@ class OVRTXRenderer(BaseRenderer):
         errors = self.drain_pending_renders((path,))
         if errors:
             raise ExceptionGroup("OVRTX renders failed before calibration update", errors)
+        data.kept = None
         stream = wp.get_stream(parameters.device).cuda_stream or 1
         if self.backend.cfg.use_ovstage:
             self.scene.stage.write_attributes(
@@ -2013,31 +2241,45 @@ class OVRTXRenderer(BaseRenderer):
         if name not in self.meshes:
             self.meshes[name] = OVRTXMesh(self, f"/IsaacLabMeshes/{name.lstrip('/')}")
         self.meshes[name].update(*args, **kwargs)
+        self.backend.scene_version += 1
 
     def render_batch(self, render_data: Sequence[str]) -> None:
-        """Render all requested camera products in one native submission.
+        """Render all requested camera and lidar products in one native submission.
 
         Every registered render product is submitted, not just the requested ones: OVRTX
         batches products within a step, and naming only a subset makes each product that
         re-enters the set on a later step far more expensive. Only ``render_data`` is read
         back, so products left out of the request keep their previous outputs.
 
+        A timed step taken for other sensors poses each camera on the engine as its capture will, and keeps its image.
+        The camera's first capture at the same physics step takes that image if no scene write came after that step, and
+        the camera was not reset or posed explicitly since. Scene writes are those made through Isaac Lab: asset poses,
+        geometry, materials, markers and meshes. A direct write to the OVRTX scene or its USD stage is not one. Every
+        other capture renders.
+
+        A lidar is requested by its render product path and reads nothing back: each timed step keeps every lidar's
+        newest scan in its render data. Its request steps the engine only if simulated time advanced since the last
+        step.
+
         If the first frame fails, the renderer can move a camera sensor to smaller render products and render again.
 
         Args:
-            render_data: Cameras whose poses and output buffers have been prepared. An empty
-                sequence performs no work.
+            render_data: Cameras whose poses and output buffers have been prepared, and lidar render product paths.
+                An empty sequence performs no work.
 
         Raises:
-            RuntimeError: If the scene is uninitialized, if a requested product returns no frame, or if the
-                first frame fails and the search gives up.
+            RuntimeError: If the scene is uninitialized, if a requested product returns no frame, if the
+                first frame fails and the search gives up, or if a lidar is requested without a running engine.
             Exception: If a scene write of the search fails.
         """
         if not render_data:
             return
         if not self._initialized_scene:
             raise RuntimeError("Scene not initialized. Call initialize() first.")
-        cameras = [get_camera_capture_data(self._camera_render_data, path) for path in render_data]
+        lidars = {data.render_product_path for data in self._lidars}
+        cameras = [
+            get_camera_capture_data(self._camera_render_data, path) for path in render_data if path not in lidars
+        ]
         failed = next((data for data in cameras if data.first_frame_error is not None), None)
         if failed is not None:
             raise RuntimeError(
@@ -2045,15 +2287,56 @@ class OVRTXRenderer(BaseRenderer):
                 " because its first frame failed and no smaller group of environments rendered."
                 " The error above gives the cause."
             ) from failed.first_frame_error
-        if self.backend.renderer is None or not self._camera_render_data:
+        if self.backend is None or self.backend.renderer is None:
+            lidar = next((path for path in render_data if path in lidars), None)
+            if lidar is not None:
+                raise RuntimeError(f"Cannot capture {lidar!r}: OvRTX renderer is unavailable.")
             return
+        kept = {}
+        for data in cameras:
+            kept.setdefault(self.backend.kept_image(data), []).append(data)
+            data.kept = None
+        for operation, current in kept.items():
+            if operation is not None:
+                self._deliver(current, operation)
+        if None in kept:
+            self._render_with_retry(kept[None])
+        elif self.backend.pending_steps():
+            # Only lidars were requested. The timed step keeps their scans.
+            self._render_with_retry(())
+
+    def _deliver(self, render_data: Sequence[OVRTXCameraRenderData], operation: Operation) -> None:
+        """Publish the images of ``operation`` into ``render_data``, or queue them behind each camera's earlier capture
+        when rendering asynchronously."""
+        if not self.cfg.async_rendering or self.backend.cfg.use_ovstage:
+            self._process_render_products(render_data, operation.wait().fetch())
+            return
+        unread = {data.ready[0] for data in render_data if data.ready is not None}
+        for data in render_data:
+            previous = data.pending
+            data.pending = (operation, data.capture)
+            data.ready = previous if previous is not None else data.pending
+        # Repeated submissions may replace unread results, but must still complete them.
+        for previous in unread:
+            previous.wait().fetch()
+
+    def _render_with_retry(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
+        """Step the engine and read back ``render_data``, moving cameras whose first frame fails to smaller layouts.
+
+        A lidar capture steps with no cameras requested, but the step still renders every camera product on the engine.
+        A failed step has already spent its simulated time, so the retry steps by zero, and the lidars on the engine
+        keep their previous scans for that step.
+        """
         # TODO: Remove the split search once OVRTX renders a tiled image of any size.
         # After _MAX_SMALLER_LAYOUTS smaller layouts, the plan halves no sensor, so the loop ends.
         for num_smaller_layouts in itertools.count():
             try:
-                self._render_batch_once(cameras)
+                self._render_batch_once(render_data)
                 break
             except RuntimeError as error:
+                # The failed step may have been kept before its images failed.
+                for data in self.backend.cameras:
+                    data.kept = None
                 plan = _plan_split(list(self.backend.unrendered), error, num_smaller_layouts)
                 halved = plan.halved
                 failed_num_envs = halved.num_envs_per_render_product if halved is not None else 0
@@ -2192,11 +2475,21 @@ class OVRTXRenderer(BaseRenderer):
                     )
 
     def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
-        """Render one step with every registered render product, and read back the images of ``render_data``."""
+        """Render one step with every registered render product, and read back the images of ``render_data``.
+
+        The engine has one clock, so it steps from its last accepted step to the step recorded by :meth:`advance`,
+        whichever renderer took that step. A later step at the same simulated time steps by zero and still renders the
+        cameras. A timed step scans every lidar on the engine and keeps each scan in its render data. Every lidar
+        product is submitted on every step, because a product left out of a timed step loses that time. The timed step
+        samples each lidar's current parent pose immediately before submission, unless the pose version of the lidar
+        is the one it wrote. Each camera in ``render_data`` is posed from its camera data, which its capture prepared.
+        A timed step also poses every other camera from its pose source, as its capture will, and keeps that image
+        until its capture at the same physics step.
+        """
         products = self.backend.render_products.copy()
-        # OVRTX uses the step delta only for temporal effects such as motion blur and motion
-        # vectors, so it must match the simulated time between rendered frames.
-        delta_time = self._sim.get_rendering_dt()
+        products.update(data.render_product_path for data in self.backend.lidars)
+        delta_time = self.backend.pending_steps() * self._sim.get_physics_dt()
+        lidars = tuple(self.backend.lidars.items()) if delta_time else ()
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
             if material_writer is not None:
@@ -2207,25 +2500,46 @@ class OVRTXRenderer(BaseRenderer):
                 # camera poses, without advancing the sensor simulation clock.
                 self.backend.renderer.step(render_products=products, delta_time=0.0)
                 self._needs_transform_initialization = False
+            for data, renderer in lidars:
+                pose = data.pose
+                if pose is not None and (pose.version is None or data.written_pose_version != pose.version):
+                    renderer.update_lidar(data, *pose.world_poses())
+                    data.written_pose_version = pose.version
+            for data, renderer in tuple(self.backend.cameras.items()):
+                pose = data.spec.pose
+                if pose is None or pose.data is None:
+                    continue
+                if data in render_data:
+                    # The capture stored its poses in the camera data before this step.
+                    if pose.track_parent or data.written_pose_version != pose.version:
+                        renderer._write_camera_pose(data, pose.data.pos_w.warp, pose.data.quat_w_world.warp)
+                        data.written_pose_version = pose.version
+                elif delta_time and (
+                    pose.track_parent or pose.has_pending or data.written_pose_version != pose.version
+                ):
+                    # This step keeps the camera's image for its capture, so pose it as that capture will.
+                    renderer._write_camera_pose(data, *pose.world_poses())
+                    # Poses read from the view differ from the camera data until the capture stores them.
+                    data.written_pose_version = None if pose.has_pending else pose.version
             if self.backend.cfg.use_ovstage:
                 ordinal = self.scene.commit()
             elif self.cfg.async_rendering:
-                unread = {data.ready[0] for data in render_data if data.ready is not None}
-                operation = self.backend.renderer.step_async(render_products=products, delta_time=delta_time)
-                if self.backend.unrendered:
+                operation = self.backend.submit(products, delta_time)
+                if self.backend.unrendered or lidars:
                     # While a sensor has no rendered frame, the step waits for its frame, so a failed frame raises
-                    # where the search can act.
-                    operation.wait()
-                for data in render_data:
-                    previous = data.pending
-                    data.pending = (operation, data.capture)
-                    data.ready = previous if previous is not None else data.pending
-                # Repeated submissions may replace unread results, but must still complete them.
-                for previous in unread:
-                    previous.wait().fetch()
+                    # where the search can act. The next step replaces the lidar outputs, so keep the scans now.
+                    completed = operation.wait()
+                    if lidars:
+                        self._keep_lidar_scans(completed.fetch(), lidars)
+                if delta_time:
+                    self.backend.keep(operation, render_data)
+                self._deliver(render_data, operation)
             else:
-                result = self.backend.renderer.step(render_products=products, delta_time=delta_time)
-                self._process_render_products(render_data, result)
+                operation = self.backend.submit(products, delta_time)
+                self._keep_lidar_scans(operation.wait().fetch(), lidars)
+                if delta_time:
+                    self.backend.keep(operation, render_data)
+                self._deliver(render_data, operation)
         finally:
             if material_writer is not None:
                 # When another exception is already propagating, log the drain failure instead of
@@ -2241,8 +2555,33 @@ class OVRTXRenderer(BaseRenderer):
         if self.backend.cfg.use_ovstage:
             # Stage writes and material reads finish before rendering. Consume only after advancing
             # the ordinal so a failed readback cannot leave later writes at the sealed floor.
-            result = self.backend.renderer.step(render_products=products, delta_time=delta_time, ordinal=ordinal)
-            self._process_render_products(render_data, result)
+            operation = self.backend.submit(products, delta_time, ordinal=ordinal)
+            self._keep_lidar_scans(operation.wait().fetch(), lidars)
+            if delta_time:
+                self.backend.keep(operation, render_data)
+            self._deliver(render_data, operation)
+
+    @staticmethod
+    def _keep_lidar_scans(
+        products: RenderProductSetOutputs, lidars: Sequence[tuple[OVRTXLidarRenderData, OVRTXRenderer]]
+    ) -> None:
+        """Keep each lidar's newest scan in its render data before the next step replaces the native output.
+
+        The lidars are given only for a timed step. The first timed step after a reset ends with the lidar at its reset
+        pose, so the sweeps of the reset environments may start from the end of that step.
+        """
+        for data, renderer in lidars:
+            data.stepped = True
+            if data.latest_sweep_start == math.inf:
+                end_time = products.simulation_end_time
+                wp.launch(
+                    start_reset_sweeps_kernel,
+                    dim=data.sweep_starts.shape,
+                    inputs=[data.sweep_starts, end_time],
+                    device=data.sweep_starts.device,
+                )
+                data.latest_sweep_start = end_time
+            renderer._publish_lidar_output(data, products, data.scan, env_mask=data.all_envs)
 
     def cleanup(self, render_data: str) -> None:
         """Release the render data's buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`.
@@ -2344,6 +2683,7 @@ class OVRTXRenderer(BaseRenderer):
             self._visual_material_writer_ref = None
             self.meshes.clear()
             self.markers.clear()
+            self._marker_revision = None
             self.geometry_callbacks.clear()
 
 

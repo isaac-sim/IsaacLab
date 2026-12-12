@@ -99,6 +99,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
         clone_positions=None,
         render_products=set(),
         unrendered={},
+        cameras={},
         cfg=OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=False, device="cpu"),
     )
     renderer.scene = renderer.backend

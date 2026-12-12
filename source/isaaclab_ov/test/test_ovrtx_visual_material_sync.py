@@ -24,7 +24,7 @@ pytestmark = [
 _HAS_LEGACY_BINDINGS = False
 if not _MISSING_MODULES:
     from isaaclab_ov.renderers.ovrtx_compat import requires_ovstage
-    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXBackend, OVRTXRenderer
     from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXRendererCfg
 
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
@@ -57,6 +57,10 @@ class _NativeRecorder:
     def step(self, **kwargs):
         self.events.append("step")
         return {path: SimpleNamespace(frames=[object()]) for path in kwargs["render_products"]}
+
+    def step_async(self, **kwargs):
+        result = self.step(**kwargs)
+        return SimpleNamespace(wait=lambda: SimpleNamespace(fetch=lambda: result))
 
 
 class _NativeBinding:
@@ -124,18 +128,26 @@ class _PathRecorder:
 
 def _renderer(*, use_ovstage: bool = False):
     events: list[str] = []
+
     renderer = OVRTXRenderer.__new__(OVRTXRenderer)
-    renderer.backend = SimpleNamespace(
-        render_products=set(), unrendered={}, cfg=SimpleNamespace(use_ovstage=use_ovstage)
-    )
+    renderer.backend = OVRTXBackend.__new__(OVRTXBackend)
+    renderer.backend.cfg = SimpleNamespace(use_ovstage=use_ovstage)
+    renderer.backend.render_products = set()
+    renderer.backend.unrendered = {}
+    renderer.backend.cameras = {}
+    renderer.backend.scene_version = 0
+    renderer.backend.rendered_step = 0
+    renderer.backend.target_step = 1
+    renderer.backend.lidars = {}
     renderer.scene = renderer.backend
     renderer._initialized_scene = True
     renderer._needs_transform_initialization = False
     renderer.backend.renderer = _NativeRecorder(events)
     renderer._visual_material_writer_ref = None
     renderer.cfg = OVRTXRendererCfg()
-    renderer._sim = SimpleNamespace(get_rendering_dt=lambda: 1.0 / 60.0)
+    renderer._sim = SimpleNamespace(get_physics_dt=lambda: 1.0 / 60.0)
     renderer._camera_render_data = {}
+    renderer._lidars = []
     if use_ovstage:
         from isaaclab_ov.stage import OvstageBackend
 
@@ -231,7 +243,8 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
     renderer, events = _renderer(use_ovstage=use_ovstage)
     paths = ("/Render/Product0", "/Render/Product1")
     renderer._camera_render_data = {
-        path: SimpleNamespace(render_product_paths=(path,), warp_buffers={}, first_frame_error=None) for path in paths
+        path: SimpleNamespace(render_product_paths=(path,), warp_buffers={}, first_frame_error=None, kept=None)
+        for path in paths
     }
     renderer.backend.render_products = set(paths)
     renderer._process_render_frames = lambda *args: None
@@ -257,7 +270,9 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
 def test_ovstage_drain_does_not_mask_publish_or_floor_failure(failure, expected_events):
     renderer, events = _renderer(use_ovstage=True)
     path = "/RenderCamera_0/Product"
-    renderer._camera_render_data = {path: SimpleNamespace(render_product_paths=(path,), first_frame_error=None)}
+    renderer._camera_render_data = {
+        path: SimpleNamespace(render_product_paths=(path,), first_frame_error=None, kept=None)
+    }
 
     class Writer:
         def publish(self):

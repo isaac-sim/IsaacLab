@@ -443,6 +443,7 @@ class OvPhysxFrameView(BaseFrameView):
         # Resolve sites against the shared scene-data publication once, in destination order.
         body_paths = list(dict.fromkeys(path for path in (*per_prim_ancestor, *parent_ancestor) if path is not None))
         self._body_count = len(body_paths)
+        self._site_pose_version = 0
         self._body_mapping = self._scene_data_provider.create_mapping(body_paths) if body_paths else None
         self._body_transforms = SceneDataFormat.Transform()
         # Reads bind the shared publication; a view of static frames only reads none and keeps this empty array.
@@ -532,6 +533,16 @@ class OvPhysxFrameView(BaseFrameView):
     def device(self) -> str:
         """Device where arrays are allocated (``"cpu"`` or ``"cuda:0"``)."""
         return self._device
+
+    @property
+    def world_pose_version(self) -> int | None:
+        """Number of pose writes through this view, or ``None`` when a site follows a rigid body.
+
+        Without rigid bodies, the world poses of the sites change only through this view's writes.
+        """
+        if not hasattr(self, "_site_body") or self._body_count:
+            return None
+        return self._site_pose_version
 
     # ------------------------------------------------------------------
     # Initialization guard for deferred-init users
@@ -639,6 +650,7 @@ class OvPhysxFrameView(BaseFrameView):
                 inputs=[body_q, self._site_body, positions, orientations, self._site_local],
                 device=self._device,
             )
+        self._site_pose_version += 1
 
     # ------------------------------------------------------------------
     # Local poses (parent-relative)
@@ -734,6 +746,7 @@ class OvPhysxFrameView(BaseFrameView):
                 ],
                 device=self._device,
             )
+        self._site_pose_version += 1
 
     # ------------------------------------------------------------------
     # Scales & visibility -- delegate to UsdFrameView

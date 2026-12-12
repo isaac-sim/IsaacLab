@@ -599,7 +599,7 @@ def test_camera_batch_respects_period_partial_reset_and_updated_pose(camera_batc
     slow.pose = 3.0
     reset_mask = wp.array([False, True], dtype=wp.bool, device="cpu")
     slow.reset(env_mask=reset_mask)
-    renderer.reset.assert_called_once_with(slow._render_data, None)
+    renderer.reset_mask.assert_called_once_with(slow._render_data, reset_mask, env_ids=None)
     processor.reset.assert_called_once_with(env_ids=None, env_mask=reset_mask)  # the mask, not ids copied to the CPU
     InteractiveScene.update(scene, 0.1)
     assert batches[-1] == [("fast", 0.0), ("slow", 3.0)]
@@ -612,6 +612,26 @@ def test_camera_batch_respects_period_partial_reset_and_updated_pose(camera_batc
     np.testing.assert_array_equal(slow.frame.warp.numpy(), [2, 1])
     np.testing.assert_allclose(slow._timestamp_last_update.numpy(), [1.3, 0.1])
     renderer.render.assert_not_called()
+
+
+@pytest.mark.parametrize("by_mask", [True, False], ids=["env_mask", "env_ids"])
+def test_camera_reset_reaches_a_renderer_that_implements_only_reset(camera_batch_context, by_mask):
+    """A renderer with only ``reset(render_data, env_ids=None)`` gets each camera reset through the default
+    ``reset_mask``: the ids when the caller gave ids, and ``None`` for all environments for a mask."""
+    _, renderer, _ = camera_batch_context
+    calls = []
+
+    def reset(render_data, env_ids=None):
+        calls.append((render_data, env_ids))
+
+    renderer.reset = reset
+    renderer.reset_mask = BaseRenderer.reset_mask.__get__(renderer)
+    camera = _CpuCamera(renderer, "custom")
+    if by_mask:
+        camera.reset(env_mask=wp.array([False, True], dtype=wp.bool, device="cpu"))
+    else:
+        camera.reset(env_ids=[1])
+    assert calls == [(camera._render_data, None if by_mask else [1])]
 
 
 @pytest.mark.parametrize("lazy,async_rendering", [(False, False), (True, False), (True, True)])
