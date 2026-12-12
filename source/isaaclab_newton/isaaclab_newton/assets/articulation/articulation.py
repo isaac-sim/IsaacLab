@@ -93,10 +93,12 @@ class Articulation(BaseArticulation):
     An articulation is a collection of rigid bodies connected by joints. The joints can be either
     fixed or actuated. The joints can be of different types, such as revolute, prismatic, D-6, etc.
     However, the articulation class has currently been tested with revolute and prismatic joints.
-    The class supports both floating-base and fixed-base articulations. The type of articulation
-    is determined based on the root joint of the articulation. If the root joint is fixed, then
-    the articulation is considered a fixed-base system. Otherwise, it is considered a floating-base
-    system. This can be checked using the :attr:`Articulation.is_fixed_base` attribute.
+    The type of articulation is determined by its root joint. A fixed root joint makes a fixed-base
+    system, which :attr:`Articulation.is_fixed_base` reports, and a free root joint makes a floating-base
+    system. A root link jointed to the world by any other joint, such as the slider of a cart, is neither.
+    The root state always reports the root link. For a root that is not floating, a root pose write moves
+    the world joint's anchor so the root link reaches the pose at the current joint coordinates, and the
+    root velocity follows the joint velocities, so a root velocity write leaves it unchanged.
 
     For an asset to be considered an articulation, the root prim of the asset must have the
     `USD ArticulationRootAPI`_. This API is used to define the sub-tree of the articulation using
@@ -710,9 +712,8 @@ class Articulation(BaseArticulation):
             outputs=[self.data._sim_bind_root_link_pose_w],
             device=self.device,
         )
-        # Nonfloating root bindings write model.joint_X_p, not state.joint_q.
-        if self._backend_manager.backend.solver is not None and not self.root_view.is_floating_base:
-            self._backend_manager.add_model_change(ModelFlags.JOINT_PROPERTIES)
+        if not self.root_view.is_floating_base:
+            self._place_world_joint_anchor(env_ids)
         # Let the data class handle the invalidation of the pose related properties.
         if not skip_forward:
             self.data._reset_pose()
@@ -756,8 +757,8 @@ class Articulation(BaseArticulation):
             outputs=[self.data._sim_bind_root_link_pose_w],
             device=self.device,
         )
-        if self._backend_manager.backend.solver is not None and not self.root_view.is_floating_base:
-            self._backend_manager.add_model_change(ModelFlags.JOINT_PROPERTIES)
+        if not self.root_view.is_floating_base:
+            self._place_world_joint_anchor(self._ALL_INDICES, env_mask)
         # Let the data class handle the invalidation of the pose related properties.
         if not skip_forward:
             self.data._reset_pose()
@@ -805,8 +806,8 @@ class Articulation(BaseArticulation):
             outputs=[self.data._sim_bind_root_link_pose_w],
             device=self.device,
         )
-        if self._backend_manager.backend.solver is not None and not self.root_view.is_floating_base:
-            self._backend_manager.add_model_change(ModelFlags.JOINT_PROPERTIES)
+        if not self.root_view.is_floating_base:
+            self._place_world_joint_anchor(env_ids)
         # Let the data class handle the invalidation of the pose related properties.
         if not skip_forward:
             self.data._reset_pose()
@@ -851,8 +852,8 @@ class Articulation(BaseArticulation):
             outputs=[self.data._sim_bind_root_link_pose_w],
             device=self.device,
         )
-        if self._backend_manager.backend.solver is not None and not self.root_view.is_floating_base:
-            self._backend_manager.add_model_change(ModelFlags.JOINT_PROPERTIES)
+        if not self.root_view.is_floating_base:
+            self._place_world_joint_anchor(self._ALL_INDICES, env_mask)
         # Let the data class handle the invalidation of the pose related properties.
         if not skip_forward:
             self.data._reset_pose()
@@ -3600,6 +3601,34 @@ class Articulation(BaseArticulation):
 
         if self.num_spatial_tendons > 0:
             raise NotImplementedError("Spatial tendons are not supported yet.")
+
+    def _place_world_joint_anchor(self, env_ids: wp.array | torch.Tensor, env_mask: wp.array | None = None) -> None:
+        """Move the world joint's anchor so the root link stays at its written pose at the current joint coordinates."""
+        backend = self._backend_manager.backend
+        model, state = backend.model, backend.state_0
+        wp.launch(
+            articulation_kernels.place_world_joint_anchor_kernel(env_ids),
+            dim=env_ids.shape[0],
+            inputs=[
+                env_ids,
+                env_mask,
+                self.data._sim_bind_root_link_pose_w,
+                self.root_view.articulation_ids,
+                model.articulation_start,
+                model.joint_type,
+                model.joint_q_start,
+                model.joint_qd_start,
+                model.joint_dof_dim,
+                state.joint_q,
+                state.joint_qd,
+                model.joint_axis,
+                model.joint_X_c,
+            ],
+            outputs=[model.joint_X_p],
+            device=self.device,
+        )
+        if backend.solver is not None:
+            self._backend_manager.add_model_change(ModelFlags.JOINT_PROPERTIES)
 
     def _invalidate_fk_index(self, env_ids: wp.array | torch.Tensor) -> None:
         """Schedule FK for env_ids through a scratch mask that the invalidation clears as it reads it."""
