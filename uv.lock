@@ -22,8 +22,8 @@ overrides = [
     { name = "mujoco", specifier = "~=4.1.0" },
     { name = "mujoco-usd-converter", specifier = "==0.11.0" },
     { name = "mujoco-warp", specifier = "~=4.1.0" },
-    { name = "newton", extras = ["sim"], marker = "extra != 'optix'", git = "https://github.com/newton-physics/newton.git?rev=ff283c1ce2279bbcb2a021974d0fe3867e014c97" },
-    { name = "newton", extras = ["sim", "optix"], marker = "extra == 'optix'", git = "https://github.com/newton-physics/newton.git?rev=ff283c1ce2279bbcb2a021974d0fe3867e014c97" },
+    { name = "newton", extras = ["sim"], marker = "extra != 'optix'", git = "https://github.com/newton-physics/newton.git?rev=7fe30483f6136c5dcc8065f70ff6585f8e09a5d4" },
+    { name = "newton", extras = ["sim", "optix"], marker = "extra == 'optix'", git = "https://github.com/newton-physics/newton.git?rev=7fe30483f6136c5dcc8065f70ff6585f8e09a5d4" },
     { name = "newton-usd-schemas", specifier = ">=0.9.0" },
     { name = "numpy", specifier = ">=2" },
     { name = "packaging", specifier = ">=26.3,<27" },
@@ -2141,7 +2141,7 @@ requires-dist = [
     { name = "moviepy", marker = "extra == 'video'", specifier = ">=1.0.3,<2.0.0.dev0" },
     { name = "myst-parser", marker = "extra == 'dev'" },
     { name = "newton", extras = ["optix"], marker = "extra == 'optix'" },
-    { name = "newton", extras = ["sim"], git = "https://github.com/newton-physics/newton.git?rev=ff283c1ce2279bbcb2a021974d0fe3867e014c97" },
+    { name = "newton", extras = ["sim"], git = "https://github.com/newton-physics/newton.git?rev=7fe30483f6136c5dcc8065f70ff6585f8e09a5d4" },
     { name = "newton-neural", marker = "extra == 'newton-neural'", specifier = "==0.1.0rc1", index = "https://pypi.org/simple" },
     { name = "newton-usd-schemas", specifier = ">=0.9.0" },
     { name = "numba", specifier = ">=0.63.1" },
@@ -3609,8 +3609,8 @@ wheels = [
 
 [[package]]
 name = "newton"
-version = "1.9.0rc1"
-source = { git = "https://github.com/newton-physics/newton.git?rev=ff283c1ce2279bbcb2a021974d0fe3867e014c97#ff283c1ce2279bbcb2a021974d0fe3867e014c97" }
+version = "1.10.0.dev0"
+source = { git = "https://github.com/newton-physics/newton.git?rev=7fe30483f6136c5dcc8065f70ff6585f8e09a5d4#7fe30483f6136c5dcc8065f70ff6585f8e09a5d4" }
 dependencies = [
     { name = "warp-lang" },
 ]
@@ -4791,13 +4791,13 @@ wheels = [
 
 [[package]]
 name = "pyoptix"
-version = "9.1.2"
+version = "9.1.5"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/8a/d3/9b5d1b045f5050a4e26541cc503b5a7dc56c38eba5a3ba7b553f6af4e89c/pyoptix-9.1.2.tar.gz", hash = "sha256:3984d4bd612287330264e9ea195e637c41d4df65fc79a69b92d63b305871763c", size = 8939502, upload-time = "2026-11-30T17:36:43.109Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/09/d6/6e24184e59e42e3bd8b0a43473e94866d1c9967119bc162a2f33fe5fead4/pyoptix-9.1.5.tar.gz", hash = "sha256:31785294f332505883c208f027e2004e5e0773f91736d09f7b389e38fafd80a6", size = 8942927, upload-time = "2026-12-07T18:51:08.298Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/43/28/5f563d90728c3d1d098920a3f15b5eeb83218be60eb44aa8aa78dc6a9ef8/pyoptix-9.1.2-cp312-cp312-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:cd4f810de2af1554c516dbd2ab5018155af5e625f17ab19b567b4d485414ddcf", size = 758454, upload-time = "2026-11-30T17:36:35.352Z" },
-    { url = "https://files.pythonhosted.org/packages/41/74/7ce4f620f6b27d760f0d4ce75604c1063115d8fd1d88ae20d93cda6a87d9/pyoptix-9.1.2-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ce7c4e1309446afdfa25f001ca6a12b5f006a8fb79a25a9d71d2c80962f4815c", size = 818048, upload-time = "2026-11-30T17:36:36.583Z" },
-    { url = "https://files.pythonhosted.org/packages/4b/f3/ef42c43c15930efb8b14c1fb580c83c53380c9071d4071231e054491a486/pyoptix-9.1.2-cp312-cp312-win_amd64.whl", hash = "sha256:80852bfddc514b683f50c9e0178ca549560d7f178a48ddd842fda52f02c103d2", size = 457744, upload-time = "2026-11-30T17:36:38.004Z" },
+    { url = "https://files.pythonhosted.org/packages/df/24/cbf8ff81a0e220f2ffadd037c99527b1834e489936aba6ff2620be647051/pyoptix-9.1.5-cp312-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:da653fc6f350b959d2bd282304a5a64622678a33faaac304b8369225fffddc5d", size = 374686, upload-time = "2026-12-07T18:51:03.113Z" },
+    { url = "https://files.pythonhosted.org/packages/74/70/da2cd0212a479dc82cafb4d88a44d0a0d1d2aea656f7ac14696a60237530/pyoptix-9.1.5-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:2ba67e8f47115ed417047282b7f7c17c8191fdf5d495332455203f2d788e8913", size = 384657, upload-time = "2026-12-07T18:51:04.7Z" },
+    { url = "https://files.pythonhosted.org/packages/68/77/34be6e5adc0695f07bd58ef1124f5d747941026d0747c4a36557d7af2ae6/pyoptix-9.1.5-cp312-abi3-win_amd64.whl", hash = "sha256:77203d1af3d5faeeedb1070a687ab4cf899744b5c2c6f2a53f1d38e14b01f834", size = 231318, upload-time = "2026-12-07T18:51:06.371Z" },
 ]
 
 [[package]]
@@ -6347,18 +6347,18 @@ wheels = [
 
 [[package]]
 name = "warp-optix"
-version = "0.3.2"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "pyoptix" },
     { name = "warp-lang" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/80/92/cf54a86c2e95863470e6df1eec1607fa0184e6545afb87797dac91def26b/warp_optix-0.3.2.tar.gz", hash = "sha256:4d8991e6919fb82b606781df8f21e39b32b0b6b6193bc4ef93bc020c7dd044a0", size = 1062758, upload-time = "2026-12-02T08:14:29.935Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d4/df/3c4f375cbc3a8ced0ceb4f3bc1640020cd16a93886e788c7ce491df895b3/warp_optix-0.4.0.tar.gz", hash = "sha256:03a7a004f198f8dc9fd873ca60df041ee02b64b61ce6a194cda5b36953ba9ccb", size = 1120459, upload-time = "2026-12-08T10:04:25.414Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/90/a3/55b96bd465aa235a1f846d5bb3332152617614e2102e7363438576b4dd9b/warp_optix-0.3.2-cp312-cp312-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4a11295eb6b882a8fb8e3408fdca756a4f271522079feb85f066686d37128487", size = 569463, upload-time = "2026-12-02T08:14:25.913Z" },
-    { url = "https://files.pythonhosted.org/packages/2f/8f/0e3de9ebd62c7b54073c098243198d8d84a9d3fa0964234e03adbb0fa0d2/warp_optix-0.3.2-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:91e5b77c8737d3f1f84d733fec6fd3505b22998a490ca2d7d3b6ed9516ec0a38", size = 588520, upload-time = "2026-12-02T08:14:27.31Z" },
-    { url = "https://files.pythonhosted.org/packages/96/95/ea6d02d48157a76343e4493a872bed52cd6eaddfd1e7d43ac43c06265f0b/warp_optix-0.3.2-cp312-cp312-win_amd64.whl", hash = "sha256:6c0582fc7d9f1b2f698eb75b9e56901c41ac6653f2251d199503fffbe7dd3afd", size = 529768, upload-time = "2026-12-02T08:14:28.458Z" },
+    { url = "https://files.pythonhosted.org/packages/47/35/019d78eb13526f6a894e03815a9767ed7b9c262937c67b5b663e1f1a6d53/warp_optix-0.4.0-cp312-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4cca5c94225a3e168c34c8257c9820fcd33ff6a209183d70ad6426c8641f1b8f", size = 629640, upload-time = "2026-12-08T10:04:21.408Z" },
+    { url = "https://files.pythonhosted.org/packages/1b/4f/5f7611182276acddc40da79f3663346670ba08fd07513c1efe9f4c38f3b7/warp_optix-0.4.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7b71582e63bb84ef772fd764eb0f0692c71b78aa6896a9290592b324d3c576a4", size = 656329, upload-time = "2026-12-08T10:04:22.969Z" },
+    { url = "https://files.pythonhosted.org/packages/57/9f/d66e8ce9929abd48de904030276368fcc29b26d74905cdbd45ec2c0d95b7/warp_optix-0.4.0-cp312-abi3-win_amd64.whl", hash = "sha256:cc5fcda959363377c60e9fa9657c0fbf4adc739266df25a1d7e4ec28b27c785d", size = 594321, upload-time = "2026-12-08T10:04:24.243Z" },
 ]
 
 [[package]]

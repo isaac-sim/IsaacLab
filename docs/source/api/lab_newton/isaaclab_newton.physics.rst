@@ -31,7 +31,6 @@
     XPBDSolverCfg
     FeatherstoneSolverCfg
     SteelSolverCfg
-    KaminoCollisionDetectorCfg
     KaminoConstraintsCfg
     KaminoDynamicsCfg
     KaminoFKCfg
@@ -183,11 +182,6 @@ Physics Configuration
   :exclude-members: __init__
 
 .. autoclass:: KaminoFKCfg
-  :members:
-  :show-inheritance:
-  :exclude-members: __init__
-
-.. autoclass:: KaminoCollisionDetectorCfg
   :members:
   :show-inheritance:
   :exclude-members: __init__

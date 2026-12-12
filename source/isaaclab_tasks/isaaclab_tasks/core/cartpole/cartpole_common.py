@@ -49,7 +49,6 @@ class CartpolePhysicsCfg(PresetCfg):
     )
     newton_kamino: NewtonCfg = NewtonCfg(
         solver_cfg=KaminoSCCSolverCfg(
-            integrator="euler",
             sparse_jacobian=False,
             dynamics_solver_cfg=KaminoSCCCfg(bilateral_solver_type="LLTBRCM"),
         ),

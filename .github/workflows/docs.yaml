@@ -77,6 +77,12 @@ jobs:
       working-directory: ./docs
       run: make current-docs
 
+    - name: Test the docs task picker in a browser
+      # In the runner's Google Chrome, so no browser is installed.
+      run: |
+        uv run --no-project --with playwright==1.65.3 --with pytest==9.1.1 \
+          python -m pytest --noconftest tools/test/test_docs_select_picker.py -v
+
     - name: Write browser demo redirects
       run: bash .github/actions/_lib/write-browser-demo-redirects.sh
 

@@ -10,8 +10,7 @@ the URDF/MJCF converters set it because they reach a Kit-only importer extension
 standalone importer wheel is absent. The override is additive: it can turn a kitless launch into
 a Kit one, never the reverse.
 
-Kit is never actually started here: the Kit launcher named by the config is faked, and constructing it
-is the signal that the Kit branch was taken. No Kit/GPU required.
+Dispatch tests use a fake launcher. The real launcher rejects Kit startup even when the CLI accepts Kit options.
 """
 
 import argparse
@@ -314,26 +313,12 @@ def test_launching_kit_warns_with_the_reason_it_is_needed(kit_branch_taken):
     assert kit_branch_taken == [True]
 
 
-def test_close_releases_files_lent_until_exit_before_kit_exits(monkeypatch: pytest.MonkeyPatch, tmp_path):
-    """Kit's close terminates the process without atexit handlers, so files lent until exit go first, including those
-    lent by callbacks the closing simulation queued."""
-    from isaaclab.utils import asset_cache
+def test_kit_options_still_parse_but_startup_is_disabled():
+    parser = argparse.ArgumentParser()
+    sim_launcher.add_launcher_args(parser)
+    args = parser.parse_args(["--experience", "custom.kit", "--kit_args=--no-window"])
 
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-
-    def lend(name: str):
-        lent = asset_cache.process_lease().directory / name
-        lent.write_text("#usda 1.0\n")
-        return lent
-
-    lent = [lend("scene.usda")]
-    existed_at_kit_close = []
-    launcher = physx_app.KitLauncher.__new__(physx_app.KitLauncher)
-    launcher._app = types.SimpleNamespace(
-        update=lambda: lent.append(lend("queued.usda")),
-        close=lambda exit_code: existed_at_kit_close.extend(path.exists() for path in lent),
-    )
-
-    launcher.close()
-
-    assert existed_at_kit_close == [False, False]
+    assert not physx_app.KitLauncher.is_available()
+    with pytest.warns(FutureWarning), pytest.raises(RuntimeError, match="Kit startup is disabled"):
+        with launch_simulation(SimulationCfg(device="cpu"), args):
+            pytest.fail("A Kit launch reached user code")

@@ -46,8 +46,9 @@ Responsibilities and Boundaries
 and queries it (``init_solver``, ``step``, ``forward``, ``invalidate_fk``, ...), so backends with different solvers can
 be built and stepped side by side. The :class:`~isaaclab_newton.physics.NewtonManager` runs one backend through the
 Isaac Lab lifecycle. The backend's Isaac Lab solver (``NewtonBackend.solver_ops``) is built with
-``instantiate(solver_cfg, model, mode, env_template)`` and holds the configuration as ``cfg`` and Newton's solver as
-``native``. The backend's solver (:attr:`NewtonBackend.solver <isaaclab_newton.physics.NewtonBackend>`) is that Newton
+``instantiate(solver_cfg, model, mode, env_template, collision_args)`` and holds the configuration as ``cfg``, the
+:class:`~newton.CollisionPipeline` arguments of :attr:`~isaaclab_newton.physics.NewtonCfg.collision_cfg` as
+``collision_args``, and Newton's solver as ``native``. The backend's solver (:attr:`NewtonBackend.solver <isaaclab_newton.physics.NewtonBackend>`) is that Newton
 solver. A coupled solver holds one Isaac Lab solver per entry, built from the entry's configuration.
 
 .. list-table::
@@ -194,8 +195,11 @@ else:
 
        iterations: int = 16
 
-``MySolver(cfg, model, mode, env_template)`` calls ``build`` to construct Newton's solver. Methods called before the
-model exists (``solver_classes``, ``prepare_builder``, ``applied_deterministic_mode``, ``shares_materials``,
+``MySolver(cfg, model, mode, env_template, collision_args)`` calls ``build`` to construct Newton's solver; a subclass
+that overrides ``__init__`` must accept and forward all five arguments. A solver that owns its collision pipeline, like
+Kamino with the ``"moreau"`` integrator, builds it in ``build`` from ``self.collision_args`` and passes it to Newton's
+solver; the backend then reads the solver's own contacts and steps it with ``contacts=None``. Methods called before the
+model exists (``solver_classes``, ``prepare_builder``, ``applied_deterministic_mode``,
 ``coupling_error``) and ``fixed_tendon_control`` are class methods that take the configuration. The rest are instance
 methods that read ``self.cfg`` and ``self.native``, e.g. ``reset(self, state, world_mask)``. Override only what
 differs:
@@ -221,8 +225,6 @@ differs:
    * - ``applied_deterministic_mode``, ``coupling_error``
      - The determinism mode the solver runs with for a request, and why the solver cannot run as a coupled-solver
        entry.
-   * - ``shares_materials``
-     - Whether contacts read one material table shared by all environments, e.g. Kamino's own collision detector.
    * - ``build``
      - Construct Newton's solver for a model, given the determinism mode and the clone plan's environment template.
    * - ``init_state``

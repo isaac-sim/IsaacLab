@@ -116,7 +116,6 @@
             ["IsaacContrib-Lift-Cube-OpenArm", "rl_games,rsl_rl", "", "", "", "environment-previews/openarm_uni_lift.jpg", false, {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-Multitask-Manipulation", "rsl_rl", "", "", "", "environment-previews/multitask_manipulation.jpg", false, {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-NIST-Franka", "rsl_rl", "", "", "", "environment-previews/nist_franka.jpg", false, {}, {}, {"||": []}],
-            ["IsaacContrib-Navigation-3DObstacles-ARL-Robot-1", "rl_games,rsl_rl,skrl", "", "", "", "environments/previews/drone_arl/arl_robot_1_navigation.jpg", false, {}, {}, {"||": ["isaacsim"]}],
             ["IsaacContrib-Navigation-Flat-AnymalC", "rsl_rl,skrl", "", "", "", "environment-previews/anymal_c_nav.jpg", false, {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-NutPour-GR1T2-Pink-IK-Abs", "", "", "", "", "environment-previews/gr1_nut_pour.jpg", false, {}, {}, {"||": ["isaacsim"]}],
             ["IsaacContrib-Open-Drawer-Franka-IK-Abs", "rsl_rl", "newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/franka_open_drawer.jpg", false, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
@@ -161,7 +160,6 @@
             ["IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel", "", "", "", "", "environment-previews/ur10_stack_surface_gripper.jpg", false, {}, {}, {"||": ["isaacsim"]}],
             ["IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel", "", "", "", "", "environment-previews/ur10_stack_surface_gripper.jpg", false, {}, {}, {"||": ["isaacsim"]}],
             ["IsaacContrib-TableTop-PickPlace-Franka", "", "newton_mjwarp,newton_steel", "", "", "environment-previews/heterogeneous_tabletop.jpg", false, {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "||": []}],
-            ["IsaacContrib-TrackPositionNoObstacles-ARL-Robot-1", "rl_games,rsl_rl,skrl", "", "", "", "environments/previews/drone_arl/arl_robot_1_track_position_state_based.jpg", false, {}, {}, {"||": ["isaacsim"]}],
             ["IsaacContrib-Tracking-LocoManip-Digit", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/agility_digit_loco_manip.jpg", false, {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
             ["IsaacContrib-UR10-Particle-Push", "rsl_rl", "", "", "", "environment-previews/ur10_particle_push.jpg", false, {}, {}, {"||": []}],
             ["IsaacContrib-Velocity-Flat-AnymalB", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/anymal_b_flat.jpg", true, {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
@@ -413,6 +411,44 @@
             ? new URL(imagePath, previewBaseUrl).href
             : new URL(`../../_static/${imagePath}`, window.location.href).href;
     };
+
+    // RL libraries · physics backends · renderers: the second line of a task's entry in the --task box.
+    const taskDetail = (task) => [
+        task.rl.join(", ") || "RL not supported",
+        task.physics.join(", "),
+        task.renderer.join(", "),
+    ]
+        .filter(Boolean)
+        .join(" · ");
+
+    // What the task browser and the --task box both search, as the browser always has: the name and the RL libraries,
+    // physics backends and renderers, with "Default" for no physics or renderer presets and "Not supported" for no RL.
+    const taskSearchText = (task) => [
+        task.task,
+        ...(task.physics.length ? task.physics : ["Default"]),
+        ...(task.renderer.length ? task.renderer : ["Default"]),
+        ...(task.rl.length ? task.rl : ["Not supported"]),
+    ].join(" ");
+
+    // Task dropdown entries, grouped like the category filter. The searchable picker shows the RL libraries, physics
+    // backends and renderers as a second line and the preview image, if the task has one, as a thumbnail.
+    const taskOptions = (scopedTasks) => [...taskCategory.options]
+        .filter((categoryOption) => categoryOption.value !== "all")
+        .map((categoryOption) => {
+            const group = document.createElement("optgroup");
+            group.label = categoryOption.text;
+            group.append(...scopedTasks
+                .filter((task) => categoryFor(task.task) === categoryOption.value)
+                .map((task) => {
+                    const option = new Option(task.task, task.task);
+                    option.dataset.description = taskDetail(task);
+                    option.dataset.search = taskSearchText(task);
+                    option.dataset.image = previewImageUrl(task) || "";
+                    return option;
+                }));
+            return group;
+        })
+        .filter((group) => group.children.length > 0);
 
     // Preview clips live next to the remote task images, one folder per category, and share the image's file name.
     // Tasks without an uploaded clip fall back to the image.
@@ -730,16 +766,11 @@
     };
 
     const renderTasks = () => {
-        const query = taskSearch.value.trim().toLowerCase();
         const category = taskCategory.value;
         const matchesFilter = (task) => {
-            const searchableValues = [
-                task.task,
-                ...(task.physics.length ? task.physics : ["Default"]),
-                ...(task.renderer.length ? task.renderer : ["Default"]),
-                ...(task.rl.length ? task.rl : ["Not supported"]),
-            ];
-            const matchesQuery = searchableValues.some((value) => value.toLowerCase().includes(query));
+            // The --task box's search (select-picker.js) on the same text: every word, one letter off for four letters
+            // or more.
+            const matchesQuery = window.selectPicker.matches(taskSearch.value, taskSearchText(task));
             const matchesCategory = category === "all"
                 || categoryFor(task.task) === category;
             return matchesQuery && matchesCategory;
@@ -757,7 +788,7 @@
     };
 
     const initializeTasks = () => {
-        fields.task.replaceChildren(...tasksForScope().map((task) => new Option(task.task, task.task)));
+        fields.task.replaceChildren(...taskOptions(tasksForScope()));
         fields.task.value = state.task;
         renderTasks();
         updateSelection();
@@ -1089,7 +1120,7 @@
             if (!scopedTasks.some((task) => task.task === state.task)) {
                 state.task = scopedTasks[0].task;
             }
-            fields.task.replaceChildren(...scopedTasks.map((task) => new Option(task.task, task.task)));
+            fields.task.replaceChildren(...taskOptions(scopedTasks));
             updateModeControls();
             renderTasks();
             updateSelection();
