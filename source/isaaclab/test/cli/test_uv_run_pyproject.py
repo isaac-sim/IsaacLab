@@ -195,10 +195,11 @@ def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
     assert f"{newton_spec} ; extra != 'optix'" in overrides
     assert f"{newton_spec.replace('[sim]', '[sim,optix]')} ; extra == 'optix'" in overrides
 
-    # Newton owns the MuJoCo Warp dependency.
+    # Newton owns the MuJoCo Warp dependency. One override reconciles Isaac Sim's older exact pin.
     assert any(package["name"] == "mujoco-warp" for package in newton["optional-dependencies"]["sim"])
     assert not any(requirement.startswith("mujoco-warp") for requirement in dependencies)
-    assert not any(requirement.startswith("mujoco-warp") for requirement in overrides)
+    mjwarp_overrides = [requirement for requirement in overrides if requirement.startswith("mujoco-warp")]
+    assert mjwarp_overrides == ["mujoco-warp~=4.1.0"]
 
     # Standard Warp wheels select the platform through the package index.
     assert f"warp-lang=={versions['warp']}" in dependencies
