@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Smoke tests that build and step every registered experimental MDP2 task on Newton MJWarp and on OvPhysX."""
+"""Smoke tests that build and step every experimental MDP2 task on Newton MJWarp and, where offered, OvPhysX."""
 
 import gymnasium as gym
 import isaaclab_tasks_experimental  # noqa: F401
@@ -17,6 +17,7 @@ from isaaclab.sim import SimulationContext
 from isaaclab.utils import replace
 
 from isaaclab_tasks.utils import resolve_task_config
+from isaaclab_tasks.utils.hydra import PresetTarget, enumerate_task_presets
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")
 
@@ -38,7 +39,11 @@ which Newton runs inside the graph."""
 @pytest.mark.parametrize(
     ("task_name", "physics"),
     [pytest.param(task, "newton_mjwarp", id=task) for task in MDP2_TASKS]
-    + [pytest.param(task, "ovphysx", id=f"{task}-ovphysx", marks=pytest.mark.ov) for task in MDP2_TASKS],
+    + [
+        pytest.param(task, "ovphysx", id=f"{task}-ovphysx", marks=pytest.mark.ov)
+        for task in MDP2_TASKS
+        if "ovphysx" in enumerate_task_presets(task)[PresetTarget.PHYSICS]
+    ],
 )
 def test_mdp2_environment_resets_and_steps(task_name, physics):
     env_cfg, _ = resolve_task_config(task_name, None, overrides=[f"physics={physics}"])

@@ -69,6 +69,10 @@ The following features are currently available in ``isaaclab_contrib``:
      - Reinforcement learning fine-tuning of Vision-Language-Action models (e.g., GR00T, OpenVLA)
        using RLinf's scalable PPO / Actor-Critic / SAC infrastructure.
      - :doc:`rlinf_vla_posttraining`
+   * - **Trail Terrains**
+     - Procedurally generated mountain-bike trails for the terrain generator, with a curriculum over trail
+       features and semantic vertex colors.
+     - :doc:`/source/concepts/trail_terrains`
 
 Contributing
 ------------
