@@ -611,37 +611,45 @@ Porting from Arena
      - :func:`~isaaclab_experimental.mdp2.compose`, and :func:`~isaaclab_experimental.mdp2.rename` for a part twice
 
 
-Scenes that carry their randomization
--------------------------------------
+USD layouts
+-----------
 
-A USD scene can carry what varies in it as a randomization contract (``usd_randomizer.contract``): distributions,
-the operators that write their values to the scene, and conditions that every sample keeps, such as props placed on a
-table, apart, settled, and stable. :mod:`isaaclab_experimental.mdp2.contract` runs such a file in MDP2, so that teams
-share an environment's layout and its variation as one file, and each application samples it its own way.
+A USD layout is a file whose rigid bodies are the objects a task acts on, such as props on a table, and that may hold
+a randomization contract (``usd_randomizer.contract``) stating how they vary: where its operators place them, the
+conditions every layout keeps, such as resting on the table, apart, settled and stable, and the values of their
+physical properties. Teams share an environment's layout and its variation as one file, and each application samples
+it its own way.
 
-- :func:`~isaaclab_experimental.mdp2.contract.contract_scene` spawns the file in every environment, with each rigid
-  body under its default prim as an entity named after its path.
-- **Layouts** are solved offline by the contract's reference solver into a bank, with the record and receipt of
-  every row. :func:`~isaaclab_experimental.mdp2.contract.contract_task` makes its rows the shared reset states of a
-  :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states` event, ``contract_layout``, which draws one per reset
-  inside the CUDA graphs; ``mdp.get_reset_states(env.state, "events.contract_layout").pin(rows)`` sweeps chosen rows
-  in an evaluation. A bank of an earlier version of the contract is refused.
-- **Physical properties** that the contract's ``attribute`` operators write to rigid bodies, such as
-  ``physics:mass``, are drawn per world with the contract's keyed draws at startup: world ``i`` gets what any executor
-  of the contract draws for environment ``i``.
+:func:`~isaaclab_experimental.mdp2.usd_layout.usd_layout` returns a task part that brings the file into every world,
+with an entity per rigid body named after its path below the default prim (``Shelf/Mug`` is ``Shelf_Mug``). Task
+parts may bring scene entities, ``TaskCfg.scene``, which :func:`~isaaclab_experimental.mdp2.compose` merges as it
+merges uses, so a layout composes with any task written for generic entity names, bound with
+:func:`~isaaclab_experimental.mdp2.rename`:
 
-The reference solver runs in usd-randomizer's own environment (``usd-randomizer[settle]``); Isaac Lab needs only
-``usd_randomizer.contract``:
+.. code-block:: python
 
-.. code-block:: bash
+   from isaaclab_experimental.mdp2.usd_layout import usd_layout
 
-   <usd-randomizer venv>/bin/python scripts/tools/contract_bank.py tabletop.usda --rows 64
-   uv run python scripts/reinforcement_learning/train.py --rl_library rsl_rl \
-       --task Isaac-Contract-Tabletop-Franka-MDP2 physics=newton_mjwarp
+   TASK = mdp2.compose(usd_layout("/data/kitchen.usda"), mdp2.rename(REACH_OBJECT, object="Shelf_Mug"))
 
-``Isaac-Contract-Tabletop-Franka-MDP2`` takes its table, props, and their randomization from ``tabletop.usda``, and
-its robot and MDP from Isaac Lab. Changing the mass range in the file changes the environment without a code change;
-changing the layout needs the bank solved again.
+What the contract varies runs by what each sample changes, not by operator type, so any operator works:
+
+- **Poses of rigid bodies**, whichever operators wrote them: at startup, the contract's reference solver
+  (``usd_randomizer.solver``) solves ``num_layouts`` layouts in which every required condition holds, and caches them
+  under ``~/.cache/isaaclab/usd_layouts`` by the digests of the contract and the scene, so an edited file is solved
+  again and an unchanged one is not. They are the shared reset states of the ``layout`` event, a
+  :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states`: every reset draws one inside the step's CUDA graph,
+  ``mdp.get_reset_states(env.state, "events.layout")`` pins chosen layouts in an evaluation, and a sampler with
+  success scores favours the layouts a policy fails on. Bodies that the contract does not move return to their
+  authored pose, as all of them do in a file without a contract.
+- **Physical properties** that ``attribute`` operators write to rigid bodies (``physics:mass``) are drawn per world at
+  startup with the contract's keyed draws: world ``i`` gets what any executor of the contract draws for environment
+  ``i``.
+- Anything else a sample changes, such as a static prim's pose, an asset, a variant, presence or a material, would need
+  different prims per world; the solve reports it as not replayed.
+
+Solving needs ``usd-randomizer`` with its solver, and Newton for contracts that settle or check stability, all in Isaac
+Lab's environment. A file must be Z-up and in meters.
 
 
 Limitations

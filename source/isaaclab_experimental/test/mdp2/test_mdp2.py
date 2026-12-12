@@ -2022,6 +2022,28 @@ def test_compose_merges_tasks_in_order():
         mdp2.compose(scene_part, scene_part)
 
 
+def test_tasks_bring_scene_entities():
+    """The scene entities that parts bring merge as uses do, take the names that rename gives, and subtasks bring
+    theirs; two parts that bring one entity conflict."""
+    from isaaclab_experimental.mdp2.config import scene_entities
+
+    table, mug, other_mug = object(), object(), object()
+    layout = mdp2.TaskCfg(scene={"table": table, "mug": mug})
+    task = mdp2.compose(layout, mdp2.TaskCfg(scene={"table": None}))
+    assert scene_entities(task) == {"mug": mug}
+    assert scene_entities(mdp2.rename(layout, mug="cup")) == {"table": table, "cup": mug}
+    assert scene_entities(mdp2.compose(left=layout, right=mdp2.TaskCfg(scene={"cup": other_mug}))) == {
+        "table": table,
+        "mug": mug,
+        "cup": other_mug,
+    }
+
+    with pytest.raises(ValueError, match="Tasks 0 and 1 both define 'scene.mug'"):
+        mdp2.compose(layout, mdp2.TaskCfg(scene={"mug": other_mug}))
+    with pytest.raises(ValueError, match="Subtask 'right' brings the scene entity 'table'"):
+        scene_entities(mdp2.compose(left=layout, right=layout))
+
+
 @wp.func
 def joint_above_warp(world: int, joint_pos: wp.array2d(dtype=float), joint_ids: wp.array(dtype=wp.int32)) -> float:
     return wp.where(joint_pos[world, joint_ids[0]] > 0.5, 1.0, 0.0)

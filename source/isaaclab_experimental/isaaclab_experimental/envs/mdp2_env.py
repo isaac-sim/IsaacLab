@@ -34,6 +34,7 @@ from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import rng
+from isaaclab_experimental.mdp2.config import scene_entities
 from isaaclab_experimental.mdp2.fusion import Fusion
 from isaaclab_experimental.mdp2.plan import Call
 
@@ -84,6 +85,11 @@ class MDP2Env:
         # Terms read sensor data in kernels, so sensors refresh every step rather than when their data is read. A
         # shallow copy keeps the entities that were added to the config as attributes, and the caller's config.
         scene_cfg = copy.copy(cfg.scene)
+        # The entities that the task brings, such as the objects of a USD layout, after those of the scene config.
+        for name, entity in scene_entities(cfg.task).items():
+            if getattr(scene_cfg, name, None) is not None:
+                raise ValueError(f"The task brings the scene entity '{name}', which the scene config also defines.")
+            setattr(scene_cfg, name, entity)
         scene_cfg.lazy_sensor_update = False
         scene_cfg.__dict__.update(_without_renderer_graphs(scene_cfg))
         with use_stage(sim.stage):
@@ -250,6 +256,8 @@ class MDP2Env:
             raise ValueError(
                 "With an episode budget, a new task starts a new evaluation: update it with truncate=True."
             )
+        if scene_entities(task).keys() != scene_entities(self.cfg.task).keys():
+            raise ValueError("The new task brings other scene entities than the scene was built with.")
         self._build(task, previous=(self.mdp, self.state))
         self.cfg.task = task
         self._bind()
