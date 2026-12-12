@@ -229,11 +229,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args_cli.task is None:
         parser.error("--task is required")
 
-    # Enable external camera rendering by default (``--disable_external_cameras`` turns it off). The
-    # ``--enable_cameras`` CLI flag was removed in Isaac Lab 3.0 (see #6656), so pass the intent to
-    # the launcher.
-    # Everywhere else we read ``args_cli.disable_external_cameras`` directly.
-    args_cli.enable_cameras = not args_cli.disable_external_cameras
     if args_cli.ovxr_step_hz is not None:
         if not math.isfinite(args_cli.ovxr_step_hz) or args_cli.ovxr_step_hz < 0.0:
             parser.error("--ovxr_step_hz must be finite and non-negative; 0 disables active-control pacing")
@@ -388,9 +383,9 @@ def create_environment_config(
     if isinstance(teleop_cfg, IsaacTeleopCfg):
         if args_cli.using_ovxr or teleop_cfg.prepare_environment is not None:
             # Resolve automatic backend choices that the preparation hook depends on.
-            configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
+            configs = validate_launch(env_cfg, vars(args_cli).copy())
             if args_cli.using_ovxr:
-                reject_ovxr_runtime_conflicts(configs, kit_sources)
+                reject_ovxr_runtime_conflicts(configs)
         # Preparation may select the task's action policy, which the recording loop applies.
         if teleop_cfg.prepare_environment is not None:
             teleop_cfg.prepare_environment(env_cfg)

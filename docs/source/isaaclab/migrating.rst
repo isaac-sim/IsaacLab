@@ -1535,8 +1535,8 @@ The concrete ``root_view`` type is backend-specific. The
 ``get_material_properties()`` call above reads each rigid shape's static friction,
 dynamic friction, and restitution through the PhysX Tensor API; Newton selections
 and OvPhysX bindings use different access methods. Read the
-:ref:`PhysX <physx-native-access>`, :ref:`Newton <newton-native-access>`,
-and :ref:`OvPhysX <ovphysx-native-access>` native-access guides before using
+:ref:`Newton <newton-native-access>` and :ref:`OvPhysX <ovphysx-native-access>`
+native-access guides before using
 ``root_view`` in backend-portable code.
 
 
@@ -3637,6 +3637,27 @@ The Kit visualizer and the Kit GUI have been removed:
 * The ``ui_window_class_type`` field of environment configs
 * The ``manager_visualizers`` attribute of environments
 
+Isaac Sim and Kit have been removed. ``isaaclab_isaacsim`` stays installed as an empty package:
+
+* The ``isaacsim`` extra; install ``--extra ovphysx`` for OVPhysX and ``--extra ovrtx`` for RTX rendering
+* ``isaaclab_isaacsim.physics.PhysxCfg`` and the ``physx`` backend of the asset, sensor and frame-view
+  factories; use :class:`isaaclab_ov.physics.OvPhysxCfg` or :class:`isaaclab_newton.physics.NewtonCfg`
+* The PhysX assets, sensors, cloner, views and randomization events under ``isaaclab_isaacsim``; the
+  core :mod:`isaaclab.assets` and :mod:`isaaclab.sensors` classes run on OVPhysX and Newton
+* ``AppLauncher``, ``KitLauncher`` and the ``--experience``, ``--kit_args`` and ``require_kit`` launch
+  options; use :func:`isaaclab.app.launch_simulation`
+* The RMPflow controller and ``RMPFlowActionCfg``; use :class:`~isaaclab.controllers.DifferentialIKControllerCfg`
+* USD-to-URDF conversion in Pink IK (``PinkIKControllerCfg.usd_path`` and ``urdf_output_dir``); set
+  ``PinkIKControllerCfg.urdf_path``
+* ``MeshConverter`` and ``MeshConverterCfg``; use the URDF or MJCF converter, or pass a triangle mesh
+* The Kit extension helpers ``enable_extension``, ``disable_extension`` and ``get_extension_path``, and
+  ``get_isaac_sim_version``
+* The Replicator events ``randomize_visual_texture_material`` and ``randomize_visual_color``
+* ``isaaclab_rl.entrypoints.common.enable_cameras_for_video``; cameras need no launcher flag
+* ``isaaclab.utils.has_kit``; to replicate spawned prims on the USD stage, list
+  :class:`~isaaclab.cloner.UsdReplicateContext` in ``cloning_contexts``
+* The tasks that needed Isaac Sim, listed in the ``isaaclab_tasks`` changelog, and the ``tactile-sensor`` example
+
 
 Getting Help
 ------------
@@ -4555,8 +4576,7 @@ engine for both Isaac Gym and Isaac Lab, albeit with different versions.
 
 .. important::
 
-   This comparison is specific to the Isaac Sim PhysX backend. Newton and OvPhysX do not use
-   the Isaac Sim OmniPVD recording workflow described on this page.
+   In Isaac Lab, OVD traces come from the OVPhysX backend.
 
 
 **Recording to PXD2 in Isaac Gym Preview Release**
@@ -4578,20 +4598,8 @@ For detailed instructions, refer to the tuning documentation included with Isaac
 
 **Recording to OVD in Isaac Lab**
 
-To record an OVD simulation trace file in Isaac Lab, run a task whose default physics is Isaac Sim
-PhysX and set the appropriate Isaac Sim Kit arguments. It is important that the ``omniPvdOvdRecordingDirectory`` variable is set **before**
-``omniPvdOutputEnabled`` is set to ``true``.
-
-.. code-block:: bash
-
-    uv run isaaclab benchmark runtime --task <task_name> \
-        --kit_args="--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/myovds/ \
-        --/physics/omniPvdOutputEnabled=true"
-
-This example outputs a series of OVD files to the ``/tmp/myovds/`` directory.
-
-Do not edit Isaac Sim's installed ``SimulationApp`` sources to set these values. Pass them through
-``--kit_args`` so the command remains reproducible across Isaac Sim installations.
+To record an OVD simulation trace file in Isaac Lab, use the OVPhysX backend as described in
+:ref:`ovphysx-live-ovd-recording`.
 
 
 **Inspecting PXD2 and OVD Files**

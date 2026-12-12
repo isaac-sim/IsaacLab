@@ -16,36 +16,6 @@ import pytest
 pytestmark = pytest.mark.unit
 
 
-@pytest.mark.parametrize(
-    ("entrypoint", "task"),
-    [
-        ("record_demos", "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow"),
-        ("teleop_se3_agent", "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel"),
-    ],
-)
-def test_surface_gripper_workflows_keep_the_task_cpu_device(monkeypatch, tmp_path, entrypoint, task):
-    """Without ``--device``, the simulation and the teleop input both keep the task's CPU device."""
-    module = importlib.import_module(f"isaaclab_teleop.entrypoints.{entrypoint}")
-    devices = []
-
-    @contextmanager
-    def launch(cfg, args):
-        devices.append(cfg.sim.device)
-        yield
-
-    def run(cfg, *args, **kwargs):
-        devices.append(cfg.isaac_teleop.sim_device)
-
-    monkeypatch.setattr(module, "launch_simulation", launch)
-    monkeypatch.setattr(module, "record_demos" if entrypoint == "record_demos" else "run_teleoperation", run)
-    options = ["--task", task, "--viz", "none", "--teleop_device", "spacemouse"]
-    options += ["--dataset_file", str(tmp_path / "demos.hdf5")] if entrypoint == "record_demos" else []
-    monkeypatch.setattr(sys, "argv", ["teleop"])
-    module._parse_args(options)
-    module.main()
-    assert devices == ["cpu", "cpu"]
-
-
 def test_live_entrypoint_preserves_resolved_camera_selection(monkeypatch):
     """The public workflow carries its resolved PiP selection into the selected runtime."""
     from isaaclab_teleop.entrypoints import teleop_se3_agent as workflow

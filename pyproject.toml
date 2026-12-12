@@ -427,17 +427,16 @@ environments = [
 # Isaac Lab owns the Newton, MuJoCo, and torch versions. Overrides replace requirements
 # for every requester, unlike constraints, which only intersect. The ``importers`` extra
 # pins older versions of these packages, so the overrides prevent downgrades.
-# Direct torch-stack pins also apply to published wheels; overrides reconcile Isaac Sim's older pins.
 override-dependencies = [
-    # Capture CloudXR requires >=17.3; override Isaac Sim 6.2's <15 and Viser 1.0's <17 caps.
+    # Capture CloudXR requires >=17.3; override Viser 1.0's <17 cap.
     "websockets>=17.3",
     "numpy>=2",
-    # Isaac Sim 6.2 pins MuJoCo and MuJoCo Warp 3.12; align them with Newton 4.1.
+    # isaacsim-asset-isolated 6.2 pins MuJoCo 3.15; align it with Newton 4.1.
     "mujoco~=4.1.0",
     "mujoco-warp~=4.1.0",
     "newton[sim] @ git+https://github.com/newton-physics/newton.git@7fe30483f6136c5dcc8065f70ff6585f8e09a5d4 ; extra != 'optix'",
     "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@7fe30483f6136c5dcc8065f70ff6585f8e09a5d4 ; extra == 'optix'",
-    # Force the Newton-matched schemas over isaacsim's ==0.2.0 pin.
+    # Force the Newton-matched schemas over isaacsim-asset-isolated's ==0.6.0 pin.
     "newton-usd-schemas>=0.9.0",
     # isaacsim-asset-isolated and isaacsim-robot-schema 6.2 pin usd-exchange ==2.3.0.
     "usd-exchange==3.0.1",
@@ -447,20 +446,9 @@ override-dependencies = [
     "mujoco-usd-converter==0.11.0",
     "torch==2.11.0",
     "torchvision==0.26.0",
-    # isaacsim-core 6.2 pins fsspec 2026.2.0, while torch 2.11 requires 2026.6.0.
-    "fsspec>=2026.6.0",
-    # ovphysx caps packaging at <24 and isaacsim-core pins ==26.0; both caps are
-    # stricter than the code needs. virtualenv 21.17 (rlinf) requires >=26.3.
+    # ovphysx caps packaging at <24, which is stricter than the code needs.
+    # virtualenv 21.17 (rlinf) requires >=26.3.
     "packaging>=26.3,<27",
-    # isaacsim-kernel 6.2 pins the urllib3 release affected by GHSA-vxq7-64xx-v4gw.
-    "urllib3>=2.8.0",
-    # isaacsim-core 6.2 pins scipy 1.17.0, whose bundled OpenBLAS crashes when threads fork concurrently.
-    "scipy>=1.18.0",
-    # isaacsim-kernel 6.2 caps Pillow at <13 and pins aiohttp 3.14.3, both below their security releases.
-    "pillow>=13.0.0",
-    "aiohttp>=3.14.5",
-    # aiohttp 3.14.5 requires yarl>=1.25.1; isaacsim-kernel 6.2 pins yarl 1.18.3.
-    "yarl>=1.25.1",
 ]
 python-preference = "only-managed"
 package = false

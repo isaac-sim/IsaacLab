@@ -9,8 +9,6 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_isaacsim.assets import SurfaceGripper as PhysxSurfaceGripper
-from isaaclab_isaacsim.assets import SurfaceGripperCfg as PhysxSurfaceGripperCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg, NewtonCfg
 from newton import eval_fk
 
@@ -21,17 +19,12 @@ from isaaclab.test.utils import DeviceScope, test_devices
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-def test_box_acquisition_lift_release_and_rebind(device):
-    """Payloads lift after hard resets, release on command, and reset independently."""
-    legacy_cfg = PhysxSurfaceGripperCfg(*([None] * 8), 0.01, 5.0, 3.0, 0.1)
-    assert (
-        legacy_cfg.max_grip_distance,
-        legacy_cfg.coaxial_force_limit,
-        legacy_cfg.shear_force_limit,
-        legacy_cfg.retry_interval,
-    ) == (0.01, 5.0, 3.0, 0.1)
-    with pytest.raises(NotImplementedError, match="Newton property 'pad_radius'"):
-        PhysxSurfaceGripper(legacy_cfg.replace(pad_radius=0.02), sim=None)
+@pytest.mark.parametrize("rotate_pads", [False, True])
+def test_box_acquisition_lift_release_and_rebind(device, rotate_pads):
+    """Payloads lift after hard resets, release on command, and reset independently.
+
+    With ``rotate_pads``, the tool body keeps the world orientation and ``tool_rotation`` turns the pads down.
+    """
     cfg = SimulationCfg(
         device=device,
         dt=1 / 120,
@@ -49,7 +42,7 @@ def test_box_acquisition_lift_release_and_rebind(device):
             root = f"/World/envs/env_{world}"
             builder.add_shape_box(-1, hx=2, hy=2, hz=0.05, xform=wp.transform((0, 0, -0.05), wp.quat_identity()))
             tool = builder.add_body(
-                xform=wp.transform((0, 0, 2 * hz + 0.155), wp.quat(1, 0, 0, 0)),
+                xform=wp.transform((0, 0, 2 * hz + 0.155), wp.quat_identity() if rotate_pads else wp.quat(1, 0, 0, 0)),
                 is_kinematic=True,
                 label=f"{root}/Robot/panda_hand",
             )
@@ -77,7 +70,8 @@ def test_box_acquisition_lift_release_and_rebind(device):
         scene_cfg.suction = SurfaceGripperCfg(
             prim_path=r".*/Robot/panda_hand",
             target_prim_path=r".*/Cube[0-9]+",
-            tool_offset=(0.0, 0.0, 0.105),
+            tool_offset=(0.0, 0.0, -0.105 if rotate_pads else 0.105),
+            tool_rotation=(1.0, 0.0, 0.0, 0.0) if rotate_pads else (0.0, 0.0, 0.0, 1.0),
             class_type=make_gripper,
         )
         scene = InteractiveScene(scene_cfg, sim)

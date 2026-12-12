@@ -30,7 +30,6 @@ from isaaclab.sim import SimulationContext
 from isaaclab.utils import instantiate
 from isaaclab.utils.buffers import TimestampedBuffer
 from isaaclab.utils.timer import Timer
-from isaaclab.utils.version import has_kit
 
 from isaaclab_newton.renderers.visual_material import VisualMaterialWriter
 
@@ -519,7 +518,6 @@ class NewtonBackend:
         self,
         env_template: str | None = None,
         *,
-        relaxed_capture: Callable[[], bool] | None = None,
         observable_kinds: set[str] | None = None,
         step: int = 0,
         initial_body_variants: tuple[tuple[int, int], ...] = (),
@@ -529,9 +527,8 @@ class NewtonBackend:
         Args:
             env_template: Environment prim path template that expands ``{ENV_REGEX_NS}`` in solver selectors.
             initial_body_variants: Clone selections applied after the solver compiles the shared shape layout.
-            relaxed_capture: Returns, when the step is captured, whether to capture in relaxed mode; see
-                :func:`capture_graph`. Defaults to strict capture.
             step: Completed physics steps at construction, anchoring monitor deadlines.
+
             observable_kinds: Solver output kinds to allocate before solver-init callbacks bind their consumers.
         """
         solver_cfg, mode = self.cfg.solver_cfg, self.deterministic_mode
@@ -578,9 +575,7 @@ class NewtonBackend:
         self.capture = None
         if self.cfg.use_cuda_graph:
             if ops.supports_capture():
-                self.capture = lambda fn: capture_graph(
-                    self.device, fn, relaxed=relaxed_capture is not None and relaxed_capture()
-                )
+                self.capture = lambda fn: capture_graph(self.device, fn)
             else:
                 logger.warning(
                     "%s cannot be captured in its current configuration; using eager execution.", type(solver).__name__
@@ -865,7 +860,7 @@ class NewtonBackend:
             return
         pointers = self.state_pointers()
         if cache.data is None or cache.data[0] != pointers:
-            cache.data = pointers, capture_graph(self.device, self._refit_bvh, relaxed=has_kit())
+            cache.data = pointers, capture_graph(self.device, self._refit_bvh)
         wp.capture_launch(cache.data[1])
         cache.timestamp = timestamp
 
@@ -1035,16 +1030,14 @@ class NewtonBackend:
             model.bvh_refit_particles(state)
 
 
-def capture_graph(device: wp.DeviceLike, fn: Callable[[], None], *, relaxed: bool = False) -> wp.Graph:
+def capture_graph(device: wp.DeviceLike, fn: Callable[[], None]) -> wp.Graph:
     """Record ``fn`` into a Warp graph without running it.
 
-    On the CPU, Warp records the kernel launches and memory operations of ``fn`` for native replay; the CPU has no
-    streams, so ``relaxed`` does not apply there.
+    On the CPU, Warp records the kernel launches and memory operations of ``fn`` for native replay.
 
     Args:
         device: CUDA or CPU device.
         fn: Work to record. Perform lazy initialization before capture.
-        relaxed: Allow unrelated work on other threads, as required by Kit rendering. CUDA only.
 
     Returns:
         The captured graph, replayed with :func:`warp.capture_launch`.
@@ -1062,11 +1055,8 @@ def capture_graph(device: wp.DeviceLike, fn: Callable[[], None], *, relaxed: boo
     # Torch work that the caller runs on Warp's current stream moves with it, so the graph still records it.
     torch_follows = torch.cuda.current_stream(torch_device).cuda_stream == wp.get_stream(device).cuda_stream
     follow = torch.cuda.stream(torch_stream) if torch_follows else contextlib.nullcontext()
-    mode = wp.CaptureMode.THREAD_LOCAL
-    if relaxed:
-        mode = wp.CaptureMode.RELAXED
     with _paused_gc(), wp.ScopedStream(stream), follow:
-        with wp.ScopedCapture(stream=stream, capture_mode=mode) as capture:
+        with wp.ScopedCapture(stream=stream, capture_mode=wp.CaptureMode.THREAD_LOCAL) as capture:
             fn()
     return capture.graph
 

@@ -365,7 +365,7 @@ def test_multiple_physics_event_callbacks():
 
 def test_render_callback_is_invoked_on_render():
     """Callback registered via add_render_callback fires on every render() call."""
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
 
     cfg = SimulationCfg(dt=0.01)
     sim = SimulationContext(cfg)
@@ -374,9 +374,8 @@ def test_render_callback_is_invoked_on_render():
     cb = MagicMock()
     sim.add_render_callback("test_cb", cb)
 
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
-        sim.render()
+    sim.render()
+    sim.render()
 
     assert cb.call_count == 2
     cb.assert_called_with(None)
@@ -386,7 +385,6 @@ def test_render_callback_is_invoked_on_render():
 
 def test_render_callback_ordering():
     """Callbacks fire in ascending order value; lower order fires first."""
-    from unittest.mock import patch
 
     cfg = SimulationCfg(dt=0.01)
     sim = SimulationContext(cfg)
@@ -397,8 +395,7 @@ def test_render_callback_ordering():
     sim.add_render_callback("first", lambda _: call_log.append("first"), order=0)
     sim.add_render_callback("third", lambda _: call_log.append("third"), order=20)
 
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
+    sim.render()
 
     assert call_log == ["first", "second", "third"]
 
@@ -407,7 +404,7 @@ def test_render_callback_ordering():
 
 def test_render_callback_replace_on_same_name():
     """Re-registering with the same name silently replaces the old callback."""
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
 
     cfg = SimulationCfg(dt=0.01)
     sim = SimulationContext(cfg)
@@ -418,8 +415,7 @@ def test_render_callback_replace_on_same_name():
     sim.add_render_callback("cb", old_cb)
     sim.add_render_callback("cb", new_cb)
 
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
+    sim.render()
 
     old_cb.assert_not_called()
     new_cb.assert_called_once_with(None)
@@ -429,7 +425,7 @@ def test_render_callback_replace_on_same_name():
 
 def test_remove_render_callback_stops_invocation():
     """remove_render_callback prevents a registered callback from firing."""
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
 
     cfg = SimulationCfg(dt=0.01)
     sim = SimulationContext(cfg)
@@ -441,8 +437,7 @@ def test_remove_render_callback_stops_invocation():
     # removing an unknown name is a no-op
     sim.remove_render_callback("nonexistent")
 
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
+    sim.render()
 
     cb.assert_not_called()
 

@@ -106,7 +106,6 @@ def _parse_args(argv: list[str]):
     from isaaclab_tasks.utils import setup_preset_cli
 
     add_common_train_args = common.add_common_train_args
-    enable_cameras_for_video = common.enable_cameras_for_video
 
     parser = argparse.ArgumentParser(description="Benchmark RL training with Stable-Baselines3.")
     add_common_train_args(
@@ -167,7 +166,6 @@ def _parse_args(argv: list[str]):
     add_launcher_args(parser)
 
     args_cli, remaining_args = setup_preset_cli(parser, argv)
-    enable_cameras_for_video(args_cli)
     sys.argv = [sys.argv[0]] + remaining_args
 
     return args_cli, remaining_args
@@ -261,7 +259,6 @@ def run(argv: list[str]) -> BenchmarkResult:
                 formatter_type=formatter_types,
                 output_path=args_cli.output_path,
                 use_recorders=True,
-                frametime_recorders=any(t in ("summary", "omniperf") for t in formatter_types),
                 output_prefix=f"benchmark_training_{args_cli.task}",
                 workflow_metadata={
                     "metadata": [

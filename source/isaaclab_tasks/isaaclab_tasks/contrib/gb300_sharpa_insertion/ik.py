@@ -12,8 +12,6 @@ from isaaclab_newton.controllers.ik.newton_ik_solver import NewtonIKSolver
 from isaaclab_newton.controllers.ik.newton_ik_solver_cfg import NewtonIKSolverCfg
 from isaaclab_newton.physics import newton_backend
 
-from isaaclab.utils.version import has_kit
-
 
 class CapturedNewtonIKSolver(NewtonIKSolver):
     """Replay native IK with fixed solver settings and an owned CUDA seed buffer.
@@ -40,7 +38,6 @@ class CapturedNewtonIKSolver(NewtonIKSolver):
             self._graph = newton_backend.capture_graph(
                 str(joint_pos.device),
                 lambda: super(CapturedNewtonIKSolver, self).solve(self._seed),
-                relaxed=has_kit(),
             )
         wp.capture_launch(self._graph)
         return self.joint_q_out

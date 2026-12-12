@@ -6,8 +6,6 @@
 __all__ = [
     "AssetConverterBase",
     "AssetConverterBaseCfg",
-    "MeshConverter",
-    "MeshConverterCfg",
     "MjcfConverter",
     "MjcfConverterCfg",
     "UrdfConverter",
@@ -16,8 +14,6 @@ __all__ = [
 
 from .asset_converter_base import AssetConverterBase
 from .asset_converter_base_cfg import AssetConverterBaseCfg
-from .mesh_converter import MeshConverter
-from .mesh_converter_cfg import MeshConverterCfg
 from .mjcf_converter import MjcfConverter
 from .mjcf_converter_cfg import MjcfConverterCfg
 from .urdf_converter import UrdfConverter

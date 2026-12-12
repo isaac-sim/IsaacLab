@@ -5,18 +5,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from ...utils.backend_utils import FactoryBase
 from .base_rigid_object_data import BaseRigidObjectData
-
-if TYPE_CHECKING:
-    from isaaclab_isaacsim.assets.rigid_object.rigid_object_data import RigidObjectData as PhysXRigidObjectData
 
 
 class RigidObjectData(FactoryBase):
     """Factory for creating rigid object data instances."""
 
-    def __new__(cls, *args, **kwargs) -> BaseRigidObjectData | PhysXRigidObjectData:
+    def __new__(cls, *args, **kwargs) -> BaseRigidObjectData:
         """Create a new instance of a rigid object data based on the backend."""
         return super().__new__(cls, *args, **kwargs)

@@ -58,7 +58,7 @@ uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
 
 Setting only `joint_ordering` leaves bodies in backend order and mismatches any body-indexed observation.
 
-A checkpoint trained in PhysX without `physx` uses Isaac Sim PhysX's own order, which can differ from `physx`. Replay it with explicit `joint_ordering` and `body_ordering` lists recorded from a PhysX run without an ordering, on the same asset and Isaac Sim version. The lists must match the target backend's names exactly; Humanoid-AMP's multi-axis joints and body names repeated on Newton cannot be replayed this way.
+A checkpoint trained in PhysX without `physx` uses PhysX's own order, which can differ from `physx`. Replay it with explicit `joint_ordering` and `body_ordering` lists recorded from a PhysX run without an ordering, on the same asset and PhysX version. The lists must match the target backend's names exactly; Humanoid-AMP's multi-axis joints and body names repeated on Newton cannot be replayed this way.
 
 | Task | Override needed | Native order |
 | --- | --- | --- |

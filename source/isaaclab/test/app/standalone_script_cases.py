@@ -192,9 +192,9 @@ class SmokeResult:
     fatal_patterns: tuple[str, ...] = ()
 
 
-# newton ships the same NVIDIA Ant model the Kit importer bundles, as in test_mjcf_converter.py.
+# newton ships the NVIDIA Ant model, as in test_mjcf_converter.py.
 _NEWTON_MJCF = str(Path(importlib.util.find_spec("newton").origin).parent / "examples" / "assets" / "nv_ant.xml")
-# The converters fall back to Isaac Sim PhysX (Kit) when the standalone importers are unreachable.
+# The converters exit with an install hint when the standalone importers are unreachable.
 _CONVERTER_SKIP_REASON = None if standalone_importers_available() else "requires the standalone URDF/MJCF importers"
 
 OVERRIDES = {
@@ -322,6 +322,9 @@ OVERRIDES = {
         args=("--flat_ground",),
         startup_timeout=600.0,
     ),
+    "examples/sensors/multi_mesh_raycaster_camera.py": ScriptOverride(
+        fixed_physics_backend="ovphysx", visualizers=(None, "newton")
+    ),
     "examples/sensors/newton_raycast.py": ScriptOverride(
         fixed_physics_backend="newton_mjwarp",
         visualizers=(None, "newton", "rerun", "viser"),
@@ -330,10 +333,13 @@ OVERRIDES = {
     "examples/sensors/foveated_camera.py": ScriptOverride(
         fixed_physics_backend="newton_xpbd", visualizers=(None, "newton")
     ),
-    "examples/demos/pick_and_place.py": ScriptOverride(visualizers=("newton",)),
+    "examples/demos/pick_and_place.py": ScriptOverride(
+        fixed_physics_backend="newton_mjwarp", visualizers=(None, "newton")
+    ),
     "examples/sensors/ppisp_camera.py": ScriptOverride(
         args=("--max_steps", "3", "--warmup_steps", "1", "--image_width", "64", "--image_height", "64"),
         startup_timeout=600.0,
+        fixed_physics_backend="newton_mjwarp",
         visualizers=(None,),
     ),
     # Readiness fires once conversion succeeds, so the preview runs inside the soak.
@@ -361,9 +367,6 @@ OVERRIDES = {
     ),
     "scripts/tutorials/00_sim/spawn_prims.py": ScriptOverride(
         fixed_physics_backend="ovphysx", visualizers=(None, "newton")
-    ),
-    "scripts/tutorials/01_assets/run_surface_gripper.py": ScriptOverride(
-        args=("--device", "cpu"), visualizers=(None, "newton")
     ),
     "scripts/tutorials/03_envs/create_cartpole_base_env.py": ScriptOverride(
         readiness_pattern=r"Resetting environment", fixed_physics_backend="ovphysx", visualizers=(None, "newton")

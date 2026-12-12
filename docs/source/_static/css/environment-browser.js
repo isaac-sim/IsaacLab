@@ -121,15 +121,10 @@
             ["IsaacContrib-Open-Drawer-Franka-IK-Abs", "rsl_rl", "newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/franka_open_drawer.jpg", {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["IsaacContrib-Open-Drawer-Franka-IK-Rel", "rsl_rl", "newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/franka_open_drawer.jpg", {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["IsaacContrib-Open-Drawer-OpenArm", "rl_games,rsl_rl", "", "", "", "environment-previews/openarm_uni_open_drawer.jpg", {}, {}, {"||": ["ovphysx"]}],
-            ["IsaacContrib-Pack-AGX-Orin-H2-Sharpa", "rlinf", "", "", "", "", {}, {}, {"||": ["isaacsim"]}],
-            ["IsaacContrib-Pick-And-Place-Apple-H2-Sharpa", "rlinf", "", "", "", "", {}, {}, {"||": ["isaacsim"]}],
             ["IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", "", "newton_mjwarp,ovphysx", "newton_optix,newton_warp,ovrtx", "rgb", "environment-previews/g1_pick_place_fixed_base.jpg", {}, {}, {"newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_optix|rgb": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|newton_warp|rgb": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp|ovrtx|rgb": ["ovrtx"], "newton_mjwarp||": ["ovrtx"], "newton_mjwarp||rgb": ["ovrtx"], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_optix|rgb": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|newton_warp|rgb": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx|ovrtx|rgb": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "ovphysx||rgb": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_optix|rgb": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|newton_warp|rgb": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "|ovrtx|rgb": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"], "||rgb": ["ovphysx", "ovrtx"]}],
-            ["IsaacContrib-PickPlace-G1-InspireFTP-Abs", "", "", "", "", "environment-previews/g1_pick_place.jpg", {}, {}, {"||": ["isaacsim"]}],
             ["IsaacContrib-PickPlace-GR1T2-Abs", "", "newton_mjwarp,ovphysx", "newton_optix,newton_warp,ovrtx", "", "environment-previews/gr_1_pick_place.jpg", {}, {}, {"newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp||": ["ovrtx"], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
             ["IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs", "", "newton_mjwarp,ovphysx", "", "", "environment-previews/gr_1_pick_place_waist.jpg", {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
             ["IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "", "newton_mjwarp,ovphysx", "newton_optix,newton_warp,ovrtx", "", "environment-previews/g1_pick_place_locomanipulation.jpg", {}, {}, {"newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp||": ["ovrtx"], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
-            ["IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow", "", "ovphysx", "", "", "environment-previews/agibot_place_mug.jpg", {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
-            ["IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow", "", "ovphysx", "", "", "environment-previews/agibot_place_toy.jpg", {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
             ["IsaacContrib-Reach-OpenArm", "rl_games,rsl_rl,skrl", "", "", "", "environment-previews/openarm_uni_reach.jpg", {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-Reach-OpenArmBi", "rl_games,rsl_rl", "", "", "", "environment-previews/openarm_bi_reach.jpg", {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-Reorient-Cube-Shadow-OpenAI-FF-Direct", "rl_games,rsl_rl,skrl", "newton_mjwarp,ovphysx", "", "", "environment-previews/shadow_cube.jpg", {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
@@ -145,11 +140,7 @@
             ["IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
             ["IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", {}, {}, {"ovphysx||": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
             ["IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", {}, {}, {"ovphysx||": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
-            ["IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow", "", "ovphysx", "", "", "environment-previews/galbot_stack_cube.jpg", {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
-            ["IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor", "", "ovphysx", "newton_optix,newton_warp,ovrtx", "", "environment-previews/galbot_stack_cube.jpg", {}, {}, {"ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
             ["IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position", "", "ovphysx", "newton_optix,newton_warp,ovrtx", "", "environment-previews/galbot_stack_cube.jpg", {}, {}, {"ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
-            ["IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow", "", "ovphysx", "newton_optix,newton_warp,ovrtx", "", "environment-previews/galbot_stack_cube.jpg", {}, {}, {"ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
-            ["IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow", "", "", "", "", "environment-previews/galbot_right_suction_stack.jpg", {}, {}, {"||": ["isaacsim"]}],
             ["IsaacContrib-Stack-Cube-Instance-Randomize-Franka", "", "", "", "", "environment-previews/franka_instance_randomize_stack.jpg", {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-Stack-Cube-Instance-Randomize-Franka-IK-Rel", "", "", "", "", "environment-previews/franka_instance_randomize_stack.jpg", {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-Stack-Cube-RedGreen-Franka-IK-Rel", "", "ovphysx", "", "", "environment-previews/franka_stack.jpg", {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
@@ -157,8 +148,8 @@
             ["IsaacContrib-Stack-Cube-SO101-IK-Abs-v0", "", "ovphysx", "", "", "environment-previews/so101_stack.jpg", {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
             ["IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0", "", "ovphysx", "", "", "environment-previews/so101_stack.jpg", {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
             ["IsaacContrib-Stack-Cube-SO101-v0", "", "ovphysx", "", "", "environment-previews/so101_stack.jpg", {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
-            ["IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel", "", "", "", "", "environment-previews/ur10_stack_surface_gripper.jpg", {}, {}, {"||": ["isaacsim"]}],
-            ["IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel", "", "", "", "", "environment-previews/ur10_stack_surface_gripper.jpg", {}, {}, {"||": ["isaacsim"]}],
+            ["IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel", "", "", "", "", "environment-previews/ur10_stack_surface_gripper.jpg", {}, {}, {"||": []}],
+            ["IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel", "", "", "", "", "environment-previews/ur10_stack_surface_gripper.jpg", {}, {}, {"||": []}],
             ["IsaacContrib-TableTop-PickPlace-Franka", "", "newton_mjwarp,newton_steel", "", "", "environment-previews/heterogeneous_tabletop.jpg", {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "||": []}],
             ["IsaacContrib-Tracking-LocoManip-Digit", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/agility_digit_loco_manip.jpg", {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
             ["IsaacContrib-UR10-Particle-Push", "rsl_rl", "", "", "", "environment-previews/ur10_particle_push.jpg", {}, {}, {"||": []}],
@@ -811,7 +802,6 @@
             .find((candidate) => candidate >= paddedValue);
     };
     const backendLabels = {
-        isaacsim_physx: "physx",
         newton_mjwarp: "mjwarp",
         newton_kamino: "kamino",
         newton_mjwarp_vbd_proxy: "mjwarp + vbd",
@@ -820,12 +810,10 @@
     const backendOrder = Object.keys(backendLabels);
     const backendClass = (backend) => `environment-chart-backend-${backend.replaceAll("_", "-")}`;
     const rendererLabels = {
-        isaacsim_rtx: "rtx",
         newton_warp: "newton",
         ovrtx: "ovrtx",
     };
     const isBenchmarkPair = (physics, renderer) => renderer === "none"
-        || (physics === "isaacsim_physx" && renderer === "isaacsim_rtx")
         || (physics === "ovphysx" && renderer === "ovrtx")
         || (["newton_mjwarp", "newton_mjwarp_vbd_proxy"].includes(physics)
             && ["newton_warp", "ovrtx"].includes(renderer));
@@ -1057,7 +1045,7 @@
                     .filter((row) => row.data_origin === "measured" && row.workload === "training")
                     .filter((row) => [row.collection_fps_mean, row.total_fps_mean]
                         .every((value) => Number.isFinite(Number(value)) && Number(value) > 0))
-                    .filter((row) => row.task.startsWith("Isaac-"))
+                    .filter((row) => row.task.startsWith("Isaac-") && row.physics_backend in backendLabels)
                     // Snapshots predating the rename record Newton Warp as ``newton_renderer``.
                     .map((row) => (row.rendering_backend === "newton_renderer" ? {...row, rendering_backend: "newton_warp"} : row))
                     .filter((row) => isBenchmarkPair(row.physics_backend, row.rendering_backend))

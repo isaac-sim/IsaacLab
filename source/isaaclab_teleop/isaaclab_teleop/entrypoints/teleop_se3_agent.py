@@ -169,11 +169,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = _build_parser()
     args_cli, hydra_args = setup_preset_cli(parser)
 
-    # Enable external camera rendering by default (``--disable_external_cameras`` turns it off). The
-    # ``--enable_cameras`` CLI flag was removed in Isaac Lab 3.0 (see #6656), so pass the intent to
-    # the launcher.
-    # Everywhere else we read ``args_cli.disable_external_cameras`` directly.
-    args_cli.enable_cameras = not args_cli.disable_external_cameras
     if args_cli.ovxr_step_hz is not None:
         if not math.isfinite(args_cli.ovxr_step_hz) or args_cli.ovxr_step_hz < 0.0:
             parser.error("--ovxr_step_hz must be finite and non-negative; 0 disables active-control pacing")
@@ -278,9 +273,9 @@ def _resolve_env_cfg() -> tuple[
             )
         env_cfg = prepare_ovxr_launch(env_cfg, args_cli.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
     # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
-    configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
+    configs = validate_launch(env_cfg, vars(args_cli).copy())
     if args_cli.using_ovxr:
-        reject_ovxr_runtime_conflicts(configs, kit_sources)
+        reject_ovxr_runtime_conflicts(configs)
     if use_isaac_teleop and teleop_cfg.prepare_environment is not None:
         teleop_cfg.prepare_environment(env_cfg)
     return env_cfg, teleop_cfg, use_isaac_teleop, selected_cameras

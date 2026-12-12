@@ -15,7 +15,7 @@ from .franka_stack_ik_rel_mimic_env import FrankaCubeStackIKRelMimicEnv
 
 class PickPlaceRelMimicEnv(FrankaCubeStackIKRelMimicEnv):
     """
-    Isaac Lab Mimic environment wrapper class for DiffIK / RmpFlow Relative Pose Control env.
+    Isaac Lab Mimic environment wrapper class for DiffIK Relative Pose Control env.
 
     This MimicEnv is used when all observations are in the robot base frame.
     """
@@ -98,7 +98,7 @@ class PickPlaceRelMimicEnv(FrankaCubeStackIKRelMimicEnv):
 
 class PickPlaceAbsMimicEnv(FrankaCubeStackIKAbsMimicEnv):
     """
-    Isaac Lab Mimic environment wrapper class for DiffIK / RmpFlow Absolute Pose Control env.
+    Isaac Lab Mimic environment wrapper class for DiffIK Absolute Pose Control env.
 
     This MimicEnv is used when all observations are in the robot base frame.
     """

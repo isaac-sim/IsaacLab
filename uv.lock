@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 resolution-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
@@ -17,8 +17,6 @@ prerelease-mode = "allow"
 
 [manifest]
 overrides = [
-    { name = "aiohttp", specifier = ">=3.14.5" },
-    { name = "fsspec", specifier = ">=2026.6.0" },
     { name = "mujoco", specifier = "~=4.1.0" },
     { name = "mujoco-usd-converter", specifier = "==0.11.0" },
     { name = "mujoco-warp", specifier = "~=4.1.0" },
@@ -27,16 +25,12 @@ overrides = [
     { name = "newton-usd-schemas", specifier = ">=0.9.0" },
     { name = "numpy", specifier = ">=2" },
     { name = "packaging", specifier = ">=26.3,<27" },
-    { name = "pillow", specifier = ">=13.0.0" },
-    { name = "scipy", specifier = ">=1.18.0" },
     { name = "torch", specifier = "==2.11.0", index = "https://download.pytorch.org/whl/cu130" },
     { name = "torchvision", specifier = "==0.26.0", index = "https://download.pytorch.org/whl/cu130" },
     { name = "urdf-usd-converter", specifier = "==0.3.4" },
-    { name = "urllib3", specifier = ">=2.8.0" },
     { name = "usd-exchange", specifier = "==3.0.1" },
     { name = "usd-optimize", specifier = "~=1.3.1" },
     { name = "websockets", specifier = ">=17.3" },
-    { name = "yarl", specifier = ">=1.25.1" },
 ]
 
 [[package]]
@@ -3308,6 +3302,7 @@ dependencies = [
     { name = "configargparse" },
     { name = "dash" },
     { name = "flask" },
+    { name = "ipywidgets" },
     { name = "matplotlib" },
     { name = "nbformat" },
     { name = "numpy" },

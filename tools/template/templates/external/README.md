@@ -25,7 +25,7 @@ Registrations and agent configurations are provided so you can build on the same
 ## Installation
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then create the project environment. The default
-environment uses the Newton backend and does not install Isaac Sim:
+environment uses the Newton backend:
 
 ```bash
 uv sync

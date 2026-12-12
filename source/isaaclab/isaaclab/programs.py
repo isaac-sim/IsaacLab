@@ -68,7 +68,6 @@ def _run_script(path: Path) -> None:
 _RESET_CALLBACK_NAME = "isaaclab.programs"
 """Name of the simulation reset callback installed while a program runs."""
 
-_ISAACSIM = {"required_modules": ("isaacsim",)}
 _OV = {"extras": ("ov",)}
 _TETRAHEDRALIZATION = {"extras": ("tetrahedralization",), "required_modules": ("pytetwild",)}
 _TELEOP = {"extras": ("teleop",), "required_modules": ("isaaclab_teleop", "websockets")}
@@ -88,6 +87,7 @@ DEMOS = (
         "sonic",
         "examples/demos/sonic.py",
         "Run SONIC walking over gravel and sand with Newton MPM or PhysX PBD.",
+        extras=("ov",),
         required_modules=("huggingface_hub", "onnxruntime"),
         newton_gl_args=None,
     ),
@@ -101,8 +101,7 @@ DEMOS = (
         "pick-and-place",
         "examples/demos/pick_and_place.py",
         "Interactively pick and place a cube.",
-        extras=("teleop",),
-        required_modules=_ISAACSIM["required_modules"],
+        **_TELEOP,
         newton_gl_args=None,
     ),
     ProgramSpec(
@@ -195,7 +194,7 @@ EXAMPLES = (
         "mpm-g1-coupling",
         "examples/mpm/g1_coupling.py",
         "Compare one-way and two-way G1 coupling across particle materials.",
-        extras=("rsl-rl",),
+        extras=("ovrtx", "rsl-rl"),
         required_modules=("rsl_rl",),
     ),
     ProgramSpec(
@@ -230,7 +229,7 @@ EXAMPLES = (
         "multi-mesh-ray-caster-camera",
         "examples/sensors/multi_mesh_raycaster_camera.py",
         "Render depth and normals with a multi-mesh ray caster.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "newton-raycast",
@@ -260,14 +259,7 @@ EXAMPLES = (
         "ppisp-camera",
         "examples/sensors/ppisp_camera.py",
         "Compare PPISP camera renderers.",
-        **_ISAACSIM,
         newton_gl_args=None,
-    ),
-    ProgramSpec(
-        "tactile-sensor",
-        "examples/sensors/tacsl_sensor.py",
-        "Inspect camera and force-field tactile data.",
-        **_ISAACSIM,
     ),
     ProgramSpec(
         "foveated-camera",

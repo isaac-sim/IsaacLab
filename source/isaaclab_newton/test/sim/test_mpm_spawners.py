@@ -130,7 +130,7 @@ def test_mpm_config_imports_do_not_load_pxr():
 
         loaded_pxr_modules = [module for module in sys.modules if module == "pxr" or module.startswith("pxr.")]
         if loaded_pxr_modules:
-            raise SystemExit("pxr loaded before SimulationApp: " + ", ".join(loaded_pxr_modules[:20]))
+            raise SystemExit("pxr loaded before simulation launch: " + ", ".join(loaded_pxr_modules[:20]))
         """
     )
 
@@ -149,7 +149,7 @@ def test_mpm_config_imports_do_not_load_pxr():
     ],
 )
 def test_mpm_program_configs_do_not_load_pxr_before_simulation_launch(module):
-    """Every MPM program must delay USD imports until after the Kit launcher starts."""
+    """Every MPM program must delay USD imports until after the simulation launcher starts."""
     code = textwrap.dedent(
         f"""
         import importlib

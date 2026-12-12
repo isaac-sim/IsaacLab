@@ -61,8 +61,6 @@ add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
-# Camera sensors require the rendering extensions in headless and viewport-free launches.
-args_cli.enable_cameras = True
 
 """Rest everything follows."""
 

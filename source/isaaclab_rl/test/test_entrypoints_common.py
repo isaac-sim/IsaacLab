@@ -28,7 +28,6 @@ from isaaclab_rl.entrypoints.common import (
     CaptureEnvSensors,
     add_common_train_args,
     create_isaaclab_env,
-    enable_cameras_for_video,
     normalize_task_name,
     wrap_sensor_capture,
 )
@@ -189,15 +188,6 @@ def test_wrap_sensor_capture_rejects_logger_format_without_library_support(tmp_p
 
     with pytest.raises(ValueError, match="only supported with RSL-RL"):
         wrap_sensor_capture(_FakeEnv(), str(tmp_path), args_cli)
-
-
-def test_enable_cameras_for_video_enables_cameras_for_sensor_capture() -> None:
-    """Sensor capture requires camera rendering even when normal video capture is disabled."""
-    args_cli = argparse.Namespace(video=False, capture_env_sensors=1, enable_cameras=False)
-
-    enable_cameras_for_video(args_cli)
-
-    assert args_cli.enable_cameras
 
 
 def test_agent_accepts_short_names() -> None:

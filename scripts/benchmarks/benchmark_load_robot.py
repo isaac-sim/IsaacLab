@@ -12,7 +12,7 @@
     uv run python scripts/benchmarks/benchmark_load_robot.py --physics newton_mjwarp --robot h1
 
 The simulation app is launched through :func:`isaaclab.app.launch_simulation`, which selects the requested
-physics backend while the benchmark uses the full ``isaaclab.python.kit`` experience for consistent services.
+physics backend.
 
 """
 
@@ -228,34 +228,23 @@ def main(
 
 
 if __name__ == "__main__":
-    # Use the full Kit experience in both headless and windowed modes for a consistent runtime.
-    # An explicit CLI override still takes precedence.
-    if not args_cli.experience:
-        args_cli.experience = "isaaclab.python.kit"
-
     # Build the scene configuration before measuring app startup so scene-config imports are measured separately.
     scene_cfg = RobotSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
     sim_cfg = sim_utils.SimulationCfg()
 
     # Start the timer for app start
     app_start_time_begin = time.perf_counter_ns()
-    # Launch the selected physics backend in the benchmark's Kit experience.
+    # Launch the selected physics backend.
     with launch_simulation(sim_cfg, args_cli):
         # End the timer for app start
         app_start_time_end = time.perf_counter_ns()
         app_start_time_ms = (app_start_time_end - app_start_time_begin) / 1e6
-        # Create the benchmark after Kit startup, matching the runtime benchmark lifecycle.
-        formatter_types = [value.strip() for value in args_cli.benchmark_formatter.split(",") if value.strip()]
-        formatter_types = formatter_types or ["omniperf"]
+        # Create the benchmark after startup, matching the runtime benchmark lifecycle.
         benchmark = BaseIsaacLabBenchmark(
             benchmark_name="benchmark_load_robot",
             formatter_type=args_cli.benchmark_formatter,
             output_path=args_cli.output_path,
             use_recorders=True,
-            # Isaac Sim's frametime recorder extension activates its bundled Warp, which conflicts with
-            # the newer Warp version required by Newton. Other benchmark recorders remain backend-independent.
-            frametime_recorders=args_cli.physics == "physx"
-            and any(t in ("summary", "omniperf") for t in formatter_types),
             output_prefix="benchmark_load_robot",
             workflow_metadata={
                 "metadata": [

@@ -24,24 +24,14 @@ class PinkIKControllerCfg:
     The Pink IK controller can be found at: https://github.com/stephane-caron/pink
     """
 
-    usd_path: str | None = None
-    """Path to the robot's USD file. When set and ``urdf_path`` is None, the controller will automatically
-    convert the USD to URDF at runtime using ``convert_usd_to_urdf``. Requires Isaac Sim at runtime.
-    """
-
-    urdf_output_dir: str | None = None
-    """Output directory for the USD-to-URDF conversion. Only used when ``usd_path`` is set and
-    ``urdf_path`` is None. Defaults to ``tempfile.gettempdir()`` if not provided.
-    """
-
     urdf_path: str | None = None
     """Path to the robot's URDF file. This file is used by Pinocchio's ``robot_wrapper.BuildFromURDF``
-    to load the robot model. If not provided, the URDF is generated from ``usd_path`` at runtime.
+    to load the robot model.
     """
 
     mesh_path: str | None = None
     """Local directory that Pinocchio's ``robot_wrapper.BuildFromURDF`` searches for the URDF's ``package://``
-    and relative mesh references. Only used with ``urdf_path``; the ``usd_path`` conversion provides its own.
+    and relative mesh references.
     """
 
     num_hand_joints: int = 0

@@ -214,7 +214,7 @@ def test_mimic_teleop_holds_the_gripper_while_capture_starts_or_pauses(source_ch
 def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
     source_checkout_root, monkeypatch, capsys, has_keyboard
 ):
-    """A standalone window enables controls even when Kit is headless."""
+    """A standalone window enables the keyboard controls."""
     import isaaclab_teleop
 
     script = source_checkout_root / "examples/demos/pick_and_place.py"
@@ -244,7 +244,7 @@ def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
     instructions = capsys.readouterr().out
     assert ("W/S and A/D move the gantries" in instructions) == has_keyboard
     if has_keyboard:
-        torch.testing.assert_close(env.step.call_args.args[0], torch.tensor([[0.25, -0.5, -200.0, 1.0]]))
+        torch.testing.assert_close(env.step.call_args.args[0], torch.tensor([[0.25, -0.5, 100.0, 1.0]]))
         assert sim.render.call_count == 2
         assert closed == ["capture", "environment"]
     else:

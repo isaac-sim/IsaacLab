@@ -94,7 +94,7 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Pick and Place" data-demo-id="pick-and-place"
-               data-demo-physics="" data-demo-fixed-physics="true" data-demo-visualizers="newton"
+               data-demo-physics="newton_mjwarp" data-demo-fixed-physics="true" data-demo-visualizers="newton"
                data-demo-extras="teleop"
                data-demo-description="Interactively pick up a cube with a parallel robot and place it on a target.">
          <img src="../../_static/demos/pick_and_place.jpg" alt="Interactive pick and place demo" loading="lazy">
@@ -147,7 +147,7 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
        </aside>
        <aside class="admonition hint demo-command-note" data-demo-note="pick-and-place" hidden>
          <p class="admonition-title">Pick and place</p>
-         <p>Pick and place uses Isaac Capture keyboard controls on Linux. Its surface gripper requires Isaac Sim physics.</p>
+         <p>Pick and place uses Isaac Capture keyboard controls on Linux.</p>
        </aside>
      <aside class="admonition hint demo-command-note" data-demo-note="rizon-sharpa-coffee" hidden>
        <p class="admonition-title">Coffee assets</p>

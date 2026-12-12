@@ -92,7 +92,7 @@ def test_the_declared_viewer_camera_renders_only_when_its_view_is_shown() -> Non
     scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
     visualizer = VisualizerCfg(backend=NewtonGLBackendCfg())
 
-    name, *_ = sim_launcher._declare_viewer_camera(scene_cfg, 0, visualizer)
+    name = sim_launcher._declare_viewer_camera(scene_cfg, 0, visualizer)
 
     assert vars(scene_cfg)[name].render_on_demand
     assert visualizer.backend.rtx_camera_path == f"/World/{name}"

@@ -21,7 +21,7 @@ def backend(request: pytest.FixtureRequest) -> str:
 
 @pytest.fixture(params=test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
 def device(request: pytest.FixtureRequest) -> str:
-    """Exercise CPU buffers and the CUDA staging paths of PhysX and OVPhysX."""
+    """Exercise CPU buffers and the CUDA staging paths of OVPhysX."""
     return request.param
 
 

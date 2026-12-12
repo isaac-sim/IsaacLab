@@ -44,7 +44,7 @@ def prepare_ovxr_launch(env_cfg: Any, num_envs: int, *, keep: tuple[str, ...] = 
         if viewer is not None
         for backend in (viewer.backend if isinstance(viewer.backend, list) else [viewer.backend])
     ]
-    reject_ovxr_runtime_conflicts(backends, ())
+    reject_ovxr_runtime_conflicts(backends)
     return remove_camera_configs(env_cfg, keep=keep)
 
 
@@ -163,20 +163,17 @@ def resolve_ovxr_camera_feeds(
     return resolve_ovxr_camera_configs(selected, layout, max_fps=args.ovxr_camera_feed_fps)
 
 
-def reject_ovxr_runtime_conflicts(configs: Sequence[Any], kit_sources: Sequence[str]) -> None:
+def reject_ovxr_runtime_conflicts(configs: Sequence[Any]) -> None:
     """Reject validated launch components that conflict with an OVXR-owned frame loop.
 
     Args:
         configs: Runtime configurations returned by :func:`~isaaclab.app.validate_launch`.
-        kit_sources: Components that :func:`~isaaclab.app.validate_launch` found to require Kit.
 
     Raises:
-        ValueError: If a component requires Kit or a local visualizer is configured.
+        ValueError: If a local visualizer is configured.
     """
     from isaaclab.visualizers import VisualizerBackendCfg
 
     visualizers = [cfg for cfg in configs if isinstance(cfg, VisualizerBackendCfg)]
-    if kit_sources:
-        raise ValueError(f"--ovxr requires kitless runtime components; Kit is required by: {', '.join(kit_sources)}")
     if visualizers:
         raise ValueError("Local visualizers are not currently supported with --ovxr; remove the --viz selection")

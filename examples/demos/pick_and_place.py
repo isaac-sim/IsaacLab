@@ -20,20 +20,18 @@ parser = argparse.ArgumentParser(description="Keyboard control for Isaac Lab Pic
 parser.add_argument("--num_envs", type=int, default=32, help="Number of environments to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-# surface grippers only run on CPU, and the launcher applies --device to the environment
-parser.set_defaults(visualizer=["newton"], device="cpu")
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
-from isaaclab_isaacsim.assets import SurfaceGripperCfg
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
+from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg, SurfaceGripperCfg
 from isaaclab.envs import DirectRLEnv, DirectRLEnvCfg
 from isaaclab.markers import SPHERE_MARKER_CFG
 from isaaclab.scene import InteractiveSceneCfg
@@ -45,13 +43,39 @@ from isaaclab.visualizers import VisualizerCfg, add_key_callbacks
 from isaaclab_assets.robots.pick_and_place import PICK_AND_PLACE_CFG
 
 
+def spawn_pick_and_place_robot(
+    prim_path: str,
+    cfg: sim_utils.UsdFileCfg,
+    translation: tuple[float, float, float] | None = None,
+    orientation: tuple[float, float, float, float] | None = None,
+    **kwargs,
+):
+    """Spawn the robot for Newton: drop Isaac Sim's suction-cup joints and stiffen the head's height limit."""
+    robot_prim = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
+    for root_prim in sim_utils.find_matching_prims(prim_path, stage=robot_prim.GetStage()):
+        # Newton would load these joints of Isaac Sim's suction gripper as robot joints.
+        if joints := root_prim.GetChild("suction_cups_joints"):
+            joints.SetActive(False)
+        # Newton's default height limit (1e4 N/m, 10 N*s/m) lets the 6 kg head run 0.25 m past it and bounce.
+        for joint in sim_utils.get_all_matching_child_prims(
+            root_prim.GetPath(), lambda prim: prim.GetName() == "z_axis", expected_num_matches=1
+        ):
+            sim_utils.safe_set_attribute_on_usd_prim(joint, "newton:limitStiffness", 1.0e5, camel_case=False)
+            sim_utils.safe_set_attribute_on_usd_prim(joint, "newton:limitDamping", 3.0e3, camel_case=False)
+    return robot_prim
+
+
 @configclass
 class PickAndPlaceSceneCfg(InteractiveSceneCfg):
     """Assets for the pick-and-place example."""
 
-    robot: ArticulationCfg = replace(PICK_AND_PLACE_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    robot: ArticulationCfg = replace(
+        PICK_AND_PLACE_CFG,
+        prim_path="{ENV_REGEX_NS}/Robot",
+        spawn=replace(PICK_AND_PLACE_CFG.spawn, func=spawn_pick_and_place_robot),
+    )
     cube: RigidObjectCfg = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/Cube",
+        prim_path="{ENV_REGEX_NS}/Cube",
         spawn=sim_utils.CuboidCfg(
             size=(0.4, 0.4, 0.4),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
@@ -62,13 +86,16 @@ class PickAndPlaceSceneCfg(InteractiveSceneCfg):
         init_state=RigidObjectCfg.InitialStateCfg(),
     )
 
-    # Surface Gripper, the prim_expr need to point to a unique surface gripper per environment.
+    # The picker head's +Z points up, so the pad frame is turned to face the cups 0.75 m below it.
     gripper = SurfaceGripperCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/picker_head/SurfaceGripper",
-        max_grip_distance=0.1,
-        shear_force_limit=500.0,
-        coaxial_force_limit=500.0,
-        retry_interval=0.2,
+        prim_path="{ENV_REGEX_NS}/Robot/picker_head",
+        target_prim_path="{ENV_REGEX_NS}/Cube",
+        tool_offset=(0.0, 0.0, -0.75),
+        tool_rotation=(1.0, 0.0, 0.0, 0.0),
+        pad_spacing=0.1,
+        pad_radius=0.05,
+        # The default 4 N pads hold parcels; ten times stiffer pads carry the 1 kg cube.
+        pad_force_limit=40.0,
     )
     ground: AssetBaseCfg = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     light: AssetBaseCfg = AssetBaseCfg(
@@ -92,15 +119,12 @@ class PickAndPlaceEnvCfg(DirectRLEnvCfg):
     observation_space = 9
     state_space = 0
 
-    # Simulation cfg. Surface grippers are currently only supported on CPU.
-    # Surface grippers also require scene query support to function.
     sim: SimulationCfg = SimulationCfg(
         dt=1 / 60,
-        device="cpu",
-        physics=PhysxCfg(),
+        physics=NewtonCfg(
+            solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, integrator="implicitfast", cone="elliptic")
+        ),
         render_interval=decimation,
-        use_fabric=True,
-        enable_scene_query_support=True,
         visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg()),
     )
     debug_vis = True
@@ -115,7 +139,6 @@ class PickAndPlaceEnvCfg(DirectRLEnvCfg):
     # Initial position of the robot
     initial_x_pos_range = [-2.0, 2.0]
     initial_y_pos_range = [-2.0, 2.0]
-    initial_z_pos_range = [0.0, 0.5]
 
     # Initial position of the cube
     initial_object_x_pos_range = [-2.0, 2.0]
@@ -291,12 +314,6 @@ class PickAndPlaceEnv(DirectRLEnv):
             joint_pos[:, self._y_dof_idx].shape,
             self.device,
         )
-        joint_pos[:, self._z_dof_idx] += sample_uniform(
-            self.cfg.initial_z_pos_range[0],
-            self.cfg.initial_z_pos_range[1],
-            joint_pos[:, self._z_dof_idx].shape,
-            self.device,
-        )
         joint_vel = self.pick_and_place.data.default_joint_vel.torch[env_ids]
 
         self.joint_pos[env_ids] = joint_pos
@@ -357,9 +374,10 @@ def main() -> None:
                     pick_and_place.sim.render()
                     continue
                 actions[:, :2] = cmd[:2]
-                # Latch the gantry height effort; the z joint moves up for negative effort
+                # Latch the gantry height effort. The head weighs about 66 N, so the down latch only
+                # lets it sink slowly: a harder press pushes the pads past their break distance.
                 if cmd[2] != 0:
-                    actions[:, 2] = -200.0 if cmd[2] > 0 else 100.0
+                    actions[:, 2] = 100.0 if cmd[2] > 0 else 30.0
                 # Capture reports +1 for open, the surface gripper uses -1 for open.
                 actions[:, 3] = -cmd[6]
             with torch.inference_mode():

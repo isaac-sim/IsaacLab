@@ -429,11 +429,9 @@ class GroundPlaneCfg(SpawnerCfg):
 
 @configclass
 class MeshFileCfg(RigidObjectSpawnerCfg):
-    """Spawn a mesh from a mesh file or from in-memory triangle data.
+    """Spawn a mesh from in-memory triangle data.
 
-    A mesh file path (e.g. ``.obj``, ``.stl``, or ``.fbx``) is converted to USD with
-    :class:`~isaaclab.sim.converters.MeshConverter` and referenced. In-memory meshes are authored
-    directly as a USD mesh prim at ``{prim_path}/mesh``.
+    The mesh is authored directly as a USD mesh prim at ``{prim_path}/mesh``.
 
     The mesh is visual-only by default. Set :attr:`collision_props` to enable collision and
     :attr:`mesh_collision_props` to choose the collision approximation, e.g. triangle mesh for
@@ -468,8 +466,8 @@ class MeshFileCfg(RigidObjectSpawnerCfg):
 
     func: Callable | str = "{DIR}.from_files:spawn_from_mesh"
 
-    mesh: str | TriangleMeshCfg | TrimeshObjectCfg = MISSING
-    """Mesh source to spawn: a mesh file path, :class:`TriangleMeshCfg`, or :class:`TrimeshObjectCfg`."""
+    mesh: TriangleMeshCfg | TrimeshObjectCfg = MISSING
+    """Mesh source to spawn: :class:`TriangleMeshCfg` or :class:`TrimeshObjectCfg`."""
 
     scale: tuple[float, float, float] | None = None
     """Scale of the mesh root prim. Defaults to None, in which case the scale is not modified."""
@@ -479,8 +477,9 @@ class MeshFileCfg(RigidObjectSpawnerCfg):
     ) = None
     """Mesh collision approximation to apply to the mesh prim. Defaults to None.
 
-    Only used when :attr:`collision_props` is set. Accepts the same values as
-    :attr:`~isaaclab.sim.converters.MeshConverterCfg.mesh_collision_props`; unlike the other spawners,
+    Only used when :attr:`collision_props` is set. Accepts a single legacy cfg (e.g.
+    :class:`~isaaclab.sim.schemas.MeshCollisionBaseCfg`) or a list of
+    :class:`~isaaclab.sim.schemas.MeshCollisionFragment` fragments; unlike the other spawners,
     the target-pattern mapping form is not accepted: the properties anchor at each mesh prim, which is a leaf
     collider, so the bare form already reaches every collider a mapping could match.
     """

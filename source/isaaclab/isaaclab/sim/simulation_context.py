@@ -31,7 +31,6 @@ from ..utils import instantiate
 from ..utils.device import reserve_cuda_graph_memory
 from ..utils.images import resolve_display_channels, sensor_key_for_gt_type
 from ..utils.string import clear_resolve_matching_names_cache, string_to_callable
-from ..utils.version import has_kit
 from ..visualizers.base_visualizer import BaseVisualizer
 from ..visualizers.image_view import ImageView
 from ..visualizers.visualizer_cfg import (
@@ -135,7 +134,6 @@ class SimulationContext:
         self.clone_contexts: dict[type[cloner.ReplicateContext], cloner.ReplicateContext] = {}
         """Clone-context instances registered by type before plan dispatch; not native resource owners."""
 
-        use_isaac_sim = has_kit()
         if self.cfg.physics is None:
             self.cfg.physics = NewtonCfg()
         elif not isinstance(self.cfg.physics, PhysicsCfg):
@@ -166,13 +164,7 @@ class SimulationContext:
         # Set as current stage in thread-local context for get_current_stage()
         stage_utils._context.stage = self.stage
 
-        if use_isaac_sim:
-            from isaaclab_isaacsim.app.kit_stage import KitStageBackendCfg  # noqa: PLC0415
-
-            # Kit extensions (PhysX views, articulations, the viewport) find the stage through Kit's USD context
-            self.get_or_create_backend(KitStageBackendCfg(stage=self.stage))
-
-        # Acquire settings interface (SettingsManager: standalone dict or Omniverse when available)
+        # Acquire settings interface
         self.settings = get_settings_manager()
         self.cfg.visualizer_cfgs = migrate_visualizer_cfgs(self.cfg.visualizer_cfgs, self.cfg.default_visualizer_cfg)
         self.cfg.default_visualizer_cfg = None
@@ -888,8 +880,7 @@ class SimulationContext:
             self._pending_visualizers.clear()
 
             self.clone_contexts.clear()
-            # Newest first: the Kit USD-context backend, registered first, closes last but
-            # before close_stage() releases the stage.
+            # Newest first, before close_stage() releases the stage.
             for cfg, resource in reversed(self._backend_registry):
                 if isinstance(cfg, BackendCfg) and not isinstance(cfg, RendererCfg):
                     run_cleanup(lambda resource=resource: resource.close())

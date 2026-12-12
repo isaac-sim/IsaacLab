@@ -39,7 +39,6 @@ from ..common import (
     apply_video_recording,
     close_env,
     create_isaaclab_env,
-    enable_cameras_for_video,
     normalize_task_name,
     pre_launch_video_config,
     preserve_attribute,
@@ -72,7 +71,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     cli_args.add_skrl_args(parser)
     add_launcher_args(parser)
     args_cli, hydra_args = setup_preset_cli(parser, argv)
-    enable_cameras_for_video(args_cli)
     set_hydra_args(hydra_args)
     return args_cli
 

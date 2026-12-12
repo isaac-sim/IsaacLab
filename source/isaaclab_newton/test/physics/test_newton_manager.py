@@ -16,7 +16,6 @@ from functools import partial as P
 from pathlib import Path
 from types import SimpleNamespace
 
-import isaaclab_newton.physics.newton_manager as newton_manager_module
 import newton
 import numpy as np
 import pytest
@@ -1086,7 +1085,7 @@ def test_model_changes_notify_the_solver_once_per_step_and_warn_once_when_ignore
 @pytest.mark.parametrize("supported", [True, False])
 def test_step_runs_eagerly_once_then_replays_a_graph_only_when_the_solver_supports_capture(monkeypatch, supported):
     events, replays = [], []
-    monkeypatch.setattr(newton_backend, "capture_graph", lambda device, segment, relaxed=False: segment)
+    monkeypatch.setattr(newton_backend, "capture_graph", lambda device, segment: segment)
     monkeypatch.setattr(wp, "capture_launch", lambda segment: (replays.append(segment), segment()))
     backend = _recording_backend(events, device="cuda:0", captures=supported)
 
@@ -1463,14 +1462,14 @@ def _count_steps(counter: wp.array(dtype=wp.int32)):
 
 
 @pytest.mark.parametrize(
-    ("solver_cfg", "relaxed_capture", "num_substeps", "decimation"),
+    ("solver_cfg", "num_substeps", "decimation"),
     [
-        pytest.param(MJWarpSolverCfg(use_mujoco_contacts=True), True, 1, 1, id="single_state_relaxed"),
-        pytest.param(KaminoPADMMSolverCfg(), False, 2, 3, id="double_state_substeps_decimation"),
+        pytest.param(MJWarpSolverCfg(use_mujoco_contacts=True), 1, 1, id="single_state"),
+        pytest.param(KaminoPADMMSolverCfg(), 2, 3, id="double_state_substeps_decimation"),
     ],
 )
 def test_captured_step_holds_staged_forces_and_recaptures_after_decimation_changes(
-    monkeypatch, solver_cfg, relaxed_capture, num_substeps, decimation
+    solver_cfg, num_substeps, decimation
 ):
     """The first step runs eagerly, later steps replay; staged forces hold for every substep and callbacks run once."""
     sim_cfg = SimulationCfg(
@@ -1483,9 +1482,6 @@ def test_captured_step_holds_staged_forces_and_recaptures_after_decimation_chang
         builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=sim.cfg.physics))
         builder.add_body(mass=1.0)
         sim.reset()
-        if relaxed_capture:
-            monkeypatch.setattr(newton_manager_module, "has_kit", lambda: True)
-            monkeypatch.setattr(sim, "_has_offscreen_render", True)
         manager = sim.backend_manager
         manager.activate_newton_actuator_path()
         counter = wp.zeros(1, dtype=wp.int32, device="cuda:0")

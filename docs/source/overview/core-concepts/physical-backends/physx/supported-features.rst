@@ -7,4 +7,4 @@
 Page Moved
 ==========
 
-This page moved to :ref:`physics-backends-physx`.
+This page moved to :doc:`/source/concepts/physics_backends`.
