@@ -263,6 +263,14 @@ Repeated Objects Terrain
     :show-inheritance:
     :exclude-members: __init__, function
 
+Contributed terrains
+--------------------
+
+The ``isaaclab_contrib`` package adds sub-terrains that mix with the ones above in a :class:`TerrainGeneratorCfg`:
+
+* :class:`~isaaclab_contrib.terrains.TrailTerrainCfg`: mountain-bike trails with features such as roots, jumps,
+  and skinnies. See the :ref:`trail terrains guide <trail_terrains>`.
+
 Utilities
 ---------
 
