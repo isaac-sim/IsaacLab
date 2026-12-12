@@ -46,8 +46,9 @@ Responsibilities and Boundaries
 and queries it (``init_solver``, ``step``, ``forward``, ``invalidate_fk``, ...), so backends with different solvers can
 be built and stepped side by side. The :class:`~isaaclab_newton.physics.NewtonManager` runs one backend through the
 Isaac Lab lifecycle. The backend's Isaac Lab solver (``NewtonBackend.solver_ops``) is built with
-``instantiate(solver_cfg, model, mode, env_template)`` and holds the configuration as ``cfg`` and Newton's solver as
-``native``. The backend's solver (:attr:`NewtonBackend.solver <isaaclab_newton.physics.NewtonBackend>`) is that Newton
+``instantiate(solver_cfg, model, mode, env_template, collision_args)`` and holds the configuration as ``cfg``, the
+:class:`~newton.CollisionPipeline` arguments of :attr:`~isaaclab_newton.physics.NewtonCfg.collision_cfg` as
+``collision_args``, and Newton's solver as ``native``. The backend's solver (:attr:`NewtonBackend.solver <isaaclab_newton.physics.NewtonBackend>`) is that Newton
 solver. A coupled solver holds one Isaac Lab solver per entry, built from the entry's configuration.
 
 .. list-table::
@@ -194,8 +195,11 @@ else:
 
        iterations: int = 16
 
-``MySolver(cfg, model, mode, env_template)`` calls ``build`` to construct Newton's solver. Methods called before the
-model exists (``solver_classes``, ``prepare_builder``, ``applied_deterministic_mode``, ``shares_materials``,
+``MySolver(cfg, model, mode, env_template, collision_args)`` calls ``build`` to construct Newton's solver; a subclass
+that overrides ``__init__`` must accept and forward all five arguments. A solver that owns its collision pipeline, like
+Kamino with the ``"moreau"`` integrator, builds it in ``build`` from ``self.collision_args`` and passes it to Newton's
+solver; the backend then reads the solver's own contacts and steps it with ``contacts=None``. Methods called before the
+model exists (``solver_classes``, ``prepare_builder``, ``applied_deterministic_mode``,
 ``coupling_error``) and ``fixed_tendon_control`` are class methods that take the configuration. The rest are instance
 methods that read ``self.cfg`` and ``self.native``, e.g. ``reset(self, state, world_mask)``. Override only what
 differs:
@@ -221,15 +225,10 @@ differs:
    * - ``applied_deterministic_mode``, ``coupling_error``
      - The determinism mode the solver runs with for a request, and why the solver cannot run as a coupled-solver
        entry.
-   * - ``shares_materials``
-     - Whether contacts read one material table shared by all environments, e.g. Kamino's own collision detector.
    * - ``build``
      - Construct Newton's solver for a model, given the determinism mode and the clone plan's environment template.
    * - ``init_state``
      - Initialize the output state of double-buffered solvers before capture.
-   * - ``diagnostic_kinds``, ``init_diagnostics``
-     - Declare debug-mode outputs and initialize private diagnostic buffers before capture. The backend supplies
-       supported diagnostic outputs on every substep, separately from consumer-requested outputs.
    * - ``applies_body_forces``, ``supports_capture``
      - Configuration-dependent capabilities: consuming applied body forces, and CUDA graph capture.
    * - ``uses_collision_pipeline``, ``create_collision_pipeline``, ``create_contacts``, ``prepare_contacts``
@@ -244,7 +243,7 @@ differs:
      - Clear solver-owned history for masked worlds without touching authored joint state; solver-specific forward
        kinematics.
    * - ``check_step``
-     - Raise asynchronous failures and log diagnostics after completed work, once state and simulation time are
+     - Raise mandatory asynchronous failures after completed work, once state and simulation time are
        published. Called after eager steps and outer graph replays, never during graph recording.
    * - ``fixed_tendon_control``
      - Build a fixed-tendon command adapter (MJWarp only).
@@ -255,12 +254,15 @@ overrides ``build`` around ``isaaclab_newton.physics.mpm_solver.mpm_solver_confi
 configuration resolution. Subclass a Newton solver only to change the physics; integration behavior belongs in the
 Isaac Lab solver. Raise from a method on an unsupported configuration rather than silently degrading.
 
-Custom solvers should implement ``check_step(self, debug)`` rather than ``check_step(self, captured, debug)``;
-the manager now handles capture guards. ``NewtonBackend.step()`` returns ``None`` instead of a capture flag.
-Graph recording returns zero completed steps from ``NewtonManager.step()`` and does not advance simulation time.
-Outer graph callers must invoke ``SimulationContext.after_replay(num_steps)`` after every replay, including the
-first, to publish completed steps and check diagnostics immediately.
+``check_step(self)`` raises mandatory failures, such as an unusable MPM sparse grid. Optional diagnostics are
+:attr:`~isaaclab_newton.physics.NewtonCfg.monitors`: a :class:`~isaaclab_newton.physics.monitors.NewtonMonitor`
+subclass names its ``observable_kinds`` and Warp ``accumulate`` builtin, binds its source array in its constructor,
+and describes a failed batch in ``message(values)``. Extensions that used ``diagnostic_kinds``, ``init_diagnostics``
+or ``check_step(self, debug)`` move that reporting into a monitor.
 
+``NewtonBackend.step()`` returns ``None``. Graph recording returns zero completed steps from ``NewtonManager.step()``
+and does not advance simulation time. Outer graph callers invoke ``SimulationContext.after_replay(num_steps)`` after
+every replay, including the first, which runs ``check_step`` and due monitor reports.
 
 Coupling Paths
 --------------
