@@ -317,7 +317,7 @@ def test_memory_ownership_and_specialization(source_checkout_root):
     for retired in ("make_write", "make_copy", "make_fill", "make_concat", "_selected_index"):
         assert not hasattr(memory, retired)
     assert not hasattr(memory, "IndexKernelDispatcher")
-    for node in ast.walk(ast.parse(owner.read_text())):
+    for node in ast.walk(ast.parse(owner.read_bytes())):
         if isinstance(node, ast.FunctionDef):
             assert "selected_rows" not in {arg.arg for arg in node.args.args}
 
@@ -375,7 +375,7 @@ def test_memory_ownership_and_specialization(source_checkout_root):
     for backend in ("ov", "isaacsim", "newton"):
         for relative in ("assets/kernels.py", "assets/articulation/kernels.py"):
             file = source / f"isaaclab_{backend}/isaaclab_{backend}" / relative
-            definitions = {n.name for n in ast.parse(file.read_text()).body if isinstance(n, ast.FunctionDef)}
+            definitions = {n.name for n in ast.parse(file.read_bytes()).body if isinstance(n, ast.FunctionDef)}
             assert not definitions & retired_functions, file
             assert not any(name.lstrip("_").startswith(retired_prefixes) for name in definitions), file
             if backend != "ov":
@@ -383,7 +383,7 @@ def test_memory_ownership_and_specialization(source_checkout_root):
     factories = {"_make_concat", "make_split", "make_clear_pair", "make_masked_copy", "make_masked_fill"}
     for package in source.iterdir():
         for file in (package / package.name).rglob("*.py"):
-            tree = ast.parse(file.read_text())
+            tree = ast.parse(file.read_bytes())
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                     assert not (
@@ -411,7 +411,7 @@ def test_memory_ownership_and_specialization(source_checkout_root):
                         and getattr(call.func, "id", getattr(call.func, "attr", "")) in factories
                         for call in ast.walk(node)
                     ), file
-    ordering = ast.parse((core / "assets/articulation/ordering_kernels.py").read_text())
+    ordering = ast.parse((core / "assets/articulation/ordering_kernels.py").read_bytes())
     for node in ordering.body:
         if isinstance(node, ast.Assign) and isinstance(node.value, (ast.Dict, ast.DictComp)):
             assert not any(

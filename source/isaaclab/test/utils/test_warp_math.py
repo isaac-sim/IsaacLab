@@ -162,7 +162,7 @@ def test_shared_math_ownership(source_checkout_root):
     core = source / "isaaclab/isaaclab"
     assert not (core / "utils/warp/kernel_factory.py").exists(), "Use Warp's elementwise generator"
     owner = core / "utils/warp/math.py"
-    for node in ast.walk(ast.parse(owner.read_text())):
+    for node in ast.walk(ast.parse(owner.read_bytes())):
         modules = [a.name for a in node.names] if isinstance(node, ast.Import) else []
         if isinstance(node, ast.ImportFrom):
             modules.append(node.module or "")
@@ -193,7 +193,7 @@ def test_shared_math_ownership(source_checkout_root):
     for backend in ("ov", "isaacsim", "newton"):
         for relative in ("assets/kernels.py", "assets/articulation/kernels.py"):
             file = source / f"isaaclab_{backend}/isaaclab_{backend}" / relative
-            assert not retired & {n.name for n in ast.parse(file.read_text()).body if isinstance(n, ast.FunctionDef)}
+            assert not retired & {n.name for n in ast.parse(file.read_bytes()).body if isinstance(n, ast.FunctionDef)}
     assert not (source / "isaaclab_newton/isaaclab_newton/kernels/state_kernels.py").exists()
     for relative, forbidden in (
         ("isaaclab/isaaclab/sensors/ray_caster/kernels.py", "quat_yaw_only"),
@@ -203,11 +203,11 @@ def test_shared_math_ownership(source_checkout_root):
         ),
     ):
         assert forbidden not in {
-            n.name for n in ast.parse((source / relative).read_text()).body if isinstance(n, ast.FunctionDef)
+            n.name for n in ast.parse((source / relative).read_bytes()).body if isinstance(n, ast.FunctionDef)
         }
     for package in source.iterdir():
         for file in (package / package.name).rglob("*.py"):
-            tree = ast.parse(file.read_text())
+            tree = ast.parse(file.read_bytes())
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom):
                     assert node.module != "isaaclab_newton.kernels.state_kernels", file
