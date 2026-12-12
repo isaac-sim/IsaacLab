@@ -60,6 +60,14 @@ if TYPE_CHECKING:
 __all__ = ["OvPhysxManager", "OvPhysxSceneDataBackend"]
 
 
+def _wait_for_operation(physx: ovphysx.PhysX, operation: Any) -> None:
+    """Wait for an OvPhysX operation or a task returned by the released SDK."""
+    if hasattr(operation, "wait"):
+        operation.wait()
+    else:
+        physx.wait_task(operation)
+
+
 @contextmanager
 def _compiled_stage_cache_for_attach(disable: bool) -> Iterator[None]:
     """Scope the runtime's process-wide cache mode to attach submission."""
@@ -350,7 +358,7 @@ class OvPhysxBackend:
                 self.rigid_body_view.destroy()
                 self.rigid_body_view = None
             OvPhysxView._close_all_for(self.physx)
-            self.physx.wait_task(self.physx.detach_ovstage())
+            _wait_for_operation(self.physx, self.physx.detach_ovstage())
             self.scene.reset()
             self.stage = None
         if self.scene is None:
@@ -362,7 +370,7 @@ class OvPhysxBackend:
                 operation = self.physx.attach_ovstage(self.scene.stage, read_ordinal=self.scene.ordinal - 1)
                 # Accepted attach failures can retain native ownership. Keep the stage for cleanup.
                 self.stage = self.scene.stage
-            self.physx.wait_task(operation)
+            _wait_for_operation(self.physx, operation)
         except Exception:
             if self.owns_scene and self.stage is None:
                 self.scene.close()
@@ -388,7 +396,7 @@ class OvPhysxBackend:
                 OvPhysxView._close_all_for(physx)
             finally:
                 try:
-                    physx.wait_task(physx.detach_ovstage())
+                    _wait_for_operation(physx, physx.detach_ovstage())
                 finally:
                     try:
                         physx.destroy()
@@ -710,7 +718,7 @@ class OvPhysxManager(PhysicsManager):
             ).wait()
             scene.commit()
             operation = self.backend.physx.update_from_ovstage(ordinal, ordinal)
-            self.backend.physx.wait_task(operation)
+            _wait_for_operation(self.backend.physx, operation)
 
         # Publish only after successful completion; a failed native update need not be atomic.
         self._gravity = gravity_value
@@ -785,7 +793,8 @@ class OvPhysxManager(PhysicsManager):
         logger.info("OvPhysxManager: attached OVStage to ovphysx (device=%s)", ovphysx_device)
 
         for source, targets, transforms, env_ids, _ in native_clones:
-            self.backend.physx.wait_task(self.backend.physx.clone(source, targets, transforms or None, env_ids=env_ids))
+            operation = self.backend.physx.clone(source, targets, transforms or None, env_ids=env_ids)
+            _wait_for_operation(self.backend.physx, operation)
 
         # Pinned runtimes need explicit warmup before metadata and binding access, including on CPU.
         # Newer runtimes finish construction and DirectGPU upload in the attach/clone tasks above.

@@ -950,21 +950,19 @@ def test_load_scopes_compiled_stage_cache_opt_out(monkeypatch, manager_module, m
 
     monkeypatch.setattr(manager_module.ovphysx, "get_global_config", get_mode)
     monkeypatch.setattr(manager_module.ovphysx, "set_global_config", set_mode)
-    receipt = object()
 
     def attach(stage, *, read_ordinal):
         assert mode == CompiledStageCacheMode.DISABLED
-        return receipt
+        return SimpleNamespace(wait=wait)
 
-    def wait(task):
-        assert task is receipt
+    def wait():
         assert mode == CompiledStageCacheMode.READ_ONLY
         if fail:
             raise RuntimeError("attach failed")
 
     backend = manager.backend
     backend.scene = SimpleNamespace(stage=object(), ordinal=2, populate=lambda usda: None)
-    backend.physx = SimpleNamespace(attach_ovstage=attach, wait_task=wait)
+    backend.physx = SimpleNamespace(attach_ovstage=attach)
     with pytest.raises(RuntimeError, match="attach failed") if fail else nullcontext():
         backend.load("#usda 1.0", disable_compiled_stage_cache=True)
 
