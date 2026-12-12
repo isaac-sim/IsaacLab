@@ -3,6 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+from dataclasses import MISSING
+
 from isaaclab.utils import configclass
 
 from isaaclab_rl.rsl_rl import (
@@ -15,13 +17,24 @@ from isaaclab_rl.rsl_rl import (
     RslRlSymmetryCfg,
 )
 
-# left/right symmetry augmentation shared by the G1 PPO and SAC agents
-G1_SYMMETRY_CFG = RslRlSymmetryCfg(
-    use_data_augmentation=True,
-    use_mirror_loss=False,
-    data_augmentation_func="isaaclab_tasks.core.velocity.mdp.symmetry.g1:compute_symmetric_states",
-    mirror_loss_coeff=0.0,
+from isaaclab_tasks.core.velocity.config.symmetry_cfg import G1_SYMMETRY_CFG, LEFT_RIGHT, VELOCITY_OBSERVATIONS
+
+G1_DEPTH_SYMMETRY_CFG = G1_SYMMETRY_CFG.replace(
+    reflections={"y": {**LEFT_RIGHT, "depth": "depth_mirror", "depth_mirror": "depth"}},
+    observations={**VELOCITY_OBSERVATIONS, "depth": ("image",)},
 )
+"""G1 reflection with its paired depth cameras, each mirroring the other's horizontally flipped image."""
+
+
+@configclass
+class MirrorDistillationAlgorithmCfg(RslRlDistillationAlgorithmCfg):
+    """Distillation that trains the student on the original and reflected samples of its symmetry configuration."""
+
+    class_name: str = "isaaclab_tasks.core.velocity.config.g1.agents.distillation:MirrorDistillation"
+    """The mirror distillation algorithm."""
+
+    symmetry_cfg: RslRlSymmetryCfg = MISSING
+    """The reflection of the student's and teacher's samples."""
 
 
 @configclass
@@ -133,12 +146,12 @@ class G1RoughDepthStudentRunnerCfg(RslRlDistillationRunnerCfg):
         obs_normalization=False,
         distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.0),
     )
-    algorithm = RslRlDistillationAlgorithmCfg(
-        class_name="isaaclab_tasks.core.velocity.config.g1.agents.distillation:MirrorDistillation",
+    algorithm = MirrorDistillationAlgorithmCfg(
         num_learning_epochs=2,
         learning_rate=1.0e-3,
         gradient_length=15,
         max_grad_norm=1.0,
         optimizer="adam",
         loss_type="mse",
+        symmetry_cfg=G1_DEPTH_SYMMETRY_CFG,
     )

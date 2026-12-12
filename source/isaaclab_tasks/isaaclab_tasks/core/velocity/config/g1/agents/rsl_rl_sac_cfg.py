@@ -20,7 +20,7 @@ from isaaclab_rl.rsl_rl import (
     RslRlSacRunnerCfg,
 )
 
-from .rsl_rl_ppo_cfg import G1_SYMMETRY_CFG
+from isaaclab_tasks.core.velocity.config.symmetry_cfg import G1_SYMMETRY_CFG
 
 
 @configclass

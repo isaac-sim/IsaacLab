@@ -15,7 +15,13 @@ from isaaclab_rl.rsl_rl import (
 
 from isaaclab_tasks.utils import PresetCfg
 
-from ..mdp import symmetry
+CARTPOLE_SYMMETRY_CFG = RslRlSymmetryCfg(
+    use_data_augmentation=True,
+    reflections={"y": {}},
+    observations={"joint_pos_rel": ("joints",), "joint_vel_rel": ("joints",)},
+    actions={"joint_effort": ("joints",)},
+)
+"""Reflection of the cart along its rail, which negates the cart and pole states and the cart effort."""
 
 
 @configclass
@@ -74,9 +80,7 @@ class CartpolePPORunnerWithSymmetryCfg(CartpolePPORunnerCfg):
         lam=0.95,
         desired_kl=0.01,
         max_grad_norm=1.0,
-        symmetry_cfg=RslRlSymmetryCfg(
-            use_data_augmentation=True, data_augmentation_func=symmetry.compute_symmetric_states
-        ),
+        symmetry_cfg=CARTPOLE_SYMMETRY_CFG,
     )
 
 

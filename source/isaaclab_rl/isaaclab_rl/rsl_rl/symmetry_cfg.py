@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from dataclasses import MISSING
+from collections.abc import Callable
 
 from isaaclab.utils import configclass
 
@@ -22,6 +22,9 @@ class RslRlSymmetryCfg:
     training is enabled. However, the :meth:`data_augmentation_func` is called to compute and log
     symmetry metrics. This is useful for performing ablations.
 
+    Without a :attr:`data_augmentation_func`, :func:`~isaaclab_rl.rsl_rl.compile_symmetry` builds it from the
+    reflections and the data patterns of the environment's terms, whose vocabulary it documents.
+
     For more information, please check the work from :cite:`mittal2024symmetry`.
     """
 
@@ -31,8 +34,17 @@ class RslRlSymmetryCfg:
     use_mirror_loss: bool = False
     """Whether to use the symmetry-augmentation loss. Defaults to False."""
 
-    data_augmentation_func: callable = MISSING
-    """The symmetry data augmentation function.
+    reflections: dict[str, dict[str, str]] = {}
+    """Rules naming the mirror images of joints, bodies, and observation groups, per reflection plane normal."""
+
+    observations: dict[str, tuple[str | float, ...]] = {}
+    """Data pattern of each observation term, by term name."""
+
+    actions: dict[str, tuple[str | float, ...]] = {}
+    """Data pattern of each action term, by term name."""
+
+    data_augmentation_func: Callable | str | None = None
+    """The symmetry data augmentation function, or None to compile :attr:`reflections`. Defaults to None.
 
     The function signature should be as follows:
 

@@ -12,7 +12,31 @@ from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPp
 from isaaclab_tasks.utils import preset
 
 from ..flat_env_cfg import MICRODUCK_STEPS_PER_ITERATION
-from ..mdp.symmetry import compute_symmetric_states
+
+MICRODUCK_SYMMETRY_CFG = RslRlSymmetryCfg(
+    use_data_augmentation=True,
+    reflections={
+        "y": {"left_(.*)": r"right_\1", "right_(.*)": r"left_\1", "(.*)_left": r"\1_right", "(.*)_right": r"\1_left"}
+    },
+    observations={
+        "imu": ("angular_x", "angular_y", "angular_z", "x", "y", "z"),
+        "base_lin_vel": ("x", "y", "z"),
+        "base_ang_vel": ("angular_x", "angular_y", "angular_z"),
+        "projected_gravity": ("x", "y", "z"),
+        "joint_pos": ("joints",),
+        "joint_vel": ("joints",),
+        "actions": ("last_action",),
+        "velocity_commands": ("x", "y", "angular_z"),
+        "head_pose_commands": ("angular_y", "angular_y", "angular_z", "angular_x"),
+        "body_pose_commands": ("x", "y", "z", "angular_x", "angular_y", "angular_z"),
+        "foot_height": ("bodies",),
+        "foot_air_time": ("bodies",),
+        "foot_contact": ("bodies",),
+        "foot_contact_forces": ("bodies", "x", "y", "z"),
+    },
+    actions={"joint_pos": ("joints",)},
+)
+"""Left/right reflection of MicroDuck's servos, feet, and deployed observations."""
 
 
 @configclass
@@ -63,12 +87,7 @@ class MicroDuckSymmetricPPORunnerCfg(MicroDuckPPORunnerCfg):
     )
 
     def __post_init__(self):
-        self.algorithm.symmetry_cfg = RslRlSymmetryCfg(
-            use_data_augmentation=True,
-            use_mirror_loss=False,
-            mirror_loss_coeff=0.0,
-            data_augmentation_func=compute_symmetric_states,
-        )
+        self.algorithm.symmetry_cfg = MICRODUCK_SYMMETRY_CFG.copy()
 
 
 @configclass
