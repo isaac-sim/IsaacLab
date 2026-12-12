@@ -134,7 +134,7 @@ html[data-theme="dark"] .fovi-viewer {
 
 .fovi-views {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, 1fr);
     gap: 0.4rem;
 }
 
@@ -151,7 +151,7 @@ html[data-theme="dark"] .fovi-viewer {
 
 .fovi-panel-labels {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, 1fr);
     gap: 0.4rem;
     color: var(--fovi-muted);
     font-size: 0.75rem;

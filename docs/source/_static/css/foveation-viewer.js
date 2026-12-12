@@ -185,6 +185,43 @@
         return [a * rate, (half + a) * rate];
     };
 
+    // fovi's 3D cortical sensor manifold (CorticalSensorManifold, spherical field geometry): eccentricity r [deg] maps
+    // to the cylindrical radius rho = M(r) sin(r) and the height z, the integral of sqrt(M^2 - (drho/dr)^2), so that
+    // distances along the surface follow the CMF M(r) = 1 / (r + a) in every direction. Isotropic samples lie evenly
+    // on it. Returns a map from normalized visual coordinates to points scaled to about unit size, fovea at the origin.
+    const corticalManifold = (fov, a) => {
+        const half = fov / 2;
+        const m = (r) => 1 / (a + r);
+        const rho = (r) => (m(r) * Math.sin(r * DEG)) / DEG;
+        const slope = (r) => -(m(r) ** 2) * (Math.sin(r * DEG) / DEG) + m(r) * Math.cos(r * DEG);
+        const integrand = (r) => Math.sqrt(Math.max(m(r) ** 2 - slope(r) ** 2, 0));
+        // Integrate in u = log(r + a), even in cortical distance, which resolves the fovea for any a.
+        const steps = 4000;
+        const u0 = Math.log(a);
+        const du = (Math.log(half + a) - u0) / steps;
+        const radius = (k) => Math.exp(u0 + k * du) - a;
+        const z = [0];
+        let extent = 0;
+        for (let k = 1; k <= steps; k++) {
+            const [r0, r1] = [radius(k - 1), radius(k)];
+            z.push(z[k - 1] + ((integrand(r0) + integrand(r1)) * (r1 - r0)) / 2);
+            extent = Math.max(extent, rho(r1));
+        }
+        extent = Math.max(extent, z[steps] / 2);
+        const middle = z[steps] / 2;
+        const height = (r) => {
+            const t = Math.min((Math.log(r + a) - u0) / du, steps);
+            const k = Math.min(Math.floor(t), steps - 1);
+            return z[k] + (z[k + 1] - z[k]) * (t - k);
+        };
+        return (s) => {
+            const r = Math.min(Math.hypot(s[0], s[1]), 1) * half;
+            const theta = Math.atan2(s[1], s[0]);
+            // Image up is screen up; the surface opens away from the viewer, as the viewing sphere's rays do.
+            return [(rho(r) * Math.cos(theta)) / extent, (-rho(r) * Math.sin(theta)) / extent, (height(r) - middle) / extent];
+        };
+    };
+
     // -- Drawing helpers ---------------------------------------------------------------------------------------------
 
     const palette = (element) => {
@@ -250,16 +287,21 @@
         };
     };
 
-    const bindOrbit = (canvas, view, redraw, initial) => {
+    const bindOrbit = (canvas, view, redraw, initial, enabled = () => true) => {
         let last = null;
         canvas.addEventListener("pointerdown", (event) => {
+            if (!enabled()) {
+                return;
+            }
             last = [event.clientX, event.clientY];
+            view.dragged = false;
             canvas.setPointerCapture(event.pointerId);
         });
         canvas.addEventListener("pointermove", (event) => {
             if (!last) {
                 return;
             }
+            view.dragged = view.dragged || Math.hypot(event.clientX - last[0], event.clientY - last[1]) > 2;
             view.yaw += (event.clientX - last[0]) * 0.01;
             view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch - (event.clientY - last[1]) * 0.01));
             last = [event.clientX, event.clientY];
@@ -269,6 +311,9 @@
             canvas.addEventListener(name, () => (last = null));
         }
         canvas.addEventListener("dblclick", () => {
+            if (!enabled()) {
+                return;
+            }
             Object.assign(view, initial);
             redraw();
         });
@@ -397,6 +442,7 @@
         const panels = document.createElement("div");
         panels.className = "fovi-panels fovi-panels-stacked";
         const initialView = {yaw: -0.6, pitch: 0.35};
+        const initialManifoldView = {yaw: -0.5, pitch: 0.6};
         const cameras = Object.entries(cameraModels).map(([key, model]) => {
             const panel = document.createElement("figure");
             panel.className = "fovi-panel";
@@ -408,12 +454,13 @@
             const image = document.createElement("canvas");
             image.className = "fovi-canvas fovi-image";
             image.setAttribute("aria-label", `${model.label}: where the retina's samples land in the camera image.`);
+            const manifold = document.createElement("canvas");
+            manifold.className = "fovi-canvas fovi-manifold";
             const labels = document.createElement("div");
             labels.className = "fovi-panel-labels";
-            labels.innerHTML = "<span>Viewing sphere (drag to rotate)</span><span>Camera image</span>";
             const views = document.createElement("div");
             views.className = "fovi-views";
-            views.append(sphere, image);
+            views.append(sphere, image, manifold);
             const note = document.createElement("p");
             note.className = "fovi-panel-note";
             // Each camera has its own field of view; the retina spans it.
@@ -424,8 +471,9 @@
             panel.append(title, fovControl, views, labels, note);
             panels.append(panel);
             const view = {...initialView};
+            const manifoldView = {...initialManifoldView};
             // One camera shows at a time; each keeps its own field of view.
-            const camera = {key, model, panel, sphere, image, note, view, fov: model.fov.initial, fovInput, fovOutput};
+            const camera = {key, model, panel, sphere, image, manifold, labels, note, view, manifoldView, fov: model.fov.initial, fovInput, fovOutput};
             fovInput.addEventListener("input", () => {
                 camera.fov = Number(fovInput.value);
                 sync();
@@ -522,10 +570,79 @@
                     dotRadius,
                 }, colors);
                 drawImagePlane(camera.image, projected, valid, edge.map((d) => camera.model.project(d, f)), camera.model.project(gaze, f), dotRadius, colors);
+                drawManifold(camera, data, valid, dotRadius, colors);
                 camera.note.innerHTML = `${data.description}. Sample spacing: <strong>${data.centre.toPrecision(2)}°</strong> at the fixation, `
                     + `<strong>${data.edge.toPrecision(2)}°</strong> at the edge of the ${camera.fov}° field. `
                     + `${inside.toLocaleString("en-US")} of ${count.toLocaleString("en-US")} samples inside the image (${((100 * inside) / count).toFixed(0)}%).`;
             }
+        };
+
+        const manifoldCache = new Map();
+        const manifoldFor = (fov) => {
+            const a = Math.pow(10, state.logA);
+            const key = `${a}/${fov}`;
+            if (!manifoldCache.has(key)) {
+                manifoldCache.set(key, corticalManifold(fov, a));
+                if (manifoldCache.size > 4) {
+                    manifoldCache.delete(manifoldCache.keys().next().value);
+                }
+            }
+            return manifoldCache.get(key);
+        };
+
+        // The samples' own manifold: the warped grid's native N x N lattice, which keeps its 2D layout, or fovi's 3D
+        // cortical manifold for isotropic samples, which turns like the viewing sphere.
+        const drawManifold = (camera, data, valid, radius, colors) => {
+            const {ctx, w, h} = fitCanvas(camera.manifold);
+            const isotropic = state.style === "isotropic";
+            camera.labels.innerHTML = `<span>Viewing sphere (drag to rotate)</span><span>Camera image</span><span>${
+                isotropic ? "Cortical manifold, 3D (drag to rotate)" : "Native grid, 2D"}</span>`;
+            camera.manifold.classList.toggle("fovi-sphere", isotropic);
+            camera.manifold.setAttribute("aria-label", isotropic
+                ? `${camera.model.label}: the retina's samples on fovi's 3D cortical manifold. Drag to rotate; double-click to reset.`
+                : `${camera.model.label}: the retina's samples on their native 2D grid.`);
+            const marker = (p) => {
+                ctx.beginPath();
+                ctx.arc(p[0], p[1], 4.5, 0, TAU);
+                ctx.fillStyle = colors.surface;
+                ctx.fill();
+                ctx.strokeStyle = colors.accent;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            };
+            if (!isotropic) {
+                const scale = Math.min(w, h) * 0.4;
+                const map = ([x, y]) => [w / 2 + x * scale, h / 2 - y * scale];
+                ctx.fillStyle = colors.surface;
+                ctx.fillRect(w / 2 - scale, h / 2 - scale, 2 * scale, 2 * scale);
+                ctx.strokeStyle = colors.faint;
+                ctx.lineWidth = 1;
+                ctx.strokeRect(w / 2 - scale, h / 2 - scale, 2 * scale, 2 * scale);
+                // Cells outside the circular field are published as zeros.
+                dots(ctx, data.all.filter((s) => !s.valid).map((s) => map(s.native)), colors.faint, radius, 0.8);
+                dots(ctx, data.samples.filter((_, k) => !valid[k]).map((s) => map(s.native)), colors.muted, radius, 0.5);
+                dots(ctx, data.samples.filter((_, k) => valid[k]).map((s) => map(s.native)), colors.accent, radius, 0.75);
+                polyline(ctx, Array.from({length: 181}, (_, k) => map([Math.cos((k * TAU) / 180), Math.sin((k * TAU) / 180)])), colors.accent, 1.4);
+                marker(map([0, 0]));
+                return;
+            }
+            const surface = manifoldFor(camera.fov);
+            const project = sphereProjector(camera.manifoldView, w, h);
+            const segment = (points) => polyline(ctx, points.map((s) => project(surface(s))), colors.faint, 0.7);
+            // Rings a quarter of the cortical distance apart, w = log(1 + r / a), like the samples' own rings.
+            const a = Math.pow(10, state.logA);
+            const half = camera.fov / 2;
+            for (const ring of [0.25, 0.5, 0.75].map((q) => (a * (Math.pow(1 + half / a, q) - 1)) / half)) {
+                segment(Array.from({length: 121}, (_, k) => [ring * Math.cos((k * TAU) / 120), ring * Math.sin((k * TAU) / 120)]));
+            }
+            for (let k = 0; k < 12; k++) {
+                const angle = (k * TAU) / 12;
+                segment(Array.from({length: 41}, (_, t) => [(t / 40) * Math.cos(angle), (t / 40) * Math.sin(angle)]));
+            }
+            dots(ctx, data.samples.filter((_, k) => !valid[k]).map((s) => project(surface(s.s))), colors.muted, radius, 0.5);
+            dots(ctx, data.samples.filter((_, k) => valid[k]).map((s) => project(surface(s.s))), colors.accent, radius, 0.7);
+            polyline(ctx, Array.from({length: 181}, (_, k) => project(surface([Math.cos((k * TAU) / 180), Math.sin((k * TAU) / 180)]))), colors.accent, 1.6);
+            marker(project(surface([0, 0])));
         };
 
         const drawImagePlane = (canvas, projected, valid, edge, gaze, radius, colors) => {
@@ -601,6 +718,7 @@
             }
             for (const camera of cameras) {
                 Object.assign(camera.view, initialView);
+                Object.assign(camera.manifoldView, initialManifoldView);
                 camera.fov = camera.model.fov.initial;
                 camera.fovInput.value = camera.fov;
             }
@@ -608,6 +726,7 @@
         });
         for (const camera of cameras) {
             bindOrbit(camera.sphere, camera.view, redraw, initialView);
+            bindOrbit(camera.manifold, camera.manifoldView, redraw, initialManifoldView, () => state.style === "isotropic");
         }
         new ResizeObserver(() => redraw()).observe(panels);
         sync();
@@ -685,7 +804,11 @@
             panels.append(panel);
             return {panel, canvas};
         };
-        const nativeView = makePanel("Published grid (click a sample)", "The pooled grid and its photoreceptor grid in the published image layout. Click a pooled sample to select it.");
+        // The samples' own manifold: the published 2D grid, or fovi's 3D cortical manifold for isotropic samples.
+        const nativeView = makePanel("", "");
+        const initialManifoldView = {yaw: -0.5, pitch: 0.6};
+        const manifoldView = {...initialManifoldView};
+        const surface = corticalManifold(FOV, A);
         const fieldView = makePanel("Visual field (click a sample)", "Photoreceptor and pooled samples by visual angle. Click a pooled sample to select it.");
         const zoomView = makePanel("Around the selected sample", "The selected pooled sample's neighbourhood, enlarged.");
         const legend = document.createElement("p");
@@ -797,9 +920,54 @@
             const chosen = selection(layout);
             const members = new Set(chosen.members);
             const {unit} = chosen;
-            nativeView.panel.hidden = isotropic;
-            // Published-grid view: photoreceptor cells, pooled cell borders, and the window.
-            if (!isotropic) {
+            nativeView.panel.querySelector("figcaption").textContent = isotropic
+                ? "Cortical manifold, 3D (drag to rotate, click a sample)"
+                : "Published grid, 2D (click a sample)";
+            nativeView.canvas.classList.toggle("fovi-sphere", isotropic);
+            nativeView.canvas.setAttribute("aria-label", isotropic
+                ? "Photoreceptor and pooled samples on fovi's 3D cortical manifold. Drag to rotate, double-click to reset, and click a pooled sample to select it."
+                : "The pooled grid and its photoreceptor grid in the published image layout. Click a pooled sample to select it.");
+            if (isotropic) {
+                // Cortical-manifold view: geodesic pooling takes the nearest photoreceptors along this surface.
+                const {ctx, w, h} = fitCanvas(nativeView.canvas);
+                const project = sphereProjector(manifoldView, w, h);
+                const place = (s) => project(surface(s.s));
+                const dot = Math.max(0.8, Math.min(2.4, (Math.min(w, h) / 200) * Math.sqrt(1024 / highSamples.length) * 1.6));
+                const ring = (radius) => Array.from({length: 121}, (_, k) => place({s: [radius * Math.cos((k * TAU) / 120), radius * Math.sin((k * TAU) / 120)]}));
+                for (const q of [0.25, 0.5, 0.75]) {
+                    polyline(ctx, ring((A * (Math.pow(1 + FOV / 2 / A, q) - 1)) / (FOV / 2)), colors.faint, 0.7);
+                }
+                dots(ctx, highSamples.filter((s) => s.valid && !members.has(s)).map(place), colors.muted, dot, 0.55);
+                dots(ctx, lowSamples.filter((s) => s.valid).map(place), colors.accent, dot * 1.2, 0.85);
+                dots(ctx, chosen.members.map(place), colors.highlight, dot * 1.5, 1);
+                polyline(ctx, ring(1), colors.camera, 1.2);
+                const u = place(unit);
+                ctx.beginPath();
+                ctx.arc(u[0], u[1], dot * 1.2 + 4, 0, TAU);
+                ctx.strokeStyle = colors.accent;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                nativeView.canvas.onclick = (event) => {
+                    if (manifoldView.dragged) {
+                        return;
+                    }
+                    const box = nativeView.canvas.getBoundingClientRect();
+                    const x = event.clientX - box.left;
+                    const y = event.clientY - box.top;
+                    let best = null;
+                    lowSamples.forEach((s, index) => {
+                        const p = place(s);
+                        const d = Math.hypot(p[0] - x, p[1] - y);
+                        if (s.valid && (!best || d < best.d)) {
+                            best = {d, index};
+                        }
+                    });
+                    if (best) {
+                        choose({unit: best.index});
+                    }
+                };
+            } else {
+                // Published-grid view: photoreceptor cells, pooled cell borders, and the window.
                 const highRes = LOW * state.mult;
                 const {ctx, w, h} = fitCanvas(nativeView.canvas);
                 const size = Math.min(w, h) - 8;
@@ -965,8 +1133,10 @@
                 sync();
             });
         }
+        bindOrbit(nativeView.canvas, manifoldView, () => redraw(), initialManifoldView, () => state.style === "isotropic");
         reset.addEventListener("click", () => {
             Object.assign(state, defaults);
+            Object.assign(manifoldView, initialManifoldView);
             for (const [name, input] of Object.entries(inputs)) {
                 input.value = state[name];
             }
