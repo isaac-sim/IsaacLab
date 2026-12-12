@@ -2104,6 +2104,14 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             self._sim, self._env_ids, viewer, viewer.show_lidar_hits, self._logged_lidar_names
         )
 
+    def set_particles_visible(self, visible: bool) -> None:
+        """Show or hide the simulation particles, as the window's "Show Particles" control does.
+
+        Args:
+            visible: Whether the particles are drawn.
+        """
+        self._viewer.show_particles = visible
+
     def _render_frame(self) -> None:
         """Render one GL frame for the window or an on-demand capture."""
         viewer = self._viewer
