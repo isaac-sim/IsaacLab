@@ -258,7 +258,11 @@ def test_program_catalog_names_are_unique(catalog):
 def test_program_command_dispatches_to_packaged_script(command, command_name, program_name):
     """Program commands must forward all remaining arguments to the selected script."""
     with (
-        mock.patch.object(programs, "find_spec", side_effect=lambda name: object() if name == "isaacsim" else None),
+        mock.patch.object(
+            programs,
+            "find_spec",
+            side_effect=lambda name: object() if name in ("isaaclab_teleop", "websockets") else None,
+        ),
         mock.patch.object(programs, "run_program") as run_program,
     ):
         command([program_name, "--physics", "newton_mjwarp"])

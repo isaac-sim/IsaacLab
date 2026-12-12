@@ -187,7 +187,7 @@ and gamepad ones: :class:`~isaaclab_teleop.IsaacTeleopDevice` reads them from th
 window.
 
 Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow tasks load Isaac Sim's
-``lula`` library, and suction-gripper tasks run only on Isaac Sim PhysX.
+``lula`` library, and the Galbot suction task runs only on Isaac Sim PhysX.
 
 .. list-table::
    :header-rows: 1
@@ -241,14 +241,10 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
      - **Arm:** right-arm end-effector pose via RMPFlow.
        **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel``
-
-       **Requires Isaac Sim.** **CPU simulation only:** pass ``--device cpu`` for teleoperation.
      - Keyboard, SpaceMouse
      - **Arm:** relative IK end-effector control.
        **Suction:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel``
-
-       **Requires Isaac Sim.** **CPU simulation only:** pass ``--device cpu`` for teleoperation.
      - Keyboard, SpaceMouse
      - Same as long-suction UR10 above with a shorter suction cup.
    * - ``Isaac-Reach-Franka`` with ``presets=diffik``

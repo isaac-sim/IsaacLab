@@ -20,7 +20,7 @@ pytestmark = pytest.mark.unit
     ("entrypoint", "task"),
     [
         ("record_demos", "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow"),
-        ("teleop_se3_agent", "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel"),
+        ("teleop_se3_agent", "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow"),
     ],
 )
 def test_surface_gripper_workflows_keep_the_task_cpu_device(monkeypatch, tmp_path, entrypoint, task):

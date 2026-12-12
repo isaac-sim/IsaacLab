@@ -9,8 +9,9 @@ Utility to convert a MJCF into USD format.
 MuJoCo XML Format (MJCF) is an XML file format used in MuJoCo to describe all elements of a robot.
 For more information, see: http://www.mujoco.org/book/XMLreference.html
 
-This script uses the MJCF importer API (``isaacsim.asset.importer.mjcf``) from Isaac Sim or its standalone
-wheel to convert a MJCF asset into USD format. It is designed as a convenience script for command-line use.
+This script uses the MJCF importer API (``isaacsim.asset.importer.mjcf``) from its standalone
+wheel (the ``importers`` extra) to convert a MJCF asset into USD format. It is designed as a convenience script for
+command-line use.
 For more information on the MJCF importer, see the documentation for the extension:
 https://docs.isaacsim.omniverse.nvidia.com/latest/robot_setup/ext_isaacsim_asset_importer_mjcf.html
 
@@ -81,12 +82,13 @@ parser.add_argument(
 add_launcher_args(parser)
 args_cli = parser.parse_args()
 
-# Prefer kit-less: it skips Kit startup and the kitless visualizers can host the preview.
-args_cli.require_kit = not standalone_importers_available()
+if not standalone_importers_available():
+    raise SystemExit(
+        "The MJCF importer is not installed. Install the importers extra, for example:\n"
+        "  uv run --extra importers isaaclab -p scripts/tools/convert_mjcf.py <input> <output>"
+    )
 
-# Kit-less runs preview with Newton; Kit runs keep the default physics.
-if not args_cli.require_kit:
-    args_cli.physics = "newton_mjwarp"
+args_cli.physics = "newton_mjwarp"
 
 import os  # noqa: E402
 
