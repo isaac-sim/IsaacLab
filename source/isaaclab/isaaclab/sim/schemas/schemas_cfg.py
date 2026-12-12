@@ -131,8 +131,8 @@ class SchemaFragment:
     which applied schema, if any, it owns (:attr:`_usd_applied_schema`). The :attr:`func`
     field names the callable that applies the fragment to a prim; the default generic applier
     (:func:`~isaaclab.sim.schemas.apply_namespaced`) reads the metadata and writes each
-    non-``None`` field as ``<namespace>:<camelCase(field)>`` (or preserves the field name when
-    :attr:`_usd_camel_case` is false). Irregular APIs override :attr:`func` with a custom applier.
+    non-``None`` field as ``<namespace>:<camelCase(field)>``, or as ``<namespace>:<name>`` with the name given by
+    :attr:`_usd_attribute_format`. Irregular APIs override :attr:`func` with a custom applier.
 
     .. note::
         A fragment present in a spawner slot means its schema is applied. ``None`` fields are
@@ -140,10 +140,9 @@ class SchemaFragment:
 
     .. important::
         For fragments using :func:`~isaaclab.sim.schemas.apply_namespaced`, every dataclass field
-        other than :attr:`func` is authored in :attr:`_usd_namespace`, using :attr:`_usd_camel_case`
-        to select camelCase or the unchanged field name. Irregular schemas may use a custom applier for
-        value conversion. The PhysX tendon fragments are a narrow exception: their custom appliers
-        consume ``instance_names`` to address an existing
+        other than :attr:`func` is authored in :attr:`_usd_namespace`, named by :attr:`_usd_attribute_format`.
+        Irregular schemas may use a custom applier for value conversion. The PhysX tendon fragments are a
+        narrow exception: their custom appliers consume ``instance_names`` to address an existing
         multiple-apply schema instance and never author it. Do not add bookkeeping fields or treat
         multiple-apply behavior as a generic core-fragment convention.
     """
@@ -151,8 +150,11 @@ class SchemaFragment:
     # -- Class metadata (not dataclass fields) --
     _usd_namespace: ClassVar[str | None] = None
     _usd_applied_schema: ClassVar[str | None] = None
-    _usd_camel_case: ClassVar[bool] = True
-    """Convert field names to camelCase; set false for namespaces that use snake_case."""
+    _usd_attribute_format: ClassVar[str | None] = None
+    """Format string that turns a field name into its USD attribute name, e.g. ``"collider_{}"``.
+
+    ``None`` converts the field name to camelCase.
+    """
 
     func: Callable | str = "isaaclab.sim.schemas:apply_namespaced"
     """Callable (or its ``module:attr`` import string) that applies this fragment to a prim.

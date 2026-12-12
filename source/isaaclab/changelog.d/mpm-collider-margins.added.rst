@@ -1,2 +1,2 @@
-* Added :attr:`SchemaFragment._usd_camel_case <isaaclab.sim.schemas.SchemaFragment._usd_camel_case>` so the shared
-  schema writer can author snake_case namespaces without a custom applier.
+* Added :attr:`SchemaFragment._usd_attribute_format <isaaclab.sim.schemas.SchemaFragment._usd_attribute_format>` so
+  the shared schema writer can name attributes that are not the camelCase field name, without a custom applier.

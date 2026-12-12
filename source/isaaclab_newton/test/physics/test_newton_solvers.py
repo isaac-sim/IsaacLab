@@ -520,11 +520,9 @@ def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, de
     apply_collision_properties(
         f"{root_path}/.*/.*", [NewtonCollisionCfg(contact_margin=0.013, contact_gap=0.017)], stage=stage
     )
-    foot_cfg = MPMCollisionCfg(
-        collider_margin=0.02, collider_friction=0.3, collider_adhesion=250.0, collider_projection_threshold=0.004
-    )
+    foot_cfg = MPMCollisionCfg(margin=0.02, friction=0.3, adhesion=250.0, projection_threshold=0.004)
     apply_collision_properties(f"{root_path}/foot/.*", [foot_cfg], stage=stage)
-    toe_cfg = MPMCollisionCfg(collider_margin=0.0, collider_friction=0.0)
+    toe_cfg = MPMCollisionCfg(margin=0.0, friction=0.0)
     apply_collision_properties(f"{root_path}/foot/toe", [toe_cfg], stage=stage)
     # Unset fields must preserve the authored values and the shin's fallbacks to its rigid shape and Newton.
     apply_collision_properties(f"{root_path}/.*/.*", [MPMCollisionCfg()], stage=stage)
@@ -576,8 +574,8 @@ def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, de
     np.testing.assert_allclose(model.shape_gap.numpy(), 0.017)
     for name in names:
         for invalid in (-1.0, float("nan"), float("inf")):
-            with pytest.raises(ValueError, match=f"collider_{name} must be finite and non-negative"):
-                MPMCollisionCfg(**{f"collider_{name}": invalid}).validate()
+            with pytest.raises(ValueError, match=f"{name} must be finite and non-negative"):
+                MPMCollisionCfg(**{name: invalid}).validate()
 
 
 @pytest.mark.parametrize("project_outside", [True, False])

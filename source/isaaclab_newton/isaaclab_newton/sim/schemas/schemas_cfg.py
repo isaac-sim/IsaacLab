@@ -345,9 +345,12 @@ class NewtonCollisionCfg(CollisionFragment):
 class MPMCollisionCfg(CollisionFragment):
     """Per-shape MPM collider properties, authored before Newton imports and replicates the colliders.
 
-    Each field is written to ``newton:mpm:<field>`` and only affects MPM particles; rigid-body contacts are
-    unchanged. ``None`` leaves USD unchanged, so Newton's default applies; zero is an explicit value. Every value
-    must be finite and non-negative.
+    Each field is written to ``newton:mpm:collider_<field>`` and only affects MPM particles; rigid-body contacts
+    are unchanged. Every value must be finite and non-negative.
+
+    ``None`` writes nothing, like every other schema fragment, so an asset's authored value or Newton's own default
+    applies; each field documents that default. Newton marks "inherit" with a negative sentinel, which is not a
+    meaningful value to author, and zero is an explicit value, so ``None`` is the only default that changes nothing.
 
     Compose with :class:`NewtonCollisionCfg` in a spawner's ``collision_props`` slot, or target existing
     colliders with :func:`~isaaclab.sim.schemas.apply_collision_properties`. The builder carries these
@@ -355,23 +358,28 @@ class MPMCollisionCfg(CollisionFragment):
     """
 
     _usd_namespace: ClassVar[str | None] = "newton:mpm"
-    _usd_camel_case: ClassVar[bool] = False
+    _usd_attribute_format: ClassVar[str | None] = "collider_{}"
 
-    collider_margin: float | None = None
+    margin: float | None = None
     """Outward collision margin [m]. Unset, Newton uses the shape's rigid contact margin."""
 
-    collider_friction: float | None = None
+    friction: float | None = None
     """Coulomb friction coefficient. Unset, Newton uses the shape's friction and friction mode."""
 
-    collider_adhesion: float | None = None
+    adhesion: float | None = None
     """Adhesion [Pa]. Unset, Newton uses no adhesion."""
 
-    collider_projection_threshold: float | None = None
+    projection_threshold: float | None = None
     """Penetration [m] allowed before particles are projected out. Unset, Newton scales it with the voxel size."""
 
     def validate_config(self) -> None:
-        for name in ("collider_margin", "collider_friction", "collider_adhesion", "collider_projection_threshold"):
-            value = getattr(self, name)
+        values = {
+            "margin": self.margin,
+            "friction": self.friction,
+            "adhesion": self.adhesion,
+            "projection_threshold": self.projection_threshold,
+        }
+        for name, value in values.items():
             if value is not None and (not math.isfinite(value) or value < 0):
                 raise ValueError(f"MPMCollisionCfg.{name} must be finite and non-negative.")
 

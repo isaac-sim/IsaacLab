@@ -224,8 +224,8 @@ def apply_namespaced(cfg: schemas_cfg.SchemaFragment, prim_path: str, stage: Usd
     Reads :attr:`~isaaclab.sim.schemas.SchemaFragment._usd_namespace` /
     :attr:`~isaaclab.sim.schemas.SchemaFragment._usd_applied_schema` from the cfg's class. If the
     fragment owns an applied schema, it is applied (once). Each non-``None`` dataclass field is
-    written as ``<namespace>:<camelCase(field)>`` unless ``_usd_camel_case`` is false, which preserves
-    the field name; the ``func`` field is skipped. ``None`` fields are left unchanged on the prim (partial update).
+    written as ``<namespace>:<camelCase(field)>``, or with the name ``_usd_attribute_format`` gives it; the ``func``
+    field is skipped. ``None`` fields are left unchanged on the prim (partial update).
 
     Args:
         cfg: The fragment instance carrying ``_usd_namespace`` / ``_usd_applied_schema`` metadata.
@@ -258,7 +258,8 @@ def apply_namespaced(cfg: schemas_cfg.SchemaFragment, prim_path: str, stage: Usd
         value = getattr(cfg, f.name)
         if f.name in ("func", "mesh_approximation_name") or value is None:
             continue
-        name = to_camel_case(f.name, "cC") if cfg._usd_camel_case else f.name
+        fmt = cfg._usd_attribute_format
+        name = fmt.format(f.name) if fmt is not None else to_camel_case(f.name, "cC")
         safe_set_attribute_on_usd_prim(prim, f"{namespace}:{name}", value, camel_case=False)
     return True
 
