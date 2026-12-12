@@ -85,7 +85,6 @@ def sim():
                 integrator="implicitfast",
             ),
             num_substeps=2,
-            debug_mode=True,
         ),
     )
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:

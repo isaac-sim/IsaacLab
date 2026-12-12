@@ -5,8 +5,8 @@
 
 """Internal helpers for generating environment documentation from the Gym registry.
 
-These utilities collect RL-library entry points, preset selectors, workflow
-types, and inference-task mappings for each registered Isaac Lab task. They
+These utilities collect RL-library entry points, preset selectors, and
+inference-task mappings for each registered Isaac Lab task. They
 are used by :mod:`tools.update_environments_rst` to keep
 the environment browser in sync with the codebase.
 """
@@ -20,7 +20,6 @@ import json
 import multiprocessing
 import os
 import re
-from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
@@ -155,46 +154,12 @@ class EnvironmentDocRow:
     """One task row in the generated environment browser."""
 
     task_name: str
-    workflow: str
     rl_libraries: dict[str, list[str]]
     presets: dict[PresetTarget, list[str]] | None
-    supports_warp_frontend: bool = False
     pretrained_checkpoint_preset_compatibility: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # Each launchable selector combination carries the extras required by its resolved config.
     run_extras: dict[tuple[str | None, str | None, str | None], tuple[str, ...]] = field(default_factory=dict)
-    # None reuses all domain presets; an empty tuple allows only the default.
-    warp_presets: tuple[str, ...] | None = None
     training_checkpoint_libraries: tuple[str, ...] = ()
-
-
-def _supports_warp_frontend(
-    task_name: str,
-    workflow: str,
-    presets: dict[PresetTarget, list[str]] | None,
-    domain_preset: str | None = None,
-) -> bool:
-    """Return whether a task configuration can run through ``--frontend warp``."""
-    # MDP2 environments compile their own Warp step; the frontend builds manager-based and direct environments.
-    if workflow == "MDP2" or presets is None or "newton_mjwarp" not in presets.get(PresetTarget.PHYSICS, []):
-        return False
-
-    try:
-        from isaaclab_experimental.deprecated.envs.frontend import FrontendIncompatibleError, WarpFrontend
-
-        from isaaclab_tasks.utils import resolve_task_config
-
-        overrides = ("physics=newton_mjwarp",)
-        if domain_preset is not None:
-            overrides += (f"presets={domain_preset}",)
-        cfg, _ = resolve_task_config(task_name, "", overrides=overrides)
-        if workflow == "Direct":
-            try:
-                return WarpFrontend._resolve_direct_warp_class(task_name, cfg) is not None
-            except FrontendIncompatibleError:
-                return False
-        return WarpFrontend.check_compatibility(cfg) is None
-    except (ImportError, gym.error.Error):
-        return False
 
 
 def is_training_task(task_id: str) -> bool:
@@ -610,28 +575,6 @@ def _render_grid_row(cells: list[list[str]], widths: list[int], indent: str) -> 
     return output
 
 
-def get_workflow(entry_point: str | Callable[..., object]) -> str:
-    """Return the human-readable workflow label for a Gym entry point."""
-    if isinstance(entry_point, str) and "ManagerBasedRLEnv" in entry_point:
-        return "Manager Based"
-
-    env_creator = entry_point
-    if isinstance(entry_point, str):
-        with contextlib.suppress(ImportError, AttributeError, ValueError):
-            env_creator = gym.envs.registration.load_env_creator(entry_point)
-
-    if isinstance(env_creator, type):
-        from isaaclab_experimental.envs import MDP2Env
-
-        from isaaclab.envs import ManagerBasedRLEnv
-
-        if issubclass(env_creator, ManagerBasedRLEnv):
-            return "Manager Based"
-        if issubclass(env_creator, MDP2Env):
-            return "MDP2"
-    return "Direct"
-
-
 def _task_sort_key(row) -> tuple:
     """Order tasks by base name, then state before vision, then Direct before manager.
 
@@ -738,26 +681,13 @@ def collect_environment_doc_rows(
         if default_checkpoint_presets:
             checkpoint_preset_compatibility["*"] = default_checkpoint_presets
 
-        workflow = get_workflow(spec.entry_point)
-        supports_warp_frontend = _supports_warp_frontend(spec.id, workflow, preset_map)
-        warp_presets = None
-        if supports_warp_frontend and visible_domain_presets:
-            domain_presets = tuple(sorted(visible_domain_presets))
-            compatible_presets = tuple(
-                name for name in domain_presets if _supports_warp_frontend(spec.id, workflow, preset_map, name)
-            )
-            if compatible_presets != domain_presets:
-                warp_presets = compatible_presets
         rows.append(
             EnvironmentDocRow(
                 task_name=spec.id,
-                workflow=workflow,
                 rl_libraries=agents,
                 presets=preset_map,
-                supports_warp_frontend=supports_warp_frontend,
                 pretrained_checkpoint_preset_compatibility=checkpoint_preset_compatibility,
                 run_extras=run_extras,
-                warp_presets=warp_presets,
                 training_checkpoint_libraries=training_checkpoint_libraries,
             )
         )
@@ -765,38 +695,6 @@ def collect_environment_doc_rows(
     pool.shutdown()
     rows.sort(key=_task_sort_key)
     return rows
-
-
-def _render_list_table_cell(value: str, indent: str = "      ") -> str:
-    """Render one ``list-table`` cell, using a blank cell instead of a dash placeholder."""
-    if not value:
-        return f"{indent}-"
-    return f"{indent}- {value}"
-
-
-def render_comprehensive_list_table(rows: list[EnvironmentDocRow]) -> str:
-    """Render the comprehensive environment ``list-table`` block as RST."""
-    lines = [
-        ".. list-table::",
-        "    :widths: 22 12 30 36",
-        "",
-        "    * - **Task Name**",
-        "      - **Workflow**",
-        "      - **RL Library**",
-        "      - **Presets**",
-    ]
-
-    for row in rows:
-        lines.extend(
-            [
-                f"    * - {row.task_name}",
-                _render_list_table_cell(row.workflow),
-                _render_list_table_cell(format_rl_libraries(row.rl_libraries)),
-                _render_list_table_cell(format_presets_rst(row.presets)),
-            ]
-        )
-
-    return "\n".join(lines)
 
 
 def collect_environment_browser_preview_images(content: str) -> dict[str, str]:
@@ -847,14 +745,12 @@ def render_environment_browser_task_rows(
         default_algorithms = {"skrl": "MAPPO"} if "MAPPO" in row.rl_libraries.get("skrl", []) else {}
         optional_values = [
             preview_image,
-            row.supports_warp_frontend,
             row.pretrained_checkpoint_preset_compatibility,
             default_algorithms,
             {"|".join(name or "" for name in run): extras for run, extras in row.run_extras.items()},
-            row.warp_presets,
             row.training_checkpoint_libraries,
         ]
-        optional_defaults = ["", False, {}, {}, {}, None, ()]
+        optional_defaults = ["", {}, {}, {}, ()]
         last_value = next(
             (
                 index
