@@ -113,12 +113,14 @@ class RlGamesVecEnvWrapper(IVecEnv):
             clip_obs: The clipping value for observations.
             clip_actions: The clipping value for actions.
             obs_groups: The remapping from isaaclab observation to rl-games, default to None for backward compatible.
+                Missing ``"obs"`` defaults to ``["policy"]`` and missing ``"states"`` to no privileged groups.
             concate_obs_group: The boolean value indicates if input to rl-games network is dict or tensor. Default to
                 True for backward compatible.
 
         Raises:
             ValueError: The environment is not inherited from :class:`ManagerBasedRLEnv` or :class:`DirectRLEnv`.
             ValueError: If specified, the privileged observations (critic) are not of type :obj:`gym.spaces.Box`.
+            ValueError: If ``obs_groups`` has keys other than ``"obs"`` and ``"states"``.
         """
         check_env_type(env, allow_multi_agent=True)
         self.env = env
@@ -130,13 +132,23 @@ class RlGamesVecEnvWrapper(IVecEnv):
 
         # resolve the observation group
         self._concate_obs_groups = concate_obs_group
-        self._obs_groups = obs_groups
         if obs_groups is None:
             self._obs_groups = {"obs": ["policy"], "states": []}
             if not self.unwrapped.single_observation_space.get("policy"):
                 raise KeyError("Policy observation group is expected if no explicit groups is defined")
             if self.unwrapped.single_observation_space.get("critic"):
                 self._obs_groups["states"] = ["critic"]
+        else:
+            unknown_keys = set(obs_groups) - {"obs", "states"}
+            if unknown_keys:
+                raise ValueError(
+                    f"Unknown RL-Games observation group keys {sorted(unknown_keys)}. Expected 'obs' and 'states'."
+                )
+            # "obs" defaults to the policy group and "states" is only needed for asymmetric actor-critic
+            self._obs_groups = {
+                "obs": list(obs_groups.get("obs", ["policy"])),
+                "states": list(obs_groups.get("states", [])),
+            }
 
         if (
             self._concate_obs_groups
