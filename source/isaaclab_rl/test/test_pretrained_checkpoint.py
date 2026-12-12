@@ -84,8 +84,8 @@ def test_get_pretrained_checkpoint_agent_variant_qualifies_only_unpublished_agen
     ],
 )
 def test_get_pretrained_checkpoint_task_plays_the_migrated_task(
-    monkeypatch: pytest.MonkeyPatch, task_name: str, kwargs: dict, expected: str
-):
+    monkeypatch: pytest.MonkeyPatch, task_name: str, kwargs: dict[str, str], expected: str
+) -> None:
     """Test that an MDP2 task plays the checkpoints of the task it migrates unless its registration names another."""
     monkeypatch.setitem(gym.registry, "Isaac-Task", EnvSpec("Isaac-Task", entry_point="module:Env"))
     monkeypatch.setitem(gym.registry, task_name, EnvSpec(task_name, entry_point="module:Env", kwargs=kwargs))

@@ -207,7 +207,6 @@
         defaultAlgorithms,
         runExtras,
         trainingCheckpointLibraries,
-        // the task whose published checkpoints this one plays
         pretrainedCheckpointTask: pretrainedCheckpointTask || task,
     }));
 

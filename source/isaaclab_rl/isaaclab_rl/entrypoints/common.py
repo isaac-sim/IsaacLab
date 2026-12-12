@@ -587,8 +587,7 @@ def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, agent: s
 
     Args:
         library: RL library name.
-        task: Gym task id; namespaces are ignored. An MDP2 task plays the checkpoint of the task it migrates, as
-            :func:`~isaaclab_rl.utils.pretrained_checkpoint.get_pretrained_checkpoint_task` resolves it.
+        task: Gym task id; namespaces are ignored. An MDP2 task plays the checkpoint of the task it migrates.
         env_cfg: Resolved environment config used to identify the active backends.
         agent: Resolved agent configuration entry point. One other than the published configuration
             resolves to its own checkpoint.
@@ -626,8 +625,7 @@ def resolve_play_checkpoint(
         checkpoint: Local or Nucleus checkpoint path.
         framework: RL library name.
         task: Gym task id; namespaces are ignored for published lookups. An MDP2 task plays the checkpoint of the
-            task it migrates, as :func:`~isaaclab_rl.utils.pretrained_checkpoint.get_pretrained_checkpoint_task`
-            resolves it.
+            task it migrates.
         env_cfg: Resolved environment config used to identify the active backends.
         agent: Resolved agent configuration entry point. One other than the published configuration
             resolves to its own checkpoint. Requires :paramref:`env_cfg`.

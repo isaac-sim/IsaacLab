@@ -479,7 +479,7 @@ def test_environment_browser_rows_include_concrete_core_and_contributed_selector
     assert "const preserved = true;" in updated
 
 
-def test_environment_browser_rows_name_the_checkpoint_task_of_migrated_tasks():
+def test_environment_browser_rows_name_the_checkpoint_task_of_migrated_tasks() -> None:
     """An MDP2 row names the task whose published checkpoints it plays; other rows leave the field out."""
     rows = [
         EnvironmentDocRow(task_name="Isaac-Cartpole", rl_libraries={"rsl_rl": ["PPO"]}, presets=None),
