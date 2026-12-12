@@ -179,10 +179,13 @@ def _print_selector_help(action: str, backends: list[str]) -> None:
 
 
 def _run_backend(module_name: str, argv: list[str]) -> int | None:
-    """Run a backend module's ``run(argv)`` while isolating its command-line arguments."""
+    """Run a backend module's ``run(argv)`` while isolating its command-line arguments and PyTorch determinism."""
+    from isaaclab.utils.seed import preserve_torch_determinism
+
     module = importlib.import_module(module_name)
     original_argv = sys.argv
     try:
-        return module.run(argv)
+        with preserve_torch_determinism():
+            return module.run(argv)
     finally:
         sys.argv = original_argv
