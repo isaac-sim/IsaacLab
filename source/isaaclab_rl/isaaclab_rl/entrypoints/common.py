@@ -37,6 +37,7 @@ from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.dict import print_dict
 from isaaclab.utils.images import make_camera_output_grid, normalize_camera_output_for_display
 from isaaclab.utils.io import dump_yaml
+from isaaclab.utils.module import preserve_attribute
 
 logger = logging.getLogger(__name__)
 
@@ -52,27 +53,6 @@ _RENDERER_BACKEND_NAMES = {"newton_warp": "newton_renderer"}
 """
 Scoped global state.
 """
-
-
-@contextmanager
-def preserve_attribute(target: object, name: str) -> Iterator[None]:
-    """Restore an attribute after a scoped operation.
-
-    The attribute is deleted on exit when it did not exist before entering the context.
-
-    Args:
-        target: Object containing the attribute.
-        name: Name of the attribute to restore.
-    """
-    previous = getattr(target, name, _MISSING)
-    try:
-        yield
-    finally:
-        if previous is _MISSING:
-            if hasattr(target, name):
-                delattr(target, name)
-        else:
-            setattr(target, name, previous)
 
 
 @contextmanager

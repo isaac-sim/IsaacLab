@@ -3,8 +3,9 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 import os
+import tempfile
 
-from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_isaacsim.physics import PhysxCfg
 
 import isaaclab.envs.mdp as base_mdp
 import isaaclab.sim as sim_utils
@@ -25,7 +26,6 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR, retri
 
 from isaaclab_tasks.contrib import ISAACLAB_TELEOP_AVAILABLE
 
-from ..packing_table import configure_packing_table_collisions
 from . import mdp
 
 from isaaclab_assets.robots.unitree import G1_INSPIRE_FTP_CFG  # isort: skip
@@ -522,6 +522,9 @@ class PickPlaceG1InspireFTPEnvCfg(ManagerBasedRLEnvCfg):
     rewards = None
     curriculum = None
 
+    # Temporary directory for URDF files
+    temp_urdf_dir = tempfile.gettempdir()
+
     # Idle action to hold robot in default pose
     # Action format: [left arm pos (3), left arm quat (4), right arm pos (3), right arm quat (4),
     #                 left hand joint pos (12), right hand joint pos (12)]
@@ -576,16 +579,14 @@ class PickPlaceG1InspireFTPEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.dt = 1 / 120  # 120Hz
         self.sim.render_interval = 2
 
-        self.sim.physics = OvPhysxCfg(
+        self.sim.physics = PhysxCfg(
             gpu_found_lost_pairs_capacity=2**26,
             gpu_found_lost_aggregate_pairs_capacity=2**25,
         )
-        configure_packing_table_collisions(self.scene.packing_table, physx_offsets=True)
 
-        # Kinematics-only URDF exported once from the robot USD, so Pink IK does not need Isaac Sim to convert it.
-        self.actions.pink_ik_cfg.controller.urdf_path = os.path.join(
-            os.path.dirname(__file__), "assets", "G1_29dof_inspire_hand_kinematics.urdf"
-        )
+        # Defer USD→URDF conversion to controller initialization (requires Isaac Sim at runtime).
+        self.actions.pink_ik_cfg.controller.usd_path = self.scene.robot.spawn.usd_path
+        self.actions.pink_ik_cfg.controller.urdf_output_dir = self.temp_urdf_dir
 
         if ISAACLAB_TELEOP_AVAILABLE:
             from isaaclab_teleop import IsaacTeleopCfg, XrCfg

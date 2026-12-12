@@ -723,7 +723,7 @@ def test_run_backend_restores_sys_argv_after_training(monkeypatch) -> None:
         sys.argv = [sys.argv[0]] + argv
 
     module.run = run
-    monkeypatch.setattr(importlib, "import_module", lambda name: module)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
 
     original_argv = list(sys.argv)
     dispatch._run_backend("fake_train_backend", ["physics=newton_mjwarp"])

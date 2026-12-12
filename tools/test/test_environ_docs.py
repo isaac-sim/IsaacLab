@@ -45,23 +45,18 @@ from environ_docs import (  # noqa: E402
     ENVIRONMENT_BROWSER_TASKS_END_MARKER,
     ENVIRONMENT_BROWSER_TASKS_START_MARKER,
     EnvironmentDocRow,
-    _supports_warp_frontend,
     apply_rl_library_overrides,
     collect_environment_browser_preview_images,
     collect_environment_doc_rows,
     format_presets_rst,
     format_rl_libraries,
-    get_workflow,
     is_training_task,
     parse_rl_libraries_from_kwargs,
     patch_curated_environment_tables,
     patch_environment_browser_javascript,
     patch_environments_rst,
-    render_comprehensive_list_table,
     render_environment_browser_task_rows,
 )
-
-from isaaclab.envs import ManagerBasedRLEnv  # noqa: E402
 
 import isaaclab_tasks  # noqa: E402, F401
 from isaaclab_tasks.utils.hydra import PresetTarget  # noqa: E402
@@ -72,42 +67,6 @@ def test_is_training_task_filters_non_training_variants():
     assert not is_training_task("IsaacContrib-Assemble-Trocar-G129-Dex3-Eval")
     assert not is_training_task("Isaac-Repose-Cube-Shadow-Vision-Benchmark-Direct-v0")
     assert not is_training_task("Isaac-RenderBenchmark-Franka-Cabinet")
-
-
-def test_get_workflow_detects_custom_manager_based_subclass():
-    class CustomManagerBasedEnv(ManagerBasedRLEnv):
-        pass
-
-    assert get_workflow(CustomManagerBasedEnv) == "Manager Based"
-
-
-def test_mdp2_tasks_use_the_mdp2_workflow_without_the_warp_frontend():
-    import isaaclab_tasks_experimental  # noqa: F401
-
-    spec = gym.spec("Isaac-Cartpole-MDP2")
-    workflow = get_workflow(spec.entry_point)
-
-    assert workflow == "MDP2"
-    assert not _supports_warp_frontend(spec.id, workflow, {PresetTarget.PHYSICS: ["newton_mjwarp"]})
-
-
-def test_collect_environment_doc_rows_detects_custom_manager_based_subclasses():
-    specs = [
-        EnvSpec(
-            id="IsaacContrib-Franka-Pour",
-            entry_point="isaaclab_tasks.contrib.franka_pour.pour_env:FrankaPourEnv",
-            kwargs={"env_cfg_entry_point": "cfg:FrankaPourResetDatasetEnvCfg"},
-        ),
-        EnvSpec(
-            id="IsaacContrib-UR10-Particle-Push",
-            entry_point="isaaclab_tasks.contrib.ur10_particle_push.ur10_particle_push_env:UR10ParticlePushEnv",
-            kwargs={"env_cfg_entry_point": "cfg:UR10ParticlePushEnvCfg"},
-        ),
-    ]
-
-    rows = collect_environment_doc_rows(specs)
-
-    assert all(row.workflow == "Manager Based" for row in rows)
 
 
 def test_parse_rl_libraries_from_kwargs_handles_multi_agent_and_amp():
@@ -275,7 +234,6 @@ def test_collect_environment_doc_rows_from_mock_specs():
     rows = collect_environment_doc_rows(specs)
     assert len(rows) == 1
     assert rows[0].task_name == "Isaac-Cartpole-Direct"
-    assert rows[0].workflow == "Direct"
     assert "sb3" in rows[0].rl_libraries
 
 
@@ -303,25 +261,20 @@ def test_environment_browser_training_checkpoint_requirement(task_name, expected
     rendered = render_environment_browser_task_rows([row])
     browser_row = json.loads(rendered.splitlines()[1].strip().removesuffix(","))
 
-    assert (browser_row[11] if len(browser_row) > 11 else []) == expected_libraries
+    assert (browser_row[9] if len(browser_row) > 9 else []) == expected_libraries
 
 
-def test_franka_browser_presets_follow_frontend_and_publication_support():
-    """Holding remains selectable in Torch without advertising Warp support or an unpublished checkpoint."""
+def test_franka_browser_presets_follow_publication_support():
+    """Holding remains selectable without advertising an unpublished checkpoint."""
     spec = gym.spec("Isaac-Reach-Franka")
     kwargs = {key: value for key, value in spec.kwargs.items() if key != "pretrained_checkpoint_preset_compatibility"}
     kwargs["pretrained_checkpoint_training_presets"] = {"rsl_rl": ("hold",)}
     row = collect_environment_doc_rows([replace(spec, kwargs=kwargs)])[0]
     rendered = render_environment_browser_task_rows([row])
     browser_row = json.loads(rendered.splitlines()[1].strip().removesuffix(","))
-    torch_presets = browser_row[4].split(",")
-    warp_presets = browser_row[10] if len(browser_row) > 10 and browser_row[10] is not None else torch_presets
 
-    assert browser_row[6] is True
-    assert "hold" in torch_presets
-    assert "joint_pos" in warp_presets
-    assert "hold" not in warp_presets
-    assert "hold" not in browser_row[7].get("rsl_rl", ())
+    assert "hold" in browser_row[4].split(",")
+    assert "hold" not in browser_row[6].get("rsl_rl", ())
 
 
 @pytest.mark.parametrize(
@@ -343,7 +296,7 @@ def test_collect_environment_doc_rows_includes_required_extras(task_name: str, e
     row = collect_environment_doc_rows([gym.spec(task_name)])[0]
     rendered = render_environment_browser_task_rows([row])
     browser_row = json.loads(rendered.splitlines()[1].strip().removesuffix(","))
-    assert expected.items() <= browser_row[9].items()
+    assert expected.items() <= browser_row[8].items()
 
 
 def test_collect_environment_doc_rows_excludes_deprecated_task_aliases():
@@ -389,27 +342,6 @@ def test_format_rl_libraries_returns_empty_string_when_unavailable():
     assert format_rl_libraries({}) == ""
 
 
-def test_render_comprehensive_list_table_uses_blank_cells_for_missing_values():
-    table = render_comprehensive_list_table(
-        [
-            EnvironmentDocRow(
-                task_name="Isaac-Ant-v0",
-                workflow="Manager Based",
-                rl_libraries={},
-                presets=None,
-            )
-        ]
-    )
-    assert "Isaac-Ant-v0" in table
-    assert "      - -\n" not in table
-    assert "    * - Isaac-Ant-v0\n      - Manager Based" in table
-
-
-def test_render_comprehensive_list_table_uses_narrower_task_column_width():
-    table = render_comprehensive_list_table([])
-    assert ":widths: 22 12 30 36" in table
-
-
 def test_patch_environments_rst_replaces_marked_section():
     original = (
         "Header\n\n"
@@ -440,7 +372,6 @@ def test_patch_curated_environment_tables_synchronizes_concrete_presets():
     rows = [
         EnvironmentDocRow(
             task_name="Isaac-Cartpole",
-            workflow="Manager Based",
             rl_libraries={},
             presets={
                 PresetTarget.PHYSICS: ["newton_mjwarp", "ovphysx"],
@@ -463,19 +394,16 @@ def test_environment_browser_rows_include_concrete_core_and_contributed_selector
     rows = [
         EnvironmentDocRow(
             task_name="Isaac-Cartpole",
-            workflow="Manager Based",
             rl_libraries={"rsl_rl": ["PPO"], "skrl": ["PPO"]},
             presets={
                 PresetTarget.PHYSICS: ["newton_kamino", "newton_mjwarp"],
                 PresetTarget.RENDERER: ["ovrtx"],
                 PresetTarget.DOMAIN: ["rgb"],
             },
-            supports_warp_frontend=True,
             pretrained_checkpoint_preset_compatibility={"*": ("rgb",), "rsl_rl": ("depth",)},
         ),
         EnvironmentDocRow(
             task_name="IsaacContrib-Cartpole",
-            workflow="Manager Based",
             rl_libraries={"rsl_rl": ["PPO"]},
             presets={PresetTarget.PHYSICS: ["ovphysx"]},
         ),
@@ -505,7 +433,6 @@ def test_environment_browser_rows_include_concrete_core_and_contributed_selector
     assert '"IsaacContrib-Cartpole"' in updated
     assert '"ovphysx"' in updated
     assert '"tasks/classic/cartpole.jpg"' in updated
-    assert '"tasks/classic/cartpole.jpg", true' in updated
     assert '"*": ["rgb"]' in updated
     assert '"rsl_rl": ["depth"]' in updated
     assert updated.index('"Isaac-Cartpole"') < updated.index('"IsaacContrib-Cartpole"')
@@ -517,7 +444,6 @@ def test_environment_browser_rows_include_mappo_as_the_skrl_default():
     rows = [
         EnvironmentDocRow(
             task_name="Isaac-Multi-Agent-Direct",
-            workflow="Direct",
             rl_libraries={"skrl": ["IPPO", "MAPPO", "PPO"]},
             presets=None,
         )
@@ -525,7 +451,7 @@ def test_environment_browser_rows_include_mappo_as_the_skrl_default():
 
     rendered = render_environment_browser_task_rows(rows)
 
-    assert '["Isaac-Multi-Agent-Direct", "skrl", "", "", "", "", false, {}, {"skrl": "MAPPO"}]' in rendered
+    assert '["Isaac-Multi-Agent-Direct", "skrl", "", "", "", "", {}, {"skrl": "MAPPO"}]' in rendered
 
 
 def test_collect_environment_browser_preview_images_preserves_generated_assignments():
@@ -551,25 +477,3 @@ def test_patch_environment_browser_rejects_markers_around_non_generated_code():
 
     with pytest.raises(ValueError, match="only the generated taskRows array"):
         patch_environment_browser_javascript(original, "const taskRows = [];")
-
-
-def test_render_comprehensive_list_table_includes_header():
-    table = render_comprehensive_list_table(
-        [
-            collect_environment_doc_rows(
-                [
-                    EnvSpec(
-                        id="Isaac-Cartpole",
-                        entry_point="isaaclab.envs:ManagerBasedRLEnv",
-                        kwargs={
-                            "env_cfg_entry_point": "cfg:CartpoleEnvCfg",
-                            "rsl_rl_cfg_entry_point": "agents.rsl_rl_ppo_cfg:CartpolePPORunnerCfg",
-                        },
-                    )
-                ]
-            )[0]
-        ]
-    )
-    assert "**Task Name**" in table
-    assert "Isaac-Cartpole" in table
-    assert format_rl_libraries({"rsl_rl": ["PPO"]}) in table

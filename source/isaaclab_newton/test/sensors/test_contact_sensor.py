@@ -366,7 +366,7 @@ def test_horizontal_collision_detects_contact(device: str, use_mujoco_contacts: 
             ("xpbd", XPBDSolverCfg()),
             ("vbd", VBDSolverCfg()),
             ("kamino", KaminoPADMMSolverCfg()),
-            ("kamino_native", KaminoPADMMSolverCfg(use_collision_detector=True)),
+            ("kamino_moreau", KaminoPADMMSolverCfg(integrator="moreau")),
             ("steel", SteelSolverCfg()),
         )
     ],

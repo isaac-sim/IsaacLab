@@ -497,18 +497,19 @@ def _add_coffee_studio_lights(stage, parent: str) -> None:
 
 
 def _vertex_color_material(stage, path, color, *, roughness: float, opacity: float = 1.0):
-    """Use the native material spawner and connect the coffee colour primvar."""
+    """Use the native material spawner, coloured by the coffee colour primvar."""
     from pxr import Sdf, UsdShade
 
-    cfg = sim_utils.PreviewSurfaceCfg(diffuse_color=color, roughness=roughness, metallic=0.0, opacity=opacity)
+    cfg = sim_utils.PreviewSurfaceCfg(
+        diffuse_color=color,
+        diffuse_color_primvar="displayColor",
+        roughness=roughness,
+        metallic=0.0,
+        opacity=opacity,
+    )
     with sim_utils.use_stage(stage):
         shader = UsdShade.Shader(cfg.func(path, cfg))
     shader.CreateInput("ior", Sdf.ValueTypeNames.Float).Set(1.33)
-    reader = UsdShade.Shader.Define(stage, f"{path}/Colour")
-    reader.CreateIdAttr("UsdPrimvarReader_float3")
-    reader.CreateInput("varname", Sdf.ValueTypeNames.String).Set("displayColor")
-    reader.CreateOutput("result", Sdf.ValueTypeNames.Float3)
-    shader.GetInput("diffuseColor").ConnectToSource(reader.ConnectableAPI(), "result")
     return UsdShade.Material.Get(stage, path), shader
 
 

@@ -34,12 +34,12 @@ SUCTION_TOOL_ROTATION = (0.0, math.sqrt(0.5), 0.0, math.sqrt(0.5))
 """Rotation (x, y, z, w) that turns the suction pads' +Z axis onto the ``ee_link`` +X axis."""
 
 
-def _cube_spawn_cfg(color: tuple[float, float, float], rigid_props: list) -> sim_utils.CuboidCfg:
+def _cube_spawn_cfg(color: tuple[float, float, float], rigid_props: list[PhysxRigidBodyCfg]) -> sim_utils.CuboidCfg:
     """Return the spawn config of a 4.7 cm, 20 g stacking cube."""
     return sim_utils.CuboidCfg(
         size=(0.047, 0.047, 0.047),
         rigid_props=rigid_props,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.02),
+        mass_props=sim_utils.MassCfg(mass=0.02),
         collision_props=sim_utils.UsdPhysicsCollisionCfg(),
         physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=0.8, dynamic_friction=1.0),
         visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=color),
@@ -73,7 +73,7 @@ class EventCfgLongSuction:
         func=franka_stack_events.randomize_object_pose,
         mode="reset",
         params={
-            "pose_range": {"x": (0.4, 0.6), "y": (-0.10, 0.10), "z": (0.0235, 0.0235), "yaw": (-1.0, 1.0, 0)},
+            "pose_range": {"x": (0.4, 0.6), "y": (-0.10, 0.10), "z": (0.0203, 0.0203), "yaw": (-1.0, 1.0, 0)},
             "min_separation": 0.1,
             "asset_cfgs": [SceneEntityCfg("cube_1"), SceneEntityCfg("cube_2"), SceneEntityCfg("cube_3")],
         },
@@ -122,17 +122,17 @@ class UR10CubeStackEnvCfg(StackEnvCfg):
         # bounding-cube colliders Newton fits as a rotated box, so a block rests tilted and cannot be stacked.
         self.scene.cube_1 = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/Cube_1",
-            init_state=RigidObjectCfg.InitialStateCfg(pos=[0.4, 0.0, 0.0235], rot=[0, 0, 0, 1]),
+            init_state=RigidObjectCfg.InitialStateCfg(pos=[0.4, 0.0, 0.0203], rot=[0, 0, 0, 1]),
             spawn=_cube_spawn_cfg((0.0, 0.0, 1.0), self.cube_properties),
         )
         self.scene.cube_2 = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/Cube_2",
-            init_state=RigidObjectCfg.InitialStateCfg(pos=[0.55, 0.05, 0.0235], rot=[0, 0, 0, 1]),
+            init_state=RigidObjectCfg.InitialStateCfg(pos=[0.55, 0.05, 0.0203], rot=[0, 0, 0, 1]),
             spawn=_cube_spawn_cfg((1.0, 0.0, 0.0), self.cube_properties),
         )
         self.scene.cube_3 = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/Cube_3",
-            init_state=RigidObjectCfg.InitialStateCfg(pos=[0.60, -0.1, 0.0235], rot=[0, 0, 0, 1]),
+            init_state=RigidObjectCfg.InitialStateCfg(pos=[0.60, -0.1, 0.0203], rot=[0, 0, 0, 1]),
             spawn=_cube_spawn_cfg((0.0, 1.0, 0.0), self.cube_properties),
         )
 

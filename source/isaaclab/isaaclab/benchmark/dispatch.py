@@ -11,6 +11,7 @@ import argparse
 import importlib
 import sys
 import warnings
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 
 from ..app.logging_utils import configure_console_logging
@@ -58,9 +59,17 @@ def run_benchmark_request(request: BenchmarkRequest) -> BenchmarkResult:
     original_argv = sys.argv
     request_argv = _request_argv(request)
     sys.argv = [original_argv[0], *request_argv]
+    if request.workflow in _RL_WORKFLOW_MODULES:
+        # Import lazily: seed pulls in torch and warp, which the startup workflow times itself.
+        from isaaclab.utils.seed import preserve_torch_determinism
+
+        scope = preserve_torch_determinism()
+    else:
+        scope = nullcontext()
     try:
         try:
-            result = module.run(request_argv)
+            with scope:
+                result = module.run(request_argv)
         except SystemExit as exc:
             raise ValueError(f"Benchmark workflow {module_name!r} rejected the benchmark request") from exc
     finally:
@@ -137,8 +146,11 @@ def _run_rl_cli(workflow: str, argv: list[str] | None) -> int:
             return 0
         print(f"\n{workflow}: error: the following argument is required: --rl_library", file=sys.stderr)
         return 2
+    from isaaclab.utils.seed import preserve_torch_determinism
+
     module = importlib.import_module(backends[selected.rl_library])
-    module.run(backend_argv)
+    with preserve_torch_determinism():
+        module.run(backend_argv)
     return 0
 
 
