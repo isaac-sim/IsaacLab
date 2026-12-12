@@ -322,6 +322,52 @@ class randomize_visual_shape(ManagerTermBase):
         self._writer(self._sample((len(selected), self._writer.body_count)), selected)
 
 
+def randomize_mpm_material(
+    env: ManagerBasedEnv,
+    env_ids: torch.Tensor | slice | None,
+    asset_cfg: SceneEntityCfg,
+    parameter_ranges: dict[str, tuple[float, float]],
+    distribution: Literal["uniform", "log_uniform"] = "uniform",
+) -> None:
+    """Randomize material parameters of an MPM object, with one value per environment.
+
+    Each parameter is sampled once for every selected environment and written to all particles of the object in
+    that environment with :meth:`~isaaclab_newton.assets.MPMObject.set_material_index`. The particles keep their
+    positions and their deformation history, so the new material acts from the next physics step on.
+
+    Args:
+        env: The environment.
+        env_ids: The environments to randomize. None selects all environments.
+        asset_cfg: The MPM object.
+        parameter_ranges: Lower and upper bound of each parameter to randomize, by parameter name. The names are
+            the fields of :class:`~isaaclab_newton.sim.spawners.mpm.MPMParticleMaterialCfg` and the bounds are in
+            the units given there. ``"density"`` [kg/m^3] sets the particle masses and leaves kinematic particles
+            as they are.
+        distribution: How the values are drawn between the bounds. Defaults to ``"uniform"``; ``"log_uniform"``
+            suits parameters that span orders of magnitude, such as a Young's modulus, and needs positive bounds.
+
+    Raises:
+        TypeError: If the asset is not an MPM object.
+        ValueError: If the distribution is unknown, a lower bound exceeds its upper bound, a bound of a
+            log-uniform range is not positive, or a name is not a material parameter.
+    """
+    asset = env.scene[asset_cfg.name]
+    if not isinstance(asset, assets.MPMObject):
+        raise TypeError(f"randomize_mpm_material expects an MPM object, got {type(asset).__name__} '{asset_cfg.name}'.")
+    if distribution not in ("uniform", "log_uniform"):
+        raise ValueError(f"Unknown distribution {distribution!r}; expected 'uniform' or 'log_uniform'.")
+    for name, (low, high) in parameter_ranges.items():
+        if low > high or (distribution == "log_uniform" and low <= 0.0):
+            raise ValueError(f"Invalid {distribution} range for MPM material parameter {name!r}: {(low, high)}.")
+    env_ids = torch.arange(env.num_envs, device=env.device)[slice(None) if env_ids is None else env_ids]
+    sample = math_utils.sample_uniform if distribution == "uniform" else math_utils.sample_log_uniform
+    # one column gives all particles of an environment the same value
+    material = {
+        name: sample(low, high, (len(env_ids), 1), device=env.device) for name, (low, high) in parameter_ranges.items()
+    }
+    asset.set_material_index(material=material, env_ids=env_ids)
+
+
 def zero_final_obs_on_solver_fault(env: ManagerBasedRLEnv, env_ids: torch.Tensor | slice) -> None:
     """Zero complete terminal observation rows for solver-faulted worlds, including history.
 
