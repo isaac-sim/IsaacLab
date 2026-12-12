@@ -506,11 +506,23 @@ def _localize(path: str, lease: Callable[[], AssetLease], download_dir: str | No
             return lent(source) or lease().present(_fetch(source), _mirror_path(source), source)
         return _save(source, download_dir, force_download)
 
-    def localize(source: str) -> str:
+    def available_file(url: str) -> str:
+        # the fetch asks the server whether the file exists, so it is not asked beforehand
+        try:
+            return local_file(url)
+        except FileNotFoundError:
+            return ""
+        except RuntimeError:
+            # a file the server cannot be asked about and the cache does not hold stays a reference
+            if check_file_path(url):
+                raise
+            return ""
+
+    def localize(source: str, required: bool = True) -> str:
         if source in localized:
             return copy_path(source) if source in copies else localized[source]
         remote = _is_remote_path(source)
-        local_path = local_file(source)
+        local_path = local_file(source) if required else available_file(source)
         localized[source] = local_path
         if os.path.splitext(local_path)[1].lower() not in _USD_EXTENSIONS:
             return local_path
@@ -536,11 +548,13 @@ def _localize(path: str, lease: Callable[[], AssetLease], download_dir: str | No
             else:
                 if not _is_remote_path(dependency):
                     dependency = str(resolver.Resolve(identifier)) or identifier
-                exists = 2 if _is_remote_path(dependency) and lent(dependency) else check_file_path(dependency)
                 if ref.endswith(".mdl"):
+                    exists = 2 if _is_remote_path(dependency) and lent(dependency) else check_file_path(dependency)
                     # Keep native module names; anchor explicit paths to the source, not the local copy.
                     resolved = dependency if exists or identifier != ref else identifier
-                elif exists:
+                elif _is_remote_path(dependency):
+                    resolved = localize(dependency, required=False) or dependency
+                elif check_file_path(dependency):
                     resolved = localize(dependency)
                 else:
                     resolved = dependency

@@ -538,11 +538,15 @@ def test_a_file_the_server_deleted_is_not_served(isolated_cache, asset_server):
 
 
 def test_cached_files_stay_available_while_the_server_is_unreachable(isolated_cache, asset_server, tmp_path):
-    """While the server cannot be reached, cached files are served and others are missing; checks never download."""
+    """While the server cannot be reached, cached files are served and others are missing; checks never download.
+    A cached USD tree keeps the remote reference of a dependency the cache does not hold."""
+    from pxr import Usd
+
     (asset_server.directory / "warm.usda").write_text('#usda 1.0\ndef Xform "Warm" {}\n')
     (asset_server.directory / "cold.usda").write_text('#usda 1.0\ndef Xform "Cold" {}\n')
-    warm, cold = f"{asset_server.url}/warm.usda", f"{asset_server.url}/cold.usda"
-    assets_utils.retrieve_file_path(warm)
+    (asset_server.directory / "scene.usda").write_text("#usda 1.0\n(subLayers = [@./warm.usda@, @./later.usda@])\n")
+    warm, cold, scene = (f"{asset_server.url}/{name}.usda" for name in ("warm", "cold", "scene"))
+    assets_utils.retrieve_file_path(scene)
     assert assets_utils.check_file_path(cold) == 2
     assert asset_server.downloads("cold.usda") == 0
     # another server exposing the same path does not share the cached copy
@@ -557,6 +561,10 @@ def test_cached_files_stay_available_while_the_server_is_unreachable(isolated_ca
     assert assets_utils.check_file_path(f"{other.url}/warm.usda") == 0
     with pytest.raises(RuntimeError):
         assets_utils.retrieve_file_path(cold)
+    with assets_utils.lease_file_path(scene) as lease:
+        stage = Usd.Stage.Open(lease.path)
+        assert stage.GetPrimAtPath("/Warm").IsValid()
+        assert stage.GetRootLayer().subLayerPaths[1] == f"{asset_server.url}/later.usda"
 
 
 def test_concurrent_retrievals_download_a_file_once(isolated_cache, asset_server):
