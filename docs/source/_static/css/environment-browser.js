@@ -97,6 +97,7 @@
             ["IsaacContrib-Deploy-Reach-UR10e-ROS-Inference", "rsl_rl", "", "", "", "environment-previews/ur10e_reach.jpg", {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-DrLegs-HoldPose", "rsl_rl", "newton_kamino", "", "", "environment-previews/dr_legs.jpg", {}, {}, {"newton_kamino||": [], "||": []}],
             ["IsaacContrib-DrLegs-Walk", "rsl_rl", "newton_kamino", "", "", "environment-previews/dr_legs.jpg", {}, {}, {"newton_kamino||": [], "||": []}],
+            ["IsaacContrib-Excavation-MPM-BucketDrumRover", "", "", "", "", "environment-previews/bucket_drum_rover_mpm.jpg", {}, {}, {"||": []}],
             ["IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs", "", "", "", "", "environment-previews/gr1_exhaust_pipe.jpg", {}, {}, {"||": ["isaacsim"]}],
             ["IsaacContrib-Factory-GearMesh-Direct", "rl_games", "", "", "", "environment-previews/gear_mesh.jpg", {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-Factory-NutThread-Direct", "rl_games", "", "", "", "environment-previews/nut_thread.jpg", {}, {}, {"||": ["ovphysx"]}],
