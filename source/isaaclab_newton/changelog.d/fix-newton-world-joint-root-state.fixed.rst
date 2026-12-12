@@ -1,3 +1,3 @@
-* Fixed pose and velocity readings for world-jointed articulation roots and corrected root pose writes
-  to account for the joint coordinates and child-side anchor. Direct root velocity writes to these
-  articulations now warn and leave the joint-controlled velocity unchanged.
+* Fixed the root state of Newton articulations whose root link is jointed to the world: it now reports the
+  root link, and a root pose write moves the world joint's anchor so the root link reaches the pose at the
+  current joint coordinates.

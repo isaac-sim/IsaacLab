@@ -33,7 +33,6 @@ launch_test_simulation(SimulationCfg(physics=NewtonCfg()))
 
 import logging
 import sys
-import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -746,12 +745,9 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
             robot.update(sim.cfg.dt)
             torch.testing.assert_close(data.body_com_pose_w.torch[:, root], target)
 
-        written_velocity = torch.ones_like(expected_velocity)
-        for writer in (robot.write_root_com_velocity_to_sim_index, robot.write_root_link_velocity_to_sim_mask):
-            with pytest.raises(AssertionError, match="Shape mismatch"):
-                writer(root_velocity=written_velocity[:, :3])
-            with pytest.warns(UserWarning, match="Root velocity writes are ignored"):
-                writer(root_velocity=written_velocity)
+        # The root velocity follows the joint velocities, so a root velocity write leaves it unchanged.
+        robot.write_root_com_velocity_to_sim_index(root_velocity=torch.ones_like(expected_velocity))
+        robot.write_root_link_velocity_to_sim_mask(root_velocity=torch.ones_like(expected_velocity))
         torch.testing.assert_close(data.root_com_vel_w.torch, expected_velocity)
 
         scene = SimpleNamespace(
@@ -761,9 +757,7 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
             cable_objects={},
             deformable_objects={},
         )
-        with warnings.catch_warnings():
-            warnings.filterwarnings("error", message="Root velocity writes are ignored", category=UserWarning)
-            reset_scene_to_default(SimpleNamespace(scene=scene), env_ids=torch.tensor([1]))
+        reset_scene_to_default(SimpleNamespace(scene=scene), env_ids=torch.tensor([1]))
         robot.write_data_to_sim()
         sim.step()
         robot.update(sim.cfg.dt)

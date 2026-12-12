@@ -14,7 +14,7 @@ from isaaclab.assets.articulation.ordering_kernels import resolve_backend_index
 from isaaclab.utils.warp.index_kernel import IndexKernelDispatcher
 from isaaclab.utils.warp.math import scale_interval
 
-from ..kernels import get_com_pose_in_link_frame_func, pack_body_wrench_to_world
+from isaaclab_newton.assets.kernels import pack_body_wrench_to_world
 
 if TYPE_CHECKING:
     import torch
@@ -25,11 +25,10 @@ Articulation-specific warp functions.
 
 
 @wp.kernel
-def write_world_joint_root_pose(
-    pose: wp.array(dtype=wp.transformf),
+def place_world_joint_anchor(
     env_ids: wp.array(dtype=Any),
     env_mask: wp.array(dtype=wp.bool),
-    root_com_pos_b: wp.array2d(dtype=wp.vec3f),
+    root_link_pose_w: wp.array(dtype=wp.transformf),
     articulation_ids: wp.array2d(dtype=wp.int32),
     articulation_start: wp.array(dtype=wp.int32),
     joint_type: wp.array(dtype=wp.int32),
@@ -42,15 +41,12 @@ def write_world_joint_root_pose(
     joint_X_c: wp.array(dtype=wp.transformf),
     joint_X_p: wp.array(dtype=wp.transformf),
 ):
-    """Relocate the world anchor so the link reaches the target at its current joint coordinates."""
+    """Move each selected root joint's world anchor so its root link reaches the root link pose."""
     i = wp.tid()
     if env_mask and not env_mask[i]:
         return
     env_id = wp.int32(env_ids[i])
     joint_id = articulation_start[articulation_ids[env_id, 0]]
-    target = pose[i]
-    if root_com_pos_b:
-        target = get_com_pose_in_link_frame_func(target, root_com_pos_b[env_id, 0])
     motion, _ = eval_joint_motion(
         joint_type[joint_id],
         joint_q_start[joint_id],
@@ -61,11 +57,11 @@ def write_world_joint_root_pose(
         joint_qd,
         joint_axis,
     )
-    # Newton FK uses X_world_link = X_world_anchor * motion * inverse(X_link_anchor).
-    joint_X_p[joint_id] = target * joint_X_c[joint_id] * wp.transform_inverse(motion)
+    # Newton FK places the root link at joint_X_p * motion * inverse(joint_X_c).
+    joint_X_p[joint_id] = root_link_pose_w[env_id] * joint_X_c[joint_id] * wp.transform_inverse(motion)
 
 
-write_world_joint_root_pose_kernel = IndexKernelDispatcher(write_world_joint_root_pose, ("env_ids",)).select
+place_world_joint_anchor_kernel = IndexKernelDispatcher(place_world_joint_anchor, ("env_ids",)).select
 
 
 @wp.func

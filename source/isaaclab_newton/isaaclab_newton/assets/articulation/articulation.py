@@ -53,11 +53,6 @@ if TYPE_CHECKING:
 # import logger
 logger = logging.getLogger(__name__)
 
-_NON_FLOATING_ROOT_VELOCITY_WARNING = (
-    "Root velocity writes are ignored for non-floating Newton articulations. "
-    "For a movable world joint, use write_joint_velocity_to_sim_index or write_joint_velocity_to_sim_mask."
-)
-
 
 def _target_mode_from_gains(stiffness: float, damping: float) -> JointTargetMode:
     """Infer the Newton target mode for an implicit actuator's effective gains."""
@@ -99,10 +94,12 @@ class Articulation(BaseArticulation):
     An articulation is a collection of rigid bodies connected by joints. The joints can be either
     fixed or actuated. The joints can be of different types, such as revolute, prismatic, D-6, etc.
     However, the articulation class has currently been tested with revolute and prismatic joints.
-    The class supports both floating-base and fixed-base articulations. The type of articulation
-    is determined based on the root joint of the articulation. If the root joint is fixed, then
-    the articulation is considered a fixed-base system. Otherwise, it is considered a floating-base
-    system. This can be checked using the :attr:`Articulation.is_fixed_base` attribute.
+    The type of articulation is determined by its root joint. A fixed root joint makes a fixed-base
+    system, which :attr:`Articulation.is_fixed_base` reports, and a free root joint makes a floating-base
+    system. A root link jointed to the world by any other joint, such as the slider of a cart, is neither.
+    The root state always reports the root link. For a root that is not floating, a root pose write moves
+    the world joint's anchor so the root link reaches the pose at the current joint coordinates, and the
+    root velocity follows the joint velocities, so a root velocity write leaves it unchanged.
 
     For an asset to be considered an articulation, the root prim of the asset must have the
     `USD ArticulationRootAPI`_. This API is used to define the sub-tree of the articulation using
@@ -257,11 +254,6 @@ class Articulation(BaseArticulation):
     def is_fixed_base(self) -> bool:
         """Whether the articulation is a fixed-base or floating-base system."""
         return self.root_view.is_fixed_base
-
-    @property
-    def supports_root_velocity_write(self) -> bool:
-        """Whether this root has a floating velocity state that can be written directly."""
-        return self.root_view.is_floating_base
 
     @property
     def num_base_dofs(self) -> int:
@@ -700,9 +692,6 @@ class Articulation(BaseArticulation):
         .. note::
             May trigger per-environment FK recomputation and solver reset (Kamino) for the affected environments.
 
-        .. note::
-            For world-jointed roots, this moves the world anchor while preserving joint coordinates.
-
         .. tip::
             Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
             However, to allow graphed pipelines, the mask method must be used.
@@ -717,16 +706,15 @@ class Articulation(BaseArticulation):
         # resolve all indices
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_pose, (env_ids.shape[0],), wp.transformf, "root_pose")
+        wp.launch(
+            shared_kernels.set_root_link_pose_to_sim_index_kernel(env_ids),
+            dim=env_ids.shape[0],
+            inputs=[root_pose, env_ids],
+            outputs=[self.data._sim_bind_root_link_pose_w],
+            device=self.device,
+        )
         if not self.root_view.is_floating_base:
-            self._write_world_joint_root_pose(root_pose, env_ids=env_ids)
-        else:
-            wp.launch(
-                shared_kernels.set_root_link_pose_to_sim_index_kernel(env_ids),
-                dim=env_ids.shape[0],
-                inputs=[root_pose, env_ids],
-                outputs=[self.data._sim_bind_root_link_pose_w],
-                device=self.device,
-            )
+            self._place_world_joint_anchor(env_ids)
         # Let the data class handle the invalidation of the pose related properties.
         if not skip_forward:
             self.data._reset_pose()
@@ -749,9 +737,6 @@ class Articulation(BaseArticulation):
         .. note::
             May trigger per-environment FK recomputation and solver reset (Kamino) for the affected environments.
 
-        .. note::
-            For world-jointed roots, this moves the world anchor while preserving joint coordinates.
-
         .. tip::
             Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
             However, to allow graphed pipelines, the mask method must be used.
@@ -766,16 +751,15 @@ class Articulation(BaseArticulation):
         env_mask = self._resolve_mask(env_mask, self._ALL_ENV_MASK)
         self.assert_shape_and_dtype_mask(root_pose, (env_mask,), wp.transformf, "root_pose")
 
+        wp.launch(
+            shared_kernels.set_root_link_pose_to_sim_mask,
+            dim=root_pose.shape[0],
+            inputs=[root_pose, env_mask],
+            outputs=[self.data._sim_bind_root_link_pose_w],
+            device=self.device,
+        )
         if not self.root_view.is_floating_base:
-            self._write_world_joint_root_pose(root_pose, env_mask=env_mask)
-        else:
-            wp.launch(
-                shared_kernels.set_root_link_pose_to_sim_mask,
-                dim=root_pose.shape[0],
-                inputs=[root_pose, env_mask],
-                outputs=[self.data._sim_bind_root_link_pose_w],
-                device=self.device,
-            )
+            self._place_world_joint_anchor(self._ALL_INDICES, env_mask)
         # Let the data class handle the invalidation of the pose related properties.
         if not skip_forward:
             self.data._reset_pose()
@@ -800,9 +784,6 @@ class Articulation(BaseArticulation):
         .. note::
             May trigger per-environment FK recomputation and solver reset (Kamino) for the affected environments.
 
-        .. note::
-            For world-jointed roots, this moves the world anchor while preserving joint coordinates.
-
         .. tip::
             Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
             However, to allow graphed pipelines, the mask method must be used.
@@ -819,16 +800,15 @@ class Articulation(BaseArticulation):
         self.assert_shape_and_dtype(root_pose, (env_ids.shape[0],), wp.transformf, "root_pose")
         # Note: we are doing a single launch for faster performance. Prior versions would call
         # write_root_link_pose_to_sim after this.
+        wp.launch(
+            shared_kernels.set_root_com_pose_to_sim_index_kernel(env_ids),
+            dim=env_ids.shape[0],
+            inputs=[root_pose, self.data._sim_bind_body_com_pos_b, env_ids],
+            outputs=[self.data._sim_bind_root_link_pose_w],
+            device=self.device,
+        )
         if not self.root_view.is_floating_base:
-            self._write_world_joint_root_pose(root_pose, env_ids=env_ids, at_com=True)
-        else:
-            wp.launch(
-                shared_kernels.set_root_com_pose_to_sim_index_kernel(env_ids),
-                dim=env_ids.shape[0],
-                inputs=[root_pose, self.data._sim_bind_body_com_pos_b, env_ids],
-                outputs=[self.data._sim_bind_root_link_pose_w],
-                device=self.device,
-            )
+            self._place_world_joint_anchor(env_ids)
         # Let the data class handle the invalidation of the pose related properties.
         if not skip_forward:
             self.data._reset_pose()
@@ -853,9 +833,6 @@ class Articulation(BaseArticulation):
         .. note::
             May trigger per-environment FK recomputation and solver reset (Kamino) for the affected environments.
 
-        .. note::
-            For world-jointed roots, this moves the world anchor while preserving joint coordinates.
-
         .. tip::
             Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
             However, to allow graphed pipelines, the mask method must be used.
@@ -869,16 +846,15 @@ class Articulation(BaseArticulation):
         """
         env_mask = self._resolve_mask(env_mask, self._ALL_ENV_MASK)
         self.assert_shape_and_dtype_mask(root_pose, (env_mask,), wp.transformf, "root_pose")
+        wp.launch(
+            shared_kernels.set_root_com_pose_to_sim_mask,
+            dim=root_pose.shape[0],
+            inputs=[root_pose, self.data._sim_bind_body_com_pos_b, env_mask],
+            outputs=[self.data._sim_bind_root_link_pose_w],
+            device=self.device,
+        )
         if not self.root_view.is_floating_base:
-            self._write_world_joint_root_pose(root_pose, env_mask=env_mask, at_com=True)
-        else:
-            wp.launch(
-                shared_kernels.set_root_com_pose_to_sim_mask,
-                dim=root_pose.shape[0],
-                inputs=[root_pose, self.data._sim_bind_body_com_pos_b, env_mask],
-                outputs=[self.data._sim_bind_root_link_pose_w],
-                device=self.device,
-            )
+            self._place_world_joint_anchor(self._ALL_INDICES, env_mask)
         # Let the data class handle the invalidation of the pose related properties.
         if not skip_forward:
             self.data._reset_pose()
@@ -971,10 +947,6 @@ class Articulation(BaseArticulation):
         .. note::
             May trigger per-environment FK recomputation and solver reset (Kamino) for the affected environments.
 
-        .. note::
-            Non-floating roots ignore this write and emit a warning. For a movable world joint,
-            use the joint velocity API.
-
         .. tip::
             Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
             However, to allow graphed pipelines, the mask method must be used.
@@ -989,9 +961,6 @@ class Articulation(BaseArticulation):
         # resolve all indices
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
-        if not self.supports_root_velocity_write:
-            warnings.warn(_NON_FLOATING_ROOT_VELOCITY_WARNING, UserWarning, stacklevel=2)
-            return
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
@@ -1024,10 +993,6 @@ class Articulation(BaseArticulation):
         .. note::
             May trigger per-environment FK recomputation and solver reset (Kamino) for the affected environments.
 
-        .. note::
-            Non-floating roots ignore this write and emit a warning. For a movable world joint,
-            use the joint velocity API.
-
         .. tip::
             Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
             However, to allow graphed pipelines, the mask method must be used.
@@ -1041,9 +1006,6 @@ class Articulation(BaseArticulation):
         """
         env_mask = self._resolve_mask(env_mask, self._ALL_ENV_MASK)
         self.assert_shape_and_dtype_mask(root_velocity, (env_mask,), wp.spatial_vectorf, "root_velocity")
-        if not self.supports_root_velocity_write:
-            warnings.warn(_NON_FLOATING_ROOT_VELOCITY_WARNING, UserWarning, stacklevel=2)
-            return
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_mask,
             dim=root_velocity.shape[0],
@@ -1076,10 +1038,6 @@ class Articulation(BaseArticulation):
         .. note::
             May trigger per-environment FK recomputation and solver reset (Kamino) for the affected environments.
 
-        .. note::
-            Non-floating roots ignore this write and emit a warning. For a movable world joint,
-            use the joint velocity API.
-
         .. tip::
             Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
             However, to allow graphed pipelines, the mask method must be used.
@@ -1094,9 +1052,6 @@ class Articulation(BaseArticulation):
         # resolve all indices
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
-        if not self.supports_root_velocity_write:
-            warnings.warn(_NON_FLOATING_ROOT_VELOCITY_WARNING, UserWarning, stacklevel=2)
-            return
         # Note: we are doing a single launch for faster performance. Prior versions would do multiple launches.
         wp.launch(
             shared_kernels.set_root_link_velocity_to_sim_index_kernel(env_ids),
@@ -1136,10 +1091,6 @@ class Articulation(BaseArticulation):
         .. note::
             May trigger per-environment FK recomputation and solver reset (Kamino) for the affected environments.
 
-        .. note::
-            Non-floating roots ignore this write and emit a warning. For a movable world joint,
-            use the joint velocity API.
-
         .. tip::
             Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
             However, to allow graphed pipelines, the mask method must be used.
@@ -1153,9 +1104,6 @@ class Articulation(BaseArticulation):
         """
         env_mask = self._resolve_mask(env_mask, self._ALL_ENV_MASK)
         self.assert_shape_and_dtype_mask(root_velocity, (env_mask,), wp.spatial_vectorf, "root_velocity")
-        if not self.supports_root_velocity_write:
-            warnings.warn(_NON_FLOATING_ROOT_VELOCITY_WARNING, UserWarning, stacklevel=2)
-            return
         wp.launch(
             shared_kernels.set_root_link_velocity_to_sim_mask,
             dim=root_velocity.shape[0],
@@ -3643,26 +3591,17 @@ class Articulation(BaseArticulation):
         if self.num_spatial_tendons > 0:
             raise NotImplementedError("Spatial tendons are not supported yet.")
 
-    def _write_world_joint_root_pose(
-        self,
-        root_pose: torch.Tensor | wp.array,
-        *,
-        env_ids: torch.Tensor | wp.array | None = None,
-        env_mask: wp.array | None = None,
-        at_com: bool = False,
-    ) -> None:
-        """Write a link or COM pose by relocating the root joint's parent frame."""
+    def _place_world_joint_anchor(self, env_ids: wp.array | torch.Tensor, env_mask: wp.array | None = None) -> None:
+        """Move the world joint's anchor so the root link stays at its written pose at the current joint coordinates."""
         backend = self._backend_manager.backend
         model, state = backend.model, backend.state_0
-        env_ids = self._ALL_INDICES if env_ids is None else env_ids
         wp.launch(
-            articulation_kernels.write_world_joint_root_pose_kernel(env_ids),
-            dim=root_pose.shape[0],
+            articulation_kernels.place_world_joint_anchor_kernel(env_ids),
+            dim=env_ids.shape[0],
             inputs=[
-                root_pose,
                 env_ids,
                 env_mask,
-                self.data._root_com_pos_b if at_com else None,
+                self.data._sim_bind_root_link_pose_w,
                 self.root_view.articulation_ids,
                 model.articulation_start,
                 model.joint_type,
