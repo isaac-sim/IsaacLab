@@ -61,6 +61,7 @@ def _author_output(prim, prefix: str, cfg: OVRTXLidarCfg, ray_type: str, *, harm
     prim.CreateAttribute(f"{prefix}:rotPatternFiringResDeg", Sdf.ValueTypeNames.Float).Set(
         cfg.rot_pattern_firing_res_deg
     )
+    prim.CreateAttribute(f"{prefix}:returnProcessingMode", Sdf.ValueTypeNames.Token).Set(cfg.return_processing_mode)
 
 
 def _author_pattern(prim, prefix: str, cfg: OVRTXLidarCfg) -> None:

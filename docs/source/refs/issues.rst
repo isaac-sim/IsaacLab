@@ -184,8 +184,8 @@ geometry instead of their own.
 
 .. _known-issues-rtx-buffer-limit:
 
-Large RTX camera workloads can return black or corrupted images
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Large tiled render products can return invalid outputs (images or point clouds)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Affects:** The OVRTX renderer (``renderer=ovrtx``), independent of
 the physics backend.
@@ -214,6 +214,11 @@ distinct from the direct-lighting ``samples_per_pixel`` setting.
 If RTX image quality is not required, the Newton Warp and Newton OptiX renderers
 (``renderer=newton_warp`` or ``renderer=newton_optix``) do not render through Vulkan and are not
 subject to this limit.
+
+The same limit also applies to a waveform lidar. All lidars named in a tiled render product share
+a single Vulkan storage buffer which has a 4 GiB limit. The render will fail if it exceeds that
+limit. Each ray of a waveform lidar costs 2 KiB, so more rays per lidar leave room for fewer
+lidars per product.
 
 Using instanceable assets for markers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
