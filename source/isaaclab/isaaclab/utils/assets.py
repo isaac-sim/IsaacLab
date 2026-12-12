@@ -291,11 +291,10 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
 
     Remote files are served from the local asset cache, which checks a file against the server and downloads it only
     when it does not hold the server's version. Without a download directory, the returned file is borrowed until the
-    process or Kit exits: do not modify it, and copy it to change it. Later retrievals in the process reuse the
-    borrowed files without asking the server again, even when the server has changed or deleted them since. Use
-    :func:`lease_file_path` to release the files earlier. With a
-    download directory, remote files and rewritten USD layers are saved there as independent files that outlive the
-    process.
+    process exits: do not modify it, and copy it to change it. Later retrievals in the process reuse the borrowed files
+    without asking the server again, even when the server has changed or deleted them since. Use
+    :func:`lease_file_path` to release the files earlier. With a download directory, remote files and rewritten USD
+    layers are saved there as independent files that outlive the process.
 
     USD layers are localized in the bound resolver context without modifying authored files or
     raw downloads. Each retrieval resolves dependencies afresh while reusing downloaded files.
