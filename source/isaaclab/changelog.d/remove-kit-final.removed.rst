@@ -28,4 +28,7 @@
 * Removed the ``frametime_recorders`` argument of :class:`~isaaclab.benchmark.BaseIsaacLabBenchmark`, the
   ``enable_cameras``, ``experience`` and ``kit_args`` fields of :class:`~isaaclab.benchmark.BenchmarkLauncherConfig`
   and the Kit and Isaac Sim entries of the benchmark version metadata.
+* Removed :func:`~isaaclab.utils.has_kit`. Replication no longer adds
+  :class:`~isaaclab.cloner.UsdReplicateContext` on its own; list it in ``cloning_contexts`` to replicate spawned prims
+  on the USD stage.
 * Removed the ``tactile-sensor`` example from ``isaaclab example``. It ran on Isaac Sim PhysX.

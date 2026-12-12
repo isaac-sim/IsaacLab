@@ -57,9 +57,8 @@ class AssetBaseCfg:
 
     Entries are ``"module:ContextClass"`` references (or classes). If None, planning
     routes the asset to the active physics manager's clone context. An empty tuple
-    requests no explicit physics context.
-    :class:`~isaaclab.cloner.UsdReplicateContext` is still added automatically when ``spawn``
-    is set and Kit is available; listing it explicitly forces USD replication even without Kit.
+    requests no explicit physics context. List :class:`~isaaclab.cloner.UsdReplicateContext`
+    to replicate the spawned prims on the USD stage.
     """
 
     prim_path: str = MISSING

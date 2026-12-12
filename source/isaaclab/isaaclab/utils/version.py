@@ -8,34 +8,9 @@
 from __future__ import annotations
 
 import importlib.machinery
-import sys
 from importlib import metadata
 
 from packaging.version import Version
-
-
-def has_kit() -> bool:
-    """Check if Kit (Omniverse Kit) is available in the current environment.
-
-    Returns True when running inside an Omniverse Kit application (e.g. Isaac Sim).
-    Returns False in kitless mode (e.g. Newton physics backend without Kit).
-
-    Not cached with ``lru_cache`` because this may be called before the Kit launcher
-    finishes starting Kit, which would permanently lock in a ``False`` result.
-    The underlying ``get_app()`` call is cheap once the module is loaded.
-
-    This function deliberately avoids triggering a fresh ``import omni.kit.app``
-    when called before Kit has started. If ``omni.kit.app`` is not already present
-    in ``sys.modules``, Kit is not running and we return ``False`` immediately without
-    performing any import (which would be a forbidden side-effect during cfg-only loading).
-    """
-    mod = sys.modules.get("omni.kit.app")
-    if mod is None:
-        return False
-    try:
-        return mod.get_app() is not None
-    except Exception:
-        return False
 
 
 def standalone_importers_available() -> bool:
