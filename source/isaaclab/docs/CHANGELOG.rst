@@ -3,6 +3,86 @@ Changelog
 
 .. towncrier release notes start
 
+56.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`SchemaFragment._usd_attribute_format <isaaclab.sim.schemas.SchemaFragment._usd_attribute_format>` so
+  the shared schema writer can name attributes that are not the camelCase field name, without a custom applier.
+* Enabled ``--physics newton_steel`` playback in the NIST demo with explicit robot gravity compensation
+  and larger constraint buffers, and provisioned SDF collisions for every finite collider while preserving
+  authored part SDF settings.
+* Added :attr:`~isaaclab.sim.PreviewSurfaceCfg.diffuse_color_primvar` to color a preview surface from a primvar of
+  the bound geometry, such as ``"displayColor"`` for a mesh's vertex colors.
+* Added :func:`~isaaclab.utils.seed.preserve_torch_determinism` to restore the PyTorch determinism settings when a
+  run inside the caller's process returns.
+* Added ``isaaclab.utils.module.preserve_attribute``, moved from ``isaaclab_rl.entrypoints.common``, which still
+  exports it, so core utilities can restore scoped attributes.
+* Added :meth:`~isaaclab.assets.BaseArticulation.invalidate_state_mask` and
+  :meth:`~isaaclab.assets.BaseRigidObject.invalidate_state_mask`, which do the work that state writes skip with
+  ``skip_forward``, so that several writes can share it.
+* Added :class:`~isaaclab.envs.reset.BalancedStrataScore` and :class:`~isaaclab.envs.reset.BalancedStrataScoreCfg`,
+  a sampling score that balances the weighted scores it wraps over the axes of the entries' strata, a metric, such as
+  reset strategies and objects, by iterative proportional fitting inside CUDA graphs, with
+  :attr:`~isaaclab.envs.reset.BalancedStrataScore.stratum_probabilities`.
+* Added :meth:`~isaaclab.physics.PhysicsManager.supports_write_capture`, whether a CUDA graph can record the assets'
+  masked state writes, and :attr:`~isaaclab.renderers.BaseRenderer.is_graphable` and
+  :attr:`~isaaclab.renderers.BaseRenderer.is_reset_graphable`, whether it can record a renderer's renders and resets.
+* Added :func:`~isaaclab.envs.mdp.events.actuator_gain_groups` and
+  :func:`~isaaclab.envs.mdp.events.actuator_group_gains`, which resolve the actuator groups that have PD gains and
+  read each group's gains where it keeps them, for :class:`~isaaclab.envs.mdp.events.randomize_actuator_gains` and
+  its MDP2 counterpart.
+* Added :func:`~isaaclab.envs.mdp.events.get_backend_events`, which selects the physics backend's event
+  implementations from a simulation, for MDP1's backend-dispatched events and MDP2's.
+* Added :meth:`~isaaclab.sim.SimulationContext.close`, which closes a simulation, whether or not it is the current
+  one.
+
+Changed
+^^^^^^^
+
+* Changed :func:`~isaaclab.sim.schemas.apply_rigid_body_properties`,
+  :func:`~isaaclab.sim.schemas.apply_collision_properties` and :func:`~isaaclab.sim.schemas.apply_mass_properties`
+  to validate every fragment before authoring, so fragments passed to them directly are checked like fragments in a
+  validated spawner configuration.
+* Changed the Newton dependency from the ``1.9.0`` PyPI release to the Newton ``main`` commit with per-shape MPM
+  collider margin and friction (newton-physics/newton#5934).
+* **Breaking:** Changed :func:`~isaaclab.sim.utils.stage.close_stage` to close one stage, the current one by default
+  or the one it is given, where it cleared the stage cache and so closed the stages of every simulation. A simulation
+  now closes its own stage. To close every cached stage as before, call ``UsdUtils.StageCache.Get().Clear()``.
+* **Breaking:** Changed :class:`~isaaclab.sim.SimulationContext` to make each new context the current one, where it
+  raised while another existed, so that a process can hold several simulations and give each to its scene.
+  :meth:`~isaaclab.sim.SimulationContext.clear_instance` closes the current one.
+* Changed :class:`~isaaclab.sim.SimulationContext` to make a new stage when there is no current stage, or when the
+  current simulation is on it, where it took the first stage of the stage cache, such as one that a converter cached.
+* Changed the Newton dependency from the ``release-1.9`` Git commit to the ``1.9.0`` PyPI release.
+
+Removed
+^^^^^^^
+
+* Removed the ``arl-robot-1`` example program.
+
+Fixed
+^^^^^
+
+* Fixed slow spawning in the Newton dominoes example by resolving exact schema fragment targets directly
+  and skipping clone-template lookup for scenes containing only shared assets.
+* Fixed missing keyboard controls and terminal instructions in the pick-and-place demo when using the Newton visualizer.
+* Fixed :func:`~isaaclab.terrains.trimesh.mesh_terrains.repeated_objects_terrain` placing objects across the
+  terrain edge and onto the center platform. Object footprints now stay inside the terrain and clear of the
+  platform grown by its clearance about its center, instead of a keep-out that scaled the platform's world corners.
+* Fixed environment seeding turning PyTorch determinism off: :func:`~isaaclab.utils.seed.configure_seed` without
+  ``torch_deterministic`` no longer writes cuDNN or deterministic-algorithm settings, so ``--deterministic`` survives
+  every environment init and seeded reset. The training benchmarks now honor ``--deterministic`` for PyTorch, and
+  in-process benchmark runs through ``isaaclab.benchmark.run_benchmark`` or the benchmark CLI functions restore the
+  caller's settings when the run returns.
+* Fixed the deprecated ``random_choice`` warning of :class:`~isaaclab.sim.spawners.wrappers.MultiAssetSpawnerCfg`
+  firing for default configurations. ``random_choice`` now defaults to False on it and on
+  :class:`~isaaclab.sim.spawners.wrappers.MultiUsdFileCfg`, and setting it raises a :class:`FutureWarning`
+  during config validation. The field will be removed in 3.2.
+
+
 55.0.0 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~~
 
