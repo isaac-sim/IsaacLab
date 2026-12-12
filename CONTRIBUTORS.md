@@ -144,6 +144,7 @@ Guidelines for modifications:
 * Jiwen Cai
 * Johnson Sun
 * Juana Du
+* Junnosuke Kamohara
 * Kai Pei
 * Kaimeng Jiang
 * Kaixi Bao

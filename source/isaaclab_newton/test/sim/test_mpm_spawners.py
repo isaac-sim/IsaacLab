@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 newton = pytest.importorskip("newton")
-from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg, MPMPointsCfg
+from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg, MPMPointsCfg, ParticleSurfaceCfg
 from newton.solvers import SolverImplicitMPM
 
 from pxr import UsdGeom, UsdPhysics, UsdShade
@@ -108,6 +108,22 @@ def test_mpm_grid_authors_explicit_particles(stage, visible):
     assert len(points.GetPointsAttr().Get()) == 8
     assert len(points.GetPrim().GetAttribute("physics:masses").Get()) == 8
     assert bool(stage.GetPrimAtPath("/World/Media/Particles")) is visible
+
+
+def test_mpm_surface_setting_replaces_the_particle_cloud(stage):
+    """A spawner that asks for a surface authors no point cloud; the asset draws the surface instead."""
+    surface = ParticleSurfaceCfg(voxel_size=0.05, threshold=0.4, color=(0.1, 0.2, 0.3))
+    cfg = MPMGridCfg(
+        lower=(0.0, 0.0, 0.0),
+        upper=(0.2, 0.2, 0.2),
+        voxel_size=0.1,
+        particle_placement="cell_center",
+        visual_surface=surface,
+    )
+    cfg.func("/World/Media", cfg)
+
+    assert not stage.GetPrimAtPath("/World/Media/Particles")
+    assert stage.GetPrimAtPath("/World/Media/geometry/points")
 
 
 def test_mpm_config_imports_do_not_load_pxr():
