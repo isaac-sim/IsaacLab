@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+5.0.1 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Newton-family visualizers losing visualization marker meshes after a hard simulation reset rebinds the
+  viewer to a new model, which removed the Newton GL visualizer and ended teleoperation recording sessions.
+
+
 5.0.0 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~
 

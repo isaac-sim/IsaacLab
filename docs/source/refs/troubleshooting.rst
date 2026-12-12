@@ -53,9 +53,6 @@ install time. Most packages cannot be deselected at all.
        ``newton_mjwarp_nerd`` physics presets and the scripts under ``scripts/neural`` run.
        Select the ``newton-neural`` extra, for example
        ``uv run --extra newton-neural isaaclab train ...``. See :ref:`newton-neural-robot-dynamics`.
-   * - ``isaacsim``
-     - Isaac Sim itself, which is never installed implicitly. See
-       :ref:`troubleshooting-isaacsim-missing`.
 
 First check whether the package resolves in the uv-managed environment, from the
 repository root:
@@ -84,27 +81,6 @@ environment for your workflow.
    Using plain ``uv run`` or ``uv run --extra rlinf`` synchronizes against ``uv.lock``
    and can replace the GR00T-compatible versions. Use ``uv run --no-sync hf download ...``
    for model downloads in that environment as well.
-
-.. _troubleshooting-isaacsim-missing:
-
-Isaac Sim is not installed
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-``ModuleNotFoundError: No module named 'isaacsim'`` means a script that requires Isaac Sim
-was launched without it. Either install Isaac Sim:
-
-.. code-block:: bash
-
-   uv sync --extra isaacsim
-
-or run a Newton-based task, which does not need Kit:
-
-.. code-block:: bash
-
-   uv run isaaclab train --task Isaac-Cartpole physics=newton_mjwarp --visualizer newton_gl
-
-See :doc:`/source/isaaclab/quickstart` for the full list of ``physics=`` and ``renderer=``
-selectors and the extras each one requires.
 
 Dependency version conflicts during installation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -165,7 +141,7 @@ prompt when launching an Isaac Lab process:
 
       .. code:: bash
 
-          uv run --extra isaacsim --extra teleop isaaclab demo pick-and-place --kit_args "--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/ --/physics/omniPvdOutputEnabled=true"
+          uv run --extra teleop isaaclab demo pick-and-place --kit_args "--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/ --/physics/omniPvdOutputEnabled=true"
 
 
 GPU buffer capacity errors

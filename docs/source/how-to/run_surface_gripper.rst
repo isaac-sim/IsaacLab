@@ -187,7 +187,7 @@ To run the code and see the results, let's run the script from the terminal:
 
       .. code-block:: bash
 
-         uv run --extra isaacsim python scripts/tutorials/01_assets/run_surface_gripper.py --device cpu --viz newton
+         uv run python scripts/tutorials/01_assets/run_surface_gripper.py --device cpu --viz newton
 
 
 This command should open a stage with a ground plane, lights, and two pick-and-place robots.

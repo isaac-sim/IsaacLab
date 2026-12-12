@@ -3,6 +3,81 @@ Changelog
 
 .. towncrier release notes start
 
+23.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.kinematic_root_mode` to choose how kinematic root bodies
+  are exported to MuJoCo.
+* Added :class:`~isaaclab_newton.sim.schemas.MPMCollisionCfg` to author Newton's per-shape MPM collider margin,
+  friction, adhesion and projection threshold through collision properties. Newton imports and replicates these
+  attributes without changing rigid contact margin, gap or friction.
+* Added :attr:`~isaaclab_newton.physics.NewtonCfg.monitors` with
+  :class:`~isaaclab_newton.physics.MJWarpOverflowMonitorCfg`, which retains every substep's overflow flags on the
+  device, including inside CUDA graphs, and warns or raises at a configured interval.
+* Added :meth:`~isaaclab_newton.assets.Articulation.invalidate_state_mask` and
+  :meth:`~isaaclab_newton.assets.RigidObject.invalidate_state_mask`.
+* Added :meth:`~isaaclab_newton.physics.NewtonManager.supports_write_capture`, which is ``True``, and
+  :attr:`~isaaclab_newton.renderers.NewtonWarpRenderer.is_graphable`, which is ``True`` unless it ray traces with OptiX,
+  and :attr:`~isaaclab_newton.renderers.NewtonWarpRenderer.is_reset_graphable`, which is ``True``.
+* Added :func:`~isaaclab_newton.envs.mdp.events.rigid_body_material_bindings`, which binds the friction and
+  restitution of an asset's collision shapes in Newton's model for
+  :class:`~isaaclab_newton.envs.mdp.events.randomize_rigid_body_material`, and
+  :class:`~isaaclab_newton.envs.mdp.events.RigidBodyMaterialWriter`, which writes them in the masked worlds inside
+  CUDA graphs.
+
+Changed
+^^^^^^^
+
+* Changed MJWarp to export kinematic root bodies as MuJoCo mocap bodies by default, which removes their degrees of
+  freedom and weld constraints. Such a root can no longer become dynamic at runtime, and contacts see its velocity
+  only in friction. Set :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.kinematic_root_mode` to ``"weld"`` to keep
+  the previous behavior.
+* Changed the default :attr:`~isaaclab_newton.physics.KaminoSCCSolverCfg.integrator` of the Kamino solver configs
+  from ``"moreau"`` to ``"euler"``, which Kamino already ran: Newton 1.9 fell back to Euler whenever Newton's
+  collision pipeline supplied the contacts.
+* Changed Kamino solvers with the ``"moreau"`` integrator to own their Newton collision pipeline, built from
+  :attr:`~isaaclab_newton.physics.NewtonCfg.collision_cfg`, because Moreau-Jean detects contacts at the mid-point of
+  every step. :attr:`~isaaclab_newton.physics.NewtonCfg.collision_decimation` does not apply to them.
+* **Breaking:** Changed :class:`~isaaclab_newton.physics.NewtonSolver` construction to take a fifth argument,
+  ``collision_args``, with the :class:`~newton.CollisionPipeline` arguments of
+  :attr:`~isaaclab_newton.physics.NewtonCfg.collision_cfg`, so that a solver owning its pipeline can build it in
+  ``build``. Custom solvers that override ``__init__`` must accept and forward it.
+* **Breaking:** Changed ``NewtonSolver.check_step(debug)`` to ``check_step()`` for mandatory completion checks and
+  removed ``NewtonSolver.diagnostic_kinds`` and ``init_diagnostics``; custom solvers report optional diagnostics
+  through a :class:`~isaaclab_newton.physics.monitors.NewtonMonitor`.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated :attr:`~isaaclab_newton.physics.NewtonCfg.debug_mode`. Validation translates it into a warning MJWarp
+  overflow monitor when no monitors are configured. It no longer logs MJWarp iteration statistics or iteration-cap
+  warnings on any solver.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``use_collision_detector`` and ``collision_detector`` from the Kamino solver configs, and
+  ``KaminoCollisionDetectorCfg``, because Newton retired Kamino's internal collision detector. Kamino now
+  always takes contacts from Newton's collision pipeline; configure it with
+  :attr:`~isaaclab_newton.physics.NewtonCfg.collision_cfg`.
+* Removed ``NewtonManager.shares_materials`` and ``NewtonSolver.shares_materials``. Only Kamino's internal
+  detector shared one material table across environments, so material randomization is now always per
+  environment and shape.
+
+Fixed
+^^^^^
+
+* Fixed CUDA graph capture running a full garbage collection after every capture, which made each capture slower the
+  more objects the process held.
+* Fixed the Newton backend keeping the CUDA graph of its own step after an enclosing capture recorded the step, which
+  held the memory of a graph that nothing replays.
+* Fixed :class:`~isaaclab_newton.physics.NewtonManager` closing its backend through the current simulation instead of
+  its own.
+
+
 22.1.0 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -219,18 +219,6 @@ to emit, in environment order. Use ``uv run --no-sync`` to preserve the pins.
 H2 + Sharpa checkpoints and assets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The default H2 recipes use Isaac Sim PhysX and the Kit RTX renderer. Ensure Isaac
-Sim is installed in the same N1.7 environment (see :ref:`installation-method-uv`);
-the standalone ``ov`` extra does not provide Kit. For a fresh H2 setup, include
-``--extra isaacsim`` in Step 1, before installing the N1.7 dependency pins:
-
-.. code-block:: bash
-
-   uv sync --inexact --extra rlinf --extra video --extra ov --extra isaacsim
-
-If you add Isaac Sim after installing N1.7, reapply the N1.7 installation commands
-after synchronization so the model-specific pins are retained.
-
 The H2 examples use N1.7. Download the checkpoint for either task and the shared Cosmos backbone:
 
 .. code-block:: bash

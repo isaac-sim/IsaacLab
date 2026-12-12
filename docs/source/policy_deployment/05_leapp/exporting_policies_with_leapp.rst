@@ -54,7 +54,7 @@ Select extras the same way as ``isaaclab train``: add ``--extra leapp`` on every
 ``uv run``, and add the backend extra that matches your task. ``--extra`` makes the
 integration available; ``physics=...`` selects it for the task:
 
-- **Newton** (kitless): ``--extra leapp`` (no Isaac Sim extra)
+- **Newton**: ``--extra leapp``
 - **OV PhysX**: ``--extra ovphysx --extra leapp`` with ``physics=ovphysx``
 
 See :ref:`uv-run-training` and :ref:`installation-optional-extras` for the full

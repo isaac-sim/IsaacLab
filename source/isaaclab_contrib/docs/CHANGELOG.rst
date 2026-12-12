@@ -3,6 +3,30 @@ Changelog
 
 .. towncrier release notes start
 
+8.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added procedurally generated mountain-bike trail terrains, :class:`~isaaclab_contrib.terrains.TrailTerrainCfg`,
+  with twelve trail features, semantic vertex colors, and the ``TRAIL_TERRAINS_CFG`` generator configuration.
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_contrib.assets.Multirotor` to build on the OVPhysX articulation of ``isaaclab_ov``
+  instead of the Isaac Sim one, so it runs without Kit. The thrust wrench now goes through the instantaneous wrench
+  composer, so a wrench set on the permanent wrench composer is applied as well; before, it was ignored.
+
+Removed
+^^^^^^^
+
+* Removed the ``Multirotor`` asset, the ``Thruster`` actuator, the Lee geometric controllers, the ``ThrustAction``
+  and ``NavigationAction`` terms, and the ``isaaclab_contrib.actuators``, ``isaaclab_contrib.assets``,
+  ``isaaclab_contrib.controllers``, ``isaaclab_contrib.mdp`` and ``isaaclab_contrib.utils`` modules.
+
+
 7.1.1 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~
 

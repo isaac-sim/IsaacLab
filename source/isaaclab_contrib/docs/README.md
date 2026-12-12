@@ -285,14 +285,14 @@ A complete demonstration of TacSL tactile sensor is available:
 
 ```bash
 # Run the TacSL tactile sensor example with RGB and force field sensing
-uv run --extra isaacsim isaaclab example tactile-sensor \
+uv run isaaclab example tactile-sensor \
     --use_tactile_rgb \
     --use_tactile_ff \
     --num_envs 16 \
     --contact_object_type nut
 
 # Save visualization data
-uv run --extra isaacsim isaaclab example tactile-sensor \
+uv run isaaclab example tactile-sensor \
     --use_tactile_rgb \
     --use_tactile_ff \
     --save_viz \
