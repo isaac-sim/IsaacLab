@@ -85,27 +85,16 @@ End-of-replay termination:
     again. The USD stage is loaded only once.
 
 Stats output:
-    The wall-clock deltas between successive ``env.sim.render()`` calls
-    produced during the active window are recorded as a per-rendered-frame
-    interval series (N gated renders produce N-1 samples). Pre-START
-    render-only frames, warmup ticks, and post-quit render-only
-    spin-down are excluded so the numbers reflect the steady-state
-    replay workload rather than agent bookkeeping overhead. Per-run samples are summarised into mean / p50 / p90 /
-    p95 / p99 / min / max / stddev (under ``cpu_frame_time_ms``) plus
-    derived FPS metrics (under ``fps``). Both blocks are reported on
-    a **per-render** basis -- ``cpu_frame_time_ms`` is the wall time
-    between rendered frames and ``fps`` is the render rate, matching
-    what the simulator's HUD shows and what the headset wearer /
-    spectator actually perceives during real-time teleop. The two
-    blocks stay self-consistent: ``fps.mean`` equals ``1000 /
-    cpu_frame_time_ms.mean`` (harmonic mean of FPS = total frames /
-    total step time). Each interval is the wall-clock delta between
-    successive ``env.sim.render`` calls, so a run needs at least two
-    rendered frames during the active window to contribute.
-    OVXR owns rendering independently, so application render-call timing
-    statistics remain empty for OVXR replays. A replay without
-    ``--ovxr`` or a visualizer has no application render loop either; it
-    reports its outcome with the same empty timing statistics.
+    Every replay reports ``control_frame_time_ms``, measured between successive
+    completed control steps. OVXR replay also reports ``render_frame_time_ms``,
+    measured between successful submissions on the render worker during the
+    active replay window. Replays without OVXR leave that series empty.
+
+    The existing ``cpu_frame_time_ms`` and ``fps`` fields describe the cadence of
+    application render calls during active replay. Replays without an application
+    render loop leave those fields empty. Each timing series needs at least two
+    events to produce an interval. Per-run summaries include the mean, percentiles,
+    minimum, maximum, standard deviation, and sample count.
 
     Each active iteration also emits one ``GpuStatsProvider.sample()``
     call. The default :class:`NvmlGpuStatsProvider` snapshots GPU
@@ -176,6 +165,8 @@ Stats output:
               "fps": {  # per-render rate (matches simulator HUD)
                 "mean": ..., "min_instantaneous": ..., "max_instantaneous": ...
               },
+              "control_frame_time_ms": {<cpu_frame_time_ms shape>},
+              "render_frame_time_ms": {<cpu_frame_time_ms shape>},
               "gpu_stats": {
                 "backend": "nvml", "available": True,
                 "device_index": 0, "device_name": ..., "memory_total_mb": ...,
@@ -225,10 +216,12 @@ import os
 import signal
 import statistics
 import sys
+import threading
 import time
 from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -468,6 +461,32 @@ non-additive way (renamed / removed keys). Additive changes (new optional
 keys) do not require a bump."""
 
 
+class _SubmittedFrameTimings:
+    """Collect render-worker submission intervals during one replay."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._timestamps: list[float] | None = None
+
+    def start(self) -> None:
+        with self._lock:
+            self._timestamps = []
+
+    def record_submission(self) -> None:
+        with self._lock:
+            if self._timestamps is not None:
+                self._timestamps.append(time.perf_counter())
+
+    def finish(self, end_s: float | None) -> list[float]:
+        # Detach the buffer before calculating intervals so the render worker can continue.
+        with self._lock:
+            timestamps, self._timestamps = self._timestamps or [], None
+        if end_s is None:
+            return []
+        active = (timestamp for timestamp in timestamps if timestamp <= end_s)
+        return [(end - start) * 1000.0 for start, end in pairwise(active)]
+
+
 @dataclass
 class _RunStats:
     """Per-replay performance + outcome record.
@@ -487,6 +506,8 @@ class _RunStats:
 
     outcome: str = "incomplete"  # "success" | "failure" | "incomplete" | "timeout"
     active_frame_times_ms: list[float] = field(default_factory=list)
+    control_frame_times_ms: list[float] = field(default_factory=list)
+    render_frame_times_ms: list[float] = field(default_factory=list)
     active_iterations: int = 0
     rejected_action_frames: int = 0
     last_action_rejection: str | None = None
@@ -511,6 +532,8 @@ class _RunStats:
             "success_step_count": self.success_step_count,
             "cpu_frame_time_ms": _compute_frame_stats(self.active_frame_times_ms),
             "fps": _compute_fps_stats(self.active_frame_times_ms),
+            "control_frame_time_ms": _compute_frame_stats(self.control_frame_times_ms),
+            "render_frame_time_ms": _compute_frame_stats(self.render_frame_times_ms),
             "gpu_stats": self.gpu_stats,
             "input_exhausted": self.input_exhausted,
             "replay_complete": self.replay_complete,
@@ -519,7 +542,7 @@ class _RunStats:
 
 
 def _compute_frame_stats(samples_ms: list[float]) -> dict:
-    """Compute summary stats for a list of per-frame CPU times (in ms).
+    """Compute summary stats for a list of frame intervals (in ms).
 
     Uses :func:`statistics.quantiles` with ``n=100, method="inclusive"`` so
     the result is a stable in-process measurement with no numpy dependency.
@@ -1294,6 +1317,7 @@ def _run_single_replay(  # noqa: C901
     teleop_interface: "IsaacTeleopDevice",
     presentation: OvxrPresentation | None = None,
     recorded_hand_frames: int | None = None,
+    submitted_frame_timings: _SubmittedFrameTimings | None = None,
 ) -> _RunStats:
     """Run a single replay pass against ``env`` and return the per-run stats.
 
@@ -1324,6 +1348,7 @@ def _run_single_replay(  # noqa: C901
         recorded_hand_frames: With ``--require_hand_replay_data``, the capture's hand frame count from
             :func:`_count_recorded_hand_frames`: the run ends once that many frames were read, which
             requires synchronous retargeting. ``None`` disables that end.
+        submitted_frame_timings: OVXR render worker callback's timestamp collector, if configured.
     """
     stats = _RunStats(recorded_hand_frames=recorded_hand_frames)
 
@@ -1527,6 +1552,8 @@ def _run_single_replay(  # noqa: C901
                     iter_start_s = time.perf_counter()
                     if active_start_s is None:
                         active_start_s = iter_start_s
+                        if submitted_frame_timings is not None:
+                            submitted_frame_timings.start()
                     if recorded_hand_frames is not None:
                         # The first applied action has no predecessor and is not a change.
                         if previous_action is not None and not torch.equal(previous_action, action):
@@ -1538,7 +1565,10 @@ def _run_single_replay(  # noqa: C901
                         _, _, terminated, truncated, _ = env.step(actions)
                     finally:
                         sampling_active[0] = False
-                    last_active_end_s = time.perf_counter()
+                    step_end_s = time.perf_counter()
+                    if last_active_end_s is not None:
+                        stats.control_frame_times_ms.append((step_end_s - last_active_end_s) * 1000.0)
+                    last_active_end_s = step_end_s
                     stats.active_iterations += 1
                     if presentation is not None:
                         presentation.publish(env, changed=True)
@@ -1607,6 +1637,8 @@ def _run_single_replay(  # noqa: C901
     # the first active frame).
     if active_start_s is not None and last_active_end_s is not None:
         stats.active_duration_s = last_active_end_s - active_start_s
+    if submitted_frame_timings is not None:
+        stats.render_frame_times_ms = submitted_frame_timings.finish(last_active_end_s)
     stats.success_step_count = success_step_count
     stats.gpu_stats = gpu_stats_provider.summary()
     return stats
@@ -1730,6 +1762,7 @@ def _run_replay_batch(
     cloudxr_launcher = None
     teleop_interface = None
     presentation = None
+    submitted_frame_timings = None
     previous_handlers = {}
     shutting_down = False
     all_runs: list[_RunStats] = []
@@ -1753,6 +1786,8 @@ def _run_replay_batch(
                 application_name=f"isaaclab-ovxr-replay-{args_cli.task}",
                 camera_feeds=selected_cameras,
             )
+            submitted_frame_timings = _SubmittedFrameTimings()
+            presentation.session.set_frame_submitted_callback(submitted_frame_timings.record_submission)
 
             def request_shutdown(_signum, _frame):
                 nonlocal shutting_down
@@ -1805,6 +1840,7 @@ def _run_replay_batch(
                 teleop_interface=teleop_interface,
                 presentation=presentation,
                 recorded_hand_frames=recorded_hand_frames,
+                submitted_frame_timings=submitted_frame_timings,
             )
             all_runs.append(run_stats)
             print(f"Replay {run_idx + 1}/{args_cli.num_replays} outcome: {run_stats.outcome}")

@@ -11,6 +11,7 @@ are production code. These tests do not qualify MCAP motion.
 
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
@@ -198,7 +199,9 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
     monkeypatch.setattr(SimulationContext, "clear_instance", clear_context)
     handlers = {}
     reports = []
-    session = SimpleNamespace(shutdown_requested=False, request_shutdown=lambda: None)
+    session = SimpleNamespace(
+        shutdown_requested=False, request_shutdown=lambda: None, set_frame_submitted_callback=lambda _: None
+    )
 
     class Presentation:
         @classmethod
@@ -554,7 +557,33 @@ def test_unrendered_replay_reports_its_outcome(monkeypatch):
 
     stats = replay._run_single_replay(env, IsaacTeleopCfg(), None, run_index=1, total_runs=2, teleop_interface=Device())
     assert stats.active_iterations == 3
-    assert not stats.active_frame_times_ms
+    report = stats.to_dict(1)
+    assert report["control_frame_time_ms"]["n"] == 2
+    assert report["cpu_frame_time_ms"]["n"] == 0
+    assert report["render_frame_time_ms"]["n"] == 0
+
+
+def test_render_submissions_are_scoped_to_one_active_replay(monkeypatch):
+    """A warmup or late submission cannot skew the current or next replay's render intervals."""
+    from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
+
+    timestamp = 0.0
+    monkeypatch.setattr(replay, "time", SimpleNamespace(perf_counter=lambda: timestamp))
+    timings = replay._SubmittedFrameTimings()
+
+    with ThreadPoolExecutor(max_workers=1) as render_worker:
+        render_worker.submit(timings.record_submission).result(timeout=5.0)
+        timings.start()
+        for timestamp in (0.125, 0.250, 0.500):
+            render_worker.submit(timings.record_submission).result(timeout=5.0)
+        assert timings.finish(0.375) == [125.0]
+
+        timestamp = 0.625
+        render_worker.submit(timings.record_submission).result(timeout=5.0)
+        timings.start()
+        timestamp = 0.750
+        render_worker.submit(timings.record_submission).result(timeout=5.0)
+        assert timings.finish(1.0) == []
 
 
 def test_replay_renderer_startup_shares_the_cold_start_bound():

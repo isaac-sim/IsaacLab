@@ -1768,7 +1768,7 @@ wheels = [
 
 [[package]]
 name = "isaaccapture"
-version = "1.7.135"
+version = "1.8.186rc1"
 source = { registry = "https://pypi.nvidia.com/" }
 dependencies = [
     { name = "isaacteleop" },
@@ -1776,8 +1776,8 @@ dependencies = [
     { name = "pyyaml" },
 ]
 wheels = [
-    { url = "https://pypi.nvidia.com/isaaccapture/isaaccapture-1.7.135-cp312-cp312-manylinux_2_35_aarch64.whl", hash = "sha256:4b2b94410543258adc87915e038452ca8d7002515ffaf5e7b6a1829af7722807" },
-    { url = "https://pypi.nvidia.com/isaaccapture/isaaccapture-1.7.135-cp312-cp312-manylinux_2_35_x86_64.whl", hash = "sha256:064fae190fc99b3156c6b9f8fd4ce1fdc67f632d741111a4b3d31c7741861428" },
+    { url = "https://pypi.nvidia.com/isaaccapture/isaaccapture-1.8.186rc1-cp312-cp312-manylinux_2_35_aarch64.whl", hash = "sha256:b0f86d860e8ac2d3bf109b5d1b02a468cb5fb1c9796805830031b933e130fb33" },
+    { url = "https://pypi.nvidia.com/isaaccapture/isaaccapture-1.8.186rc1-cp312-cp312-manylinux_2_35_x86_64.whl", hash = "sha256:fd53212f925ddfe747ded336402a84d10bc5a77fa396ed8f4fd21f120cb42d5e" },
 ]
 
 [package.optional-dependencies]
@@ -1805,9 +1805,6 @@ retargeters = [
     { name = "scipy" },
     { name = "six" },
     { name = "torch" },
-]
-ui = [
-    { name = "imgui", extra = ["glfw"] },
 ]
 
 [[package]]
@@ -2002,7 +1999,8 @@ ovrtx = [
 ]
 ovxr = [
     { name = "dex-retargeting", marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
-    { name = "isaaccapture", extra = ["cloudxr", "desktop-mirror", "ovxr", "retargeters", "ui"], marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
+    { name = "imgui", extra = ["glfw"], marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
+    { name = "isaaccapture", extra = ["cloudxr", "desktop-mirror", "ovxr", "retargeters"], marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
     { name = "isaaclab-mimic", marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
     { name = "isaaclab-teleop", marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
     { name = "ovphysx", marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
@@ -2050,7 +2048,8 @@ skrl-jax = [
 ]
 teleop = [
     { name = "dex-retargeting", marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
-    { name = "isaaccapture", extra = ["cloudxr", "retargeters", "ui"], marker = "sys_platform != 'win32'" },
+    { name = "imgui", extra = ["glfw"], marker = "sys_platform != 'win32'" },
+    { name = "isaaccapture", extra = ["cloudxr", "retargeters"], marker = "sys_platform != 'win32'" },
     { name = "isaaclab-mimic" },
     { name = "isaaclab-teleop" },
 ]
@@ -2104,10 +2103,11 @@ requires-dist = [
     { name = "h5py", specifier = ">=3.15.0" },
     { name = "hf-xet", marker = "platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'x86_64'", specifier = ">=1.4.1,<2.0.0" },
     { name = "hydra-core", specifier = ">=1.4.0rc3" },
+    { name = "imgui", extras = ["glfw"], marker = "sys_platform == 'linux' and extra == 'teleop'", specifier = ">=2.0.0" },
     { name = "imgui-bundle", specifier = ">=1.92.5" },
     { name = "ipywidgets", marker = "extra == 'mimic'", specifier = ">=8.1.5" },
     { name = "isaaccapture", extras = ["ovxr", "desktop-mirror"], marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'ovxr'" },
-    { name = "isaaccapture", extras = ["retargeters", "ui", "cloudxr"], marker = "sys_platform == 'linux' and extra == 'teleop'", specifier = "==1.7.135" },
+    { name = "isaaccapture", extras = ["retargeters", "cloudxr"], marker = "sys_platform == 'linux' and extra == 'teleop'", specifier = "==1.8.186rc1" },
     { name = "isaaclab", editable = "source/isaaclab" },
     { name = "isaaclab-assets", editable = "source/isaaclab_assets" },
     { name = "isaaclab-contrib", editable = "source/isaaclab_contrib" },
@@ -2878,13 +2878,13 @@ wheels = [
 
 [[package]]
 name = "isaacteleop"
-version = "1!1.7.68a1"
+version = "1!1.8.186rc1"
 source = { registry = "https://pypi.nvidia.com/" }
 dependencies = [
     { name = "isaaccapture" },
 ]
 wheels = [
-    { url = "https://pypi.nvidia.com/isaacteleop/isaacteleop-1%211.7.68a1-py3-none-any.whl", hash = "sha256:68c4a09dbc72f0462d02961197b56a45918afc8b8a543b32777d7bf4ae47f28d" },
+    { url = "https://pypi.nvidia.com/isaacteleop/isaacteleop-1%211.8.186rc1-py3-none-any.whl", hash = "sha256:e3cb00c851ef8686d14b01508260bbbee10da8aa2598d5af9006c448a211f489" },
 ]
 
 [[package]]
