@@ -67,8 +67,8 @@ _SUPPORT_HAND_RAD = (
 )
 
 
-def main() -> int:
-    """Run the bounded physical cycle; return success only after extraction."""
+def main() -> None:
+    """Run the physical cycle for at most ``--max_steps`` steps and print its result."""
     from isaaclab.app import add_launcher_args
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -89,7 +89,7 @@ def main() -> int:
         value = getattr(args, name)
         if not math.isfinite(value) or value < 0.0:
             parser.error(f"--{name} must be finite and nonnegative")
-    return _run(args)
+    _run(args)
 
 
 @dataclass(frozen=True)
@@ -496,7 +496,7 @@ class CableCycleStateMachine:
         ).as_quat()
 
 
-def _run(args: argparse.Namespace) -> int:
+def _run(args: argparse.Namespace) -> None:
     import torch
 
     from isaaclab.app import launch_simulation
@@ -636,7 +636,6 @@ def _run(args: argparse.Namespace) -> int:
                 ),
                 flush=True,
             )
-            return 0 if success else 1
         finally:
             env.close()
 
@@ -661,4 +660,4 @@ def _pose(value: np.ndarray) -> np.ndarray:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
