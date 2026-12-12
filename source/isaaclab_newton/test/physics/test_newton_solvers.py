@@ -45,7 +45,7 @@ from newton import ModelBuilder
 from newton.solvers import SolverImplicitMPM, SolverMuJoCo, SolverXPBD
 
 from isaaclab.sim import SimulationContext
-from isaaclab.test.utils import test_devices
+from isaaclab.test.utils import DeviceScope, test_devices
 
 
 def test_solver_kwargs_include_configured_options_and_newton_deterministic_mode():
@@ -494,6 +494,89 @@ def test_mpm_solver_accepts_convex_hull_colliders():
 
     assert builder.shape_type[shape] == newton.GeoType.CONVEX_MESH
     assert isinstance(solver, SolverImplicitMPM)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, device):
+    """Collision fragments reach every cloned shape before solver preparation; rigid contacts stay independent."""
+    from isaaclab_newton.sim.schemas import MPMCollisionCfg, NewtonCollisionCfg
+
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    from isaaclab.sim.schemas import apply_collision_properties
+
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    UsdPhysics.Scene.Define(stage, "/physicsScene")
+    root_path = "/Sources/Robot"
+    for body, shapes in (("foot", ("sole", "toe")), ("shin", ("shape",))):
+        body_path = f"{root_path}/{body}"
+        UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, body_path).GetPrim())
+        for shape in shapes:
+            prim = UsdGeom.Cube.Define(stage, f"{body_path}/{shape}")
+            prim.CreateSizeAttr(0.1)
+            UsdPhysics.CollisionAPI.Apply(prim.GetPrim())
+    apply_collision_properties(
+        f"{root_path}/.*/.*", [NewtonCollisionCfg(contact_margin=0.013, contact_gap=0.017)], stage=stage
+    )
+    foot_cfg = MPMCollisionCfg(margin=0.02, friction=0.3, adhesion=250.0, projection_threshold=0.004)
+    apply_collision_properties(f"{root_path}/foot/.*", [foot_cfg], stage=stage)
+    toe_cfg = MPMCollisionCfg(margin=0.0, friction=0.0)
+    apply_collision_properties(f"{root_path}/foot/toe", [toe_cfg], stage=stage)
+    # Unset fields must preserve the authored values and the shin's fallbacks to its rigid shape and Newton.
+    apply_collision_properties(f"{root_path}/.*/.*", [MPMCollisionCfg()], stage=stage)
+
+    solver_cfg = MPMSolverCfg(max_iterations=2, voxel_size=0.05)
+    physics_cfg = NewtonCfg(solver_cfg=solver_cfg, load_visual_shapes=False)
+    sim = object.__new__(SimulationContext)
+    sim.stage = stage
+    sim.cfg = SimpleNamespace(physics=physics_cfg, physics_prim_path="/physicsScene", device=device)
+    sim.backend_manager, sim._backend_registry = NewtonManager(physics_cfg), []
+    sim.backend_manager._sim, sim.backend_manager._device = sim, device
+    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    builder, _ = newton_physics_replicate(
+        sim=sim,
+        sources=(root_path,),
+        destinations=("/World/envs/env_{}/Robot",),
+        env_ids=np.array([0, 1], dtype=np.int64),
+        mapping=np.ones((1, 2), dtype=np.bool_),
+    )
+    # Replication must produce complete collision properties, without any solver preparation.
+    names = ("margin", "friction", "adhesion", "projection_threshold")
+    for env_id in (0, 1):
+        for shape, expected in (("sole", (0.02, 0.3, 250.0, 0.004)), ("toe", (0.0, 0.0, 250.0, 0.004))):
+            index = builder.shape_label.index(f"/World/envs/env_{env_id}/Robot/foot/{shape}")
+            for name, value in zip(names, expected):
+                assert builder.custom_attributes[f"mpm:collider_{name}"].values[index].value == pytest.approx(value)
+    builder.add_particles(
+        pos=[(0.0, 0.0, 0.1)],
+        vel=[(0.0, 0.0, 0.0)],
+        mass=[0.01],
+        radius=[0.02],
+        custom_attributes=_MPM_PARTICLE_ATTRIBUTES,
+    )
+    model = builder.finalize(device=device)
+    solver = MPMSolver(solver_cfg, model, wp.DeterministicMode.NOT_GUARANTEED).native
+    assert len(solver.collider_body_index) == 4
+    shin_mu = model.shape_material_mu.numpy()[model.shape_label.index("/World/envs/env_0/Robot/shin/shape")]
+    for collider, body in enumerate(solver.collider_body_index.numpy()):
+        materials = {name: np.sort(values.numpy()) for name, values in solver.collider_materials(collider).items()}
+        if model.body_label[body].endswith("/foot"):
+            expected = {"margin": [0.0, 0.02], "friction": [0.0, 0.3], "adhesion": [250.0] * 2}
+            np.testing.assert_allclose(materials["projection_threshold"], [0.004] * 2)
+        else:
+            expected = {"margin": [0.013], "friction": [shin_mu], "adhesion": [0.0]}
+            assert materials["projection_threshold"][0] != pytest.approx(0.004)
+        for name, values in expected.items():
+            np.testing.assert_allclose(materials[name], values, err_msg=name)
+    np.testing.assert_allclose(model.shape_margin.numpy(), 0.013)
+    np.testing.assert_allclose(model.shape_gap.numpy(), 0.017)
+    for name in names:
+        for invalid in (-1.0, float("nan"), float("inf")):
+            # A direct call validates the fragment before writing, so the value never reaches USD.
+            with pytest.raises(ValueError, match=f"{name} must be finite and non-negative"):
+                apply_collision_properties(f"{root_path}/shin/shape", [MPMCollisionCfg(**{name: invalid})], stage=stage)
 
 
 @pytest.mark.parametrize("project_outside", [True, False])
