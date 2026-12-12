@@ -466,7 +466,6 @@ def _compose(kind: str, config: Mapping[str, str], below_cache: ovstorage.LayerB
         "cache_root": ovstorage.ConfigValue.string(str(directory / "blobs")),
         "state_root": ovstorage.ConfigValue.string(str(directory / "state")),
         "max_bytes": ovstorage.ConfigValue.int_(_MAX_CACHE_BYTES),
-        "warm_delegates": ovstorage.ConfigValue.bool_(True),
         # an asset the reachable server reports as missing is not served from the cache
         "lost_backing_fallback": ovstorage.ConfigValue.bool_(False),
     }
