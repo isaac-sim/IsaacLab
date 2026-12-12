@@ -354,7 +354,11 @@ def run(argv: list[str]) -> BenchmarkResult | None:
 
             env_t0 = time.perf_counter_ns()
             env = common.create_isaaclab_env(
-                args_cli.task, env_cfg, args_cli, convert_marl_to_single_agent=algorithm == "ppo"
+                args_cli.task,
+                env_cfg,
+                args_cli,
+                convert_marl_to_single_agent=algorithm == "ppo",
+                compute_final_obs=algorithm == "amp",
             )
             cleanup.callback(lambda: env.close())
             env_t1 = time.perf_counter_ns()

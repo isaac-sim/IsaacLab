@@ -38,7 +38,7 @@ class IsaacLabTorchRLWrapper(EnvBase):
 
     Isaac Lab resets finished environments inside :meth:`step` and returns the first observation of their new
     episodes. The ``"next"`` observation of a done transition is therefore taken from ``extras["final_obs"]``
-    when the environment captures it (``cfg.compute_final_obs=True``), which keeps value bootstrapping on
+    when the environment captures it (``compute_final_obs=True`` at construction), which keeps value bootstrapping on
     time-outs correct; otherwise it is NaN-filled following TorchRL's auto-reset convention. The ``"_reset"``
     requests TorchRL issues after a step with done environments (including the case where all of them
     finished) return the current observations without resetting again; only :meth:`reset` calls without a

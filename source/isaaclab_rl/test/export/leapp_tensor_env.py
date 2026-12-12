@@ -16,7 +16,15 @@ import warp as wp
 
 from isaaclab.assets.articulation import BaseArticulation, BaseArticulationData
 from isaaclab.envs import ManagerBasedRLEnv, mdp
-from isaaclab.managers import ActionManager, ObservationGroupCfg, ObservationManager, ObservationTermCfg, SceneEntityCfg
+from isaaclab.managers import (
+    ActionManager,
+    ObservationGroupCfg,
+    ObservationManager,
+    ObservationTermCfg,
+    RewardManager,
+    SceneEntityCfg,
+    TerminationManager,
+)
 from isaaclab.sensors.camera import CameraData
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.tensor_processors import TensorProcessorCfg, bias
@@ -37,7 +45,8 @@ class _JointData(_JointDataSemantics):
 
     @property
     def joint_pos(self) -> ProxyArray:
-        return ProxyArray(wp.from_torch(self.positions))
+        # A state read may return a snapshot rather than aliasing the simulator buffer.
+        return ProxyArray(wp.from_torch(self.positions.clone()))
 
     @property
     def joint_vel(self) -> ProxyArray:
@@ -105,6 +114,12 @@ class _TensorScene(dict):
         self.articulations = {"robot": robot}
         self.sensors = {"camera": camera}
 
+    def write_data_to_sim(self):
+        pass
+
+    def update(self, dt):
+        pass
+
 
 class _ActionCfg(dict):
     """ActionManager expects attribute access for its aggregate debug flag."""
@@ -117,9 +132,17 @@ class TensorManagerEnv(ManagerBasedRLEnv):
         self.cfg = cfg
         self._device = device
         self.spec = SimpleNamespace(id=task)
-        self.env = self  # ExportPatcher accepts a Gym wrapper whose inner env is unwrapped.
         self.render_mode = render_mode
-        self.sim = SimpleNamespace(is_playing=lambda: True)
+        self.sim = SimpleNamespace(is_playing=lambda: True, is_rendering=False, step=self._advance_physics)
+        self._sim_step_counter = 0
+        self.common_step_counter = 0
+        self.episode_length_buf = torch.zeros(1, dtype=torch.long, device=device)
+        self.extras = {}
+        self.video_recorders = []
+        self.command_manager = SimpleNamespace(compute=lambda dt: None)
+        self.event_manager = SimpleNamespace(active_terms=[])
+        self.reward_manager = RewardManager({}, self)
+        self.termination_manager = TerminationManager({}, self)
         self.scene = _TensorScene(width, device)
         self._generator = torch.Generator(device=device).manual_seed(17)
 
@@ -151,16 +174,18 @@ class TensorManagerEnv(ManagerBasedRLEnv):
         observations = {"policy": policy_group, "proprio": proprio_group, "vision": vision_group}
         if width == 10:
             observations["critic"] = critic_group
+        action_type = mdp.RelativeJointPositionActionCfg if width == 6 else mdp.JointPositionActionCfg
         action_cfg = _ActionCfg(
-            actions=mdp.JointPositionActionCfg(
+            actions=action_type(
                 joint_names=[".*"],
                 asset_name="robot",
-                use_default_offset=False,
                 scale=0.5,
                 offset=0.1,
                 clip={"joint_.*": (-0.5, 0.5)},
             )
         )
+        if width != 6:
+            action_cfg["actions"].use_default_offset = False
         self.action_manager = ActionManager(action_cfg, self)
         self.observation_manager = ObservationManager(observations, self)
         self.single_action_space = gym.spaces.Box(-np.inf, np.inf, (width,), dtype=np.float32)
@@ -200,13 +225,17 @@ class TensorManagerEnv(ManagerBasedRLEnv):
         self.obs_buf = self.observation_manager.compute(update_history=True)
         return self.obs_buf, {}
 
-    def step(self, actions):
-        self.action_manager.process_action(actions)
-        self.action_manager.apply_action()
+    def _advance_physics(self, render=False):
+        term = self.action_manager.get_term("actions")
+        if isinstance(term, mdp.RelativeJointPositionAction):
+            torch.testing.assert_close(
+                self.scene["robot"].targets[-1]["value"], self.scene["robot"].data.positions + term.processed_actions
+            )
         self.scene.pixels.random_(0, 256, generator=self._generator)
         self.scene["robot"].data.positions.add_(0.01)
-        self.obs_buf = self.observation_manager.compute(update_history=True)
-        return self.obs_buf, torch.zeros(1), torch.zeros(1, dtype=torch.bool), torch.zeros(1, dtype=torch.bool), {}
+
+    def step(self, actions):
+        return self.cfg.step_fn(self, actions)
 
     def close(self):
         pass

@@ -218,7 +218,6 @@ def test_env_follows_the_gym_interface_and_commits_resets(monkeypatch):
     """Steps follow the Gym interface, render when rendering is on, return the observations before resets, and the
     solver sees the reset joint state and the moved fixed base."""
     cfg = cartpole_cfg()
-    cfg.compute_final_obs = True
     cfg.task.events["shift_root"] = mdp2.Event(
         mdp2.Term(torch=shift_root_torch),
         inputs={"default_root_pose": robot.default_root_pose, "env_origins": mdp2.Entity("scene").env_origins},
@@ -228,7 +227,7 @@ def test_env_follows_the_gym_interface_and_commits_resets(monkeypatch):
     # A random seed (-1) reaches the MDP's streams: they start from the seed that was drawn.
     cfg.seed = -1
     monkeypatch.setattr(mdp2_env, "configure_seed", lambda seed: 123)
-    env = MDP2RLEnv(cfg)
+    env = MDP2RLEnv(cfg, compute_final_obs=True)
     try:
         assert torch.equal(env.state.rng.torch, rng.streams(123, env.mdp.streams, NUM_ENVS, env.device))
         robot_data = env.scene["robot"].data

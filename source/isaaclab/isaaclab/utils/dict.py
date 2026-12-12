@@ -17,7 +17,7 @@ from typing import Any
 import torch
 
 from .array import TENSOR_TYPE_CONVERSIONS, TENSOR_TYPES
-from .string import ResolvableString, callable_to_string, string_to_slice
+from .string import _CALLABLE_STR_RE, ResolvableString, callable_to_string, string_to_slice
 
 """
 Dictionary <-> Class operations.
@@ -165,16 +165,15 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
                     continue
                 value = tuple(merged_value) if isinstance(obj_mem, tuple) else merged_value
 
-            # -- 3) callable attribute → keep string lazily resolvable --------------
-            elif callable(obj_mem):
-                if isinstance(value, str):
-                    if not isinstance(value, ResolvableString):
-                        value = ResolvableString(value)
-                elif not callable(value):
-                    raise ValueError(
-                        f"[Config]: Incorrect type under namespace: {key_ns}."
-                        f" Expected callable or callable-string, Received: {type(value)}."
-                    )
+            # -- 3) callable references stay lazy, including fields whose default is None --------
+            elif isinstance(value, str) and (callable(obj_mem) or (obj_mem is None and _CALLABLE_STR_RE.match(value))):
+                if not isinstance(value, ResolvableString):
+                    value = ResolvableString(value)
+            elif callable(obj_mem) and not callable(value):
+                raise ValueError(
+                    f"[Config]: Incorrect type under namespace: {key_ns}."
+                    f" Expected callable or callable-string, Received: {type(value)}."
+                )
 
             # -- 3b) enum attribute → rebuild the member from its value ------------
             elif isinstance(obj_mem, Enum) and value is not None:

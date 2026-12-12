@@ -240,7 +240,13 @@ def run(argv: list[str]) -> BenchmarkResult | None:
 
             configure_rsl_rl_env_cfg(env_cfg, agent_cfg)
             env_t0 = time.perf_counter_ns()
-            env = common.create_isaaclab_env(args_cli.task, env_cfg, args_cli, convert_marl_to_single_agent=True)
+            env = common.create_isaaclab_env(
+                args_cli.task,
+                env_cfg,
+                args_cli,
+                convert_marl_to_single_agent=True,
+                compute_final_obs=agent_cfg.compute_final_obs,
+            )
             cleanup.callback(lambda: env.close())
             env_t1 = time.perf_counter_ns()
 

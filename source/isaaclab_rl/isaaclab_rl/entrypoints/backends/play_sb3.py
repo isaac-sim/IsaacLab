@@ -123,6 +123,7 @@ def run(argv: list[str]) -> None:
                 env_cfg,
                 args_cli,
                 convert_marl_to_single_agent=isinstance(env_cfg, DirectMARLEnvCfg),
+                compute_final_obs=True,
             )
             cleanup.callback(lambda: close_env(env))
             agent_cfg = process_sb3_cfg(agent_cfg, env.unwrapped.num_envs)

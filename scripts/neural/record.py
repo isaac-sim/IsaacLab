@@ -20,6 +20,7 @@ import warp as wp
 wp.config.enable_backward = False
 
 import torch
+from isaaclab_neural.record.recording import NeRDDynamicsRecorder, recording_step
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.envs import ManagerBasedRLEnv
@@ -35,6 +36,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--num_envs", type=int, default=4096)
     parser.add_argument("--num_frames", type=int, default=2048)
+    parser.add_argument("--shard_frames", type=int, default=256)
     parser.add_argument("--seed", type=int, default=0)
     add_launcher_args(parser)
     args, overrides = setup_preset_cli(parser, argv)
@@ -50,17 +52,31 @@ def main(argv: list[str] | None = None) -> None:
     )
     env_cfg.scene.num_envs = args.num_envs
     env_cfg.seed = args.seed
-    recorders = env_cfg.recorders
-    recorders.dataset_export_dir_path, recorders.dataset_filename = str(args.dataset.parent), args.dataset.name
-    recorders.dynamics.contact_bodies, recorders.dynamics.prediction = model_cfg.contact_bodies, model_cfg.prediction
+    env_cfg.step_fn = recording_step
     with launch_simulation(env_cfg, args):
         env = ManagerBasedRLEnv(env_cfg)
-        capture = env.recorder_manager.get_term("dynamics")
+        capture = NeRDDynamicsRecorder(
+            env,
+            args.dataset,
+            contact_bodies=model_cfg.contact_bodies,
+            prediction=model_cfg.prediction,
+            shard_frames=args.shard_frames,
+        )
         try:
             action = torch.zeros(env.num_envs, env.action_manager.total_action_dim, device=env.device)
             env.reset()
+            capture.reset(None)
             for _ in range(args.num_frames):
-                env.step(action)
+                capture.record_pre_step()
+                _, _, terminated, truncated, _ = env.step(action)
+                capture.record_post_step()
+                reset = terminated | truncated
+                if env.sim.consume_reset_request():
+                    reset.fill_(True)
+                env_ids = reset.nonzero(as_tuple=False).squeeze(-1)
+                if len(env_ids):
+                    env.reset(env_ids=env_ids)
+                    capture.reset(env_ids)
             capture.close()
             dump_yaml(str(args.dataset / "params" / "env.yaml"), env_cfg)
         except BaseException:

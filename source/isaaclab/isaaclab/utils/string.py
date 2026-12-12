@@ -14,6 +14,10 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import Any
 
+_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+_CALLABLE_STR_RE = re.compile(rf"^(?:\{{DIR\}}|{_NAME})(?:\.{_NAME})*:{_NAME}(?:\.{_NAME})*$")
+"""Matches ``module.path:Callable`` or ``{DIR}.module:Callable``; the callable part may be dotted."""
+
 """
 String formatting.
 """
