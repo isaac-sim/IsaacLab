@@ -574,8 +574,9 @@ def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, de
     np.testing.assert_allclose(model.shape_gap.numpy(), 0.017)
     for name in names:
         for invalid in (-1.0, float("nan"), float("inf")):
+            # A direct call validates the fragment before writing, so the value never reaches USD.
             with pytest.raises(ValueError, match=f"{name} must be finite and non-negative"):
-                MPMCollisionCfg(**{name: invalid}).validate()
+                apply_collision_properties(f"{root_path}/shin/shape", [MPMCollisionCfg(**{name: invalid})], stage=stage)
 
 
 @pytest.mark.parametrize("project_outside", [True, False])

@@ -345,6 +345,9 @@ class NewtonCollisionCfg(CollisionFragment):
 class MPMCollisionCfg(CollisionFragment):
     """Per-shape MPM collider properties, authored before Newton imports and replicates the colliders.
 
+    Newton reads these attributes when it builds the model; values authored afterwards are ignored by the running
+    solver.
+
     Each field is written to ``newton:mpm:collider_<field>`` and only affects MPM particles; rigid-body contacts
     are unchanged. Every value must be finite and non-negative.
 

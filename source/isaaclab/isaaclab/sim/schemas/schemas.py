@@ -634,10 +634,13 @@ def _apply_api_fragments(
     """Dispatch fragments to every matched prim carrying ``api``, the family's implicit anchor.
 
     Shared by the rigid-body, collision and mass writers: an empty fragment list is a no-op that
-    returns True, ``create_if_missing`` applies ``api`` to matched prims lacking it, zero targets
-    warn and return False, and per-target results are aggregated so a failure is never masked.
+    returns True, every fragment is validated before anything is authored, ``create_if_missing`` applies
+    ``api`` to matched prims lacking it, zero targets warn and return False, and per-target results are
+    aggregated so a failure is never masked.
     """
     fragments = list(fragments)
+    for cfg in fragments:
+        cfg.validate()
     if stage is None:
         stage = get_current_stage()
     if not fragments:
