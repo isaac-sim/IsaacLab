@@ -639,8 +639,7 @@ What the contract varies runs by what each sample changes, not by operator type,
   under ``~/.cache/isaaclab/usd_layouts`` by the digests of the contract and the scene, so an edited file is solved
   again and an unchanged one is not. They are the shared reset states of the ``layout`` event, a
   :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states`: every reset draws one inside the step's CUDA graph,
-  ``mdp.get_reset_states(env.state, "events.layout")`` pins chosen layouts in an evaluation, and a sampler with
-  success scores favours the layouts a policy fails on. Bodies that the contract does not move return to their
+  and ``mdp.get_reset_states(env.state, "events.layout")`` pins chosen layouts in an evaluation. Bodies that the contract does not move return to their
   authored pose, as all of them do in a file without a contract.
 - **Physical properties** that ``attribute`` operators write to rigid bodies (``physics:mass``) are drawn per world at
   startup with the contract's keyed draws: world ``i`` gets what any executor of the contract draws for environment
