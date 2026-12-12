@@ -7,8 +7,10 @@ __all__ = [
     "MPMObject",
     "MPMObjectCfg",
     "MPMObjectData",
+    "ParticleCacheCfg",
+    "StreamingCfg",
 ]
 
 from .mpm_object import MPMObject
-from .mpm_object_cfg import MPMObjectCfg
+from .mpm_object_cfg import MPMObjectCfg, ParticleCacheCfg, StreamingCfg
 from .mpm_object_data import MPMObjectData

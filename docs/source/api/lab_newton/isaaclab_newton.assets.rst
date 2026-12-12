@@ -20,6 +20,8 @@
     MPMObject
     MPMObjectCfg
     MPMObjectData
+    StreamingCfg
+    ParticleCacheCfg
 
 .. currentmodule:: isaaclab_newton.assets
 
@@ -118,4 +120,12 @@ MPM Object
   :members:
   :inherited-members:
   :show-inheritance:
+  :exclude-members: __init__
+
+.. autoclass:: StreamingCfg
+  :members:
+  :exclude-members: __init__
+
+.. autoclass:: ParticleCacheCfg
+  :members:
   :exclude-members: __init__
