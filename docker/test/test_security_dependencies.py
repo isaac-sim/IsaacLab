@@ -26,7 +26,6 @@ class TestSecurityDependencies(unittest.TestCase):
         self.assertIn("transformers==5.17.0", project["dependencies"])
         self.assertIn("urllib3>=2.8.0", project["dependencies"])
         self.assertIn("pyarrow==23.0.1", project["optional-dependencies"]["rerun"])
-        self.assertIn("PyJWT[crypto]>=2.15.1,<3", project["optional-dependencies"]["isaacsim"])
         self.assertIn("virtualenv>=21.17.0", project["optional-dependencies"]["rlinf"])
 
     def test_wheel_metadata_preserves_dependency_updates(self):
@@ -52,7 +51,6 @@ class TestSecurityDependencies(unittest.TestCase):
             self.assertIn("transformers==5.17.0", project["dependencies"])
             self.assertIn("urllib3>=2.8.0", project["dependencies"])
             self.assertIn("pyarrow==23.0.1", project["optional-dependencies"]["all"])
-            self.assertIn("PyJWT[crypto]>=2.15.1,<3", project["optional-dependencies"]["isaacsim"])
             self.assertIn("virtualenv>=21.17.0", project["optional-dependencies"]["rlinf"])
 
     def test_lock_contains_security_updates(self):
@@ -66,7 +64,6 @@ class TestSecurityDependencies(unittest.TestCase):
             "packaging": "26.3",
             "pillow": "13.0.0",
             "pyarrow": "23.0.1",
-            "pyjwt": "2.15.1",
             "soupsieve": "4.1.3",
             "tensordict": "0.15.7",
             "tokenizers": "0.23.3",

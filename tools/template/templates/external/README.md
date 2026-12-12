@@ -44,8 +44,8 @@ pass each required extra to `uv run`:
 # Standalone OV PhysX
 uv run --extra ovphysx isaaclab random_agent --task <TASK_NAME> physics=ovphysx
 
-# Isaac Sim with the Rerun visualizer
-uv run --extra isaacsim --extra rerun isaaclab random_agent --task <TASK_NAME> --viz rerun
+# Rerun visualizer
+uv run --extra rerun isaaclab random_agent --task <TASK_NAME> --viz rerun
 ```
 
 The `all` extra forwards Isaac Lab's `all` selection. The `ov` extra installs both the `ovphysx` and `ovrtx` runtimes;
@@ -139,13 +139,6 @@ basedpyright in Cursor.
 In VS Code, use Pylance and select the interpreter that ran the setup command. In Cursor, install the
 [basedpyright extension](https://marketplace.visualstudio.com/items?itemName=detachhead.basedpyright) instead of
 Pylance, select the same interpreter, and reload the window. Both language servers read `pyrightconfig.json`.
-
-When using the `isaacsim` extra, include it while generating the editor configuration so the command can discover the
-Isaac Sim installation:
-
-```bash
-uv run --extra isaacsim isaaclab --editor
-```
 
 For an Isaac Sim binaries installation that is not available in the project environment, provide its path explicitly:
 

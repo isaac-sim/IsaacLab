@@ -12,7 +12,7 @@ tactile sensing with the GelSight finger setup.
 .. code-block:: bash
 
     # Usage
-    uvx --from 'isaaclab[isaacsim]' isaaclab example tactile-sensor \
+    uvx --from 'isaaclab' isaaclab example tactile-sensor \
         --use_tactile_rgb \
         --use_tactile_ff \
         --tactile_compliance_stiffness 100.0 \
