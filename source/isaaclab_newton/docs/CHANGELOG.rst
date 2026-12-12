@@ -3,6 +3,42 @@ Changelog
 
 .. towncrier release notes start
 
+21.1.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.kinematic_root_mode` to choose how kinematic root bodies
+  are exported to MuJoCo.
+* Added :meth:`~isaaclab_newton.assets.Articulation.invalidate_state_mask` and
+  :meth:`~isaaclab_newton.assets.RigidObject.invalidate_state_mask`.
+* Added :meth:`~isaaclab_newton.physics.NewtonManager.supports_write_capture`, which is ``True``, and
+  :attr:`~isaaclab_newton.renderers.NewtonWarpRenderer.is_graphable`, which is ``True`` unless it ray traces with OptiX,
+  and :attr:`~isaaclab_newton.renderers.NewtonWarpRenderer.is_reset_graphable`, which is ``True``.
+* Added :func:`~isaaclab_newton.envs.mdp.events.rigid_body_material_bindings`, which binds the friction and
+  restitution of an asset's collision shapes in Newton's model for
+  :class:`~isaaclab_newton.envs.mdp.events.randomize_rigid_body_material`, and
+  :class:`~isaaclab_newton.envs.mdp.events.RigidBodyMaterialWriter`, which writes them in the masked worlds inside
+  CUDA graphs.
+
+Changed
+^^^^^^^
+
+* Changed MJWarp to export kinematic root bodies as MuJoCo mocap bodies by default, which removes their degrees of
+  freedom and weld constraints. Such a root can no longer become dynamic at runtime, and contacts see its velocity
+  only in friction. Set :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.kinematic_root_mode` to ``"weld"`` to keep
+  the previous behavior.
+
+Fixed
+^^^^^
+
+* Fixed CUDA graph capture running a full garbage collection after every capture, which made each capture slower the
+  more objects the process held.
+* Fixed the Newton backend keeping the CUDA graph of its own step after an enclosing capture recorded the step, which
+  held the memory of a graph that nothing replays.
+
+
 21.0.1 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~~
 

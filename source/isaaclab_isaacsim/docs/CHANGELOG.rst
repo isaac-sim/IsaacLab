@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+15.2.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`~isaaclab_isaacsim.assets.Articulation.invalidate_state_mask` and
+  :meth:`~isaaclab_isaacsim.assets.RigidObject.invalidate_state_mask`.
+
+
 15.1.2 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~~
 

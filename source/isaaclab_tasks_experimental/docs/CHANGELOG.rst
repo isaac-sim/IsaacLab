@@ -3,6 +3,89 @@ Changelog
 
 .. towncrier release notes start
 
+1.2.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``ovphysx`` physics presets to the MDP2 Lift and velocity tasks, with the values of their core counterparts.
+* Added MDP1's logs to the MDP2 tasks: ``Metrics/success_rate`` for each task, the velocity errors of the velocity
+  tasks, the pose errors of the Reach and Lift tasks, and the curricula of Reach and Lift under ``Curriculum/``.
+* Added camera images to ``Isaac-Cartpole-Camera-MDP2``, which :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_images` renders.
+* Added ``Isaac-Lift-SO101-MDP2``, the SO-101 arm lifting a 3 cm cube, with Newton MJWarp and OvPhysX presets.
+* Added ``Isaac-Cartpole-Camera-MDP2``, which balances the pole from the last two RGB frames of a camera.
+* Added ``Isaac-Lift-Franka-MDP2``, MDP1's ``Isaac-Lift-Franka`` written with :mod:`isaaclab_experimental.mdp2`: its
+  reset states start most episodes in an aligned pre-grasp of the gripper, through the lift terms
+  ``reset_to_grasp`` and ``reset_joints_shared_offset``, and its motion penalties grow with the curriculum through
+  :attr:`~isaaclab_experimental.mdp2.Reward.scale`. The lift tasks share ``LIFT_TASK`` and
+  ``RESET_STATE_GENERATOR`` of ``mdp2.lift.lift_env_cfg``, as the manager lift tasks share their base config.
+* Added the ``Isaac-Reach-SO101-MDP2`` task.
+* Added ``ovphysx`` physics presets to the MDP2 Cartpole, Reach, and locomotion tasks, with the values of their core
+  counterparts, and the renderer presets of core, ``ovrtx`` among them, to ``Isaac-Cartpole-Camera-MDP2``. The Lift and
+  velocity tasks still run on Newton only, as their material and gravity events write Newton's model.
+* Added an RSL-RL configuration of ``Isaac-Cartpole-Camera-MDP2`` to the MDP2 package, with 32-step rollouts, in place
+  of the core one. The task films the cart-pole on a black background with neutral exposure, and OVRTX renders it in
+  RTX Minimal mode with full MDL shading.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Replaced the Lift task's ``adr_progress`` quantity with ``adr_fraction``, logged as ``Curriculum/adr``.
+* **Breaking:** Moved ``survival`` from the locomotion tasks' ``mdp`` to :data:`isaaclab_experimental.mdp2.mdp.survival`.
+* **Breaking:** Replaced the Reach task's ``action_rate_scale`` and ``joint_vel_scale`` quantities with
+  ``action_rate_weight`` and ``joint_vel_weight``, the weights of their penalties, logged as MDP1's
+  ``Curriculum/action_rate`` and ``Curriculum/joint_vel``. The penalties have a weight of 1.0 and these as scales.
+* **Breaking:** Changed ``Isaac-Lift-Franka-MDP2`` to lift one cube, observed through its pose, from a reset bank
+  without clearance checks, and to train for 2000 iterations. The heterogeneous objects, their point clouds and the
+  clearance checks of the reset bank are now ``Isaac-Lift-KukaAllegro-MDP2``'s own.
+* **Breaking:** Moved the lift tasks' start-state terms and clearance criteria to their ``reset`` module, and the point
+  cloud sampling to their ``mdp`` module. ``object_quat_b`` is now ``object_pose_b``, the object's position and
+  orientation, and ``object_ee_distance`` takes an ``offset`` in the bodies' frames and a ``no_contact_scale``.
+* Moved the MDP2 tasks of :mod:`isaaclab_tasks_experimental.mdp2` to the layout of
+  ``isaaclab_tasks.core``, so they can replace it: ``lift_kuka_allegro`` became ``lift`` with
+  ``config/kuka_allegro``, ``velocity_flat`` and ``velocity_<robot>`` became ``velocity`` with
+  ``config/<robot>``, and the Reach and locomotion robots moved to ``reach/config/<robot>`` and
+  ``locomotion/<robot>``. Task IDs are unchanged; update imports of the moved modules.
+* Changed the MDP2 Unitree Go2 flat velocity task to build on the shared ``velocity_env_cfg`` task, as the core
+  velocity tasks do, instead of the shared task building on Go2's.
+* Renamed the MDP2 environment configurations to drop their ``MDP2`` suffix, such as ``AntMDP2EnvCfg`` to
+  ``AntEnvCfg``.
+* Changed the MDP2 Reach, Lift, and locomotion base tasks to leave the uses that each robot sets ``MISSING`` instead
+  of ``None``, and the Lift clearance terms to take the poses they read as inputs.
+* Changed the MDP2 Reach tasks to define their scene, physics, and RSL-RL agent configurations instead of importing
+  them from MDP1's Reach tasks.
+* Changed the MDP2 Reach tasks to disable the robots' collisions and shrink MJWarp's constraint buffers, and the
+  Franka to the gripper-only colliders of :data:`~isaaclab_assets.FRANKA_MINIMAL_CFG`.
+* Changed the MDP2 Reach RSL-RL agents to train in 300 iterations of four learning epochs, which converge in under
+  a minute.
+* Changed the MDP2 Reach tasks to raise their motion penalties with a ``step_threshold`` curriculum that scales the
+  rewards, in each world at its first reset after 4500 steps, instead of overwriting the reward weights of every world.
+* Changed the MDP2 Franka lift to define its robot configuration instead of importing it from MDP1's Lift task.
+* Changed the ``abnormal_robot`` term of the MDP2 lift tasks to take ``joint_vel_limits``, the soft or the solver's
+  limits, instead of ``soft_joint_vel_limits``, and a ``factor`` on them.
+* Changed the MDP2 locomotion and velocity tasks to define their scene, physics, and RSL-RL agent configurations
+  instead of importing them from MDP1's tasks. The velocity tasks share one flat scene, without MDP1's ground
+  texture and sky.
+* Changed the MDP2 Ant and Humanoid tasks to train for 400 and 600 iterations, which reach over 95% of the reward
+  of 1000 iterations, on Newton and OvPhysX.
+* Changed the MDP2 tasks to play with 16 environments.
+
+Removed
+^^^^^^^
+
+* Removed ``Isaac-Cartpole-Direct-MDP2``. MDP2 has no direct and manager workflows; use
+  ``Isaac-Cartpole-MDP2``.
+* Removed ``ReachRLEnv`` and the ``curriculum_after_steps``, ``curriculum_action_rate``, and ``curriculum_joint_vel``
+  fields of the MDP2 ``ReachEnvCfg``: the ``reward_schedule`` event and the ``action_rate_scale`` and
+  ``joint_vel_scale`` quantities of the Reach task replace them.
+
+Fixed
+^^^^^
+
+* Fixed the MDP2 UR10 Reach diverging on MJWarp by giving its arm joints armature.
+
+
 1.1.1 (2026-12-04)
 ~~~~~~~~~~~~~~~~~~
 

@@ -3,6 +3,29 @@ Changelog
 
 .. towncrier release notes start
 
+33.0.2 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the Rizon Sharpa coffee renderer to build its grains and water stage in metres with
+  :func:`~isaaclab.sim.utils.stage.create_new_stage`.
+
+Fixed
+^^^^^
+
+* Fixed the object-in-focus bookkeeping of the instance-randomized cube-stack task.
+  :class:`~isaaclab_tasks.contrib.stack.mdp.stack_events.randomize_rigid_objects_in_focus` rebuilt
+  ``env.rigid_objects_in_focus`` from the reset environments only, so a partial reset dropped the
+  selections of the other environments and the instance-randomize observations raised an
+  ``IndexError`` or read another environment's cubes. The event is now a class term that creates
+  ``env.rigid_objects_in_focus`` as a ``(num_envs, num_collections)`` tensor before the observation manager
+  sizes its terms, so ``object`` and ``cube_orientations`` are no longer sized as 9 values instead of 39 and 12.
+* Fixed type checkers rejecting :class:`~isaaclab_tasks.utils.PresetCfg` instances, such as a physics preset passed as
+  ``SimulationCfg(physics=...)``: they now take a preset for the config that it resolves to.
+
+
 33.0.1 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~~
 

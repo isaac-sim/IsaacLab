@@ -3,6 +3,30 @@ Changelog
 
 .. towncrier release notes start
 
+12.3.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`~isaaclab_ov.assets.Articulation.invalidate_state_mask` and
+  :meth:`~isaaclab_ov.assets.RigidObject.invalidate_state_mask`.
+* Added :func:`~isaaclab_ov.envs.mdp.events.write_material_properties`, which writes the materials of rows of a
+  material binding and keeps the stiffness of compliant contacts, for
+  :class:`~isaaclab_ov.envs.mdp.events.randomize_rigid_body_material`, and
+  :class:`~isaaclab_ov.envs.mdp.events.RigidBodyMaterialWriter`, which writes the materials of an asset in the masked
+  worlds.
+
+Fixed
+^^^^^
+
+* Fixed OVRTX visualization markers referencing a USD file, such as the velocity command arrows, rendering 100 times
+  too large: the marker stage now authors metres instead of USD's centimeter fallback.
+* Fixed the root state writers of :class:`~isaaclab_ov.assets.Articulation` and
+  :class:`~isaaclab_ov.assets.RigidObject` refreshing their cached root state from the simulation before writing
+  it. A stale cache overwrote the input when it was the asset's own data buffer, and the refresh cost a read.
+
+
 12.2.0 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~~
 
