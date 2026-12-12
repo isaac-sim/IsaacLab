@@ -53,7 +53,10 @@ class _JointIds:
 
 
 def _make_env(joint_names: list[str] | None = None, num_envs: int = NUM_ENVS) -> SimpleNamespace:
-    """Create a minimal environment whose robot resolves every joint and tendon query to ``joint_names``."""
+    """Create a minimal environment whose robot resolves every joint query to ``joint_names``.
+
+    Tendon queries resolve to one tendon per joint, named after it with a ``_tendon`` suffix.
+    """
     if joint_names is None:
         joint_names = JOINT_NAMES
 
@@ -61,10 +64,14 @@ def _make_env(joint_names: list[str] | None = None, num_envs: int = NUM_ENVS) ->
         joint_ids = _JointIds(len(joint_names)) if as_proxy else list(range(len(joint_names)))
         return joint_ids, list(joint_names)
 
+    def find_fixed_tendons(_names, **kwargs):
+        tendon_ids, names = find_joints(_names, **kwargs)
+        return tendon_ids, [f"{name}_tendon" for name in names]
+
     robot = SimpleNamespace(
         num_joints=len(joint_names),
         find_joints=find_joints,
-        find_fixed_tendons=find_joints,
+        find_fixed_tendons=find_fixed_tendons,
         find_bodies=lambda _name: ([len(joint_names)], ["tool"]),
         num_base_dofs=0,
         is_fixed_base=True,
@@ -295,7 +302,7 @@ def test_osc_controller_limits_bound_clip() -> None:
     [
         (JointEffortActionCfg(asset_name="robot", joint_names=[".*"]), ["b", "a"]),
         (JointPositionToLimitsActionCfg(asset_name="robot", joint_names=[".*"]), ["b", "a"]),
-        (FixedTendonPositionActionCfg(asset_name="robot", tendon_names=[".*"]), ["b", "a"]),
+        (FixedTendonPositionActionCfg(asset_name="robot", tendon_names=[".*"]), ["b_tendon", "a_tendon"]),
         (
             BinaryJointPositionActionCfg(
                 asset_name="robot", joint_names=[".*"], open_command_expr={".*": 1.0}, close_command_expr={".*": -1.0}
