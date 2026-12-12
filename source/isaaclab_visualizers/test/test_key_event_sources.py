@@ -77,8 +77,9 @@ _Window.register_event_type("on_deactivate")
 class _FakeGui:
     def __init__(self) -> None:
         self.capturing = False
+        self.ui = self
 
-    def is_keyboard_capturing(self) -> bool:
+    def is_capturing_keyboard(self) -> bool:
         return self.capturing
 
 
