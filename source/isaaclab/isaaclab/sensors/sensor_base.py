@@ -348,19 +348,6 @@ class SensorBase(ABC):
         self._is_initialized = False
         self._clear_debug_vis_callback()
 
-    def _on_prim_deletion(self, event) -> None:
-        """Invalidates and deletes the callbacks when the prim is deleted.
-
-        Args:
-            event: The prim deletion event containing the prim path in payload.
-
-        Note:
-            This function is called when the prim is deleted.
-        """
-        prim_path = event.payload["prim_path"]
-        if prim_path == "/" or sim_utils.matches_path_expr_prefix(self.cfg.prim_path, prim_path):
-            self._clear_callbacks()
-
     def _clear_callbacks(self) -> None:
         """Ends every registration of this sensor."""
         self._backend_manager.deregister_owner(self)

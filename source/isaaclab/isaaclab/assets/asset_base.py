@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 import torch
 import warp as wp
 
-from .. import sim as sim_utils
 from ..physics import PhysicsEvent
 from ..sim.simulation_context import SimulationContext
 from ..utils.warp import ProxyArray
@@ -378,20 +377,6 @@ class AssetBase(Asset, ABC):
         self._is_initialized = False
         self._clear_selector_cache()
         self._clear_debug_vis_callback()
-
-    def _on_prim_deletion(self, event) -> None:
-        """Clears callbacks when the stage or one of the asset's prims is deleted.
-
-        Only used when the backend supports prim deletion events (e.g. PhysX).
-        """
-        payload = getattr(event, "payload", event) if not isinstance(event, dict) else event
-        prim_path = payload.get("prim_path", "") if isinstance(payload, dict) else ""
-        if prim_path == "/" or self._owns_prim_path(prim_path):
-            self._clear_callbacks()
-
-    def _owns_prim_path(self, prim_path: str) -> bool:
-        """Return whether deleting ``prim_path`` removes a prim of this asset."""
-        return sim_utils.matches_path_expr_prefix(self.cfg.prim_path, prim_path)
 
     def _clear_callbacks(self) -> None:
         """Ends every registration of this asset."""

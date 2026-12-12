@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 from collections.abc import Callable
 from dataclasses import MISSING, field
 from typing import TYPE_CHECKING
@@ -613,9 +612,6 @@ class PickPlaceGR1T2EnvCfg(ManagerBasedRLEnvCfg):
     commands = None
     rewards = None
     curriculum = None
-
-    # Temporary directory for URDF files
-    temp_urdf_dir = tempfile.gettempdir()
 
     # Idle action to hold robot in default pose
     # Action format: [left arm pos (3), left arm quat (4), right arm pos (3), right arm quat (4),

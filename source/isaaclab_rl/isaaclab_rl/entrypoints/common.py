@@ -45,7 +45,6 @@ RUN_MANIFEST_FILENAME = "run.json"
 RUN_MANIFEST_VERSION = 1
 CHECKPOINT_SELECTORS = frozenset({"latest", "best"})
 
-_MISSING = object()
 _PHYSICS_BACKEND_NAMES = {"OvPhysxCfg": "ovphysx"}
 _RENDERER_BACKEND_NAMES = {"newton_warp": "newton_renderer"}
 

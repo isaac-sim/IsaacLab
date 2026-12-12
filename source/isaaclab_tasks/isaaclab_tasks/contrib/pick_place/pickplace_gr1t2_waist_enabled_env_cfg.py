@@ -3,7 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import tempfile
 
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.sim import SimulationCfg
@@ -55,9 +54,6 @@ class PickPlaceGR1T2WaistEnabledEnvCfg(ManagerBasedRLEnvCfg):
     commands = None
     rewards = None
     curriculum = None
-
-    # Temporary directory for URDF files
-    temp_urdf_dir = tempfile.gettempdir()
 
     def __post_init__(self):
         """Post initialization."""
