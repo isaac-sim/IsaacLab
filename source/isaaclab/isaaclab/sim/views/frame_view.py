@@ -8,12 +8,14 @@
 ``FrameView(path, device=...)`` automatically selects the right backend:
 - OVPhysX: :class:`~isaaclab_ov.sim.views.OvPhysxFrameView`
 - Newton: :class:`~isaaclab_newton.sim.views.NewtonSiteFrameView`
+- No simulation: :class:`~isaaclab.sim.views.UsdFrameView`
 """
 
 from __future__ import annotations
 
 from ...utils.backend_utils import FactoryBase
 from .base_frame_view import BaseFrameView
+from .usd_frame_view import UsdFrameView
 
 
 class FrameView(FactoryBase, BaseFrameView):
@@ -27,6 +29,7 @@ class FrameView(FactoryBase, BaseFrameView):
       tensor binding).
     - **Newton**: :class:`~isaaclab_newton.sim.views.NewtonSiteFrameView`
       (Warp-native, reads ``body_q`` from the Newton state).
+    - **No simulation**: :class:`~isaaclab.sim.views.UsdFrameView` (reads the USD stage).
     """
 
     _backend_class_names = {
@@ -34,6 +37,18 @@ class FrameView(FactoryBase, BaseFrameView):
         "newton": "NewtonSiteFrameView",
     }
 
+    @classmethod
+    def _get_backend(cls, *args, **kwargs) -> str:
+        from ..simulation_context import SimulationContext  # noqa: PLC0415
+
+        ctx = SimulationContext.instance()
+        if ctx is None:
+            return "usd"
+        return ctx.backend_manager.backend_name
+
     def __new__(cls, *args, **kwargs) -> BaseFrameView:
         """Create a new FrameView for the active physics backend."""
         return super().__new__(cls, *args, **kwargs)
+
+
+FrameView.register("usd", UsdFrameView)
