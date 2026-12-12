@@ -491,6 +491,12 @@ def test_group_history_flatten_order(setup_env, history_order, history_newest_fi
     assert manager.group_obs_dim["policy"] == (6,)
     assert observation.shape == (env.num_envs, 6)
     torch.testing.assert_close(observation, torch.tensor(expected_values).expand(env.num_envs, -1))
+    # the layout places every history sample of every term, oldest first unless the group puts the newest first
+    samples = {"first": torch.tensor([[2.0, 3.0], [3.0, 4.0]]), "second": torch.tensor([[11.0], [12.0]])}
+    for name, values in samples.items():
+        values = values.flip(0) if history_newest_first else values
+        layout = manager.group_obs_term_layout["policy"][name]
+        torch.testing.assert_close(observation[:, layout], values.expand(env.num_envs, -1, -1))
 
 
 def test_unflattened_term_history_newest_first(setup_env):
