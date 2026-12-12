@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Configurations for velocity-tracking locomotion environments on MPM ground."""
+"""Configurations of the environments on MPM ground, one package per robot."""
 
 # We leave this file empty since we do not want to expose any configs in this package directly.
 # We still need this file to import the "config" module in the parent package.

@@ -3,4 +3,4 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Velocity-tracking locomotion environments on granular ground simulated with MPM."""
+"""Environments on granular ground simulated with a streaming MPM particle pool."""
