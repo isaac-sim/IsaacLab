@@ -6,7 +6,7 @@ All rights reserved.
 SPDX-License-Identifier: BSD-3-Clause
 
 Kinematics-only model of the Isaac 6.3 asset IsaacLab/Robots/Unitree/G1/g1_29dof_inspire_hand.usd,
-the robot spawned by G1_INSPIRE_FTP_CFG. Kit converts that USD at runtime for Pink; kitless Pink uses this copy.
+the robot spawned by G1_INSPIRE_FTP_CFG. Pink IK loads this copy instead of converting the USD at startup.
 
 Generated from the asset with SHA-256
 bb5af24bf2b863e62ce9c28d5c5397443083629aeb0d9dd4f36f6ac95389973f by Isaac Sim's

@@ -188,7 +188,7 @@ window.
 
 Tasks marked **Requires Isaac Sim** need the ``isaacsim`` extra (for example,
 ``uv run --extra teleop,isaacsim``): RMPFlow tasks load Isaac Sim's ``lula`` library, and
-suction-gripper tasks run only on Isaac Sim PhysX.
+the Galbot suction task runs only on Isaac Sim PhysX.
 
 .. list-table::
    :header-rows: 1

@@ -34,7 +34,7 @@ SUCTION_TOOL_ROTATION = (0.0, math.sqrt(0.5), 0.0, math.sqrt(0.5))
 """Rotation (x, y, z, w) that turns the suction pads' +Z axis onto the ``ee_link`` +X axis."""
 
 
-def _cube_spawn_cfg(color: tuple[float, float, float], rigid_props: list) -> sim_utils.CuboidCfg:
+def _cube_spawn_cfg(color: tuple[float, float, float], rigid_props: list[PhysxRigidBodyCfg]) -> sim_utils.CuboidCfg:
     """Return the spawn config of a 4.7 cm, 20 g stacking cube."""
     return sim_utils.CuboidCfg(
         size=(0.047, 0.047, 0.047),

@@ -35,8 +35,8 @@ def test_surface_gripper_tasks_default_to_cpu(task_name: str) -> None:
 
 
 @pytest.mark.parametrize("task_name", _NEWTON_SURFACE_GRIPPER_TASKS)
-def test_ur10_suction_tasks_run_on_newton(task_name: str) -> None:
-    """The UR10 suction tasks run the surface gripper on Newton and accept a GPU simulation device."""
+def test_ur10_suction_tasks_select_newton_and_accept_gpu(task_name: str) -> None:
+    """The UR10 suction tasks select Newton physics for the surface gripper and accept a GPU simulation device."""
     env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
 
     assert isinstance(env_cfg.sim.physics, NewtonCfg)

@@ -88,7 +88,6 @@ if not standalone_importers_available():
         "  uv run --extra importers isaaclab -p scripts/tools/convert_mjcf.py <input> <output>"
     )
 
-# Preview with Newton.
 args_cli.physics = "newton_mjwarp"
 
 import os  # noqa: E402

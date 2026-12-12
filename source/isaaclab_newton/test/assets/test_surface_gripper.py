@@ -20,13 +20,8 @@ from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
 
 
-@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-@pytest.mark.parametrize("rotate_pads", [False, True])
-def test_box_acquisition_lift_release_and_rebind(device, rotate_pads):
-    """Payloads lift after hard resets, release on command, and reset independently.
-
-    With ``rotate_pads``, the tool body keeps the world orientation and ``tool_rotation`` turns the pads down.
-    """
+def test_physx_gripper_keeps_positional_fields_and_rejects_newton_properties():
+    """The PhysX gripper config keeps its positional fields, and the PhysX gripper rejects Newton-only properties."""
     legacy_cfg = PhysxSurfaceGripperCfg(*([None] * 8), 0.01, 5.0, 3.0, 0.1)
     assert (
         legacy_cfg.max_grip_distance,
@@ -40,6 +35,15 @@ def test_box_acquisition_lift_release_and_rebind(device, rotate_pads):
         PhysxSurfaceGripper(legacy_cfg.replace(tool_rotation=(1.0, 0.0, 0.0, 0.0)), sim=None)
     with pytest.raises(NotImplementedError, match="Newton property 'pad_force_limit'"):
         PhysxSurfaceGripper(legacy_cfg.replace(pad_force_limit=40.0), sim=None)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+@pytest.mark.parametrize("rotate_pads", [False, True])
+def test_box_acquisition_lift_release_and_rebind(device, rotate_pads):
+    """Payloads lift after hard resets, release on command, and reset independently.
+
+    With ``rotate_pads``, the tool body keeps the world orientation and ``tool_rotation`` turns the pads down.
+    """
     cfg = SimulationCfg(
         device=device,
         dt=1 / 120,
