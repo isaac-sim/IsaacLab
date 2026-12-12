@@ -3656,7 +3656,12 @@ Isaac Sim and Kit have been removed. ``isaaclab_isaacsim`` stays installed as an
 * ``isaaclab_rl.entrypoints.common.enable_cameras_for_video``; cameras need no launcher flag
 * ``isaaclab.utils.has_kit``; to replicate spawned prims on the USD stage, list
   :class:`~isaaclab.cloner.UsdReplicateContext` in ``cloning_contexts``
-* The tasks that needed Isaac Sim, listed in the ``isaaclab_tasks`` changelog, and the ``tactile-sensor`` example
+* The tasks that needed Isaac Sim, listed in the ``isaaclab_tasks`` and ``isaaclab_mimic`` changelogs, and the
+  ``tactile-sensor`` example
+* G1 locomanipulation data generation and its scripts under ``scripts/imitation_learning/locomanipulation_sdg``
+* The ``run_surface_gripper.py`` tutorial; :doc:`/source/how-to/run_surface_gripper` shows the Newton surface
+  gripper
+* The ``convert_mesh.py``, ``convert_instanceable.py`` and ``check_instanceable.py`` tools
 
 
 Getting Help
