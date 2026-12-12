@@ -206,7 +206,7 @@ def pool_segmentation_buffer(
     neighbors: torch.Tensor, buf: torch.Tensor, visible: torch.Tensor | None = None
 ) -> torch.Tensor:
     """Pool a ``(B, N_hi, 1, C)`` segmentation buffer into ``(B, N_lo, 1, C)`` by majority vote, with fovi's
-    :func:`~fovi.arch.modal.modal_pool`, which has no fused path yet.
+    :func:`~fovi.arch.modal.modal_pool`, which on CUDA votes over up to 16 neighbours in place in one kernel.
 
     Each output sample takes the most common full channel vector among its pooling neighbours (so neighbours
     ``[0, 0, 0]``, ``[0, 0, 0]``, ``[0, 0, 1]`` give ``[0, 0, 0]``), keeping the buffer's dtype: values are compared
