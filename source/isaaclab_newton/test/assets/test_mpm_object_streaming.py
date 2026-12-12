@@ -140,6 +140,7 @@ def _make_streaming_scene(device, num_envs: int, cache_property: list[str] | Non
         manager._sim = SimpleNamespace(
             get_or_create_backend=lambda _: builder,
             get_clone_plan=lambda: SimpleNamespace(env_template="/World/envs/env_{}"),
+            get_physics_step_count=lambda: 0,
             _prepare_newton_visualizer_for_capture=lambda: None,
         )
         with pytest.MonkeyPatch.context() as patch:
