@@ -3,6 +3,23 @@ Changelog
 
 .. towncrier release notes start
 
+21.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`~isaaclab_isaacsim.assets.Articulation.invalidate_state_mask` and
+  :meth:`~isaaclab_isaacsim.assets.RigidObject.invalidate_state_mask`.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Disabled Kit startup through :class:`~isaaclab_isaacsim.app.KitLauncher`, including launches requested
+  through :func:`~isaaclab.app.launch_simulation`. The CLI still accepts Kit options. Use Newton or OVPhysX for
+  standalone simulation, or stay on Isaac Lab 3.1 for workflows that require Kit.
+
+
 20.0.0 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~~
 

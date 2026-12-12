@@ -245,15 +245,15 @@ def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: 
     assert Version("3.14.5") in aiohttp.specifier
 
 
-def test_uv_run_teleop_extra_excludes_isaacsim(source_checkout_root: Path):
-    """``teleop`` carries the teleop stack only, without Isaac Sim."""
-    optional_dependencies = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
-    teleop = optional_dependencies["teleop"]
+def test_uv_run_teleop_extra_keeps_robomimic_in_mimic(source_checkout_root: Path):
+    """``teleop`` carries the teleop stack only."""
+    optional = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
+    teleop = optional["teleop"]
 
-    assert not any(dep.startswith("isaacsim") for dep in teleop)
     # record_demos.py imports isaaclab_mimic at module level; robomimic stays in ``mimic``.
     assert "isaaclab-mimic" in teleop
     assert not any(dep.startswith("robomimic") for dep in teleop)
+    assert any(dep.startswith("robomimic") for dep in optional["mimic"])
 
 
 def test_uv_run_base_dependencies_cover_newton_rsl_rl_training(source_checkout_root: Path):

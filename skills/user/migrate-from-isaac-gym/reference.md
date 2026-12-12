@@ -88,7 +88,7 @@ uv run --extra ovphysx isaaclab train --rl_library rsl_rl \
   --task <TASK_NAME> physics=ovphysx \
   --device cuda:0 --num_envs 4096 --max_iterations 500
 uv run python validation/parse_tensorboard.py logs/path/to/run --output validation/train_metrics.json
-uv run --extra ov python validation/evaluate_checkpoint.py \
+uv run python validation/evaluate_checkpoint.py \
   --checkpoint logs/path/to/run/model_499.pt \
   --num_envs 64 --steps 256 --device cuda:0
 ```

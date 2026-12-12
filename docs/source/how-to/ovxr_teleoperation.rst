@@ -323,8 +323,8 @@ Migrate from Kit XR
 -------------------
 
 Kit XR (``--xr`` with Isaac Sim) was removed. Most of the teleoperation and
-imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra instead of
-``isaacsim`` (add ``mimic`` for the imitation-learning scripts), then:
+imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra (add ``mimic`` for
+the imitation-learning scripts), then:
 
 .. list-table::
    :header-rows: 1

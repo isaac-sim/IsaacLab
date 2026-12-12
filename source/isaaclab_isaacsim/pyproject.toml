@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "isaaclab_isaacsim"
-version = "20.0.0"
+version = "21.0.0"
 description = "Package reserved for a future Isaac Sim integration with Isaac Lab."
 license = {text = "BSD-3-Clause"}
 authors = [{name = "Isaac Lab Project Developers"}]

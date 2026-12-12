@@ -395,8 +395,8 @@ Optional extras
 
 Add extras only when your project needs them. Most extras work with
 ``uv pip install "isaaclab[<extra>]"`` in a standalone environment or
-``uv add "isaaclab[<extra>]"`` in a uv project. The ``importers`` extra
-has a dedicated command below.
+``uv add "isaaclab[<extra>]"`` in a uv project. The ``importers`` extra has a dedicated command
+below.
 
 .. list-table::
    :header-rows: 1

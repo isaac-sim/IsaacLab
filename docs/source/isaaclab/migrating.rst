@@ -63,7 +63,7 @@ Replace installation commands with ``uv sync`` and launcher commands with ``uv r
    uv run isaaclab train \
       --rl_library rsl_rl --task Isaac-Cartpole
 
-Use ``uv run isaaclab ...`` for Newton-only workflows and ``--extra ovphysx`` for OV PhysX. See
+Use ``uv run isaaclab ...`` for Newton workflows and ``--extra ovphysx`` for OV PhysX. See
 :ref:`installation-method-uv` for platform-specific setup, the complete extras list, and manually
 managed environment options.
 

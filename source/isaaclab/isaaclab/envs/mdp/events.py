@@ -1753,6 +1753,12 @@ def reset_scene_to_default(env: ManagerBasedEnv, env_ids: torch.Tensor | slice, 
         rigid_object.write_root_velocity_to_sim_index(root_velocity=default_root_vel, env_ids=env_ids)
     # articulations
     for articulation_asset in env.scene.articulations.values():
+        # obtain default joint positions
+        default_joint_pos = articulation_asset.data.default_joint_pos.torch[env_ids].clone()
+        default_joint_vel = articulation_asset.data.default_joint_vel.torch[env_ids].clone()
+        # set into the physics simulation before the root, which a world-jointed root places at these coordinates
+        articulation_asset.write_joint_position_to_sim_index(position=default_joint_pos, env_ids=env_ids)
+        articulation_asset.write_joint_velocity_to_sim_index(velocity=default_joint_vel, env_ids=env_ids)
         # obtain default and deal with the offset for env origins
         default_root_pose = articulation_asset.data.default_root_pose.torch[env_ids].clone()
         default_root_vel = articulation_asset.data.default_root_vel.torch[env_ids].clone()
@@ -1760,12 +1766,6 @@ def reset_scene_to_default(env: ManagerBasedEnv, env_ids: torch.Tensor | slice, 
         # set into the physics simulation
         articulation_asset.write_root_pose_to_sim_index(root_pose=default_root_pose, env_ids=env_ids)
         articulation_asset.write_root_velocity_to_sim_index(root_velocity=default_root_vel, env_ids=env_ids)
-        # obtain default joint positions
-        default_joint_pos = articulation_asset.data.default_joint_pos.torch[env_ids].clone()
-        default_joint_vel = articulation_asset.data.default_joint_vel.torch[env_ids].clone()
-        # set into the physics simulation
-        articulation_asset.write_joint_position_to_sim_index(position=default_joint_pos, env_ids=env_ids)
-        articulation_asset.write_joint_velocity_to_sim_index(velocity=default_joint_vel, env_ids=env_ids)
         # reset joint targets if required
         if reset_joint_targets:
             articulation_asset.set_joint_position_target_index(target=default_joint_pos, env_ids=env_ids)

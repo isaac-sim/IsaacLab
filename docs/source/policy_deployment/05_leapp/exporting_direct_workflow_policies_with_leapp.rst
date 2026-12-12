@@ -67,9 +67,8 @@ For example, on Isaac Sim PhysX:
 
       .. code-block:: bash
 
-         # Newton:     uv run --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=newton_mjwarp
-         # OV PhysX:   uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=ovphysx
-         uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl \
+         # OV PhysX: uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=ovphysx
+         uv run --extra leapp isaaclab leapp export --rl_library rsl_rl \
              --task <TASK_NAME> \
              --checkpoint <PATH_TO_CHECKPOINT> \
              --export_save_path <EXPORT_PATH>
@@ -79,9 +78,8 @@ For example, on Isaac Sim PhysX:
 
       .. code-block:: batch
 
-         :: Newton:   uv run --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=newton_mjwarp
          :: OV PhysX: uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=ovphysx
-         uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ^
+         uv run --extra leapp isaaclab leapp export --rl_library rsl_rl ^
              --task <TASK_NAME> ^
              --checkpoint <PATH_TO_CHECKPOINT> ^
              --export_save_path <EXPORT_PATH>

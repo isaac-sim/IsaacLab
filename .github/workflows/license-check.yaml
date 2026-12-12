@@ -59,10 +59,6 @@ jobs:
         enable-cache: false
 
     - name: Install dependencies with uv
-      env:
-        OMNI_KIT_ACCEPT_EULA: yes
-        ACCEPT_EULA: Y
-        ISAACSIM_ACCEPT_EULA: YES
       run: |
         bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" \
           uv sync --extra all --extra dev --extra rlinf --extra mimic --extra newton-neural

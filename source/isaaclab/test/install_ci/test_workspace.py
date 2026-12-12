@@ -13,10 +13,8 @@ import pytest
 pytestmark = pytest.mark.slow
 
 
-def test_workspace_install(
-    workspace: tuple[str, Path, dict[str, str]], checkout: Path, run: Callable[..., str]
-) -> None:
-    _, _, env = workspace
+def test_workspace_install(workspace: dict[str, str], checkout: Path, run: Callable[..., str]) -> None:
+    env = workspace
     probe = (
         "import isaaclab, isaaclab_tasks; from isaaclab.sim import SimulationContext"
         "; import importlib.metadata as m; "
@@ -28,9 +26,8 @@ def test_workspace_install(
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("workspace", ["base"], indirect=True)
-def test_workspace_trains(workspace: tuple[str, Path, dict[str, str]], checkout: Path, run: Callable[..., str]) -> None:
-    _, _, env = workspace
+def test_workspace_trains(workspace: dict[str, str], checkout: Path, run: Callable[..., str]) -> None:
+    env = workspace
     output = run(
         "uv",
         "run",

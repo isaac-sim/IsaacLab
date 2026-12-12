@@ -104,7 +104,7 @@ dependencies = [
     "newton-usd-schemas>=0.9.0",
     "PyOpenGL-accelerate>=3.1.0",
     # ----- newton interactive viewer GUI (in base, no extra required) -----
-    "imgui-bundle>=1.92.5",
+    "imgui-bundle>=1.93.101",
     "typing-extensions>=4.15.0",
 ]
 
@@ -395,8 +395,7 @@ markers = [
     "ov: test runs or imports the OV libraries (ovphysx, ovrtx, ovstage)",
 ]
 
-# Add pypi.nvidia.com so that `uv pip install isaaclab[importers]` works without --extra-index-url.
-# Pip still needs "--extra-index-url https://pypi.nvidia.com".
+# Add pypi.nvidia.com for the NVIDIA-hosted dependencies. Pip still needs "--extra-index-url https://pypi.nvidia.com".
 [[tool.uv.index]]
 url = "https://pypi.nvidia.com"
 explicit = false
@@ -438,7 +437,6 @@ override-dependencies = [
     "newton[sim] @ git+https://github.com/newton-physics/newton.git@7fe30483f6136c5dcc8065f70ff6585f8e09a5d4 ; extra != 'optix'",
     "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@7fe30483f6136c5dcc8065f70ff6585f8e09a5d4 ; extra == 'optix'",
     # Force the Newton-matched schemas over isaacsim-asset-isolated's ==0.6.0 pin.
-
     "newton-usd-schemas>=0.9.0",
     # isaacsim-asset-isolated and isaacsim-robot-schema 6.2 pin usd-exchange ==2.3.0.
     "usd-exchange==3.0.1",

@@ -35,6 +35,8 @@ kit-less Isaac Lab visualizer:
    uv run --extra importers isaaclab -p scripts/tools/convert_mjcf.py \
      path/to/model.xml path/to/output.usd --merge_mesh
 
+Run these commands in an environment with the ``importers`` extra.
+
 
 .. _import-new-asset-multi-backend:
 

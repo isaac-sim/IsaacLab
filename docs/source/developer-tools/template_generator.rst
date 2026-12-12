@@ -270,7 +270,7 @@ Pass each extra required by a command. For example:
    uv run --extra ovphysx isaaclab random_agent \
       --task <TASK_NAME> physics=ovphysx
 
-   uv run --extra ov --extra viser isaaclab play \
+   uv run --extra viser isaaclab play \
       --rl_library skrl --task <TASK_NAME> --viz viser
 
 Place ``--extra`` before ``isaaclab`` and repeat it when a command needs several
@@ -461,7 +461,7 @@ Troubleshooting
 
 **An optional backend module is missing**
    Add its extra before the command, such as ``uv run --extra ovphysx
-   isaaclab ...`` or ``uv run --extra ov --extra rerun isaaclab ...``.
+   isaaclab ...`` or ``uv run --extra rerun isaaclab ...``.
    Every extra offered by the active Isaac Lab package is copied into the
    generated project's optional dependencies.
 

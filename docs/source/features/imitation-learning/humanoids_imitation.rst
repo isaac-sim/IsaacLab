@@ -105,7 +105,7 @@ You can replay the collected demonstrations by running the following command:
 
 .. code:: bash
 
-   uv run --extra teleop,ov isaaclab teleop replay \
+   uv run --extra teleop isaaclab teleop replay \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
    --visualizer newton \
    --device cpu \
@@ -134,7 +134,7 @@ Annotate the demonstrations by running the following command:
 
 .. code:: bash
 
-   uv run --extra ov,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+   uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
    --task Isaac-PickPlace-GR1T2-Abs-Mimic-v0 \
    --visualizer newton \
    --device cpu \
@@ -172,7 +172,7 @@ Place the file under ``IsaacLab/datasets`` and run the following command to gene
 
 .. code:: bash
 
-   uv run --extra ov,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+   uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
    --device cpu \
    --num_envs 20 \
    --generation_num_trials 1000 \
@@ -186,7 +186,7 @@ Use `Robomimic <https://robomimic.github.io/>`__ to train a policy for the gener
 
 .. code:: bash
 
-   uv run --extra ov,mimic python scripts/imitation_learning/robomimic/train.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
    --algo bc \
    --normalize_training_actions \
@@ -206,7 +206,7 @@ Visualize the results of the trained policy by running the following command, us
 
 .. code:: bash
 
-   uv run --extra ov,mimic python scripts/imitation_learning/robomimic/play.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
    --visualizer newton \
    --device cpu \
@@ -279,7 +279,7 @@ generated using Isaac Lab Mimic for the ``Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-
 
    .. code:: bash
 
-      uv run --extra ov,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+      uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
       --task Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-v0 \
       --visualizer newton \
       --device cpu \
@@ -295,7 +295,7 @@ generated using Isaac Lab Mimic for the ``Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-
 
    .. code:: bash
 
-      uv run --extra ov,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+      uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
       --task Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-v0 \
       --visualizer newton \
       --device cpu \
@@ -312,7 +312,7 @@ Use `Robomimic <https://robomimic.github.io/>`__ to train a visuomotor BC agent 
 
 .. code:: bash
 
-   uv run --extra ov,mimic python scripts/imitation_learning/robomimic/train.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
    --task IsaacContrib-NutPour-GR1T2-Pink-IK-Abs \
    --algo bc \
    --normalize_training_actions \
@@ -338,7 +338,7 @@ Visualize the results of the trained policy by running the following command, us
 
 .. code:: bash
 
-   uv run --extra ov,mimic python scripts/imitation_learning/robomimic/play.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
    --task IsaacContrib-NutPour-GR1T2-Pink-IK-Abs \
    --visualizer newton \
    --device cpu \
@@ -432,7 +432,7 @@ Follow the same data collection, annotation, and generation process as demonstra
 
    .. code:: bash
 
-      uv run --extra teleop,ov isaaclab teleop replay \
+      uv run --extra teleop isaaclab teleop replay \
       --device cpu \
       --visualizer newton \
       --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
@@ -442,7 +442,7 @@ Follow the same data collection, annotation, and generation process as demonstra
 
    .. code:: bash
 
-      uv run --extra ov,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+      uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
       --device cpu \
       --visualizer newton \
       --task Isaac-Locomanipulation-G1-Abs-Mimic-v0 \
@@ -456,7 +456,7 @@ Place the file under ``IsaacLab/datasets`` and run the following command to gene
 
 .. code:: bash
 
-   uv run --extra ov,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+   uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
    --device cpu --num_envs 20 --generation_num_trials 1000 \
    --input_file ./datasets/dataset_annotated_g1_locomanip.hdf5 --output_file ./datasets/generated_dataset_g1_locomanip.hdf5
 
@@ -468,7 +468,7 @@ At this point you can train a policy that only performs manipulation tasks using
 
 .. code:: bash
 
-   uv run --extra ov,mimic python scripts/imitation_learning/robomimic/train.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
    --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs --algo bc \
    --normalize_training_actions \
    --dataset ./datasets/generated_dataset_g1_locomanip.hdf5
@@ -480,7 +480,7 @@ Visualize the trained policy performance:
 
 .. code:: bash
 
-   uv run --extra ov,mimic python scripts/imitation_learning/robomimic/play.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
    --device cpu \
    --visualizer newton \
    --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \

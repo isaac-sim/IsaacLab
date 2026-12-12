@@ -1482,18 +1482,15 @@ glfw = [
 
 [[package]]
 name = "imgui-bundle"
-version = "1.92.601"
+version = "1.93.101"
 source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/51/c3/b98029cae81265e8eb13464e812747ccc662916265a95f5a840db62547c5/imgui_bundle-1.92.601.tar.gz", hash = "sha256:2151f3ba42f385b3eb0c6e24df3702e5500bfd520e8c9cf257bf62538d36fd13", size = 32911277, upload-time = "2026-03-18T13:18:28.088Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/af/d2/a0b41fdd2e911cbb4e963c8910b2e045bd0c296456995af6827df54ea82b/imgui_bundle-1.93.101.tar.gz", hash = "sha256:3d2605ab2777839dfca2cec4f8c9de69eb6f5be6a59289e77b822570bc50a417", size = 54152358, upload-time = "2026-12-01T15:00:31.901Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/89/d7/733b4a80f65cbc162045983b81b35ad7295c2620faa2c03992a6ed26f22b/imgui_bundle-1.92.601-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:3af6402613292bd508aa7615e4f0c3505e4d3c25fadfa5c592580d507a92ea96", size = 10084761, upload-time = "2026-03-18T13:17:52.428Z" },
-    { url = "https://files.pythonhosted.org/packages/01/89/862a822ecc14aeea5ce834bc70dbba6838cfa9a6dbbef189acd47337cfbd/imgui_bundle-1.92.601-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:20750fe1613a0d45402f3d7c96d2cfb79b9a8c16bfee43fea27febd90b41d71b", size = 10822628, upload-time = "2026-03-18T13:17:54.44Z" },
-    { url = "https://files.pythonhosted.org/packages/57/ce/14ff038599c7b0d09ccbbdc1796dd3c908fa2af50c52229e68a7d33750f4/imgui_bundle-1.92.601-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:7fe4dbf98d8dc31955340a7b094d42f0c4dc746569bdc8232c264cc84028778d", size = 10977598, upload-time = "2026-03-18T13:17:56.343Z" },
-    { url = "https://files.pythonhosted.org/packages/98/d0/5acce2943eeded5ceea77c4d098fd3aa56350c225356e042579510d84c13/imgui_bundle-1.92.601-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:43affef5202ea467ab377d0f2fa4e3b07c6b37f47d01188929dd44fb4bb59fc8", size = 11669035, upload-time = "2026-03-18T13:17:58.324Z" },
-    { url = "https://files.pythonhosted.org/packages/ff/66/853013bccb60f8a6aec5871a9f7ba5eacdcd6628a8f8cd5df109cf5a6171/imgui_bundle-1.92.601-cp312-cp312-win_amd64.whl", hash = "sha256:679e97553463dd89ac40a2de94aee580772fd20c09cc0fa8b5d9ea84c74c94b6", size = 9565580, upload-time = "2026-03-18T13:18:00.313Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/37/867f691ee200d8d5f79d7ecfab8fc6f0d3add10f1b4165f06329286b481e/imgui_bundle-1.93.101-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:fac419f137f5560307da91b2e37beae902d8dd4d3842d0bd848c79f1d0796a35", size = 13649297, upload-time = "2026-12-01T14:59:14.89Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/ab/1d679b1c75156774bb9597dd391350e7b87aaaa1430db9b1fd6e814f8e4e/imgui_bundle-1.93.101-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:3cf193259ad15dfc5e3e0843c65939cac05a1e2ea9358defdee1826c27906129", size = 14807177, upload-time = "2026-12-01T14:59:17.503Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/65/5f15cfea550161dd05f8f2a3d81a2c422d5c68c96a688899c6e77eb67c56/imgui_bundle-1.93.101-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:bc932f1def838f8c83b1ea4a690abe541c51caa51311c5c875fd69fa541604a4", size = 14602996, upload-time = "2026-12-01T14:59:20.042Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/63/95ea99974dbb4a4eebbce5ec12a9eecedeb3780423a64a1803066517fef4/imgui_bundle-1.93.101-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:dca88a4a95577de0a4581790fc324e914b7a238fdb31a81c695879b1c15a334e", size = 15647700, upload-time = "2026-12-01T14:59:22.896Z" },
+    { url = "https://files.pythonhosted.org/packages/90/5a/665b3e4fdc91486278f2075516878cec582195dbdddd0ad1004715e1f147/imgui_bundle-1.93.101-cp312-cp312-win_amd64.whl", hash = "sha256:eb32782cb8c53fb8c30ee991420634fd3dab49e98a9ed687a6dbc668c0203a7d", size = 12883593, upload-time = "2026-12-01T14:59:25.654Z" },
 ]
 
 [[package]]
@@ -1621,12 +1618,12 @@ ui = [
 
 [[package]]
 name = "isaaclab"
-version = "55.0.0"
+version = "56.0.0"
 source = { editable = "source/isaaclab" }
 
 [[package]]
 name = "isaaclab-assets"
-version = "3.0.3"
+version = "4.0.0"
 source = { editable = "source/isaaclab_assets" }
 dependencies = [
     { name = "isaaclab" },
@@ -1645,7 +1642,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-contrib"
-version = "7.1.1"
+version = "8.0.0"
 source = { editable = "source/isaaclab_contrib" }
 dependencies = [
     { name = "isaaclab" },
@@ -1909,7 +1906,7 @@ requires-dist = [
     { name = "h5py", specifier = ">=3.15.0" },
     { name = "hf-xet", marker = "platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'x86_64'", specifier = ">=1.4.1,<2.0.0" },
     { name = "hydra-core", specifier = ">=1.4.0rc3" },
-    { name = "imgui-bundle", specifier = ">=1.92.5" },
+    { name = "imgui-bundle", specifier = ">=1.93.101" },
     { name = "ipywidgets", marker = "extra == 'mimic'", specifier = ">=8.1.5" },
     { name = "isaaccapture", extras = ["ovxr", "desktop-mirror"], marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'ovxr'" },
     { name = "isaaccapture", extras = ["retargeters", "ui", "cloudxr"], marker = "sys_platform == 'linux' and extra == 'teleop'", specifier = "==1.7.135" },
@@ -2032,7 +2029,7 @@ provides-extras = ["tetrahedralization", "video", "optix", "newton-neural", "imp
 
 [[package]]
 name = "isaaclab-experimental"
-version = "5.0.0"
+version = "5.1.0"
 source = { editable = "source/isaaclab_experimental" }
 dependencies = [
     { name = "isaaclab" },
@@ -2058,7 +2055,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-isaacsim"
-version = "20.0.0"
+version = "21.0.0"
 source = { editable = "source/isaaclab_isaacsim" }
 dependencies = [
     { name = "isaaclab" },
@@ -2069,7 +2066,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-mimic"
-version = "2.2.3"
+version = "2.2.4"
 source = { editable = "source/isaaclab_mimic" }
 dependencies = [
     { name = "isaaclab" },
@@ -2101,7 +2098,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-newton"
-version = "22.1.0"
+version = "23.0.0"
 source = { editable = "source/isaaclab_newton" }
 dependencies = [
     { name = "isaaclab" },
@@ -2112,7 +2109,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-ov"
-version = "13.2.0"
+version = "13.3.0"
 source = { editable = "source/isaaclab_ov" }
 dependencies = [
     { name = "isaaclab" },
@@ -2138,7 +2135,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-rl"
-version = "5.7.1"
+version = "5.8.0"
 source = { editable = "source/isaaclab_rl" }
 dependencies = [
     { name = "isaaclab" },
@@ -2155,7 +2152,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-tasks"
-version = "36.0.0"
+version = "37.0.0"
 source = { editable = "source/isaaclab_tasks" }
 dependencies = [
     { name = "isaaclab" },
@@ -2172,7 +2169,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-tasks-experimental"
-version = "1.2.1"
+version = "1.3.0"
 source = { editable = "source/isaaclab_tasks_experimental" }
 dependencies = [
     { name = "isaaclab" },
@@ -2187,7 +2184,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-teleop"
-version = "3.0.1"
+version = "3.0.2"
 source = { editable = "source/isaaclab_teleop" }
 dependencies = [
     { name = "isaaclab" },
@@ -2198,7 +2195,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-visualizers"
-version = "5.0.0"
+version = "5.0.1"
 source = { editable = "source/isaaclab_visualizers" }
 dependencies = [
     { name = "isaaclab" },

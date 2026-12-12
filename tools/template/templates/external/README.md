@@ -43,6 +43,9 @@ pass each required extra to `uv run`:
 ```bash
 # Standalone OV PhysX
 uv run --extra ovphysx isaaclab random_agent --task <TASK_NAME> physics=ovphysx
+
+# Rerun visualizer
+uv run --extra rerun isaaclab random_agent --task <TASK_NAME> --viz rerun
 ```
 
 The `all` extra forwards Isaac Lab's `all` selection. The `ov` extra installs both the `ovphysx` and `ovrtx` runtimes;

@@ -263,4 +263,4 @@ jobs:
           fi
           export ISAACLAB_WHEEL="${wheels[0]}"
           uv run --no-project --python 3.12 --with pytest python -m pytest -v \
-            'source/isaaclab/test/install_ci/test_wheel.py::test_installed_wheel[base]'
+            'source/isaaclab/test/install_ci/test_wheel.py::test_installed_wheel'

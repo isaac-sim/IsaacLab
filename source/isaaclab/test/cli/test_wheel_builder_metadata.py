@@ -122,7 +122,7 @@ def test_wheel_builder_omits_integrations_without_published_wheels(
 
 
 def test_wheel_builder_keeps_explicit_extras_opt_in(source_checkout_root: Path, generated_wheel_project: dict):
-    """Optional simulator, importer, and modeling dependencies require their explicit extras."""
+    """Optional importer and modeling dependencies require their explicit extras."""
     with (source_checkout_root / "pyproject.toml").open("rb") as f:
         root_optional = tomllib.load(f)["project"]["optional-dependencies"]
     generated_optional = generated_wheel_project["optional-dependencies"]
