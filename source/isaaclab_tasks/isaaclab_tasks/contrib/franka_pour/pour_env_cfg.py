@@ -18,7 +18,7 @@ from typing import Any, Literal
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
 from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
-from isaaclab_newton.sim.schemas import MujocoJointCfg, NewtonArticulationCfg
+from isaaclab_newton.sim.schemas import MPMCollisionCfg, MujocoJointCfg, NewtonArticulationCfg
 from isaaclab_newton.sim.spawners.mpm import MPMParticleMaterialCfg
 from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
@@ -96,6 +96,7 @@ _SOURCE_CUP_POSITION = (0.5, 0.0, 0.0)
 _TARGET_CUP_POSITION = (0.5, -0.18, 0.0)
 _SOURCE_CUP_MASS = 0.05
 _SOURCE_CUP_GRASP_FRICTION = 2.0
+_SOURCE_CUP_PARTICLE_FRICTION = 0.9
 _TARGET_CUP_FRICTION = 0.8
 _MEDIA_FILL_LEVEL = 0.70
 _MEDIA_FILL_RESOLUTION = 0.005
@@ -117,6 +118,10 @@ def _source_cup_asset_cfg() -> RigidObjectCfg:
                 static_friction=_SOURCE_CUP_GRASP_FRICTION,
                 dynamic_friction=_SOURCE_CUP_GRASP_FRICTION,
             ),
+            # The bowl touches only the media: grasp friction stays on the rigid shapes.
+            collision_props={
+                "/geometry/bowl": [MPMCollisionCfg(margin=MPM_COLLIDER_MARGIN, friction=_SOURCE_CUP_PARTICLE_FRICTION)]
+            },
         ),
     )
 
@@ -134,6 +139,7 @@ def _target_cup_asset_cfg() -> RigidObjectCfg:
                 static_friction=_TARGET_CUP_FRICTION,
                 dynamic_friction=_TARGET_CUP_FRICTION,
             ),
+            collision_props={"/geometry/bowl": [MPMCollisionCfg(margin=MPM_COLLIDER_MARGIN)]},
         ),
     )
 

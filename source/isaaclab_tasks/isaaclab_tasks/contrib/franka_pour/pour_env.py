@@ -65,7 +65,6 @@ _SEATTLELAB_TABLETOP_COLLISION_INSET = 0.003
 # Newton exposes force-space shape gains through the numeric ``mujoco:solref_mode``
 # builder attribute but does not currently publish the corresponding enum.
 _MJWARP_SOLREF_MODE_FORCE_SPACE = 0
-_SOURCE_CUP_PARTICLE_FRICTION = 0.9
 
 
 def _resolve_reset_dataset_path(configured_path: str) -> Path:
@@ -133,7 +132,6 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         self._grasp_contact_kf = float(cfg.grasp_contact_kf)
         self._grasp_contact_mu = float(cfg.scene.source_cup.spawn.physics_material.static_friction)
 
-        self._source_cup_friction = _SOURCE_CUP_PARTICLE_FRICTION
         self._target_cup_friction = float(cfg.scene.target_cup.spawn.physics_material.static_friction)
         self._rigid_contact_margin = float(cfg.collider_margin)
         self._mpm_collider_margin = MPM_COLLIDER_MARGIN
@@ -181,16 +179,9 @@ class FrankaPourEnv(ManagerBasedRLEnv):
             "/TargetCup/geometry/rigid_collider",
             body_id=target_body,
         )
-        self._configure_particle_collider(
-            builder,
-            source_bowl,
-            friction=self._source_cup_friction,
-        )
-        self._configure_particle_collider(
-            builder,
-            target_bowl,
-            friction=self._target_cup_friction,
-        )
+        # The bowls' MPM margin and friction are authored on the cup spawns with MPMCollisionCfg.
+        self._set_shape_roles(builder, source_bowl, rigid=False, particles=True, visible=True)
+        self._set_shape_roles(builder, target_bowl, rigid=False, particles=True, visible=True)
         self._set_shape_roles(builder, target_rigid_collider, rigid=False, particles=False, visible=False)
         target_half_x, target_half_y, target_half_z = TARGET_CUP_GEOMETRY.outer_half_extents
         target_rigid_box = builder.add_shape_box(
@@ -342,18 +333,6 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         builder.shape_material_ke[shape_id] = self._grasp_contact_ke
         builder.shape_material_kd[shape_id] = self._grasp_contact_kd
         _set_mjwarp_force_space_solref_mode(builder, shape_id)
-
-    def _configure_particle_collider(
-        self,
-        builder,
-        shape_id: int,
-        *,
-        friction: float,
-    ) -> None:
-        """Configure an authored visible bowl mesh as a particle-only collider."""
-        self._set_shape_roles(builder, shape_id, rigid=False, particles=True, visible=True)
-        builder.shape_margin[shape_id] = self._mpm_collider_margin
-        builder.shape_material_mu[shape_id] = friction
 
     def _configure_rigid_collider(
         self,
