@@ -674,7 +674,7 @@ class PickPlaceGR1T2EnvCfg(ManagerBasedRLEnvCfg):
         self.sim.render_interval = 2
         self.num_rerenders_on_reset = 3
 
-        # Defer USD→URDF conversion to controller initialization (requires Isaac Sim at runtime).
+        # Defer USD→URDF conversion to controller initialization.
         self.actions.upper_body_ik.controller.usd_path = self.scene.robot.spawn.usd_path
         self.actions.upper_body_ik.controller.urdf_output_dir = self.temp_urdf_dir
 

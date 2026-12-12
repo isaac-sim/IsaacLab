@@ -3,10 +3,6 @@
 Installation
 ============
 
-.. image:: https://img.shields.io/badge/IsaacSim-6.2.0-silver.svg
-   :target: https://developer.nvidia.com/isaac-sim
-   :alt: Isaac Sim 6.2.0
-
 .. image:: https://img.shields.io/badge/python-3.12-blue.svg
    :target: https://www.python.org/downloads/release/python-3120/
    :alt: Python 3.12
@@ -19,9 +15,8 @@ Installation
    :target: https://www.microsoft.com/en-ca/windows/windows-11
    :alt: Windows 11
 
-**Isaac Lab installs Newton by default.** The standard installation runs without Isaac Sim;
-add Isaac Sim or other optional backends when your workflow needs them. Start with the automatic
-``uv`` setup, or choose another installation method below.
+**Isaac Lab installs Newton by default.** Add optional backends when your workflow needs them.
+Start with the automatic ``uv`` setup, or choose another installation method below.
 
 Choose an installation path
 ---------------------------
@@ -40,19 +35,13 @@ Choose an installation path
       :link: installation-method-python-env
       :link-type: ref
 
-      Prepare the environment explicitly with ``uv sync``, with optional Isaac Sim support.
+      Prepare the environment explicitly with ``uv sync``.
 
    .. grid-item-card:: **Isaac Lab Python package**
       :link: installation-method-wheel
       :link-type: ref
 
       Install the released Isaac Lab package as a dependency of your own project.
-
-   .. grid-item-card:: **Build Isaac Sim from source**
-      :link: installation-method-source
-      :link-type: ref
-
-      Build or modify Isaac Sim itself. This is an advanced workflow.
 
    .. grid-item-card:: **Docker containers**
       :link: installation-method-container
@@ -72,7 +61,7 @@ System requirements
 -------------------
 
 Isaac Lab installs Newton by default, using **NVIDIA Warp** for simulation. The requirements below
-cover the default Newton and PyTorch training environment; Isaac Sim is an optional addition.
+cover the default Newton and PyTorch training environment.
 
 .. list-table::
    :widths: 24 76
@@ -92,7 +81,6 @@ cover the default Newton and PyTorch training environment; Isaac Sim is an optio
        Use a current production driver for your GPU.
    * - Memory
      - RAM and VRAM needs depend on the task, number of parallel environments, and camera workload.
-       Isaac Sim's workstation memory requirements do not apply to a Newton-only installation.
 
 This release uses Warp 1.17. Its prebuilt wheels include the CUDA components needed by Warp,
 so a separate CUDA Toolkit installation is not needed for standard wheel-based use. See
@@ -111,14 +99,10 @@ See :ref:`rlinf-flash-attn-toolkit` for CUDA 13.0 setup and the GR00T SDPA alter
    Warp's minimum is not enough for the default GPU training environment. See the
    `PyTorch CUDA 13.0 requirements <https://pytorch.org/blog/pytorch-2-12-release-blog/>`__.
 
-Optional rendering
-~~~~~~~~~~~~~~~~~~
-
-* **Rendering:** Headless Newton simulation does not require RTX hardware. Add the requirements
-  of your chosen :doc:`renderer </source/concepts/renderers>` or
-  :doc:`visualizer </source/concepts/visualization>` when you need camera images or an interactive
-  view. RTX rendering has its own
-  `GPU and driver requirements <https://docs.omniverse.nvidia.com/materials-and-rendering/latest/common/technical-requirements.html>`__.
+Headless Newton simulation does not require RTX hardware. Add the requirements of your chosen
+:doc:`renderer </source/concepts/renderers>` or :doc:`visualizer </source/concepts/visualization>`
+when you need camera images or an interactive view. RTX rendering has its own
+`GPU and driver requirements <https://docs.omniverse.nvidia.com/materials-and-rendering/latest/common/technical-requirements.html>`__.
 
 .. dropdown:: Linux aarch64 and DGX Spark requirements
 
@@ -130,7 +114,7 @@ Optional rendering
       sudo apt install python3.12-dev libgl1-mesa-dev libx11-dev libxcursor-dev \
          libxi-dev libxinerama-dev libxrandr-dev
 
-   SkillGen, XR teleoperation, Hub Workstation Cache, Cosmos Transfer1, and RLinf are
+   SkillGen, XR teleoperation, Cosmos Transfer1, and RLinf are
    not currently supported or validated on DGX Spark. SkillGen depends on native CUDA/C++
    extensions whose toolchain has not been validated on DGX Spark, while XR remains limited by
    unvalidated encoding performance.
@@ -162,7 +146,7 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
 
       .. code-block:: bash
 
-         # Newton backend without Isaac Sim
+         # Newton backend
          uv run isaaclab train --rl_library rsl_rl \
             --task Isaac-Cartpole-Direct physics=newton_mjwarp
 
@@ -195,11 +179,6 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
          # Play a policy
          uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct --viz newton
 
-      .. note::
-
-         For direct Python commands that import Isaac Sim on aarch64, prefix the
-         command with ``LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1``.
-
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
 
@@ -219,7 +198,7 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
 
       .. code-block:: batch
 
-         :: Newton backend without Isaac Sim
+         :: Newton backend
          uv run isaaclab train --rl_library rsl_rl ^
             --task Isaac-Cartpole-Direct physics=newton_mjwarp
 
@@ -236,7 +215,7 @@ before ``isaaclab``; for example, ``--extra ov`` installs both ovphysx and ovrtx
 backends. Pass a comma-separated list or repeat ``--extra``. No extras conflict, so
 any combination resolves into one environment. The ``--extra all`` shortcut installs the
 curated ``ov``, ``rl-games``, ``sb3``, ``skrl``, ``rsl-rl``, ``rerun``, and ``viser`` extras.
-It does not include Isaac Sim or the specialized ``skrl-jax``, ``rlinf``, ``mimic``, ``teleop``,
+It does not include the specialized ``skrl-jax``, ``rlinf``, ``mimic``, ``teleop``,
 ``tetrahedralization``, ``video``, and ``leapp`` extras; request them by name:
 
 .. code-block:: bash
@@ -412,8 +391,8 @@ Optional extras
 
 Add extras only when your project needs them. Most extras work with
 ``uv pip install "isaaclab[<extra>]"`` in a standalone environment or
-``uv add "isaaclab[<extra>]"`` in a uv project. The ``importers`` extra has a dedicated command
-below.
+``uv add "isaaclab[<extra>]"`` in a uv project. The ``importers`` extra has a dedicated
+command below.
 
 .. list-table::
    :header-rows: 1
@@ -450,14 +429,14 @@ below.
    * - ``leapp``
      - LEAP model export support.
    * - ``importers``
-     - Standalone URDF and MJCF conversion without Isaac Sim.
+     - Standalone URDF and MJCF conversion.
    * - ``all``
      - The curated ``ov``, ``sb3``, ``skrl``, ``rsl-rl``, ``rerun``, and ``viser``
-       extras. Isaac Sim is not included.
+       extras.
    * - ``test``
      - Developer test tooling.
 
-Use ``all`` for the curated list above. Isaac Sim, standalone importers, specialized extras
+Use ``all`` for the curated list above. Standalone importers, specialized extras
 (``optix``, ``skrl-jax``, ``rlinf``, ``mimic``, ``teleop``, ``fovi``, ``tetrahedralization``,
 ``video``, ``leapp``, ``newton-neural``, ``wandb``), and the developer ``test`` tooling remain opt-in.
 
@@ -476,7 +455,7 @@ Use ``all`` for the curated list above. Isaac Sim, standalone importers, special
 Installing the ``importers`` extra
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Install this extra to convert URDF and MJCF files without Isaac Sim.
+Install this extra to convert URDF and MJCF files.
 
 .. warning::
 
@@ -528,15 +507,6 @@ activate that environment and use the command for your platform:
 
       .. isaaclab-torch-install:: cu130
 
-      .. note::
-
-         If Isaac Sim reports OpenMP preload warnings, use the system GNU OpenMP library:
-
-         .. code-block:: bash
-
-            unset LD_PRELOAD
-            export LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1
-
 Run a project script with ``python my_script.py``.
 
 Generate VS Code or Cursor settings for the current workspace with:
@@ -550,40 +520,6 @@ Generate VS Code or Cursor settings for the current workspace with:
    This command generates ``.vscode/settings.json`` and ``pyrightconfig.json`` in the workspace.
    The Pyright configuration inherits an existing ``[tool.pyright]`` table and adds paths discovered
    from the active Python environment.
-
-.. _installation-method-source:
-.. _isaaclab-source-installation:
-
-Build Isaac Sim from source
----------------------------
-
-Build Isaac Sim from source only when you need to modify it or test a nightly revision. Building
-requires Ubuntu 22.04 or newer on Linux. For driver requirements, see the `technical requirements
-<https://docs.omniverse.nvidia.com/materials-and-rendering/latest/common/technical-requirements.html>`__.
-On Windows, enable `long-path support
-<https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation?tabs=registry#enable-long-paths-in-windows-10-version-1607-and-later>`__
-before building.
-
-Clone Isaac Sim next to the Isaac Lab checkout. From the Isaac Lab root, run the source-build
-command. It incrementally builds Isaac Sim and links the live release tree as ``_isaac_sim``:
-
-.. code-block:: text
-
-   git clone https://github.com/isaac-sim/IsaacSim.git ../IsaacSim
-   uv run isaaclab --isaacsim_source ../IsaacSim
-
-Isaac Lab runs the active ``uv`` environment through Isaac Sim's generated Python launcher.
-This loads Kit and extensions directly from the source build without creating wheels or
-changing ``pyproject.toml`` and ``uv.lock``. Run Isaac Lab against the source build with:
-
-.. code-block:: text
-
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct
-
-After changing Isaac Sim source, run the same ``--isaacsim_source`` command again. The native
-build is incremental, and the link continues to expose the updated build immediately; no
-wheel packaging or dependency resolution step is required.
-
 
 .. _installation-method-container:
 .. _workflows:
@@ -606,12 +542,6 @@ Clone Isaac Lab before running the container commands below:
 
 .. isaaclab-clone-commands::
 
-.. caution::
-
-    The standard Isaac Lab container depends on the Isaac Sim Docker image. By running that container, you are
-    implicitly agreeing to the `NVIDIA Software License Agreement`_. If you do not agree to the EULA, do not run
-    that container. The ``kitless`` image contains neither Isaac Sim nor Kit.
-
 Prerequisites
 ~~~~~~~~~~~~~
 
@@ -620,9 +550,6 @@ Install `Docker Engine <https://docs.docker.com/engine/install/>`__, `Docker Com
 <https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html>`__.
 The container is tested with Docker Engine 26.0.0 and Docker Compose 2.25.0; use these versions or
 newer. Follow the `post-installation steps`_ so that Docker runs without ``sudo``.
-
-The Isaac Sim documentation on `container installation`_ covers the same prerequisites in more
-detail, including how to obtain access to the Isaac Sim image.
 
 .. note::
 
@@ -639,31 +566,23 @@ one set of environment files, and one image name:
 
 .. list-table::
    :header-rows: 1
-   :widths: 12 20 20 24 24
+   :widths: 15 25 25 35
 
    * - Profile
      - Compose service
      - Dockerfile
      - Environment files
-     - Built on top of
    * - ``base``
      - ``isaac-lab-base``
      - ``Dockerfile.base``
      - ``.env.base``
-     - the Isaac Sim image
-   * - ``kitless``
-     - ``isaac-lab-kitless``
-     - ``Dockerfile.kitless``
-     - ``.env.kitless``
-     - nothing -- standalone, no Isaac Sim
 
-Every command below takes the profile as its first positional argument and defaults to ``base``.
-Only one profile applies at a time, and the resulting image and container are both named
-``isaac-lab-<profile>``. Pass ``--suffix`` to append a name suffix when you want several variants of
-the same profile side by side. Do not use ``--suffix`` with cluster deployments, whose export
-commands expect the unsuffixed image name.
+Every command below takes the profile as its first positional argument. The resulting image and
+container are both named ``isaac-lab-<profile>``. Pass ``--suffix`` to append a name suffix when you
+want several variants of the same profile side by side. Do not use ``--suffix`` with cluster
+deployments, whose export commands expect the unsuffixed image name.
 
-For what each image actually contains and how to choose between them, see :ref:`docker-images`.
+For what the image contains, see :ref:`docker-images`.
 
 .. _container-lifecycle:
 .. _docker-example:
@@ -672,13 +591,12 @@ For what each image actually contains and how to choose between them, see :ref:`
 Start, run, and retrieve results
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-From the repository root on the host, build and start the default ``base`` container,
-then open a shell in it. Append a profile to target a different image:
+From the repository root on the host, build and start the container, then open a shell in it:
 
 .. code-block:: bash
 
-    ./docker/container.py start
-    ./docker/container.py enter
+    ./docker/container.py start base
+    ./docker/container.py enter base
 
 Inside the container, run the logging example without a visualizer:
 
@@ -693,18 +611,16 @@ the container:
 
 .. code-block:: bash
 
-    ./docker/container.py copy
-    ./docker/container.py stop
+    ./docker/container.py copy base
+    ./docker/container.py stop base
 
 The log is now at ``docker/artifacts/logs/docker_tutorial/log.txt`` on the host.
 The ``stop`` command removes the container and preserves its named volumes, including logs
-and caches. Older versions deleted volumes on every stop. Pass ``--remove-volumes`` to delete
-them explicitly; this is project-wide cleanup, requires the selected container to exist, and
-refuses to run while other project containers remain (including stopped ones). Copy results
-and remove those containers without volume cleanup first (``docker rm <name>`` for stopped
-containers). See :ref:`docker-images` for the
-one-time migration from root-owned volumes. The image remains. To remove
-it after stopping, run ``docker image rm isaac-lab-base``; the next ``start`` rebuilds it. See
+and caches. Pass ``--remove-volumes`` to delete them explicitly; this is project-wide cleanup,
+requires the selected container to exist, and refuses to run while other project containers
+remain (including stopped ones). Copy results and remove those containers without volume cleanup
+first (``docker rm <name>`` for stopped containers). The image remains. To remove it after
+stopping, run ``docker image rm isaac-lab-base``; the next ``start`` rebuilds it. See
 `Docker pruning <https://docs.docker.com/engine/manage-resources/pruning/>`__ for other cleanup options.
 
 .. dropdown:: Code for log_time.py
@@ -718,7 +634,7 @@ it after stopping, run ``docker image rm isaac-lab-base``; the next ``start`` re
 
     The image copies the repository to ``/workspace/isaaclab`` at build time, so edits made after the
     build are not picked up automatically. To keep the development loop fast, the compose file
-    bind-mounts ``source``, ``scripts``, ``apps``, ``docs``, and ``tools`` from the host, so changes to those
+    bind-mounts ``source``, ``scripts``, ``docs``, and ``tools`` from the host, so changes to those
     directories appear inside the container immediately. Everything else requires a rebuild.
 
 ``container.py`` command reference
@@ -756,7 +672,7 @@ Every command accepts the following arguments:
    * - Argument
      - Description
    * - ``profile``
-     - Optional profile name; defaults to ``base``. The other profile is ``kitless``.
+     - Profile name, for example ``base``.
    * - ``--files [FILE ...]``
      - Merge additional Compose YAML files after ``docker-compose.yaml``, in the supplied order.
    * - ``--env-files [FILE ...]``
@@ -774,11 +690,11 @@ Extending the Compose configuration
 ``--files`` and ``--env-files`` merge extra Compose and environment files into the generated
 configuration, which is how optional components are layered on without editing the checked-in files.
 Streaming to XR devices is the worked example -- it adds the CloudXR Runtime service alongside
-``base``:
+the Isaac Lab container:
 
 .. code:: bash
 
-    ./docker/container.py start --files docker-compose.cloudxr-runtime.patch.yaml --env-files .env.cloudxr-runtime
+    ./docker/container.py start base --files docker-compose.cloudxr-runtime.patch.yaml --env-files .env.cloudxr-runtime
 
 Stop it with the same arguments. The teleoperation setup, firewall rules, and client connection
 steps are covered in :ref:`cloudxr-teleoperation`. Use ``./docker/container.py config`` to print the
@@ -787,17 +703,13 @@ merged result when a combination does not behave as expected.
 What persists between runs
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The compose file declares named volumes for Isaac Sim caches, logs, and your own data. They
-remain available across ``container.py stop`` calls. Explicit ``container.py stop --remove-volumes``
-deletes them project-wide. Run ``container.py copy`` before volume cleanup to preserve your results
-on the host.
+The compose file declares named volumes for caches, logs, and your own data. They remain available
+across ``container.py stop`` calls. Explicit ``container.py stop --remove-volumes`` deletes them
+project-wide. Run ``container.py copy`` before volume cleanup to preserve your results on the host.
 
 ``container.py copy`` extracts the three volumes you are most likely to want on the host --
 ``logs``, ``data_storage``, and ``docs/_build`` -- into ``docker/artifacts``. For anything else, use
 ``docker cp``, for example ``docker cp isaac-lab-base:/workspace/isaaclab/logs .``.
-
-For volumes inherited from an image that ran as ``root``, follow the one-time cleanup
-and ownership migration in :ref:`docker-images` before reusing them.
 
 .. dropdown:: All named volumes and their container paths
    :icon: file-directory
@@ -809,42 +721,12 @@ and ownership migration in :ref:`docker-images` before reusing them.
       * - Volume Name
         - Description
         - Container Path
-      * - isaac-cache-kit
-        - Stores cached Kit resources
-        - /isaac-sim/kit/cache
-      * - isaac-data-kit
-        - Stores Kit data
-        - /isaac-sim/kit/data
-      * - isaac-cache-ov
-        - Stores cached OV resources
-        - /root/.cache/ov
-      * - isaac-cache-pip
-        - Stores cached pip resources
-        - /root/.cache/pip
-      * - isaac-cache-gl
-        - Stores cached GLCache resources
-        - /root/.cache/nvidia/GLCache
-      * - isaac-cache-compute
-        - Stores cached compute resources
-        - /root/.nv/ComputeCache
       * - isaac-cache-uv
-        - Stores uv downloads for the kit-less profile
+        - Stores uv downloads
         - /home/isaaclab/.cache/uv
       * - isaac-cache-warp
-        - Stores Warp kernels for the kit-less profile
+        - Stores compiled Warp kernels
         - /home/isaaclab/.cache/warp
-      * - isaac-logs
-        - Stores logs generated by Omniverse
-        - /root/.nvidia-omniverse/logs
-      * - isaac-carb-logs
-        - Stores logs generated by carb
-        - /isaac-sim/kit/logs/Kit/Isaac-Sim
-      * - isaac-data
-        - Stores data generated by Omniverse
-        - /root/.local/share/ov/data
-      * - isaac-docs
-        - Stores documents generated by Omniverse
-        - /root/Documents
       * - isaac-lab-docs
         - Stores documentation of Isaac Lab when built inside the container
         - /workspace/isaaclab/docs/_build
@@ -856,8 +738,7 @@ and ownership migration in :ref:`docker-images` before reusing them.
         - /workspace/isaaclab/data_storage
 
    Run ``docker volume ls`` on the host to find the actual names, which include the Compose project
-   prefix, then use ``docker volume inspect <volume-name>``. The ``kitless`` profile
-   uses the uv and Warp caches and shares the documentation, logs, and data volumes with the others.
+   prefix, then use ``docker volume inspect <volume-name>``.
 
 Display forwarding with X11
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -867,64 +748,33 @@ X11 forwarding lets GUI applications started inside the container display on the
 later, set ``X11_FORWARDING_ENABLED`` to ``0`` or ``1`` in that file and run ``start`` again -- the
 rebuild is what applies the change.
 
-.. _`NVIDIA Software License Agreement`: https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement
-.. _`container installation`: https://docs.isaacsim.omniverse.nvidia.com/latest/installation/install_container.html
 .. _`post-installation steps`: https://docs.docker.com/engine/install/linux-postinstall/
 
 .. _docker-images:
 
-Container images
-----------------
+Container image
+---------------
 
-Each :ref:`profile <deployment-docker>` builds a different image. They differ in what simulation and
-rendering stack they carry, which decides how large they are and what they can run. This page
-describes the images themselves; to build or run one, name its profile in the
-:ref:`container lifecycle <container-lifecycle>`.
+The ``base`` image builds on Ubuntu 24.04 with Python 3.12. It carries Newton physics, OVPhysX
+physics, OVRTX rendering, and the four core RL frameworks: RL Games, RSL-RL, Stable-Baselines3, and
+SKRL. The ``newton``, ``viser``, and ``rerun`` visualizers are included, as are the ``teleop``,
+``mimic``, ``fovi``, ``newton-neural``, and ``tetrahedralization`` extras.
 
-Choosing an image
-~~~~~~~~~~~~~~~~~
+Building the image
+~~~~~~~~~~~~~~~~~~
 
-.. list-table::
-   :header-rows: 1
-   :widths: 12 40 48
-
-   * - Profile
-     - Contains
-     - Use it when
-   * - ``base``
-     - Isaac Lab on the NVIDIA Isaac Sim image, with Kit and RTX rendering
-     - You want the default environment or anything that needs Isaac Sim
-   * - ``kitless``
-     - Ubuntu 24.04, Python 3.12, Newton and OVPhysX physics, OVRTX rendering, four RL libraries, and
-       the ``fovi``, ``mimic``, ``newton-neural``, ``teleop``, and ``tetrahedralization`` extras
-     - You are training with Newton and want the smallest image; also the only one with no Isaac Sim EULA
-
-Building an image
-~~~~~~~~~~~~~~~~~
-
-Every image builds with the same command; only the profile name changes. From the repository root,
-build the image for a profile from the table above, for example ``kitless``:
+From the repository root, build the image:
 
 .. code:: bash
 
-    ./docker/container.py build kitless
+    ./docker/container.py build base
 
-``./docker/container.py start kitless`` also builds the image before starting the container. Without
-Compose, build the profile's Dockerfile directly; it uses the same default paths:
+``./docker/container.py start base`` also builds the image before starting the container. Without
+Compose, build the Dockerfile directly; it uses the same default paths:
 
 .. code:: bash
 
-    docker build --pull --file docker/Dockerfile.kitless --tag isaac-lab-kitless .
-
-Release images are also published pre-built, so building is optional; see :ref:`docker-ngc-images`.
-
-Base image
-~~~~~~~~~~
-
-``Dockerfile.base`` overlays Isaac Lab's dependencies onto the Isaac Sim container, so it inherits
-Kit, RTX rendering, and the Isaac Sim asset pipeline. The Isaac Sim version it builds against is set
-by ``ISAACSIM_VERSION`` in ``.env.base``; the other variables in that file control paths inside the
-container.
+    docker build --pull --file docker/Dockerfile.base --tag isaac-lab-base .
 
 Dependencies are installed from ``uv.lock`` with frozen resolution. To update the development
 container after pulling repository changes, rebuild it and recreate the service:
@@ -935,48 +785,19 @@ container after pulling repository changes, rebuild it and recreate the service:
     ./docker/container.py build base --pull
     ./docker/container.py start base
 
-Stopping now preserves named volumes; older versions deleted them on every stop. Compose
-caches, logs, and data use named volumes, whose existing ownership is unchanged by rebuilding.
-For a one-time upgrade from a root-run image, copy any results you need, stop other profiles
-without ``--remove-volumes`` (use ``docker rm <name>`` for already-stopped containers),
-then run ``./docker/container.py stop base --remove-volumes``
-before rebuilding and starting base. This deletes the project's caches, logs, and data so
-new volumes inherit uid/gid 1000 ownership. Cleanup requires the selected container to still
-exist and refuses to run while another container remains in the Compose project.
+Release images are also published pre-built, so building is optional; see :ref:`docker-ngc-images`.
 
-If the selected container was already removed, start it again before requesting cleanup.
-For custom host bind-mounted caches, fix ownership on the host to uid/gid 1000 instead.
+Visualization and rendering
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-With X11 forwarding enabled, launch the standalone Isaac Sim GUI from its installation directory:
-
-.. code:: bash
-
-    cd /isaac-sim
-    ./runapp.sh
-
-The image redirects shared Python packages, including the direct ``omni.warp.core`` package,
-to the locked environment. Missing ``packaging/__init__.py`` or ``warp/_src/apic/__init__.py``
-errors indicate broken shared package files; recreating a container from a newly built image
-restores the package tree. An installer error about a whole-namespace NVIDIA symlink likewise
-requires restoring a clean Isaac Sim installation or rebuilding the image before retrying;
-removing the link alone does not restore Kit's CUDA 12 libraries. Cache-permission errors
-require the named-volume migration above or fixing ownership on custom host bind mounts.
-
-Kit-less image
-~~~~~~~~~~~~~~
-
-The kit-less image drops Isaac Sim entirely and builds on Ubuntu 24.04 with Python 3.12. It carries
-Newton physics, OVPhysX physics, OVRTX rendering, and the four core RL frameworks: RL Games, RSL-RL,
-Stable-Baselines3, and SKRL. The ``newton``, ``viser``, and ``rerun`` visualizers are
-included, as are the ``teleop``, ``mimic``, ``fovi``, ``newton-neural``, and ``tetrahedralization``
-extras that the base image also installs. Use ``--viz newton`` for local visualization with a
-display available in the container.
+Use ``--viz newton`` for local visualization with a display available in the container.
 ``--viz newton`` opens the OpenGL rasterizer, and its Renderer selector switches the view to the OVRTX
-path tracer. Both can render offscreen without Isaac Sim. To open its window from a direct
-``docker run``, run ``xhost +local:`` on the host and add ``-e DISPLAY`` and
-``-v /tmp/.X11-unix:/tmp/.X11-unix:rw`` to the command below. ``--viz newton_gl`` is an alias of
-``--viz newton``; ``--viz newton_rtx`` opens the same window in RTX, with the Renderer
-selector available to switch back to OpenGL.
+path tracer. Both can render offscreen. To open its window from a direct ``docker run``, run
+``xhost +local:`` on the host and add ``-e DISPLAY`` and ``-v /tmp/.X11-unix:/tmp/.X11-unix:rw`` to
+the command below. ``--viz newton_gl`` is an alias of ``--viz newton``; ``--viz newton_rtx`` opens
+the same window in RTX, with the Renderer selector available to switch back to OpenGL.
+``xhost +local:`` lets every local client use your display, not only the container; run
+``xhost -local:`` on the host to revoke it when you are done.
 
 Rendering needs NVIDIA graphics driver capabilities in addition to compute. For direct
 ``docker run`` commands, pass ``--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all``. The NVIDIA
@@ -984,14 +805,15 @@ Container Toolkit exposes the host driver; avoid mounting a second copy of its V
 If multiple drivers are discovered, select the NVIDIA ICD available inside the container
 with ``VK_DRIVER_FILES`` (for example, ``/etc/vulkan/icd.d/nvidia_icd.json``).
 
-No visualizer is selected by default, so
-training runs headless unless you ask for one.
+No visualizer is selected by default, so training runs headless unless you ask for one.
 
-Like the base image, it bind-mounts ``apps``, ``source``, ``scripts``, ``tools``, and ``docs`` and
-mounts the shared uv and Warp cache volumes, but it mounts none of the Isaac Sim cache volumes.
+.. _docker-ngc-images:
 
-You do not have to build it locally. It is published alongside each Isaac Lab release in the same
-registry repository, distinguished by a ``-kitless`` tag suffix:
+Pre-built image from NGC
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The image is published alongside each Isaac Lab release with a ``-kitless`` tag suffix. Use an
+explicit published version tag for reproducible runs:
 
 .. code:: bash
 
@@ -999,17 +821,17 @@ registry repository, distinguished by a ``-kitless`` tag suffix:
 
 Running it directly, outside the Compose workflow, is a convenient way to verify the image and your
 NVIDIA Container Toolkit setup. ``--interactive`` and ``--tty`` keep the container's shell alive so
-that several commands can share it. The ``isaac-lab-kitless-logs`` named volume keeps checkpoints
+that several commands can share it. The ``isaac-lab-base-logs`` named volume keeps checkpoints
 after the container is removed:
 
 .. code:: bash
 
-    docker run --name isaac-lab-kitless --detach --interactive --tty --gpus all --network host \
+    docker run --name isaac-lab-base --detach --interactive --tty --gpus all --network host \
         -e NVIDIA_DRIVER_CAPABILITIES=all \
-        -v isaac-lab-kitless-logs:/workspace/isaaclab/logs \
+        -v isaac-lab-base-logs:/workspace/isaaclab/logs \
         nvcr.io/nvidia/isaac-lab:3.0.0-kitless
 
-    docker exec isaac-lab-kitless \
+    docker exec isaac-lab-base \
         isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct \
         --num_envs 16 presets=newton_mjwarp --max_iterations 5
 
@@ -1017,108 +839,30 @@ Replay in a browser with:
 
 .. code:: bash
 
-    docker exec --interactive --tty isaac-lab-kitless \
+    docker exec --interactive --tty isaac-lab-base \
         isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct \
         --num_envs 16 presets=newton_mjwarp --checkpoint latest --viz viser
 
 Viser is reachable through the host network without forwarding a desktop display. Stop playback
 with ``Ctrl+C`` without stopping the container. Copy the logs to the host with
-``docker cp isaac-lab-kitless:/workspace/isaaclab/logs ./logs``.
+``docker cp isaac-lab-base:/workspace/isaaclab/logs ./logs``.
 
 Check which architectures a tag publishes with ``docker buildx imagetools inspect <image:tag>``
 before choosing a host.
 
-.. _docker-ngc-images:
-
-Pre-built image from NGC
-~~~~~~~~~~~~~~~~~~~~~~~~
-
-A minimal pre-built container carries a small set of Isaac Sim and Omniverse dependencies with Isaac
-Lab already built in, under ``/workspace/isaaclab``. The example below runs without a
-forwarded desktop display. Choose the image profile for the physics and rendering stack
-you need, and configure graphics access separately when rendering.
-
-.. note::
-
-  Use an explicit published version tag for reproducible runs. The examples below use
-  ``3.0.0``; the corresponding kit-less image uses ``3.0.0-kitless``.
-
-.. attention::
-
-  Images from 3.0.0-beta2 onward run as a **non-root** user, so those bind-mount directories must be
-  writable by uid/gid 1000. Docker creates any missing one as ``root``, which the runtime user cannot
-  write to, producing errors such as
-  ``PermissionError: [Errno 13] Permission denied: '/root/.local/share/ov/data/exts'``.
-  Create them first:
-
-  .. code:: bash
-
-     mkdir -p ~/docker/isaac-sim/{cache/kit,cache/ov,cache/pip,cache/glcache,cache/computecache,logs,data,documents}
-     sudo chown -R 1000:1000 ~/docker/isaac-sim
-
-Because it is run outside Compose, the Isaac Sim cache directories have to be mounted by hand,
-otherwise every start recompiles shaders:
-
-.. code:: bash
-
-  docker run --name isaac-lab --entrypoint bash -it --gpus all -e "ACCEPT_EULA=Y" --rm --network=host \
-     -e "PRIVACY_CONSENT=Y" \
-     -v ~/docker/isaac-sim/cache/kit:/isaac-sim/kit/cache:rw \
-     -v ~/docker/isaac-sim/cache/ov:/root/.cache/ov:rw \
-     -v ~/docker/isaac-sim/cache/pip:/root/.cache/pip:rw \
-     -v ~/docker/isaac-sim/cache/glcache:/root/.cache/nvidia/GLCache:rw \
-     -v ~/docker/isaac-sim/cache/computecache:/root/.nv/ComputeCache:rw \
-     -v ~/docker/isaac-sim/logs:/root/.nvidia-omniverse/logs:rw \
-     -v ~/docker/isaac-sim/data:/root/.local/share/ov/data:rw \
-     -v ~/docker/isaac-sim/documents:/root/Documents:rw \
-     nvcr.io/nvidia/isaac-lab:3.0.0
-
-The command above opens no windows: without a display, ``--viz newton`` runs
-headless. The ``viser`` and ``rerun`` visualizers serve a web page instead
-and need no display. To enable rendering through X11 forwarding, let local clients use the host X
-server and pass the display into the container:
-
-.. code:: bash
-
-  xhost +local:
-  docker run --name isaac-lab --entrypoint bash -it --gpus all -e "ACCEPT_EULA=Y" --rm --network=host \
-     -e "PRIVACY_CONSENT=Y" \
-     -e DISPLAY \
-     -e MUJOCO_GL=disable \
-     -v /tmp/.X11-unix:/tmp/.X11-unix:rw \
-     -v ~/docker/isaac-sim/cache/kit:/isaac-sim/kit/cache:rw \
-     -v ~/docker/isaac-sim/cache/ov:/root/.cache/ov:rw \
-     -v ~/docker/isaac-sim/cache/pip:/root/.cache/pip:rw \
-     -v ~/docker/isaac-sim/cache/glcache:/root/.cache/nvidia/GLCache:rw \
-     -v ~/docker/isaac-sim/cache/computecache:/root/.nv/ComputeCache:rw \
-     -v ~/docker/isaac-sim/logs:/root/.nvidia-omniverse/logs:rw \
-     -v ~/docker/isaac-sim/data:/root/.local/share/ov/data:rw \
-     -v ~/docker/isaac-sim/documents:/root/Documents:rw \
-     nvcr.io/nvidia/isaac-lab:3.0.0
-
-``xhost +local:`` lets every local client use your display, not only the container; run
-``xhost -local:`` on the host to revoke it when you are done.
-``MUJOCO_GL=disable`` is needed by the Newton viewers in images released before it was set in the
-image: those inherit ``MUJOCO_GL=egl``, which fails the windowed viewer with
-``Attempt to retrieve context when no valid context``. The Compose workflow sets up X11 forwarding
-for you; see :ref:`deployment-docker`. Follow the graphics-driver requirements above for GL or RTX.
-
 Runtime user
 ~~~~~~~~~~~~
 
-The base, cuRobo, and kit-less images all run as a non-root user with uid/gid 1000. When running
-one of these images directly with ``docker run``, keep that default user instead of passing ``--user``,
-so that the runtime home and cache directories stay writable. Named volumes inherit the image's
-ownership; make host bind mounts writable with ``sudo chown -R 1000:1000 <directory>``.
+The image runs as a non-root user with uid/gid 1000. When running it directly with ``docker run``,
+keep that default user instead of passing ``--user``, so that the runtime home and cache directories
+stay writable. Named volumes inherit the image's ownership; make host bind mounts writable with
+``sudo chown -R 1000:1000 <directory>``.
 
 Python interpreter
 ~~~~~~~~~~~~~~~~~~
 
-Every image installs from ``uv.lock`` into a Python 3.12 virtual environment at
-``/opt/isaaclab-venv``. On the Isaac Sim-based images the environment is built on Isaac Sim's own
-interpreter, and Isaac Sim itself stays outside it, reached through the ``_isaac_sim`` symlink;
-``uv run isaaclab`` puts it on the path. In either case ``python`` on the container's ``PATH`` resolves
-to the right one, so scripts are run the same way regardless of image.
+The image installs from ``uv.lock`` into a Python 3.12 virtual environment at ``/opt/isaaclab-venv``.
+``python`` on the container's ``PATH`` resolves to it.
 
 .. _installation-method-cloud:
 
@@ -1136,7 +880,7 @@ then clone and build Isaac Automator:
    ./run ./deploy-aws
 
 Replace ``deploy-aws`` with ``deploy-gcp``, ``deploy-azure``, or ``deploy-alicloud``. Use
-``--isaaclab`` and ``--isaacsim`` to select Git revisions. Connection details for SSH, noVNC, and
+``--isaaclab`` to select a Git revision. Connection details for SSH, noVNC, and
 NoMachine are stored in ``state/<deployment-name>/info.txt``.
 
 Manage the workstation from the Automator container:

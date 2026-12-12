@@ -9,9 +9,6 @@ import warnings
 from collections.abc import Mapping
 from typing import TypeVar
 
-ISAAC_RTX_SHOW_ALL_PARTITIONS_BY_DEFAULT_SETTING = "/rtx/scenePartitioning/showAllPartitionsByDefault"
-"""RTX setting that exposes partitioned content to cameras without a partition token."""
-
 _CaptureData = TypeVar("_CaptureData")
 
 

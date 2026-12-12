@@ -52,7 +52,6 @@ class _XrAnchorPosePolicy:
 
     def update(self, world_T_reference, dt: float | Callable[[], float]):
         # Let the selected runtime initialize USD before loading its native math types.
-        # An eager standalone USD import can prevent Kit RTX startup.
         from pxr import Gf as pxrGf
 
         if world_T_reference is not None:

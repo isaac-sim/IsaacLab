@@ -209,7 +209,7 @@ mutation during publication.
 
 ## Contract tests
 
-The adapter contract tests need the `ovxr` selection; the ordinary Kit selection cannot run them:
+The adapter contract tests need the `ovxr` selection; the plain `teleop` selection cannot run them:
 
 ```bash
 uv sync --python 3.12 --locked --extra ovxr --extra test

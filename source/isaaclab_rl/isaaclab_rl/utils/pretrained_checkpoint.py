@@ -67,7 +67,7 @@ WORKFLOW_EXPERIMENT_NAME_VARIABLE = {
 
 
 def has_pretrained_checkpoints_asset_root_dir() -> bool:
-    """Returns True if and only if the asset root directory is configured in the app kit file."""
+    """Returns True if and only if the asset root directory is configured."""
     return bool(NUCLEUS_ASSET_ROOT_DIR)
 
 

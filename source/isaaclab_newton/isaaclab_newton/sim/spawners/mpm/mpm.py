@@ -71,7 +71,7 @@ def spawn_mpm_particles(
 
     points = UsdGeom.Points.Define(stage, f"{prim_path}{_SIMULATION_POINTS_SUFFIX}")
     points_prim = points.GetPrim()
-    # Preserve the raw API metadata when Kit's registry predates the installed codeless schemas.
+    # Preserve the raw API metadata when the USD schema registry predates the installed codeless schemas.
     if not points_prim.AddAppliedSchema("NewtonPointsDeformableSimAPI"):
         raise RuntimeError(f"Failed to apply NewtonPointsDeformableSimAPI to '{points_prim.GetPath()}'.")
     if not points_prim.AddAppliedSchema("PhysicsDeformableBodyAPI"):

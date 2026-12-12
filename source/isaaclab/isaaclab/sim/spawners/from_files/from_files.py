@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from filelock import FileLock
 
+from ....utils.assets import retrieve_file_path
 from ... import converters, schemas
 from ...utils import (
     add_labels,
@@ -186,10 +187,8 @@ def spawn_from_mesh(
 ) -> Usd.Prim:
     """Spawn a mesh from a mesh file or from in-memory triangle data.
 
-    A mesh file path is converted to USD with :class:`~isaaclab.sim.converters.MeshConverter`, which
-    also applies the collision, mass, and rigid body properties, and the result is referenced at
-    ``prim_path``. In-memory meshes are authored as an Xform at ``prim_path`` with a USD mesh prim at
-    ``{prim_path}/mesh``.
+    The mesh is authored as an Xform at ``prim_path`` with a USD mesh prim at ``{prim_path}/mesh``.
+    A mesh file path is loaded with :func:`trimesh.load`.
 
     .. note::
         This function is decorated with :func:`clone` that resolves prim path into list of paths
@@ -212,25 +211,10 @@ def spawn_from_mesh(
         ValueError: If the in-memory mesh data does not have the expected shapes.
     """
     if isinstance(cfg.mesh, str):
-        mesh_converter = converters.MeshConverter(
-            converters.MeshConverterCfg(
-                asset_path=cfg.mesh,
-                mass_props=cfg.mass_props,
-                rigid_props=cfg.rigid_props,
-                collision_props=cfg.collision_props,
-                mesh_collision_props=cfg.mesh_collision_props if cfg.collision_props is not None else None,
-            )
-        )
-        usd_cfg = from_files_cfg.UsdFileCfg(
-            usd_path=mesh_converter.usd_path,
-            scale=cfg.scale,
-            visual_material_path=cfg.visual_material_path,
-            visual_material=cfg.visual_material,
-            physics_material_path=cfg.physics_material_path,
-            physics_material=cfg.physics_material,
-        )
-        return spawn_from_usd_file(prim_path, mesh_converter.usd_path, usd_cfg, translation, orientation)
+        import trimesh  # noqa: PLC0415
 
+        mesh = trimesh.load(retrieve_file_path(cfg.mesh), force="mesh")
+        cfg = cfg.replace(mesh=from_files_cfg.MeshFileCfg.TriangleMeshCfg(vertices=mesh.vertices, faces=mesh.faces))
     return _spawn_mesh_data(prim_path, cfg, translation, orientation)
 
 

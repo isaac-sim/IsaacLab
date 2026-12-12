@@ -30,7 +30,7 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.utils import configclass
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.isaacsim_ci]
+pytestmark = [pytest.mark.integration, pytest.mark.rendering]
 
 
 @configclass
@@ -260,8 +260,7 @@ def test_env_rendering_logic(env_type, render_interval, physics_callback, render
                 "Render time mismatch"
             )
 
-        # toggle rendering off between steps: standalone visualizers (pumps_app_update=False) keep
-        # updating at render_interval, whereas app-pumping visualizers are skipped while physics advances
+        # toggle rendering off between steps: visualizers keep updating at render_interval
         env.render_enabled = False
         for i in range(10, 15):
             env.step(action=actions)
@@ -271,18 +270,6 @@ def test_env_rendering_logic(env_type, render_interval, physics_callback, render
             _, num_render_steps = get_render_stats()
             assert num_render_steps == (i + 1) * env.cfg.decimation // env.cfg.sim.render_interval, (
                 "Standalone visualizer should still step when render_enabled=False"
-            )
-
-        _, num_render_steps_before = get_render_stats()
-        viz.pumps_app_update = lambda: True  # type: ignore[method-assign]
-        for i in range(15, 20):
-            env.step(action=actions)
-
-            _, num_physics_steps = get_physics_stats()
-            assert num_physics_steps == (i + 1) * env.cfg.decimation, "Physics steps mismatch with render_enabled=False"
-            _, num_render_steps = get_render_stats()
-            assert num_render_steps == num_render_steps_before, (
-                "App-pumping visualizer rendered with render_enabled=False"
             )
 
     finally:
@@ -322,15 +309,13 @@ def create_manager_based_env_no_visualizer(render_interval: int):
     return ManagerBasedEnv(cfg=EnvCfg())
 
 
-def test_headless_offscreen_render_does_not_pump_kit_every_step():
+def test_headless_offscreen_render_does_not_render_every_step():
     """Regression test for issue #6316.
 
     With headless video recording (offscreen render enabled) but no continuous-rendering
     consumer (GUI, RTX sensors, visualizers, XR), the per-step decimation loop must NOT call
-    :meth:`~isaaclab.sim.SimulationContext.render` (which pumps Kit's ``app.update()``). Frames
-    are produced on demand only when :meth:`render` is explicitly called (e.g. by the
-    ``RecordVideo`` wrapper). Before the fix, ``is_rendering`` reported offscreen rendering as
-    continuous rendering, so Kit was pumped on every environment step.
+    :meth:`~isaaclab.sim.SimulationContext.render`. Frames are produced on demand only when
+    :meth:`render` is explicitly called (e.g. by the ``RecordVideo`` wrapper).
     """
     env = None
     original_render = None
@@ -414,7 +399,6 @@ def test_env_render_false_with_resets(physics_callback, render_callback):
         env.sim.backend_manager.step = wrapped_physics_step
 
         viz = env.sim.visualizers[0]
-        viz.pumps_app_update = lambda: True  # type: ignore[method-assign]
         env.sim.set_setting("/isaaclab/render/rtx_sensors", True)
         original_step = viz.step
         render_dt = env.cfg.sim.dt * env.cfg.sim.render_interval
@@ -436,10 +420,10 @@ def test_env_render_false_with_resets(physics_callback, render_callback):
             _, num_physics_steps = get_physics_stats()
             assert num_physics_steps == (i + 1) * env.cfg.decimation, f"Physics steps mismatch at step {i} with resets"
 
-            # No visualizer rendering should occur — including post-reset re-renders
+            # Only the render-interval steps render; post-reset re-renders are skipped
             _, num_render_steps = get_render_stats()
-            assert num_render_steps == 0, (
-                f"Expected 0 render steps with render_enabled=False and resets, got {num_render_steps} at step {i}"
+            assert num_render_steps == (i + 1) * env.cfg.decimation // env.cfg.sim.render_interval, (
+                f"Unexpected post-reset re-render with render_enabled=False at step {i}"
             )
 
     finally:

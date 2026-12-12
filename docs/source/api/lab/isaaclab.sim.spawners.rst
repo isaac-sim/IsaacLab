@@ -313,11 +313,11 @@ Visual Materials
 ~~~~~~~~~~~~~~~~
 
 For USD assets, setting ``visual_material_path=None`` applies the supplied material inputs to
-connected surface shaders without replacing textures or bindings, with or without Kit.
+connected surface shaders without replacing textures or bindings.
 Preview configs use the universal surface output; MDL configs use the MDL output. Choose a config
 that matches the authored shader and set inputs to ``None`` to leave them unchanged. For materials
 inside instances, set ``UsdFileCfg.make_uninstanceable=True``. A named ``visual_material_path``
-creates and binds a replacement material only when Kit is available.
+creates and binds a replacement material.
 
 .. autoclass:: VisualMaterialCfg
     :members:

@@ -94,8 +94,7 @@ def constrain_hand_joint_targets(
 class GR1T2BoundedPinkIKAction(PinkInverseKinematicsAction):
     """Pink action that owns the GR1T2 target-stability boundary.
 
-    Kit realizes the hand's PhysX mimic constraints and sanitizes the raw asset.
-    Standalone-backend preparation removes those hard constraints before physics parsing, so
+    Backend preparation removes the hand's hard mimic constraints before physics parsing, so
     this term reproduces their target relation in software and bounds hand
     targets. OVPhysX widens physical hand limits; Newton retains them. It also
     bounds cold-start IK demands against measured state to avoid a first-step

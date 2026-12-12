@@ -57,9 +57,8 @@ to all worlds.
 .. attention::
 
     Any collision group leaves the native clone path on PhysX backends, even a single pair inside one
-    robot, such as overlapping head and torso colliders. Isaac Sim PhysX parses every environment from
-    USD instead of replicating natively, and OVPhysX imports the full stage, which does not support
-    shared OVStage rendering. Startup is slower in both cases. Collision groups already authored in the
+    robot, such as overlapping head and torso colliders. OVPhysX imports the full stage, which does not
+    support shared OVStage rendering, and startup is slower. Collision groups already authored in the
     assets have the same effect when the scene has more than one world. The backend logs a warning naming
     the cause. Newton keeps its native path and adds only filter pairs.
 

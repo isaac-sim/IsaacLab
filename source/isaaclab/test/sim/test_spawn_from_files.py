@@ -28,7 +28,6 @@ def sim():
     yield SimpleNamespace(stage=stage)
 
 
-@pytest.mark.isaacsim_ci
 def test_spawn_usd(sim):
     """Test loading prim from Usd file."""
     # Spawn cone
@@ -40,7 +39,6 @@ def test_spawn_usd(sim):
     assert prim.GetPrimTypeInfo().GetTypeName() == "Xform"
 
 
-@pytest.mark.isaacsim_ci
 def test_spawn_usd_mesh_collision_props_target_colliders(sim, tmp_path):
     """Bare props reach all colliders; a pattern narrows the target without cooking visuals."""
     asset_path = tmp_path / "asset.usda"
@@ -69,7 +67,6 @@ def test_spawn_usd_mesh_collision_props_target_colliders(sim, tmp_path):
     assert not sim.stage.GetPrimAtPath("/World/Bare/visual").HasAPI(UsdPhysics.MeshCollisionAPI)
 
 
-@pytest.mark.isaacsim_ci
 def test_spawn_usd_fails(sim):
     """Test loading prim from Usd file fails when asset usd path is invalid."""
     # Spawn cone
@@ -79,7 +76,6 @@ def test_spawn_usd_fails(sim):
         cfg.func("/World/Franka", cfg)
 
 
-@pytest.mark.isaacsim_ci
 def test_spawn_urdf(sim):
     """Test loading prim from URDF file into a scene that already holds another asset."""
     if not standalone_importers_available():
@@ -107,7 +103,6 @@ def test_spawn_urdf(sim):
     assert prim.GetPrimTypeInfo().GetTypeName() == "Xform"
 
 
-@pytest.mark.isaacsim_ci
 def test_spawn_ground_plane(sim):
     """Test loading prim for the ground plane from grid world USD."""
     # Spawn ground plane
@@ -139,7 +134,6 @@ _CONVEX_HULL_COLLIDER = dict(
 )
 
 
-@pytest.mark.isaacsim_ci
 def test_spawn_mesh_from_triangle_data(sim):
     """Test spawning in-memory triangle data as a colored rigid body with a convex-hull collider."""
     cfg = sim_utils.MeshFileCfg(
@@ -160,7 +154,22 @@ def test_spawn_mesh_from_triangle_data(sim):
     assert list(UsdGeom.Mesh(mesh_prim).GetDisplayColorAttr().Get()[0]) == [1.0, 0.0, 0.0]
 
 
-@pytest.mark.isaacsim_ci
+def test_spawn_mesh_from_file(sim, tmp_path):
+    """Test spawning a mesh file as a USD mesh prim with a convex-hull collider."""
+    path = tmp_path / "tet.obj"
+    path.write_text(
+        "".join(f"v {x} {y} {z}\n" for x, y, z in _TET_VERTICES)
+        + "".join(f"f {a + 1} {b + 1} {c + 1}\n" for a, b, c in _TET_FACES)
+    )
+    cfg = sim_utils.MeshFileCfg(mesh=str(path), **_CONVEX_HULL_COLLIDER)
+    cfg.func("/World/Object", cfg)
+
+    mesh = UsdGeom.Mesh(sim.stage.GetPrimAtPath("/World/Object/mesh"))
+    assert len(mesh.GetPointsAttr().Get()) == len(_TET_VERTICES)
+    assert list(mesh.GetFaceVertexCountsAttr().Get()) == [3] * len(_TET_FACES)
+    assert mesh.GetPrim().HasAPI(UsdPhysics.CollisionAPI)
+
+
 def test_spawn_usd_with_compliant_contact_material(sim):
     """Test loading prim from USD file with physics material applied to a prim, several prims, or none."""
     usd_file_path = f"{ISAACLAB_NUCLEUS_DIR}/TacSL/gelsight_r15_finger/gelsight_r15_finger.usd"

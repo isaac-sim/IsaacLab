@@ -26,8 +26,8 @@ A test runs on ``scope ∩ runtime``:
   is valid on. The author owns this; defaults to :attr:`DeviceScope.ALL`.
 * **runtime** — the ``ISAACLAB_TEST_DEVICES`` env var: the devices the *run*
   may use. The operator / CI owns this; defaults to ``"110"`` (cpu + cuda:0).
-  The multi-GPU workflow sets it to one device per shard. Kit-backed tests use
-  :func:`resolve_test_sim_device` to derive their Kit boot device from
+  The multi-GPU workflow sets it to one device per shard. Simulation tests use
+  :func:`resolve_test_sim_device` to derive their launch device from
   the same mask.
 
 A test author never names the shard's GPU; the operator never inspects a
@@ -121,11 +121,11 @@ class DeviceScope(Flag):
 
 
 def resolve_test_sim_device() -> str:
-    """Resolve the Kit launch device from the test runtime device mask.
+    """Resolve the simulation launch device from the test runtime device mask.
 
     This function intentionally parses the mask without enumerating devices so
-    it can run before Kit launches without importing torch or initializing Warp.
-    A Kit-backed test process can boot on only one GPU, so an explicitly set
+    it can run before launch without importing torch or initializing Warp.
+    A simulation test process launches on only one GPU, so an explicitly set
     runtime must select at most one CUDA device. The CPU bit may accompany that
     GPU because the default single-GPU runtime covers both CPU and CUDA tests.
 
@@ -144,14 +144,14 @@ def resolve_test_sim_device() -> str:
         raise ValueError(f"Invalid {_RUNTIME_DEVICES_ENV_VAR} mask: {runtime!r}")
     if runtime.endswith("X"):
         raise ValueError(
-            f"{_RUNTIME_DEVICES_ENV_VAR}={runtime!r} is ambiguous for a Kit launch; use a concrete runtime mask"
+            f"{_RUNTIME_DEVICES_ENV_VAR}={runtime!r} is ambiguous for a simulation launch; use a concrete runtime mask"
         )
 
     cuda_positions = [position for position, included in enumerate(runtime[1:], start=1) if included == "1"]
     if len(cuda_positions) > 1:
         raise ValueError(
             f"{_RUNTIME_DEVICES_ENV_VAR}={runtime!r} selects multiple CUDA devices; "
-            "Kit-backed tests require one GPU per process"
+            "simulation tests require one GPU per process"
         )
     if cuda_positions:
         return f"cuda:{cuda_positions[0] - 1}"
@@ -243,8 +243,8 @@ def _list_available_devices() -> list[str]:
     Returns:
         Ordered list of device strings as torch addresses them.
     """
-    # Keep the import local so importing this test helper before Kit launches
-    # does not import torch (and its transitive native libraries) before Kit.
+    # Keep the import local so importing this test helper does not import torch
+    # (and its transitive native libraries) before the simulation launches.
     import torch
 
     devices = ["cpu"]

@@ -28,7 +28,6 @@ dependencies = [
     "isaaclab-neural",
     "isaaclab-newton",
     "isaaclab-ov",
-    "isaaclab-isaacsim",
     "isaaclab-ppisp",
     "isaaclab-rl",
     "isaaclab-tasks",
@@ -50,8 +49,6 @@ dependencies = [
     "warp-lang==1.20.0",
     "warp-nn>=0.5.0",
     "matplotlib>=3.10.3",
-    # pillow: floor, not exact — an exact pin below Isaac Sim's prebundled version forces a
-    # downgrade that deletes the prebundled copy other extensions symlink into (nvbugs 6410989).
     "pillow>=13.0.0",
     "botocore",  # omni.replicator.core S3 backend
     "starlette>=1.3.1",  # livestream; minimum patched for current security advisories
@@ -61,14 +58,14 @@ dependencies = [
     # ----- project template generator -----
     "Jinja2",
     # Pink IK stack.
-    # pin-pink: Isaac Sim 6.x needs >=3.3, 3.4+ breaks pink_ik; daqp >0.8.5 changes behavior.
+    # pin-pink: 3.4+ breaks pink_ik; daqp >0.8.5 changes behavior.
     "pin ; platform_system == 'Linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "pin-pink==3.3.0 ; platform_system == 'Linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "daqp==0.8.5 ; platform_system == 'Linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     # OpenUSD (kit-less mode). Use the same provider required by the URDF and MJCF importer
     # packages so another complete ``pxr`` runtime cannot co-install with it. Two providers in
     # one environment overwrite each other's files, and removing either then breaks ``pxr``.
-    # usd-exchange 3.0.1 vendors USD 26.08; the isaacsim 6.2 importer pins are overridden below.
+    # usd-exchange 3.0.1 vendors USD 26.08; the importers' older pins are overridden below.
     "usd-exchange==3.0.1",
     # avoid broken hf-xet pre-release cached on NVIDIA Artifactory
     "hf-xet>=1.4.1,<2.0.0 ; platform_machine == 'x86_64' or platform_machine == 'AMD64' or platform_machine == 'aarch64'",
@@ -384,7 +381,6 @@ ignore-words-list = "aheared,collet,followng,haa,publically,rouines,slq,collapsa
 [tool.pytest.ini_options]
 
 markers = [
-    "isaacsim_ci: mark test to run in isaacsim ci",
     "windows_ci: mark test to run on Windows platforms in CI",
     "arm_ci: mark test to run on ARM platforms in CI (e.g. NVIDIA DGX Spark)",
     "unit: test exercises isolated logic and does not launch the simulator",
@@ -424,43 +420,26 @@ environments = [
     "sys_platform == 'linux' and platform_machine == 'aarch64'",
     "sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]
-# Isaac Lab owns the Newton, MuJoCo, and torch versions. Overrides replace requirements
-# for every requester, unlike constraints, which only intersect. The ``importers`` extra
-# pins older versions of these packages, so the overrides prevent downgrades.
-# Direct torch-stack pins also apply to published wheels; overrides reconcile Isaac Sim's older pins.
+# Isaac Lab owns the Newton and MuJoCo versions. Overrides replace requirements for every
+# requester, unlike constraints, which only intersect. The ``importers`` extra
+# (isaacsim-asset-isolated 6.2) pins older versions of these packages, so the overrides prevent downgrades.
 override-dependencies = [
-    # Capture CloudXR requires >=17.3; override Isaac Sim 6.2's <15 and Viser 1.0's <17 caps.
+    # Capture CloudXR requires >=17.3; override Viser 1.0's <17 cap.
     "websockets>=17.3",
     "numpy>=2",
-    # Isaac Sim 6.2 pins MuJoCo and MuJoCo Warp 3.12; align them with Newton 4.1.
+    # The importers pin MuJoCo 3.15; align it with Newton 4.1.
     "mujoco~=4.1.0",
-    "mujoco-warp~=4.1.0",
     "newton[sim] @ git+https://github.com/newton-physics/newton.git@7fe30483f6136c5dcc8065f70ff6585f8e09a5d4 ; extra != 'optix'",
     "newton[sim,optix] @ git+https://github.com/newton-physics/newton.git@7fe30483f6136c5dcc8065f70ff6585f8e09a5d4 ; extra == 'optix'",
-    # Force the Newton-matched schemas over isaacsim's ==0.2.0 pin.
+    # Force the Newton-matched schemas over the importers' ==0.6.0 pin.
     "newton-usd-schemas>=0.9.0",
-    # isaacsim-asset-isolated and isaacsim-robot-schema 6.2 pin usd-exchange ==2.3.0.
+    # The importers pin usd-exchange ==2.3.0.
     "usd-exchange==3.0.1",
     # usd-optimize must share usd-exchange's OpenUSD build (26.08); bump the two together.
     "usd-optimize~=1.3.1",
-    "urdf-usd-converter==0.3.4",
     "mujoco-usd-converter==0.11.0",
-    "torch==2.11.0",
-    "torchvision==0.26.0",
-    # isaacsim-core 6.2 pins fsspec 2026.2.0, while torch 2.11 requires 2026.6.0.
-    "fsspec>=2026.6.0",
-    # ovphysx caps packaging at <24 and isaacsim-core pins ==26.0; both caps are
-    # stricter than the code needs. virtualenv 21.17 (rlinf) requires >=26.3.
+    # ovphysx caps packaging at <24, stricter than the code needs. virtualenv 21.17 (rlinf) requires >=26.3.
     "packaging>=26.3,<27",
-    # isaacsim-kernel 6.2 pins the urllib3 release affected by GHSA-vxq7-64xx-v4gw.
-    "urllib3>=2.8.0",
-    # isaacsim-core 6.2 pins scipy 1.17.0, whose bundled OpenBLAS crashes when threads fork concurrently.
-    "scipy>=1.18.0",
-    # isaacsim-kernel 6.2 caps Pillow at <13 and pins aiohttp 3.14.3, both below their security releases.
-    "pillow>=13.0.0",
-    "aiohttp>=3.14.5",
-    # aiohttp 3.14.5 requires yarl>=1.25.1; isaacsim-kernel 6.2 pins yarl 1.18.3.
-    "yarl>=1.25.1",
 ]
 python-preference = "only-managed"
 package = false
@@ -485,7 +464,6 @@ isaaclab = { path = "source/isaaclab", editable = true }
 "isaaclab-neural" = { path = "source/isaaclab_neural", editable = true }
 "isaaclab-newton" = { path = "source/isaaclab_newton", editable = true }
 "isaaclab-ov" = { path = "source/isaaclab_ov", editable = true }
-"isaaclab-isaacsim" = { path = "source/isaaclab_isaacsim", editable = true }
 "isaaclab-ppisp" = { path = "source/isaaclab_ppisp", editable = true }
 "isaaclab-rl" = { path = "source/isaaclab_rl", editable = true }
 "isaaclab-tasks" = { path = "source/isaaclab_tasks", editable = true }

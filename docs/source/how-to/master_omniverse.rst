@@ -3,14 +3,8 @@
 Mastering Omniverse for Robotics
 ================================
 
-.. note::
-
-   Isaac Lab's Isaac Sim / Omniverse Kit path is deprecated in 3.1 and will be removed in 3.2.
-   This page is retained as a reference for existing Kit authoring workflows and OpenUSD concepts.
-   For standalone workflows, use :doc:`import_new_asset` and :doc:`/source/concepts/schema_cfgs`.
-
 These resources cover USD scene authoring and PhysX setup in Omniverse tools.
-They are useful when preparing assets for Isaac Lab or working in Isaac Sim. For
+They are useful when preparing assets for Isaac Lab. For
 Isaac Lab's physics configuration interface, see :doc:`/source/concepts/schema_cfgs`.
 
 The topics include:
@@ -76,7 +70,7 @@ Thus, to script in Omniverse, you need to understand the USD APIs.
 
 .. note::
 
-   While Isaac Sim and Isaac Lab try to "relieve" users from understanding
+   While Isaac Lab tries to "relieve" users from understanding
    the core USD concepts and APIs, understanding these basics still
    help a lot once you start diving inside the codebase and modifying
    it for your own application.

@@ -3,15 +3,11 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Galbot right-arm suction stack tasks, which need Isaac Sim's surface gripper.
-
-These live apart from the left-arm tasks so the left-arm modules never import :mod:`isaaclab_isaacsim`.
-"""
+"""Galbot right-arm suction stack tasks, which run on Newton, the only surface-gripper backend."""
 
 import os
 
-from isaaclab_isaacsim.assets import SurfaceGripperCfg
-
+from isaaclab.assets import SurfaceGripperCfg
 from isaaclab.controllers.config.rmp_flow import GALBOT_RIGHT_ARM_RMPFLOW_CFG
 from isaaclab.devices.device_base import DevicesCfg
 from isaaclab.devices.keyboard import Se3KeyboardCfg
@@ -22,32 +18,19 @@ from isaaclab.utils import configclass
 
 from isaaclab_tasks.contrib import ISAACLAB_TELEOP_AVAILABLE
 from isaaclab_tasks.contrib.stack import mdp
-from isaaclab_tasks.contrib.stack.stack_env_cfg import (
-    raise_if_surface_gripper_on_gpu,
-    raise_if_surface_gripper_on_newton,
-)
+from isaaclab_tasks.contrib.stack.stack_env_cfg import PhysicsCfg
 from isaaclab_tasks.utils import preset
 
-from ...surface_gripper_physics_cfg import SURFACE_GRIPPER_PHYSX_CFG
 from .stack_joint_pos_env_cfg import GalbotLeftArmCubeStackEnvCfg, _build_se3_abs_gripper_pipeline
 
 
 @configclass
 class GalbotRightArmCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
-    def validate_config(self):
-        # The right-arm suction cup uses a PhysX-only surface gripper.
-        raise_if_surface_gripper_on_newton(self)
-        raise_if_surface_gripper_on_gpu(self)
-
     def __post_init__(self):
         # post init of parent
         super().__post_init__()
-        # SurfaceGripper still uses Isaac Sim's GripperView.
-        physics = SURFACE_GRIPPER_PHYSX_CFG.copy()
-        self.sim.physics = preset(default=physics, physx=physics)
-
-        # Surface grippers currently require CPU simulation.
-        self.sim.device = "cpu"
+        physics = PhysicsCfg().newton_mjwarp
+        self.sim.physics = preset(default=physics, newton_mjwarp=physics)
 
         # Move to area below right hand (invert y-axis)
         left, right = self.events.randomize_cube_positions.params["pose_range"]["y"]
@@ -58,14 +41,7 @@ class GalbotRightArmCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
             asset_name="robot", joint_names=["right_arm_joint.*"], scale=0.5, use_default_offset=True
         )
 
-        # Set surface gripper: Ensure the SurfaceGripper prim has the required attributes
-        self.scene.surface_gripper = SurfaceGripperCfg(
-            prim_path="{ENV_REGEX_NS}/Robot/right_suction_cup_tcp_link/SurfaceGripper",
-            max_grip_distance=0.0075,
-            shear_force_limit=5000.0,
-            coaxial_force_limit=5000.0,
-            retry_interval=0.05,
-        )
+        self.scene.surface_gripper = SurfaceGripperCfg(prim_path="{ENV_REGEX_NS}/Robot/right_suction_cup_tcp_link")
 
         # Set surface gripper action
         self.actions.gripper_action = SurfaceGripperBinaryActionCfg(
@@ -134,7 +110,3 @@ class RmpFlowGalbotRightArmCubeStackEnvCfg(GalbotRightArmCubeStackEnvCfg):
 
         self.decimation = 6
         self.episode_length_s = 30.0
-
-        # Enable CCD in the Isaac Sim PhysX options the parent sets for the surface gripper.
-        self.sim.physics.default.enable_ccd = True
-        self.sim.physics.physx.enable_ccd = True

@@ -30,8 +30,6 @@ sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks/isaaclab_tasks"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks_experimental"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks_experimental/isaaclab_tasks_experimental"))
-sys.path.insert(0, os.path.abspath("../source/isaaclab_isaacsim"))
-sys.path.insert(0, os.path.abspath("../source/isaaclab_isaacsim/isaaclab_isaacsim"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_newton"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_newton/isaaclab_newton"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_neural"))
@@ -74,7 +72,7 @@ def _read_pinned_versions() -> dict:
     """Read the ``[tool.isaaclab.versions]`` table from the root pyproject.
 
     This table is the single source of truth for externally-pinned versions
-    (Isaac Sim, the torch stack, the OV renderer/physics wheels).
+    (the torch stack, the OV renderer/physics wheels).
     """
     pyproject = os.path.join(os.path.dirname(__file__), "..", "pyproject.toml")
     with open(pyproject, "rb") as f:
@@ -197,11 +195,6 @@ intersphinx_mapping = {
     "trimesh": ("https://trimesh.org/", None),
     # pinned to the release version because /docs/stable/objects.inv currently 404s
     "torch": (f"https://docs.pytorch.org/docs/{torch_docs_version}/", None),
-    # Versioned documentation can lag a newly published Isaac Sim package release.
-    "isaacsim": (
-        "https://docs.isaacsim.omniverse.nvidia.com/latest/py/",
-        "https://docs.isaacsim.omniverse.nvidia.com/latest/py/objects.inv",
-    ),
     "gymnasium": ("https://gymnasium.farama.org/", None),
     # NOTE: pinned to /stable/ because /objects.inv at the root currently 404s
     "warp": ("https://nvidia.github.io/warp/stable/", None),
@@ -244,26 +237,16 @@ autodoc_mock_imports = [
     "omni",
     "omni.kit",
     "omni.log",
-    "omni.usd",
     "omni.physx",
-    "omni.physics",
     "ovphysx",
     "usdrt",
     "pxr.PhysxSchema",
     "pxr.PhysicsSchemaTools",
     "omni.replicator",
-    "isaacsim.core.cloner",
     "isaacsim.core.version",
-    "isaacsim.core.experimental.prims",
-    "isaacsim.core.experimental.utils",
-    "isaacsim.core.rendering_manager",
-    "isaacsim.robot_motion.motion_generation",
-    "isaacsim.gui.components",
     "isaacsim.asset.importer.urdf",
     "isaacsim.asset.importer.mjcf",
-    "omni.syntheticdata",
     "omni.timeline",
-    "omni.ui",
     "gym",
     "gymnasium",
     "skrl",
@@ -432,7 +415,8 @@ isaaclab_doc_redirects = {
     "source/concepts/joint_and_body_ordering": "source/how-to/transfer_policies_between_physx_and_newton",
     "source/concepts/native-physics-api/newton": "source/concepts/physics-backends/newton",
     "source/concepts/native-physics-api/ovphysx": "source/concepts/physics-backends/ovphysx",
-    "source/concepts/native-physics-api/physx": "source/concepts/physics-backends/physx",
+    "source/concepts/native-physics-api/physx": "source/concepts/physics-backends/ovphysx",
+    "source/concepts/physics-backends/physx": "source/concepts/physics-backends/ovphysx",
     "source/concepts/ovphysx": "source/concepts/physics-backends/ovphysx",
     "source/concepts/warp_environment_migration": "source/concepts/warp_environments",
     "source/concepts/solver-tuning/index": "source/how-to/index",
@@ -580,7 +564,7 @@ isaaclab_doc_redirect_fragments = {
     "source/how-to/kitless_xr": {
         "kitless-xr": _ovxr_how_to,
         "installation": f"{_ovxr_how_to}#install-ovxr",
-        "switching-a-kit-workflow-to-kitless": f"{_ovxr_how_to}#migrate-from-kit-xr",
+        "switching-a-kit-workflow-to-kitless": f"{_ovxr_how_to}#limitations",
         "live-teleoperation": f"{_ovxr_how_to}#run-bimanual-teleoperation",
         "mcap-replay": f"{_ovxr_how_to}#replay-an-mcap-capture",
         "demonstration-recording": f"{_ovxr_how_to}#record-demonstrations",
@@ -628,8 +612,8 @@ isaaclab_doc_redirect_fragments = {
         "ovphysx-tensor-bindings": "source/concepts/physics-backends/ovphysx#ovphysx-native-access",
     },
     "source/concepts/native-physics-api/physx": {
-        "": "source/concepts/physics-backends/physx#physx-native-access",
-        "physx-tensor-api": "source/concepts/physics-backends/physx#physx-native-access",
+        "": "source/concepts/physics-backends/ovphysx#ovphysx-native-access",
+        "physx-tensor-api": "source/concepts/physics-backends/ovphysx#ovphysx-native-access",
     },
     "source/concepts/warp_environment_migration": {
         "": "source/concepts/warp_environments#warp-env-migration",

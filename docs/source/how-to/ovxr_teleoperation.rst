@@ -1,20 +1,19 @@
 :orphan:
 
 .. _ovxr-teleoperation:
-.. _kitless-xr:
 
 Teleoperating with an XR Headset (OVXR)
 =======================================
 
 .. currentmodule:: isaaclab
 
-OVXR streams an Isaac Lab scene to an XR headset without Isaac Sim. OVRTX renders the scene from
+OVXR streams an Isaac Lab scene to an XR headset. OVRTX renders the scene from
 an OVStage, and `Isaac Capture <https://github.com/NVIDIA/IsaacCapture>`__ provides tracking,
 retargeting, and the CloudXR stream. Use it for live teleoperation, demonstration recording, and
 MCAP replay with OvPhysX or Newton physics.
 
-OVXR is the XR workflow. It supports Linux x86-64 and ``--num_envs 1`` only. The Kit XR workflow
-(``--xr``) was removed; see :ref:`ovxr-teleoperation-migrate-from-kit`.
+OVXR is the XR workflow. It supports Linux x86-64 and ``--num_envs 1`` only; see
+:ref:`ovxr-teleoperation-limitations`.
 
 .. tip::
 
@@ -317,47 +316,17 @@ for the process, so start a new process to change it. For how the renderer copie
 GPUs, see the `OVXR adapter notes <https://github.com/isaac-sim/IsaacLab/blob/main/source/isaaclab_teleop/docs/OVXR_ADAPTER.md>`__.
 
 
-.. _ovxr-teleoperation-migrate-from-kit:
+.. _ovxr-teleoperation-limitations:
 
-Migrate from Kit XR
--------------------
-
-Kit XR (``--xr`` with Isaac Sim) was removed. Most of the teleoperation and
-imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra (add ``mimic`` for
-the imitation-learning scripts), then:
-
-.. list-table::
-   :header-rows: 1
-   :widths: 28 34 38
-
-   * - Step
-     - Kit XR (removed)
-     - OVXR
-   * - Teleoperate
-     - ``isaaclab teleop run --xr``
-     - ``isaaclab teleop run --ovxr``
-   * - Record demonstrations
-     - ``isaaclab teleop record --xr``
-     - ``isaaclab teleop record --ovxr``
-   * - Replay demonstrations
-     - ``isaaclab teleop replay``
-     - Same command; add ``renderer=ovrtx`` for an RTX camera.
-   * - Replay an MCAP capture
-     - ``teleop_replay_agent.py``
-     - ``teleop_replay_agent.py --ovxr``
-   * - Annotate, generate (Mimic)
-     - ``annotate_demos.py``, ``generate_dataset.py``
-     - Same commands with ``physics=...``.
-   * - Train, play (robomimic)
-     - ``train.py``, ``play.py``
-     - Same commands; ``play.py`` takes ``physics=...``.
+Limitations
+-----------
 
 These tasks do not support OVXR yet: ``IsaacContrib-Stack-Cube-Franka-IK-Abs``,
 ``IsaacContrib-NutPour-GR1T2-Pink-IK-Abs``, ``IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs``,
-``IsaacContrib-PickPlace-G1-InspireFTP-Abs``, ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` with a
-headset, and the G1 locomanipulation SDG task.
+``IsaacContrib-PickPlace-G1-InspireFTP-Abs``, and ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` with a
+headset.
 
-Differences to plan for:
+Plan for the following:
 
 * OVXR removes camera observations, so recorded demonstrations are state-only.
 * OVXR camera panels are head-locked and unlabelled.

@@ -58,7 +58,6 @@ run_attempt() {
     -v "${JIT_CACHE_ROOT}:/tmp/jit-cache" \
     -v "${CHECKOUT_ROOT}/source:/workspace/isaaclab/source:rw" \
     -v "${CHECKOUT_ROOT}/scripts:/workspace/isaaclab/scripts:ro" \
-    -v "${CHECKOUT_ROOT}/apps:/workspace/isaaclab/apps:ro" \
     "${measurement_mounts[@]}" \
     -v "${SOURCE_REVISION_LAUNCHER}:/tmp/source_revision.py:ro" \
     -v "${SOURCE_MANIFEST}:/tmp/source-manifest.json:ro" \

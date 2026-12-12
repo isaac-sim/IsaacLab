@@ -72,9 +72,6 @@ if [ "${{1:-}}" = "info" ] && [ "${{2:-}}" = "--format" ]; then
     echo "{docker_root_dir}"
     exit 0
 fi
-if [ "${{1:-}}" = "image" ] && [ "${{2:-}}" = "inspect" ]; then
-    exit 0
-fi
 exit 0
 """,
         encoding="utf-8",
@@ -104,8 +101,6 @@ def _run_cleanup(
         [
             "bash",
             str(_SCRIPT_PATH),
-            "nvcr.io/nvidian/isaac-sim:latest-develop",
-            "isaacsim-pin-test",
             "test-cleanup",
             "true",
         ],

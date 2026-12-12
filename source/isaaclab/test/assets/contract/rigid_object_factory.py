@@ -24,15 +24,9 @@ from .backends import (
     AVAILABLE,
     finish_shell,
     indices,
-    install_physx_recording_setters,
     newton_manager,
     ovphysx_manager,
-    physx_manager,
 )
-
-if "physx" in AVAILABLE:
-    import isaaclab_isaacsim.assets as physx_assets
-    from isaaclab_isaacsim.test.fixtures.views import MockRigidBodyViewWarp
 
 if "newton" in AVAILABLE:
     import isaaclab_newton.assets as newton_assets
@@ -41,45 +35,6 @@ if "newton" in AVAILABLE:
 if "ovphysx" in AVAILABLE:
     import isaaclab_ov.assets as ovphysx_assets
     from isaaclab_ov.test.fixtures.views import MockOvPhysxBindingSet
-
-_PHYSX_STORAGE = {
-    "set_transforms": "_transforms",
-    "set_velocities": "_velocities",
-    "set_masses": "_masses",
-    "set_coms": "_coms",
-    "set_inertias": "_inertias",
-}
-
-
-def _physx_rigid_object(num_instances: int, device: str, monkeypatch: pytest.MonkeyPatch):
-    manager = physx_manager()
-    view = MockRigidBodyViewWarp(count=num_instances, device=device)
-    view.set_random_mock_data()
-    install_physx_recording_setters(view, _PHYSX_STORAGE)
-
-    obj = object.__new__(physx_assets.RigidObject)
-    obj.cfg = RigidObjectCfg(prim_path="/World/Object")
-    obj._root_view = view
-    obj._device = device
-    obj._backend_manager = manager
-    obj._data = physx_assets.RigidObjectData(view, device, backend_manager=manager)
-    obj._data.body_names = ["body_0"]
-    finish_shell(obj)
-    obj._ALL_INDICES = indices(num_instances, device)
-    obj._ALL_BODY_INDICES = indices(1, device)
-    obj._root_link_pose_w_f32 = None
-    obj._root_com_vel_w_f32 = None
-    # Pinned CPU staging buffers for PhysX TensorAPI writes.
-    pinned = wp.is_cuda_available()
-    obj._sim_env_ids = wp.empty(num_instances, dtype=wp.int32, device=device)
-    obj._sim_env_ids_views = {}
-    obj._cpu_env_ids_all = indices(num_instances, "cpu")
-    obj._cpu_env_ids = wp.empty(num_instances, dtype=wp.int32, device="cpu", pinned=pinned)
-    obj._cpu_env_ids_views = {}
-    obj._cpu_body_mass = wp.zeros((num_instances, 1), dtype=wp.float32, device="cpu")
-    obj._cpu_body_coms = wp.zeros((num_instances, 1, 7), dtype=wp.float32, device="cpu")
-    obj._cpu_body_inertia = wp.zeros((num_instances, 1, 9), dtype=wp.float32, device="cpu")
-    return obj, view
 
 
 def _newton_rigid_object(num_instances: int, device: str, monkeypatch: pytest.MonkeyPatch):
@@ -140,39 +95,6 @@ def _collection_cfg(body_names: list[str]) -> RigidObjectCollectionCfg:
     return RigidObjectCollectionCfg(
         rigid_objects={name: RigidObjectCfg(prim_path=f"/World/{name}") for name in body_names}
     )
-
-
-def _physx_collection(num_instances: int, num_bodies: int, device: str, monkeypatch: pytest.MonkeyPatch):
-    manager = physx_manager()
-    body_names = [f"object_{i}" for i in range(num_bodies)]
-    # PhysX collection views are body-major: one view entry per (body, environment).
-    num_view_ids = num_instances * num_bodies
-    view = MockRigidBodyViewWarp(count=num_view_ids, device=device)
-    view.set_random_mock_data()
-    install_physx_recording_setters(view, _PHYSX_STORAGE)
-
-    collection = object.__new__(physx_assets.RigidObjectCollection)
-    collection.cfg = _collection_cfg(body_names)
-    collection._root_view = view
-    collection._device = device
-    collection._num_bodies = num_bodies
-    collection._num_instances = num_instances
-    collection._body_names_list = body_names
-    collection._backend_manager = manager
-    collection._data = physx_assets.RigidObjectCollectionData(view, num_bodies, device, backend_manager=manager)
-    collection._data.body_names = body_names
-    finish_shell(collection)
-    collection._ALL_ENV_INDICES = indices(num_instances, device)
-    collection._ALL_BODY_INDICES = indices(num_bodies, device)
-    collection._ALL_VIEW_INDICES = indices(num_view_ids, device)
-    pinned = wp.is_cuda_available()
-    collection._sim_view_ids = wp.empty(num_view_ids, dtype=wp.int32, device=device)
-    collection._sim_view_ids_views = {}
-    collection._cpu_all_view_ids = wp.empty(num_view_ids, dtype=wp.int32, device="cpu", pinned=pinned)
-    wp.copy(collection._cpu_all_view_ids, collection._ALL_VIEW_INDICES)
-    collection._cpu_view_ids = wp.empty(num_view_ids, dtype=wp.int32, device="cpu", pinned=pinned)
-    collection._cpu_view_ids_views = {}
-    return collection, view
 
 
 def _newton_collection(num_instances: int, num_bodies: int, device: str, monkeypatch: pytest.MonkeyPatch):
@@ -237,7 +159,7 @@ def _ovphysx_collection(num_instances: int, num_bodies: int, device: str, monkey
 
 def get_rigid_object(backend: str, num_instances: int = 2, device: str = "cpu", *, monkeypatch: pytest.MonkeyPatch):
     """Create a mocked single-body rigid object of the given backend."""
-    factory = {"physx": _physx_rigid_object, "newton": _newton_rigid_object, "ovphysx": _ovphysx_rigid_object}
+    factory = {"newton": _newton_rigid_object, "ovphysx": _ovphysx_rigid_object}
     return factory[backend](num_instances, device, monkeypatch)
 
 
@@ -245,5 +167,5 @@ def get_rigid_object_collection(
     backend: str, num_instances: int = 2, num_bodies: int = 3, device: str = "cpu", *, monkeypatch: pytest.MonkeyPatch
 ):
     """Create a mocked rigid-object collection of the given backend."""
-    factory = {"physx": _physx_collection, "newton": _newton_collection, "ovphysx": _ovphysx_collection}
+    factory = {"newton": _newton_collection, "ovphysx": _ovphysx_collection}
     return factory[backend](num_instances, num_bodies, device, monkeypatch)

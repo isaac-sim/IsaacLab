@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for benchmark capture helpers (Isaac-Sim-free, fake recorders)."""
+"""Tests for benchmark capture helpers with fake recorders."""
 
 from types import SimpleNamespace
 
@@ -21,7 +21,6 @@ from isaaclab_newton.physics import (
 )
 from isaaclab_newton.physics.coupling import CouplerAdmmCfg, CouplerEntryCfg, CouplerProxyCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_physx.physics import PhysxCfg
 
 from isaaclab.benchmark.capture import (
     capture_hardware,
@@ -63,7 +62,6 @@ def test_capture_versions_renames_and_defaults():
         DictMetadata(name="dev", data={"commit_hash": "abc123", "branch": "develop", "dirty": True}),
         StringMetadata(name="numpy_version", data="2.4.4"),
         StringMetadata(name="isaaclab_newton_version", data="1.0.2"),
-        StringMetadata(name="isaaclab_physx_version", data="2.0.1"),
         StringMetadata(name="isaaclab_ov_version", data="0.4.6"),
         StringMetadata(name="isaaclab_tasks_version", data="8.0.1"),
         StringMetadata(name="isaaclab_rl_version", data="0.6.1"),
@@ -81,10 +79,8 @@ def test_capture_versions_renames_and_defaults():
     assert v.mjwarp == "0.0.4"
     assert v.sb3 == "2.3.0"
     assert v.git_commit == "abc123" and v.git_branch == "develop" and v.git_dirty is True
-    assert v.isaacsim is None
     assert v.numpy == "2.4.4"
     assert v.isaaclab_newton == "1.0.2"
-    assert v.isaaclab_physx == "2.0.1"
     assert v.isaaclab_ov == "0.4.6"
     assert v.isaaclab_tasks == "8.0.1"
     assert v.isaaclab_rl == "0.6.1"
@@ -221,17 +217,16 @@ def test_capture_handles_missing_recorders():
 
 
 def test_synth_run_id():
-    rid = synth_run_id("rsl_rl", "physx", "Isaac-Ant-Direct-v0", 42, "20260612-150000")
-    assert rid == "rsl_rl_physx_Isaac-Ant-Direct-v0_20260612-150000_seed42"
-    assert synth_run_id(None, "physx", "Isaac-Ant-Direct-v0", 42, "20260612-150000").startswith("runtime_")
+    rid = synth_run_id("rsl_rl", "ovphysx", "Isaac-Ant-Direct-v0", 42, "20260612-150000")
+    assert rid == "rsl_rl_ovphysx_Isaac-Ant-Direct-v0_20260612-150000_seed42"
+    assert synth_run_id(None, "ovphysx", "Isaac-Ant-Direct-v0", 42, "20260612-150000").startswith("runtime_")
 
 
 @pytest.mark.parametrize(
     "physics_cfg, expected_backend, expected_solvers, expected_coupling",
     [
-        (None, "physx", ["physx"], None),
+        (None, "newton_mjwarp", ["newton_mjwarp"], None),
         (NewtonCfg(), "newton_mjwarp", ["newton_mjwarp"], None),
-        (PhysxCfg(), "physx", ["physx"], None),
         (OvPhysxCfg(), "ovphysx", ["ovphysx"], None),
         (NewtonCfg(solver_cfg=FeatherstoneSolverCfg()), "newton_featherstone", ["newton_featherstone"], None),
         (NewtonCfg(solver_cfg=SteelSolverCfg()), "newton_steel", ["newton_steel"], None),
@@ -284,7 +279,7 @@ def test_run_config_uses_concrete_backend_configuration(
     if physics_cfg is not None:
         # Runtime-class resolution and incidental configuration nodes do not define solver identity.
         physics_cfg.class_type = "unrelated.module:RenamedManager"
-        physics_cfg.inactive_alternative = PhysxCfg()
+        physics_cfg.inactive_alternative = OvPhysxCfg()
         assert run_config_from_env_cfg(env_cfg) == cfg
 
 
@@ -345,12 +340,3 @@ def test_capture_resources_peak_clamped_to_mean_when_peak_row_absent():
     r = capture_resources(_Bm({"GPUInfo": gpu, "CPUInfo": cpu, "MemoryInfo": mem}))
     assert r.gpu_mem_gb.peak == pytest.approx(10.0)
     assert r.ram_gb.peak == pytest.approx(10.0)
-
-
-def test_capture_versions_reads_the_renamed_package_into_the_unchanged_record_field():
-    md = [
-        StringMetadata(name="isaaclab_version", data="4.6.8"),
-        StringMetadata(name="isaaclab_isaacsim_version", data="2.1.0"),
-    ]
-    bm = _Bm({"VersionInfo": _Rec(MeasurementData(measurements=[], metadata=md, artefacts=[]))})
-    assert capture_versions(bm).isaaclab_physx == "2.1.0"

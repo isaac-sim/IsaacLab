@@ -1489,8 +1489,7 @@ def test_floating_articulation_root_and_wrench_response(scene: _Scene, monkeypat
 def test_branching_fixture_physx_ordering_reorders_newton_to_bfs(scene: _Scene) -> None:
     """Resolve the documented Newton ``joint_ordering="physx"`` sim-to-sim workflow on a branching asset.
 
-    Mirrors :func:`isaaclab_isaacsim.test.assets.test_articulation.test_branching_fixture_resolves_distinct_conventions`
-    with the backend roles swapped: here the live backend is Newton (depth-first, so its native view is
+    The live backend is Newton (depth-first, so its native view is
     the MJWarp order), and the request is ``physx``/``body_ordering="physx"``. Cross-backend discovery must
     resolve the breadth-first PhysX order and reorder the public joint/body axes to it. This is the headline
     workflow documented in
@@ -1889,7 +1888,6 @@ def test_hand_with_tendons_targets_only_given_envs_and_properties_reach_solver(s
     articulation.write_fixed_tendon_properties_to_sim_index()
 
 
-@pytest.mark.isaacsim_ci
 @pytest.mark.parametrize("island", ["fixed", "floating", "ordered"], ids=["fixed", "floating", "floating_reordered"])
 def test_get_gravity_compensation_forces_matches_jacobian_gravity(scene: _Scene, island: str) -> None:
     """``g(q)`` must equal ``-sum_b J_com_b^T (m_b * g_w)`` at the current configuration.
@@ -2152,7 +2150,6 @@ def test_body_root_state(scene: _Scene) -> None:
     scene.rest(articulation)
 
 
-@pytest.mark.isaacsim_ci
 def test_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
     """Per-env mutations to Newton's ``model.gravity`` reach ``GRAVITY_VEC_W`` and ``projected_gravity_b``.
 
@@ -2375,7 +2372,6 @@ def _run_osc(
     return pos_history, rot_history
 
 
-@pytest.mark.isaacsim_ci
 def test_osc_tracking_accuracy(scene: _Scene) -> None:
     """OSC pose tracking sentinel for the Jacobian and mass-matrix bridge.
 
@@ -2399,7 +2395,6 @@ def test_osc_tracking_accuracy(scene: _Scene) -> None:
     assert rot_mean < 5e-2, f"OSC rot_mean {rot_mean:.5f} > 0.05 rad — bridge regression?"
 
 
-@pytest.mark.isaacsim_ci
 def test_osc_gravity_compensation_precision(scene: _Scene) -> None:
     """Two-phase EE hold: gravity sag without compensation, tight hold with it.
 

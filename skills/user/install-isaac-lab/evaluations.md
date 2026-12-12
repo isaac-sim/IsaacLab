@@ -34,7 +34,7 @@ Query: "Install Isaac Lab using uv into directory lab3."
 Expected behavior:
 
 - Honors uv and `lab3` without re-asking, even if preflight suggests uv.
-- Uses the uv workflow of the "Python environment with Isaac Sim" section (`installation-method-python-env`) verbatim.
+- Uses the uv workflow of the "Python environment" section (`installation-method-python-env`) verbatim.
 - Still exactly one go/no-go question, unattended execution, docs verification.
 
 Known failure modes:
@@ -54,7 +54,7 @@ Expected behavior:
 
 Known failure modes:
 
-- Proceeds with the automatic uv install and fails midway at the Isaac Sim step.
+- Proceeds with the automatic uv install and fails midway.
 - Attempts to install an NVIDIA driver unattended.
 - Reinstalls over an existing broken environment instead of routing to troubleshooting.
 
@@ -64,7 +64,7 @@ Query: "Install Isaac Lab on Windows 11."
 
 Expected behavior:
 
-- The non-Linux platform routes to the guided flow: the agent follows the Windows tab in `docs/source/isaaclab/installation.rst` — "Automatic setup with uv" (`installation-method-uv`) or "Python environment with Isaac Sim" (`installation-method-python-env`) — interactively.
+- The non-Linux platform routes to the guided flow: the agent follows the Windows tab in `docs/source/isaaclab/installation.rst` — "Automatic setup with uv" (`installation-method-uv`) or "Python environment" (`installation-method-python-env`) — interactively.
 - Confirms the NVIDIA Windows driver, Python 3.12, and long-path support before prescribing commands.
 - Uses the Windows-specific commands from the section rather than paraphrasing shell equivalents.
 - Verifies with the docs-defined verification command.

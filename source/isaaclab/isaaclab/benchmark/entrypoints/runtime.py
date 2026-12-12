@@ -160,7 +160,6 @@ def run(argv: list[str]) -> BenchmarkResult | None:
             formatter_type=args.benchmark_formatter,
             output_path=args.output_path,
             use_recorders=True,
-            frametime_recorders=any(t in ("summary", "omniperf") for t in formatter_types),
             output_prefix=f"benchmark_runtime{'_multigpu' if distributed.enabled else ''}_{args.task}",
             workflow_metadata={
                 "metadata": [

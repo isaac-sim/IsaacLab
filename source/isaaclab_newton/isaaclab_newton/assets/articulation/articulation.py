@@ -32,7 +32,6 @@ from isaaclab.assets.articulation.base_articulation import BaseArticulation
 from isaaclab.physics import PhysicsEvent
 from isaaclab.sim.utils.queries import resolve_matching_prims_from_source
 from isaaclab.utils.string import resolve_matching_names, resolve_matching_names_values
-from isaaclab.utils.version import get_isaac_sim_version, has_kit
 from isaaclab.utils.warp import ProxyArray, memory
 from isaaclab.utils.warp import math as warp_math
 from isaaclab.utils.warp.memory import resolve_1d_mask, resolve_ids, write_2d_with_mask
@@ -3556,11 +3555,17 @@ class Articulation(BaseArticulation):
         # create table for term information
         joint_table = PrettyTable()
         joint_table.title = f"Simulation Joint Information (Prim path: {self.cfg.prim_path})"
-        # build field names based on Isaac Sim version
-        field_names = ["Index", "Name", "Stiffness", "Damping", "Armature"]
-        field_names.extend(["Static Friction"])
-        field_names.extend(["Position Limits", "Velocity Limits", "Effort Limits"])
-        joint_table.field_names = field_names
+        joint_table.field_names = [
+            "Index",
+            "Name",
+            "Stiffness",
+            "Damping",
+            "Armature",
+            "Static Friction",
+            "Position Limits",
+            "Velocity Limits",
+            "Effort Limits",
+        ]
 
         # apply custom formatters to numeric columns
         joint_table.custom_format["Stiffness"] = format_large_number
@@ -3575,15 +3580,19 @@ class Articulation(BaseArticulation):
         joint_table.align["Name"] = "l"
         # add info on each term
         for index, name in enumerate(self.joint_names):
-            # build row data based on Isaac Sim version
-            row_data = [index, name, stiffnesses[index], dampings[index], armatures[index]]
-            if has_kit() and get_isaac_sim_version().major < 5:
-                row_data.append(static_frictions[index])
-            else:
-                row_data.extend([static_frictions[index]])
-            row_data.extend([position_limits[index], velocity_limits[index], effort_limits[index]])
-            # add row to table
-            joint_table.add_row(row_data)
+            joint_table.add_row(
+                [
+                    index,
+                    name,
+                    stiffnesses[index],
+                    dampings[index],
+                    armatures[index],
+                    static_frictions[index],
+                    position_limits[index],
+                    velocity_limits[index],
+                    effort_limits[index],
+                ]
+            )
         # convert table to string
         logger.info(f"Simulation parameters for joints in {self.cfg.prim_path}:\n" + joint_table.get_string())
 

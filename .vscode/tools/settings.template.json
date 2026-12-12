@@ -5,7 +5,6 @@
         "**/*.egg-info": true
     },
     "files.associations": {
-        "*.kit": "toml",
         "*.rst": "restructuredtext"
     },
     "editor.rulers": [120],
@@ -15,7 +14,6 @@
         "**/.git/objects/**": true,
         "**/.git/subtree-cache/**": true,
         "**/node_modules/**": true,
-        "**/_isaac_sim/**": true,
         "**/_compiler/**": true
     },
     // This enables python language server. Seems to work slightly better than jedi:
@@ -25,7 +23,7 @@
     // Python environment path
     // note: the default interpreter is overridden when user selects a workspace interpreter
     //     in the status bar. For example, the virtual environment python interpreter
-    "python.defaultInterpreterPath": "${workspaceFolder}/_isaac_sim/python.sh",
+    "python.defaultInterpreterPath": "",
     // Language specific settings
     "[python]": {
         "editor.tabSize": 4

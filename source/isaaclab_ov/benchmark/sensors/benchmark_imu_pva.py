@@ -5,8 +5,7 @@
 
 """Benchmark the OVPhysX IMU and PVA sensor update paths.
 
-Mirrors ``isaaclab_isaacsim/benchmark/sensors/benchmark_imu_pva.py`` but runs
-kitless against the OVPhysX backend. In addition to the full-update timing it
+Runs against the OVPhysX backend. In addition to the full-update timing it
 also times the blocking native reads and required staging copies so the derived
 processing share can be estimated.
 

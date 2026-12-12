@@ -8,10 +8,7 @@
 .. code-block:: bash
 
     # Usage
-    uv run python scripts/tutorials/01_assets/run_surface_gripper.py --device=cpu
-
-When running this script make sure the --device flag is set to cpu. This is because the surface gripper is
-currently only supported on the CPU.
+    uv run python scripts/tutorials/01_assets/run_surface_gripper.py
 """
 
 """Parse the command-line arguments first."""
@@ -34,11 +31,10 @@ args_cli = parser.parse_args()
 
 import torch
 import warp as wp
-from isaaclab_isaacsim.assets import SurfaceGripper, SurfaceGripperCfg
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_newton.physics import NewtonCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import Articulation
+from isaaclab.assets import Articulation, SurfaceGripper, SurfaceGripperCfg
 from isaaclab.sim import SimulationContext
 
 ##
@@ -71,14 +67,8 @@ def design_scene(sim: SimulationContext):
 
     # Surface Gripper: Next we define the surface gripper config
     surface_gripper_cfg = SurfaceGripperCfg()
-    # We need to tell the View which prim to use for the surface gripper
-    surface_gripper_cfg.prim_path = "/World/Origin.*/Robot/picker_head/SurfaceGripper"
-    # We can then set different parameters for the surface gripper, note that if these parameters are not set,
-    # the View will try to read them from the prim.
-    surface_gripper_cfg.max_grip_distance = 0.1  # [m] (Maximum distance at which the gripper can grasp an object)
-    surface_gripper_cfg.shear_force_limit = 500.0  # [N] (Force limit in the direction perpendicular direction)
-    surface_gripper_cfg.coaxial_force_limit = 500.0  # [N] (Force limit in the direction of the gripper's axis)
-    surface_gripper_cfg.retry_interval = 0.1  # seconds (Time the gripper will stay in a grasping state)
+    # We need to tell the gripper which rigid body carries its suction pads
+    surface_gripper_cfg.prim_path = "/World/Origin.*/Robot/picker_head"
     # We can now spawn the surface gripper
     surface_gripper = SurfaceGripper(cfg=surface_gripper_cfg, sim=sim)
 
@@ -129,7 +119,7 @@ def run_simulator(
             print("[INFO]: Resetting gripper state...")
 
         # Sample a random command between -1 and 1.
-        gripper_commands = torch.rand(surface_gripper.num_instances) * 2.0 - 1.0
+        gripper_commands = torch.rand(surface_gripper.num_instances, device=sim.device) * 2.0 - 1.0
         # The gripper behavior is as follows:
         # -1 < command < -0.3 --> Gripper is Opening
         # -0.3 < command < 0.3 --> Gripper is Idle
@@ -167,7 +157,7 @@ def run_simulator(
 def main():
     """Main function."""
     # Configure the simulation
-    sim_cfg = sim_utils.SimulationCfg(physics=PhysxCfg())
+    sim_cfg = sim_utils.SimulationCfg(physics=NewtonCfg())
     # Launch the simulator runtime that the configuration needs
     with launch_simulation(sim_cfg, args_cli):
         # Initialize the simulation context

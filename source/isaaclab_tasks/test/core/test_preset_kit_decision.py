@@ -3,12 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for preset resolution and Kit decision logic.
-
-These tests verify that given presets (e.g. ``presets=newton_mjwarp,ovrtx``),
-the config-based logic correctly decides whether Isaac Sim Kit is needed.
-No Kit/GPU required — safe for CI and beginners.
-"""
+"""Tests for preset resolution and launch validation. No GPU required."""
 
 import sys
 from types import SimpleNamespace
@@ -130,7 +125,7 @@ def test_registered_manager_based_configs_name_their_env_class():
 
 
 def test_resolve_task_runs_lists_each_launchable_combination_once():
-    """OvPhysX and OVRTX never pair with Kit, env-config checks apply, and a selector folds into its target."""
+    """Env-config checks apply, and a selector folds into its target."""
     runs = resolve_task_runs(_CAMERA_PRESETS_TASK)
 
     pairs = {(physics, renderer) for physics, renderer, _ in runs}

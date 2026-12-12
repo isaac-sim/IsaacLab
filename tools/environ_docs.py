@@ -254,12 +254,10 @@ def format_rl_libraries(agents: dict[str, list[str]]) -> str:
 def _infer_implicit_physics_names(task_name: str) -> set[str]:
     """Return physics preset names implied by ``PresetCfg.default`` fields.
 
-    Many env cfgs set ``default = PhysxCfg(...)`` without an explicit ``physx``
+    Many env cfgs set ``default = OvPhysxCfg(...)`` without an explicit ``physx``
     alias. The preset CLI excludes ``default`` from help listings, but users
     still select PhysX via ``physics=physx`` (or by falling back to default).
     """
-    from isaaclab_isaacsim.physics import PhysxCfg
-
     from isaaclab.physics import PhysicsCfg
 
     from isaaclab_tasks.utils.hydra import collect_presets
@@ -268,7 +266,7 @@ def _infer_implicit_physics_names(task_name: str) -> set[str]:
     names: set[str] = set()
     for fields in collect_presets(env_cfg).values():
         default = fields.get("default")
-        if default is None or not isinstance(default, PhysxCfg):
+        if default is None or not isinstance(default, OvPhysxCfg):
             continue
         has_physics_variant = any(name != "default" and isinstance(value, PhysicsCfg) for name, value in fields.items())
         if has_physics_variant:
@@ -600,12 +598,10 @@ def _task_run_extras(task_name: str, run: tuple[str | None, str | None, str | No
     try:
         cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(cfg)
-        configs, kit_sources = validate_launch(cfg)
+        configs = validate_launch(cfg)
     except ValueError:
         return None
     extras = set(TASK_REQUIRED_EXTRAS.get(task_name, ()))
-    if kit_sources:
-        extras.add("isaacsim")
     for node in configs:
         for config_type, extra in (
             (OvPhysxCfg, "ovphysx"),

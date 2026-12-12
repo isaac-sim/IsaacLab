@@ -19,7 +19,7 @@ same backend extra and backend selector that you used for training and export, a
 
       .. code-block:: bash
 
-         # Newton backend (kitless)
+         # Newton backend
          uv run --extra leapp isaaclab leapp deploy \
              --task <TASK_NAME> \
              --pipeline <PATH_TO_EXPORTED_LEAPP_YAML> \
@@ -36,7 +36,7 @@ same backend extra and backend selector that you used for training and export, a
 
       .. code-block:: batch
 
-         :: Newton backend (kitless)
+         :: Newton backend
          uv run --extra leapp isaaclab leapp deploy ^
              --task <TASK_NAME> ^
              --pipeline <PATH_TO_EXPORTED_LEAPP_YAML> ^

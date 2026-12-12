@@ -78,7 +78,7 @@ def run(argv: list[str] | None = None, *, policy: PolicyName) -> None:
     env_cfg, _ = resolve_task_config(args_cli.task, "")
     apply_env_overrides(args_cli, env_cfg)
     pre_launch_video_config(env_cfg, args_cli)
-    # reject unsupported configurations before launching Kit or initializing a native physics backend
+    # reject unsupported configurations before initializing a physics backend
     try:
         validate(env_cfg)
     except (TypeError, ValueError) as exc:
@@ -253,9 +253,6 @@ def _unscale_action(command: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
 def _parse_args(argv: list[str] | None, policy: PolicyName) -> argparse.Namespace:
     """Parse the command line of a checkpoint-free agent and hand the remainder to Hydra."""
     parser = argparse.ArgumentParser(description=_DESCRIPTIONS[policy])
-    parser.add_argument(
-        "--disable_fabric", action="store_true", default=False, help="Disable fabric and use USD I/O operations."
-    )
     parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
     parser.add_argument(

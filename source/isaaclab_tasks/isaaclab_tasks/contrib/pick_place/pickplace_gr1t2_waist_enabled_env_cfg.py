@@ -75,7 +75,7 @@ class PickPlaceGR1T2WaistEnabledEnvCfg(ManagerBasedRLEnvCfg):
         for joint_name in waist_joint_names:
             self.actions.upper_body_ik.pink_controlled_joint_names.append(joint_name)
 
-        # Defer USD→URDF conversion to controller initialization (requires Isaac Sim at runtime).
+        # Defer USD→URDF conversion to controller initialization.
         self.actions.upper_body_ik.controller.usd_path = self.scene.robot.spawn.usd_path
         self.actions.upper_body_ik.controller.urdf_output_dir = self.temp_urdf_dir
 

@@ -195,11 +195,9 @@ def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
     assert f"{newton_spec} ; extra != 'optix'" in overrides
     assert f"{newton_spec.replace('[sim]', '[sim,optix]')} ; extra == 'optix'" in overrides
 
-    # Newton owns the MuJoCo Warp dependency. One override reconciles Isaac Sim's older exact pin.
+    # Newton owns the MuJoCo Warp dependency.
     assert any(package["name"] == "mujoco-warp" for package in newton["optional-dependencies"]["sim"])
-    assert not any(requirement.startswith("mujoco-warp") for requirement in dependencies)
-    mjwarp_overrides = [requirement for requirement in overrides if requirement.startswith("mujoco-warp")]
-    assert mjwarp_overrides == ["mujoco-warp~=4.1.0"]
+    assert not any(requirement.startswith("mujoco-warp") for requirement in dependencies + overrides)
 
     # Standard Warp wheels select the platform through the package index.
     assert f"warp-lang=={versions['warp']}" in dependencies
@@ -225,22 +223,12 @@ def test_public_ov_packages_use_public_pypi_index(source_checkout_root: Path):
 
 
 def test_uv_run_declares_no_extra_conflicts(source_checkout_root: Path):
-    """No extra is forked: every combination resolves into a single environment.
-
-    ``[tool.uv].conflicts`` used to fork ``isaacsim`` / ``teleop`` away from the OV runtimes,
-    and briefly away from the standalone importers. The remaining dependency overrides reconcile
-    packages whose Isaac Sim pins lag the standalone stack. The importers install beside Isaac Sim
-    without displacing it: the two distributions share no files, and Kit serves ``isaacsim.asset``
-    from its extension roots either way.
-    """
+    """No extra is forked: every combination resolves into a single environment."""
     tool_uv = _root_pyproject(source_checkout_root)["tool"]["uv"]
 
     assert "conflicts" not in tool_uv
     assert "websockets>=17.3" in tool_uv["override-dependencies"]
-    assert "fsspec>=2026.6.0" in tool_uv["override-dependencies"]
     assert "packaging>=26.3,<27" in tool_uv["override-dependencies"]
-    assert "urllib3>=2.8.0" in tool_uv["override-dependencies"]
-    assert "scipy>=1.18.0" in tool_uv["override-dependencies"]
 
 
 def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: Path):

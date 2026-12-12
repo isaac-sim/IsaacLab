@@ -48,7 +48,7 @@ your GPU's memory; this also changes the number of samples per training update.
 
 Hardware deployment additionally requires an SO-101 follower with the supported
 typing jaw, a Logitech MX Keys keyboard, and ``uv`` for the separate LeRobot
-environment. Hardware inference does not require Isaac Sim or a GPU. See the
+environment. Hardware inference does not require a GPU. See the
 `hardware preparation guide <https://github.com/NVIDIA/so101-typing-task/blob/main/docs/release/HARDWARE_PREPARATION.md>`_
 for calibration, device access and operator procedures.
 

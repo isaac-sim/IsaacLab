@@ -200,7 +200,6 @@ class SummaryMetrics(MetricsFormatterInterface):
         runtime_phase = phases.get("runtime")
         startup_phase = phases.get("startup")
         train_phase = phases.get("train")
-        frametime_phase = phases.get("frametime")
         hardware_info = phases.get("hardware_info")
         version_info = phases.get("version_info")
 
@@ -266,28 +265,12 @@ class SummaryMetrics(MetricsFormatterInterface):
             self._print_optional_measurement(train_phase, "EMA 0.95 Episode Length", unit_fallback="float")
             self._print_box_separator()
 
-        if frametime_phase and frametime_phase.measurements:
-            self._print_box_line("Phase: frametime")
-            for measurement in frametime_phase.measurements:
-                label = measurement.name
-                if isinstance(measurement, StatisticalMeasurement):
-                    unit_str = f" {measurement.unit.strip()}" if (measurement.unit and measurement.unit.strip()) else ""
-                    value = f"{self._format_scalar(measurement.mean)}{unit_str}"
-                elif isinstance(measurement, SingleMeasurement):
-                    unit_str = f" {measurement.unit.strip()}" if (measurement.unit and measurement.unit.strip()) else ""
-                    value = f"{self._format_scalar(measurement.value)}{unit_str}"
-                else:
-                    continue
-                self._print_box_line(f"{label}: {value}")
-            self._print_box_separator()
-
         # Render any phases not handled above (e.g. profiling phases from benchmark_startup)
         known_phases = {
             "benchmark_info",
             "runtime",
             "startup",
             "train",
-            "frametime",
             "hardware_info",
             "version_info",
         }

@@ -379,9 +379,6 @@ def _validate(
     if _visited is None:
         _visited = set()
 
-    if type(obj).__name__ == "MeshConverterCfg":
-        return missing_fields
-
     if type(obj) is type(MISSING):
         missing_fields.append(prefix)
         return missing_fields

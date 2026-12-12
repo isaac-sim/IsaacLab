@@ -66,7 +66,7 @@ Training outputs, including checkpoints, are saved under ``logs/``. Add
    For example, ``--extra ovphysx`` makes the OV PhysX integration available, while
    ``physics=ovphysx`` selects it for the task. You can combine extras as needed. The ``--extra all``
    shortcut installs the curated ``ov``, ``rl-games``, ``sb3``, ``skrl``, ``rsl-rl``, ``rerun``,
-   and ``viser`` extras. Isaac Sim, standalone importers, and specialized extras such as ``skrl-jax``,
+   and ``viser`` extras. Standalone importers and specialized extras such as ``skrl-jax``,
    ``rlinf``, ``mimic``, ``teleop``, ``tetrahedralization``, ``video``, ``leapp``, and ``torchrl``
    are not included; add them explicitly. See
    :ref:`installation-optional-extras` for the complete list.
@@ -110,8 +110,7 @@ The five commands to know
 -------------------------
 
 All task commands accept ``--task <task_name>``. Start by listing the registered tasks. The list shows
-which RL libraries and ``physics=`` / ``renderer=`` / ``presets=`` selectors each task supports, and
-runs without Isaac Sim:
+which RL libraries and ``physics=`` / ``renderer=`` / ``presets=`` selectors each task supports:
 
 .. code-block:: bash
 

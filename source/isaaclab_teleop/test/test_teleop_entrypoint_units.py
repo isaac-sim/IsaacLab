@@ -63,7 +63,7 @@ def test_teleop_resolver_validates_the_launch_and_runs_the_task_preparation(monk
         "sys": sys,
         "ManagerBasedRLEnvCfg": SimpleNamespace,
         "resolve_task_config": lambda *_args, **_kwargs: (config, None),
-        "validate_launch": lambda *_args: (validations.append(_args) or ((), ())),
+        "validate_launch": lambda *_args: (validations.append(_args) or ()),
         "args_cli": SimpleNamespace(
             task="Test",
             device="cpu",
@@ -812,14 +812,12 @@ def test_teleop_replay_agent_resolves_typed_presets_without_reapplying_physics(m
 
     monkeypatch.setattr(replay, "ManagerBasedRLEnvCfg", SimpleNamespace)
     monkeypatch.setattr(parse_cfg, "resolve_task_config", resolve)
-    # Without --ovxr the replay is headless; standalone OvPhysX needs no Kit either way.
     prepared, success, cameras = namespace["_prepare_env_cfg"](
         "test-task", 1, None, overrides=namespace["hydra_overrides"]
     )
     assert resolutions == [("test-task", None, ["physics=ovphysx"])]
     assert prepared is cfg and success is not None and cameras == ()
     assert cfg.sim.physics is physics
-    assert not getattr(namespace["args_cli"], "require_kit", False)
     assert not namespace["args_cli"].start_on_replay
     legacy_args = replay._build_parser().parse_args(
         ["--task", "Test", "--replay_file", "recording.mcap", "--start_on_replay"]
@@ -875,17 +873,10 @@ def test_replay_without_ovxr_rejects_a_task_target_frame(monkeypatch, ovxr, reje
 
 
 @pytest.mark.parametrize(
-    "backend,viewer,hard_reset",
-    [
-        ("ovphysx", False, False),
-        ("ovphysx", True, False),
-        ("physx", False, True),
-        (None, False, True),
-        ("newton", False, False),
-        ("newton", True, False),
-    ],
+    "backend,viewer",
+    [("ovphysx", False), ("ovphysx", True), ("newton", False), ("newton", True)],
 )
-def test_recorded_environment_reset_preserves_backend_policy_and_hand_cursor(monkeypatch, backend, viewer, hard_reset):
+def test_recorded_environment_reset_preserves_backend_policy_and_hand_cursor(monkeypatch, backend, viewer):
     """The imported replay loop preserves backend reset order and the input cursor."""
     from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
 
@@ -952,14 +943,12 @@ def test_recorded_environment_reset_preserves_backend_policy_and_hand_cursor(mon
     )
     monkeypatch.setattr(replay, "NvmlGpuStatsProvider", lambda: SimpleNamespace(summary=lambda: {}))
     replay._run_single_replay(env, SimpleNamespace(), None, 1, 2, Device(), presentation)
-    initial = ["sim-reset"] if hard_reset else []
-    initial += ["env-reset", "device-reset", "start"]
+    initial = ["env-reset", "device-reset", "start"]
     if viewer:
         initial.append("publish-reset")
-    recorded = ["sim-reset"] if hard_reset else []
     # The recorded RESET was already consumed by the control channel, so only the
     # notification resets retargeters and withholds pre-reset actions.
-    recorded += ["recorder-reset", "env-reset", "device-reset", "device-notify-reset", "start"]
+    recorded = ["recorder-reset", "env-reset", "device-reset", "device-notify-reset", "start"]
     if viewer:
         recorded.append("publish-reset")
     assert calls == initial + recorded
@@ -1132,23 +1121,15 @@ def test_ovxr_presentation_closes_only_after_input_drain(drained, shutdown_fails
     assert any("shutdown failed" in note for note in getattr(caught.value, "__notes__", ())) is shutdown_fails
 
 
-@pytest.mark.parametrize(
-    ("configs", "kit_sources", "message"),
-    [
-        pytest.param((), ("renderer",), "kitless runtime components", id="kit-source"),
-        pytest.param(("visualizer",), (), "not currently supported", id="local-visualizer"),
-    ],
-)
-def test_ovxr_rejects_kit_runtimes_and_local_visualizers(configs, kit_sources, message):
+def test_ovxr_rejects_local_visualizers():
     """Live and replay share one rejection for components that compete with the OVXR frame loop."""
     from isaaclab_teleop.entrypoints._ovxr_launch import reject_ovxr_runtime_conflicts
 
     from isaaclab.visualizers import VisualizerBackendCfg
 
-    configs = tuple(VisualizerBackendCfg(visualizer_type=cfg) for cfg in configs)
-    reject_ovxr_runtime_conflicts((object(),), ())
-    with pytest.raises(ValueError, match=message):
-        reject_ovxr_runtime_conflicts(configs, kit_sources)
+    reject_ovxr_runtime_conflicts((object(),))
+    with pytest.raises(ValueError, match="not currently supported"):
+        reject_ovxr_runtime_conflicts((VisualizerBackendCfg(visualizer_type="visualizer"),))
 
 
 @pytest.mark.parametrize(
@@ -1370,10 +1351,10 @@ def _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, flags, calls
     monkeypatch.setattr(module, "ManagerBasedRLEnvCfg", SimpleNamespace)
     resolver_owner = teleop_se3_agent if entrypoint == "live" else parse_cfg
     monkeypatch.setattr(resolver_owner, "resolve_task_config", lambda *_args, **_kwargs: (config, None))
-    monkeypatch.setattr(module, "validate_launch", lambda *_args: ((), ()))
+    monkeypatch.setattr(module, "validate_launch", lambda *_args: ())
     monkeypatch.setattr(module, "launch_simulation", launch)
     monkeypatch.setattr(_ovxr_launch, "remove_camera_configs", remove_camera_configs)
-    # The Kit Capture release has no OVXR session; layout rejection never reaches the session.
+    # A Capture release without OVXR has no session; layout rejection never reaches the session.
     with suppress(ModuleNotFoundError):
         monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
     monkeypatch.setattr(SimulationContext, "instance", lambda: None)
@@ -1521,7 +1502,7 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
 
     def validate_launch(selected_cfg, _args):
         assert selected_cfg is config
-        return (), ()
+        return ()
 
     module = teleop_se3_agent if entrypoint == "live" else teleop_replay_agent
     monkeypatch.setattr(sys, "argv", ["teleop-test"])

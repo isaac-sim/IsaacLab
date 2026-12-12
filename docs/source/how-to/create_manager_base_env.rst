@@ -18,7 +18,7 @@ This tutorial builds a Cartpole environment with :class:`envs.ManagerBasedEnv`
 and :class:`envs.ManagerBasedEnvCfg`. The configuration brings together the scene,
 actions, observations, and reset events. Managers execute the configured terms.
 
-The examples use OvPhysX and the Newton RTX visualizer without Isaac Sim. Install the ``ov``
+The examples use OvPhysX and the Newton RTX visualizer. Install the ``ov``
 extra when running them; use ``--viz none`` for headless simulation without rendering.
 
 For rewards and episode termination, continue with
@@ -231,7 +231,7 @@ include more examples of defining the base environment in the ``scripts/tutorial
 directory. For completeness, they can be run using the following commands. The cube wraps its spawned
 material in a :class:`~assets.VisualMaterialCfg` and randomizes its color once at startup with
 :class:`~envs.mdp.randomize_visual_material`. Runtime material writes require initialization,
-so this event uses ``startup`` rather than ``prestartup`` and does not require Kit Replicator:
+so this event uses ``startup`` rather than ``prestartup``:
 
 .. tab-set::
 

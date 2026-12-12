@@ -11,7 +11,7 @@ raw measurements and metadata to the typed schema dataclasses
 :class:`~isaaclab.benchmark.schema.Hardware`, and
 :class:`~isaaclab.benchmark.schema.Resources`.
 
-Import-time dependencies stay light: no torch, isaacsim, or RL-library
+Import-time dependencies stay light: no torch or RL-library
 imports. The benchmark object is accepted at call time; its recorder classes
 are never imported here.
 """
@@ -125,8 +125,6 @@ def capture_versions(bm: Any) -> Versions:
     if data is None:
         return Versions(
             isaaclab="unknown",
-            isaacsim=None,
-            kit=None,
             newton=None,
             warp=None,
             mjwarp=None,
@@ -145,8 +143,6 @@ def capture_versions(bm: Any) -> Versions:
 
     return Versions(
         isaaclab=md.get("isaaclab_version", "unknown"),
-        isaacsim=md.get("isaacsim_version"),
-        kit=md.get("kit_version"),
         newton=md.get("newton_version"),
         warp=md.get("warp_version"),
         mjwarp=md.get("mujoco_warp_version"),
@@ -160,8 +156,6 @@ def capture_versions(bm: Any) -> Versions:
         git_dirty=dev.get("dirty", False),
         numpy=md.get("numpy_version"),
         isaaclab_newton=md.get("isaaclab_newton_version"),
-        # The record field keeps its name; the package that fills it was renamed from isaaclab_physx.
-        isaaclab_physx=md.get("isaaclab_isaacsim_version") or md.get("isaaclab_physx_version"),
         isaaclab_ov=md.get("isaaclab_ov_version"),
         isaaclab_tasks=md.get("isaaclab_tasks_version"),
         isaaclab_rl=md.get("isaaclab_rl_version"),
@@ -273,7 +267,6 @@ def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
     physics_names = {
         "isaaclab_newton.physics.kamino_solver_cfg._KaminoSolverCfgBase": "newton_kamino",
         "isaaclab_newton.physics.mjwarp_solver_cfg.MJWarpSolverCfg": "newton_mjwarp",
-        "isaaclab_isaacsim.physics.physx_manager_cfg.PhysxCfg": "physx",
         "isaaclab_ov.physics.ovphysx_manager_cfg.OvPhysxCfg": "ovphysx",
         "isaaclab_newton.physics.featherstone_solver_cfg.FeatherstoneSolverCfg": "newton_featherstone",
         "isaaclab_newton.physics.steel_solver_cfg.SteelSolverCfg": "newton_steel",
@@ -292,8 +285,8 @@ def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
     while stack:
         node = stack.pop()
         if node is None and physics_cfg is None:
-            # Match SimulationContext's existing default without importing PhysX.
-            solvers.add("physx")
+            # Match SimulationContext's default NewtonCfg without importing Newton.
+            solvers.add("newton_mjwarp")
             continue
         if id(node) in visited:
             continue

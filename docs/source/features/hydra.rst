@@ -227,12 +227,12 @@ override is given:
     from isaaclab.sim import SimulationCfg
     from isaaclab.utils import configclass
     from isaaclab_newton.physics import NewtonCfg
-    from isaaclab_isaacsim.physics import PhysxCfg
+    from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_tasks.utils import PresetCfg
 
     @configclass
     class PhysicsPresetsCfg(PresetCfg):
-        default: PhysxCfg = PhysxCfg()
+        default: OvPhysxCfg = OvPhysxCfg()
         newton_mjwarp: NewtonCfg = NewtonCfg()
 
     @configclass
@@ -438,7 +438,7 @@ task-specific modes.
    * - ``newton_kamino``
      - Newton physics with the Kamino solver (selected tasks — see :ref:`hydra-backend-solver-presets`)
    * - ``ovphysx``
-     - Concrete OvPhysX configuration for supported kit-less tasks
+     - Concrete OvPhysX configuration for supported tasks
 
 **Common renderer preset names** (when provided by
 :class:`~isaaclab_tasks.utils.presets.MultiBackendRendererCfg`):
@@ -456,7 +456,7 @@ task-specific modes.
    * - ``newton_optix``
      - Newton OptiX renderer for RTX GPUs; requires the ``optix`` extra
    * - ``ovrtx``
-     - Concrete OVRTX renderer for supported kit-less tasks
+     - Concrete OVRTX renderer for supported tasks
 
 The implicit ``default`` field is task-specific and is intentionally omitted from
 ``--help``. Do not infer a task's default backend from these conventional names;

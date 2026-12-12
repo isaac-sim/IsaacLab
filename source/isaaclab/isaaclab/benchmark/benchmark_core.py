@@ -11,7 +11,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..utils import has_kit
 from . import formatters
 from .formatters import get_default_output_filename
 from .interfaces import MeasurementDataRecorder
@@ -41,27 +40,6 @@ if TYPE_CHECKING:
     )
 
 logger = logging.getLogger(__name__)
-
-# Valid measurement and metadata class names (to support both isaaclab and isaacsim types)
-_MEASUREMENT_CLASS_NAMES = {
-    "Measurement",
-    "SingleMeasurement",
-    "StatisticalMeasurement",
-    "BooleanMeasurement",
-    "DictMeasurement",
-    "ListMeasurement",
-}
-_METADATA_CLASS_NAMES = {"MetadataBase", "StringMetadata", "IntMetadata", "FloatMetadata", "DictMetadata"}
-
-
-def _is_measurement_type(obj: object) -> bool:
-    """Check if object is a measurement type by class name (supports isaacsim types)."""
-    return type(obj).__name__ in _MEASUREMENT_CLASS_NAMES
-
-
-def _is_metadata_type(obj: object) -> bool:
-    """Check if object is a metadata type by class name (supports isaacsim types)."""
-    return type(obj).__name__ in _METADATA_CLASS_NAMES
 
 
 def _stat_measurements(name: str, stats: "MeanStd", unit: str, scale: float = 1.0) -> list[Measurement]:
@@ -228,7 +206,6 @@ class BaseIsaacLabBenchmark:
         use_recorders: bool = True,
         output_prefix: str | None = None,
         workflow_metadata: dict | None = None,
-        frametime_recorders: bool = False,
         backend_type: str | list[str] | None = None,
     ):
         """Initialize common benchmark state and recorders.
@@ -242,7 +219,6 @@ class BaseIsaacLabBenchmark:
             use_recorders: Whether to use recorders to collect metrics. Defaults to True.
             output_prefix: Prefix used to generate the output filename. Defaults to ``None``.
             workflow_metadata: Metadata describing benchmark, defaults to None.
-            frametime_recorders: Whether to use frametime recorders to collect metrics. Defaults to ``False``.
             backend_type: Alias for :paramref:`formatter_type`.
         """
         if formatter_type is None:
@@ -288,95 +264,14 @@ class BaseIsaacLabBenchmark:
                 )
 
         self._use_recorders = use_recorders
-        self._use_frametime_recorders = frametime_recorders
-
-        # Initialize frametime recorders dict (always, even when not using recorders)
-        self._frametime_recorders: dict[str, MeasurementDataRecorder] = {}
 
         if self._use_recorders:
-            # Recorders that need to be updated manually since they don't depend on the kit timeline.
             self._manual_recorders: dict[str, MeasurementDataRecorder] = {
                 "CPUInfo": CPUInfoRecorder(),
                 "GPUInfo": GPUInfoRecorder(),
                 "MemoryInfo": MemoryInfoRecorder(),
                 "VersionInfo": VersionInfoRecorder(),
             }
-
-            # "Kit-full" means Isaac Sim (Kit) runtime is available, so benchmark services can
-            # provide frametime recorders. "Kit-less" means those services are absent; we should
-            # gracefully skip or fall back while still allowing mixed modes (e.g., kit-full physics
-            # with kit-less rendering).
-            # If we're using Kit, then we can use IsaacSim's benchmark services to peek into the frametimes.
-            if self._use_frametime_recorders and not has_kit():
-                logger.warning("Kit is not running. Kit related measurements will not be available.")
-            elif self._use_frametime_recorders:
-                try:
-                    # Enable the benchmark services extension first
-                    from ..sim.utils import enable_extension
-
-                    enable_extension("isaacsim.benchmark.services")
-
-                    added_any = False
-
-                    # Try individual recorders first so we can collect partial metrics when only some are available.
-                    try:
-                        from isaacsim.benchmark.services.datarecorders.physics_frametime import PhysicsFrametimeRecorder
-
-                        self._frametime_recorders["PhysicsFrametime"] = PhysicsFrametimeRecorder()
-                        added_any = True
-                    except (ImportError, Exception) as e:
-                        logger.debug(f"Physics frametime recorder unavailable: {e}")
-
-                    try:
-                        from isaacsim.benchmark.services.datarecorders.render_frametime import RenderFrametimeRecorder
-
-                        self._frametime_recorders["RenderFrametime"] = RenderFrametimeRecorder()
-                        added_any = True
-                    except (ImportError, Exception) as e:
-                        logger.debug(f"Render frametime recorder unavailable: {e}")
-
-                    try:
-                        from isaacsim.benchmark.services.datarecorders.app_frametime import AppFrametimeRecorder
-
-                        self._frametime_recorders["AppFrametime"] = AppFrametimeRecorder()
-                        added_any = True
-                    except (ImportError, Exception) as e:
-                        logger.debug(f"App frametime recorder unavailable: {e}")
-
-                    try:
-                        from isaacsim.benchmark.services.datarecorders.gpu_frametime import GPUFrametimeRecorder
-
-                        self._frametime_recorders["GPUFrametime"] = GPUFrametimeRecorder()
-                        added_any = True
-                    except (ImportError, Exception) as e:
-                        logger.debug(f"GPU frametime recorder unavailable: {e}")
-
-                    if not added_any:
-                        # Fallback for Isaac Sim packaging that bundles frametime recorders in a single module.
-                        try:
-                            from isaacsim.benchmark.services.datarecorders.interface import InputContext
-                            from isaacsim.benchmark.services.recorders import IsaacFrameTimeRecorder
-
-                            context = InputContext(phase="frametime")
-                            self._frametime_recorders["IsaacFrameTime"] = IsaacFrameTimeRecorder(
-                                context=context, gpu_frametime=False
-                            )
-                        except ImportError as e:
-                            logger.warning(
-                                "Could not import bundled frametime recorder: "
-                                f"{e}. Frametime measurements will not be available."
-                            )
-                # Kit may stop after the availability check above. Frametime recorders are
-                # optional, so retain the non-Kit recorders if the IApp interface disappears.
-                except (ImportError, RuntimeError) as e:
-                    logger.warning(
-                        f"Could not initialize Kit frametime recorders: {e}. "
-                        "Kit related measurements will not be available."
-                    )
-
-                # Start collecting frametime recorders.
-                for recorder in self._frametime_recorders.values():
-                    recorder.start_collecting()
 
         # Set the start time of the benchmark.
         logger.info("Starting")
@@ -422,7 +317,7 @@ class BaseIsaacLabBenchmark:
                 self.add_measurement(phase_name, measurement=measurements)
 
     def update_manual_recorders(self) -> None:
-        """Update manual recorders that don't depend on the kit timeline."""
+        """Update the manual recorders."""
 
         if not self._use_recorders:
             logger.warning("Recorders are not enabled. Skipping update of manual recorders.")
@@ -454,21 +349,21 @@ class BaseIsaacLabBenchmark:
         if measurement:
             if isinstance(measurement, Sequence):
                 for m in measurement:
-                    if not _is_measurement_type(m):
+                    if not isinstance(m, Measurement):
                         raise ValueError(f"Measurement element {m} is not of type Measurement")
                 self._phases[phase_name].measurements.extend(measurement)
             else:
-                if not _is_measurement_type(measurement):
+                if not isinstance(measurement, Measurement):
                     raise ValueError(f"Measurement element {measurement} is not of type Measurement")
                 self._phases[phase_name].measurements.append(measurement)
         if metadata:
             if isinstance(metadata, Sequence):
                 for m in metadata:
-                    if not _is_metadata_type(m):
+                    if not isinstance(m, MetadataBase):
                         raise ValueError(f"Metadata element {m} is not of type MetadataBase")
                 self._phases[phase_name].metadata.extend(metadata)
             else:
-                if not _is_metadata_type(metadata):
+                if not isinstance(metadata, MetadataBase):
                     raise ValueError(f"Metadata element {metadata} is not of type MetadataBase")
                 self._phases[phase_name].metadata.append(metadata)
 
@@ -484,9 +379,6 @@ class BaseIsaacLabBenchmark:
         if self._bundle is None and any(key == "schema" for key, _ in self._metrics):
             raise RuntimeError("The schema formatter requires an attached benchmark bundle.")
 
-        for recorder in self._frametime_recorders.values():
-            recorder.stop_collecting()
-
         if self._use_recorders:
             for recorder_name, measurement_data in self._manual_recorders.items():
                 data = measurement_data.get_data()
@@ -499,11 +391,6 @@ class BaseIsaacLabBenchmark:
                         self.add_measurement("version_info", metadata=data.metadata)
                     else:
                         self.add_measurement("hardware_info", metadata=data.metadata)
-            for recorder_name, measurement_data in self._frametime_recorders.items():
-                data = measurement_data.get_data()
-                # Add measurements to runtime phase if present
-                if data.measurements:
-                    self.add_measurement("frametime", measurement=data.measurements)
 
         if not self._phases:
             logger.warning("No phases collected.No metrics will be written.")
@@ -526,5 +413,4 @@ class BaseIsaacLabBenchmark:
             else:
                 output_paths.append(Path(self.output_path) / f"{filename}.json")
         self._manual_recorders = None
-        self._frametime_recorders = None
         return tuple(output_paths)

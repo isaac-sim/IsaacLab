@@ -37,8 +37,8 @@ from isaaclab_experimental.deprecated.envs.frontend import (
     WarpFrontend,
 )
 from isaaclab_experimental.deprecated.managers.scene_entity_cfg import SceneEntityCfg as WarpSceneEntityCfg
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import NewtonCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.managers.manager_term_cfg import EventTermCfg, ObservationTermCfg, RewardTermCfg
@@ -230,7 +230,7 @@ def test_require_newton_passes_for_newton():
     fe.WarpFrontend._require_newton_physics(_cfg_with_physics(NewtonCfg()), "Isaac-Test-v0")  # no raise
 
 
-@pytest.mark.parametrize("physics", [PhysxCfg(), None], ids=["physx", "none"])
+@pytest.mark.parametrize("physics", [OvPhysxCfg(), None], ids=["ovphysx", "none"])
 def test_require_newton_rejects_non_newton(physics):
     with pytest.raises(FrontendIncompatibleError) as exc:
         fe.WarpFrontend._require_newton_physics(_cfg_with_physics(physics), "Isaac-Test-v0")

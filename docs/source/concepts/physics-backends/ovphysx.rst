@@ -3,7 +3,7 @@
 OvPhysX
 ========
 
-OvPhysX runs PhysX without Omniverse Kit. It reads scene-level solver settings
+OvPhysX runs the PhysX SDK as a standalone runtime. It reads scene-level solver settings
 from the USD ``PhysicsScene`` prim. :class:`~isaaclab_ov.physics.OvPhysxCfg` holds
 GPU buffer settings that USD does not represent.
 It can also author selected contact settings onto that prim:
@@ -11,8 +11,8 @@ It can also author selected contact settings onto that prim:
 ``solve_articulation_contact_last``. Optional ``solver_type`` (0 for PGS, 1 for TGS),
 ``min_position_iteration_count``, ``max_position_iteration_count``,
 ``min_velocity_iteration_count``, ``max_velocity_iteration_count``,
-``friction_offset_threshold``, and ``gpu_max_num_partitions`` preserve task-specific
-solver tuning when migrating from Isaac Sim PhysX. Settings left at ``None`` keep
+``friction_offset_threshold``, and ``gpu_max_num_partitions`` express task-specific
+solver tuning. Settings left at ``None`` keep
 the stage value. GPU partition settings apply only to GPU scenes.
 
 OvPhysX is selected through :class:`~isaaclab_ov.physics.OvPhysxCfg`:
@@ -27,7 +27,7 @@ OvPhysX is selected through :class:`~isaaclab_ov.physics.OvPhysxCfg`:
 Why use OvPhysX?
 ----------------
 
-* **No Kit runtime.** Run headless simulations without Isaac Sim.
+* **Standalone runtime.** Run headless PhysX simulations from a Python wheel.
 * **USD configuration.** Scene-authoring tools can set solver parameters directly
   on the ``PhysicsScene`` prim.
 
@@ -43,9 +43,7 @@ Newton RTX visualization:
    uv run python scripts/environments/random_agent.py --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
       physics=ovphysx renderer=ovrtx --viz newton_rtx
 
-Use only presets listed by the task's ``--help``. The launcher warns when a run needs Isaac Sim:
-the Kit path is deprecated in 3.1 and scheduled for removal in 3.2.
-OVRTX and Newton RTX cannot share a process with Kit.
+Use only presets listed by the task's ``--help``.
 
 The deprecated Franka absolute-IK alias follows the migrated OvPhysX default.
 Prefer its canonical command, ``--task Isaac-Reach-Franka physics=ovphysx presets=diffik_abs``.
@@ -74,8 +72,8 @@ limits to consider when configuring a task.
      - Ray casters and ray-cast cameras using Warp meshes. The standard ray caster
        requires static target meshes.
    * - Rendering and scene data
-     - Scene-data and frame-view implementations support kit-less consumers,
-       including OVRTX. Isaac Sim / Kit cannot share the process.
+     - Scene-data and frame-view implementations support renderers and visualizers,
+       including OVRTX.
    * - Deformables
      - Volume and surface deformables on CUDA. Bodies in one view
        need matching node counts; see `Deformable limitations`_.
@@ -217,7 +215,7 @@ declarations; there is no separate consumable queue. Binding paths come from the
 plan's world layout and environment template, not from native clone order.
 
 Configured scenes author only prototypes before replication. Environment poses come from the clone plan:
-USD replication creates frames for Kit, and OVPhysX places originals in its private import before native cloning.
+OVPhysX places originals in its private import before native cloning.
 OVRTX and OVStage populate their required environment frames in private USD exports, then apply the planned poses.
 The SDK's CPU hierarchy computation requires USD-populated frames. Export filtering still excludes unrouted
 prototypes and any destinations already materialized by USD replication.

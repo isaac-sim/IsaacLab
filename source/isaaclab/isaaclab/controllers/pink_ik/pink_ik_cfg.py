@@ -26,7 +26,7 @@ class PinkIKControllerCfg:
 
     usd_path: str | None = None
     """Path to the robot's USD file. When set and ``urdf_path`` is None, the controller will automatically
-    convert the USD to URDF at runtime using ``convert_usd_to_urdf``. Requires Isaac Sim at runtime.
+    convert the USD to URDF at runtime using ``convert_usd_to_urdf``, which requires the ``importers`` extra.
     """
 
     urdf_output_dir: str | None = None

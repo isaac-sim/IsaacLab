@@ -9,7 +9,7 @@ This tutorial shows how to launch and control a simulator from a standalone Pyth
 empty scene in Isaac Lab and introduces the two main entry points used in the framework, the
 :func:`app.launch_simulation` context manager and the :class:`sim.SimulationContext` class.
 
-The script uses OvPhysX and the Newton RTX visualizer without Isaac Sim. Install the ``ov`` extra
+The script uses OvPhysX and the Newton RTX visualizer. Install the ``ov`` extra
 as described in :doc:`/source/isaaclab/installation` before running it.
 
 
@@ -50,8 +50,7 @@ Importing python modules
 ------------------------
 
 Isaac Lab configuration classes and utilities can be imported before the simulator is launched. Modules that
-need the running simulator, such as Isaac Sim's ``omni.*`` and ``isaacsim.*`` modules or Isaac Lab classes that
-work on the USD stage, are imported later, after the simulator has been launched, as shown in the following
+need the running simulator, such as Isaac Lab classes that work on the USD stage, are imported later, after the simulator has been launched, as shown in the following
 tutorials. Here we import the following module:
 
 * :mod:`isaaclab.sim`: A sub-package in Isaac Lab for all the core simulator-related operations.
@@ -162,5 +161,3 @@ earlier by the :func:`app.add_launcher_args` function. To run the script headles
 
 Now that we have a basic understanding of how to run a simulation, let's move on to the
 following tutorial where we will learn how to add assets to the stage.
-
-.. _carb: https://docs.omniverse.nvidia.com/kit/docs/carbonite/latest/index.html

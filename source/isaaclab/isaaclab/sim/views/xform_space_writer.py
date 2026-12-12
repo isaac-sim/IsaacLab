@@ -24,8 +24,8 @@ active on a view, view-level getters (``view.get_world_poses``,
 inside the scope, or exit the scope first.
 
 **Do not advance the simulation or render from inside a scope.**  The scope
-runs as synchronous Python code, so no ``sim.step()`` / ``world.render()`` /
-``SimulationApp.update()`` is allowed inside the ``with`` block.  Until the
+runs as synchronous Python code, so no ``sim.step()`` / ``sim.render()`` is
+allowed inside the ``with`` block.  Until the
 scope exits, the backend's matrices may be mid-write (some prims updated,
 others not; the opposite-space derive has not yet run) and rendering against
 that state would read torn data.  Keep scopes short and step the

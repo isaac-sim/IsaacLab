@@ -24,7 +24,6 @@ def test_installed_wheel(installed_wheel: tuple[Path, Path], wheel: Path, run: C
 import importlib.util
 from pathlib import Path
 import isaaclab
-from isaaclab import _deprioritize_prebundle_paths
 from isaaclab.app import launch_simulation
 from isaaclab.envs import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
@@ -45,7 +44,6 @@ assert all((ISAACLAB_ROOT / script).is_file() for script in (
     'scripts/tools/record_demos.py',
     'scripts/tools/replay_demos.py',
 ))
-assert (ISAACLAB_ROOT / 'apps/isaaclab.python.kit').is_file()
 assert (Path(isaaclab.__file__).parent / 'examples/assets/nvidia_logo_domino_poses.pth').is_file()
 assert importlib.util.find_spec('pytetwild') is None
 """,

@@ -6,12 +6,8 @@
 """Backend interface and data formats for the scene data provider.
 
 These types live in :mod:`isaaclab.scene_data` rather than
-:mod:`isaaclab.scene` so that physics backends (``isaaclab_isaacsim``,
-``isaaclab_newton``) can subclass :class:`SceneDataBackend` without pulling
-:mod:`isaaclab.scene` into the Kit launcher pre-launch import chain.
-``KitLauncher._create_app`` pops ``*lab*`` modules from ``sys.modules``
-during Kit init and any submodule imported during that window ends up
-orphaned from its parent's ``__dict__`` after restoration.
+:mod:`isaaclab.scene` so that physics backends (e.g. ``isaaclab_newton``)
+can subclass :class:`SceneDataBackend` without importing :mod:`isaaclab.scene`.
 """
 
 from __future__ import annotations
@@ -79,13 +75,6 @@ class SceneDataFormat:
         """World transforms [m], shape [transform_count]."""
 
     @wp_struct
-    class FabricMatrix44:
-        """Double-precision row-vector matrices in native Fabric storage."""
-
-        matrices: wp.fabricarray(dtype=wp.mat44d) = None
-        """Transforms [m], shape [transform_count]."""
-
-    @wp_struct
     class Points:
         """Flat world-space nodal or particle positions."""
 
@@ -117,13 +106,6 @@ class SceneDataFormat:
         endpoints: wp.array(dtype=wp.vec4i)
         """Two (capsule index, endpoint sign) pairs per output vertex; their positions are averaged."""
 
-    @wp_struct
-    class FabricPoints:
-        """Native Fabric point arrays, already owned and updated by physics."""
-
-        points: wp.fabricarrayarray(dtype=wp.vec3f)
-        """Per-prim native point storage [m]."""
-
 
 class SceneDataBackend:
     geometry_timestamp: int = 0
@@ -146,7 +128,6 @@ class SceneDataBackend:
         Each batch pairs a native format with ``path: (offset, count)`` ranges. Offsets index
         native points for ``Points`` or output vertices for an interpolated format. Publish the
         requested native format when available, otherwise the primary formats for SDP to convert.
-        Native ``FabricPoints`` uses an empty range dictionary because Fabric owns the indexing.
         """
         return []
 

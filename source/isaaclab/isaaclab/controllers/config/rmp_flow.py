@@ -12,8 +12,7 @@ from ..rmp_flow_cfg import RmpFlowControllerCfg
 ISAACLAB_NUCLEUS_RMPFLOW_DIR = os.path.join(ISAACLAB_NUCLEUS_DIR, "Controllers", "RmpFlowAssets")
 
 # Sentinel prefix for paths inside the isaacsim.robot_motion.motion_generation extension.
-# RmpFlowController resolves these at init time (after enabling the extension) so that
-# this cfg file stays free of any isaacsim/Kit imports.
+# RmpFlowController resolves these at init time so that this cfg file stays free of isaacsim imports.
 _EXT_MOTION_CFG = "rmpflow_ext:motion_policy_configs/"
 
 # Path to current directory

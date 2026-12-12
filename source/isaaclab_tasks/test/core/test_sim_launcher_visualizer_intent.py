@@ -9,11 +9,10 @@
 import argparse
 from types import SimpleNamespace
 
-import isaaclab_isaacsim.app as physx_app
 import isaaclab_ov.app as ov_app
 import pytest
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import NewtonCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
 
@@ -127,20 +126,20 @@ def test_launch_simulation_uses_configured_viewers_and_releases_runtime(monkeypa
     """Runtime metadata belongs to the selected cfg, not settings or a caller-supplied intent dictionary."""
     launches, closed = [], []
 
-    class KitRuntime(SimulationLauncher):
+    class OvrtxRuntime(SimulationLauncher):
         def __init__(self, launcher_args):
             launches.append(launcher_args)
 
         def close(self, exit_code=0):
             closed.append(exit_code)
 
-    monkeypatch.setattr(physx_app, "KitLauncher", KitRuntime)
+    monkeypatch.setattr(ov_app, "OvrtxLauncher", OvrtxRuntime)
     cfg = SimulationCfg(
-        physics=PhysxCfg(),
+        physics=NewtonCfg(),
         visualizer_cfgs=[VisualizerCfg(backend=RerunBackendCfg()), VisualizerCfg(backend=NewtonGLBackendCfg())],
     )
     args = argparse.Namespace(max_visible_envs=3)
-    with sim_launcher.launch_simulation(cfg, args):
+    with sim_launcher.launch_simulation(argparse.Namespace(sim=cfg, renderer=OVRTXRendererCfg()), args):
         assert launches == [vars(args)]
         assert all(viewer.max_visible_envs == 3 for viewer in cfg.visualizer_cfgs)
     assert closed == [0]

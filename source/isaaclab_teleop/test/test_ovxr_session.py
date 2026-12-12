@@ -54,7 +54,6 @@ def bootstrap(monkeypatch):
     """Run the real bootstrap constructor and renderer lease; only the physics-backed context is replaced."""
     from isaaclab_teleop import ovxr_session
 
-    from isaaclab.app import get_settings_manager
     from isaaclab.renderers import RenderContext
 
     monkeypatch.delattr(builtins, ovxr_session._TERMINAL_MODE_SENTINEL, raising=False)
@@ -85,20 +84,13 @@ def bootstrap(monkeypatch):
             return renderer
 
     monkeypatch.setattr(ovxr_session, "SimulationContext", Context)
-    # SimulationContext resolves a bare "cuda" device from this setting.
-    settings = get_settings_manager()
-    previous_cuda_device = settings.get("/physics/cudaDevice")
-    settings.set("/physics/cudaDevice", 1)
-    try:
-        bootstrap = ovxr_session.OvxrSessionBootstrap(SimulationCfg(device="cuda:1", dt=0.01))
-        yield bootstrap
-        bootstrap.abort()
-        assert renderer._render_lease.active is None
-    finally:
-        settings.set("/physics/cudaDevice", previous_cuda_device)
+    bootstrap = ovxr_session.OvxrSessionBootstrap(SimulationCfg(device="cuda:0", dt=0.01))
+    yield bootstrap
+    bootstrap.abort()
+    assert renderer._render_lease.active is None
 
 
-def _environment(bootstrap, *, num_envs=1, device="cuda:1", dt=0.01):
+def _environment(bootstrap, *, num_envs=1, device="cuda:0", dt=0.01):
     return SimpleNamespace(
         sim=bootstrap.simulation_context,
         scene=SimpleNamespace(stage=object()),
@@ -111,9 +103,9 @@ def _environment(bootstrap, *, num_envs=1, device="cuda:1", dt=0.01):
     ("num_envs", "device", "dt", "error"),
     [
         (1, "cuda", 0.01, None),
-        (2, "cuda:1", 0.01, "exactly one environment"),
-        (1, "cuda:0", 0.01, r"sim\.device='cuda:0'"),
-        (1, "cuda:1", 0.02, r"sim\.dt=0\.02"),
+        (2, "cuda:0", 0.01, "exactly one environment"),
+        (1, "cuda:1", 0.01, r"sim\.device='cuda:1'"),
+        (1, "cuda:0", 0.02, r"sim\.dt=0\.02"),
     ],
 )
 def test_environment_validation_resolves_devices_and_requires_one_environment(bootstrap, num_envs, device, dt, error):

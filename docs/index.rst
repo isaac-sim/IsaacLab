@@ -6,9 +6,8 @@ Welcome to Isaac Lab!
    :alt: H1 Humanoid example using Isaac Lab
 
 **Isaac Lab** is a unified and modular framework for robot learning that aims to simplify common workflows
-in robotics research (such as reinforcement learning, learning from demonstrations, and motion planning). It supports
-`NVIDIA Isaac Sim`_ for photo-realistic scenes and RTX rendering, and can also run standalone with the Newton physics backend
-for fast and efficient simulation without requiring a full Isaac Sim installation.
+in robotics research (such as reinforcement learning, learning from demonstrations, and motion planning). It runs
+standalone on the Newton and OvPhysX physics backends, with OVRTX for photo-realistic RTX rendering.
 
 Isaac Lab 3.0 introduces a :doc:`multi-backend architecture <source/concepts/backends_and_presets>`
 with shared asset, sensor, and scene APIs. Task presets let you select supported physics and rendering
@@ -21,8 +20,8 @@ The core objectives of the framework are:
 - **Openness**: Remain open-sourced to allow the community to contribute and extend the framework.
 - **Batteries-included**: Include a number of environments, sensors, and tasks that are ready to use.
 
-Key features available in Isaac Lab include GPU-accelerated physics simulation with **PhysX** and
-**Newton**, the **OvPhysX** backend, vectorized camera rendering with **Newton Warp** and
+Key features available in Isaac Lab include GPU-accelerated physics simulation with **Newton** and
+**OvPhysX** (PhysX), vectorized camera rendering with **Newton Warp** and
 **RTX** renderers, domain randomization, and support for running in the cloud. Newton also supports
 soft bodies, cloth, and experimental cables through its VBD solver, along with experimental particle
 materials and coupled solvers for rigid--deformable interactions. See
@@ -193,7 +192,6 @@ Table of Contents
     :caption: Project Links
 
     GitHub <https://github.com/isaac-sim/IsaacLab>
-    NVIDIA Isaac Sim <https://docs.isaacsim.omniverse.nvidia.com/latest/index.html>
     NVIDIA PhysX <https://nvidia-omniverse.github.io/PhysX/physx/5.4.1/index.html>
     NVIDIA Newton <https://github.com/newton-physics/newton>
 
@@ -203,5 +201,3 @@ Indices and tables
 * :ref:`genindex`
 * :ref:`modindex`
 * :ref:`search`
-
-.. _NVIDIA Isaac Sim: https://docs.isaacsim.omniverse.nvidia.com/latest/index.html

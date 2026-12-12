@@ -50,7 +50,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -60,7 +60,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
    .. container:: guide-group
 
@@ -76,7 +76,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -86,7 +86,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -96,17 +96,17 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag-newton:`Newton` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX` :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
          :doc:`Interacting with a surface gripper </source/how-to/run_surface_gripper>`
 
-         Configure a scene-owned Newton suction tool or operate an authored PhysX gripper.
+         Configure a scene-owned Newton suction tool.
 
          .. container:: guide-metadata
 
-            :guide-tag-newton:`Newton` :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
@@ -126,7 +126,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag-newton:`Newton` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX` :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
@@ -136,7 +136,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -192,7 +192,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -222,7 +222,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -232,7 +232,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag-newton:`Newton` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX` :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
@@ -384,7 +384,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -394,7 +394,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -446,7 +446,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -456,7 +456,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
    .. container:: guide-group
 
@@ -476,11 +476,11 @@ How-to Guides
 
          :doc:`Exporting an environment to USD </source/how-to/export_environment_to_usd>`
 
-         Write one initialized environment as USD that Isaac Sim, OVPhysX or Newton imports with the same physics.
+         Write one initialized environment as USD that OVPhysX or Newton imports with the same physics.
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag-newton:`Newton` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX` :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
@@ -504,7 +504,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -564,7 +564,7 @@ How-to Guides
 
          :doc:`Teleoperating with an XR headset (OVXR) </source/how-to/ovxr_teleoperation>`
 
-         Teleoperate a bimanual humanoid from an XR headset, record demonstrations, and replay MCAP captures without Isaac Sim.
+         Teleoperate a bimanual humanoid from an XR headset, record demonstrations, and replay MCAP captures.
 
          .. container:: guide-metadata
 
@@ -594,7 +594,7 @@ How-to Guides
 
          :doc:`Recording animations of simulations </source/how-to/record_animation>`
 
-         Record Newton RTX video or use deprecated Kit USD animation workflows.
+         Record Newton RTX video or capture OVPhysX physics state.
 
          .. container:: guide-metadata
 
@@ -605,10 +605,6 @@ How-to Guides
          :doc:`Mastering Omniverse for robotics </source/how-to/master_omniverse>`
 
          Find Omniverse workflows and resources relevant to Isaac Lab.
-
-         .. container:: guide-metadata
-
-            :guide-tag:`Isaac Sim`
 
       .. container:: guide-entry
 

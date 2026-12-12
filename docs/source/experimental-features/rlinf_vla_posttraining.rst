@@ -48,10 +48,6 @@ the alternative model dependencies below.
 
 .. code-block:: bash
 
-   # If running Isaac Sim headless for the first time, accept the EULA via env var
-   # (interactive sessions prompt automatically; headless mode requires this)
-   export OMNI_KIT_ACCEPT_EULA=yes
-
    # Step 1: Install shared dependencies and RLinf for both GR00T generations
    # --inexact retains packages outside the resolved dependency set while adding
    # the rlinf, video and standalone OV dependencies from the root pyproject.
@@ -85,8 +81,7 @@ Both GR00T generations use its per-generation model packages and action registri
 
 The ``assemble_trocar`` task defaults to standalone OvPhysX physics and OVRTX camera
 rendering. The ``ov`` extra installs both backends, their stage dependency and the
-PhysX USD schemas. Installing Isaac Sim alone does not provide these standalone
-backends. Installing only the ``ovrtx`` extra leaves ``ovphysx`` missing.
+PhysX USD schemas. Installing only the ``ovrtx`` extra leaves ``ovphysx`` missing.
 
 If you already completed installation without this extra, rerun the updated Step 1,
 then reapply Steps 2–4 for N1.5 (or the N1.7 alternative below). In N1.5 Step 3,
@@ -123,7 +118,7 @@ If Step 4 fails, skip installation of flash-attn and apply this patch instead:
 .. code-block:: bash
 
    cd Isaac-GR00T
-   git apply /path/to/IsaacLab/scripts/imitation_learning/locomanipulation_sdg/gr00t/no_flash_attn.patch
+   git apply /path/to/IsaacLab/scripts/reinforcement_learning/rlinf/no_flash_attn.patch
 
 The patch switches GR00T to PyTorch SDPA, so flash-attn is no longer required.
 The training and evaluation commands below work unchanged. N1.7 has its own SDPA fallback
@@ -218,6 +213,8 @@ to emit, in environment order. Use ``uv run --no-sync`` to preserve the pins.
 
 H2 + Sharpa checkpoints and assets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The default H2 recipes use OvPhysX physics from the ``ov`` extra.
 
 The H2 examples use N1.7. Download the checkpoint for either task and the shared Cosmos backbone:
 

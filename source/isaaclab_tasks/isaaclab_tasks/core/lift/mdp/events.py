@@ -571,7 +571,7 @@ class conditional_reset(ManagerTermBase):
         """Restore selected environments through the backend's mask writers.
 
         Complete prefill through the ordinary event call first. Newton/MJWarp supports CUDA
-        graph capture of this method. Run it outside capture with OvPhysX or Kit-based PhysX.
+        graph capture of this method. Run it outside capture with OvPhysX.
         The full-environment mask and optional explicit catalog IDs may change between graph
         replays. Supply the full-environment ``completed`` mask for natural episode outcomes
         before the task's reward buffer is cleared. Exclude zero-step and unfinished episodes

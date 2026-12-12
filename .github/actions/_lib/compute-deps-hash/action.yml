@@ -15,11 +15,8 @@ inputs:
   dockerfile-path:
     description: 'Path to Dockerfile'
     required: true
-  isaacsim-base-image:
-    description: 'IsaacSim base image'
-    required: true
-  isaacsim-version:
-    description: 'IsaacSim version'
+  base-image:
+    description: 'Base image reference (image:tag or image@digest)'
     required: true
   platform:
     description: 'Target platform included in the dependency-cache identity'
@@ -38,8 +35,7 @@ runs:
       shell: bash
       env:
         DOCKERFILE_PATH: ${{ inputs.dockerfile-path }}
-        ISAACSIM_BASE_IMAGE: ${{ inputs.isaacsim-base-image }}
-        ISAACSIM_VERSION: ${{ inputs.isaacsim-version }}
+        BASE_IMAGE: ${{ inputs.base-image }}
         TARGET_PLATFORM: ${{ inputs.platform }}
       run: |
         set -euo pipefail
@@ -49,7 +45,6 @@ runs:
           "${DOCKERFILE_PATH}"
           .dockerignore
           docker/docker-compose.yaml
-          docker/scripts/install_carb_env_shim.sh
           docker/utils/volume_mounts.py
           source/isaaclab/isaaclab/cli
           tools/wheel_builder/uv-overrides.txt
@@ -60,16 +55,16 @@ runs:
         deps_manifest_pattern='(setup\.py|pyproject\.toml|setup\.cfg|extension\.toml|requirements[^/]*\.txt|uv\.lock)$'
 
         # Resolve the actual base image digest so a new push of a mutable tag
-        # (e.g. latest-develop) invalidates the deps cache. A tag that already
+        # (e.g. ubuntu:24.04) invalidates the deps cache. A reference that already
         # carries a digest is its own identity, so it is used directly.
-        case "${ISAACSIM_VERSION}" in
+        case "${BASE_IMAGE}" in
           *@sha256:*)
-            base_image_digest="${ISAACSIM_VERSION##*@}"
+            base_image_digest="${BASE_IMAGE##*@}"
             if ! printf '%s' "${base_image_digest}" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
-              echo "::error::Base image tag ${ISAACSIM_VERSION} carries a malformed digest pin."
+              echo "::error::Base image ${BASE_IMAGE} carries a malformed digest pin."
               exit 1
             fi
-            echo "🔵 Base image tag is digest-pinned; using it as the cache identity"
+            echo "🔵 Base image is digest-pinned; using it as the cache identity"
             ;;
           *)
             # Reading the manifest can fail transiently, so retry. Failing hard
@@ -82,8 +77,7 @@ runs:
             attempts=5
             attempt=1
             while [ "${attempt}" -le "${attempts}" ]; do
-              inspect_out=$(docker buildx imagetools inspect \
-                "${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION}" \
+              inspect_out=$(docker buildx imagetools inspect "${BASE_IMAGE}" \
                 --format '{{json .Manifest.Digest}}' 2>"${inspect_err}" || true)
               candidate=$(printf '%s' "${inspect_out}" | tr -d '"')
               # A digest is exactly sha256: plus 64 hex characters. Anything
@@ -98,7 +92,7 @@ runs:
               # An authorization refusal will not clear on its own, so stop
               # retrying and report it as the configuration error it is.
               if grep -Eqi 'denied|unauthorized|forbidden|insufficient_scope|401|403' "${inspect_err}"; then
-                echo "::error::${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION} cannot be read with the credentials available to this job."
+                echo "::error::${BASE_IMAGE} cannot be read with the credentials available to this job."
                 rm -f "${inspect_err}"
                 exit 1
               fi
@@ -109,12 +103,12 @@ runs:
             done
             rm -f "${inspect_err}"
             if [ -z "${base_image_digest}" ]; then
-              echo "::error::Cannot read the manifest for ${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION} after ${attempts} attempts (see the attempt logs above)."
+              echo "::error::Cannot read the manifest for ${BASE_IMAGE} after ${attempts} attempts (see the attempt logs above)."
               exit 1
             fi
             ;;
         esac
-        base_image_uniq_id="${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION}:${base_image_digest}"
+        base_image_uniq_id="${BASE_IMAGE}:${base_image_digest}"
 
         # Skip first-party ``version =`` lines so nightly version bumps do not rebuild the images.
         mapfile -t manifest_files < <(git ls-files | grep -E "${deps_manifest_pattern}" || true)

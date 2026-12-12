@@ -124,7 +124,7 @@ def test_teleop_workflow_isaaclab_imports_are_covered_by_the_extras(source_check
     """Every ``isaaclab_*`` package a teleop workflow imports must ship with the extras.
 
     A package missing from ``--extra teleop`` fails with ``ModuleNotFoundError`` only after
-    Isaac Sim has finished booting. This catches that class of gap without needing an install.
+    the simulation has started. This catches that class of gap without needing an install.
     """
     with (source_checkout_root / "pyproject.toml").open("rb") as f:
         pyproject = tomllib.load(f)
@@ -214,7 +214,7 @@ def test_mimic_teleop_holds_the_gripper_while_capture_starts_or_pauses(source_ch
 def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
     source_checkout_root, monkeypatch, capsys, has_keyboard
 ):
-    """A standalone window enables controls even when Kit is headless."""
+    """A standalone window enables controls even when the simulation is headless."""
     import isaaclab_teleop
 
     script = source_checkout_root / "examples/demos/pick_and_place.py"

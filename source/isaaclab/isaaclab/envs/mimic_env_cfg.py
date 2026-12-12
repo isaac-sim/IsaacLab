@@ -93,9 +93,6 @@ class DataGenConfig:
     use_skillgen: bool = False
     """Whether to use skillgen to generate motion trajectories."""
 
-    use_navigation_controller: bool = False
-    """Whether to use a navigation controller to generate loco-manipulation trajectories."""
-
 
 @configclass
 class SubTaskConfig:

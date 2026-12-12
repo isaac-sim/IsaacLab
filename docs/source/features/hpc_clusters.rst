@@ -71,7 +71,7 @@ Exporting the Apptainer image
 -----------------------------
 
 Export and upload the image before your first job, then repeat this step whenever
-the Docker image changes, such as after an Isaac Sim or dependency update.
+the Docker image changes, such as after a dependency update.
 
 To export to a singularity image, execute the following command:
 

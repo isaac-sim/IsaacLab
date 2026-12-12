@@ -130,7 +130,7 @@ def test_wheel_builder_keeps_explicit_extras_opt_in(source_checkout_root: Path, 
     for extra in ("importers", "tetrahedralization", "newton-neural"):
         assert generated_optional[extra] == root_optional[extra]
     dependency_names = {_requirement_name(dep) for dep in generated_wheel_project["dependencies"]}
-    assert not dependency_names & {"isaacsim", "isaacsim-asset-isolated", "tinyobjloader", "pytetwild", "newton-neural"}
+    assert not dependency_names & {"isaacsim-asset-isolated", "tinyobjloader", "pytetwild", "newton-neural"}
 
 
 def test_wheel_builder_expands_all_extra_into_concrete_requirements(generated_wheel_project: dict):
@@ -142,7 +142,6 @@ def test_wheel_builder_expands_all_extra_into_concrete_requirements(generated_wh
     for prefix in ("ovphysx", "ovrtx", "ovstage", "stable-baselines3", "skrl", "viser", "rerun-sdk"):
         assert any(dep.startswith(prefix) for dep in all_extra), f"'{prefix}' missing from the 'all' extra"
     for prefix in (
-        "isaacsim[",
         "isaacsim-asset-isolated",
         "ray",
         "rl-games",

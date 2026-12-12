@@ -218,9 +218,7 @@ def test_helper_reports_when_nothing_matched(tmp_path: Path) -> None:
     assert _auths(config) == {_ECR}
 
 
-def _run_hash(
-    tmp_path: Path, image: str, version: str, stub: str
-) -> tuple[subprocess.CompletedProcess, dict[str, str]]:
+def _run_hash(tmp_path: Path, image: str, stub: str) -> tuple[subprocess.CompletedProcess, dict[str, str]]:
     bin_dir = tmp_path / "bin"
     _write_stub_docker(bin_dir, stub)
     checkout = tmp_path / "checkout"
@@ -236,8 +234,7 @@ def _run_hash(
     env = {
         "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
         "DOCKERFILE_PATH": "Dockerfile",
-        "ISAACSIM_BASE_IMAGE": image,
-        "ISAACSIM_VERSION": version,
+        "BASE_IMAGE": image,
         "TARGET_PLATFORM": "linux/amd64",
         "GITHUB_OUTPUT": str(output),
     }
@@ -248,7 +245,7 @@ def _run_hash(
 def test_digest_pinned_tag_skips_the_network(tmp_path: Path) -> None:
     hashes = []
     for digest in (_DIGEST, "sha256:" + "b" * 64):
-        result, output = _run_hash(tmp_path, "nvcr.io/example/isaac-sim", f"latest-develop@{digest}", "exit 1")
+        result, output = _run_hash(tmp_path, f"nvcr.io/example/image:latest@{digest}", "exit 1")
         assert result.returncode == 0, result.stderr
         hashes.append(output["hash"])
         assert (tmp_path / "docker-calls.log").read_text() == ""
@@ -256,7 +253,7 @@ def test_digest_pinned_tag_skips_the_network(tmp_path: Path) -> None:
 
 
 def test_malformed_digest_pin_fails(tmp_path: Path) -> None:
-    result, output = _run_hash(tmp_path, "nvcr.io/example/isaac-sim", "latest@sha256:short", "exit 0")
+    result, output = _run_hash(tmp_path, "nvcr.io/example/image:latest@sha256:short", "exit 0")
     assert result.returncode == 1
     assert "malformed digest pin" in result.stdout
     assert output == {}
@@ -264,7 +261,7 @@ def test_malformed_digest_pin_fails(tmp_path: Path) -> None:
 
 def test_authorization_refusal_fails_without_retrying(tmp_path: Path) -> None:
     stub = 'echo "denied: Access Denied" >&2\nexit 1'
-    result, output = _run_hash(tmp_path, "nvcr.io/example/isaac-sim", "latest-release-6-2", stub)
+    result, output = _run_hash(tmp_path, "nvcr.io/example/image:latest-release-6-2", stub)
     assert result.returncode == 1
     assert "cannot be read with the credentials available" in result.stdout
     calls = (tmp_path / "docker-calls.log").read_text().splitlines()
@@ -275,7 +272,7 @@ def test_authorization_refusal_fails_without_retrying(tmp_path: Path) -> None:
 
 def test_invalid_resolved_digests_are_rejected(tmp_path: Path) -> None:
     for digest in ("sha256:abc123", f"{_DIGEST} unexpected"):
-        result, output = _run_hash(tmp_path, "nvcr.io/example/isaac-sim", "latest-release-6-2", f"echo '\"{digest}\"'")
+        result, output = _run_hash(tmp_path, "nvcr.io/example/image:latest-release-6-2", f"echo '\"{digest}\"'")
         assert result.returncode == 1, digest
         assert output == {}, digest
 
@@ -288,7 +285,7 @@ def test_successful_read_ignores_stderr_noise(tmp_path: Path) -> None:
         ("sha256:" + "b" * 64, 'echo "buildx warning" >&2\n'),
     ):
         stub = warning + f"echo '\"{digest}\"'"
-        result, output = _run_hash(tmp_path, "nvcr.io/example/isaac-sim", "latest-release-6-2", stub)
+        result, output = _run_hash(tmp_path, "nvcr.io/example/image:latest-release-6-2", stub)
         assert result.returncode == 0, result.stderr
         hashes.append(output["hash"])
     assert hashes[0] == hashes[1]

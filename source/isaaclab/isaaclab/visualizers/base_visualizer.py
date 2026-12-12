@@ -252,7 +252,7 @@ class BaseVisualizer(ABC):
 
     @property
     def physics_backend(self) -> str | None:
-        """Return the active physics backend name (e.g. ``'newton'``, ``'physx'``, ``'ovphysx'``).
+        """Return the active physics backend name (e.g. ``'newton'`` or ``'ovphysx'``).
 
         Returns:
             Backend name string, or ``None`` when no simulation context is active yet.
@@ -355,15 +355,6 @@ class BaseVisualizer(ABC):
 
         Returns:
             ``True`` when forward kinematics should run before stepping.
-        """
-        return False
-
-    def pumps_app_update(self) -> bool:
-        """Whether this visualizer calls omni.kit.app.get_app().update() in step().
-
-        Returns True for visualizers that already pump the Kit
-        app loop, so SimulationContext.render() can skip its own app.update() call
-        and avoid double-rendering.
         """
         return False
 

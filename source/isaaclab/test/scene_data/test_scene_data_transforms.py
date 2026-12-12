@@ -7,9 +7,6 @@
 
 from __future__ import annotations
 
-import gc
-import itertools
-import weakref
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -19,7 +16,6 @@ import warp as wp
 
 from isaaclab.scene_data.scene_data_backend import SceneDataBackend, SceneDataFormat
 from isaaclab.scene_data.scene_data_provider import SceneDataProvider
-from isaaclab.test.utils import test_devices
 
 
 class _Backend(SimpleNamespace, SceneDataBackend):
@@ -243,68 +239,3 @@ def test_transposed_matrices_fuse_format_mapping_and_scale(format_name, scaled):
     matrices = output.matrices
     assert provider.get_transforms(output, mapping, scales=scales)
     assert output.matrices is matrices
-
-
-# Rotate the device across formats so both the CPU and CUDA fabric paths are exercised.
-@pytest.mark.parametrize(
-    "format_name, device",
-    list(zip(["Transform", "Vec3_Quat", "Vec3_Matrix33", "Matrix44"], itertools.cycle(test_devices()))),
-)
-def test_fabric_conversion_preserves_scale_and_refreshes_reallocated_destinations(format_name, device, monkeypatch):
-    """Fabric conversion skips solver-only bodies and preserves scales across buffer reallocations."""
-    assert set(SceneDataFormat.FabricMatrix44.vars) == {"matrices"}
-    poses = np.array([[1, 2, 3, 0, 0, 0, 1], [7, 8, 9, 0, 0, 0, 1], [4, 5, 6, 1, 2, 2, 2]], dtype=np.float32)
-    poses[2, 3:] /= np.sqrt(13)
-    data = SceneDataFormat.Transform()
-    data.transforms = wp.array(poses, dtype=wp.transformf, device=device)
-    native = SceneDataProvider(_Backend(transforms=data, transforms_timestamp=0, transform_count=len(poses)))
-    source = getattr(SceneDataFormat, format_name)()
-    assert native.get_transforms(source)
-    provider = SceneDataProvider(_Backend(transforms=source, transforms_timestamp=0, transform_count=len(poses)))
-    authored_scales = np.array([[5, 6, 7], [1, 1, 1], [2, 3, 4]], dtype=np.float32)
-    scales = wp.array(authored_scales, dtype=wp.vec3f, device=device)
-    expected = np.array([np.eye(4), np.diag([5, 6, 7, 1])], dtype=np.float64)
-    rotation = np.array([[-3, -4, 12], [12, 3, 4], [-4, 12, 3]]) / 13
-    expected[0, :3, :3] = np.diag([2, 3, 4]) @ rotation.T
-    expected[:, 3, :3] = [[4, 5, 6], [1, 2, 3]]
-    indices = wp.array([len(poses) - 1, 0], dtype=wp.int32, device=device)
-    launch = Mock(wraps=wp.launch)
-    monkeypatch.setattr(wp, "launch", launch)
-    for _ in range(2):
-        matrices = wp.empty(2, dtype=wp.mat44d, device=device)
-        interface = {
-            "version": 1,
-            "device": device,
-            "attribs": {
-                "mapping": {
-                    "type": (True, "i4", 1, 0, ""),
-                    "access": 1,
-                    "pointers": [indices.ptr],
-                    "counts": [2],
-                },
-                "matrices": {
-                    "type": (True, "f8", 16, 0, "matrix"),
-                    "access": 2,
-                    "pointers": [matrices.ptr],
-                    "counts": [2],
-                },
-            },
-        }
-        storage = SimpleNamespace(__fabric_arrays_interface__=interface)
-        output = SceneDataFormat.FabricMatrix44()
-        output.matrices = wp.fabricarray(storage, "matrices")
-        mapping = wp.fabricarray(storage, "mapping")
-        destination = output.matrices
-        launch.reset_mock()
-        assert provider.get_transforms(output, mapping, scales=scales)
-        assert provider.get_transforms(output, mapping, scales=scales)
-        assert output.matrices is destination
-        launch.assert_called_once()
-        np.testing.assert_allclose(matrices.numpy(), expected, rtol=1.0e-6, atol=1.0e-6)
-        np.testing.assert_array_equal(scales.numpy(), authored_scales)
-        released_output, released_mapping = weakref.ref(output), weakref.ref(mapping)
-        launch.reset_mock()
-        del output, mapping
-        gc.collect()
-        assert released_output() is None
-        assert released_mapping() is None

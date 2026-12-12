@@ -367,7 +367,7 @@ def move_rigid_body_to_root(prim_path: str | Sdf.Path, stage: Usd.Stage | None =
     # a mass schema on a collider describes that collider, so it stays with the collider
     if body.HasAPI(UsdPhysics.CollisionAPI) and "PhysicsMassAPI" in moved:
         moved.remove("PhysicsMassAPI")
-    # the PhysX schema is registered only with Kit, so its properties are matched by their namespace
+    # the PhysX schema may be unregistered, so its properties are matched by their namespace
     definitions = [Usd.SchemaRegistry().FindAppliedAPIPrimDefinition(schema) for schema in moved]
     names = {name for definition in definitions if definition for name in definition.GetPropertyNames()}
     for prop in body.GetAuthoredProperties():
@@ -499,8 +499,7 @@ def change_prim_property(
 ) -> bool:
     """Change or create a property value on a USD prim.
 
-    This is a simplified property setter that works with the current edit target. If you need
-    complex layer management, use :class:`omni.kit.commands.ChangePropertyCommand` instead.
+    This is a simplified property setter that works with the current edit target.
 
     By default, this function changes the value of the property when it exists. If the property
     doesn't exist, :attr:`type_to_create_if_not_exist` must be provided to create it.

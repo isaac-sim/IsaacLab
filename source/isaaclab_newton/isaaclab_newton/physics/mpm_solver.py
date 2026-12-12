@@ -85,7 +85,7 @@ def _author_mpm_scene_config(scene_prim: Usd.Prim, solver_cfg: MPMSolverCfg) -> 
     """Author schema-representable MPM solver settings on a physics scene."""
     from pxr import Sdf, Vt  # noqa: PLC0415
 
-    # Preserve the raw API metadata when Kit's registry predates the installed codeless schemas.
+    # Preserve the raw API metadata when the USD schema registry predates the installed codeless schemas.
     if not scene_prim.AddAppliedSchema("NewtonMPMSceneAPI"):
         raise RuntimeError(f"Failed to apply NewtonMPMSceneAPI to '{scene_prim.GetPath()}'.")
 

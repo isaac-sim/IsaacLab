@@ -29,7 +29,6 @@ runs:
       mount_args=(
         -v "${GITHUB_WORKSPACE}/source:/workspace/isaaclab/source:ro"
         -v "${GITHUB_WORKSPACE}/scripts:/workspace/isaaclab/scripts:ro"
-        -v "${GITHUB_WORKSPACE}/apps:/workspace/isaaclab/apps:ro"
         -v "${GITHUB_WORKSPACE}/.github/actions/_lib/with-python-package-retries.sh:/with-python-package-retries.sh:ro"
       )
 
@@ -69,8 +68,8 @@ runs:
       print("ovrtx renderer initialized")
       '
 
-      # Discover files by grep, not by pointing pytest at a directory: this image has no Isaac
-      # Sim, and collecting a directory imports every module to read its markers.
+      # Discover files by grep, not by pointing pytest at a directory: collecting a directory
+      # imports every module to read its markers.
       docker run --rm --gpus all --network host \
         "${mount_args[@]}" \
         "$IMAGE_TAG" \

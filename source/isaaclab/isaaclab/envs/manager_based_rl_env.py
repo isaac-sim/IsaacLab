@@ -182,15 +182,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
 
         Rendering can be controlled per-step via :attr:`render_enabled`.
 
-        When ``render_enabled`` is False:
-
-        - The Kit app loop (``app.update()``) is **skipped**, which also disables
-          camera/RTX sensor rendering and GUI viewport updates.  Kit bundles these
-          operations together, so they cannot be separated.
-        - Standalone visualizers (Newton, Rerun, Viser) **continue to update**
-          normally because their ``step()`` methods are independent of the Kit
-          app loop.
-        - Post-reset re-renders for RTX sensors are also skipped.
+        When ``render_enabled`` is False, post-reset re-renders for RTX sensors are skipped.
 
         Args:
             action: The actions to apply on the environment. Shape is (num_envs, action_dim).
@@ -220,9 +212,8 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
                 self.scene.write_data_to_sim()
             self.sim.step(render=False)
             self.recorder_manager.record_post_physics_decimation_step()
-            # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render(skip_app_pumping=not self.render_enabled)
+                self.sim.render()
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step:

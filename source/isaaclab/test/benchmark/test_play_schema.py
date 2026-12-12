@@ -31,8 +31,6 @@ from isaaclab.benchmark.serialize import write_bundle_file
 def _versions() -> Versions:
     return Versions(
         isaaclab="4.6.8",
-        isaacsim="5.0.0",
-        kit="107.1.0",
         newton="0.1.2",
         warp="1.7.3",
         mjwarp="0.0.4",

@@ -6,9 +6,7 @@
 """Backend-agnostic application of the Python logging level.
 
 The logging intent expressed by the ``--verbose`` / ``--info`` CLI arguments must be
-honored by every simulation backend, not just the Kit-based one. Keeping the application
-here (rather than inside :class:`~isaaclab_isaacsim.app.KitLauncher`) lets the kitless launch path
-apply the same level without constructing Kit.
+honored by every simulation backend, so the level is applied here rather than inside a launcher.
 """
 
 from __future__ import annotations
@@ -77,23 +75,19 @@ def resolve_python_logging_level(args: dict | None = None) -> int:
     return logging.WARNING
 
 
-def ensure_console_handlers(level: int, fallback: bool = True) -> None:
+def ensure_console_handlers(level: int) -> None:
     """Print Isaac Lab INFO records on stdout and, when no other handler does, warnings on stderr.
 
     On a terminal, the warnings print in yellow and the errors in red, so they stand out from the output of native
     libraries. Redirected output stays plain, and the ``NO_COLOR`` environment variable turns the colors off.
 
-    Lowers the root logger to INFO so that Isaac Lab INFO records are created. Pass ``fallback=False`` once
-    another handler prints warnings, such as Kit's log bridge. Safe to call repeatedly.
+    Lowers the root logger to INFO so that Isaac Lab INFO records are created. Safe to call repeatedly.
 
     Args:
         level: The requested Python logging level, e.g. from :func:`resolve_python_logging_level`.
-        fallback: Whether to print warnings on stderr when no other handler is configured.
     """
     root = logging.getLogger()
     handlers = {handler.name: handler for handler in root.handlers}
-    if not fallback and _FALLBACK_HANDLER_NAME in handlers:
-        root.removeHandler(handlers.pop(_FALLBACK_HANDLER_NAME))
     if level > logging.WARNING:
         return
     info_handler = handlers.get(_INFO_HANDLER_NAME)
@@ -106,7 +100,7 @@ def ensure_console_handlers(level: int, fallback: bool = True) -> None:
     # apply_python_logging_level() sets every root handler to the requested level; this one stays at INFO
     info_handler.setLevel(logging.INFO)
     has_other_handlers = any(name not in (_INFO_HANDLER_NAME, _FALLBACK_HANDLER_NAME) for name in handlers)
-    if fallback and not has_other_handlers:
+    if not has_other_handlers:
         fallback_handler = handlers.get(_FALLBACK_HANDLER_NAME)
         if fallback_handler is None:
             fallback_handler = StdStreamHandler("stderr")

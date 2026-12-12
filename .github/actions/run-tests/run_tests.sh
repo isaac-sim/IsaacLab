@@ -110,23 +110,12 @@ run_tests() {
   # Clean up any existing container
   docker rm -f "$container_name" 2>/dev/null || true
 
-  # Kit setup applies only to the Isaac Sim images, which declare their Kit root.
-  local kit_root
-  kit_root="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image_tag" | sed -n 's/^ISAACSIM_ROOT_PATH=//p')"
-
   # Build Docker environment variables
   local -a docker_env_args=(
     -e "PYTHONUNBUFFERED=1"
     -e "PYTHONIOENCODING=utf-8"
     -e "GITHUB_ACTIONS=${GITHUB_ACTIONS:-}"
     -e "TEST_RESULT_FILE=$result_file"
-  )
-  [ -z "$kit_root" ] || docker_env_args+=(
-    -e "OMNI_KIT_ACCEPT_EULA=yes"
-    -e "ACCEPT_EULA=Y"
-    -e "OMNI_KIT_DISABLE_CUP=1"
-    -e "ISAAC_SIM_HEADLESS=1"
-    -e "ISAAC_SIM_LOW_MEMORY=1"
   )
 
   if [ "$curobo_only" = "true" ]; then
@@ -250,14 +239,6 @@ run_tests() {
       --tmpfs /workspace/isaaclab/.git
       -v "${docker_runtime_dir}/home:/tmp/isaaclab-ci-home:rw"
     )
-    # Kit also writes under its install root; mirror the compose/singularity mounts.
-    if [ -n "$kit_root" ]; then
-      for path in kit/cache kit/data kit/logs .cache .nv/ComputeCache .local/share/ov/data \
-        .local/share/ov/pkg .nvidia-omniverse/config .nvidia-omniverse/logs; do
-        mkdir -p "${docker_runtime_dir}/kit-root/${path}"
-        docker_volume_args+=(-v "${docker_runtime_dir}/kit-root/${path}:${kit_root}/${path}:rw")
-      done
-    fi
     # gid 1000 is the image's isaaclab group, which owns the group-writable venv.
     docker_user_args=(--user "${host_uid}:${host_gid}" --group-add 1000)
     docker_env_args+=(
@@ -359,8 +340,6 @@ run_tests() {
       shift 2
       cd /workspace/isaaclab
       mkdir -p tests
-      rm -f _isaac_sim
-      if [ -n \"\${ISAACSIM_ROOT_PATH:-}\" ]; then ln -s \"\$ISAACSIM_ROOT_PATH\" _isaac_sim; fi
       if [ -n \"\${WARP_CACHE_PATH:-}\" ]; then
         uv run --no-sync isaaclab -p tools/verify_warp_cache.py
       fi

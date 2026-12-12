@@ -9,13 +9,6 @@ Choose the path that matches the code you are starting from. The Isaac Lab 2.x p
 the order most projects should migrate: install the new release, configure a backend, update task APIs,
 then move training and visualization workflows.
 
-.. note::
-
-   This guide keeps the package names of the 3.0 release. In 3.1, ``isaaclab_physx`` was renamed to
-   ``isaaclab_isaacsim``, and the old name is deprecated until 3.2. Replace ``isaaclab_physx`` with
-   ``isaaclab_isaacsim`` in the imports below when you migrate directly to 3.1; see
-   :ref:`backends-and-presets` for the rename.
-
 **Choose your starting point:**
 
 * :ref:`Migration from Isaac Lab 2.x to 3.0 <migrating-from-isaaclab-2-x>` -- update an existing
@@ -60,8 +53,7 @@ Replace installation commands with ``uv sync`` and launcher commands with ``uv r
 .. code-block:: bash
 
    uv sync
-   uv run isaaclab train \
-      --rl_library rsl_rl --task Isaac-Cartpole
+   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole
 
 Use ``uv run isaaclab ...`` for Newton workflows and ``--extra ovphysx`` for OV PhysX. See
 :ref:`installation-method-uv` for platform-specific setup, the complete extras list, and manually
@@ -95,12 +87,12 @@ Understand the new package boundaries first, then make environment configuration
       .. code-block:: python
 
          from isaaclab.utils import configclass
-         from isaaclab_physx.physics import PhysxCfg
+         from isaaclab_ov.physics import OvPhysxCfg
          from isaaclab_tasks.utils import PresetCfg
 
          @configclass
          class PhysicsPresets(PresetCfg):
-             default: PhysxCfg = PhysxCfg(...)
+             default: OvPhysxCfg = OvPhysxCfg(...)
 
          self.sim.physics = PhysicsPresets()
 
@@ -122,8 +114,8 @@ When you instantiate an asset class from the ``isaaclab`` package (e.g., ``Artic
    robot = Articulation(cfg=ArticulationCfg(...), sim=sim)
 
 The factory works by convention: for a class defined in ``isaaclab.assets.articulation``, it
-imports the matching class from the active backend package. The ``isaaclab_physx``,
-``isaaclab_newton``, and ``isaaclab_ov`` packages mirror the ``isaaclab`` module structure.
+imports the matching class from the active backend package. The ``isaaclab_newton`` and
+``isaaclab_ov`` packages mirror the ``isaaclab`` module structure.
 
 The concrete default remains task-specific so launching without an override stays predictable.
 Tasks can expose alternatives such as ``physics=physx``, ``physics=ovphysx``, or
@@ -134,26 +126,13 @@ see :ref:`backend-architecture`. To add a new backend, see
 :doc:`/source/developer-tools/add_physics_backend`.
 
 
-.. rubric:: New ``isaaclab_physx`` and ``isaaclab_newton`` Extensions
+.. rubric:: New ``isaaclab_ov`` and ``isaaclab_newton`` Extensions
 
-Two new backend extensions have been introduced:
+Two backend extensions provide the physics implementations:
 
-- **``isaaclab_physx``** — PhysX-specific implementations of asset and sensor classes.
+- **``isaaclab_ov``** — OvPhysX implementations of asset and sensor classes.
 - **``isaaclab_newton``** — Newton-specific implementations of supported asset classes, including
   articulations, rigid objects, and deformable objects.
-
-The following classes have been moved to ``isaaclab_physx``:
-
-.. list-table::
-   :header-rows: 1
-   :widths: 50 50
-
-   * - Isaac Lab 2.x
-     - Isaac Lab 3.0
-   * - ``from isaaclab.assets import SurfaceGripper``
-     - ``from isaaclab_physx.assets import SurfaceGripper``
-   * - ``from isaaclab.assets import SurfaceGripperCfg``
-     - ``from isaaclab_physx.assets import SurfaceGripperCfg``
 
 .. note::
 
@@ -161,11 +140,6 @@ The following classes have been moved to ``isaaclab_physx``:
    package. Continue importing :class:`~isaaclab.assets.DeformableObject`,
    :class:`~isaaclab.assets.DeformableObjectCfg`, and
    :class:`~isaaclab.assets.DeformableObjectData` from ``isaaclab.assets``.
-
-.. note::
-
-   The ``isaaclab_physx`` extension is installed automatically with Isaac Lab. No additional
-   installation steps are required.
 
 
 .. rubric:: Backend-Neutral Imports
@@ -188,7 +162,7 @@ The following sensor classes also remain in the ``isaaclab`` package with unchan
   :class:`~isaaclab.sensors.JointWrenchSensorData`
 
 These sensor classes now use factory patterns that automatically instantiate the appropriate backend
-implementation (PhysX by default), maintaining full backward compatibility.
+implementation for the active physics backend, maintaining full backward compatibility.
 
 .. note::
 
@@ -197,17 +171,17 @@ implementation (PhysX by default), maintaining full backward compatibility.
    The new :class:`~isaaclab.sensors.Imu` is a lightweight sensor that only provides angular velocity
    and linear acceleration. See :ref:`imu-to-pva-migration` below for details.
 
-If you need to import the PhysX sensor implementations directly (e.g., for type hints or subclassing),
-you can import from ``isaaclab_physx.sensors``:
+If you need to import the OvPhysX sensor implementations directly (e.g., for type hints or subclassing),
+you can import from ``isaaclab_ov.sensors``:
 
 .. code-block:: python
 
-   # Direct PhysX implementation imports
-   from isaaclab_physx.sensors import ContactSensor, ContactSensorData
-   from isaaclab_physx.sensors import Imu, ImuData
-   from isaaclab_physx.sensors import Pva, PvaData  # Direct PvaData use is deprecated; prefer sensor.data
-   from isaaclab_physx.sensors import FrameTransformer, FrameTransformerData
-   from isaaclab_physx.sensors import JointWrenchSensor, JointWrenchSensorData
+   # Direct OvPhysX implementation imports
+   from isaaclab_ov.sensors import ContactSensor, ContactSensorData
+   from isaaclab_ov.sensors import Imu, ImuData
+   from isaaclab_ov.sensors import Pva, PvaData  # Direct PvaData use is deprecated; prefer sensor.data
+   from isaaclab_ov.sensors import FrameTransformer, FrameTransformerData
+   from isaaclab_ov.sensors import JointWrenchSensor, JointWrenchSensorData
 
 
 .. rubric:: Newton Backend Implementations
@@ -696,17 +670,16 @@ when no CLI override is given. Other fields are named presets selectable with
 .. code-block:: python
 
    from isaaclab.utils import configclass
-   from isaaclab_isaacsim.physics import PhysxCfg
    from isaaclab_newton.physics import NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
    from isaaclab_tasks.utils import PresetCfg
 
    @configclass
    class MyPhysicsCfg(PresetCfg):
+       newton_mjwarp: NewtonCfg = NewtonCfg(...)  # selected by physics=newton_mjwarp
+       default: NewtonCfg = newton_mjwarp  # used when no override is given
        ovphysx: OvPhysxCfg = OvPhysxCfg()
        physx: OvPhysxCfg = ovphysx
-       default: PhysxCfg = PhysxCfg(...)  # used when no override is given
-       newton_mjwarp:  NewtonCfg = NewtonCfg(...)  # selected by physics=newton_mjwarp
 
 **Selecting a preset at launch**
 
@@ -716,9 +689,9 @@ Use ``physics=ovphysx`` to select OvPhysX. The legacy
 
 .. code-block:: bash
 
-   # Run with Newton backend
-   uv run isaaclab train --rl_library rsl_rl \
-       --task Isaac-Open-Drawer-Franka-Direct physics=newton_mjwarp
+   # Run with OvPhysX backend
+   uv run --extra ovphysx isaaclab train --rl_library rsl_rl \
+       --task Isaac-Open-Drawer-Franka-Direct physics=ovphysx
 
    # Run with the task's default backend
    uv run isaaclab train --rl_library rsl_rl \
@@ -845,36 +818,17 @@ Then change the ``events`` field in your env cfg from ``EventCfg`` to ``EnvEvent
        events: EnvEventCfg = EnvEventCfg()  # was: EventCfg = EventCfg()
 
 
-.. rubric:: Isaac Sim API Compatibility
+.. rubric:: Isaac Sim API Replacements
 
-In Isaac Sim 6.0, the legacy ``isaacsim.core.*``, ``isaacsim.sensors.*``, and
-``isaacsim.robot.wheeled_robots`` Python module paths are **deprecated** in favor of their
-``isaacsim.core.experimental.*`` (and ``*.experimental.*``) equivalents. Isaac Lab 3.0 has
-been migrated off the deprecated paths so that Isaac Lab continues to load and run when
-those modules are removed in a future Isaac Sim release.
-
-This is mostly a transparent change for users — Isaac Lab's own public Python API
-(:mod:`isaaclab`, :mod:`isaaclab_physx`, :mod:`isaaclab_tasks`, :mod:`isaaclab_teleop`,
-:mod:`isaaclab_mimic`) is unchanged. The migration is only user-visible if you:
-
-1. Import Isaac Sim symbols **directly** in your project, or
-2. Maintain a custom Kit experience (``.kit`` file) that lists Isaac Sim extension
-   dependencies, or
-3. Imported ``SimulationManager`` from ``isaacsim.core.simulation_manager`` in your own
-   PhysX-backed code.
-
-
-**Python module renames**
-
-Update direct imports in your own code as follows. **Where Isaac Lab provides an in-tree
-replacement, prefer the Isaac Lab API** over the ``isaacsim.core.experimental.*`` fallback:
+Isaac Lab no longer depends on Isaac Sim. Replace direct ``isaacsim`` imports in your own code with
+the Isaac Lab APIs:
 
 .. list-table::
    :header-rows: 1
    :widths: 45 55
 
-   * - Deprecated Isaac Sim path
-     - Recommended replacement
+   * - Isaac Sim path
+     - Isaac Lab replacement
    * - ``isaacsim.core.utils.stage``
      - :mod:`isaaclab.sim.utils.stage` (e.g. ``get_current_stage``,
        ``create_new_stage``, ``open_stage``, ``save_stage``, ``close_stage``,
@@ -890,33 +844,15 @@ replacement, prefer the Isaac Lab API** over the ``isaacsim.core.experimental.*`
      - :mod:`isaaclab.sim.utils.transforms`
    * - ``isaacsim.core.utils.semantics``
      - :mod:`isaaclab.sim.utils.semantics`
-   * - ``isaacsim.core.utils.extensions.enable_extension``
-     - :func:`isaaclab.sim.utils.enable_extension`
-   * - ``isaacsim.core.utils.viewports.set_camera_view``
-     - ``isaacsim.core.rendering_manager.ViewportManager.set_camera_view`` (or
-       ``omni.kit.viewport.utility.camera_state.ViewportCameraState`` for lower-level control)
    * - ``isaacsim.core.prims.XFormPrim`` / ``XFormPrimView``
-     - :class:`~isaaclab.sim.views.FrameView` (Isaac Lab in-tree view; see
-       :ref:`migrating-to-isaaclab-3-0` ``Renaming of XformPrimView to FrameView`` above).
-       For ``Articulation`` / ``RigidPrim`` use ``isaacsim.core.experimental.prims``.
+     - :class:`~isaaclab.sim.views.FrameView`
    * - ``isaacsim.core.simulation_manager.SimulationManager``
-     - The simulation's manager instance, ``sim.backend_manager``: a
-       :class:`isaaclab_physx.physics.PhysxManager` (PhysX backend) or
-       ``isaaclab_newton.physics.NewtonManager`` (Newton backend); see the
-       pattern below.
+     - The simulation's manager instance, ``sim.backend_manager``; see the pattern below.
    * - ``isaacsim.core.cloner``
-     - :mod:`isaaclab.cloner` (Isaac Lab in-tree cloner)
-   * - ``isaacsim.replicator.mobility_gen``
-     - ``isaacsim.replicator.experimental.mobility_gen``
-   * - ``isaacsim.sensors.<name>``
-     - ``isaacsim.sensors.experimental.<name>``
-   * - ``isaacsim.robot.wheeled_robots``
-     - ``isaacsim.robot.experimental.wheeled_robots`` (and
-       ``isaacsim.robot.wheeled_robots.nodes`` for OmniGraph nodes)
+     - :mod:`isaaclab.cloner`
 
-To keep call-site code symmetric across backends when migrating off
-``isaacsim.core.simulation_manager.SimulationManager``, use the manager instance owned
-by the simulation context:
+Use the manager instance owned by the simulation context to keep call-site code symmetric across
+backends:
 
 .. code-block:: python
 
@@ -924,94 +860,6 @@ by the simulation context:
 
    backend_manager = SimulationContext.instance().backend_manager
    # inside an environment, use ``env.sim.backend_manager``
-
-**Isaac Sim extension modules must be explicitly enabled before direct import**
-
-Isaac Lab 3.0 no longer automatically initializes Isaac Sim extensions only to
-make their Python modules importable. Stock Isaac Lab Kit experiences now load a
-smaller set of extensions so unused Isaac Sim packages do not pull in
-unnecessary dependencies or deprecated aliases.
-
-If your project imports an Isaac Sim extension module directly, enable the
-extension after the Kit application has started and before importing from that
-module:
-
-.. code-block:: python
-
-   from isaaclab.sim.utils import enable_extension
-
-   enable_extension("isaacsim.core.experimental.prims")
-   from isaacsim.core.experimental.prims import XformPrim
-
-This is especially important for migration replacements such as
-``isaacsim.core.experimental.*`` and ``isaacsim.sensors.experimental.*``. Do not
-import ``enable_extension`` from ``isaacsim.core.experimental.utils.app`` unless
-that extension is already enabled; use :func:`isaaclab.sim.utils.enable_extension`
-from Isaac Lab instead. The helper requires a running Kit application and raises
-``RuntimeError`` if called from plain Python before Kit is launched.
-
-
-**Kit experience (``.kit``) updates**
-
-If you maintain a custom Kit experience derived from one of the Isaac Lab apps under
-``apps/``:
-
-* **Stop registering deprecated extension search paths.** The ``extsDeprecated`` search
-  path entry has been removed from all stock Isaac Lab Kit experiences (headless,
-  rendering, XR variants). Mirror that change in your own experience.
-* **Switch explicit Isaac Sim extension dependencies** to the non-deprecated equivalents
-  listed above (``isaacsim.core.experimental.*``, ``isaacsim.sensors.experimental.*``,
-  ``isaacsim.robot.experimental.wheeled_robots``).
-* **Do not rely on stock Isaac Lab apps to preload Isaac Sim extensions** that your
-  project imports directly. Either add those extensions to your custom ``.kit`` file
-  or enable them with :func:`isaaclab.sim.utils.enable_extension` before importing
-  their Python modules.
-* **Remove unused Isaac Sim extensions that pull in** ``isaacsim.core.api`` — Isaac Lab
-  no longer depends on those, and keeping them resurrects the deprecated stack.
-
-
-**``SimulationManager`` is no longer re-exported**
-
-Earlier internal previews of this migration briefly exposed
-``isaaclab_physx.physics.SimulationManager`` as a public alias of
-:class:`~isaaclab_physx.physics.PhysxManager`. **That alias has been removed**; use
-the ``sim.backend_manager`` instance, as shown above.
-
-
-**Retired standalone reproducers**
-
-A handful of legacy reproducers under ``source/isaaclab/test/deps/isaacsim`` that
-depended on the deprecated Isaac Sim core extensions have been retired:
-``check_camera.py``, ``check_floating_base_made_fixed.py``,
-``check_legged_robot_clone.py``, ``check_rep_texture_randomizer.py``, and
-``check_ref_count.py``. Use :mod:`isaaclab.sim` together with the new
-``isaacsim.core.experimental.*`` APIs for the same debugging workflows.
-
-
-.. rubric:: PhysX Tensors API Module Path
-
-Recent Isaac Sim releases removed the internal ``impl`` submodule of
-``omni.physics.tensors`` and now expose the PhysX Tensor API types
-(``ArticulationView``, ``RigidBodyView``, ``SimulationView``, etc.) directly
-under ``omni.physics.tensors.api``. Importing from the old path raises
-``ModuleNotFoundError: No module named 'omni.physics.tensors.impl'`` at import
-time.
-
-Isaac Lab has been updated to import from the new path. Downstream code
-(custom assets, sensors, or scripts) that imported from the old path must be
-updated:
-
-.. code-block:: python
-
-   # Before (Isaac Lab 2.x / older Isaac Sim)
-   import omni.physics.tensors.impl.api as physx
-
-   # After (Isaac Lab 3.x / current Isaac Sim)
-   import omni.physics.tensors.api as physx
-
-The class identities are unchanged — only the module path moved. Type hints
-referencing the old path (``omni.physics.tensors.impl.api.ArticulationView``)
-should be similarly updated to ``omni.physics.tensors.api.ArticulationView``.
 
 
 Assets, Actuators, and Sensors
@@ -1064,7 +912,7 @@ The rename applies across all backends:
    * - ``XformPrimView``
      - :class:`~isaaclab.sim.views.FrameView`
    * - ``FabricXformPrimView``
-     - :class:`~isaaclab_physx.sim.views.FabricFrameView`
+     - :class:`~isaaclab_ov.sim.views.OvPhysxFrameView`
    * - ``NewtonSiteXformPrimView``
      - :class:`~isaaclab_newton.sim.views.NewtonSiteFrameView`
 
@@ -1079,7 +927,7 @@ For most users, the only change needed is updating imports:
    from isaaclab.sim.views import FrameView
 
 The :class:`~isaaclab.sim.views.FrameView` factory automatically dispatches to the correct
-backend (:class:`~isaaclab_physx.sim.views.FabricFrameView` for PhysX,
+backend (:class:`~isaaclab_ov.sim.views.OvPhysxFrameView` for OVPhysX,
 :class:`~isaaclab_newton.sim.views.NewtonSiteFrameView` for Newton) based on the active
 physics backend. The deprecated ``XformPrimView`` alias continues to work but will be
 removed in a future release.
@@ -1368,8 +1216,8 @@ see :ref:`actuators-runtime-api`.
 
 .. rubric:: RigidObjectCollection API Renaming
 
-The :class:`~isaaclab_physx.assets.RigidObjectCollection` and
-:class:`~isaaclab_physx.assets.RigidObjectCollectionData` classes have undergone an API rename
+The :class:`~isaaclab.assets.RigidObjectCollection` and
+:class:`~isaaclab.assets.RigidObjectCollectionData` classes have undergone an API rename
 to provide consistency with other asset classes. The ``object_*`` naming convention has been
 deprecated in favor of ``body_*``.
 
@@ -1404,7 +1252,7 @@ future release:
 
 **Property Renames (Data Class)**
 
-The following properties on :class:`~isaaclab_physx.assets.RigidObjectCollectionData` have been
+The following properties on :class:`~isaaclab.assets.RigidObjectCollectionData` have been
 renamed. The old properties are deprecated and will be removed in a future release:
 
 +------------------------------------------+------------------------------------------+
@@ -1519,7 +1367,7 @@ Here's a complete example showing how to update your code:
 .. code-block:: python
 
    from isaaclab.assets import DeformableObject, DeformableObjectCfg
-   from isaaclab_physx.assets import SurfaceGripper, SurfaceGripperCfg
+   from isaaclab.assets import SurfaceGripper, SurfaceGripperCfg
    from isaaclab.assets import RigidObjectCollection  # unchanged
 
    # Using the new backend-specific root_view property (PhysX shown)
@@ -1533,10 +1381,10 @@ Here's a complete example showing how to update your code:
 
 The concrete ``root_view`` type is backend-specific. The
 ``get_material_properties()`` call above reads each rigid shape's static friction,
-dynamic friction, and restitution through the PhysX Tensor API; Newton selections
+dynamic friction, and restitution through the backend's native API; Newton selections
 and OvPhysX bindings use different access methods. Read the
-:ref:`PhysX <physx-native-access>`, :ref:`Newton <newton-native-access>`,
-and :ref:`OvPhysX <ovphysx-native-access>` native-access guides before using
+:ref:`Newton <newton-native-access>` and :ref:`OvPhysX <ovphysx-native-access>`
+native-access guides before using
 ``root_view`` in backend-portable code.
 
 
@@ -1687,50 +1535,17 @@ If you need to track sensor poses in world frame, please use a dedicated sensor 
 .. rubric:: Contact force property names
 
 Contact sensor force properties now state whether they contain aggregate or filtered normal and
-friction forces. ``net_forces_w`` is the total contact force (normal + friction). Newton, OVPhysX,
-and Isaac Sim PhysX 6.2 or later report this quantity even when ``track_friction_forces=False``.
-Isaac Sim PhysX 6.1 returns the corresponding normal-force quantity and warns.
-``friction_forces_w`` is the aggregate friction force. Newton, OVPhysX, and Isaac Sim PhysX 6.2 or
-later report it as ``net_friction_forces_w``; Isaac Sim PhysX 6.1 only provides filtered friction,
-so it returns ``friction_force_matrix_w`` and warns.
-
-.. list-table::
-   :header-rows: 1
-
-   * - Property
-     - Meaning
-     - Isaac Sim PhysX 6.1
-     - Newton / OVPhysX / Isaac Sim PhysX 6.2+
-   * - ``net_forces_w``
-     - Total contact force
-     - Returns ``net_normal_forces_w`` with a warning
-     - Total force (``normal + friction``)
-   * - ``net_forces_w_history``
-     - Total contact-force history
-     - Returns ``net_normal_forces_w_history``
-     - Total-force history
-   * - ``force_matrix_w``
-     - Total filtered force matrix
-     - Returns ``normal_force_matrix_w``
-     - Total filtered matrix
-   * - ``force_matrix_w_history``
-     - Total filtered force history
-     - Returns ``normal_force_matrix_w_history``
-     - Total filtered-matrix history
-   * - ``friction_forces_w``
-     - Aggregate friction force
-     - Returns ``friction_force_matrix_w`` (filtered friction only)
-     - Aggregate friction (``net_friction_forces_w``)
+friction forces. ``net_forces_w`` and ``net_forces_w_history`` are the total contact force
+(normal + friction), reported even when ``track_friction_forces=False``. ``force_matrix_w`` and
+``force_matrix_w_history`` are the total filtered force matrix. ``friction_forces_w`` is the
+aggregate friction force, reported as ``net_friction_forces_w``.
 
 Prefer the explicit names ``net_normal_forces_w``, ``net_friction_forces_w``,
 ``normal_force_matrix_w``, and ``friction_force_matrix_w`` (and their ``*_history`` variants)
-when the normal / friction split matters. Newton, OVPhysX, and Isaac Sim PhysX 6.2 or later also
-expose ``net_friction_forces_w_history`` and ``friction_force_matrix_w_history``. Isaac Sim PhysX 6.1
-does not expose aggregate friction and raises ``NotImplementedError`` when
-``net_friction_forces_w`` or ``net_friction_forces_w_history`` is accessed; use the filtered
-friction matrix instead.
+when the normal / friction split matters. ``net_friction_forces_w_history`` and
+``friction_force_matrix_w_history`` are also available.
 
-On OVPhysX and Isaac Sim PhysX 6.2 or later, ``track_friction_forces=True`` enables separate
+On OVPhysX, ``track_friction_forces=True`` enables separate
 friction buffers and histories without requiring contact filters. Force matrices still require
 filters. Aggregate and filtered forces do not depend on ``max_contact_data_count_per_prim``; a
 positive capacity is required only when ``track_contact_points=True``. Total-force buffers always
@@ -2273,8 +2088,8 @@ the underlying ``wp.array`` and exposes explicit ``.torch`` and ``.warp`` access
 change applies to all asset classes (:class:`~isaaclab.assets.Articulation`,
 :class:`~isaaclab.assets.RigidObject`, :class:`~isaaclab.assets.RigidObjectCollection`,
 :class:`~isaaclab.assets.DeformableObject`) and all sensor classes
-(:class:`~isaaclab_physx.sensors.ContactSensor`, :class:`~isaaclab_physx.sensors.Imu`,
-:class:`~isaaclab_physx.sensors.Pva`, :class:`~isaaclab_physx.sensors.FrameTransformer`).
+(:class:`~isaaclab.sensors.ContactSensor`, :class:`~isaaclab.sensors.Imu`,
+:class:`~isaaclab.sensors.Pva`, :class:`~isaaclab.sensors.FrameTransformer`).
 
 To use a data property as a ``torch.Tensor``, append ``.torch``:
 
@@ -2324,21 +2139,21 @@ Common patterns that need updating:
    * - Class
      - Package
    * - :class:`~isaaclab.assets.Articulation`
-     - ``isaaclab`` / ``isaaclab_physx``
+     - ``isaaclab`` / ``isaaclab_ov``
    * - :class:`~isaaclab.assets.RigidObject`
-     - ``isaaclab`` / ``isaaclab_physx``
+     - ``isaaclab`` / ``isaaclab_ov``
    * - :class:`~isaaclab.assets.RigidObjectCollection`
-     - ``isaaclab`` / ``isaaclab_physx``
+     - ``isaaclab`` / ``isaaclab_ov``
    * - :class:`~isaaclab.assets.DeformableObject`
-     - ``isaaclab`` / ``isaaclab_physx`` / ``isaaclab_newton``
-   * - :class:`~isaaclab_physx.sensors.ContactSensor`
-     - ``isaaclab_physx``
-   * - :class:`~isaaclab_physx.sensors.Imu`
-     - ``isaaclab_physx``
-   * - :class:`~isaaclab_physx.sensors.Pva`
-     - ``isaaclab_physx``
-   * - :class:`~isaaclab_physx.sensors.FrameTransformer`
-     - ``isaaclab_physx``
+     - ``isaaclab`` / ``isaaclab_ov`` / ``isaaclab_newton``
+   * - :class:`~isaaclab.sensors.ContactSensor`
+     - ``isaaclab`` / ``isaaclab_ov``
+   * - :class:`~isaaclab.sensors.Imu`
+     - ``isaaclab`` / ``isaaclab_ov``
+   * - :class:`~isaaclab.sensors.Pva`
+     - ``isaaclab`` / ``isaaclab_ov``
+   * - :class:`~isaaclab.sensors.FrameTransformer`
+     - ``isaaclab`` / ``isaaclab_ov``
    * - :class:`~isaaclab.sensors.RayCaster`
      - ``isaaclab``
    * - :class:`~isaaclab.sensors.RayCasterCamera`
@@ -2679,7 +2494,7 @@ Read physics, renderer, and visualizer choices directly from the config inside t
 Pass the same ``SimulationCfg`` (or enclosing environment config) to launch and simulation construction.
 Bare physics launches no longer transfer viewer names through global settings.
 ``validate_launch`` remains available for checking a configuration without starting runtimes;
-it returns the resolved configuration objects and Kit requirements instead of a ``Scan`` object.
+it returns the resolved configuration objects instead of a ``Scan`` object.
 
 For the full behavior of visualizer resolution with the visualizer CLI argument and visualizer configs,
 see :ref:`visualization-common-modes`.
@@ -2923,7 +2738,7 @@ greyed out there. Use ``--viz newton_rtx`` or ``NewtonGLBackendCfg(rtx_camera=Tr
    # Start in RTX
    VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx"))
 
-The RTX view needs the ``ovrtx`` package, a physics backend other than PhysX, and no Kit in the process. A
+The RTX view needs the ``ovrtx`` package. A
 :class:`~isaaclab.envs.utils.video_recorder_cfg.VideoRecorderCfg` source of ``"viz:newton_rtx"`` records the ``newton``
 visualizer. ``"viz:newton_gl"`` and ``"visualizer:newton_gl"`` remain accepted aliases.
 
@@ -3053,8 +2868,8 @@ restructures the output.
 .. important::
 
    The previous version-pinning mechanism that locked the URDF importer extension to
-   ``isaacsim.asset.importer.urdf-2.4.31`` has been removed. The converter now uses whichever
-   version of the extension is available in your Isaac Sim installation.
+   ``isaacsim.asset.importer.urdf-2.4.31`` has been removed. The converter uses the importer
+   installed by the ``importers`` extra.
 
 
 **Deprecated Settings**
@@ -3352,8 +3167,8 @@ module and unified command.
 
 .. note::
 
-   This consolidation affects only the *environment* benchmark suite. The PhysX
-   micro-benchmarks under ``source/isaaclab_physx/benchmark/`` (``benchmark_articulation.py``,
+   This consolidation affects only the *environment* benchmark suite. The OvPhysX
+   micro-benchmarks under ``source/isaaclab_ov/benchmark/`` (``benchmark_articulation.py``,
    ``benchmark_rigid_object.py``, and friends) are unchanged — only the
    ``run_physx_benchmarks.sh`` wrapper that invoked them was removed, so run those scripts
    directly. The other standalone benchmark scripts under ``scripts/benchmarks/`` —
@@ -3464,7 +3279,7 @@ If you have custom benchmark scripts or CI based on Isaac Lab 2.x:
 3. **Drop the wrapper runners** — ``run_non_rl_benchmarks.sh`` and
    ``run_training_benchmarks.sh`` no longer exist; express their behavior with script
    arguments and ``presets=`` tokens. ``run_physx_benchmarks.sh`` is also gone — invoke the
-   PhysX micro-benchmarks under ``source/isaaclab_physx/benchmark/`` directly instead.
+   OvPhysX micro-benchmarks under ``source/isaaclab_ov/benchmark/`` directly instead.
 
 4. **Select the backend with** ``presets=`` — replace any per-backend script choice with a
    ``presets=`` (and, if needed, rendering) token on a single unified script. Update custom
@@ -3637,6 +3452,14 @@ The Kit visualizer and the Kit GUI have been removed:
 * The ``ui_window_class_type`` field of environment configs
 * The ``manager_visualizers`` attribute of environments
 
+Isaac Sim and Kit have been removed:
+
+* ``AppLauncher`` and its ``--experience`` and ``--kit_args`` options; launch with
+  :func:`~isaaclab.app.launch_simulation`
+* The ``isaacsim`` extra, the ``isaaclab_isaacsim`` package, and the ``apps/*.kit`` experience files
+* Kit PhysX (``isaaclab_isaacsim.physics.PhysxCfg``); use :class:`~isaaclab_ov.physics.OvPhysxCfg`
+* The Isaac RTX renderer; use the OVRTX renderer
+
 
 Getting Help
 ------------
@@ -3671,7 +3494,7 @@ Migration from Isaac Gym and IsaacGymEnvs
 `IsaacGymEnvs`_ was a reinforcement learning framework designed for the `Isaac Gym Preview Release`_.
 As both IsaacGymEnvs and the Isaac Gym Preview Release are now deprecated, the following guide walks through
 the key differences between IsaacGymEnvs and the current Isaac Lab APIs, as well as differences between Isaac Gym
-Preview Release and Isaac Sim. The maintained
+Preview Release and USD physics. The maintained
 :isaaclab-source:`Cartpole direct environment <source/isaaclab_tasks/isaaclab_tasks/core/cartpole>` is the canonical
 complete example for the patterns used in this guide.
 
@@ -3742,13 +3565,13 @@ Thus, the same setup in Isaac Lab will become ``dt=1/120`` and ``decimation=2``.
 In Isaac Lab, actor-specific PhysX parameters such as solver iteration counts, ``contact_offset``, ``rest_offset``,
 and ``max_depenetration_velocity`` belong to the articulation or rigid-body schema configuration. Scene-wide settings,
 including ``bounce_threshold_velocity``, solver-iteration clamps, and GPU buffer sizes, remain on
-:class:`~isaaclab_physx.physics.PhysxCfg`.
+:class:`~isaaclab_ov.physics.OvPhysxCfg`.
 
 When running simulation on the GPU, buffers in PhysX require pre-allocation for computing and storing
 information such as contacts, collisions and aggregate pairs. These buffers may need to be adjusted
 depending on the complexity of the environment, the number of expected contacts and collisions,
-and the number of actors in the environment. The :class:`~isaaclab_physx.physics.PhysxCfg` class provides access for
-setting the GPU buffer dimensions. Use :class:`~isaaclab_physx.physics.PhysxCfg` directly for a PhysX-only parity
+and the number of actors in the environment. The :class:`~isaaclab_ov.physics.OvPhysxCfg` class provides access for
+setting the GPU buffer dimensions. Use :class:`~isaaclab_ov.physics.OvPhysxCfg` directly for a PhysX-only parity
 port. For an environment that supports more than one backend, place the backend configurations in a
 :class:`~isaaclab_tasks.utils.PresetCfg` and assign that preset to ``SimulationCfg.physics``.
 
@@ -3761,7 +3584,7 @@ port. For an environment that supports more than one backend, place the backend 
 |                                                              |    device = "cuda:0" # can be "cpu", "cuda", "cuda:<device_id>"   |
 |    dt: 0.0166 # 1/60 s                                       |    dt=1 / 120,                                                    |
 |    substeps: 2                                               |    # decimation will be set in the task config                    |
-|    up_axis: "z"                                              |    # up axis will always be Z in isaac sim                        |
+|    up_axis: "z"                                              |    # up axis will always be Z in Isaac Lab                        |
 |    use_gpu_pipeline: ${eq:${...pipeline},"gpu"}              |    # use_gpu_pipeline is deduced from the device                  |
 |    gravity: [0.0, 0.0, -9.81]                                |    gravity=(0.0, 0.0, -9.81),                                     |
 |    physx:                                                    |    physics=PhysxCfg(                                              |
@@ -3916,7 +3739,7 @@ single plane.
 
 **Actors**
 
-Isaac Lab and Isaac Sim both use the `USD (Universal Scene Description) <https://github.com/PixarAnimationStudios/OpenUSD>`_
+Isaac Lab uses the `USD (Universal Scene Description) <https://github.com/PixarAnimationStudios/OpenUSD>`_
 library for describing the scene. Assets defined in MJCF and URDF formats can be imported to USD using importer
 tools described in the `Importing a New Asset <../how-to/import_new_asset.html>`_ tutorial.
 
@@ -3946,19 +3769,19 @@ declared name, for example ``self.scene["robot"]``.
 **Simulation Parameters for Actors**
 
 Some simulation parameters related to Rigid Bodies and Articulations may have different
-default values between Isaac Gym Preview Release and Isaac Sim.
+default values between Isaac Gym Preview Release and USD physics.
 It may be helpful to double check the USD assets to ensure that the default values are
 applicable for the asset.
 
 For instance, the following parameters in the ``RigidBodyAPI`` could be different
-between Isaac Gym Preview Release and Isaac Sim:
+between Isaac Gym Preview Release and USD physics:
 
 .. list-table::
    :widths: 50 50 50
    :header-rows: 1
 
    * - RigidBodyAPI Parameter
-     - Default Value in Isaac Sim
+     - Default Value in USD Physics
      - Default Value in Isaac Gym Preview Release
    * - Linear Damping
      - 0.00
@@ -3977,16 +3800,16 @@ between Isaac Gym Preview Release and Isaac Sim:
      - 1e32
 
 Articulation parameters for the ``JointAPI`` and ``DriveAPI`` could be altered as well. Note
-that the Isaac Sim UI assumes the unit of angle to be degrees. It is particularly
+that USD expresses angles in degrees. It is particularly
 worth noting that the ``Damping`` and ``Stiffness`` parameters in the ``DriveAPI`` have the unit
-of ``1/deg`` in the Isaac Sim UI but ``1/rad`` in Isaac Gym Preview Release.
+of ``1/deg`` in USD but ``1/rad`` in Isaac Gym Preview Release.
 
 .. list-table::
    :widths: 50 50 50
    :header-rows: 1
 
    * - Joint Parameter
-     - Default Value in Isaac Sim
+     - Default Value in USD Physics
      - Default Value in Isaac Gym Preview Releases
    * - Maximum Joint Velocity
      - 1000000.0 (deg)
@@ -4062,7 +3885,7 @@ avoids reading or rewriting state components that did not change.
 .. warning::
 
   Double-check quaternion order during migration. IsaacGymEnvs and Isaac Gym Preview Release tensor APIs commonly used
-  ``xyzw`` ordering, while older Isaac Lab examples and some Isaac Sim or USD APIs may use ``wxyz`` ordering. Current
+  ``xyzw`` ordering, while older Isaac Lab examples and some USD APIs may use ``wxyz`` ordering. Current
   Isaac Lab task configs, task tensors, and :mod:`isaaclab.utils.math` utilities use ``xyzw`` ordering.
 
   This is easy to miss because both conventions have the same shape and both can contain normalized unit quaternions.
@@ -4091,7 +3914,7 @@ boundary.
 
 **Articulation Joint Order**
 
-Physics simulation in Isaac Sim and Isaac Lab assumes a breadth-first
+Physics simulation in Isaac Lab assumes a breadth-first
 ordering for the joints in a given kinematic tree.
 However, Isaac Gym Preview Release assumed a depth-first ordering for joints in the kinematic tree.
 This means that indexing joints based on their ordering may be different in IsaacGymEnvs and Isaac Lab.
@@ -4555,8 +4378,7 @@ engine for both Isaac Gym and Isaac Lab, albeit with different versions.
 
 .. important::
 
-   This comparison is specific to the Isaac Sim PhysX backend. Newton and OvPhysX do not use
-   the Isaac Sim OmniPVD recording workflow described on this page.
+   This comparison is specific to the OvPhysX backend. Newton does not record OVD traces.
 
 
 **Recording to PXD2 in Isaac Gym Preview Release**
@@ -4578,25 +4400,14 @@ For detailed instructions, refer to the tuning documentation included with Isaac
 
 **Recording to OVD in Isaac Lab**
 
-To record an OVD simulation trace file in Isaac Lab, run a task whose default physics is Isaac Sim
-PhysX and set the appropriate Isaac Sim Kit arguments. It is important that the ``omniPvdOvdRecordingDirectory`` variable is set **before**
-``omniPvdOutputEnabled`` is set to ``true``.
-
-.. code-block:: bash
-
-    uv run isaaclab benchmark runtime --task <task_name> \
-        --kit_args="--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/myovds/ \
-        --/physics/omniPvdOutputEnabled=true"
-
-This example outputs a series of OVD files to the ``/tmp/myovds/`` directory.
-
-Do not edit Isaac Sim's installed ``SimulationApp`` sources to set these values. Pass them through
-``--kit_args`` so the command remains reproducible across Isaac Sim installations.
+To record an OVD simulation trace file in Isaac Lab, run the task with
+:class:`~isaaclab_ov.physics.OvPhysxCfg` and ``ovd_recording_capable=True``, then start a capture.
+See :ref:`ovphysx-live-ovd-recording` for the setup and a headless example.
 
 
 **Inspecting PXD2 and OVD Files**
 
-By opening the PXD2 file in a PVD viewer and the OVD file in OmniPVD (a Kit extension), you can
+By opening the PXD2 file in a PVD viewer and the OVD file in OmniPVD, you can
 manually compare the two simulation runs and their respective parameters.
 
 **PhysX Visual Debugger (PVD) for PXD2 Files**
@@ -4609,8 +4420,7 @@ Both version 2 and version 3 of the PVD viewer are compatible with PXD2 files.
 
 **OmniPVD for OVD Files**
 
-To view OVD files, enable the OmniPVD extension in the Isaac Sim application. For detailed
-instructions, refer to the OmniPVD developer guide:
+To view OVD files, refer to the OmniPVD developer guide:
 
     https://docs.omniverse.nvidia.com/kit/docs/omni_physics/latest/extensions/ux/source/omni.physx.pvd/docs/dev_guide/physx_visual_debugger.html
 

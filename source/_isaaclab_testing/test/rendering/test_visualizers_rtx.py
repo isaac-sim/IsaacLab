@@ -3,11 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Shared RTX motion, background, camera, and resource-lifetime checks.
-
-Kept apart from ``test_visualizers_kit``: OVRTX cannot share a process with Kit, which
-that module launches at import.
-"""
+"""Shared RTX motion, background, camera, and resource-lifetime checks."""
 
 import os
 import sys
@@ -44,7 +40,7 @@ from isaaclab.sim import SimulationCfg, SimulationContext  # noqa: E402
 from isaaclab.utils import instantiate  # noqa: E402
 from isaaclab.visualizers import SceneCameraCfg, WindowCfg  # noqa: E402
 
-pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.ov]
+pytestmark = [pytest.mark.ov]
 
 
 @pytest.mark.rendering

@@ -624,13 +624,7 @@ def test_prepare_native_actuators_leaves_implicit_only_articulation_on_standard_
     assert runtime_prepare_calls == []
 
 
-@pytest.mark.parametrize(
-    "module_name",
-    [
-        "isaaclab_isaacsim.assets.articulation.actuator_control",
-        "isaaclab_ov.assets.articulation.actuator_control",
-    ],
-)
+@pytest.mark.parametrize("module_name", ["isaaclab_ov.assets.articulation.actuator_control"])
 def test_host_actuator_control_import_does_not_probe_optional_newton_runtime(monkeypatch, module_name):
     """Import host controls without probing an unrequested Newton optional dependency."""
     original_find_spec = importlib.util.find_spec

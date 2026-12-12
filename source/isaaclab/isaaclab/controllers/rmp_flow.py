@@ -25,9 +25,7 @@ class _LulaRmpFlow:
 
     This mirrors the surface of ``isaacsim.robot_motion.motion_generation``'s ``RmpFlow`` that
     :class:`RmpFlowController` depends on (construction, active/watched joints, end-effector target,
-    Euler integration of the policy acceleration), backed by the same ``lula`` library but without
-    going through the Isaac Sim Kit motion-generation extension. This keeps a single code path across
-    backends -- Kit and kitless (e.g. the Newton visualizer) -- since ``lula`` is importable in both.
+    Euler integration of the policy acceleration), backed by the same ``lula`` library.
     It assumes IsaacLab conventions: a meter-scaled stage and an identity robot base pose (the
     controller never relocates the base), and it does not manage obstacles or visuals.
 

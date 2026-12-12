@@ -3,15 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Settings manager for Isaac Lab that works with or without Omniverse carb.settings.
-
-This module provides a unified settings interface that can work in two modes:
-1. Backed mode: Delegates to a ``carb.settings``-compatible backend set by the Kit launcher
-2. Standalone mode: Uses pure Python dictionary when running without Omniverse
-
-This allows Isaac Lab to run visualizers like Rerun and Newton without requiring
-the full Omniverse/SimulationApp stack.
-"""
+"""Process-wide settings store for Isaac Lab."""
 
 import sys
 from typing import Any
@@ -21,13 +13,7 @@ _SINGLETON_KEY = "__isaaclab_settings_manager_singleton__"
 
 
 class SettingsManager:
-    """A settings manager that provides a carb.settings-like interface without requiring Omniverse.
-
-    This class can work in two modes:
-    - Standalone mode: Uses a Python dictionary to store settings
-    - Backed mode: Delegates to the backend given to :meth:`set_backend`
-
-    The interface is designed to be compatible with the carb.settings API.
+    """A settings manager that stores path-keyed settings in a Python dictionary.
 
     This is implemented as a singleton to ensure only one instance exists across the application,
     even when used in different execution contexts (e.g., Hydra). The singleton is stored in
@@ -54,20 +40,8 @@ class SettingsManager:
         if not needs_init:
             return
 
-        self._standalone_settings: dict[str, Any] = {}
-        self._backend = None
+        self._settings: dict[str, Any] = {}
         self._needs_init = False
-
-    def set_backend(self, backend: Any) -> None:
-        """Delegate all settings to *backend* from now on.
-
-        The Kit launcher calls this with ``carb.settings.get_settings()`` once Kit has started.
-        Until then, the manager operates in standalone mode.
-
-        Args:
-            backend: A ``carb.settings``-compatible settings interface.
-        """
-        self._backend = backend
 
     def set(self, path: str, value: Any) -> None:
         """Set a setting value at the given path.
@@ -76,21 +50,7 @@ class SettingsManager:
             path: The settings path (e.g., "/isaaclab/render/offscreen")
             value: The value to set
         """
-        if self._backend is not None:
-            if isinstance(value, bool):
-                self._backend.set_bool(path, value)
-            elif isinstance(value, int):
-                self._backend.set_int(path, value)
-            elif isinstance(value, float):
-                self._backend.set_float(path, value)
-            elif isinstance(value, str):
-                self._backend.set_string(path, value)
-            else:
-                # For other types, try generic set
-                self._backend.set(path, value)
-        else:
-            # Standalone mode - use dictionary
-            self._standalone_settings[path] = value
+        self._settings[path] = value
 
     def get(self, path: str, default: Any = None) -> Any:
         """Get a setting value at the given path.
@@ -102,12 +62,7 @@ class SettingsManager:
         Returns:
             The value at the path, or default if not found
         """
-        if self._backend is not None:
-            value = self._backend.get(path)
-            return value if value is not None else default
-        else:
-            # Standalone mode - use dictionary
-            return self._standalone_settings.get(path, default)
+        return self._settings.get(path, default)
 
 
 def get_settings_manager() -> SettingsManager:

@@ -940,7 +940,7 @@ class _PassContext:
         file_name: Basename of ``test_file`` (used for JUnit naming).
         workspace_root: Repository root; passed to pytest's ``--config-file``.
         ci_marker: Optional pytest marker expression. When set, adds the
-            ``-m <ci_marker>`` selector (e.g. ``isaacsim_ci``, ``windows_ci``,
+            ``-m <ci_marker>`` selector (e.g. ``windows_ci``,
             ``arm_ci``); when falsy, no marker filter is applied.
         timeout: Per-pass hard timeout in seconds.
         startup_deadline: Per-pass startup-hang deadline in seconds.
@@ -1753,13 +1753,8 @@ def pytest_sessionstart(session):
     quarantined_only = os.environ.get("TEST_QUARANTINED_ONLY", "false") == "true"
     curobo_only = os.environ.get("TEST_CUROBO_ONLY", "false") == "true"
 
-    isaacsim_ci = os.environ.get("ISAACSIM_CI_SHORT", "false") == "true"
-
-    # CI_MARKER env var is a separate, parallel mechanism for cross-platform
-    # jobs (arm-ci, windows-ci, ...) to reuse this orchestrator with their own
-    # markers. Deliberately NOT aliased to ISAACSIM_CI_SHORT: the isaacsim_ci
-    # filter is owned by Isaac Sim's external CI pipeline; the CI_MARKER path
-    # leaves that contract untouched.
+    # CI_MARKER lets cross-platform jobs (arm-ci, windows-ci, ...) reuse this
+    # orchestrator with their own markers.
     ci_marker = os.environ.get("CI_MARKER", "")
     test_node_ids_by_file = _collect_test_node_ids_by_file(workspace_root)
 
@@ -1807,14 +1802,6 @@ def pytest_sessionstart(session):
         curobo_only,
     )
 
-    if isaacsim_ci:
-        new_test_files = []
-        for test_file in test_files:
-            with open(test_file) as f:
-                if "@pytest.mark.isaacsim_ci" in f.read():
-                    new_test_files.append(test_file)
-        test_files = new_test_files
-
     if ci_marker:
         # Match both `@pytest.mark.<marker>` (per-function) and
         # `pytestmark = pytest.mark.<marker>` / `pytestmark = [..., pytest.mark.<marker>, ...]`
@@ -1858,12 +1845,9 @@ def pytest_sessionstart(session):
         suffix = f" ({', '.join(node_ids)})" if node_ids else ""
         logger.info(f"  - {test_file}{suffix}")
 
-    # Run all tests individually. CI_MARKER takes precedence when both env
-    # vars are set; falls back to "isaacsim_ci" when only ISAACSIM_CI_SHORT
-    # is set. The pytest -m flag only accepts one expression.
-    effective_marker = ci_marker or ("isaacsim_ci" if isaacsim_ci else "")
+    # Run all tests individually.
     failed_tests, test_status, xml_reports = run_individual_tests(
-        test_files, workspace_root, effective_marker, test_node_ids_by_file
+        test_files, workspace_root, ci_marker, test_node_ids_by_file
     )
 
     # In work-queue mode this container ran only the files it claimed; report on those.

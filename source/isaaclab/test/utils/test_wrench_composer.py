@@ -711,9 +711,7 @@ def test_wrench_ownership_and_exclusive_writes(source_checkout_root):
         modules = [a.name for a in node.names] if isinstance(node, ast.Import) else []
         if isinstance(node, ast.ImportFrom):
             modules.append(node.module or "")
-        assert not any(
-            m.startswith(("isaaclab_newton", "isaaclab_isaacsim", "isaaclab_ov", "newton", "isaacsim")) for m in modules
-        )
+        assert not any(m.startswith(("isaaclab_newton", "isaaclab_ov", "newton")) for m in modules)
     generic = ast.parse((core / "utils/warp/kernels.py").read_text())
     assert not any(
         isinstance(n, ast.FunctionDef) and ("wrench" in n.name or "_forces_to_dual_buffers_" in n.name)

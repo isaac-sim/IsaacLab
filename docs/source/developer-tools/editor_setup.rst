@@ -30,8 +30,6 @@ that matches your installation from a terminal in that directory.
 
    .. tab-item:: uv (recommended)
 
-      For the default Newton environment, run:
-
       .. code-block:: bash
 
          uv run isaaclab --editor
@@ -52,14 +50,12 @@ The command creates or updates these machine-local files:
 * ``pyrightconfig.json``: Import paths for Pyright-compatible language servers.
 
 The generated files are ignored by Git because interpreter and extension paths
-vary between machines. Rerun the command after changing Python environments or
-Isaac Sim installations. If Isaac Sim is not installed, the command prints a
-warning and still configures the local Isaac Lab packages.
+vary between machines. Rerun the command after changing Python environments.
 
 The checked-in ``[tool.pyright]`` table in ``pyproject.toml`` makes packages
 under ``source`` available immediately after cloning. The generated
-``pyrightconfig.json`` inherits that policy and adds Isaac Sim extensions plus
-Isaac Lab packages found in the active Python environment. This covers source,
+``pyrightconfig.json`` inherits that policy and adds Isaac Lab packages found in the
+active Python environment. This covers source,
 editable, and wheel installations without storing absolute paths in Git.
 
 Configure VS Code
@@ -125,9 +121,7 @@ The editor selection takes precedence over this default. If you change
 environments, rerun setup and select the new interpreter from the status bar or
 with **Python: Select Interpreter** in the command palette.
 
-The generated launch configurations always run this recorded interpreter. VS Code
-resolves wrapper scripts such as ``_isaac_sim/python.sh`` to the underlying Python
-executable, which skips the environment setup that Isaac Sim requires. If
+The generated launch configurations always run this recorded interpreter. If
 ``.vscode/launch.json`` already exists, setup preserves it; add
 ``"python": "${config:python.defaultInterpreterPath}"`` to each configuration, or
 delete the file and rerun setup to regenerate it.
@@ -157,14 +151,5 @@ Troubleshoot editor imports
 If an import is still unresolved:
 
 1. Confirm the selected editor interpreter matches ``python`` in the setup command.
-2. Rerun setup with ``uv run isaaclab --editor`` if the missing import is from
-   ``omni``, ``pxr``, or ``isaacsim``.
-3. Reload the editor window.
-4. Inspect the generated ``extraPaths`` in the root ``pyrightconfig.json``.
-
-Remove simulator extension directories that the project does not use if
-language-server indexing consumes too much memory.
-
-For more information about VS Code support in Isaac Sim, see:
-
-* `Isaac Sim VSCode support <https://docs.isaacsim.omniverse.nvidia.com/latest/development_tools/vscode.html#visual-studio-code-vs-code>`__
+2. Reload the editor window.
+3. Inspect the generated ``extraPaths`` in the root ``pyrightconfig.json``.

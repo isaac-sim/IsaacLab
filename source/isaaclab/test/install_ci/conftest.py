@@ -94,7 +94,6 @@ def workspace(
     tmp_path_factory: pytest.TempPathFactory, checkout: Path, run: Callable[..., str]
 ) -> Iterator[dict[str, str]]:
     """The workspace installs once, then shares its environment with probes."""
-    assert not (checkout / "_isaac_sim").exists(), "Run installation CI from a checkout without a local Kit build"
     directory = tmp_path_factory.mktemp("workspace")
     env = {"UV_PROJECT_ENVIRONMENT": str(directory / "venv")}
     # Validate the committed lock rather than silently resolving or rewriting it.

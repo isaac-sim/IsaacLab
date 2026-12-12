@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Public schema for Isaac Lab benchmark bundles (v1.5).
+"""Public schema for Isaac Lab benchmark bundles (v1.6).
 
 Defines the on-disk JSON schema produced by the benchmark workflows
 in :mod:`isaaclab.benchmark.entrypoints`.
@@ -16,7 +16,7 @@ Each bundle is self-contained: every top-level bundle carries its own
 :class:`Versions` and :class:`Hardware` metadata so a reader need not
 cross-reference other files in the bundle directory.
 
-Current version: 1.5
+Current version: 1.6
 """
 
 from __future__ import annotations
@@ -25,11 +25,10 @@ import math
 from dataclasses import dataclass, field
 from typing import Literal
 
-SCHEMA_VERSION = "1.5"
+SCHEMA_VERSION = "1.6"
 
 Framework = Literal["rsl_rl", "rl_games", "skrl", "sb3"]
 PhysicsBackend = Literal[
-    "physx",
     "ovphysx",
     "newton_mjwarp",
     "newton_kamino",
@@ -113,8 +112,6 @@ class Versions:
     """
 
     isaaclab: str
-    isaacsim: str | None
-    kit: str | None
     newton: str | None
     warp: str | None
     mjwarp: str | None
@@ -128,7 +125,6 @@ class Versions:
     git_dirty: bool
     numpy: str | None = None
     isaaclab_newton: str | None = None
-    isaaclab_physx: str | None = None
     isaaclab_ov: str | None = None
     isaaclab_tasks: str | None = None
     isaaclab_rl: str | None = None

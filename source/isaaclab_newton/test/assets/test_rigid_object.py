@@ -202,7 +202,6 @@ def test_heading_tracks_a_spin_between_substeps_and_across_outer_graph_replays(d
             heading = cube.data.heading_w.torch[0].item()
 
 
-@pytest.mark.isaacsim_ci
 @pytest.mark.parametrize("api", ["none", "articulation", "nested"])
 def test_initialization_rejects_non_rigid_body_prims(api: str) -> None:
     """Initialization fails unless the prim path holds exactly one rigid body.
@@ -439,7 +438,6 @@ def scene(shared_scene: _Scene) -> _Scene:
     return shared_scene
 
 
-@pytest.mark.isaacsim_ci
 def test_external_force_on_single_body(scene: _Scene) -> None:
     """A permanent wrench reaches the solver in the local and the global frame, and a reset clears it.
 
@@ -474,7 +472,6 @@ def test_external_force_on_single_body(scene: _Scene) -> None:
                 assert cube.data.root_pos_w.torch[1, 2] < 1.0
 
 
-@pytest.mark.isaacsim_ci
 def test_rigid_body_set_material_properties(scene: _Scene) -> None:
     """Material randomization writes friction and restitution into the Newton model shapes of the selected envs."""
     cube_object = scene.cube
@@ -521,7 +518,6 @@ def test_rigid_body_set_material_properties(scene: _Scene) -> None:
         np.testing.assert_array_equal(restitution[shapes], original_restitution[shapes])
 
 
-@pytest.mark.isaacsim_ci
 def test_rigid_body_set_mass(scene: _Scene) -> None:
     """Test that selected mass writes update inverse mass and inertia across static transitions."""
     cube_object = scene.cube
@@ -581,7 +577,6 @@ def test_rigid_body_set_mass(scene: _Scene) -> None:
     torch.testing.assert_close(masses, cube_object.data.body_mass.torch[env_ids][:, body_ids])
 
 
-@pytest.mark.isaacsim_ci
 def test_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
     """Per-env mutations to Newton's ``model.gravity`` reach ``GRAVITY_VEC_W`` and ``projected_gravity_b``.
 
@@ -640,7 +635,6 @@ def test_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
         torch.testing.assert_close(cube_object.data.projected_gravity_b.torch, expected, atol=1e-5, rtol=1e-5)
 
 
-@pytest.mark.isaacsim_ci
 def test_body_root_state_properties(scene: _Scene) -> None:
     """Test the root_com_state_w, root_link_state_w, body_com_state_w, and body_link_state_w properties."""
     cube_object = scene.cube
@@ -719,7 +713,6 @@ def test_body_root_state_properties(scene: _Scene) -> None:
         torch.testing.assert_close(body_com_vel_w[..., 3:], body_link_vel_w[..., 3:])
 
 
-@pytest.mark.isaacsim_ci
 def test_write_root_state(scene: _Scene) -> None:
     """Test the root state setters in the center-of-mass frame, the link frame, and the default root frames.
 
@@ -832,7 +825,6 @@ def test_write_root_state(scene: _Scene) -> None:
         torch.testing.assert_close(cube_object.data.root_com_vel_w.torch, written_com_vel_w, rtol=1e-1, atol=1e-1)
 
 
-@pytest.mark.isaacsim_ci
 def test_body_link_pose_w_fresh_after_root_pose_write(scene: _Scene) -> None:
     """Regression: ``body_link_pose_w`` must reflect a freshly written root pose without an intervening sim step.
 
@@ -993,7 +985,6 @@ def test_collection_external_force_on_single_body(scene: _Scene) -> None:
                 assert torch.all(height[:, 1::2] < 1.0)
 
 
-@pytest.mark.isaacsim_ci
 def test_collection_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
     """Per-env mutations to Newton's ``model.gravity`` reach ``GRAVITY_VEC_W`` and ``projected_gravity_b``.
 
@@ -1213,7 +1204,6 @@ def test_write_object_state(scene: _Scene) -> None:
         torch.testing.assert_close(cube_object.data.body_com_vel_w.torch, written_com_vel_w, rtol=1e-1, atol=1e-1)
 
 
-@pytest.mark.isaacsim_ci
 def test_body_pose_write_marks_fk_reset_mask(scene: _Scene) -> None:
     """Partial collection writes accumulate precise FK selections and publish native body state."""
     collection = scene.collection

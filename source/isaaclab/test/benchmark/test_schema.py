@@ -40,8 +40,6 @@ pytestmark = pytest.mark.benchmark
 def _versions() -> Versions:
     return Versions(
         isaaclab="4.6.8",
-        isaacsim="5.0.0",
-        kit="107.1.0",
         newton="0.1.2",
         warp="1.7.3",
         mjwarp="0.0.4",
@@ -231,9 +229,9 @@ def test_startup_bundle_reuses_run_identity(tmp_path):
     """StartupBundle reuses RunIdentity with num_envs/max_iterations/framework unset."""
     bundle = StartupBundle(
         run=RunIdentity(
-            run_id="startup_physx_Isaac-Ant-Direct-v0_20260422-131500_seed42",
+            run_id="startup_ovphysx_Isaac-Ant-Direct-v0_20260422-131500_seed42",
             framework=None,
-            config=RunConfig(physics_backend="physx"),
+            config=RunConfig(physics_backend="ovphysx"),
             task="Isaac-Ant-Direct-v0",
             seed=42,
             start_time_utc="2026-04-22T13:15:00Z",
@@ -270,7 +268,7 @@ def test_run_identity_rejects_negative_duration():
         RunIdentity(
             run_id="x",
             framework=None,
-            config=RunConfig(physics_backend="physx"),
+            config=RunConfig(physics_backend="ovphysx"),
             task="t",
             seed=0,
             start_time_utc="a",
@@ -317,7 +315,7 @@ def test_write_bundle_file_is_atomic(tmp_path, monkeypatch):
 
 def test_run_config_presets_round_trip(tmp_path):
     """RunConfig.presets is an open-ended token list; defaults to [] and round-trips."""
-    assert RunConfig(physics_backend="physx").presets == []
+    assert RunConfig(physics_backend="ovphysx").presets == []
     cfg = RunConfig(
         physics_backend="newton_mjwarp",
         rendering_backend="ovrtx",

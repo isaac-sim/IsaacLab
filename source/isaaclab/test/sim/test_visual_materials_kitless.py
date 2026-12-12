@@ -185,11 +185,9 @@ def test_spawn_mesh_with_visual_material_without_kit(stage):
     )
 
 
-def test_visual_material_spawners_do_not_depend_on_kit_commands():
+def test_visual_material_authoring_stays_in_openusd():
     """Keep authoring private and visual material ownership in the OpenUSD layer."""
     source = inspect.getsource(visual_materials)
-    assert "has_kit" not in source
-    assert "omni.usd.commands" not in source
     assert "Usd.PrimRange" not in source
     for module in (sim_utils, sim_utils.spawners, sim_utils.spawners.materials, visual_materials):
         assert not hasattr(module, "modify_visual_material")

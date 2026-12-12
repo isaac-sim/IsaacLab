@@ -98,7 +98,7 @@ Capture the runtime
 
 Warm the configured path before capture. The sampler and ``get_state(..., out=...)``
 can run in a CUDA graph. Lift's ``newton_mjwarp`` preset supports capturing both
-operations and the asset writes together. With OvPhysX or Kit-based PhysX, run Lift's
+operations and the asset writes together. With OvPhysX, run Lift's
 asset writes outside capture.
 
 Update the contents of the bound arrays in place between graph replays. The choice to

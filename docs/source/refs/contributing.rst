@@ -889,10 +889,9 @@ Resolvable Strings
 
 When a config field needs to reference a class or callable that depends on the simulator
 runtime, store it as a :class:`~isaaclab.utils.string.ResolvableString` rather than a
-direct reference. This avoids eagerly importing heavyweight modules (``omni``, ``pxr``,
+direct reference. This avoids eagerly importing heavyweight modules (``pxr``, backend packages,
 etc.) at config construction time. Invocation or attribute access that needs the implementation triggers
-resolution; the caller must initialize any required runtime first. Resolution does not itself wait for
-``SimulationApp``, and workflows without Kit need not launch it.
+resolution; the caller must initialize any required runtime first.
 
 You can use either the ``{DIR}`` shorthand or a fully-qualified module path. The part after the colon may be
 dotted when the target is nested under a class:

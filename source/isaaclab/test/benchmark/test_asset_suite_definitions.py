@@ -24,14 +24,10 @@ pytestmark = pytest.mark.benchmark
 @pytest.mark.parametrize(
     ("component", "physics", "definition_count", "workload_count"),
     (
-        ("articulation", "physx", 30, 190),
         ("articulation", "newton_mjwarp", 50, 210),
         ("articulation", "ovphysx", 50, 210),
-        # PhysX rigid-object generator replacements drop the body selectors.
-        ("rigid_object", "physx", 13, 65),
         ("rigid_object", "newton_mjwarp", 15, 59),
         ("rigid_object", "ovphysx", 15, 59),
-        ("rigid_object_collection", "physx", 13, 113),
         ("rigid_object_collection", "newton_mjwarp", 15, 75),
         ("rigid_object_collection", "ovphysx", 15, 75),
     ),
@@ -55,7 +51,7 @@ def test_method_manifests_preserve_backend_workloads(
 def test_shared_generator_preserves_item_selector_modes_and_shapes() -> None:
     """Joint-indexed writers should cover the selector dtype grid."""
     suite = get_asset_benchmark_suite("articulation")
-    adapter = SimpleNamespace(physics="physx", capabilities=frozenset(), generator_overrides={})
+    adapter = SimpleNamespace(physics="ovphysx", capabilities=frozenset(), generator_overrides={})
     definition = next(
         definition
         for definition in resolve_method_benchmarks(suite, adapter)
@@ -106,7 +102,7 @@ def test_shared_generator_preserves_item_selector_modes_and_shapes() -> None:
 def test_env_only_generator_preserves_selector_modes() -> None:
     """Environment-only writers should cover every selector representation."""
     suite = get_asset_benchmark_suite("articulation")
-    adapter = SimpleNamespace(physics="physx", capabilities=frozenset(), generator_overrides={})
+    adapter = SimpleNamespace(physics="ovphysx", capabilities=frozenset(), generator_overrides={})
     definition = next(
         definition
         for definition in resolve_method_benchmarks(suite, adapter)

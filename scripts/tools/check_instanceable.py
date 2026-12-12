@@ -49,7 +49,7 @@ args_cli = parser.parse_args()
 
 """Rest everything follows."""
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
@@ -64,15 +64,9 @@ def main():
     # check valid file path
     if not check_file_path(args_cli.input):
         raise ValueError(f"Invalid file path: {args_cli.input}")
-    # Load kit helper
-    sim_cfg = SimulationCfg(dt=0.01, physics=PhysxCfg())
+    sim_cfg = SimulationCfg(dt=0.01, physics=OvPhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
         sim = SimulationContext(sim_cfg)
-
-        # Fabric and PhysX GPU buffers are configured through SimulationCfg/PhysxCfg defaults.
-        # enable hydra scene-graph instancing
-        # this is needed to visualize the scene when fabric is enabled
-        sim.set_setting("/persistent/omnihydra/useSceneGraphInstancing", True)
 
         num_clones = args_cli.num_clones
         scene_cfg = InteractiveSceneCfg(num_envs=num_clones, env_spacing=args_cli.spacing)

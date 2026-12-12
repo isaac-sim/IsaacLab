@@ -237,9 +237,7 @@ specific to warp envs; for Newton physics features and related guides see
 
 **Physics backend**
 
-- **Newton only.** PhysX is not supported under the warp env path. Asset and sensor
-  ``class_type`` fields resolve to ``isaaclab_isaacsim.*`` classes that depend on
-  ``omni.physics.tensors`` (a Kit module the warp runtime does not initialise), and several
+- **Newton only.** OvPhysX is not supported under the warp env path. Several
   warp APIs (env-mask reset, CUDA graph capture) require the Newton articulation. Configure
   the cfg with a Newton physics block (or the typed selector ``physics=newton_mjwarp``,
   which fails loudly if the task has no Newton physics preset).
@@ -252,8 +250,6 @@ specific to warp envs; for Newton physics features and related guides see
 - Some scene-side operations (asset write, actuator models, certain sensor types) still go
   through torch. They participate in the step but are not yet captured into the graph; they
   set the lower bound on observed step time.
-- Sensors that depend on the Kit RTX renderer (camera-based observations) cannot be combined
-  with the warp env path — they need Kit, which the warp runtime does not initialise.
 
 **API differences vs stable**
 

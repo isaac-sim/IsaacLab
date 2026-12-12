@@ -331,11 +331,6 @@ OVERRIDES = {
         fixed_physics_backend="newton_xpbd", visualizers=(None, "newton")
     ),
     "examples/demos/pick_and_place.py": ScriptOverride(visualizers=("newton",)),
-    "examples/sensors/ppisp_camera.py": ScriptOverride(
-        args=("--max_steps", "3", "--warmup_steps", "1", "--image_width", "64", "--image_height", "64"),
-        startup_timeout=600.0,
-        visualizers=(None,),
-    ),
     # Readiness fires once conversion succeeds, so the preview runs inside the soak.
     "scripts/tools/convert_urdf.py": ScriptOverride(
         args=(

@@ -23,10 +23,10 @@ configuration. Video recording captures rendered frames; it does not produce tim
 USD layers.
 
 
-Live OVD capture with kit-less OVPhysX
---------------------------------------
+Live OVD capture with OVPhysX
+-----------------------------
 
-Kit-less OVPhysX can record physics state to an OVD file while the simulation keeps stepping.
+OVPhysX can record physics state to an OVD file while the simulation keeps stepping.
 See :ref:`ovphysx-live-ovd-recording` for the setup and a headless example that writes
 ``captures/late.ovd``.
 
@@ -42,8 +42,8 @@ With the PhysX SDK's ``ovd-inspect`` tool installed, summarize a capture's scene
 The `SDK inspection guide <https://nvidia-omniverse.github.io/PhysX/ovphysx/0.8.0/tutorials/omnipvd_recording.html#headless-capture-and-investigation>`_
 shows how to inspect an object's recorded values.
 
-Play an OVPhysX capture without Kit
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Play an OVPhysX capture
+~~~~~~~~~~~~~~~~~~~~~~~
 
 Open the capture in the
 `standalone OVD Viewer <https://github.com/NVIDIA-Omniverse/omniverse-labs/releases/tag/ovdnext-v0.2.21>`_
@@ -55,6 +55,3 @@ pause, and scrub the timeline, as in this Franka Panda recording:
    <video controls playsinline preload="metadata" style="width:100%;" aria-label="Franka Panda recording in the OVD Viewer">
      <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/how_to/ovphysx/franka_ovd_playback.mp4" type="video/mp4">
    </video>
-
-For visual playback in a compatible Kit application,
-enable the OmniPVD extension and follow its `OVD import instructions <https://docs.omniverse.nvidia.com/kit/docs/omni_physics/latest/extensions/ux/source/omni.physx.pvd/docs/dev_guide/physx_visual_debugger.html#loading-an-ovd-file-from-the-file-import-menu>`_.

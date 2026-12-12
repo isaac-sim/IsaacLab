@@ -12,8 +12,4 @@ from .base_ray_caster_camera import BaseRayCasterCamera
 class RayCasterCamera(FactoryBase, BaseRayCasterCamera):
     """Backend-dispatching ray-caster camera sensor."""
 
-    _backend_class_names = {
-        "physx": "RayCasterCamera",
-        "newton": "LegacyRayCasterCamera",
-        "ovphysx": "RayCasterCamera",
-    }
+    _backend_class_names = {"newton": "LegacyRayCasterCamera"}

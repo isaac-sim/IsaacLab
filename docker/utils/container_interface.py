@@ -93,8 +93,8 @@ class ContainerInterface:
 
     @property
     def requires_base_image(self) -> bool:
-        """Whether the selected profile extends the Isaac Sim-based base image."""
-        return self.profile not in {"base", "kitless"}
+        """Whether the selected profile extends the base image."""
+        return self.profile != "base"
 
     def print_info(self):
         """Print the container interface information."""
@@ -172,21 +172,19 @@ class ContainerInterface:
         Args:
             pull: Whether to pull updated parent images before building. Defaults to False.
         """
-        # Base-derived profiles must build their parent image first. Standalone
-        # profiles, such as kitless, build only their selected service.
-        if self.profile == "base" or self.requires_base_image:
-            print("[INFO] Building the docker image for the profile 'base'...\n")
-            cmd = (
-                ["docker", "compose"]
-                + ["--file", "docker-compose.yaml"]
-                + ["--profile", "base"]
-                + ["--env-file", ".env.base"]
-                + ["build"]
-                + (["--pull"] if pull else [])
-                + [self.base_service_name]
-            )
-            self._run_docker_command(cmd, "build the docker image for the profile 'base'")
-            print("[INFO] Finished building the docker image for the profile 'base'.\n")
+        # Base-derived profiles build on the base image, so always build it first.
+        print("[INFO] Building the docker image for the profile 'base'...\n")
+        cmd = (
+            ["docker", "compose"]
+            + ["--file", "docker-compose.yaml"]
+            + ["--profile", "base"]
+            + ["--env-file", ".env.base"]
+            + ["build"]
+            + (["--pull"] if pull else [])
+            + [self.base_service_name]
+        )
+        self._run_docker_command(cmd, "build the docker image for the profile 'base'")
+        print("[INFO] Finished building the docker image for the profile 'base'.\n")
 
         # build the image for the profile
         if self.profile != "base":
@@ -216,7 +214,7 @@ class ContainerInterface:
             container_history_file.touch(mode=0o2644, exist_ok=True)
 
         # Build the parent image before starting a base-derived profile. Compose
-        # builds base and standalone profiles directly during ``up --build``.
+        # builds the base profile directly during ``up --build``.
         if self.requires_base_image:
             cmd = (
                 ["docker", "compose"]
@@ -390,14 +388,10 @@ class ContainerInterface:
         self.add_yamls = ["--file", "docker-compose.yaml"]
         self.add_profiles = ["--profile", f"{self.profile}"]
 
-        # Base-derived profiles inherit the base environment. Standalone
-        # profiles must not load Isaac Sim-specific base settings.
-        if self.profile == "kitless":
-            self.add_env_files = ["--env-file", ".env.kitless"]
-        else:
-            self.add_env_files = ["--env-file", ".env.base"]
-            if self.profile != "base":
-                self.add_env_files += ["--env-file", f".env.{self.profile}"]
+        # Base-derived profiles inherit the base environment.
+        self.add_env_files = ["--env-file", ".env.base"]
+        if self.profile != "base":
+            self.add_env_files += ["--env-file", f".env.{self.profile}"]
 
         # extend the env file based on the passed envs
         if envs is not None:

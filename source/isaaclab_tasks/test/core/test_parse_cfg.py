@@ -8,7 +8,6 @@
 import pytest
 from isaaclab_ov.physics import OvPhysxCfg
 
-from isaaclab.utils import validate
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 import isaaclab_tasks  # noqa: F401
@@ -25,14 +24,6 @@ def test_parse_env_cfg_accepts_list_overrides():
     """A properly wrapped override list should apply without error."""
     env_cfg = parse_env_cfg("Isaac-Cartpole", overrides=["physics=ovphysx"])
     assert isinstance(env_cfg.sim.physics, OvPhysxCfg)
-
-
-def test_parse_env_cfg_preserves_task_device_when_omitted():
-    """An omitted device should preserve a task-specific simulation requirement."""
-    env_cfg = parse_env_cfg("IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow")
-
-    assert env_cfg.sim.device == "cpu"
-    validate(env_cfg)
 
 
 def test_parse_env_cfg_applies_explicit_device_override():

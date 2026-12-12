@@ -415,7 +415,7 @@ def add_connectors(
         # housing own finger contact while the rod still contacts other bodies.
         if name != "latch":
             _filter_terminal_rod_contacts(builder, body, grasp_body_patterns)
-        # Kit moves the authored mesh with the body; NewtonGL uses the dynamic shapes below.
+        # USD renderers move the authored mesh with the body; NewtonGL uses the dynamic shapes below.
         for shape, (label, world) in enumerate(zip(builder.shape_label, builder.shape_world, strict=True)):
             if int(world) == world_idx and str(label).startswith(f"{root}/{name}/"):
                 builder.shape_flags[shape] = int(builder.shape_flags[shape]) & ~int(newton.ShapeFlags.VISIBLE)

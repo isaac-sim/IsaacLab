@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 # Builds and validates the kit-less training image
-# (docker/Dockerfile.kitless). This is an install/build test of the shipped
+# (docker/Dockerfile.base). This is an install/build test of the shipped
 # container artifact: broader library coverage remains in the build.yaml test
 # matrix. Fresh native and wheel installs can be checked with tools/run_install_ci.py.
 
@@ -43,8 +43,8 @@ jobs:
         triggered-jobs-pr: kit-less image build and validation
         patterns: |
           ^\.dockerignore$ :: Docker build context definition
-          ^docker/Dockerfile\.kitless$ :: Kit-less image definition
-          ^docker/\.env\.kitless$ :: Kit-less Compose environment
+          ^docker/Dockerfile\.base$ :: Kit-less image definition
+          ^docker/\.env\.base$ :: Kit-less Compose environment
           ^docker/container\.py$ :: Container CLI
           ^docker/docker-compose\.yaml$ :: Kit-less Compose definition
           ^docker/test/test_container_profiles\.py$ :: Kit-less profile tests
@@ -59,7 +59,7 @@ jobs:
           ^source/[^/]+/pyproject\.toml$ :: Package manifests
           ^source/isaaclab/isaaclab/cli/ :: Install CLI implementation
           ^source/isaaclab/isaaclab/test/fixtures/ :: Isolated asset fixture implementation
-          ^source/isaaclab_(physx|newton|ov)/isaaclab_.*/test/fixtures/ :: Backend fixture implementation
+          ^source/isaaclab_(newton|ov)/isaaclab_.*/test/fixtures/ :: Backend fixture implementation
           ^source/isaaclab/test/benchmark/test_asset_suite_runtime_semantics\.py$ :: Kit-less pytest subset
           ^source/isaaclab/(isaaclab/sim/converters/|test/sim/test_(urdf|mjcf)_converter\.py$) :: Standalone URDF and MJCF converters
           ^source/isaaclab/isaaclab/__init__\.py$ :: USD schema exposure before the schema registry is built
@@ -96,8 +96,8 @@ jobs:
           cd docker
           docker compose \
             --file docker-compose.yaml \
-            --profile kitless \
-            --env-file .env.kitless \
+            --profile base \
+            --env-file .env.base \
             config --quiet
         )
 
@@ -136,16 +136,11 @@ jobs:
         echo "image_tag=isaac-lab-ci:${sanitized_ref}-${SHA}-kitless" >> "$GITHUB_OUTPUT"
         echo "CI image tag: isaac-lab-ci:${sanitized_ref}-${SHA}-kitless"
 
-    # Same ECR cache as build.yaml. The isaacsim-* inputs name this image's ubuntu:24.04 base:
-    # docker-build passes them joined as BASE_IMAGE_ARG, and their digest feeds the deps hash.
+    # Same ECR cache as build.yaml.
     - name: Build and push to ECR
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ steps.tag.outputs.image_tag }}
-        isaacsim-base-image: ubuntu
-        isaacsim-version: "24.04"
-        dockerfile-path: docker/Dockerfile.kitless
-        cache-tag: cache-kitless
         # Validation below docker-runs the image in this same job, and the
         # ECR login only exists while the action runs, so the action itself
         # must pull on a deps-cache hit.
