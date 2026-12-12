@@ -196,11 +196,8 @@ def joint_axes_resolver(data_self, ref) -> list[Axis | None] | None:
 
 
 def joint_names_resolver(data_self) -> list[str] | None:
-    """Resolve joint labels in the selected runtime order."""
-    return select_element_names(
-        getattr(data_self, "joint_names", getattr(data_self, "_joint_names", None)),
-        getattr(data_self, "_joint_ids", None),
-    )
+    """Resolve the labels of the joints that the data object's ``joint_names`` lists, in order."""
+    return select_element_names(data_self.joint_names)
 
 
 def body_names_resolver(data_self) -> list[str] | None:
