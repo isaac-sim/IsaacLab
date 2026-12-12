@@ -17,14 +17,11 @@ def test_workspace_install(
     workspace: tuple[str, Path, dict[str, str]], checkout: Path, run: Callable[..., str]
 ) -> None:
     runtime, _, env = workspace
-    probe = "import isaaclab, isaaclab_tasks; from isaaclab.sim import SimulationContext"
-    if runtime == "isaacsim":
-        probe += "; from isaaclab_isaacsim.app import KitLauncher"
-    else:
-        probe += (
-            "; import importlib.metadata as m; "
-            "assert not any(d.metadata['Name'] == 'isaacsim' for d in m.distributions())"
-        )
+    probe = (
+        "import isaaclab, isaaclab_tasks; from isaaclab.sim import SimulationContext"
+        "; import importlib.metadata as m; "
+        "assert not any(d.metadata['Name'] == 'isaacsim' for d in m.distributions())"
+    )
     run("uv", "run", "--no-sync", "python", "-c", probe, cwd=checkout, env=env)
     output = run("uv", "run", "--no-sync", "isaaclab", "--help", cwd=checkout, env=env)
     assert "train" in output

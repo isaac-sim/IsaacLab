@@ -51,21 +51,12 @@ assert importlib.util.find_spec('pytetwild') is None
 """,
         cwd=directory,
     )
-    if runtime == "isaacsim":
-        run(
-            str(python),
-            "-c",
-            "from isaaclab_isaacsim.app import KitLauncher; from isaaclab.sim import SimulationContext",
-            cwd=directory,
-        )
-    else:
-        run(
-            str(python),
-            "-c",
-            "import importlib.metadata as m; "
-            "assert not any(d.metadata['Name'] == 'isaacsim' for d in m.distributions())",
-            cwd=directory,
-        )
+    run(
+        str(python),
+        "-c",
+        "import importlib.metadata as m; assert not any(d.metadata['Name'] == 'isaacsim' for d in m.distributions())",
+        cwd=directory,
+    )
     output = run(str(python), "-m", "isaaclab", "--help", cwd=directory)
     assert "train" in output
 

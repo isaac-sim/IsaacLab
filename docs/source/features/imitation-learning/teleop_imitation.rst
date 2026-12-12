@@ -243,7 +243,7 @@ Annotate the subtasks in the recording:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
          --task Isaac-Stack-Cube-Franka-IK-Rel-Mimic-v0 \
          --viz newton \
          --auto \
@@ -255,7 +255,7 @@ Annotate the subtasks in the recording:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
          --task Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-Mimic-v0 \
          --viz newton \
          --auto \
@@ -273,7 +273,7 @@ Next, use Isaac Lab Mimic to generate some additional demonstrations:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --viz newton \
          --num_envs 20 \
          --generation_num_trials 10 \
@@ -285,7 +285,7 @@ Next, use Isaac Lab Mimic to generate some additional demonstrations:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --viz newton \
          --num_envs 20 \
          --generation_num_trials 10 \
@@ -314,7 +314,7 @@ Inspect the generated data (``generated_dataset_small.hdf5``) and if satisfactor
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --num_envs 1000 \
          --generation_num_trials 1000 \
          --input_file ./datasets/annotated_dataset.hdf5 \
@@ -325,7 +325,7 @@ Inspect the generated data (``generated_dataset_small.hdf5``) and if satisfactor
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --num_envs 300 \
          --generation_num_trials 1000 \
          --input_file ./datasets/annotated_dataset.hdf5 \
@@ -387,7 +387,7 @@ Using the Isaac Lab Mimic generated data we can now train a state-based BC RNN a
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
          --algo bc \
          --epochs 1000 \
@@ -401,7 +401,7 @@ Using the Isaac Lab Mimic generated data we can now train a state-based BC RNN a
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
          --algo bc \
          --dataset ./datasets/generated_dataset.hdf5
@@ -423,7 +423,7 @@ Run the trained policy to visualize the results:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
          --viz newton \
          --num_rollouts 50 \
@@ -434,7 +434,7 @@ Run the trained policy to visualize the results:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
          --viz newton \
          --num_rollouts 50 \
