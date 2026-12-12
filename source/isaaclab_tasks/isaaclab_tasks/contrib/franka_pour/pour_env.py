@@ -6,9 +6,9 @@
 """Manager-based RL environment for a Franka pouring MPM media between two cups.
 
 The visible dynamic source cup and kinematic receiving cup are scene-owned rigid objects loaded
-from one authored USD asset. A narrow per-world Newton hook assigns the authored bowls their
-particle-collision roles, replaces the receiver's rigid mesh with an analytic box, and adds a
-particle-only spill floor.
+from one authored USD asset; their collision roles and MPM materials are authored on the spawns. A
+narrow per-world Newton hook adds the receiver's analytic rigid box and a particle-only spill floor,
+aligns the tabletop, and tunes the grasp contacts.
 
 A Newton :class:`~isaaclab_newton.physics.coupling.CouplerProxyCfg` advances the robot and both cups
 in the ``arm`` MJWarp entry and the particles and spill floor in the implicit ``media`` entry. Proxy
@@ -20,6 +20,7 @@ symmetric finger command; all observable and reset state flows through the scene
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -65,7 +66,6 @@ _SEATTLELAB_TABLETOP_COLLISION_INSET = 0.003
 # Newton exposes force-space shape gains through the numeric ``mujoco:solref_mode``
 # builder attribute but does not currently publish the corresponding enum.
 _MJWARP_SOLREF_MODE_FORCE_SPACE = 0
-_SOURCE_CUP_PARTICLE_FRICTION = 0.9
 
 
 def _resolve_reset_dataset_path(configured_path: str) -> Path:
@@ -133,7 +133,6 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         self._grasp_contact_kf = float(cfg.grasp_contact_kf)
         self._grasp_contact_mu = float(cfg.scene.source_cup.spawn.physics_material.static_friction)
 
-        self._source_cup_friction = _SOURCE_CUP_PARTICLE_FRICTION
         self._target_cup_friction = float(cfg.scene.target_cup.spawn.physics_material.static_friction)
         self._rigid_contact_margin = float(cfg.collider_margin)
         self._mpm_collider_margin = MPM_COLLIDER_MARGIN
@@ -146,7 +145,6 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         env_root = self.cfg.scene.clone_cfg.clone_template.format(env_id)
         body_ids = self._current_world_range(builder, "body", env_id)
         shape_ids = self._current_world_range(builder, "shape", env_id)
-        self._disable_robot_particle_collision(builder, body_ids, shape_ids)
         self._configure_finger_contact_material(builder, body_ids, shape_ids)
 
         source_body = self._find_world_body(builder, body_ids, env_id, "SourceCup")
@@ -160,51 +158,24 @@ class FrankaPourEnv(ManagerBasedRLEnv):
             body_id=source_body,
         )
         self._configure_grasp_proxy(builder, grasp_proxy)
-        source_bowl = self._find_world_shape(
-            builder,
-            shape_ids,
-            env_id,
-            "/SourceCup/geometry/bowl",
-            body_id=source_body,
-        )
-        target_bowl = self._find_world_shape(
-            builder,
-            shape_ids,
-            env_id,
-            "/TargetCup/geometry/bowl",
-            body_id=target_body,
-        )
-        target_rigid_collider = self._find_world_shape(
-            builder,
-            shape_ids,
-            env_id,
-            "/TargetCup/geometry/rigid_collider",
-            body_id=target_body,
-        )
-        self._configure_particle_collider(
-            builder,
-            source_bowl,
-            friction=self._source_cup_friction,
-        )
-        self._configure_particle_collider(
-            builder,
-            target_bowl,
-            friction=self._target_cup_friction,
-        )
-        self._set_shape_roles(builder, target_rigid_collider, rigid=False, particles=False, visible=False)
         target_half_x, target_half_y, target_half_z = TARGET_CUP_GEOMETRY.outer_half_extents
-        target_rigid_box = builder.add_shape_box(
+        builder.add_shape_box(
             body=target_body,
             xform=wp.transform(wp.vec3(0.0, 0.0, target_half_z), wp.quat_identity()),
             hx=target_half_x,
             hy=target_half_y,
             hz=target_half_z,
+            cfg=replace(
+                builder.default_shape_cfg,
+                margin=self._rigid_contact_margin,
+                ke=self._grasp_contact_ke,
+                kd=self._grasp_contact_kd,
+                kf=self._grasp_contact_kf,
+                mu=self._target_cup_friction,
+                has_particle_collision=False,
+                is_visible=False,
+            ),
             label=f"{env_root}/TargetCup/geometry/rigid_box",
-        )
-        self._configure_rigid_collider(
-            builder,
-            target_rigid_box,
-            friction=self._target_cup_friction,
         )
         table_colliders = [
             shape_id
@@ -244,7 +215,7 @@ class FrankaPourEnv(ManagerBasedRLEnv):
             lock_inertia=True,
             label=f"{env_root}/SpillFloor",
         )
-        spill_shape = builder.add_shape_plane(
+        builder.add_shape_plane(
             body=spill_floor,
             xform=wp.transform_identity(),
             width=0.0,
@@ -254,11 +225,11 @@ class FrankaPourEnv(ManagerBasedRLEnv):
                 margin=self._mpm_collider_margin,
                 has_shape_collision=False,
                 has_particle_collision=True,
+                is_visible=False,
             ),
             color=(0.3, 0.3, 0.3),
             label=f"{env_root}/SpillFloor/Collision",
         )
-        self._set_shape_roles(builder, spill_shape, rigid=False, particles=True, visible=False)
 
     @staticmethod
     def _current_world_range(builder, prefix: str, env_id: int) -> range:
@@ -328,8 +299,7 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         return matches[0]
 
     def _configure_grasp_proxy(self, builder, shape_id: int) -> None:
-        """Keep the imported grasp proxy rigid-only, invisible, and contact-tuned."""
-        self._set_shape_roles(builder, shape_id, rigid=True, particles=False, visible=False)
+        """Tune the imported grasp proxy's contacts; its rigid-only role is authored on the cup spawn."""
         # The source cup starts in physical contact with the aligned tabletop. A contact margin
         # here would make its resting support margin-only and destabilize the contact manifold.
         builder.shape_margin[shape_id] = 0.0
@@ -342,59 +312,6 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         builder.shape_material_ke[shape_id] = self._grasp_contact_ke
         builder.shape_material_kd[shape_id] = self._grasp_contact_kd
         _set_mjwarp_force_space_solref_mode(builder, shape_id)
-
-    def _configure_particle_collider(
-        self,
-        builder,
-        shape_id: int,
-        *,
-        friction: float,
-    ) -> None:
-        """Configure an authored visible bowl mesh as a particle-only collider."""
-        self._set_shape_roles(builder, shape_id, rigid=False, particles=True, visible=True)
-        builder.shape_margin[shape_id] = self._mpm_collider_margin
-        builder.shape_material_mu[shape_id] = friction
-
-    def _configure_rigid_collider(
-        self,
-        builder,
-        shape_id: int,
-        *,
-        friction: float,
-    ) -> None:
-        """Configure the analytic receiver proxy as an invisible rigid-only collider."""
-        self._set_shape_roles(builder, shape_id, rigid=True, particles=False, visible=False)
-        builder.shape_margin[shape_id] = self._rigid_contact_margin
-        builder.shape_material_ke[shape_id] = self._grasp_contact_ke
-        builder.shape_material_kd[shape_id] = self._grasp_contact_kd
-        builder.shape_material_kf[shape_id] = self._grasp_contact_kf
-        builder.shape_material_mu[shape_id] = friction
-
-    @staticmethod
-    def _set_shape_roles(builder, shape_id: int, *, rigid: bool, particles: bool, visible: bool) -> None:
-        flags = int(builder.shape_flags[shape_id])
-        assignments = (
-            (newton.ShapeFlags.COLLIDE_SHAPES, rigid),
-            (newton.ShapeFlags.COLLIDE_PARTICLES, particles),
-            (newton.ShapeFlags.VISIBLE, visible),
-        )
-        for flag, enabled in assignments:
-            if enabled:
-                flags |= int(flag)
-            else:
-                flags &= ~int(flag)
-        builder.shape_flags[shape_id] = flags
-
-    def _disable_robot_particle_collision(self, builder, body_ids: range, shape_ids: range) -> None:
-        """The robot shapes must not collide with MPM particles (only the cup cavity mesh does)."""
-        collide_particles = int(newton.ShapeFlags.COLLIDE_PARTICLES)
-        for shape_id in shape_ids:
-            body_id = int(builder.shape_body[shape_id])
-            if body_id not in body_ids:
-                continue
-            body_label = str(builder.body_label[body_id])
-            if "/Robot/" in body_label or body_label.endswith("/Robot"):
-                builder.shape_flags[shape_id] &= ~collide_particles
 
     def _configure_finger_contact_material(self, builder, body_ids: range, shape_ids: range) -> None:
         """Set explicit contact gains and friction on the two finger shapes.

@@ -18,7 +18,12 @@ from typing import Any, Literal
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
 from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
-from isaaclab_newton.sim.schemas import MujocoJointCfg, NewtonArticulationCfg
+from isaaclab_newton.sim.schemas import (
+    MPMCollisionCfg,
+    MujocoJointCfg,
+    NewtonArticulationCfg,
+    NewtonCollisionRolesCfg,
+)
 from isaaclab_newton.sim.spawners.mpm import MPMParticleMaterialCfg
 from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
@@ -96,6 +101,7 @@ _SOURCE_CUP_POSITION = (0.5, 0.0, 0.0)
 _TARGET_CUP_POSITION = (0.5, -0.18, 0.0)
 _SOURCE_CUP_MASS = 0.05
 _SOURCE_CUP_GRASP_FRICTION = 2.0
+_SOURCE_CUP_PARTICLE_FRICTION = 0.9
 _TARGET_CUP_FRICTION = 0.8
 _MEDIA_FILL_LEVEL = 0.70
 _MEDIA_FILL_RESOLUTION = 0.005
@@ -117,6 +123,14 @@ def _source_cup_asset_cfg() -> RigidObjectCfg:
                 static_friction=_SOURCE_CUP_GRASP_FRICTION,
                 dynamic_friction=_SOURCE_CUP_GRASP_FRICTION,
             ),
+            # The visible bowl holds only the media; the grasp proxy carries the rigid contacts.
+            collision_props={
+                "/geometry/bowl": [
+                    NewtonCollisionRolesCfg(collide_shapes=False, collide_particles=True),
+                    MPMCollisionCfg(margin=MPM_COLLIDER_MARGIN, friction=_SOURCE_CUP_PARTICLE_FRICTION),
+                ],
+                "/geometry/grasp_proxy": [NewtonCollisionRolesCfg(collide_particles=False)],
+            },
         ),
     )
 
@@ -134,6 +148,14 @@ def _target_cup_asset_cfg() -> RigidObjectCfg:
                 static_friction=_TARGET_CUP_FRICTION,
                 dynamic_friction=_TARGET_CUP_FRICTION,
             ),
+            # The bowl holds the media; the environment adds an analytic box for the receiver's rigid contacts.
+            collision_props={
+                "/geometry/bowl": [
+                    NewtonCollisionRolesCfg(collide_shapes=False, collide_particles=True),
+                    MPMCollisionCfg(margin=MPM_COLLIDER_MARGIN),
+                ],
+                "/geometry/rigid_collider": [NewtonCollisionRolesCfg(collide_shapes=False, collide_particles=False)],
+            },
         ),
     )
 
@@ -341,6 +363,9 @@ class PourSceneCfg(InteractiveSceneCfg):
     robot.spawn.usd_path = FRANKA_POUR_ROBOT_USD_PATH
     robot.spawn.variants = {"Physics": "mujoco", "Colliders": "convex_hulls"}
     robot.spawn.func = spawn_franka_with_arm_collisions
+    # Only the cups' bowls touch the media. The robot's colliders are instanced, so they must be editable.
+    robot.spawn.make_uninstanceable = True
+    robot.spawn.collision_props = {"/.*": [NewtonCollisionRolesCfg(collide_particles=False)]}
     # The pouring asset relies on arm self-collision; author it in both namespaces so whichever
     # backend resolves the articulation sees the flag.
     next(
