@@ -76,8 +76,6 @@ class CoffeeDemoEnv(ManagerBasedEnv):
         self.rendering = None
         self.dissolution = None
         self._attachment = None
-        self._margin = cfg.voxel_size * 0.3
-        self._spoon_margin = cfg.voxel_size * cfg.spoon_margin_voxels
         with newton_builder_world_hook(self._configure_colliders):
             super().__init__(cfg)
 
@@ -125,7 +123,7 @@ class CoffeeDemoEnv(ManagerBasedEnv):
         return wp.array(np.concatenate(ranges), dtype=int, device=self.sim.backend_manager.backend.model.device)
 
     def _configure_colliders(self, builder, env_id: int, _position, _quaternion) -> None:
-        """Expand the thin spoon shell separately from the container colliders."""
+        """Bound particle speed, keep the robot out of the media, and make the other colliders media-only."""
         # Keep advection inside the native collider query band at coarse timesteps.
         material_dt = self.cfg.sim.dt / self.cfg.sim.physics.solver_cfg.entries[1].substeps
         builder.particle_max_velocity = min(4.0, 0.5 * self.cfg.voxel_size / material_dt)
@@ -139,7 +137,6 @@ class CoffeeDemoEnv(ManagerBasedEnv):
             ):
                 builder.shape_flags[index] |= int(newton.ShapeFlags.COLLIDE_PARTICLES)
                 builder.shape_flags[index] &= ~int(newton.ShapeFlags.COLLIDE_SHAPES)
-                builder.shape_margin[index] = self._spoon_margin if "/Spoon/" in str(label) else self._margin
 
     def palm_pose(self) -> torch.Tensor:
         """Measured palm pose relative to the robot root, shape (N, 7), XYZW."""
@@ -182,10 +179,11 @@ class CoffeeDemoEnv(ManagerBasedEnv):
         """Return the fraction of coffee inside each cup, shape (N,)."""
         points = self.scene["coffee"].data.particle_pos_w.torch - self.scene.env_origins[:, None, :]
         local = points - self._cup_position
+        margin = self.cfg.container_margin_voxels * self.cfg.voxel_size
         inside = (
-            (local[..., :2].norm(dim=-1) < CUP_INNER_RADIUS - self._margin)
+            (local[..., :2].norm(dim=-1) < CUP_INNER_RADIUS - margin)
             & (local[..., 2] > CUP_BOTTOM_THICKNESS)
-            & (local[..., 2] < CUP_HEIGHT - self._margin)
+            & (local[..., 2] < CUP_HEIGHT - margin)
         )
         return inside.float().mean(dim=1)
 
