@@ -169,29 +169,6 @@ def train(config: Config, device: str, log_dir: str, ckpt_dir: str, video_dir: s
         env_meta["env_name"] = config.experiment.env
         print("=" * 30 + "\n" + "Replacing Env to {}\n".format(env_meta["env_name"]) + "=" * 30)
 
-    # create environment
-    envs = OrderedDict()
-    if config.experiment.rollout.enabled:
-        # create environments for validation runs
-        env_names = [env_meta["env_name"]]
-
-        if config.experiment.additional_envs is not None:
-            for name in config.experiment.additional_envs:
-                env_names.append(name)
-
-        for env_name in env_names:
-            env = EnvUtils.create_env_from_metadata(
-                env_meta=env_meta,
-                env_name=env_name,
-                render=False,
-                render_offscreen=config.experiment.render_video,
-                use_image_obs=shape_meta["use_images"],
-            )
-            envs[env.name] = env
-            print(envs[env.name])
-
-    print("")
-
     # setup for a new training run
     data_logger = DataLogger(log_dir, config=config, log_tb=config.experiment.logging.log_tb)
     model = algo_factory(
@@ -229,6 +206,7 @@ def train(config: Config, device: str, log_dir: str, ckpt_dir: str, video_dir: s
         batch_size=config.train.batch_size,
         shuffle=(train_sampler is None),
         num_workers=config.train.num_data_workers,
+        persistent_workers=config.train.num_data_workers > 0,
         drop_last=True,
     )
 
@@ -242,10 +220,40 @@ def train(config: Config, device: str, log_dir: str, ckpt_dir: str, video_dir: s
             batch_size=config.train.batch_size,
             shuffle=(valid_sampler is None),
             num_workers=num_workers,
+            persistent_workers=num_workers > 0,
             drop_last=True,
         )
     else:
         valid_loader = None
+
+    # create environment
+    envs = OrderedDict()
+    if config.experiment.rollout.enabled:
+        # Workers are forked when their loader is first iterated. Start them before the environments load assets:
+        # a process forked after remote assets are accessed cannot use the asset cache's native threads and leases.
+        for loader in (train_loader, valid_loader):
+            if loader is not None and loader.num_workers > 0:
+                iter(loader)
+
+        # create environments for validation runs
+        env_names = [env_meta["env_name"]]
+
+        if config.experiment.additional_envs is not None:
+            for name in config.experiment.additional_envs:
+                env_names.append(name)
+
+        for env_name in env_names:
+            env = EnvUtils.create_env_from_metadata(
+                env_meta=env_meta,
+                env_name=env_name,
+                render=False,
+                render_offscreen=config.experiment.render_video,
+                use_image_obs=shape_meta["use_images"],
+            )
+            envs[env.name] = env
+            print(envs[env.name])
+
+    print("")
 
     # main training loop
     best_valid_loss = None

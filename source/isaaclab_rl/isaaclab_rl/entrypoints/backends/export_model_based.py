@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 import gymnasium as gym
@@ -20,6 +21,7 @@ torch.jit._state.disable()
 from isaaclab.app import launch_simulation
 from isaaclab.utils.math import matrix_from_quat, quat_conjugate, quat_inv, quat_mul
 
+from ..common import checkpoint_log_dir
 from .export_common import add_common_export_args, finalize_export_args, resolve_export_save_path
 from .play_model_based import (
     GOAL_FRAME_STRIDE,
@@ -161,7 +163,8 @@ def run(argv: list[str] | None = None) -> int:
         parser.error("Export restores the checkpoint's saved physical configuration.")
     cfg, agent, checkpoint, path = load_legacy_task(args)
     cfg.scene.num_envs = 1
-    destination = Path(resolve_export_save_path(args, "model_based", str(Path(path).parent)))
+    log_dir = checkpoint_log_dir(path, os.path.join("logs", "rsl_rl", agent.experiment_name))
+    destination = Path(resolve_export_save_path(args, "model_based", log_dir))
     destination.mkdir(parents=True, exist_ok=True)
     with launch_simulation(cfg, args):
         env = gym.make("Isaac-Motion-Tracking-G1", cfg=cfg)
