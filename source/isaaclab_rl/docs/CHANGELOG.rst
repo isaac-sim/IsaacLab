@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+5.7.1 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed RSL-RL LEAPP TorchScript deployment on CUDA by capturing the policy on the environment device instead of embedding a CPU transfer.
+
+
 5.7.0 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~
 

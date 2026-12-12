@@ -31,7 +31,7 @@ Select ``newton_steel`` under ``physics=`` for tasks that offer the Steel solver
          </label>
          <label class="environment-inline-field environment-task-field">
            <span>--task</span>
-           <select data-environment-field="task" aria-label="Task"></select>
+           <select data-select-picker data-environment-field="task" aria-label="Task"></select>
          </label>
        </div>
        <div class="environment-command-row environment-command-row-options">
@@ -180,7 +180,7 @@ Available Tasks
        <div class="environment-scope-switch" role="group" aria-label="Task collection">
          <button type="button" class="is-active" data-task-scope="core" aria-pressed="true">Core</button>
          <button type="button" data-task-scope="contrib" aria-pressed="false">Contrib</button>
-         <button type="button" data-task-scope="warp" aria-pressed="false">Warp</button>
+         <button type="button" data-task-scope="mdp2" aria-pressed="false">MDP2</button>
        </div>
        <span class="environment-task-count" data-task-count></span>
      </div>

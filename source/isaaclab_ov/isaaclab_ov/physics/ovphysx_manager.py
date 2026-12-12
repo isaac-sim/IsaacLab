@@ -316,6 +316,10 @@ class OvPhysxBackend:
 
     def __init__(self, cfg: OvPhysxBackendCfg, *, scene: OvstageBackend | None = None):
         ovphysx.bootstrap()
+        # Process-wide and frozen once a native instance exists; the SDK then rejects any write, even an equal one.
+        requested = cfg.ovd_recording_capable
+        if requested is not None and requested != ovphysx.get_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE):
+            ovphysx.set_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
         is_gpu = cfg.device.startswith("cuda:")
         cache_dir = cfg.cooked_collider_cache_dir
         if cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR:
@@ -790,7 +794,6 @@ class OvPhysxManager(PhysicsManager):
             self._clone_recipes,
             full_stage,
             plan,
-            friction_replacements=self._cfg.legacy_joint_friction_replacements,
             filter_render_only=shared_scene is not None,
             preserve_physics_ancestors=shared_scene is not None,
             # The live stage already isolates worlds unless the policy must be compiled into the export.
@@ -804,6 +807,7 @@ class OvPhysxManager(PhysicsManager):
                 device=self._device,
                 use_environment_ids=not full_stage,
                 cooked_collider_cache_dir=self._cfg.cooked_collider_cache_dir,
+                ovd_recording_capable=self._cfg.ovd_recording_capable,
             ),
             scene=shared_scene,
         )

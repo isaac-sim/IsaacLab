@@ -381,10 +381,10 @@ class CouplerSolver(NewtonSolver):
         check_mpm_reset_status(solver)
         solver.reset(state, world_mask=reset_mask, flags=0)
 
-    def check_step(self, debug: bool) -> None:
-        """Raise asynchronous failures, and log diagnostics, of every entry's solver."""
+    def check_step(self) -> None:
+        """Raise mandatory asynchronous failures from every entry's solver."""
         for entry in self.entries.values():
-            entry.check_step(debug)
+            entry.check_step()
 
 
 def _coupled_entry(

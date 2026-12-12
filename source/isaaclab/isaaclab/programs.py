@@ -266,12 +266,6 @@ EXAMPLES = (
         **_OV,
     ),
     ProgramSpec(
-        "arl-robot-1",
-        "examples/arl_robot_1.py",
-        "Fly ARL Robot 1 with its position controller.",
-        **_ISAACSIM,
-    ),
-    ProgramSpec(
         "haply-teleoperation",
         "examples/haply_teleoperation.py",
         "Teleoperate a Franka with Haply hardware.",

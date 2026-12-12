@@ -467,9 +467,9 @@ def test_visualizer_step_renders_markers_and_closes_frame(monkeypatch, caplog, m
         assert "Marker rendering failed; continuing body updates" in caplog.text
 
 
-def test_newton_marker_mesh_registration_is_per_viewer(monkeypatch: pytest.MonkeyPatch):
-    marker = object.__new__(newton_markers.NewtonVisualizationMarkers)
-    marker._registered_meshes = set()
+def test_newton_marker_mesh_registration_is_per_viewer_model(monkeypatch: pytest.MonkeyPatch):
+    """Meshes register once per viewer and again after set_model() discards the previous model's meshes."""
+    marker = newton_markers.NewtonVisualizationMarkers(VisualizationMarkersCfg(prim_path="/Visuals/marker", markers={}))
 
     class _FakeMesh:
         vertices = np.zeros((1, 3), dtype=np.float32)
@@ -481,6 +481,7 @@ def test_newton_marker_mesh_registration_is_per_viewer(monkeypatch: pytest.Monke
         device = "cpu"
 
         def __init__(self):
+            self.model = _FakeNewtonModel()
             self.meshes = []
 
         def log_mesh(self, name, vertices, indices, **kwargs):
@@ -498,6 +499,12 @@ def test_newton_marker_mesh_registration_is_per_viewer(monkeypatch: pytest.Monke
 
     assert len(viewer_a.meshes) == 1
     assert len(viewer_b.meshes) == 1
+
+    # a hard reset rebinds the viewer to a new model, whose mesh store no longer holds the marker mesh
+    viewer_a.model = _FakeNewtonModel()
+    marker._ensure_mesh_registered(viewer_a, "/Visuals/marker/meshes/arrow", spec)
+
+    assert len(viewer_a.meshes) == 2
 
 
 class _FakeNewtonMarkerMesh:
@@ -520,8 +527,13 @@ _NEWTON_MARKER_SPECS = {
 }
 
 
+class _FakeNewtonModel:
+    """Weak-referenceable stand-in for the model a Newton viewer is bound to."""
+
+
 class _FakeNewtonMarkerViewer:
     def __init__(self, world_offsets):
+        self.model = _FakeNewtonModel()
         self.world_offsets = world_offsets
         self.device = world_offsets.device
         self.meshes = []

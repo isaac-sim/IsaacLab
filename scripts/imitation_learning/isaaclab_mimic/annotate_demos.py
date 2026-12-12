@@ -181,9 +181,6 @@ def main():
     # get output directory path and file name (without extension) from cli arguments
     output_dir = os.path.dirname(args_cli.output_file)
     output_file_name = os.path.splitext(os.path.basename(args_cli.output_file))[0]
-    # create output directory if it does not exist
-    if not os.path.exists(output_dir):
-        os.makedirs(output_dir)
 
     if args_cli.task is not None:
         env_name = args_cli.task.split(":")[-1]

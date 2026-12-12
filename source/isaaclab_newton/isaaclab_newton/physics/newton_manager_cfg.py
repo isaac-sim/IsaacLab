@@ -8,12 +8,15 @@
 from __future__ import annotations
 
 import logging
+import warnings
 from typing import TYPE_CHECKING, Literal
 
 from isaaclab.physics import PhysicsCfg
 from isaaclab.utils import configclass
 
 from isaaclab_newton.physics.newton_collision_cfg import NewtonCollisionPipelineCfg
+
+from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg
 
 if TYPE_CHECKING:
     from isaaclab_newton.physics import NewtonManager, NewtonSolver
@@ -132,8 +135,12 @@ class NewtonCfg(PhysicsCfg):
     collision_decimation: int = 0
     """Re-collide every N solver substeps within a physics tick (``0`` = once per tick)."""
 
+    monitors: list[NewtonMonitorCfg] = []
+    """Solver measurements, constructed before capture and recreated on a hard reset."""
+
     debug_mode: bool = False
-    """Whether to enable debug mode for the solver."""
+    """Deprecated. Validation translates ``True`` into a warning MJWarp overflow monitor when :attr:`monitors` is
+    empty and the solver is MJWarp on the GPU; other solvers get no monitors."""
 
     use_cuda_graph: bool = True
     """Whether to replay the physics step from a captured Warp graph.
@@ -190,8 +197,7 @@ class NewtonCfg(PhysicsCfg):
     The pipeline is active when the solver delegates collision detection to Newton:
 
     - :class:`MJWarpSolverCfg` with ``use_mujoco_contacts=False``,
-    - :class:`KaminoPADMMSolverCfg` or :class:`KaminoSCCSolverCfg` with
-      ``use_collision_detector=False``,
+    - :class:`KaminoPADMMSolverCfg` or :class:`KaminoSCCSolverCfg` (always),
     - :class:`XPBDSolverCfg` (always),
     - :class:`VBDSolverCfg` (always),
     - :class:`SteelSolverCfg` (always),
@@ -205,9 +211,8 @@ class NewtonCfg(PhysicsCfg):
     parameters such as broad phase algorithm, contact limits, or hydroelastic mode.
 
     .. note::
-        Setting this while ``MJWarpSolverCfg.use_mujoco_contacts=True``, or while a Kamino solver
-        config has ``use_collision_detector=True``, raises :class:`ValueError` because the solver's
-        internal detector handles contacts.
+        Setting this while ``MJWarpSolverCfg.use_mujoco_contacts=True`` raises :class:`ValueError`
+        because MuJoCo's internal detector handles contacts.
     """
 
     default_shape_cfg: NewtonShapeCfg = NewtonShapeCfg()
@@ -291,3 +296,17 @@ class NewtonCfg(PhysicsCfg):
                 self.collision_decimation,
                 self.num_substeps,
             )
+
+    def validate_config(self) -> None:
+        """Translate the deprecated :attr:`debug_mode` and check that the solver produces each monitor's data."""
+        from .mjwarp_solver_cfg import MJWarpSolverCfg
+
+        mjwarp_gpu = isinstance(self.solver_cfg, MJWarpSolverCfg) and not self.solver_cfg.use_mujoco_cpu
+        if self.debug_mode:
+            warnings.warn(
+                "NewtonCfg.debug_mode is deprecated; configure NewtonCfg.monitors instead.", FutureWarning, stacklevel=2
+            )
+            if mjwarp_gpu and not self.monitors:
+                self.monitors = [MJWarpOverflowMonitorCfg()]
+        if not mjwarp_gpu and any(isinstance(cfg, MJWarpOverflowMonitorCfg) for cfg in self.monitors):
+            raise ValueError("MJWarp monitors require MJWarpSolverCfg with use_mujoco_cpu=False.")

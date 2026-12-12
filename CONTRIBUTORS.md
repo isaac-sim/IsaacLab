@@ -52,6 +52,7 @@ Guidelines for modifications:
 * Advait Jayant
 * Agon Serifi
 * Ahmet Gundogdu
+* Alain Denzler
 * Alessandro Assirelli
 * Alex Omar
 * Alexander Millane
@@ -183,12 +184,14 @@ Guidelines for modifications:
 * Nicola Loi
 * Nicholas Blauch
 * Nicolas Moenne-Loccoz
+* Nikhil Konduru
 * Norbert Cygiert
 * Nuoyan Chen (Alvin)
 * Nuralem Abizov
 * Ori Gadot
 * Oyindamola Omotuyi
 * Özhan Özen
+* Pablo de Heras Ciechomski
 * Patrick Yin
 * Patrick-SCH03
 * Paul Reeves

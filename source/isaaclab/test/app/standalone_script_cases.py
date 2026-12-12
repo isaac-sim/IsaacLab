@@ -226,22 +226,21 @@ OVERRIDES = {
     "examples/demos/h1_locomotion.py": ScriptOverride(startup_timeout=600.0),
     "examples/demos/nist.py": ScriptOverride(
         startup_timeout=600.0,
-        fixed_physics_backend="newton_mjwarp",
         visualizers=(None, "newton"),
     ),
     "examples/sharpa_rj45.py": ScriptOverride(
         args=("--max_steps", "1800"),
         startup_timeout=600.0,
         fixed_physics_backend="newton_coupler",
-        visualizers=("newton",),
-        required_modules=("isaaclab_contrib",),
+        visualizers=(None, "newton"),
     ),
     "examples/haply_teleoperation.py": ScriptOverride(
         skip_reason="requires a physical Haply device and its WebSocket service"
     ),
     # Cold Warp kernel and OVRTX shader caches take this demo past the default five-minute budget.
     "examples/bin_packing.py": ScriptOverride(startup_timeout=600.0),
-    "examples/heterogeneous_scene.py": ScriptOverride(args=("--num_task", "2")),
+    # One environment per default task, so every composed asset reaches the OVPhysX export.
+    "examples/heterogeneous_scene.py": ScriptOverride(args=("--num_envs", "21")),
     "examples/mpm/newton_mpm_granular.py": ScriptOverride(fixed_physics_backend="newton_mpm"),
     "examples/mpm/newton_mpm_sleeping.py": ScriptOverride(
         skip_reason="Requires the companion Newton sleeping runtime and Warp conditional-allocation support.",
@@ -262,8 +261,7 @@ OVERRIDES = {
     "examples/mpm/newton_mpm_twoway_coupling.py": ScriptOverride(
         args=("--max_steps", "2", "--voxel_size", "0.2"),
         fixed_physics_backend="newton_coupler",
-        visualizers=("newton",),
-        required_modules=("isaaclab_contrib",),
+        visualizers=(None, "newton"),
     ),
     # Smoke launches retain every robot family and MPM solver path with smaller scenes.
     "examples/demos/zoo.py": ScriptOverride(args=("--num_envs", "1"), startup_timeout=600.0),
@@ -281,7 +279,7 @@ OVERRIDES = {
         args=("--voxel_size", "0.1"), fixed_physics_backend="newton_mpm"
     ),
     "examples/demos/teapot_fill.py": ScriptOverride(
-        args=("--voxel_size", "0.006"), fixed_physics_backend="newton_mpm", visualizers=("newton",)
+        args=("--voxel_size", "0.006"), fixed_physics_backend="newton_mpm", visualizers=(None, "newton")
     ),
     "examples/rizon_sharpa_teapot.py": ScriptOverride(
         args=("--max_steps", "10"),
@@ -324,18 +322,16 @@ OVERRIDES = {
     ),
     "examples/multi_asset.py": ScriptOverride(args=("--num_envs", "4")),
     "examples/demos/newton_viewer_block_and_tackle.py": ScriptOverride(
-        fixed_physics_backend="newton_vbd",
-        visualizers=("newton",),
-        required_modules=("isaaclab_contrib",),
+        fixed_physics_backend="newton_vbd", visualizers=(None, "newton")
     ),
     "examples/newton_viewer_dominoes.py": ScriptOverride(
         fixed_physics_backend="newton_xpbd",
-        visualizers=("newton",),
+        visualizers=(None, "newton"),
     ),
     "examples/tablecloth.py": ScriptOverride(
         args=("--speeds", "4.0", "0.5", "--max_steps", "2"),
         fixed_physics_backend="newton_vbd",
-        visualizers=("newton",),
+        visualizers=(None, "newton"),
     ),
     "examples/sensors/cameras.py": ScriptOverride(args=("--num_envs", "1"), startup_timeout=900.0),
     "examples/sensors/multi_mesh_raycaster.py": ScriptOverride(
