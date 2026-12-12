@@ -94,7 +94,8 @@ def test_layout_is_solved_again_when_its_contract_changes(tmp_path, monkeypatch)
 
     def solve(usd_path, num_layouts, seed, attempts):
         solves.append(num_layouts)
-        return np.full((num_layouts, len(PROPS), 7), float(len(solves)), dtype=np.float32), np.arange(num_layouts)
+        poses = np.full((num_layouts, len(PROPS), 7), float(len(solves)), dtype=np.float32)
+        return poses, np.arange(num_layouts), {}
 
     monkeypatch.setattr(usd_layout, "_solve", solve)
     source = usd_layout.SolvedLayouts(usd_path, num_layouts=3, cache_dir=str(tmp_path / "cache"))
@@ -153,5 +154,16 @@ def test_worlds_start_from_solved_layouts_with_contract_draws(tmp_path):
             pose = body.data.root_link_pose_w.torch.cpu().clone()
             pose[:, :3] -= env.scene.env_origins.cpu()
             torch.testing.assert_close(pose, poses[rows, k], atol=1e-5, rtol=0.0)
+
+        # Independently of the solver: the props rest upright on the table top, at z = 0, and stay put.
+        start = {name: env.scene[name].data.root_link_pose_w.torch.clone() for name in ("Shelf_Box", "Target")}
+        for _ in range(30):
+            env.sim.step(render=False)
+            env.scene.update(dt=env.physics_dt)
+        for name, pose in start.items():
+            assert torch.allclose(pose[:, 2], torch.full_like(pose[:, 2], 0.025), atol=3e-3), name
+            assert (pose[:, 3:5].abs() < 0.02).all(), f"{name} is tilted"
+            moved = env.scene[name].data.root_link_pose_w.torch[:, :3] - pose[:, :3]
+            assert (moved.norm(dim=-1) < 5e-3).all(), f"{name} moved after its reset"
     finally:
         env.close()

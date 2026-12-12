@@ -35,6 +35,7 @@ A layout without a contract needs neither: its bodies reset to their authored po
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -161,15 +162,21 @@ class SolvedLayouts:
         )
         path = Path(self.cache_dir or CACHE_DIR) / f"{Path(self.usd_path).stem}-{key[:16]}.npz"
         if not path.exists():
-            poses, seeds = _solve(self.usd_path, self.num_layouts, self.seed, self.attempts)
+            poses, seeds, ignored = _solve(self.usd_path, self.num_layouts, self.seed, self.attempts)
             path.parent.mkdir(parents=True, exist_ok=True)
             # Written whole, then moved into place, so that processes that solve at once never read a partial file.
             partial = path.with_suffix(f".{os.getpid()}.npz")
-            np.savez(partial, poses=poses, seeds=seeds, key=key)
+            np.savez(partial, poses=poses, seeds=seeds, key=key, ignored=json.dumps(ignored))
             os.replace(partial, path)
         with np.load(path) as cached:
             if str(cached["key"]) != key:
                 raise ValueError(f"{path} holds layouts of another contract or scene; delete it to solve them again.")
+            for operator, change in json.loads(str(cached["ignored"])).items():
+                logger.warning(
+                    "%s: %s is not replayed; the worlds keep the authored scene, which the layouts did not.",
+                    operator,
+                    change,
+                )
             return cached["poses"]
 
 
@@ -248,9 +255,10 @@ def _body_poses(stage: Usd.Stage, root: str, bodies: Mapping[str, str]) -> np.nd
     return np.array(poses, dtype=np.float32)
 
 
-def _solve(usd_path: str, num_layouts: int, seed: int, attempts: int) -> tuple[np.ndarray, np.ndarray]:
+def _solve(usd_path: str, num_layouts: int, seed: int, attempts: int) -> tuple[np.ndarray, np.ndarray, dict[str, str]]:
     """Solve ``num_layouts`` verified layouts with the reference solver, and return the poses of the bodies in each,
-    see :meth:`SolvedLayouts.poses`, and the seed offset of each layout's sample."""
+    see :meth:`SolvedLayouts.poses`, the seed offset of each layout's sample, and the changes of the samples that are
+    not replayed, by operator."""
     try:
         from usd_randomizer.solver import Solver
     except ImportError as error:
@@ -287,14 +295,8 @@ def _solve(usd_path: str, num_layouts: int, seed: int, attempts: int) -> tuple[n
             f"Only {len(seeds)} of {4 * num_layouts} samples of {usd_path} kept every condition, short of"
             f" {num_layouts} layouts. The last was {sample.status}: {_why(sample)}"
         )
-    for operator, change in ignored.items():
-        logger.warning(
-            "%s: %s is not replayed; the worlds keep the authored scene, which the solved layouts did not.",
-            operator,
-            change,
-        )
     logger.info("Solved %d layouts of %s in %d samples.", num_layouts, usd_path, seeds[-1] + 1)
-    return np.stack(poses), np.array(seeds)
+    return np.stack(poses), np.array(seeds), ignored
 
 
 def _why(sample: Any) -> str:
@@ -308,23 +310,40 @@ def _why(sample: Any) -> str:
 
 def _property_events(usd_path: str, bodies: Mapping[str, str], seed: int) -> dict[str, Event]:
     """Return a startup event per rigid body and ``attribute`` operator of the contract that writes one of
-    :data:`BODY_ATTRIBUTES` to it."""
-    _, contract = _contract(usd_path)
+    :data:`BODY_ATTRIBUTES` to it, and warn about such writes it does not run."""
+    rc, contract = _contract(usd_path)
+    stage = _open(usd_path)
+    sampler = rc.Sampler(contract, stage, context=rc.Context(stage.GetDefaultPrim().GetPath().pathString))
     names = {path: name for name, path in bodies.items()}
     events = {}
     for node in contract.operators:
-        if node.type != "attribute" or node.value("attribute") not in BODY_ATTRIBUTES or node.edge("targets") is None:
+        if node.type != "attribute" or node.value("attribute") not in BODY_ATTRIBUTES:
             continue
-        for target in node.edge("targets").targets:
-            if target not in names:
-                continue
+        distribution = node.first("distribution")  # None for a fixed value
+        unsupported = ["values"] if node.value("values") is not None else []
+        unsupported += ["normalize"] if node.value("normalize") not in (None, "none") else []
+        unsupported += [edge for edge in ("gate", "targets:from") if node.edge(edge) is not None]
+        targets = sampler.targets(node)
+        outside = [target for target in targets if target not in names]
+        if unsupported:
+            reason = f"its {', '.join(unsupported)}"
+        elif distribution is None:
+            reason = "a fixed value"
+        elif outside:
+            reason = f"targets that are not rigid bodies of the layout: {outside}"
+        else:
+            reason = None
+        if reason is not None:
+            logger.warning("%s: not run, for %s; the worlds keep the authored value.", node.path, reason)
+            continue
+        for target in targets:
             events[f"layout_{node.id}_{names[target]}"] = Event(
                 draw_body_mass,
                 mode=EventMode.STARTUP,
                 inputs={"asset": Entity(names[target])},
                 params={
                     "usd_path": usd_path,
-                    "distribution": node.first("distribution"),
+                    "distribution": distribution,
                     "target": target,
                     "mode": node.value("mode") or "set",
                     "seed": seed,
@@ -333,23 +352,29 @@ def _property_events(usd_path: str, bodies: Mapping[str, str], seed: int) -> dic
     return events
 
 
+@functools.lru_cache(maxsize=4)
+def _world_draws(usd_path: str, contract_digest: str, seed: int, num_worlds: int) -> tuple[Any, Any]:
+    """Return the sampler of a layout's contract over ``num_worlds`` environments and its draws for ``seed``, which
+    the property events of a layout share. ``contract_digest`` keys the cache by the contract's version."""
+    rc, contract = _contract(usd_path)
+    stage = _open(usd_path)
+    root = stage.GetDefaultPrim().GetPath().pathString
+    sampler = rc.Sampler(contract, stage, context=rc.Context(root), envs=num_worlds)
+    return sampler, sampler.draw(rc.Request(seed=seed))
+
+
 def _draw_body_masses(
     ctx: TermContext, *, usd_path: str, distribution: str, target: str, mode: str, seed: int, **params
 ) -> None:
     """Keep the contract's draw of ``distribution`` for ``target`` in each world, with the operator's ``mode``
-    applied to the authored mass."""
-    from usd_randomizer import contract as rc
-
-    _, contract = _contract(usd_path)
-    stage = _open(usd_path)
-    sampler = rc.Sampler(
-        contract, stage, context=rc.Context(stage.GetDefaultPrim().GetPath().pathString), envs=ctx.num_worlds
-    )
-    drawn = sampler.draw(rc.Request(seed=seed))
+    applied to the body's mass at startup."""
+    rc, contract = _contract(usd_path)
+    sampler, drawn = _world_draws(usd_path, rc.contract_digest(contract), seed, ctx.num_worlds)
     per_target = any(identity for identity, _ in sampler.slots(distribution))
     identity = sampler.identity(target) if per_target else ""
-    values = torch.tensor([float(drawn.value(distribution, identity, env)) for env in range(ctx.num_worlds)])
-    nominal = float(stage.GetPrimAtPath(target).GetAttribute("physics:mass").Get())
+    values = [float(drawn.value(distribution, identity, env)) for env in range(ctx.num_worlds)]
+    values = torch.tensor(values, device=ctx.state["value"].device)
+    nominal = ctx.entity("asset").data.body_mass.torch[:, 0].to(values.device)
     ctx.state["value"].copy_({"set": values, "offset": nominal + values, "scale": nominal * values}[mode])
 
 
