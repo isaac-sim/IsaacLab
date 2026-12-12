@@ -25,7 +25,6 @@ PER_TEST_TIMEOUTS = {
     "test_contrib_environments_kitless.py": 1200,
     "test_environment_determinism.py": 1000,
     "test_multi_agent_environments.py": 800,  # This test runs through multi-agent environments for 100 steps each
-    "test_simulation_render_config.py": 1000,
     "test_operational_space.py": 1000,
     "test_standalone_scripts.py": 3600,  # Runs every supported standalone launch
     "test_action_state_recorder_term.py": 1000,

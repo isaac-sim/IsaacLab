@@ -171,7 +171,7 @@ class PresetCfg(_Resolved):
 
         @configclass
         class PhysicsCfg(PresetCfg):
-            default: PhysxCfg = PhysxCfg()
+            default: OvPhysxCfg = OvPhysxCfg()
             newton_mjwarp: NewtonCfg = NewtonCfg()
 
     The preset *name* (``newton_mjwarp``) is decoupled from the config class
