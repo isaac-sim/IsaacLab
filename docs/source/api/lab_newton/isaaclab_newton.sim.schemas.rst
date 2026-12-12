@@ -33,6 +33,12 @@ isaaclab_newton.sim.schemas
     MujocoRigidBodyPropertiesCfg
     MujocoJointDrivePropertiesCfg
 
+  .. rubric:: MPM-solver-specific
+
+  .. autosummary::
+
+    MPMCollisionCfg
+
 .. currentmodule:: isaaclab_newton.sim.schemas
 
 Deformable Body
@@ -76,6 +82,11 @@ Collision
 ---------
 
 .. autoclass:: MujocoCollisionCfg
+    :members:
+    :show-inheritance:
+    :exclude-members: __init__
+
+.. autoclass:: MPMCollisionCfg
     :members:
     :show-inheritance:
     :exclude-members: __init__

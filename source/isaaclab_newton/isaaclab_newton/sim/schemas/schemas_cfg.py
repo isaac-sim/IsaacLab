@@ -343,7 +343,11 @@ class NewtonCollisionCfg(CollisionFragment):
 
 @configclass
 class MPMCollisionCfg(CollisionFragment):
-    """Per-shape MPM contact properties, authored before Newton imports and replicates the colliders.
+    """Per-shape MPM collider properties, authored before Newton imports and replicates the colliders.
+
+    Each field is written to ``newton:mpm:<field>`` and only affects MPM particles; rigid-body contacts are
+    unchanged. ``None`` leaves USD unchanged, so Newton's default applies; zero is an explicit value. Every value
+    must be finite and non-negative.
 
     Compose with :class:`NewtonCollisionCfg` in a spawner's ``collision_props`` slot, or target existing
     colliders with :func:`~isaaclab.sim.schemas.apply_collision_properties`. The builder carries these
@@ -354,15 +358,22 @@ class MPMCollisionCfg(CollisionFragment):
     _usd_camel_case: ClassVar[bool] = False
 
     collider_margin: float | None = None
-    """Outward collision margin [m] for MPM particles only. Must be finite and non-negative.
+    """Outward collision margin [m]. Unset, Newton uses the shape's rigid contact margin."""
 
-    Written to ``newton:mpm:collider_margin``. Leaves rigid-body contact margin and gap unchanged.
-    ``None`` leaves USD unchanged. Without an authored MPM margin, Newton uses the rigid shape's margin.
-    """
+    collider_friction: float | None = None
+    """Coulomb friction coefficient. Unset, Newton uses the shape's friction and friction mode."""
+
+    collider_adhesion: float | None = None
+    """Adhesion [Pa]. Unset, Newton uses no adhesion."""
+
+    collider_projection_threshold: float | None = None
+    """Penetration [m] allowed before particles are projected out. Unset, Newton scales it with the voxel size."""
 
     def validate_config(self) -> None:
-        if self.collider_margin is not None and (not math.isfinite(self.collider_margin) or self.collider_margin < 0):
-            raise ValueError("MPMCollisionCfg.collider_margin must be finite and non-negative.")
+        for name in ("collider_margin", "collider_friction", "collider_adhesion", "collider_projection_threshold"):
+            value = getattr(self, name)
+            if value is not None and (not math.isfinite(value) or value < 0):
+                raise ValueError(f"MPMCollisionCfg.{name} must be finite and non-negative.")
 
 
 @deprecated_schema_cfg(

@@ -520,9 +520,13 @@ def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, de
     apply_collision_properties(
         f"{root_path}/.*/.*", [NewtonCollisionCfg(contact_margin=0.013, contact_gap=0.017)], stage=stage
     )
-    apply_collision_properties(f"{root_path}/foot/.*", [MPMCollisionCfg(collider_margin=0.02)], stage=stage)
-    apply_collision_properties(f"{root_path}/foot/toe", [MPMCollisionCfg(collider_margin=0.0)], stage=stage)
-    # An unset field must preserve both authored margins and the shin's rigid-margin fallback.
+    foot_cfg = MPMCollisionCfg(
+        collider_margin=0.02, collider_friction=0.3, collider_adhesion=250.0, collider_projection_threshold=0.004
+    )
+    apply_collision_properties(f"{root_path}/foot/.*", [foot_cfg], stage=stage)
+    toe_cfg = MPMCollisionCfg(collider_margin=0.0, collider_friction=0.0)
+    apply_collision_properties(f"{root_path}/foot/toe", [toe_cfg], stage=stage)
+    # Unset fields must preserve the authored values and the shin's fallbacks to its rigid shape and Newton.
     apply_collision_properties(f"{root_path}/.*/.*", [MPMCollisionCfg()], stage=stage)
 
     solver_cfg = MPMSolverCfg(max_iterations=2, voxel_size=0.05)
@@ -541,11 +545,12 @@ def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, de
         mapping=np.ones((1, 2), dtype=np.bool_),
     )
     # Replication must produce complete collision properties, without any solver preparation.
-    margins = builder.custom_attributes["mpm:collider_margin"].values
+    names = ("margin", "friction", "adhesion", "projection_threshold")
     for env_id in (0, 1):
-        for shape, margin in (("sole", 0.02), ("toe", 0.0)):
+        for shape, expected in (("sole", (0.02, 0.3, 250.0, 0.004)), ("toe", (0.0, 0.0, 250.0, 0.004))):
             index = builder.shape_label.index(f"/World/envs/env_{env_id}/Robot/foot/{shape}")
-            assert margins[index].value == pytest.approx(margin)
+            for name, value in zip(names, expected):
+                assert builder.custom_attributes[f"mpm:collider_{name}"].values[index].value == pytest.approx(value)
     builder.add_particles(
         pos=[(0.0, 0.0, 0.1)],
         vel=[(0.0, 0.0, 0.0)],
@@ -556,14 +561,23 @@ def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, de
     model = builder.finalize(device=device)
     solver = MPMSolver(solver_cfg, model, wp.DeterministicMode.NOT_GUARANTEED).native
     assert len(solver.collider_body_index) == 4
+    shin_mu = model.shape_material_mu.numpy()[model.shape_label.index("/World/envs/env_0/Robot/shin/shape")]
     for collider, body in enumerate(solver.collider_body_index.numpy()):
-        expected = [0.0, 0.02] if model.body_label[body].endswith("/foot") else [0.013]
-        np.testing.assert_allclose(np.sort(solver.collider_materials(collider)["margin"].numpy()), expected)
+        materials = {name: np.sort(values.numpy()) for name, values in solver.collider_materials(collider).items()}
+        if model.body_label[body].endswith("/foot"):
+            expected = {"margin": [0.0, 0.02], "friction": [0.0, 0.3], "adhesion": [250.0] * 2}
+            np.testing.assert_allclose(materials["projection_threshold"], [0.004] * 2)
+        else:
+            expected = {"margin": [0.013], "friction": [shin_mu], "adhesion": [0.0]}
+            assert materials["projection_threshold"][0] != pytest.approx(0.004)
+        for name, values in expected.items():
+            np.testing.assert_allclose(materials[name], values, err_msg=name)
     np.testing.assert_allclose(model.shape_margin.numpy(), 0.013)
     np.testing.assert_allclose(model.shape_gap.numpy(), 0.017)
-    for invalid in (-1.0, float("nan"), float("inf")):
-        with pytest.raises(ValueError, match="finite and non-negative"):
-            MPMCollisionCfg(collider_margin=invalid).validate()
+    for name in names:
+        for invalid in (-1.0, float("nan"), float("inf")):
+            with pytest.raises(ValueError, match=f"collider_{name} must be finite and non-negative"):
+                MPMCollisionCfg(**{f"collider_{name}": invalid}).validate()
 
 
 @pytest.mark.parametrize("project_outside", [True, False])
