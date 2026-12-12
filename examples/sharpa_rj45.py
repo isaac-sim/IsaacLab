@@ -171,6 +171,8 @@ class CableCycleStateMachine:
         self.grasp_offset_m: np.ndarray | None = None
         self.grasp_rotation: Rotation | None = None
         self.carry_target: np.ndarray | None = None
+        self.capture_offset_m: np.ndarray | None = None
+        self.capture_rotation: Rotation | None = None
         self.seated_head: np.ndarray | None = None
         self.grasp: np.ndarray | None = None
         self.settle_pose: np.ndarray | None = None
@@ -266,7 +268,9 @@ class CableCycleStateMachine:
             if (self.grasp_rotation.inv() * relative_rotation).magnitude() > 0.6:
                 self._fail("Connector rolled between the fingers during transport")
                 return
-            angular_error = self._transport_target(tcp, head)
+            steered = self._held_by_keepers(tcp, head) if self.phase == "INSERTION/INSERT" and captured else head
+            self._transport_target(tcp, steered)
+            angular_error = (Rotation.from_quat(head[3:]).inv() * Rotation.from_quat(self.carry_target[3:])).magnitude()
             phase = self.phase.split("/")[-1]
             seat_position = self.goal[:3] if phase == "INSERT" else self.carry_target[:3]
             position_limit, angular_limit = {"ALIGN": (0.0002, 0.02), "INSERT": (0.0005, 0.01)}.get(
@@ -301,7 +305,22 @@ class CableCycleStateMachine:
                 self._fail("Plug did not remain seated after release")
         self._advance_command(tcp, head)
 
-    def _transport_target(self, tcp: np.ndarray, head: np.ndarray) -> float:
+    def _held_by_keepers(self, tcp: np.ndarray, head: np.ndarray) -> np.ndarray:
+        """Return the plug pose that the hand holds with the in-hand pose seen at keeper capture.
+
+        Captured keepers hold the plug sideways and in rotation, so the hand no longer moves it there. Steering from
+        the re-measured in-hand pose would make the hand chase its own slip and lever the plug back out. The depth
+        along the socket axis (world Y) still follows the measured plug.
+        """
+        rotation = Rotation.from_quat(tcp[3:])
+        if self.capture_offset_m is None:
+            self.capture_offset_m = rotation.inv().apply(head[:3] - tcp[:3])
+            self.capture_rotation = rotation.inv() * Rotation.from_quat(head[3:])
+        held = np.r_[tcp[:3] + rotation.apply(self.capture_offset_m), (rotation * self.capture_rotation).as_quat()]
+        held[1] = head[1]
+        return held
+
+    def _transport_target(self, tcp: np.ndarray, head: np.ndarray) -> None:
         inverse = Rotation.from_quat(tcp[3:]).inv()
         head_rotation = Rotation.from_quat(head[3:])
         rotation = Rotation.from_quat(self.carry_target[3:]) * (inverse * head_rotation).inv()
@@ -311,7 +330,6 @@ class CableCycleStateMachine:
             if np.linalg.norm(head[[0, 2]] - self.goal[[0, 2]]) > 0.0003 or angular_error > 0.02:
                 desired_head[1] = head[1]
         self.target = np.r_[desired_head - rotation.apply(inverse.apply(head[:3] - tcp[:3])), rotation.as_quat()]
-        return angular_error
 
     def _begin_removal(self, tcp: np.ndarray, head: np.ndarray) -> None:
         # Retarget once while open; closing-finger motion must not steer the palm.
