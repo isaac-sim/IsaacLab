@@ -855,12 +855,14 @@ def test_referenced_lidar_follows_authored_mount():
     ],
 )
 def test_lidar_capture(update_period, instant_lidar, frame_rate):
+    """Two lidars with different frame rates on one engine each publish a complete scan when the physics time closes
+    one of their own scans, and hold it until the next. Both see the same static scene."""
     from isaaclab_ov.physics import OvPhysxCfg
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import RigidObjectCfg
     from isaaclab.scene import InteractiveSceneCfg
-    from isaaclab.utils import configclass, instantiate
+    from isaaclab.utils import configclass, instantiate, replace
 
     @configclass
     class SceneCfg(InteractiveSceneCfg):
@@ -886,50 +888,62 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
             update_period=update_period,
             offset=OVRTXLidarCfg.OffsetCfg(pos=(0.2, 0.1, 3.0), rot=(0.0, 0.0, 0.5, math.sqrt(0.75))),
         )
+        # Equal renderer settings, so this lidar scans on the same engine at its own rate. Its equal update period
+        # keeps the engine stepping several physics steps at once when the period is longer than a step.
+        fast_lidar = replace(lidar, prim_path="{ENV_REGEX_NS}/FastLidar", frame_rate=(20.0, 1.0), instant_lidar=False)
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
         scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         dt = sim.get_physics_dt()
-        lidar = scene["lidar"]
-        numerator, denominator = frame_rate
-        scan_period = denominator / numerator
-        lidar_time = 0.0
-        since_capture = 0.0
-        closed_scan = False
+        lidars = (scene["lidar"], scene["fast_lidar"])
+        assert lidars[0]._renderer.backend is lidars[1]._renderer.backend
+        # Per lidar: time of its last capture, time since it, whether that capture closed a scan, and the held scan.
         # A step that does not close a scan leaves the last complete scan in place.
-        held_scan = None
-        # Half a second of sim time, reading the lidar every step like an observation term.
+        states = [[0.0, 0.0, False, None] for _ in lidars]
+        # Half a second of sim time, reading the lidars every step like an observation term.
         for step in range(math.ceil(0.5 / dt)):
             sim.step()
             scene.update(dt)
-            since_capture += dt
-            # Reset leaves the sensor unsampled, so the first positive step always captures.
-            if lidar_time == 0.0 or since_capture >= update_period - 1e-6:
-                previous = lidar_time
-                # The engine clock follows physics, so a capture scans up to the current physics time.
-                lidar_time = (step + 1) * dt
-                since_capture = 0.0
-                closed_scan = instant_lidar or math.floor((lidar_time + 1e-9) / scan_period) > math.floor(
-                    (previous + 1e-9) / scan_period
+            for lidar, state in zip(lidars, states):
+                cfg = lidar.cfg
+                numerator, denominator = cfg.frame_rate
+                scan_period = denominator / numerator
+                lidar_time, since_capture, closed_scan, held_scan = state
+                since_capture += dt
+                # Reset leaves the sensor unsampled, so the first positive step always captures.
+                if lidar_time == 0.0 or since_capture >= cfg.update_period - 1e-6:
+                    previous = lidar_time
+                    # The engine clock follows physics, so a capture scans up to the current physics time.
+                    lidar_time = (step + 1) * dt
+                    since_capture = 0.0
+                    closed_scan = cfg.instant_lidar or math.floor((lidar_time + 1e-9) / scan_period) > math.floor(
+                        (previous + 1e-9) / scan_period
+                    )
+
+                data = lidar.data
+                detail = (
+                    f"{cfg.frame_rate} instant={cfg.instant_lidar} update_period={cfg.update_period} step={step}"
+                    f" lidar_time={lidar_time}"
                 )
 
-            data = lidar.data
-            detail = f"instant={instant_lidar} update_period={update_period} step={step} lidar_time={lidar_time}"
-
-            if closed_scan:
-                assert data.valid.torch.all(), f"{detail} returned an incomplete scan"
-                assert torch.isfinite(data.points.torch).all(), f"{detail} returned a non-finite hit"
-                held_scan = (
-                    data.points.torch.clone(),
-                    data.intensity.torch.clone(),
-                    data.valid.torch.clone(),
-                )
-            elif held_scan is not None:
-                points, intensity, valid = held_scan
-                torch.testing.assert_close(data.points.torch, points, msg=f"{detail} changed a held scan")
-                torch.testing.assert_close(data.intensity.torch, intensity, msg=f"{detail} changed a held scan")
-                torch.testing.assert_close(data.valid.torch, valid, msg=f"{detail} changed a held scan")
-            else:
-                assert not data.valid.torch.any(), f"{detail} published a finished scan early"
+                if closed_scan:
+                    assert data.valid.torch.all(), f"{detail} returned an incomplete scan"
+                    assert torch.isfinite(data.points.torch).all(), f"{detail} returned a non-finite hit"
+                    held_scan = (
+                        data.points.torch.clone(),
+                        data.intensity.torch.clone(),
+                        data.valid.torch.clone(),
+                    )
+                elif held_scan is not None:
+                    points, intensity, valid = held_scan
+                    torch.testing.assert_close(data.points.torch, points, msg=f"{detail} changed a held scan")
+                    torch.testing.assert_close(data.intensity.torch, intensity, msg=f"{detail} changed a held scan")
+                    torch.testing.assert_close(data.valid.torch, valid, msg=f"{detail} changed a held scan")
+                else:
+                    assert not data.valid.torch.any(), f"{detail} published a finished scan early"
+                state[:] = lidar_time, since_capture, closed_scan, held_scan
+            # The lidars share a mount, so their complete scans of the static scene hit the same points.
+            if all(state[3] is not None for state in states):
+                torch.testing.assert_close(states[1][3][0], states[0][3][0], atol=1e-3, rtol=0.0)
