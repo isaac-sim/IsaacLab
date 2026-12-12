@@ -227,7 +227,7 @@ def isolated_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr(assets_utils, "_ASSET_SOURCES", {})
     yield asset_cache.cache_directory()
-    asset_cache.close_process_leases()
+    asset_cache._close_process_lease()
 
 
 @pytest.fixture
@@ -759,7 +759,7 @@ def test_a_process_forked_after_first_use_neither_accesses_nor_releases_assets(i
             outcome = b"retrieved"
         except RuntimeError:
             outcome = b"refused"
-        asset_cache.close_process_leases()
+        asset_cache._close_process_lease()
         os.write(write, outcome)
         os._exit(0)
     release.set()
@@ -796,7 +796,7 @@ def test_a_process_forked_before_first_use_lends_files_of_its_own(isolated_cache
         "    os._exit(0 if Path(path).read_text() == '<robot/>' else 1)\n"
         "os.close(path_write)\n"
         "os.read(path_read, 4096)\n"
-        "asset_cache.close_process_leases()\n"
+        "asset_cache._close_process_lease()\n"
         "os.write(go_write, b'.')\n"
         "print(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))\n"
     )

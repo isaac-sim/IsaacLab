@@ -52,16 +52,13 @@ _INIT_PID: int | None = None
 """Process that started OVStorage. A process forked from it afterwards cannot use OVStorage."""
 
 _LOCK = threading.Lock()
-"""Guards the built stacks, the process leases, the leased sources and this process's view directory."""
+"""Guards the built stacks, the process lease, the leased sources and this process's view directory."""
 
 _STACKS: dict[tuple[str, tuple[tuple[str, str], ...]], _Stacks] = {}
 """Built OVStorage stacks of each backend connection."""
 
-_PROCESS_LEASES: list[AssetLease] = []
-"""Leases closed when the process or Kit exits."""
-
 _PROCESS_LEASE: AssetLease | None = None
-"""Lease of the files :func:`process_lease` lends until the process or Kit exits."""
+"""Lease of the files :func:`process_lease` lends until the process exits."""
 
 _LEASED_SOURCES: dict[str, str] = {}
 """Source of each file an open lease presents."""
@@ -187,10 +184,10 @@ def leased_source(path: str) -> str:
 
 
 def process_lease() -> AssetLease:
-    """Return the lease of files lent until the process or Kit exits.
+    """Return the process-owned lease, which lends files until the process exits.
 
     Returns:
-        The open process lease, registered with :func:`register_process_lease` when it is created.
+        The open process lease, created on first use.
 
     Raises:
         RuntimeError: When the process was forked after OVStorage was first used.
@@ -200,56 +197,7 @@ def process_lease() -> AssetLease:
     with _LOCK:
         if _PROCESS_LEASE is None:
             _PROCESS_LEASE = AssetLease()
-            _PROCESS_LEASES.append(_PROCESS_LEASE)
         return _PROCESS_LEASE
-
-
-def register_process_lease(lease: AssetLease) -> None:
-    """Keep a lease open until the process or Kit exits.
-
-    Args:
-        lease: The lease, closed by :func:`close_process_leases`.
-
-    Raises:
-        RuntimeError: When the process was forked after OVStorage was first used.
-    """
-    _check_process()
-    with _LOCK:
-        _PROCESS_LEASES.append(lease)
-
-
-def close_process_leases() -> None:
-    """Close the leases registered with :func:`register_process_lease`.
-
-    Runs at interpreter exit, and is called by Kit's launcher before Kit exits without running exit handlers. Leases
-    lent afterwards are closed by a later call. This process's view directory is removed once no open lease has files
-    in it; a directory left by a process that exited without closing its leases is removed by the next process that
-    presents files. In a process forked after OVStorage was first used, this does nothing.
-    """
-    global _PROCESS_LEASE, _VIEWS_OWNER
-    if _forked_after_init():
-        return
-    with _LOCK:
-        leases = _PROCESS_LEASES[::-1]
-        _PROCESS_LEASES.clear()
-        _PROCESS_LEASE = None
-    for lease in leases:
-        lease.close()
-    with _LOCK:
-        if _VIEWS_OWNER is None or _VIEWS_OWNER[0] != os.getpid():
-            return
-        _, root, owner = _VIEWS_OWNER
-        with FileLock(root.parent / ".lock"):
-            try:
-                root.rmdir()
-            except OSError:
-                return
-            owner.close()
-            root.with_name(f"{root.name}.lock").unlink(missing_ok=True)
-        _VIEWS_OWNER = None
-
-
-atexit.register(close_process_leases)
 
 
 class AssetLease(contextlib.ExitStack):
@@ -426,17 +374,48 @@ def _check_process() -> None:
         )
 
 
+def _close_process_lease() -> None:
+    """Close the process-owned lease at interpreter exit, then remove this process's view directory.
+
+    The view directory is removed once no open lease has files in it; a directory left by a process that exited
+    without closing its leases is removed by the next process that presents files. In a process forked after OVStorage
+    was first used, this does nothing.
+    """
+    global _PROCESS_LEASE, _VIEWS_OWNER
+    if _forked_after_init():
+        return
+    with _LOCK:
+        lease, _PROCESS_LEASE = _PROCESS_LEASE, None
+    # closed outside the lock, which closing takes to forget the sources of the lease's files
+    if lease is not None:
+        lease.close()
+    with _LOCK:
+        if _VIEWS_OWNER is None or _VIEWS_OWNER[0] != os.getpid():
+            return
+        _, root, owner = _VIEWS_OWNER
+        with FileLock(root.parent / ".lock"):
+            try:
+                root.rmdir()
+            except OSError:
+                return
+            owner.close()
+            root.with_name(f"{root.name}.lock").unlink(missing_ok=True)
+        _VIEWS_OWNER = None
+
+
+atexit.register(_close_process_lease)
+
+
 def _reset_after_fork() -> None:
     """Give a process forked before OVStorage was first used lease state of its own.
 
     A process forked afterwards keeps the state it inherited: dropping the native handles in it would release the
     parent's leases.
     """
-    global _LOCK, _PROCESS_LEASES, _PROCESS_LEASE, _LEASED_SOURCES, _VIEWS_OWNER
+    global _LOCK, _PROCESS_LEASE, _LEASED_SOURCES, _VIEWS_OWNER
     if _INIT_PID is not None:
         return
     _LOCK = threading.Lock()
-    _PROCESS_LEASES = []
     _PROCESS_LEASE = None
     _LEASED_SOURCES = {}
     _VIEWS_OWNER = None
