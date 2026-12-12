@@ -220,7 +220,7 @@ task configuration, output configuration, and launcher configuration.
        directory and formatter set.
    * - ``launcher``
      - :class:`~isaaclab.benchmark.BenchmarkLauncherConfig` controlling device,
-       cameras, visualizers, Kit, and logging options.
+       visualizers, and logging options.
 
 .. list-table:: Workflow-specific fields
    :header-rows: 1
@@ -436,20 +436,13 @@ latency. Place synchronization at deliberate boundaries.
 
 When a custom producer creates one of the stable workflow bundles, call
 ``attach_bundle(bundle)`` before ``finalize()`` and select ``schema``. Otherwise,
-use the lower-level ``json`` representation. ``finalize()`` stops optional Kit
-frametime recorders and gathers recorder data. It writes every selected
-formatter and returns the paths written.
+use the lower-level ``json`` representation. ``finalize()`` gathers recorder
+data, writes every selected formatter and returns the paths written.
 
 With ``use_recorders=True`` (the default), the base class captures CPU, GPU,
 memory, and version metadata. Call ``update_manual_recorders()`` at least once
 before ``finalize()``, and update during long workloads when current utilization
 samples are needed.
-
-Set ``frametime_recorders=True`` only when a Kit application is running and the
-workload needs physics, render, application, or GPU frametime data. The
-framework enables the available Isaac Sim benchmark services and skips
-unavailable recorders. Frametime instrumentation is part of the workload. Keep
-its setting fixed across comparisons.
 
 Choose a lower-level runner
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -473,8 +466,7 @@ and case-sensitive. Valid names are ``schema``, ``summary``, ``json``, ``osmo``,
 and ``omniperf``.
 
 Missing GPU metadata usually means ``nvidia-smi`` or CUDA device discovery is
-unavailable. Missing Kit frametime measurements can instead mean the relevant
-benchmark service is not present. It does not invalidate non-frametime phases.
+unavailable.
 
 For a new supported end-to-end workflow, keep typed request construction,
 dispatch, schema output, summary output, and CLI behavior aligned. For an
