@@ -606,10 +606,6 @@ How-to Guides
 
          Find Omniverse workflows and resources relevant to Isaac Lab.
 
-         .. container:: guide-metadata
-
-           
-
       .. container:: guide-entry
 
          :doc:`Profiling Isaac Lab with Nsight Systems </source/how-to/profile_with_nsys>`

@@ -83,16 +83,6 @@ and ``"front_cam"`` is the name of the prim associated with the camera sensor.
    :start-at: camera = CameraCfg(
    :end-before: height_scanner = RayCasterCfg(
 
-Camera sensors need the simulator's rendering extensions, also when running without a visualizer.
-:func:`~app.launch_simulation` enables them automatically when the configuration it is given contains a
-camera. Since this script passes only the simulation configuration and the camera lives in the scene
-configuration, the script requests camera rendering explicitly after parsing its arguments:
-
-.. literalinclude:: ../../../scripts/tutorials/04_sensors/add_sensors_on_robot.py
-   :language: python
-   :start-at: args_cli = parser.parse_args()
-   :end-at: args_cli.enable_cameras = True
-
 Height scanner
 --------------
 
