@@ -181,6 +181,19 @@ class ObservationManager(ManagerBase):
                 concat_dim -= 1
             # add info for each term
             data = obs_buffer[group_name]
+            if self._group_obs_time_major[group_name]:
+                # time-major output interleaves the terms per history step, so slice each step separately
+                history_length = self._group_obs_term_cfgs[group_name][0].history_length
+                data = data[env_idx].reshape(history_length, -1)
+                for name, shape in zip(
+                    self._group_obs_term_names[group_name],
+                    self._group_obs_term_dim[group_name],
+                ):
+                    step_size = shape[-1] // history_length
+                    term = data[:, idx : idx + step_size]
+                    terms.append((group_name + "-" + name, term.flatten().cpu().tolist()))
+                    idx += step_size
+                continue
             for name, shape in zip(
                 self._group_obs_term_names[group_name],
                 self._group_obs_term_dim[group_name],
