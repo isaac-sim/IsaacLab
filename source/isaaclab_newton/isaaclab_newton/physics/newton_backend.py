@@ -678,6 +678,7 @@ class NewtonBackend:
             num_joints=model.joint_dof_count // num_envs,
             dof_offset=0,
             device=str(self.device),
+            power_supplies=model.power_supplies,
         )
         self.actuators.finalize(self.control)
         self.invalidate_graph()

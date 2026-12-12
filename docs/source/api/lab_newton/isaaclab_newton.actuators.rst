@@ -8,11 +8,14 @@ isaaclab_newton.actuators
 .. autosummary::
    :nosignatures:
 
-   DriveBam
+   BamCommandLag
+   get_bam_friction_scale
 
-BAM Servo Drive
----------------
+BAM Servo
+---------
 
-.. autoclass:: DriveBam
+.. autoclass:: BamCommandLag
     :members:
     :show-inheritance:
+
+.. autofunction:: get_bam_friction_scale
