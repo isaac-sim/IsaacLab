@@ -448,11 +448,15 @@ def _stacks(connection: tuple[str, Mapping[str, str]]) -> _Stacks:
             staged = _StagedFiles(name="below_cache", layer_type="wrapper", inner="redirects")
             staged.paths = {}
             lookup = _CacheMisses(name="below_cache", layer_type="wrapper", inner="redirects")
-            _STACKS[key] = _Stacks(
-                lookup=_run(_compose(kind, config, lookup).build()),
-                fill=_run(_compose(kind, config, staged).build()),
-                staged=staged,
-            )
+            directory = cache_directory()
+            directory.mkdir(parents=True, exist_ok=True)
+            # OVStorage fails to open the cache index while another process opens it, so processes take turns
+            with FileLock(directory / "open.lock"):
+                _STACKS[key] = _Stacks(
+                    lookup=_run(_compose(kind, config, lookup).build()),
+                    fill=_run(_compose(kind, config, staged).build()),
+                    staged=staged,
+                )
         return _STACKS[key]
 
 
