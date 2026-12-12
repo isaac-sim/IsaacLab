@@ -16,7 +16,7 @@ import warp as wp
 from newton import Contacts, State
 from newton.solvers import SolverBase, SolverMuJoCo
 
-from .monitor_cfg import MJWarpConvergenceMonitorCfg, MJWarpOverflowMonitorCfg, NewtonMonitorCfg
+from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,9 @@ class NewtonMonitor:
     """Solver outputs the monitor reads, allocated alongside every other consumer's."""
 
     accumulate: ClassVar[Callable]
-    """Warp builtin folding each world's latest value into the accumulated value, such as :func:`warp.max`."""
+    """Warp builtin folding each world's latest value into the accumulated value, such as :func:`warp.bit_or`.
+
+    The accumulator starts and restarts at zero, so zero must be the builtin's identity."""
 
     def __init__(self, cfg: NewtonMonitorCfg, source: wp.array, step: int) -> None:
         self.cfg = cfg
@@ -54,10 +56,14 @@ class NewtonMonitor:
         wp.map(self.accumulate, self._source, self.accumulated, out=self.accumulated)
 
     def report(self, step: int) -> None:
-        """Consume the batch once it is due, and warn or raise when :meth:`message` describes a failure."""
+        """Consume the batch once it is due; see :meth:`flush`."""
         if step < self.next_report_step:
             return
         self.next_report_step = step + self.cfg.interval
+        self.flush()
+
+    def flush(self) -> None:
+        """Consume the batch, and warn or raise when :meth:`message` describes a failure."""
         message = self.message(self.accumulated.numpy())
         self.accumulated.zero_()
         if message is None:
@@ -97,30 +103,4 @@ class MJWarpOverflowMonitor(NewtonMonitor):
             f"MJWarp capacity overflow: {', '.join(buffers)} ({np.count_nonzero(masks[:-1] & reported)} local worlds;"
             f" global world: {bool(masks[-1] & reported)}). Increase the named capacity; dropped contacts or"
             " constraints invalidate the simulation."
-        )
-
-
-class MJWarpConvergenceMonitor(NewtonMonitor):
-    """Retain each world's peak MJWarp iteration count, read from MuJoCo Warp's native solver data."""
-
-    accumulate: ClassVar[Callable] = wp.max
-
-    def __init__(
-        self,
-        cfg: MJWarpConvergenceMonitorCfg,
-        solver: SolverMuJoCo,
-        observables: SolverBase.Observables | None,
-        step: int,
-    ) -> None:
-        super().__init__(cfg, solver.mjw_data.solver_niter.flatten(), step)
-        self._limit = solver.mjw_model.opt.iterations
-
-    def message(self, peaks: np.ndarray) -> str | None:
-        limited = peaks >= self._limit
-        if not limited.any():
-            return None
-        return (
-            f"MJWarp reached its {self._limit}-iteration limit in {np.count_nonzero(limited)} worlds"
-            f" (peak iterations: mean {peaks.mean():.1f}, min {peaks.min()}). Raise the iteration limit or"
-            " tolerance, or check the scene for conflicting constraints."
         )

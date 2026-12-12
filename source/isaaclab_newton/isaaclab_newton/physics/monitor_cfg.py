@@ -23,11 +23,12 @@ class NewtonMonitorCfg:
     class_type: type[NewtonMonitor] | str = MISSING
     """Monitor implementation, rebuilt with every new native solver."""
 
-    interval: int = 1
+    interval: int = 100
     """Minimum completed physics steps between reports.
 
-    Every intervening substep is still sampled. A report waits for the next host completion boundary, so a captured
-    loop finishes before a warning or exception.
+    Every intervening substep is still sampled, and each report reads the device once. A report waits for the next
+    host completion boundary, so a captured loop finishes before a warning or exception. Samples still pending when
+    the backend closes, including on a hard reset, are reported then.
     """
 
     action: Literal["warn", "raise"] = "warn"
@@ -46,10 +47,3 @@ class MJWarpOverflowMonitorCfg(NewtonMonitorCfg):
     """Report exhausted MJWarp capacities, naming each buffer once per solver when warning."""
 
     class_type: type[NewtonMonitor] | str = "{DIR}.monitors:MJWarpOverflowMonitor"
-
-
-@configclass
-class MJWarpConvergenceMonitorCfg(NewtonMonitorCfg):
-    """Report worlds whose MJWarp solve reached the configured iteration limit."""
-
-    class_type: type[NewtonMonitor] | str = "{DIR}.monitors:MJWarpConvergenceMonitor"

@@ -16,7 +16,7 @@ from isaaclab.utils import configclass
 
 from isaaclab_newton.physics.newton_collision_cfg import NewtonCollisionPipelineCfg
 
-from .monitor_cfg import MJWarpConvergenceMonitorCfg, MJWarpOverflowMonitorCfg, NewtonMonitorCfg
+from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg
 
 if TYPE_CHECKING:
     from isaaclab_newton.physics import NewtonManager, NewtonSolver
@@ -139,8 +139,8 @@ class NewtonCfg(PhysicsCfg):
     """Solver measurements, constructed before capture and recreated on a hard reset."""
 
     debug_mode: bool = False
-    """Deprecated. Validation translates ``True`` into warning MJWarp overflow and convergence monitors when
-    :attr:`monitors` is empty and the solver is MJWarp on the GPU; other solvers get no monitors."""
+    """Deprecated. Validation translates ``True`` into a warning MJWarp overflow monitor when :attr:`monitors` is
+    empty and the solver is MJWarp on the GPU; other solvers get no monitors."""
 
     use_cuda_graph: bool = True
     """Whether to replay the physics step from a captured Warp graph.
@@ -309,7 +309,6 @@ class NewtonCfg(PhysicsCfg):
                 "NewtonCfg.debug_mode is deprecated; configure NewtonCfg.monitors instead.", FutureWarning, stacklevel=2
             )
             if mjwarp_gpu and not self.monitors:
-                self.monitors = [MJWarpOverflowMonitorCfg(), MJWarpConvergenceMonitorCfg()]
-        mjwarp_monitors = (MJWarpConvergenceMonitorCfg, MJWarpOverflowMonitorCfg)
-        if not mjwarp_gpu and any(isinstance(cfg, mjwarp_monitors) for cfg in self.monitors):
+                self.monitors = [MJWarpOverflowMonitorCfg()]
+        if not mjwarp_gpu and any(isinstance(cfg, MJWarpOverflowMonitorCfg) for cfg in self.monitors):
             raise ValueError("MJWarp monitors require MJWarpSolverCfg with use_mujoco_cpu=False.")

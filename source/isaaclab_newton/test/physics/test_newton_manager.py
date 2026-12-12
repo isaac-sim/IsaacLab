@@ -843,7 +843,7 @@ def test_mjwarp_overflow_monitor_reports_nconmax(device: str, replay: bool, capl
         solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=1, iterations=1, ls_iterations=1),
         collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=64),
         num_substeps=2,
-        monitors=[MJWarpOverflowMonitorCfg()],
+        monitors=[MJWarpOverflowMonitorCfg(interval=1)],
     )
     with build_simulation_context(sim_cfg=SimulationCfg(dt=1.0 / 60.0, device=device, physics=cfg)) as sim:
         manager = sim.backend_manager

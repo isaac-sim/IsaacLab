@@ -250,10 +250,5 @@ Solver Monitors
   :show-inheritance:
   :exclude-members: __init__
 
-.. autoclass:: MJWarpConvergenceMonitorCfg
-  :members:
-  :show-inheritance:
-  :exclude-members: __init__
-
 .. autoclass:: isaaclab_newton.physics.monitors.NewtonMonitor
   :members:

@@ -496,12 +496,14 @@ class NewtonBackend:
         return VisualMaterialWriter(self.model, batches)
 
     def close(self) -> None:
-        """Drop native handles after consumers release their bindings."""
+        """Report pending monitor samples, then drop native handles after consumers release their bindings."""
         self.model = self.state_0 = self.state_1 = self.control = None
         self.particle_ranges, self.deformable_ranges, self.geometry_offsets = {}, {}, {}
         self.bvh_refit = TimestampedBuffer()
         self.optix_refit = TimestampedBuffer()
         if self.cfg is not None:
+            for monitor in self.monitors:
+                monitor.flush()
             self.solver = self.solver_ops = self.collision_pipeline = self.contacts = self.contact_observables = None
             self.actuators = None
             self.staged_body_f = self.capture = self.solver_observables = self.step_observables = None

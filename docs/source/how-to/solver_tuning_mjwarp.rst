@@ -44,18 +44,13 @@ checked-in values as universal.
 .. code-block:: python
 
     from isaaclab.sim import SimulationCfg
-    from isaaclab_newton.physics import (
-        MJWarpConvergenceMonitorCfg,
-        MJWarpOverflowMonitorCfg,
-        MJWarpSolverCfg,
-        NewtonCfg,
-    )
+    from isaaclab_newton.physics import MJWarpOverflowMonitorCfg, MJWarpSolverCfg, NewtonCfg
 
     solver_cfg = MJWarpSolverCfg(solver="newton", integrator="implicitfast")
     newton_cfg = NewtonCfg(
         solver_cfg=solver_cfg,
         num_substeps=1,
-        monitors=[MJWarpOverflowMonitorCfg(), MJWarpConvergenceMonitorCfg()],
+        monitors=[MJWarpOverflowMonitorCfg()],
     )
     sim_cfg = SimulationCfg(dt=1 / 120, physics=newton_cfg)
 
@@ -83,14 +78,15 @@ after completed physics work, including outer CUDA graph replays:
 
     physics = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(nconmax=64, njmax=128),
-        monitors=[MJWarpOverflowMonitorCfg(action="raise", interval=100)],
+        monitors=[MJWarpOverflowMonitorCfg(action="raise")],
     )
 
 ``action="warn"`` names each buffer once per solver; ``action="raise"`` raises on every failing
-report. ``interval`` is the minimum number of physics steps between reports; each report reads
-the device once, and a hard reset discards samples not yet reported. MJWarp monitors require
-a standalone MJWarp solver on the GPU (``use_mujoco_cpu=False``). The deprecated
-``NewtonCfg.debug_mode`` adds both MJWarp monitors with default settings when ``monitors`` is empty.
+report. ``interval`` (default 100) is the minimum number of physics steps between reports; each
+report reads the device once, and samples still pending when the solver closes, including on a
+hard reset, are reported then. MJWarp monitors require a standalone MJWarp solver on the GPU
+(``use_mujoco_cpu=False``). The deprecated ``NewtonCfg.debug_mode`` adds a warning overflow monitor
+when ``monitors`` is empty.
 
 Increase the relevant capacity when diagnostics show an overflow, contacts
 disappear in dense states, or behavior changes with object count. Measure the
@@ -113,11 +109,8 @@ Do not change policy decimation merely to conceal an unstable physics step.
 Validate convergence
 --------------------
 
-Keep ``MJWarpConvergenceMonitorCfg()`` in ``NewtonCfg.monitors`` while diagnosing. It retains
-each environment's peak iteration count across substeps and reports environments that reach the
-``iterations`` cap, which is a tuning signal rather than proof of failure. Only after the model,
-reset, contact path, and capacities are valid should a cap hit or a reproducible metric justify sweeping
-``iterations``, ``ls_iterations``, or ``tolerance``.
+Only after the model, reset, contact path, and capacities are valid should a reproducible metric
+justify sweeping ``iterations``, ``ls_iterations``, or ``tolerance``.
 
 Sweep one convergence limit at a time and stop when the physical and task
 metrics plateau. More iterations cannot compensate for bad inertia, penetration
