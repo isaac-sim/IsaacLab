@@ -827,7 +827,8 @@ produces no torque. A warning names the replaced joints. The
 
     With the default ``use_newton_actuators=True``, every explicit actuator config must be
     supported. An unsupported config raises an error before native authoring. Disable
-    ``use_newton_actuators`` to use the Isaac Lab execution path, or select a supported config.
+    ``use_newton_actuators`` to use the Isaac Lab execution path, select a supported config, or
+    provide a custom translation layout as described below.
 
 .. note::
 
@@ -844,6 +845,97 @@ produces no torque. A warning names the replaced joints. The
     Stateful native actuators, including the BAM drive, support CUDA graph capture at any
     positive decimation. For an odd decimation, Newton copies the final actuator state into the
     starting buffer so its history advances across graph replays.
+
+
+.. _actuators-native-custom:
+
+Custom native actuator layouts
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Custom explicit configs can override
+:meth:`~isaaclab.actuators.ActuatorBaseCfg.get_native_actuator_layout` to translate their fields
+to Newton USD components. Register those components with Newton before spawning assets.
+Lab uses Newton's ``get_actuator_schemas`` query to recognize their schemas and preserve
+matching asset actuator prims, including values the config leaves unset.
+
+Given project-owned ``MyActuator`` and ``MyNewtonDrive`` implementations:
+
+.. code-block:: python
+
+    from newton.actuators import ComponentKind, register_actuator_component
+
+    from isaaclab.actuators import ActuatorBaseCfg
+    from isaaclab.sim.schemas import ActuatorField, ActuatorLayout
+    from isaaclab.utils import configclass
+
+    @configclass
+    class MyActuatorCfg(ActuatorBaseCfg):
+        class_type: type = MyActuator
+        current_limit: float | None = None
+
+        def get_native_actuator_layout(self):
+            return ActuatorLayout(
+                MyActuator,
+                "MyDriveAPI",
+                (
+                    ActuatorField("stiffness", "MyDriveAPI", "newton:kp"),
+                    ActuatorField("current_limit", "MyDriveAPI", "newton:currentLimit", required=True),
+                ),
+            )
+
+    register_actuator_component("MyDriveAPI", MyNewtonDrive, ComponentKind.CONTROL)
+
+The following rules apply:
+
+- The layout's actuator class must match the config's ``class_type`` exactly, including when a
+  config inherits its layout.
+- Every schema a layout names must be registered with Newton before spawning. An unregistered
+  schema raises an error before any USD is authored.
+- Return ``None`` from the override to declare that a config has no native layout.
+- Native execution runs ``MyNewtonDrive``. Use its Newton finalization and state/reset methods
+  for setup and state, and Lab's events for environment randomization.
+
+Stock config subclasses can start from ``super().get_native_actuator_layout()`` to retain
+stock defaults, joint-USD effort-limit fallback, and delay handling. Use
+:meth:`~isaaclab.sim.schemas.ActuatorLayout.with_drive` to replace the drive and retarget
+its fields, and ``dataclasses.replace`` to change the actuator class or append fields:
+
+.. code-block:: python
+
+    from dataclasses import replace
+    from isaaclab.actuators import DelayedPDActuatorCfg
+
+    @configclass
+    class MyDelayedCfg(DelayedPDActuatorCfg):
+        class_type: type = MyActuator
+        current_limit: float | None = None
+
+        def get_native_actuator_layout(self):
+            layout = super().get_native_actuator_layout().with_drive("MyDriveAPI")
+            return replace(
+                layout,
+                actuator_class=MyActuator,
+                fields=(*layout.fields, ActuatorField(
+                    "current_limit", "MyDriveAPI", "newton:currentLimit", required=True,
+                )),
+            )
+
+A layout describes only the Lab fields, USD attributes, and components that the config models.
+Components outside the layout follow the usual override rules. Use a field's ``source`` callback
+for non-scalar data, and ``default`` or ``required`` for components the config adds. Load any
+USD schema plugin before USD initializes its schema registry.
+
+When a config removes a component from an asset actuator, Lab clears the properties that the
+component's USD schema owns and keeps the rest. A component without a USD schema definition
+cannot be removed in place, so Lab replaces the actuator prim and warns that unset values use
+code defaults. Load the component's USD schema plugin to keep the asset's values. If a retained
+component has no USD schema definition, declare the properties it shares with a removed one in
+its layout.
+
+On PhysX and OVPhysX, the adapter runs drives, clamping components, and at most one stock delay.
+Sensors, other command interfaces, custom delay subclasses, and multiple delays raise
+``NotImplementedError`` naming the component and actuator prim. Use the Newton backend for
+those. Drive and clamping parameters are stored as ``float32`` and delay parameters as ``int32``.
 
 
 .. _actuators-bam:

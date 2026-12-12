@@ -25,7 +25,7 @@ import logging
 import tempfile
 import warnings
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from operator import attrgetter
 from typing import Any
 
@@ -66,26 +66,14 @@ logger = logging.getLogger(__name__)
 _JOINT_TYPES = frozenset({"PhysicsRevoluteJoint", "PhysicsPrismaticJoint"})
 
 _PD_API = "NewtonPDControlAPI"
-_PID_API = "NewtonPIDControlAPI"
 _NEURAL_API = "NewtonNeuralControlAPI"
 _MAX_EFFORT_API = "NewtonMaxEffortClampingAPI"
 _DC_MOTOR_API = "NewtonEffortSpeedClampingAPI"
 _POSITION_BASED_API = "NewtonPositionBasedClampingAPI"
 _DELAY_API = "NewtonActuatorDelayAPI"
 
-_DRIVE_APIS = frozenset({_PD_API, _PID_API, _NEURAL_API, BAM_DRIVE_API})
-"""Drive schemas; Newton rejects an actuator prim with more than one."""
-
-_COMPONENT_APIS = _DRIVE_APIS | {_MAX_EFFORT_API, _DC_MOTOR_API, _POSITION_BASED_API, _DELAY_API}
-"""Actuator component schemas whose presence an actuator config decides."""
-
 _DEPRECATED_APIS = {"NewtonDCMotorClampingAPI": _DC_MOTOR_API}
 """Deprecated schemas and their replacements; authoring swaps them and keeps their authored values."""
-
-_KNOWN_ACTUATOR_APIS = (
-    _COMPONENT_APIS | _DEPRECATED_APIS.keys() | {"NewtonActuatorControlBaseAPI", "NewtonActuatorClampingBaseAPI"}
-)
-"""Every schema token a config can be authored next to; base APIs are built into the component schemas."""
 
 _FLOAT = Sdf.ValueTypeNames.Float
 _INT = Sdf.ValueTypeNames.Int
@@ -118,19 +106,36 @@ def _is_newton_native_actuator_cfg(cfg: ActuatorBaseCfg) -> bool:
 
 def validate_newton_native_actuator_cfgs(actuator_cfgs: dict[str, ActuatorBaseCfg]) -> None:
     """Reject explicit actuator configurations that Newton cannot author."""
+    from newton.actuators import ComponentKind, get_actuator_schemas  # noqa: PLC0415
+
     unsupported_groups = []
+    explicit_cfgs = {}
     for group_name, cfg in actuator_cfgs.items():
         try:
             is_implicit = _is_implicit_actuator_cfg(cfg)
         except ValueError:
             is_implicit = False
-        if not is_implicit and not _is_newton_native_actuator_cfg(cfg):
+        if is_implicit:
+            continue
+        if _is_newton_native_actuator_cfg(cfg):
+            explicit_cfgs[group_name] = cfg
+        else:
             unsupported_groups.append(f"'{group_name}' ({type(cfg).__name__})")
     if unsupported_groups:
         raise ValueError(
             "Newton-native actuator execution does not support "
             f"{', '.join(unsupported_groups)}. Disable 'use_newton_actuators' or use a supported actuator config."
         )
+    drives, known = set(get_actuator_schemas(kind=ComponentKind.CONTROL)), set(get_actuator_schemas())
+    for group_name, cfg in explicit_cfgs.items():
+        layout = _actuator_layout(cfg)
+        unregistered = ({layout.drive} - drives) | ({field.schema for field in layout.fields} - known)
+        if unregistered:
+            raise ValueError(
+                f"Actuator group '{group_name}' ({type(cfg).__name__}) uses schemas {sorted(unregistered)} that are"
+                " not registered with Newton. Register them with newton.actuators.register_actuator_component"
+                " before spawning assets."
+            )
 
 
 def resolve_per_dof(
@@ -308,7 +313,41 @@ class ActuatorLayout:
     """Drive schema; an existing prim is authored onto only when it has this drive."""
 
     fields: tuple[ActuatorField, ...]
-    """Attributes the config type can author; their schemas and the drive are all it keeps."""
+    """Attributes the config type can author; their schemas and the drive are all it keeps.
+
+    For schemas without a USD definition, declare shared properties here so they
+    remain protected when another component is removed.
+    """
+
+    def with_drive(self, drive: str) -> ActuatorLayout:
+        """Return a layout with a different drive schema, preserving its fields and defaults.
+
+        Fields owned by the old drive are retargeted to ``drive``. Fields of
+        other components, including their fallback callbacks, remain unchanged.
+
+        Args:
+            drive: Newton-registered API schema of the replacement drive.
+
+        Returns:
+            Copy of this layout with the drive and its field schemas replaced.
+        """
+        return replace(
+            self,
+            drive=drive,
+            fields=tuple(
+                replace(field, schema=drive) if field.schema == self.drive else field for field in self.fields
+            ),
+        )
+
+
+def _schema_property_names(schema: str) -> set[str] | None:
+    """Return a component's USD properties, or None when their ownership is unknown."""
+    definition = Usd.SchemaRegistry().FindAppliedAPIPrimDefinition(schema)
+    if definition is not None:
+        return set(definition.GetPropertyNames())
+    # Stock layouts also describe their properties when their USD plugin is unavailable.
+    names = {field.attr for layout in _ACTUATOR_LAYOUTS.values() for field in layout.fields if field.schema == schema}
+    return names or None
 
 
 def _author_group(
@@ -324,7 +363,10 @@ def _author_group(
     A value the config sets is authored. An unset value keeps the prim's opinion when the prim keeps
     that value's schema; otherwise it takes the field's default.
     """
+    from newton.actuators import ComponentKind, get_actuator_schemas  # noqa: PLC0415
+
     layout = _actuator_layout(cfg)
+    component_schemas = {schema for kind in ComponentKind for schema in get_actuator_schemas(kind=kind)}
     configured = {field.attr: field.configured(cfg, list(joints)) for field in layout.fields}
     allowed = {layout.drive, *(field.schema for field in layout.fields)}
     for joint_name, joint_prim in joints.items():
@@ -335,8 +377,23 @@ def _author_group(
         present = (applied - deprecated) | {_DEPRECATED_APIS[schema] for schema in deprecated}
         # A zero max_delay removes the delay component instead of authoring it.
         disabled = {_DELAY_API} if configured.get(_DELAY.attr, {}).get(joint_name) == 0 else set()
-        dropped = sorted((present & _COMPONENT_APIS) - allowed)
+        dropped = sorted((present & component_schemas) - allowed)
         remove = sorted({*dropped, *(present & disabled)})
+        unowned = [schema for schema in remove if _schema_property_names(schema) is None]
+        if unowned:
+            # Without a USD definition the component's properties cannot be told apart from the ones to keep.
+            prim, reason = None, f"removing {unowned} in place needs their USD schema definitions"
+            applied, present, deprecated, dropped, remove = set(), set(), set(), [], []
+        removed_properties, kept_properties = set(), set()
+        if remove:
+            for schema in remove:
+                removed_properties.update(_schema_property_names(schema))
+            kept_properties = {field.attr for field in layout.fields if field.schema not in disabled}
+            for schema in present - set(remove):
+                kept_properties.update(_schema_property_names(schema) or ())
+            definition = Usd.SchemaRegistry().FindConcretePrimDefinition(prim.GetTypeName())
+            if definition is not None:
+                kept_properties.update(definition.GetPropertyNames())
         values = []
         for field in layout.fields:
             value = configured[field.attr].get(joint_name)
@@ -375,18 +432,12 @@ def _author_group(
                 old_prim.SetActive(False)
         for schema in sorted({*remove, *deprecated} & applied):
             prim.RemoveAppliedSchema(schema)
-        if remove:
-            removed_attrs = {
-                field.attr
-                for known_layout in _ACTUATOR_LAYOUTS.values()
-                for field in known_layout.fields
-                if field.schema in remove
-            }
-            # Shared attributes, such as BAM's maxEffort, still belong to a retained component.
-            kept_attrs = {field.attr for field in layout.fields if field.schema not in disabled}
-            for name in sorted(removed_attrs - kept_attrs):
-                if (attr := prim.GetAttribute(name)) and attr.HasAuthoredValue():
-                    attr.Block()
+        for name in sorted(removed_properties - kept_properties):
+            prop = prim.GetProperty(name)
+            if isinstance(prop, Usd.Attribute) and prop.HasAuthoredValue():
+                prop.Block()
+            elif isinstance(prop, Usd.Relationship) and prop.HasAuthoredTargets():
+                prop.SetTargets([])
         for schema in dict.fromkeys([layout.drive, *(f.schema for f, _ in values)]):
             if schema not in applied:
                 prim.AddAppliedSchema(schema)
@@ -407,15 +458,17 @@ def _override_target(prims: list[Usd.Prim], drive: str) -> tuple[Usd.Prim | None
     Returns:
         The prim, or None with the reason it must be replaced (None when the joint has no actuator).
     """
+    from newton.actuators import ComponentKind, get_actuator_schemas  # noqa: PLC0415
+
     if not prims:
         return None, None
     if len(prims) > 1:
         return None, f"{len(prims)} actuator prims drive it"
     schemas = _applied_schemas(prims[0])
-    drives = schemas & _DRIVE_APIS
+    drives = schemas & set(get_actuator_schemas(kind=ComponentKind.CONTROL))
     if drives != {drive}:
         return None, f"their drive {sorted(drives)} is not {drive}"
-    unknown = schemas - _KNOWN_ACTUATOR_APIS
+    unknown = schemas - set(get_actuator_schemas())
     if unknown:
         return None, f"they apply schemas {sorted(unknown)} the configuration cannot keep"
     return prims[0], None
@@ -617,6 +670,14 @@ _ACTUATOR_LAYOUTS: dict[type, ActuatorLayout] = {
 
 def _actuator_layout(cfg: ActuatorBaseCfg) -> ActuatorLayout | None:
     """Return the Newton actuator layout of *cfg*'s type, or None if Newton cannot author it."""
+    layout = cfg.get_native_actuator_layout()
+    if layout is not None and not isinstance(layout, ActuatorLayout):
+        raise TypeError("get_native_actuator_layout() must return an ActuatorLayout or None.")
+    return layout
+
+
+def _builtin_actuator_layout(cfg: ActuatorBaseCfg) -> ActuatorLayout | None:
+    """Return the closest stock layout without calling the config's override."""
     return next((_ACTUATOR_LAYOUTS[cls] for cls in type(cfg).__mro__ if cls in _ACTUATOR_LAYOUTS), None)
 
 
