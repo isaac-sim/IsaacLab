@@ -611,6 +611,39 @@ Porting from Arena
      - :func:`~isaaclab_experimental.mdp2.compose`, and :func:`~isaaclab_experimental.mdp2.rename` for a part twice
 
 
+Scenes that carry their randomization
+-------------------------------------
+
+A USD scene can carry what varies in it as a randomization contract (``usd_randomizer.contract``): distributions,
+the operators that write their values to the scene, and conditions that every sample keeps, such as props placed on a
+table, apart, settled, and stable. :mod:`isaaclab_experimental.mdp2.contract` runs such a file in MDP2, so that teams
+share an environment's layout and its variation as one file, and each application samples it its own way.
+
+- :func:`~isaaclab_experimental.mdp2.contract.contract_scene` spawns the file in every environment, with each rigid
+  body under its default prim as an entity named after its path.
+- **Layouts** are solved offline by the contract's reference solver into a bank, with the record and receipt of
+  every row. :func:`~isaaclab_experimental.mdp2.contract.contract_task` makes its rows the shared reset states of a
+  :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states` event, ``contract_layout``, which draws one per reset
+  inside the CUDA graphs; ``mdp.get_reset_states(env.state, "events.contract_layout").pin(rows)`` sweeps chosen rows
+  in an evaluation. A bank of an earlier version of the contract is refused.
+- **Physical properties** that the contract's ``attribute`` operators write to rigid bodies, such as
+  ``physics:mass``, are drawn per world with the contract's keyed draws at startup: world ``i`` gets what any executor
+  of the contract draws for environment ``i``.
+
+The reference solver runs in usd-randomizer's own environment (``usd-randomizer[settle]``); Isaac Lab needs only
+``usd_randomizer.contract``:
+
+.. code-block:: bash
+
+   <usd-randomizer venv>/bin/python scripts/tools/contract_bank.py tabletop.usda --rows 64
+   uv run python scripts/reinforcement_learning/train.py --rl_library rsl_rl \
+       --task Isaac-Contract-Tabletop-Franka-MDP2 physics=newton_mjwarp
+
+``Isaac-Contract-Tabletop-Franka-MDP2`` takes its table, props, and their randomization from ``tabletop.usda``, and
+its robot and MDP from Isaac Lab. Changing the mass range in the file changes the environment without a code change;
+changing the layout needs the bank solved again.
+
+
 Limitations
 -----------
 
