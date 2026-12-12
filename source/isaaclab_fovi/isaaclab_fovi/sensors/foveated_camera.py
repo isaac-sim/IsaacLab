@@ -31,6 +31,7 @@ from .gaze_kernels import (
     apply_gaze_indexed_kernel,
     apply_gaze_kernel,
     camera_params,
+    hold_gaze_kernel,
     publish_grid_kernel,
     record_launch,
     sensor_visibility_kernel,
@@ -113,6 +114,8 @@ class FoveatedCamera(Camera):
     """How many times :meth:`set_gaze_angles` has been called, so a gaze action can tell another caller's writes."""
     _renders_switchable_rays: ClassVar[bool] = False
     """Whether the renderer traces rays the camera can replace while it runs, as :meth:`set_cmf_a` needs."""
+    _holds_gaze: bool = False
+    """Whether pose updates hold the world line of sight of the last gaze write; see :attr:`holds_gaze`."""
 
     def __new__(cls, cfg: FoveatedCameraCfg, *args, **kwargs):
         """Create the implementation that matches the configured renderer.
@@ -216,6 +219,26 @@ class FoveatedCamera(Camera):
         return self._gaze_pose_reads_angles
 
     @property
+    def holds_gaze(self) -> bool:
+        """Whether each pose update re-aims the stored gaze at the world line of sight of the last
+        :meth:`set_gaze_angles`, so a mount turning between writes does not carry the gaze with it. Hybrid gaze sets it.
+
+        Raises:
+            NotImplementedError: Set to True on Isaac RTX, which writes the gaze into its camera prims instead.
+        """
+        return self._holds_gaze
+
+    @holds_gaze.setter
+    def holds_gaze(self, hold: bool) -> None:
+        if hold and not self._gaze_pose_reads_angles:
+            raise NotImplementedError(
+                "Isaac RTX writes the gaze into its camera prims when it is set, so its pose updates cannot hold it."
+            )
+        self._holds_gaze = bool(hold)
+        if not hold and self._gaze_angles is not None:
+            self._held_sight_valid.torch.zero_()
+
+    @property
     def gaze_angles(self) -> ProxyArray:
         """The camera's stored gaze angles [deg], shape (num_envs,) of ``vec2f`` (Torch view (num_envs, 2)).
 
@@ -307,7 +330,8 @@ class FoveatedCamera(Camera):
         """Turn the retina to (tilt, pan) [deg] from the physical camera's optical axis.
 
         Positive tilt looks up and positive pan looks left. Zero looks along the
-        optical axis.
+        optical axis. A camera that :attr:`holds_gaze` then keeps the world line of sight these angles give through its
+        mount as it stands now.
 
         Args:
             angles_deg: Gaze angles for every environment [deg], shape (num_envs, 2).
@@ -319,6 +343,8 @@ class FoveatedCamera(Camera):
         stored = self._gaze_angles is not None and angles_deg is self._gaze_angles.torch
         if stored and self.turns_pose_by_gaze:
             # The next pose update reads the stored angles; nothing has to happen now.
+            if self._holds_gaze:
+                self._hold_line_of_sight()
             return
         count = self._view.count
         if tuple(angles_deg.shape) != (count, 2):
@@ -338,6 +364,25 @@ class FoveatedCamera(Camera):
             )
         self._set_gaze_launch.launch(warp_stream(gaze.device))
         self._gaze_written = True
+        if self._holds_gaze:
+            self._hold_line_of_sight()
+
+    def _hold_line_of_sight(self) -> None:
+        """Record the stored gaze's world line of sight through the mount as it stands now, which each pose update
+        then holds."""
+        valid = self._held_sight_valid
+        # The pose read must not re-aim the gaze just written at the line of sight it replaces.
+        valid.torch.zero_()
+        mount = self.update_mount()
+        if self._hold_launch is None:
+            self._hold_launch = record_launch(
+                hold_gaze_kernel,
+                self._view.count,
+                [self._gaze_angles, mount, self._mask_frame],
+                [self._held_sight, valid],
+                self._gaze_angles.torch.device,
+            )
+        self._hold_launch.launch(warp_stream(self._gaze_angles.torch.device))
 
     def ungazed_quat_w_ros(self) -> torch.Tensor:
         """World orientation (x, y, z, w) of the physical camera now, before the gaze turns it, ROS convention, shape
@@ -533,6 +578,10 @@ class FoveatedCamera(Camera):
         mount = self._data.quat_w_ros.torch.clone()
         self._mount_quat_ros = ProxyArray(wp.from_torch(mount, dtype=wp.quatf))
         self._gaze_angles_key = None
+        # The world line of sight a holding camera keeps (ROS world directions), once valid.
+        self._held_sight = ProxyArray(wp.zeros(count, dtype=wp.vec3f, device=device))
+        self._held_sight_valid = ProxyArray(wp.zeros(count, dtype=wp.int32, device=device))
+        self._hold_launch: wp.Launch | None = None
         self._gaze_pose_launches: dict[str, tuple[wp.Launch, tuple]] = {}
         self._gaze_no_mask = wp.zeros(1, dtype=wp.bool, device=device)
 
@@ -554,12 +603,13 @@ class FoveatedCamera(Camera):
     def _apply_gaze_pose(
         self, env_ids: Sequence[int] | wp.array | None = None, env_mask: wp.array | None = None
     ) -> None:
-        """Turn the camera's world orientation by the stored gaze, and record the gaze rotations and the mount."""
+        """Turn the camera's world orientation by the stored gaze, and record the gaze rotations and the mount. A
+        camera that holds its line of sight re-aims the stored gaze at it first."""
         if self._gaze_angles is None:
             return
         orientation = self._data.quat_w_world.warp
         device = self._gaze_angles.torch.device
-        frames = (self._gaze_angles, *self._gaze_frames)
+        frames = (self._gaze_angles, *self._gaze_frames, self._mask_frame, self._held_sight, self._held_sight_valid)
         outputs = [orientation, self._gaze_rotation, self._mount_quat_ros]
         indexed = env_ids is not None and env_mask is None
         if indexed:

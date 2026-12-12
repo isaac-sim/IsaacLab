@@ -400,6 +400,12 @@ class BinocularGazeAction(ActionTerm):
             # Indexing the selected joints copies them, so the targets own their storage.
             self._targets = ProxyArray(wp.from_torch(self.rig.data.default_joint_pos.torch[:, self._joint_ids]))
         self._joints = wp.vec2i(*self._joint_ids)
+        if self._mode_code == HYBRID:
+            # The head keeps turning through each step's physics; each eye holds its line of sight against it until
+            # the next step re-aims the version, where its renderer can.
+            for eye in (left, right):
+                if eye.turns_pose_by_gaze:
+                    eye.holds_gaze = True
         self.reset()
 
     @property

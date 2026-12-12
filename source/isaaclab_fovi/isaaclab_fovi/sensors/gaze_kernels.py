@@ -165,6 +165,36 @@ def gaze_pose(
     return wp.normalize(orientation * (to_opengl * wp.quat_from_matrix(relative) * to_world))
 
 
+@wp.func
+def line_of_sight(angles_deg: wp.vec2f, frame: wp.mat33f) -> wp.vec3f:
+    """The physical camera's ROS-frame direction of the gaze (tilt, pan) [deg]; ``frame`` is the mount roll."""
+    return frame * gaze_rotation(angles_deg) * wp.vec3f(0.0, 0.0, 1.0)
+
+
+@wp.func
+def gaze_of_sight(direction: wp.vec3f, frame: wp.mat33f) -> wp.vec2f:
+    """The gaze (tilt, pan) [deg] whose line of sight is a ROS-frame direction, the inverse of
+    :func:`line_of_sight`."""
+    d = wp.transpose(frame) * wp.normalize(direction)
+    tilt = wp.atan2(-d[1], wp.sqrt(d[0] * d[0] + d[2] * d[2]))
+    pan = wp.atan2(-d[0], d[2])
+    return wp.vec2f(tilt, pan) / wp.float32(DEG_TO_RAD)
+
+
+@wp.kernel(enable_backward=False)
+def hold_gaze_kernel(
+    angles_deg: wp.array(dtype=wp.vec2f),
+    mount: wp.array(dtype=wp.quatf),
+    frame: wp.mat33f,
+    held: wp.array(dtype=wp.vec3f),
+    held_valid: wp.array(dtype=wp.int32),
+):
+    """Record each camera's world line of sight (ROS world direction) through its mount, for pose updates to hold."""
+    i = wp.tid()
+    held[i] = wp.quat_rotate(mount[i], line_of_sight(angles_deg[i], frame))
+    held_valid[i] = 1
+
+
 @wp.kernel(enable_backward=False)
 def set_gaze_kernel(
     angles_deg: wp.array(dtype=wp.vec2f),
@@ -181,17 +211,30 @@ def set_gaze_kernel(
 @wp.func
 def turn_pose(
     i: wp.int32,
-    gaze: wp.mat33f,
+    angles_deg: wp.array(dtype=wp.vec2f),
     basis: wp.mat33f,
     to_opengl: wp.quatf,
     to_world: wp.quatf,
     to_ros: wp.quatf,
+    frame: wp.mat33f,
+    held: wp.array(dtype=wp.vec3f),
+    held_valid: wp.array(dtype=wp.int32),
     orientation: wp.array(dtype=wp.quatf),
+    rotation: wp.array(dtype=wp.mat33f),
     mount: wp.array(dtype=wp.quatf),
 ):
-    """Record camera ``i``'s mount in the ROS convention, then turn its world orientation by its gaze."""
+    """Record camera ``i``'s mount in the ROS convention, then turn its world orientation by its gaze.
+
+    A camera that holds a line of sight (``held_valid``) first re-aims its stored gaze at it through the mount as it
+    now stands, so the line of sight stays put while the mount turns.
+    """
     base = orientation[i]
-    mount[i] = wp.normalize(base * to_ros)
+    current = wp.normalize(base * to_ros)
+    mount[i] = current
+    if held_valid[i] != 0:
+        angles_deg[i] = gaze_of_sight(wp.quat_rotate_inv(current, held[i]), frame)
+    gaze = gaze_rotation(angles_deg[i])
+    rotation[i] = gaze
     orientation[i] = gaze_pose(base, gaze, basis, to_opengl, to_world)
 
 
@@ -202,6 +245,9 @@ def apply_gaze_kernel(
     to_opengl: wp.quatf,
     to_world: wp.quatf,
     to_ros: wp.quatf,
+    frame: wp.mat33f,
+    held: wp.array(dtype=wp.vec3f),
+    held_valid: wp.array(dtype=wp.int32),
     mask: wp.array(dtype=wp.bool),
     use_mask: wp.int32,
     orientation: wp.array(dtype=wp.quatf),
@@ -209,12 +255,13 @@ def apply_gaze_kernel(
     mount: wp.array(dtype=wp.quatf),
 ):
     """Turn each camera's world orientation by its gaze, or only the masked ones, and record their mounts and gaze
-    rotations; every other camera keeps the rotation its pose was turned by."""
+    rotations; every other camera keeps the rotation its pose was turned by. Cameras holding a line of sight re-aim
+    their stored gaze at it first."""
     i = wp.tid()
     if use_mask == 0 or mask[i]:
-        gaze = gaze_rotation(angles_deg[i])
-        rotation[i] = gaze
-        turn_pose(i, gaze, basis, to_opengl, to_world, to_ros, orientation, mount)
+        turn_pose(
+            i, angles_deg, basis, to_opengl, to_world, to_ros, frame, held, held_valid, orientation, rotation, mount
+        )
 
 
 @wp.kernel(enable_backward=False)
@@ -224,16 +271,18 @@ def apply_gaze_indexed_kernel(
     to_opengl: wp.quatf,
     to_world: wp.quatf,
     to_ros: wp.quatf,
+    frame: wp.mat33f,
+    held: wp.array(dtype=wp.vec3f),
+    held_valid: wp.array(dtype=wp.int32),
     indices: wp.array(dtype=wp.int32),
     orientation: wp.array(dtype=wp.quatf),
     rotation: wp.array(dtype=wp.mat33f),
     mount: wp.array(dtype=wp.quatf),
 ):
-    """Turn the indexed cameras' world orientations by their gaze, and record their mounts and gaze rotations."""
+    """Turn the indexed cameras' world orientations by their gaze, and record their mounts and gaze rotations.
+    Cameras holding a line of sight re-aim their stored gaze at it first."""
     i = indices[wp.tid()]
-    gaze = gaze_rotation(angles_deg[i])
-    rotation[i] = gaze
-    turn_pose(i, gaze, basis, to_opengl, to_world, to_ros, orientation, mount)
+    turn_pose(i, angles_deg, basis, to_opengl, to_world, to_ros, frame, held, held_valid, orientation, rotation, mount)
 
 
 @wp.func
