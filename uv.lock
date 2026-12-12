@@ -1293,7 +1293,7 @@ wheels = [
 
 [[package]]
 name = "fovi"
-version = "2.7.0"
+version = "2.7.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cupy-cuda12x" },
@@ -1308,9 +1308,9 @@ dependencies = [
     { name = "trimesh" },
     { name = "warp-lang" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b8/0f/787082f650d1ae57a420b868edb4e25953eadc569793003fe5257848b674/fovi-2.7.0.tar.gz", hash = "sha256:506faffe547f31db4a4e4ea24b124d918ad8fc7fc2cdcab6822f6f960b75b74a", size = 67610838, upload-time = "2026-11-23T22:02:14.2Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5c/65/53a337dfd689ef8ced6ece04246146596018be8f26aff61e2efaf18f997a/fovi-2.7.1.tar.gz", hash = "sha256:eed98c148092a7771bd6b1f9de98fa83c6e3e5d8c22dbe6e827431390cba87a9", size = 67617290, upload-time = "2026-12-12T00:44:16.534Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/02/e8/70ec00f724b8df673c5b50eb3e9f3de729f09aa4fb5e71caa1cd642fcd50/fovi-2.7.0-py3-none-any.whl", hash = "sha256:46ec4c489af8925bdcf2dc4017847f1cfa34b6eb0ad5378771ba105a451278ec", size = 330543, upload-time = "2026-11-23T22:02:10.796Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/46/a44f92792f4b0bbbce6123d051d9c5cbbe72824b5a6418da8b79acbdfdaf/fovi-2.7.1-py3-none-any.whl", hash = "sha256:cb66cfc794e447e8b56505442aeac1042e5b43320461c4880e5aa256b47b4fb0", size = 334898, upload-time = "2026-12-12T00:44:13.446Z" },
 ]
 
 [[package]]
@@ -2097,7 +2097,7 @@ requires-dist = [
     { name = "fast-simplification", specifier = ">=0.1.11" },
     { name = "filelock" },
     { name = "flaky", marker = "extra == 'test'" },
-    { name = "fovi", marker = "extra == 'fovi'", specifier = ">=2.7" },
+    { name = "fovi", marker = "extra == 'fovi'", specifier = ">=2.7.1" },
     { name = "gitpython", specifier = ">=3.2.1" },
     { name = "gym", marker = "extra == 'rl-games'" },
     { name = "gymnasium", specifier = ">=1.2.0" },

@@ -238,7 +238,7 @@ leapp = [
 # Foveated camera sensors.
 fovi = [
     "isaaclab-fovi",
-    "fovi>=2.7",
+    "fovi>=2.7.1",
 ]
 all = [
     "isaaclab-dev[sb3,skrl,rl-games,rsl-rl,viser,rerun,ov]",
