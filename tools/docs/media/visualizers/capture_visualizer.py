@@ -1646,7 +1646,7 @@ def _main_showcase(num_envs: int = 512, skip: list[str] | None = None) -> None:
 # Streaming: Newton GL + Galbot (standalone worker -- never goes through play.py)
 # ---------------------------------------------------------------------------
 
-_STREAMING_NEWTON_GL_TASK = "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor"
+_STREAMING_NEWTON_GL_TASK = "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position"
 _STREAMING_NEWTON_GL_NUM_ENVS = 25
 _STREAMING_NEWTON_GL_STREAMING_ENVS = 12
 _STREAMING_NEWTON_GL_PANEL_KEY = "Streaming View"
