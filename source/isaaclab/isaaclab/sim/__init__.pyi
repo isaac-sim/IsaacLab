@@ -9,6 +9,8 @@ __all__ = [
     "build_simulation_context",
     "AssetConverterBase",
     "AssetConverterBaseCfg",
+    "MeshConverter",
+    "MeshConverterCfg",
     "MjcfConverter",
     "MjcfConverterCfg",
     "UrdfConverter",
@@ -235,6 +237,8 @@ __all__ = [
 from .converters import (
     AssetConverterBase,
     AssetConverterBaseCfg,
+    MeshConverter,
+    MeshConverterCfg,
     MjcfConverter,
     MjcfConverterCfg,
     UrdfConverter,

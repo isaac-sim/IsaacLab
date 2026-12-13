@@ -5,10 +5,11 @@ Importing a New Asset
 
 .. currentmodule:: isaaclab
 
-Convert robot descriptions to USD before using them as Isaac Lab assets.
+Convert robot descriptions and meshes to USD before using them as Isaac Lab assets.
 The available importers cover:
 
 * **URDF** and **MJCF** robot descriptions.
+* **Meshes** in formats that trimesh reads, such as OBJ, STL, PLY and glTF.
 
 Use the standalone URDF and MJCF importers for the command-line workflows below. Conversion
 and previews in the Newton or Viser visualizer do not require Isaac Sim.
@@ -445,6 +446,75 @@ author placeholder drives independently of an Isaac Lab actuator configuration.
 When enabled, it assigns a minimal placeholder stiffness (``1e-3``) to zero-gain
 drives before simulation startup so that every drive exists in the imported
 model.
+
+Using Mesh Importer
+-------------------
+
+The ``convert_mesh.py`` tool converts a triangle mesh into a USD asset. Internally, it creates a
+:class:`~sim.converters.MeshConverterCfg` and passes it to :class:`~sim.converters.MeshConverter`, which reads
+the mesh with trimesh and writes the geometry, display colors and the configured physics properties. Since a mesh
+file carries no physics information, the configuration accepts physics properties such as mass and collision
+approximation. The converter writes vertex and face colors as display colors. It binds USD preview materials
+for diffuse colors, base color textures, roughness and metallic factors. Keep the generated ``textures``
+directory with the USD when moving the asset. Normal maps, transparency, custom shaders and FBX files are
+not supported.
+
+Example Usage
+~~~~~~~~~~~~~
+
+We use an OBJ file of a cube to demonstrate the usage of the mesh converter. The following shows
+the steps to clone the repository and run the converter:
+
+.. tab-set::
+   :sync-group: os
+
+   .. tab-item:: :icon:`fa-brands fa-linux` Linux
+      :sync: linux
+
+      .. code-block:: bash
+
+         # clone a repository with mesh files
+         git clone https://github.com/NVIDIA-Omniverse/IsaacGymEnvs.git
+
+         # go to top of the Isaac Lab repository
+         cd IsaacLab
+         # run the converter
+         uv run isaaclab -p scripts/tools/convert_mesh.py \
+           ../IsaacGymEnvs/assets/trifinger/objects/meshes/cube_multicolor.obj \
+           source/isaaclab_assets/data/Props/CubeMultiColor/cube_multicolor.usd \
+           --make-instanceable \
+           --collision-approximation convexDecomposition \
+           --mass 1.0 \
+           --viz newton
+
+   .. tab-item:: :icon:`fa-brands fa-windows` Windows
+      :sync: windows
+
+      .. code-block:: batch
+
+         :: clone a repository with mesh files
+         git clone https://github.com/NVIDIA-Omniverse/IsaacGymEnvs.git
+
+         :: go to top of the Isaac Lab repository
+         cd IsaacLab
+         :: run the converter
+         uv run isaaclab -p scripts\tools\convert_mesh.py ^
+           ..\IsaacGymEnvs\assets\trifinger\objects\meshes\cube_multicolor.obj ^
+           source\isaaclab_assets\data\Props\CubeMultiColor\cube_multicolor.usd ^
+           --make-instanceable ^
+           --collision-approximation convexDecomposition ^
+           --mass 1.0 ^
+           --viz newton
+
+The command writes the converted USD and its
+instanceable mesh payload under ``source/isaaclab_assets/data/Props/CubeMultiColor/`` and opens
+the Newton visualizer. Omit ``--viz newton`` to convert without opening a preview.
+
+* If you do not set the ``--mass`` flag, then no rigid body properties will be added to the asset.
+  It will be imported as a static asset.
+* Set ``--collision-approximation none`` to omit collider properties. The default is
+  ``convexDecomposition``, so omitting this flag still creates collision geometry.
+
 
 .. _instanceable: https://openusd.org/dev/api/_usd__page__scenegraph_instancing.html
 .. _documentation: https://docs.isaacsim.omniverse.nvidia.com/latest/isaac_lab_tutorials/tutorial_instanceable_assets.html

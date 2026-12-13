@@ -6,8 +6,11 @@
 import os
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+import trimesh
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
+from PIL import Image
 
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
 
@@ -158,6 +161,61 @@ def test_spawn_mesh_from_triangle_data(sim):
     assert mesh_prim.HasAPI(UsdPhysics.CollisionAPI)
     assert UsdPhysics.MeshCollisionAPI(mesh_prim).GetApproximationAttr().Get() == "convexHull"
     assert list(UsdGeom.Mesh(mesh_prim).GetDisplayColorAttr().Get()[0]) == [1.0, 0.0, 0.0]
+
+
+@pytest.mark.isaacsim_ci
+def test_spawn_mesh_from_file(sim, tmp_path):
+    """Test that a mesh file with two placed parts is converted into one colored, collidable rigid body."""
+    scene = trimesh.Scene()
+    red_box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
+    red_box.visual.vertex_colors = (255, 0, 0, 255)
+    scene.add_geometry(red_box)
+    # glTF stores the texture as a PBR base color
+    blue_box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
+    # A detail away from the vertices must survive conversion, even when every vertex samples blue.
+    image = Image.new("RGB", (5, 5), (0, 0, 255))
+    image.putpixel((2, 2), (0, 255, 0))
+    uv = blue_box.vertices[:, :2] + 0.5
+    blue_box.visual = trimesh.visual.TextureVisuals(uv=uv, image=image)
+    scene.add_geometry(blue_box, transform=trimesh.transformations.translation_matrix((2.0, 0.0, 0.0)))
+    mesh_path = str(tmp_path / "two_boxes.glb")
+    scene.export(mesh_path)
+
+    cfg = sim_utils.MeshFileCfg(
+        mesh=mesh_path,
+        rigid_props=[sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True)],
+        mass_props=[sim_utils.MassCfg(mass=2.0)],
+        **_CONVEX_HULL_COLLIDER,
+    )
+    prim = cfg.func("/World/Object", cfg)
+
+    assert prim.HasAPI(UsdPhysics.RigidBodyAPI)
+    assert UsdPhysics.MassAPI(prim).GetMassAttr().Get() == pytest.approx(2.0)
+    meshes = [p for p in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()) if p.IsA(UsdGeom.Mesh)]
+    assert len(meshes) == 1
+    mesh = UsdGeom.Mesh(meshes[0])
+    # both boxes are merged, with the second one's placement baked into its points
+    assert len(mesh.GetPointsAttr().Get()) == 16
+    assert [list(corner) for corner in mesh.GetExtentAttr().Get()] == [[-0.5, -0.5, -0.5], [2.5, 0.5, 0.5]]
+    assert {tuple(color) for color in mesh.GetDisplayColorAttr().Get()} == {(1.0, 0.0, 0.0), (0.0, 0.0, 1.0)}
+
+    (subset,) = UsdShade.MaterialBindingAPI(mesh).GetMaterialBindSubsets()
+    material, _ = UsdShade.MaterialBindingAPI(subset).ComputeBoundMaterial()
+    surface, _, _ = material.ComputeSurfaceSource()
+    assert surface.GetIdAttr().Get() == "UsdPreviewSurface"
+    sampler, _, _ = surface.GetInput("diffuseColor").GetConnectedSource()
+    reader, _, _ = sampler.GetInput("st").GetConnectedSource()
+    st = UsdGeom.PrimvarsAPI(mesh).GetPrimvar(reader.GetInput("varname").Get())
+    assert st.GetInterpolation() == UsdGeom.Tokens.vertex
+    # The textured subset must refer to the translated box in the merged mesh.
+    indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)[subset.GetIndicesAttr().Get()]
+    points = np.asarray(mesh.GetPointsAttr().Get())[indices]
+    np.testing.assert_allclose(np.asarray(st.Get())[indices], points[..., :2] - [1.5, -0.5])
+    with Image.open(sampler.GetInput("file").Get().resolvedPath) as texture:
+        np.testing.assert_array_equal(np.asarray(texture.convert("RGB")), np.asarray(image))
+
+    assert meshes[0].HasAPI(UsdPhysics.CollisionAPI)
+    assert UsdPhysics.MeshCollisionAPI(meshes[0]).GetApproximationAttr().Get() == "convexHull"
 
 
 @pytest.mark.isaacsim_ci

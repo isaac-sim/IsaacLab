@@ -3649,7 +3649,6 @@ Isaac Sim and Kit have been removed. ``isaaclab_isaacsim`` stays installed as an
 * The RMPflow controller and ``RMPFlowActionCfg``; use :class:`~isaaclab.controllers.DifferentialIKControllerCfg`
 * USD-to-URDF conversion in Pink IK (``PinkIKControllerCfg.usd_path`` and ``urdf_output_dir``); set
   ``PinkIKControllerCfg.urdf_path``
-* ``MeshConverter`` and ``MeshConverterCfg``; use the URDF or MJCF converter, or pass a triangle mesh
 * The Kit extension helpers ``enable_extension``, ``disable_extension`` and ``get_extension_path``, and
   ``get_isaac_sim_version``
 * The Replicator events ``randomize_visual_texture_material`` and ``randomize_visual_color``

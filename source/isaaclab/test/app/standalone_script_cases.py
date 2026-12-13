@@ -34,6 +34,7 @@ SCRIPT_ROOTS = (EXAMPLE_ROOT, ROOT / "scripts" / "tutorials")
 EXTRA_SCRIPTS = (
     ROOT / "scripts" / "tools" / "convert_urdf.py",
     ROOT / "scripts" / "tools" / "convert_mjcf.py",
+    ROOT / "scripts" / "tools" / "convert_mesh.py",
 )
 VISUALIZERS = (None, "newton", "rerun", "viser")
 """Visualizer selections of the launch matrix; None launches without ``--viz``."""
@@ -358,6 +359,16 @@ OVERRIDES = {
         readiness_pattern=r"Generated USD file:",
         skip_reason=_CONVERTER_SKIP_REASON,
         fixed_physics_backend="newton_mjwarp",
+    ),
+    "scripts/tools/convert_mesh.py": ScriptOverride(
+        args=(
+            str(ROOT / "source" / "isaaclab" / "test" / "sim" / "meshes" / "tetrahedron.obj"),
+            str(Path(tempfile.gettempdir()) / "isaaclab_converter_smoke" / "mesh" / "tetrahedron.usd"),
+            "--mass",
+            "1.0",
+        ),
+        readiness_pattern=r"Generated USD file:",
+        fixed_physics_backend="ovphysx",
     ),
     "scripts/tutorials/00_sim/create_empty.py": ScriptOverride(
         fixed_physics_backend="ovphysx", visualizers=(None, "newton")

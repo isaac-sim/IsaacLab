@@ -12,7 +12,8 @@ sub-classes of the :class:`AssetConverterBase` class.
 The following converters are currently supported:
 
 * :class:`UrdfConverter`: Converts a URDF file into a USD file.
-* :class:`MjcfConverter`: Converts a MJCF file into a USD file.
+* :class:`MjcfConverter`: Converts an MJCF file into a USD file.
+* :class:`MeshConverter`: Converts a triangle mesh file into a USD file with trimesh.
 
 """
 

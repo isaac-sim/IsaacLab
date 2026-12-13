@@ -9,6 +9,8 @@
 
     AssetConverterBase
     AssetConverterBaseCfg
+    MeshConverter
+    MeshConverterCfg
     UrdfConverter
     UrdfConverterCfg
     MjcfConverter
@@ -23,6 +25,21 @@ Asset Converter Base
 .. autoclass:: AssetConverterBaseCfg
     :members:
     :exclude-members: __init__
+
+Mesh Converter
+--------------
+
+.. autoclass:: MeshConverter
+    :members:
+    :inherited-members:
+    :show-inheritance:
+
+.. autoclass:: MeshConverterCfg
+    :members:
+    :inherited-members:
+    :show-inheritance:
+    :exclude-members: __init__, PhysicsVariant
+
 
 URDF Converter
 --------------
