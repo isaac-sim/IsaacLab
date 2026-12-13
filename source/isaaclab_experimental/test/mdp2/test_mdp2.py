@@ -2023,8 +2023,7 @@ def test_compose_merges_tasks_in_order():
 
 
 def test_tasks_bring_scene_entities():
-    """The scene entities that parts bring merge as uses do, take the names that rename gives, and subtasks bring
-    theirs; two parts that bring one entity conflict."""
+    """Scene entities merge like uses, follow rename, come from subtasks too, and conflict by name."""
     from isaaclab_experimental.mdp2.config import scene_entities
 
     table, mug, other_mug = object(), object(), object()

@@ -85,7 +85,6 @@ class MDP2Env:
         # Terms read sensor data in kernels, so sensors refresh every step rather than when their data is read. A
         # shallow copy keeps the entities that were added to the config as attributes, and the caller's config.
         scene_cfg = copy.copy(cfg.scene)
-        # The entities that the task brings, such as the objects of a USD layout, after those of the scene config.
         for name, entity in scene_entities(cfg.task).items():
             if getattr(scene_cfg, name, None) is not None:
                 raise ValueError(f"The task brings the scene entity '{name}', which the scene config also defines.")

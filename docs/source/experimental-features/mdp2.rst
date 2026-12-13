@@ -614,16 +614,12 @@ Porting from Arena
 USD layouts
 -----------
 
-A USD layout is a file whose rigid bodies are the objects a task acts on, such as props on a table, and that may hold
-a randomization contract (``usd_randomizer.contract``) stating how they vary: where its operators place them, the
-conditions every layout keeps, such as resting on the table, apart, settled and stable, and the values of their
-physical properties. Teams share an environment's layout and its variation as one file, and each application samples
-it its own way.
-
-:func:`~isaaclab_experimental.mdp2.usd_layout.usd_layout` returns a task part that brings the file into every world,
-with an entity per rigid body named after its path below the default prim (``Shelf/Mug`` is ``Shelf_Mug``). Task
-parts may bring scene entities, ``TaskCfg.scene``, which :func:`~isaaclab_experimental.mdp2.compose` merges as it
-merges uses, so a layout composes with any task written for generic entity names, bound with
+A USD layout is a file whose rigid bodies are the objects a task acts on, optionally with a randomization contract
+(``usd_randomizer``) that says how they vary: where they are placed, the conditions every layout keeps, such as
+settled and stable, and their masses. :func:`~isaaclab_experimental.mdp2.usd_layout.usd_layout` returns a task part
+that brings the file into every world, with an entity per rigid body named by its path (``Shelf/Mug`` is
+``Shelf_Mug``). Task parts may bring scene entities (``TaskCfg.scene``), which
+:func:`~isaaclab_experimental.mdp2.compose` merges as it merges uses, so a layout binds to any task with
 :func:`~isaaclab_experimental.mdp2.rename`:
 
 .. code-block:: python
@@ -632,23 +628,16 @@ merges uses, so a layout composes with any task written for generic entity names
 
    TASK = mdp2.compose(usd_layout("/data/kitchen.usda"), mdp2.rename(REACH_OBJECT, object="Shelf_Mug"))
 
-What the contract varies runs by what each sample changes, not by operator type, so any operator works:
+What runs depends on what the contract's samples change, not on operator types:
 
-- **Poses of rigid bodies**, whichever operators wrote them: at startup, the contract's reference solver
-  (``usd_randomizer.solver``) solves ``num_layouts`` layouts in which every required condition holds, and caches them
-  under ``~/.cache/isaaclab/usd_layouts`` by the digests of the contract and the scene, so an edited file is solved
-  again and an unchanged one is not. They are the shared reset states of the ``layout`` event, a
-  :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states`: every reset draws one inside the step's CUDA graph,
-  and ``mdp.get_reset_states(env.state, "events.layout")`` pins chosen layouts in an evaluation. Bodies that the contract does not move return to their
-  authored pose, as all of them do in a file without a contract.
-- **Physical properties** that ``attribute`` operators write to rigid bodies (``physics:mass``) are drawn per world at
-  startup with the contract's keyed draws: world ``i`` gets what any executor of the contract draws for environment
-  ``i``.
-- Anything else a sample changes, such as a static prim's pose, an asset, a variant, presence or a material, would need
-  different prims per world; the solve reports it as not replayed.
+- **Body poses** are solved at startup by the contract's reference solver, cached in ``~/.cache/isaaclab/usd_layouts``
+  until the file changes, and become the shared reset states of the ``layout`` event, a
+  :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states`. Without a contract, bodies reset to their authored poses.
+- **Masses** are drawn per world at startup with the contract's keyed draws.
+- Any other change is logged and left as authored.
 
-Solving needs ``usd-randomizer`` with its solver, and Newton for contracts that settle or check stability, all in Isaac
-Lab's environment. A file must be Z-up and in meters.
+Solving needs ``usd-randomizer`` with its solver, and Newton for contracts that settle or check stability. Files must
+be Z-up and in meters.
 
 
 Limitations
