@@ -184,9 +184,11 @@ class VisuoTactileSensor(SensorBase):
         super()._initialize_impl()
         self._invalidate_buffers(self._ALL_ENV_MASK)
 
-        # The tactile model queries signed distance fields, which only OVPhysX provides.
-        if not hasattr(self._backend_manager, "get_physx_instance"):
-            raise RuntimeError(f"VisuoTactileSensor needs OVPhysX physics; got {type(self._backend_manager).__name__}.")
+        if self._backend_manager.backend_name != "ovphysx":
+            raise RuntimeError(
+                "VisuoTactileSensor queries the contact object's signed distance field, which only OVPhysX provides;"
+                f" set the simulation physics to OvPhysxCfg (got '{self._backend_manager.backend_name}')."
+            )
         self._physics_sim_view = OvPhysxTactileSimView(self._backend_manager.get_physx_instance(), self._device)
 
         # Initialize camera-based tactile sensing

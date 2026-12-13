@@ -9,8 +9,8 @@ The sensor reads body poses, centers of mass and velocities through ``create_rig
 the contact object's signed distance field through ``create_sdf_shape_view``. OVPhysX has no simulation
 view object, so :class:`OvPhysxTactileSimView` provides those two factories on top of
 :class:`~isaaclab_ov.sim.views.OvPhysxView` and :meth:`ovphysx.PhysX.evaluate_sdf_shapes`, with the same
-array layouts: poses and centers of mass as ``(N, 7)`` ``[x, y, z, qx, qy, qz, qw]``, velocities as
-``(N, 6)`` ``[linear, angular]`` and SDF samples as ``(N, Q, 4)`` ``[grad_x, grad_y, grad_z, distance]``.
+array layouts: poses and centers of mass as ``wp.transformf`` ``[x, y, z, qx, qy, qz, qw]``, velocities as
+``wp.spatial_vectorf`` ``[linear, angular]`` and SDF samples as ``(N, Q, 4)`` ``[grad_x, grad_y, grad_z, distance]``.
 """
 
 from __future__ import annotations
@@ -27,16 +27,21 @@ class _OvPhysxRigidBodyView:
         from isaaclab_ov.sim.views import OvPhysxView
 
         self._view = OvPhysxView(physx, pattern, device)
+        # Per-step reads fill these buffers, allocated on the first read.
+        self._poses: wp.array | None = None
+        self._velocities: wp.array | None = None
 
     def get_transforms(self) -> wp.array:
-        return self._view.get_attribute("rigid_body_pose")
+        self._poses = self._view.get_attribute("rigid_body_pose", out=self._poses)
+        return self._poses
 
     def get_coms(self) -> wp.array:
         # A body property: OVPhysX serves it from host memory, and the sensor moves it to its device.
         return self._view.get_attribute("rigid_body_com_pose")
 
     def get_velocities(self) -> wp.array:
-        return self._view.get_attribute("rigid_body_velocity")
+        self._velocities = self._view.get_attribute("rigid_body_velocity", out=self._velocities)
+        return self._velocities
 
 
 class _OvPhysxSdfShapeView:
