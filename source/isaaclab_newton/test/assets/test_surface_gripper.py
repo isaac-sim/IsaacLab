@@ -14,6 +14,8 @@ from isaaclab_isaacsim.assets import SurfaceGripperCfg as PhysxSurfaceGripperCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg, NewtonCfg
 from newton import eval_fk
 
+from pxr import Gf, Sdf, UsdGeom, UsdPhysics
+
 from isaaclab.assets import SurfaceGripper, SurfaceGripperCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
@@ -37,12 +39,13 @@ def test_physx_gripper_keeps_positional_fields_and_rejects_newton_properties():
         PhysxSurfaceGripper(legacy_cfg.replace(pad_force_limit=40.0), sim=None)
 
 
+@pytest.mark.parametrize("isaac_gripper", [False, True], ids=["tool-body", "isaac-gripper-prim"])
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-@pytest.mark.parametrize("rotate_pads", [False, True])
-def test_box_acquisition_lift_release_and_rebind(device, rotate_pads):
+def test_box_acquisition_lift_release_and_rebind(device, isaac_gripper):
     """Payloads lift after hard resets, release on command, and reset independently.
 
-    With ``rotate_pads``, the tool body keeps the world orientation and ``tool_rotation`` turns the pads down.
+    One cup sits at ``tool_offset`` on the tool body, or two cups sit at the attachment points of an Isaac Sim
+    gripper prim.
     """
     cfg = SimulationCfg(
         device=device,
@@ -61,7 +64,7 @@ def test_box_acquisition_lift_release_and_rebind(device, rotate_pads):
             root = f"/World/envs/env_{world}"
             builder.add_shape_box(-1, hx=2, hy=2, hz=0.05, xform=wp.transform((0, 0, -0.05), wp.quat_identity()))
             tool = builder.add_body(
-                xform=wp.transform((0, 0, 2 * hz + 0.155), wp.quat_identity() if rotate_pads else wp.quat(1, 0, 0, 0)),
+                xform=wp.transform((0, 0, 2 * hz + 0.155), wp.quat(1, 0, 0, 0)),
                 is_kinematic=True,
                 label=f"{root}/Robot/panda_hand",
             )
@@ -86,13 +89,23 @@ def test_box_acquisition_lift_release_and_rebind(device, rotate_pads):
             return SurfaceGripper(cfg, sim)
 
         scene_cfg = InteractiveSceneCfg(num_envs=2, env_spacing=0.0)
-        scene_cfg.suction = SurfaceGripperCfg(
-            prim_path=r".*/Robot/panda_hand",
-            target_prim_path=r".*/Cube[0-9]+",
-            tool_offset=(0.0, 0.0, -0.105 if rotate_pads else 0.105),
-            tool_rotation=(1.0, 0.0, 0.0, 0.0) if rotate_pads else (0.0, 0.0, 0.0, 1.0),
-            class_type=make_gripper,
-        )
+        if isaac_gripper:
+            # An Isaac Sim gripper authors each suction cup as an attachment joint on the tool body.
+            hand = UsdGeom.Xform.Define(sim.stage, "/World/envs/env_0/Robot/panda_hand").GetPrim()
+            UsdPhysics.RigidBodyAPI.Apply(hand)
+            joints = []
+            for index, x in enumerate((-0.008, 0.008)):
+                joint = UsdPhysics.Joint.Define(sim.stage, f"/World/envs/env_0/Robot/panda_hand/suction_joint{index}")
+                joint.CreateBody0Rel().SetTargets([hand.GetPath()])
+                joint.CreateLocalPos0Attr(Gf.Vec3f(x, 0.0, 0.105))
+                joint.GetPrim().CreateAttribute("isaac:forwardAxis", Sdf.ValueTypeNames.Token).Set("Z")
+                joints.append(joint.GetPath())
+            suction = sim.stage.DefinePrim("/World/envs/env_0/Robot/panda_hand/SurfaceGripper", "IsaacSurfaceGripper")
+            suction.CreateRelationship("isaac:attachmentPoints").SetTargets(joints)
+            cup = dict(prim_path=r".*/Robot/panda_hand/SurfaceGripper")
+        else:
+            cup = dict(prim_path=r".*/Robot/panda_hand", tool_offset=(0.0, 0.0, 0.105))
+        scene_cfg.suction = SurfaceGripperCfg(target_prim_path=r".*/Cube[0-9]+", class_type=make_gripper, **cup)
         scene = InteractiveScene(scene_cfg, sim)
         gripper = scene["suction"]
 

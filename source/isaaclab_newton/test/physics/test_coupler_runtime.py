@@ -158,10 +158,6 @@ def test_real_coupler_constructs_resets_and_steps(
             solver_cfg.contact_matching_pos_threshold = 0.001
             solver_cfg.contact_matching_normal_dot_threshold = 0.9
 
-    if algorithm == "admm_capacity" and not hasattr(SolverCoupledADMM.Config, "contact_max_triangle_pairs"):
-        with pytest.raises(RuntimeError, match=r"Newton.*does not support contact_max_triangle_pairs"):
-            _bind_coupler(builder, solver_cfg)
-        return
     manager = _bind_coupler(builder, solver_cfg)
     backend = manager.backend
     model = backend.model
