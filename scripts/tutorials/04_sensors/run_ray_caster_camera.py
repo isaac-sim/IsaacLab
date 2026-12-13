@@ -58,6 +58,7 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab.utils.math import project_points, unproject_depth
 
 if TYPE_CHECKING:
+    from isaaclab.scene import InteractiveScene
     from isaaclab.sensors.ray_caster import RayCasterCamera
 
 
@@ -106,7 +107,7 @@ def design_scene():
     return scene_entities
 
 
-def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
+def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict, scene: "InteractiveScene"):
     """Run the simulator."""
     # extract entities for simplified notation
     camera: RayCasterCamera = scene_entities["camera"]
@@ -131,6 +132,8 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
         sim.step()
         # Update camera data
         camera.update(dt=sim.get_physics_dt())
+        # Update the scene's sensors, such as the RTX camera that the newton_rtx viewer displays
+        scene.update(sim.get_physics_dt())
 
         # Print camera info
         print(camera)
@@ -182,7 +185,7 @@ def main():
         # Now we are ready!
         print("[INFO]: Setup complete...")
         # Run simulator
-        run_simulator(sim=sim, scene_entities=scene_entities)
+        run_simulator(sim=sim, scene_entities=scene_entities, scene=scene)
         del scene
 
 

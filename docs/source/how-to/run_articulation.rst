@@ -23,7 +23,7 @@ directory.
 
    .. literalinclude:: ../../../scripts/tutorials/01_assets/run_articulation.py
       :language: python
-      :emphasize-lines: 58-69, 91-109, 111-117, 122-123
+      :emphasize-lines: 62-73, 100-118, 120-126, 131-134
       :linenos:
 
 
@@ -108,11 +108,14 @@ Updating the state
 
 Every articulation class contains a :class:`assets.ArticulationData` object. This stores the state of the
 articulation. To update the state inside the buffer, we call the :meth:`assets.Articulation.update` method.
+We also call :meth:`scene.InteractiveScene.update`, which updates the scene's sensors. These include the RTX
+camera that the ``newton_rtx`` viewer displays, so without this call the viewer image only refreshes when the
+view moves.
 
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_articulation.py
    :language: python
    :start-at: # Update buffers
-   :end-at: robot.update(sim_dt)
+   :end-at: scene.update(sim_dt)
 
 
 The Code Execution

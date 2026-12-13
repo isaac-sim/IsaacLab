@@ -156,7 +156,9 @@ Updating the state
 """"""""""""""""""
 
 After stepping the simulation, we update the internal buffers of the deformable object prims to reflect their new state
-inside the :class:`assets.DeformableObject.data` attribute. This is done using the :meth:`assets.DeformableObject.update` method.
+inside the :class:`assets.DeformableObject.data` attribute. The object is part of the scene, so we call
+:meth:`scene.InteractiveScene.update`, which calls :meth:`assets.DeformableObject.update` for it. The same call
+updates the scene's sensors, including the RTX camera that the ``newton_rtx`` viewer displays.
 
 At a fixed interval, we print the root position of the deformable object to the terminal. As mentioned
 earlier, there is no concept of a root state for deformable objects. However, we compute the root position as

@@ -71,7 +71,7 @@ def main():
         # Set main camera
         sim.set_camera_view([2.5, 2.5, 2.5], [0.0, 0.0, 0.0])
 
-        _scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg)
         # Play the simulator
         sim.reset()
         # Now we are ready!
@@ -89,6 +89,8 @@ def main():
                 # perform step
                 sim.step()
                 sim_time += sim_dt
+                # update the scene's sensors, such as the RTX camera that the newton_rtx viewer displays
+                scene.update(sim_dt)
 
 
 if __name__ == "__main__":

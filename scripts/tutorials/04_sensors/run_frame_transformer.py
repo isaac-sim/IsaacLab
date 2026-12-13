@@ -117,9 +117,8 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
         # update sim-time
         sim_time += sim_dt
         count += 1
-        # read data from sim
-        robot.update(sim_dt)
-        frame_transformer.update(dt=sim_dt)
+        # read data from sim: update the robot, the frame transformer and the viewer's RTX camera
+        scene.update(sim_dt)
 
         # Change the frame that we are visualizing to ensure that frame names
         # are correctly associated with the frames

@@ -17,6 +17,7 @@
 
 import argparse
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -39,6 +40,9 @@ import torch
 import isaaclab.sim as sim_utils
 from isaaclab.assets import Articulation, AssetBaseCfg
 from isaaclab.sim import SimulationContext
+
+if TYPE_CHECKING:
+    from isaaclab.scene import InteractiveScene
 
 ##
 # Pre-defined configs
@@ -73,7 +77,12 @@ def design_scene() -> tuple[dict, list[list[float]]]:
     return scene_entities, origins
 
 
-def run_simulator(sim: sim_utils.SimulationContext, entities: dict[str, Articulation], origins: torch.Tensor):
+def run_simulator(
+    sim: sim_utils.SimulationContext,
+    entities: dict[str, Articulation],
+    origins: torch.Tensor,
+    scene: "InteractiveScene",
+):
     """Runs the simulation loop."""
     # Extract scene entities
     # note: we only do this here for readability. In general, it is better to access the entities directly from
@@ -121,6 +130,8 @@ def run_simulator(sim: sim_utils.SimulationContext, entities: dict[str, Articula
         count += 1
         # Update buffers
         robot.update(sim_dt)
+        # Update the scene's sensors, such as the RTX camera that the newton_rtx viewer displays
+        scene.update(sim_dt)
 
 
 def main():
@@ -141,13 +152,13 @@ def main():
         # Design scene
         scene_entities, scene_origins = design_scene()
         scene_origins = torch.tensor(scene_origins, device=sim.device)
-        _scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg)
         # Play the simulator
         sim.reset()
         # Now we are ready!
         print("[INFO]: Setup complete...")
         # Run the simulator
-        run_simulator(sim, scene_entities, scene_origins)
+        run_simulator(sim, scene_entities, scene_origins, scene)
 
 
 if __name__ == "__main__":
