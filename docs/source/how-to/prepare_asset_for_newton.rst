@@ -55,7 +55,7 @@ backend fragments, passed alongside the common fragment(s) in the same spawner f
 * Use ``MujocoRigidBodyCfg``, ``MujocoJointCfg``, and ``MujocoCollisionCfg`` for MJWarp-specific
   properties.
 * Use the matching ``Newton*Cfg`` fragments for supported Newton-native collision, material,
-  articulation, and related properties.
+  articulation, joint-limit, and related properties.
 * Keep PhysX-only damping, stabilization, solver-iteration, friction-patch, and compliant-contact
   properties in the matching ``Physx*Cfg`` fragments.
 
