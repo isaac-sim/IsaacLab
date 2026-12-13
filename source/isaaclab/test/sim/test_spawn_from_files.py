@@ -172,9 +172,11 @@ def test_spawn_mesh_from_file(sim, tmp_path):
     scene.add_geometry(red_box)
     # glTF stores the texture as a PBR base color
     blue_box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
-    blue_box.visual = trimesh.visual.TextureVisuals(
-        uv=np.zeros((len(blue_box.vertices), 2)), image=Image.new("RGB", (1, 1), (0, 0, 255))
-    )
+    # A detail away from the vertices must survive conversion, even when every vertex samples blue.
+    image = Image.new("RGB", (5, 5), (0, 0, 255))
+    image.putpixel((2, 2), (0, 255, 0))
+    uv = blue_box.vertices[:, :2] + 0.5
+    blue_box.visual = trimesh.visual.TextureVisuals(uv=uv, image=image)
     scene.add_geometry(blue_box, transform=trimesh.transformations.translation_matrix((2.0, 0.0, 0.0)))
     mesh_path = str(tmp_path / "two_boxes.glb")
     scene.export(mesh_path)
@@ -196,6 +198,22 @@ def test_spawn_mesh_from_file(sim, tmp_path):
     assert len(mesh.GetPointsAttr().Get()) == 16
     assert [list(corner) for corner in mesh.GetExtentAttr().Get()] == [[-0.5, -0.5, -0.5], [2.5, 0.5, 0.5]]
     assert {tuple(color) for color in mesh.GetDisplayColorAttr().Get()} == {(1.0, 0.0, 0.0), (0.0, 0.0, 1.0)}
+
+    (subset,) = UsdShade.MaterialBindingAPI(mesh).GetMaterialBindSubsets()
+    material, _ = UsdShade.MaterialBindingAPI(subset).ComputeBoundMaterial()
+    surface, _, _ = material.ComputeSurfaceSource()
+    assert surface.GetIdAttr().Get() == "UsdPreviewSurface"
+    sampler, _, _ = surface.GetInput("diffuseColor").GetConnectedSource()
+    reader, _, _ = sampler.GetInput("st").GetConnectedSource()
+    st = UsdGeom.PrimvarsAPI(mesh).GetPrimvar(reader.GetInput("varname").Get())
+    assert st.GetInterpolation() == UsdGeom.Tokens.vertex
+    # The textured subset must refer to the translated box in the merged mesh.
+    indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)[subset.GetIndicesAttr().Get()]
+    points = np.asarray(mesh.GetPointsAttr().Get())[indices]
+    np.testing.assert_allclose(np.asarray(st.Get())[indices], points[..., :2] - [1.5, -0.5])
+    with Image.open(sampler.GetInput("file").Get().resolvedPath) as texture:
+        np.testing.assert_array_equal(np.asarray(texture.convert("RGB")), np.asarray(image))
+
     assert meshes[0].HasAPI(UsdPhysics.CollisionAPI)
     assert UsdPhysics.MeshCollisionAPI(meshes[0]).GetApproximationAttr().Get() == "convexHull"
 

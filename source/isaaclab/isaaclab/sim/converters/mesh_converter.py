@@ -9,7 +9,7 @@ import os
 import numpy as np
 import trimesh
 
-from pxr import Gf, Sdf, Tf, Usd, UsdGeom, Vt
+from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdShade, Vt
 
 from ..schemas import schemas
 from ..schemas.schemas_cfg import SchemaFragment
@@ -25,10 +25,10 @@ class MeshConverter(AssetConverterBase):
     """Converter for a triangle mesh file (for example OBJ, STL, PLY or glTF) to a USD file.
 
     This class reads the mesh with `trimesh`_ and writes its geometry to USD, with the vertex, face or material
-    colors as display colors (texture images are sampled at the vertices). All meshes in the file are merged into
-    one, with scene transforms baked in. Materials, animation and skins are not converted, and the file formats
-    are those the installed trimesh readers support (FBX is not one of them). It stores the output USD file in an
-    instanceable format since that is what is typically used in all learning related applications.
+    colors as display colors. It binds USD preview materials for diffuse colors and base color textures.
+    All meshes in the file are merged into one, with scene transforms baked in. Animation and skins are
+    not converted. Supported formats depend on the installed trimesh readers and exclude FBX.
+    By default the USD file is instanceable.
 
     To make the asset instanceable, we must follow a certain structure dictated by how USD scene-graph
     instancing and physics work. The rigid body component must be added to each instance and not the
@@ -100,16 +100,18 @@ class MeshConverter(AssetConverterBase):
         parts = trimesh.load_scene(cfg.asset_path, process=False).dump()
         if len(parts) == 0 or any(not isinstance(part, trimesh.Trimesh) or part.is_empty for part in parts):
             raise ValueError(f"Expected '{cfg.asset_path}' to contain only non-empty triangle meshes.")
-        for part in parts:
-            if part.visual.kind == "texture":
-                # glTF and COLLADA materials are PBR; their simple form carries the base color and texture
-                if isinstance(part.visual.material, trimesh.visual.material.PBRMaterial):
-                    part.visual.material = part.visual.material.to_simple()
-                # Keep the material color: sample the texture image at the vertices, or use the material's color
-                if part.visual.uv is not None and part.visual.material.image is not None:
-                    part.visual = part.visual.to_color()
+        # Keep the original material and UVs before generating fallback display colors.
+        materials = {}
+        for index, part in enumerate(parts):
+            visual = part.visual
+            if visual.kind == "texture":
+                source = visual.material
+                pbr = source if isinstance(source, trimesh.visual.material.PBRMaterial) else source.to_pbr()
+                materials[index] = (source.name, pbr, visual.uv)
+                if visual.uv is not None and pbr.baseColorTexture is not None:
+                    part.visual = visual.to_color()
                 else:
-                    part.visual = trimesh.visual.ColorVisuals(part, face_colors=part.visual.material.main_color)
+                    part.visual = trimesh.visual.ColorVisuals(part, face_colors=pbr.main_color)
         mesh = trimesh.util.concatenate(parts)
         if not np.isfinite(mesh.vertices).all():
             raise ValueError(f"The mesh in '{cfg.asset_path}' contains non-finite coordinates.")
@@ -141,6 +143,9 @@ class MeshConverter(AssetConverterBase):
             colors = np.ascontiguousarray(rgba[:, :3], dtype=np.float32) / 255.0
             interpolation = UsdGeom.Tokens.uniform if by_face else UsdGeom.Tokens.vertex
             usd_mesh.CreateDisplayColorPrimvar(interpolation).Set(Vt.Vec3fArray.FromNumpy(colors))
+
+        if materials:
+            self._write_materials(usd_mesh, parts, materials)
 
         # Apply collision schemas throughout the imported mesh hierarchy.
         for mesh_prim in Usd.PrimRange(geom_prim):
@@ -221,3 +226,68 @@ class MeshConverter(AssetConverterBase):
 
         # Write the USD file
         stage.Save()
+
+    def _write_materials(self, mesh: UsdGeom.Mesh, parts: list[trimesh.Trimesh], materials: dict) -> None:
+        """Bind preview surfaces to the original face ranges in the merged mesh."""
+        stage = mesh.GetPrim().GetStage()
+        looks = UsdGeom.Scope.Define(stage, mesh.GetPath().GetParentPath().AppendChild("Looks"))
+        # trimesh concatenates both triangles and vertices in input order.
+        faces = np.cumsum([0] + [len(part.faces) for part in parts])
+        vertices = np.cumsum([0] + [len(part.vertices) for part in parts])
+        uvs = None
+        for index, (name, pbr, uv) in materials.items():
+            path = f"{looks.GetPath()}/material_{index}"
+            material = UsdShade.Material.Define(stage, path)
+            if name:
+                material.GetPrim().SetDisplayName(name)
+            surface = UsdShade.Shader.Define(stage, f"{path}/Shader")
+            surface.CreateIdAttr("UsdPreviewSurface")
+            material.CreateSurfaceOutput().ConnectToSource(surface.CreateOutput("surface", Sdf.ValueTypeNames.Token))
+            diffuse = surface.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f)
+            color = np.ones(3) if pbr.baseColorFactor is None else pbr.baseColorFactor[:3] / 255.0
+            diffuse.Set(Gf.Vec3f(*color.tolist()))
+            if pbr.roughnessFactor is not None:
+                surface.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(pbr.roughnessFactor)
+            if pbr.metallicFactor is not None:
+                surface.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(pbr.metallicFactor)
+            if uv is not None and pbr.baseColorTexture is not None:
+                if uvs is None:
+                    uvs = np.zeros((vertices[-1], 2), dtype=np.float32)
+                uvs[vertices[index] : vertices[index + 1]] = uv
+                self._connect_texture(diffuse, pbr.baseColorTexture, color, index)
+
+            binding = UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim())
+            if len(parts) > 1:
+                indices = np.arange(faces[index], faces[index + 1], dtype=np.int32)
+                subset = binding.CreateMaterialBindSubset(f"part_{index}", Vt.IntArray.FromNumpy(indices))
+                binding = UsdShade.MaterialBindingAPI.Apply(subset.GetPrim())
+            binding.Bind(material)
+
+        if uvs is not None:
+            st = UsdGeom.PrimvarsAPI(mesh).CreatePrimvar(
+                "st", Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.vertex
+            )
+            st.Set(Vt.Vec2fArray.FromNumpy(uvs))
+
+    def _connect_texture(self, diffuse: UsdShade.Input, image, color: np.ndarray, index: int) -> None:
+        """Write the base color image and connect its UV sampler to the preview surface."""
+        stage = diffuse.GetPrim().GetStage()
+        path = diffuse.GetPrim().GetPath().GetParentPath()
+        # Copy embedded and external textures beside the USD so the asset can be relocated.
+        filename = f"./textures/{stage.GetDefaultPrim().GetName()}_{index}.png"
+        os.makedirs(os.path.join(self.usd_dir, "textures"), exist_ok=True)
+        image.convert("RGBA").save(os.path.join(self.usd_dir, filename))
+        reader = UsdShade.Shader.Define(stage, f"{path}/UV")
+        reader.CreateIdAttr("UsdPrimvarReader_float2")
+        reader.CreateInput("varname", Sdf.ValueTypeNames.String).Set("st")
+        sampler = UsdShade.Shader.Define(stage, f"{path}/Texture")
+        sampler.CreateIdAttr("UsdUVTexture")
+        sampler.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(filename)
+        sampler.CreateInput("sourceColorSpace", Sdf.ValueTypeNames.Token).Set("sRGB")
+        sampler.CreateInput("wrapS", Sdf.ValueTypeNames.Token).Set("repeat")
+        sampler.CreateInput("wrapT", Sdf.ValueTypeNames.Token).Set("repeat")
+        sampler.CreateInput("scale", Sdf.ValueTypeNames.Float4).Set(Gf.Vec4f(*color.tolist(), 1.0))
+        sampler.CreateInput("st", Sdf.ValueTypeNames.Float2).ConnectToSource(
+            reader.CreateOutput("result", Sdf.ValueTypeNames.Float2)
+        )
+        diffuse.ConnectToSource(sampler.CreateOutput("rgb", Sdf.ValueTypeNames.Float3))
