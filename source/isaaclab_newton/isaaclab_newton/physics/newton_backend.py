@@ -797,7 +797,7 @@ class NewtonBackend:
         with wp.ScopedDevice(self.device):
             self.forward()
             if actuators is None or actuators.is_all_graphable:
-                self._launch(("simulate", steps), partial(self._simulate, steps))
+                self._launch(("simulate", steps), self._simulate, steps)
             else:
                 if self.device.is_capturing:
                     raise RuntimeError("Newton actuators that cannot be captured prevent recording the step.")
@@ -807,9 +807,7 @@ class NewtonBackend:
                     actuators.step(self.state_0, self.control, self.dt)
                     # Only the final physics step supplies forces read by the sensors.
                     observables = self.contact_observables if i == steps - 1 else None
-                    self._launch(
-                        ("after_actuators", observables is not None), partial(self._after_actuators, observables)
-                    )
+                    self._launch(("after_actuators", observables is not None), self._after_actuators, observables)
                 self._launch("finish_step", self._finish_step)
         # Graph replays skip the per-substep increments.
         self.timestamp += 1
@@ -912,21 +910,21 @@ class NewtonBackend:
         args["deterministic"] = self.deterministic_mode != wp.DeterministicMode.NOT_GUARANTEED
         return args
 
-    def _launch(self, key: str | tuple[str, int], fn: Callable[[], None]) -> None:
+    def _launch(self, key: str | tuple[str, int], fn: Callable[..., None], *args: Any) -> None:
         """Replay ``fn`` from its captured graph, or run it and capture it; inside an enclosing capture, record it."""
         if self.device.is_capturing:
             # The enclosing graph replays this work from now on, in place of a graph of its own.
             self.graphs.pop(key, None)
-            fn()
+            fn(*args)
             return
         graph = self.graphs.get(key)
         if graph is not None:
             wp.capture_launch(graph)
             return
-        fn()
+        fn(*args)
         if self.capture is not None:
             with Timer(name="newton_graph_capture", msg="Graph capture took:"):
-                self.graphs[key] = self.capture(fn)
+                self.graphs[key] = self.capture(partial(fn, *args) if args else fn)
 
     def _simulate(self, steps: int) -> None:
         """Run ``steps`` physics steps with the Newton actuators, then finish the step."""
