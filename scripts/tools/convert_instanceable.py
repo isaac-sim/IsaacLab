@@ -113,10 +113,7 @@ def main():
                 print(f"Generated USD file: {urdf_converter.usd_path}")
 
             elif (conversion_type == "mesh" or conversion_type == "both") and (
-                filename.lower().endswith((".glb", ".gltf", ".ply"))
-                or filename.lower().endswith(".obj")
-                or filename.lower().endswith(".dae")
-                or filename.lower().endswith(".stl")
+                filename.lower().endswith((".dae", ".glb", ".gltf", ".obj", ".ply", ".stl"))
             ):
                 # Mass properties
                 if args_cli.mass is not None:
@@ -137,8 +134,8 @@ def main():
                     collision_props=collision_props,
                     asset_path=f"{root}/{filename}",
                     force_usd_conversion=True,
-                    usd_dir=f"{args_cli.output}/{filename[:-4]}",
-                    usd_file_name=f"{filename[:-4]}.usd",
+                    usd_dir=f"{args_cli.output}/{os.path.splitext(filename)[0]}",
+                    usd_file_name=f"{os.path.splitext(filename)[0]}.usd",
                     make_instanceable=args_cli.make_instanceable,
                     mesh_collision_props=(
                         schemas_cfg.UsdPhysicsMeshCollisionCfg(mesh_approximation_name=args_cli.collision_approximation)

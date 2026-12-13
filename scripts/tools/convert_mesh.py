@@ -7,7 +7,7 @@
 Utility to convert a triangle mesh (OBJ, STL, PLY, glTF) into USD format.
 
 The mesh is read with trimesh and written to USD with the physics properties given on the command line.
-Colors are kept as display colors. FBX files and materials are not converted.
+Colors are kept as display colors. FBX files, material definitions and textures are not converted.
 
 
 positional arguments:
@@ -73,7 +73,7 @@ from isaaclab_ov.physics import OvPhysxCfg
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sim.converters import MeshConverterCfg
+from isaaclab.sim.converters import MeshConverter, MeshConverterCfg
 from isaaclab.sim.schemas import schemas_cfg
 from isaaclab.utils.assets import check_file_path
 from isaaclab.utils.dict import print_dict
@@ -182,8 +182,6 @@ def main():
 
     sim_cfg = sim_utils.SimulationCfg(physics=OvPhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
-        from isaaclab.sim.converters import MeshConverter
-
         # Create Mesh converter and import the file
         mesh_converter = MeshConverter(mesh_converter_cfg)
         # print output

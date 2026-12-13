@@ -6,9 +6,11 @@
 import os
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import trimesh
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
+from PIL import Image
 
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
 
@@ -165,10 +167,15 @@ def test_spawn_mesh_from_triangle_data(sim):
 def test_spawn_mesh_from_file(sim, tmp_path):
     """Test that a mesh file with two placed parts is converted into one colored, collidable rigid body."""
     scene = trimesh.Scene()
-    for offset, color in (((0.0, 0.0, 0.0), (255, 0, 0, 255)), ((2.0, 0.0, 0.0), (0, 0, 255, 255))):
-        box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
-        box.visual.vertex_colors = color
-        scene.add_geometry(box, transform=trimesh.transformations.translation_matrix(offset))
+    red_box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
+    red_box.visual.vertex_colors = (255, 0, 0, 255)
+    scene.add_geometry(red_box)
+    # glTF stores the texture as a PBR base color
+    blue_box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
+    blue_box.visual = trimesh.visual.TextureVisuals(
+        uv=np.zeros((len(blue_box.vertices), 2)), image=Image.new("RGB", (1, 1), (0, 0, 255))
+    )
+    scene.add_geometry(blue_box, transform=trimesh.transformations.translation_matrix((2.0, 0.0, 0.0)))
     mesh_path = str(tmp_path / "two_boxes.glb")
     scene.export(mesh_path)
 

@@ -9,7 +9,7 @@ import os
 import numpy as np
 import trimesh
 
-from pxr import Gf, Tf, Usd, UsdGeom, Vt
+from pxr import Gf, Sdf, Tf, Usd, UsdGeom, Vt
 
 from ..schemas import schemas
 from ..schemas.schemas_cfg import SchemaFragment
@@ -39,15 +39,15 @@ class MeshConverter(AssetConverterBase):
     Due to the above, we follow the following structure:
 
     * ``{prim_path}`` - The root prim that is an Xform with the rigid body and mass APIs if configured.
-    * ``{prim_path}/geometry`` - The prim that contains the mesh and optionally the materials if configured.
+    * ``{prim_path}/geometry`` - The prim that contains the mesh.
       If instancing is enabled, this prim will be an instanceable reference to the prototype prim.
 
     .. _trimesh: https://trimesh.org
 
     .. caution::
-        When converting STL files, Z-up convention is assumed, even though this is not the default for many CAD
-        export programs. Asset orientation convention can either be modified directly in the CAD program's export
-        process or an offset can be added within the config in Isaac Lab.
+        The coordinates are kept as they are and Z-up convention is assumed, even though STL files from many CAD
+        export programs and glTF files are Y-up. Asset orientation convention can either be modified directly in the
+        export process or an offset can be added within the config in Isaac Lab.
 
     """
 
@@ -69,7 +69,7 @@ class MeshConverter(AssetConverterBase):
     def _convert_asset(self, cfg: MeshConverterCfg):
         """Generate USD from a triangle mesh file.
 
-        The USD file has Z-up axis and is scaled to meters.
+        The USD file has Z-up axis and takes the file's units as meters.
         The asset hierarchy is arranged as follows:
 
         .. code-block:: none
@@ -102,6 +102,9 @@ class MeshConverter(AssetConverterBase):
             raise ValueError(f"Expected '{cfg.asset_path}' to contain only non-empty triangle meshes.")
         for part in parts:
             if part.visual.kind == "texture":
+                # glTF and COLLADA materials are PBR; their simple form carries the base color and texture
+                if isinstance(part.visual.material, trimesh.visual.material.PBRMaterial):
+                    part.visual.material = part.visual.material.to_simple()
                 # Keep the material color: sample the texture image at the vertices, or use the material's color
                 if part.visual.uv is not None and part.visual.material.image is not None:
                     part.visual = part.visual.to_color()
@@ -111,8 +114,15 @@ class MeshConverter(AssetConverterBase):
         if not np.isfinite(mesh.vertices).all():
             raise ValueError(f"The mesh in '{cfg.asset_path}' contains non-finite coordinates.")
 
-        # Create a Z-up stage in meters
-        stage = Usd.Stage.CreateInMemory()
+        # Write into the output file's layer, so that the instance reference below resolves next to it and stages
+        # that still hold an earlier conversion of the same file see the new content
+        layer = Sdf.Layer.Find(self.usd_path)
+        if layer is None:
+            layer = Sdf.Layer.CreateNew(self.usd_path)
+        else:
+            layer.Clear()
+        stage = Usd.Stage.Open(layer)
+        # Z-up in meters
         UsdGeom.SetStageMetersPerUnit(stage, 1.0)
         UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
         xform_prim = UsdGeom.Xform.Define(stage, f"/{mesh_file_basename}").GetPrim()
@@ -210,4 +220,4 @@ class MeshConverter(AssetConverterBase):
             )
 
         # Write the USD file
-        stage.GetRootLayer().Export(self.usd_path)
+        stage.Save()
