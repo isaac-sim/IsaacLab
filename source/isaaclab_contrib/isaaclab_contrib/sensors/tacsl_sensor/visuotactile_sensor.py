@@ -504,6 +504,8 @@ class VisuoTactileSensor(SensorBase):
         for the specified environments.
         """
         mask = wp.to_torch(env_mask if env_mask is not None else self._ALL_ENV_MASK)
+        if not mask.any():
+            return
 
         # Update camera-based tactile data
         if self.cfg.enable_camera_tactile:
@@ -543,10 +545,8 @@ class VisuoTactileSensor(SensorBase):
             diff = self._nominal_tactile[depth_key] - depth
             rgb = self._tactile_rgb_render.render(diff.squeeze(-1))
             image_mask = mask[:, None, None, None]
-            depth_out = self._data.tactile_depth_image
-            rgb_out = self._data.tactile_rgb_image
-            torch.where(image_mask, depth, depth_out, out=depth_out)
-            torch.where(image_mask, rgb, rgb_out, out=rgb_out)
+            torch.where(image_mask, depth, self._data.tactile_depth_image, out=self._data.tactile_depth_image)
+            torch.where(image_mask, rgb, self._data.tactile_rgb_image, out=self._data.tactile_rgb_image)
 
     #########################################################################################
     # Force field tactile sensing
@@ -626,10 +626,12 @@ class VisuoTactileSensor(SensorBase):
         tactile_pos_w = math_utils.quat_apply(quat_expanded, self._tactile_pos_expanded) + pos_expanded
         tactile_quat_w = math_utils.quat_mul(quat_expanded, self._tactile_quat_expanded)
 
-        pos_out = self._data.tactile_points_pos_w
-        quat_out = self._data.tactile_points_quat_w
-        torch.where(mask[:, None, None], tactile_pos_w, pos_out, out=pos_out)
-        torch.where(mask[:, None, None], tactile_quat_w, quat_out, out=quat_out)
+        torch.where(
+            mask[:, None, None], tactile_pos_w, self._data.tactile_points_pos_w, out=self._data.tactile_points_pos_w
+        )
+        torch.where(
+            mask[:, None, None], tactile_quat_w, self._data.tactile_points_quat_w, out=self._data.tactile_points_quat_w
+        )
 
     def _transform_points_to_contact_object_local(
         self, world_points: torch.Tensor, contact_object_pos_w: torch.Tensor, contact_object_quat_w: torch.Tensor
@@ -753,7 +755,6 @@ class VisuoTactileSensor(SensorBase):
             elastomer_linvel_w, elastomer_angvel_w, elastomer_quat_w
         )
 
-        # Use precomputed contact object velocities
         closest_points_sdf = points_contact_object_local + depth.unsqueeze(-1) * normals_local
 
         if self.cfg.visualize_sdf_closest_pts:
@@ -762,8 +763,12 @@ class VisuoTactileSensor(SensorBase):
                 contact_object_quat_expanded, debug_closest_points_sdf
             ) + contact_object_pos_w.unsqueeze(1).expand(-1, num_pts, 3)
 
-            closest_out = self.debug_closest_points_wolrd
-            torch.where(mask[:, None, None], closest_points_w, closest_out, out=closest_out)
+            torch.where(
+                mask[:, None, None],
+                closest_points_w,
+                self.debug_closest_points_wolrd,
+                out=self.debug_closest_points_wolrd,
+            )
 
         contact_object_linvel_expanded = contact_object_linvel_w.unsqueeze(1).expand(-1, num_pts, 3)
         contact_object_angvel_expanded = contact_object_angvel_w.unsqueeze(1).expand(-1, num_pts, 3)
@@ -798,12 +803,19 @@ class VisuoTactileSensor(SensorBase):
         # Transform forces to tactile frame
         tactile_force_tactile = math_utils.quat_apply_inverse(self._data.tactile_points_quat_w, tactile_force_world)
 
-        depth_out = self._data.penetration_depth
-        normal_out = self._data.tactile_normal_force
-        shear_out = self._data.tactile_shear_force
-        torch.where(mask[:, None], depth, depth_out, out=depth_out)
-        torch.where(mask[:, None], tactile_force_tactile[..., 2], normal_out, out=normal_out)
-        torch.where(mask[:, None, None], tactile_force_tactile[..., :2], shear_out, out=shear_out)
+        torch.where(mask[:, None], depth, self._data.penetration_depth, out=self._data.penetration_depth)
+        torch.where(
+            mask[:, None],
+            tactile_force_tactile[..., 2],
+            self._data.tactile_normal_force,
+            out=self._data.tactile_normal_force,
+        )
+        torch.where(
+            mask[:, None, None],
+            tactile_force_tactile[..., :2],
+            self._data.tactile_shear_force,
+            out=self._data.tactile_shear_force,
+        )
 
     #########################################################################################
     # Debug visualization

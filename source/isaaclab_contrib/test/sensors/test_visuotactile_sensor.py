@@ -71,3 +71,17 @@ def test_partial_reset_refreshes_only_selected_contacts():
 
     sensor.reset(env_ids=[0])
     assert torch.all(sensor.data.penetration_depth == 0)
+
+    # An all-false mask must return early without touching camera nominal state or querying SDF.
+    sdf_calls = 0
+
+    def _fail_sdf(points):
+        nonlocal sdf_calls
+        sdf_calls += 1
+        return wp.from_torch(sdf)
+
+    sensor.cfg.enable_camera_tactile = True
+    sensor._nominal_tactile = None
+    sensor._contact_object_sdf_view = SimpleNamespace(get_sdf_and_gradients=_fail_sdf)
+    sensor._update_buffers_impl(wp.zeros(2, dtype=wp.bool, device="cpu"))
+    assert sdf_calls == 0
