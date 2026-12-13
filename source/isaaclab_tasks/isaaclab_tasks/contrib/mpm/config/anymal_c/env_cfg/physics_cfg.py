@@ -16,6 +16,11 @@ SNOW_ENTRY = "snow"
 """Name of the coupled solver's entry that steps the snow."""
 ACTIVE_CELLS_PER_ENV = 10240
 """MPM grid cells reserved for the snow pool of one environment. Memory and step time grow with it."""
+LOWER_NODES_PER_ENV = 32
+"""Lower nodes of the sparse grid reserved for one environment. A lower node spans about 5 m, and the snow of a
+pool on rough terrain, with what the floor under the terrain has caught, spans a few of them."""
+UPPER_NODES_PER_ENV = 4
+"""Upper nodes of the sparse grid reserved for one environment."""
 
 
 @configclass
@@ -26,18 +31,18 @@ class AnymalCMPMPhysicsCfg(NewtonCfg):
         entries=[
             CouplerEntryCfg(
                 name=ROBOT_ENTRY,
-                # the settings of the rigid flat task
+                # the settings of the rigid rough task; the flat task changes them to those of the rigid flat task
                 solver_cfg=MJWarpSolverCfg(
-                    njmax=120,
-                    nconmax=15,
-                    cone="elliptic",
-                    impratio=100.0,
+                    njmax=1000,
+                    nconmax=300,
+                    cone="pyramidal",
+                    impratio=1.0,
                     integrator="implicitfast",
                     use_mujoco_contacts=False,
                 ),
                 bodies=["{ENV_REGEX_NS}/Robot"],
                 include_static_shapes=True,
-                # the robot is stepped twice for every step of the snow, at the rate of the rigid flat task
+                # the robot is stepped twice for every step of the snow, at the rate of the rigid tasks
                 substeps=2,
             ),
             CouplerEntryCfg(
@@ -69,6 +74,8 @@ class AnymalCMPMPhysicsCfg(NewtonCfg):
         iterations=1,
     )
     # the snow presses on the feet through the coupled solver, not through particle contacts
-    collision_cfg: NewtonCollisionPipelineCfg = NewtonCollisionPipelineCfg(soft_contact_max=0)
+    collision_cfg: NewtonCollisionPipelineCfg = NewtonCollisionPipelineCfg(
+        max_triangle_pairs=2_500_000, soft_contact_max=0
+    )
     default_shape_cfg: NewtonShapeCfg = NewtonShapeCfg(margin=0.0, ke=160000.0, kd=1100.0)
     num_substeps: int = 1

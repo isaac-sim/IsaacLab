@@ -14,11 +14,21 @@ from . import agents
 ##
 
 gym.register(
-    id="IsaacContrib-Velocity-MPM-AnymalC",
+    id="IsaacContrib-Velocity-MPM-Flat-AnymalC",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
     kwargs={
-        "env_cfg_entry_point": f"{__name__}.mpm_env_cfg:AnymalCMPMEnvCfg",
-        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:AnymalCMPMPPORunnerCfg",
+        "env_cfg_entry_point": f"{__name__}.flat_env_cfg:AnymalCMPMFlatEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:AnymalCMPMFlatPPORunnerCfg",
+    },
+)
+
+gym.register(
+    id="IsaacContrib-Velocity-MPM-Rough-AnymalC",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.rough_env_cfg:AnymalCMPMRoughEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:AnymalCMPMRoughPPORunnerCfg",
     },
 )

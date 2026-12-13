@@ -5,6 +5,7 @@
 
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
+from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 
@@ -13,9 +14,10 @@ from isaaclab_tasks.core.velocity import mdp
 
 @configclass
 class ObservationsCfg:
-    """Proprioception and the velocity command, in the layout of the rigid flat ANYmal C task.
+    """Proprioception, the velocity command and a height scan, in the layout of the rigid rough ANYmal C task.
 
-    The layout is kept identical so that a policy of that task runs here unchanged. The snow is not observed.
+    The layout is kept identical so that a policy of that task runs here unchanged; the flat task drops the height
+    scan, as the rigid flat task does. The snow is not observed: the height scan sees the terrain under it.
     """
 
     @configclass
@@ -29,6 +31,12 @@ class ObservationsCfg:
         joint_pos = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01))
         joint_vel = ObsTerm(func=mdp.joint_vel_rel, noise=Unoise(n_min=-1.5, n_max=1.5))
         actions = ObsTerm(func=mdp.last_action)
+        height_scan = ObsTerm(
+            func=mdp.height_scan,
+            params={"sensor_cfg": SceneEntityCfg("height_scanner")},
+            noise=Unoise(n_min=-0.1, n_max=0.1),
+            clip=(-1.0, 1.0),
+        )
 
         def __post_init__(self):
             self.enable_corruption = True

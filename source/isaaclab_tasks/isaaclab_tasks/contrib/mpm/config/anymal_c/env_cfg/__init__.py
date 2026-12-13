@@ -7,6 +7,7 @@
 
 from .action_cfg import ActionsCfg
 from .commands_cfg import CommandsCfg
+from .curriculum_cfg import CurriculumCfg
 from .event_cfg import EventsCfg
 from .observation_cfg import ObservationsCfg
 from .physics_cfg import AnymalCMPMPhysicsCfg
@@ -19,6 +20,7 @@ __all__ = [
     "AnymalCMPMPhysicsCfg",
     "AnymalCMPMSceneCfg",
     "CommandsCfg",
+    "CurriculumCfg",
     "EventsCfg",
     "ObservationsCfg",
     "RewardsCfg",

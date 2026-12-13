@@ -13,7 +13,7 @@ from isaaclab_tasks.core.velocity import mdp
 
 @configclass
 class RewardsCfg:
-    """Velocity tracking and regularization, with the weights of the rigid flat ANYmal C task.
+    """Velocity tracking and regularization, with the weights of the rigid rough ANYmal C task.
 
     The terms of that task that read the contact sensor (feet air time and thigh contacts) are left out: the coupled
     solver does not support contact sensors.
@@ -29,7 +29,8 @@ class RewardsCfg:
     # -- penalties
     lin_vel_z_l2 = RewTerm(func=mdp.lin_vel_z_l2, weight=-2.0)
     ang_vel_xy_l2 = RewTerm(func=mdp.ang_vel_xy_l2, weight=-0.05)
-    dof_torques_l2 = RewTerm(func=mdp.joint_torques_l2, weight=-2.5e-5)
+    dof_torques_l2 = RewTerm(func=mdp.joint_torques_l2, weight=-1.0e-5)
     dof_acc_l2 = RewTerm(func=mdp.joint_acc_l2, weight=-2.5e-7)
     action_rate_l2 = RewTerm(func=mdp.action_rate_l2, weight=-0.01)
-    flat_orientation_l2 = RewTerm(func=mdp.flat_orientation_l2, weight=-5.0)
+    # the flat task turns this penalty on
+    flat_orientation_l2 = RewTerm(func=mdp.flat_orientation_l2, weight=0.0)
