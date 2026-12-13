@@ -10,8 +10,6 @@ from __future__ import annotations
 import warp as wp
 from isaaclab_experimental.mdp2 import Term
 
-from .mdp import _tool
-
 
 @wp.func
 def _yaw(pose: wp.transformf) -> float:
@@ -33,7 +31,7 @@ def _hold_joints(
     joint_pos_target: wp.array2d(dtype=float),
     joint_ids: wp.array(dtype=wp.int32),
     offset: float,
-):
+) -> None:
     for k in range(joint_ids.shape[0]):
         joint_pos_target[world, joint_ids[k]] = joint_pos[world, joint_ids[k]] + offset
 
@@ -56,7 +54,7 @@ def _place_under_tool(
     xy_range: float,
     yaw_range: float,
     rng: wp.int32,
-):
+) -> None:
     hand = body_link_pose_w[world, body_ids[0]]
     tool = wp.transform_point(hand, tool_offset)
     x = tool[0] + wp.randf(wp.rand_init(rng, 0), -xy_range, xy_range)
@@ -82,7 +80,7 @@ def _place_on(
     xy_range: float,
     yaw_range: float,
     rng: wp.int32,
-):
+) -> None:
     support = wp.transform_get_translation(support_pose_w[world])
     heading = _yaw(support_pose_w[world])
     x = support[0] + wp.randf(wp.rand_init(rng, 0), -xy_range, xy_range)
@@ -112,7 +110,7 @@ def _tool_outside(
 ) -> bool:
     pose = body_link_pose_w[world, body_ids[0]]
     down = wp.transform_vector(pose, wp.vec3f(0.0, 0.0, 1.0))
-    tool = _tool(body_link_pose_w, world, body_ids[0], tool_offset) - env_origins[world]
+    tool = wp.transform_point(body_link_pose_w[world, body_ids[0]], tool_offset) - env_origins[world]
     outside = down[2] > -wp.cos(max_tilt)
     for axis in range(3):
         outside = outside or tool[axis] < tool_range[axis, 0] or tool[axis] > tool_range[axis, 1]

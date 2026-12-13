@@ -17,11 +17,6 @@ from isaaclab_experimental.mdp2 import State, Term
 GRIPPER_RANGE = wp.constant(1.0e6)
 
 
-@wp.func
-def _tool(body_link_pose_w: wp.array2d(dtype=wp.transformf), world: int, body: int, tool_offset: wp.vec3f) -> wp.vec3f:
-    return wp.transform_point(body_link_pose_w[world, body], tool_offset)
-
-
 # Actions.
 
 
@@ -36,7 +31,7 @@ def _latched_gripper(
     close_position: float,
     band: float,
     closed: wp.array(dtype=float),
-):
+) -> None:
     if closed[world] < 0.0:
         opening = wp.abs(joint_pos[world, joint_ids[0]] - close_position)
         closed[world] = wp.where(opening < 0.9 * wp.abs(open_position - close_position), 1.0, 0.0)
@@ -158,6 +153,7 @@ def _cube_in_role(
     cube_3_pose_w: wp.array(dtype=wp.transformf),
     placed: wp.array(dtype=float),
 ) -> wp.transformf:
+    # Placement precedes release. Keep cube 3 as the target through the final grasp and release.
     cube = (wp.where(placed[world] > 0.5, 1, 0) + role) % 3
     if cube == 0:
         return cube_1_pose_w[world]
@@ -185,9 +181,11 @@ def _cube_pose_b(
 
 
 cube_pose_b = Term(warp=_cube_pose_b, shape=("worlds", 7))
-"""Pose of the cube in ``role`` relative to the robot's root [m]: position, then quaternion. The roles follow the
-stack: the base, 0, is the top of the tower, the next, 1, is the cube to stack on it, and the spare, 2, is the
-other, so that each placement looks the same."""
+"""Cube pose in the robot root frame: position (x, y, z) in metres and unit quaternion (x, y, z, w).
+
+Roles identify the support, target and spare cubes for the current placement. They advance once, when cube 2
+rests on cube 1. Cube 2 remains the support for cube 3 through release and the final hold.
+"""
 
 
 @wp.func

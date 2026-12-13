@@ -17,8 +17,16 @@ from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
-from ...stack_env_cfg import on_table, reset_bank
-from .franka_env_cfg import GENERATORS, FrankaStackEnvCfg, FrankaStackSceneCfg, generator, in_hand, under_tool
+from .franka_env_cfg import (
+    GENERATORS,
+    FrankaStackEnvCfg,
+    FrankaStackSceneCfg,
+    generator,
+    in_hand,
+    on_table,
+    reset_bank,
+    under_tool,
+)
 from .franka_env_cfg import TASK as STATE_TASK
 
 IMAGE_SIZE = 96
@@ -30,6 +38,8 @@ wrist_camera = mdp2.Entity("wrist_camera")
 
 @configclass
 class FrankaStackCameraSceneCfg(FrankaStackSceneCfg):
+    """Fixed and wrist RGB views of the Franka workspace."""
+
     light = AssetBaseCfg(
         prim_path="/World/Light",
         init_state=AssetBaseCfg.InitialStateCfg(rot=(-0.1464466, -0.3535534, -0.3535534, 0.8535534)),
@@ -117,6 +127,8 @@ TASK = replace(
 
 @configclass
 class FrankaStackCameraEnvCfg(FrankaStackEnvCfg):
+    """Stack from RGB and proprioception with a privileged state critic."""
+
     scene: FrankaStackCameraSceneCfg = FrankaStackCameraSceneCfg(num_envs=1024, env_spacing=2.5)
     task: mdp2.TaskCfg = TASK
     images: dict[str, ImageViewCfg] = {

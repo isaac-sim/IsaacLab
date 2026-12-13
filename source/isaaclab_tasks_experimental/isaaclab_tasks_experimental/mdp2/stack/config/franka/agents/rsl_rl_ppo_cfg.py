@@ -19,6 +19,8 @@ from isaaclab_rl.rsl_rl import (
 
 @configclass
 class FrankaStackPPORunnerCfg(RslRlOnPolicyRunnerCfg):
+    """Train a Franka stacking policy from robot and cube state with PPO."""
+
     num_steps_per_env = 32
     max_iterations = 2500
     save_interval = 100
