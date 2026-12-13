@@ -244,10 +244,14 @@ class ObservationManager(ManagerBase):
         """Where each value of each observation term lands in its group's output.
 
         The keys are the group and term names. Each tensor has shape (``max(history_length, 1)``, ...), one row per
-        history sample in output order followed by the shape of one sample, and holds the flat index of each value in
-        the group's output for one environment. For a group that does not concatenate, the index is into the term's own
-        output.
+        history sample from oldest to newest followed by the shape of one sample, and holds the flat index of each
+        value in the group's output for one environment. For a group that does not concatenate, the index is into the
+        term's own output. The layout is built on first access.
         """
+        if self._group_obs_term_layout is None:
+            self._group_obs_term_layout = {
+                group_name: self._layout(group_name) for group_name in self._group_obs_term_names
+            }
         return self._group_obs_term_layout
 
     @property
@@ -522,23 +526,25 @@ class ObservationManager(ManagerBase):
         # the concatenate dimension accounts for the batch dimension if a positive dimension is given
         return torch.cat(list(group_obs.values()), dim=self._group_obs_concatenate_dim[group_name])
 
-    def _layout(self, group_name: str, term_layout: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-        """Place each term's values in the group's output by joining their identities as :meth:`compute_group` does."""
-        if not self._group_obs_concatenate[group_name]:
-            return term_layout
+    def _layout(self, group_name: str) -> dict[str, torch.Tensor]:
+        """Place each term's values in its output by arranging their identities as :meth:`compute_group` does."""
         identities, outputs, offset = {}, {}, 0
-        for term_cfg, (term_name, layout) in zip(self._group_obs_term_cfgs[group_name], term_layout.items()):
-            identities[term_name] = layout + offset
-            offset += layout.numel()
-            output = identities[term_name].unsqueeze(0)
+        term_names, term_cfgs = self._group_obs_term_names[group_name], self._group_obs_term_cfgs[group_name]
+        for term_name, term_cfg, shape in zip(term_names, term_cfgs, self._group_obs_term_sample_shape[group_name]):
+            identities[term_name] = torch.arange(offset, offset + math.prod(shape)).view(shape)
+            offset += identities[term_name].numel()
+            output = identities[term_name].flip(0) if term_cfg.history_newest_first else identities[term_name]
             if term_cfg.history_length == 0:
-                output = output[:, 0]
+                output = output[0]
             elif term_cfg.flatten_history_dim:
-                output = output.reshape(1, -1)
-            outputs[term_name] = output
-        order = self._concatenate(group_name, outputs).flatten()
-        position = torch.empty_like(order)
-        position[order] = torch.arange(len(order))
+                output = output.flatten()
+            outputs[term_name] = output.unsqueeze(0)
+        orders = (
+            [self._concatenate(group_name, outputs)] if self._group_obs_concatenate[group_name] else outputs.values()
+        )
+        position = torch.empty(offset, dtype=torch.long)
+        for order in orders:
+            position[order.flatten()] = torch.arange(order.numel())
         return {term_name: position[identity] for term_name, identity in identities.items()}
 
     def serialize(self) -> dict:
@@ -604,7 +610,8 @@ class ObservationManager(ManagerBase):
         self._group_obs_concatenate: dict[str, bool] = {}
         self._group_obs_concatenate_dim: dict[str, int] = {}
         self._group_obs_time_major: dict[str, bool] = {}
-        self._group_obs_term_layout: dict[str, dict[str, torch.Tensor]] = {}
+        self._group_obs_term_sample_shape: dict[str, list[tuple[int, ...]]] = {}
+        self._group_obs_term_layout: dict[str, dict[str, torch.Tensor]] | None = None
 
         self._group_obs_term_delay_buffer: dict[str, dict[str, DelayBuffer]] = {}
         self._group_obs_term_history_buffer: dict[str, dict] = {}
@@ -645,7 +652,7 @@ class ObservationManager(ManagerBase):
             # history buffers
             group_entry_delay_buffer: dict[str, DelayBuffer] = {}
             group_entry_history_buffer: dict[str, CircularBuffer] = {}
-            term_layout: dict[str, torch.Tensor] = {}
+            self._group_obs_term_sample_shape[group_name] = []
 
             # read common config for the group
             self._group_obs_concatenate[group_name] = group_cfg.concatenate_terms
@@ -798,10 +805,8 @@ class ObservationManager(ManagerBase):
                         hold_prob=term_cfg.delay_hold_prob,
                     )
 
-                # every value's position in the term's output, one row per history sample
-                term_layout[term_name] = torch.arange(max(term_cfg.history_length, 1) * math.prod(obs_dims[1:])).view(
-                    max(term_cfg.history_length, 1), *obs_dims[1:]
-                )
+                # one row per history sample, for the layout built on first access
+                self._group_obs_term_sample_shape[group_name].append((max(term_cfg.history_length, 1), *obs_dims[1:]))
                 # create history buffers and calculate history term dimensions
                 if term_cfg.history_length > 0:
                     group_entry_history_buffer[term_name] = CircularBuffer(
@@ -832,7 +837,6 @@ class ObservationManager(ManagerBase):
                     f"Observation group '{group_name}' uses history_order='time' but its terms mix"
                     " history_newest_first values. Set history_newest_first on the group instead."
                 )
-            self._group_obs_term_layout[group_name] = self._layout(group_name, term_layout)
             # add history buffers for each group
             self._group_obs_term_delay_buffer[group_name] = group_entry_delay_buffer
             self._group_obs_term_history_buffer[group_name] = group_entry_history_buffer

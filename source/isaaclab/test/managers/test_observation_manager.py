@@ -491,10 +491,9 @@ def test_group_history_flatten_order(setup_env, history_order, history_newest_fi
     assert manager.group_obs_dim["policy"] == (6,)
     assert observation.shape == (env.num_envs, 6)
     torch.testing.assert_close(observation, torch.tensor(expected_values).expand(env.num_envs, -1))
-    # the layout places every history sample of every term, oldest first unless the group puts the newest first
+    # the layout places every history sample of every term, oldest first in either direction
     samples = {"first": torch.tensor([[2.0, 3.0], [3.0, 4.0]]), "second": torch.tensor([[11.0], [12.0]])}
     for name, values in samples.items():
-        values = values.flip(0) if history_newest_first else values
         layout = manager.group_obs_term_layout["policy"][name]
         torch.testing.assert_close(observation[:, layout], values.expand(env.num_envs, -1, -1))
 
@@ -514,6 +513,27 @@ def test_unflattened_term_history_newest_first(setup_env):
 
     expected = torch.tensor([3.0, 2.0, 1.0]).view(1, 3, 1).expand(env.num_envs, 3, 2)
     torch.testing.assert_close(observation, expected)
+    # the layout indexes the term's own output, oldest sample first
+    layout = manager.group_obs_term_layout["policy"]["position"]
+    torch.testing.assert_close(observation.flatten(1)[:, layout], expected.flip(1))
+
+
+def test_term_layout_interleaves_multidimensional_terms(setup_env):
+    """Terms joined along a trailing dimension interleave, and the layout follows each value."""
+    env = setup_env
+    env.data.pos_w[:] = torch.arange(3.0)
+    env.data.lin_vel_w[:] = torch.arange(10.0, 13.0)
+    cfg = ObservationGroupCfg(concatenate_dim=-1)
+    cfg.position = ObservationTermCfg(func=lambda env: env.data.pos_w.view(-1, 3, 1).expand(-1, 3, 2))
+    cfg.velocity = ObservationTermCfg(func=lambda env: env.data.lin_vel_w.view(-1, 3, 1))
+    manager = ObservationManager({"policy": cfg}, env)
+
+    observation = manager.compute()["policy"]
+
+    assert observation.shape == (env.num_envs, 3, 3)
+    for name, term in {"position": cfg.position, "velocity": cfg.velocity}.items():
+        layout = manager.group_obs_term_layout["policy"][name]
+        torch.testing.assert_close(observation.flatten(1)[:, layout], term.func(env).unsqueeze(1))
 
 
 def test_time_order_rejects_mixed_history_direction(setup_env):
