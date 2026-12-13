@@ -24,11 +24,11 @@ logger = logging.getLogger(__name__)
 class MeshConverter(AssetConverterBase):
     """Converter for a triangle mesh file (for example OBJ, STL, PLY or glTF) to a USD file.
 
-    This class reads the mesh with `trimesh`_ and writes its geometry and per-vertex or per-face colors to USD.
-    All meshes in the file are merged into one, with scene transforms baked in. Texture maps, animation and
-    skins are not converted, and the file formats are those the installed trimesh readers support (FBX is not
-    one of them). It stores the output USD file in an instanceable format since that is what is typically used
-    in all learning related applications.
+    This class reads the mesh with `trimesh`_ and writes its geometry to USD, with the vertex, face or material
+    colors as display colors (texture images are sampled at the vertices). All meshes in the file are merged into
+    one, with scene transforms baked in. Materials, animation and skins are not converted, and the file formats
+    are those the installed trimesh readers support (FBX is not one of them). It stores the output USD file in an
+    instanceable format since that is what is typically used in all learning related applications.
 
     To make the asset instanceable, we must follow a certain structure dictated by how USD scene-graph
     instancing and physics work. The rigid body component must be added to each instance and not the
@@ -100,6 +100,13 @@ class MeshConverter(AssetConverterBase):
         parts = trimesh.load_scene(cfg.asset_path, process=False).dump()
         if len(parts) == 0 or any(not isinstance(part, trimesh.Trimesh) or part.is_empty for part in parts):
             raise ValueError(f"Expected '{cfg.asset_path}' to contain only non-empty triangle meshes.")
+        for part in parts:
+            if part.visual.kind == "texture":
+                # Keep the material color: sample the texture image at the vertices, or use the material's color
+                if part.visual.uv is not None and part.visual.material.image is not None:
+                    part.visual = part.visual.to_color()
+                else:
+                    part.visual = trimesh.visual.ColorVisuals(part, face_colors=part.visual.material.main_color)
         mesh = trimesh.util.concatenate(parts)
         if not np.isfinite(mesh.vertices).all():
             raise ValueError(f"The mesh in '{cfg.asset_path}' contains non-finite coordinates.")
@@ -124,8 +131,6 @@ class MeshConverter(AssetConverterBase):
             colors = np.ascontiguousarray(rgba[:, :3], dtype=np.float32) / 255.0
             interpolation = UsdGeom.Tokens.uniform if by_face else UsdGeom.Tokens.vertex
             usd_mesh.CreateDisplayColorPrimvar(interpolation).Set(Vt.Vec3fArray.FromNumpy(colors))
-        elif mesh.visual.kind == "texture":
-            logger.warning(f"Texture maps of '{cfg.asset_path}' are not converted.")
 
         # Apply collision schemas throughout the imported mesh hierarchy.
         for mesh_prim in Usd.PrimRange(geom_prim):

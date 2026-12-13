@@ -461,7 +461,8 @@ The ``convert_mesh.py`` tool converts a triangle mesh into a USD asset. Internal
 :class:`~sim.converters.MeshConverterCfg` and passes it to :class:`~sim.converters.MeshConverter`, which reads
 the mesh with trimesh and writes the geometry, display colors and the configured physics properties. Since a mesh
 file carries no physics information, the configuration accepts physics properties such as mass and collision
-approximation. FBX files and texture maps are not converted.
+approximation. Vertex, face and material colors become display colors, with texture images sampled at the
+vertices. FBX files and materials are not converted.
 
 Example Usage
 ~~~~~~~~~~~~~
