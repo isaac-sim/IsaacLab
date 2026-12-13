@@ -332,7 +332,6 @@ def test_subclass_overriding_action_methods_does_not_inherit_is_graphable() -> N
     assert Inherits.is_graphable
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
     ("cfg_type", "default_name", "sign"),
     [(JointPositionActionCfg, "default_joint_pos", 1.0), (JointVelocityActionCfg, "default_joint_vel", -1.0)],

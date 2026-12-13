@@ -288,7 +288,7 @@ Contact-rich manipulation requires careful solver tuning. These parameters were 
 
 .. code-block:: python
 
-    from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+    from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
     # Robot rigid body properties
     rigid_props=PhysxRigidBodyCfg(
@@ -308,7 +308,7 @@ Contact-rich manipulation requires careful solver tuning. These parameters were 
 
 .. code-block:: python
 
-    from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxCollisionCfg
+    from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxCollisionCfg
 
     # Articulation properties
     articulation_props=PhysxArticulationCfg(
@@ -671,7 +671,7 @@ First, launch the training with a small number of environments and visualization
                   uv run isaaclab train --rl_library rsl_rl \
                       --task IsaacContrib-Deploy-GearAssembly-UR10e-2F140-ROS-Inference \
                       --num_envs 4 \
-                      --visualizer kit
+                      --visualizer newton
 
     .. tab-item:: UR10e (2F-85)
 
@@ -684,7 +684,7 @@ First, launch the training with a small number of environments and visualization
                   uv run isaaclab train --rl_library rsl_rl \
                       --task IsaacContrib-Deploy-GearAssembly-UR10e-2F85-ROS-Inference \
                       --num_envs 4 \
-                      --visualizer kit
+                      --visualizer newton
 
     .. tab-item:: Flexiv Rizon 4s + Grav
 
@@ -697,9 +697,9 @@ First, launch the training with a small number of environments and visualization
                   uv run isaaclab train --rl_library rsl_rl \
                       --task IsaacContrib-Deploy-GearAssembly-Rizon4s-Grav-ROS-Inference \
                       --num_envs 4 \
-                      --visualizer kit
+                      --visualizer newton
 
-This will open the Isaac Sim viewer where you can observe the training process in real-time.
+This will open the Newton visualizer where you can observe the training process in real-time.
 
 .. figure:: ../../_static/policy_deployment/02_gear_assembly/sim_real_gear_assembly_train.jpg
     :align: center

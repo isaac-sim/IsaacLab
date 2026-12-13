@@ -52,7 +52,7 @@ import isaaclab.sim as sim_utils
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
 
-pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.kitless, pytest.mark.ov]
+pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.ov]
 
 # Test environment - use Cartpole as it's simple and fast
 TEST_ENV = "Isaac-Cartpole"

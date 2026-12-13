@@ -167,7 +167,6 @@ def test_curriculum_modify_env_param(device):
     env.close()
 
 
-@pytest.mark.kitless
 def test_modify_env_param_resolves_indexed_addresses() -> None:
     """Indexed addresses resolve through dictionaries and may end at a list or tuple element."""
     env = SimpleNamespace(

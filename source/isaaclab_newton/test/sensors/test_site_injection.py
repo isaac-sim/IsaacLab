@@ -112,7 +112,7 @@ def test_hard_resets_keep_sensor_sites(num_envs, device):
     """
     sim_cfg = SimulationCfg(device=device, dt=0.005, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(SiteSensorSceneCfg(num_envs=num_envs))
+        scene = InteractiveScene(SiteSensorSceneCfg(num_envs=num_envs), sim)
         spin = torch.tensor([[0.0, 0.0, 0.0, 0.0, 0.0, 2.0]] * num_envs, device=sim.device)
         first_pass = None
         for _ in range(3):

@@ -3,6 +3,74 @@ Changelog
 
 .. towncrier release notes start
 
+5.0.2 (2026-12-13)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the Newton visualizer's keyboard handling, which failed every frame after Newton removed
+  ``ViewerGui.is_keyboard_capturing``; it now reads ``ViewerGui.ui.is_capturing_keyboard()``.
+
+
+5.0.1 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Newton-family visualizers losing visualization marker meshes after a hard simulation reset rebinds the
+  viewer to a new model, which removed the Newton GL visualizer and ended teleoperation recording sessions.
+
+
+5.0.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the Kit visualizer: ``KitVisualizer``, ``KitVisualizerCfg``, ``KitBackendCfg`` and ``KitKeyEventSource``.
+  :mod:`isaaclab_visualizers.kit` keeps only the Kit backend of :class:`~isaaclab.markers.VisualizationMarkers`.
+* Removed the Kit USD mesh path of the Newton particle surface; surfaces render in the Newton visualizer.
+
+Fixed
+^^^^^
+
+* Corrected headless Kit visualizers to report that they do not update Kit during their simulation step.
+
+
+4.3.4 (2026-12-10)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* The Kit visualizer no longer reads the removed ``/isaaclab/xr/enabled`` setting.
+
+
+4.3.3 (2026-12-09)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Read OVRTX scene ownership from the native backend configuration when controlling viewer appearance.
+
+
+4.3.2 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Kept the configured Kit, Newton, and Viser camera pose instead of moving it to frame every environment origin.
+
+Fixed
+^^^^^
+
+* Fixed the Newton visualizer missing its Isaac Lab sidebar (Model Overlays, renderer and camera controls, markers, and ghosts) after the Newton bump moved ``ViewerGL`` to a docked workspace. The window is created with ``legacy_gui=True`` until those controls are ported to the new workspace.
+
+
 4.3.1 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~
 

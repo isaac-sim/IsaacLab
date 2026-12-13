@@ -12,12 +12,10 @@ from types import SimpleNamespace
 from typing import Literal
 
 import numpy as np
-from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
 from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg
 from isaaclab_newton.sim.spawners.mpm import MPMParticleMaterialCfg, MPMPointsCfg
-from isaaclab_visualizers.kit import KitBackendCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.envs.mdp as common_mdp
@@ -110,17 +108,6 @@ class CoffeeVisualizerCfg(NewtonGLBackendCfg):
     class_type: str = "isaaclab_tasks.contrib.rizon_sharpa_coffee.rendering:CoffeeGLVisualizer"
     backdrop: Literal["kitchen", "studio"] = "kitchen"
     """Presentation backdrop: ``kitchen`` or the original ``studio``."""
-
-
-@configclass
-class CoffeeKitBackendCfg(KitBackendCfg):
-    """Coffee presentation with an optional render-only public kitchen."""
-
-    class_type: str = "isaaclab_tasks.contrib.rizon_sharpa_coffee.kit_rendering:CoffeeKitVisualizer"
-    backdrop: Literal["kitchen", "studio"] = "kitchen"
-    """Presentation backdrop: ``kitchen`` or the original ``studio``."""
-    render_settings: IsaacRtxRendererGlobalSettingsCfg = IsaacRtxRendererGlobalSettingsCfg()
-    """Global RTX settings for the Kit viewport and its recorded frames."""
 
 
 @configclass
@@ -253,7 +240,7 @@ def configure_scene(cfg: CoffeeDemoEnvCfg) -> None:
     backdrops = {
         visualizer.backend.backdrop
         for visualizer in cfg.sim.visualizer_cfgs
-        if isinstance(visualizer.backend, (CoffeeKitBackendCfg, CoffeeVisualizerCfg))
+        if isinstance(visualizer.backend, CoffeeVisualizerCfg)
     }
     if len(backdrops) > 1:
         raise ValueError("Coffee renderers sharing a scene must use the same backdrop.")

@@ -232,9 +232,6 @@ consumer construction time, before the shared clone plan is built:
    * - Component
      - Requires Newton model
      - Requires USD stage
-   * - Kit visualizer
-     - No
-     - Yes
    * - Newton visualizer
      - Yes
      - No

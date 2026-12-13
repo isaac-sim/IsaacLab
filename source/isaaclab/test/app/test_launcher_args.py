@@ -9,13 +9,16 @@ No runtime is started: launch decisions are checked through :func:`~isaaclab.app
 """
 
 import argparse
+from types import SimpleNamespace
 
 import pytest
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.app import add_launcher_args
 from isaaclab.physics import PhysicsCfg
+from isaaclab.renderers import RendererCfg
 from isaaclab.sim import SimulationCfg
 
 
@@ -55,9 +58,38 @@ def test_add_launcher_args_registers_every_launcher_option():
     parser = argparse.ArgumentParser()
     add_launcher_args(parser)
 
-    names = ("livestream", "xr", "device", "visualizer", "experience", "deterministic", "kit_args", "max_visible_envs")
+    names = ("device", "visualizer", "experience", "deterministic", "kit_args", "max_visible_envs")
     for name in names:
         assert parser._option_string_actions[f"--{name}"]
+
+
+@pytest.mark.parametrize(
+    ("configured", "options", "expected"),
+    [
+        ("cpu", [], "cpu"),
+        ("cuda:1", [], "cuda:1"),
+        ("cuda:1", ["--device", "cpu"], "cpu"),
+        ("cpu", ["--device", "cuda:1"], "cuda:1"),
+    ],
+)
+def test_device_override_applies_only_when_given(configured, options, expected):
+    """An omitted --device keeps the task's device; a given one overrides it."""
+    parser = argparse.ArgumentParser()
+    add_launcher_args(parser)
+    cfg = SimulationCfg(physics=PhysicsCfg(), device=configured)
+
+    sim_launcher.validate_launch(cfg, vars(parser.parse_args(options)))
+    assert cfg.device == expected
+
+
+def test_macos_without_a_device_runs_on_the_cpu(monkeypatch):
+    """macOS has no CUDA, so an omitted --device runs a CUDA task on the CPU."""
+    # Only the launcher sees macOS; the rest of the process keeps loading this platform's libraries.
+    monkeypatch.setattr(sim_launcher, "sys", SimpleNamespace(platform="darwin"))
+    cfg = SimulationCfg(physics=PhysicsCfg(), device="cuda:0")
+
+    with sim_launcher.launch_simulation(cfg, {"device": None}):
+        assert cfg.device == "cpu"
 
 
 @pytest.mark.parametrize("deprecated_arg", ["--headless", "--enable_cameras", "--cpu"])
@@ -107,7 +139,8 @@ def test_visualizer_csv_does_not_swallow_hydra_overrides():
     assert hydra_args == ["presets=newton_mjwarp", "env.episode_length=10"]
 
 
-def test_physics_selector_selects_core_vbd():
+def test_physics_selector_preserves_matching_configs_and_replaces_other_selections() -> None:
+    """Root and nested physics selections preserve matching settings and replace other backends or solvers."""
     configs, kit_sources = sim_launcher.validate_launch(PhysicsCfg(), {"physics": "newton_vbd"})
 
     (physics_cfg,) = [cfg for cfg in configs if isinstance(cfg, PhysicsCfg)]
@@ -115,17 +148,36 @@ def test_physics_selector_selects_core_vbd():
     assert isinstance(physics_cfg.solver_cfg, VBDSolverCfg)
     assert not kit_sources
 
-
-def test_livestream_rejects_invalid_environment_value(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("LIVESTREAM", "3")
-
-    with pytest.raises(ValueError, match="Invalid livestream mode: 3"):
-        sim_launcher.validate_launch(PhysicsCfg(), {})
+    for physics, selector, replacement in (
+        (OvPhysxCfg(enable_enhanced_determinism=True, gpu_max_rigid_contact_count=123456), "physx", None),
+        (NewtonCfg(num_substeps=4), "newton_mjwarp", None),
+        (NewtonCfg(solver_cfg=VBDSolverCfg(), num_substeps=4), "newton_vbd", None),
+        (NewtonCfg(), "physx", OvPhysxCfg()),
+        (NewtonCfg(num_substeps=4), "newton_vbd", NewtonCfg(solver_cfg=VBDSolverCfg())),
+    ):
+        cfg = SimulationCfg(physics=physics, device="cpu")
+        expected = (physics if replacement is None else replacement).to_dict()
+        sim_launcher.validate_launch(cfg, {"physics": selector})
+        assert cfg.physics.to_dict() == expected
 
 
 def test_selection_rejects_negative_max_visible_envs():
     with pytest.raises(ValueError, match="non-negative"):
         sim_launcher.validate_launch(PhysicsCfg(), {"visualizer": ["viser"], "max_visible_envs": -5})
+
+
+def test_validation_does_not_import_runtime_launchers():
+    """Validation accepts a backend whose launcher is not installed; only a launch imports the launcher."""
+    renderer = RendererCfg()
+    renderer.launcher_type = "_isaaclab_missing_backend.app:Launcher"
+    cfg = SimpleNamespace(sim=SimulationCfg(physics=PhysicsCfg(), device="cpu"), renderer=renderer)
+
+    configs, kit_sources = sim_launcher.validate_launch(cfg, {})
+    assert any(node is renderer for node in configs)
+    assert not kit_sources
+    with pytest.raises(ModuleNotFoundError) as error, sim_launcher.launch_simulation(cfg):
+        pytest.fail("A launch whose launcher is not installed reached user code")
+    assert error.value.name == "_isaaclab_missing_backend"
 
 
 @pytest.mark.parametrize(

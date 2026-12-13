@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ..sim.utils.queries import resolve_prim_path_mapping
 from .clone_plan import path as cloner_path
 from .fabric_notices import disabled_fabric_change_notifies
 from .replicate_context import ReplicateContext
@@ -117,7 +118,8 @@ class UsdReplicateContext(ReplicateContext):
                     suffix = cloner_path.relative_to(template, templates[ancestor])
                     if source == sources[assets[ancestor]] + suffix:
                         continue
-                copies.setdefault((source, template), []).append(targets)
+                for _, source_path, destination in resolve_prim_path_mapping(source, template, self._sim.stage):
+                    copies.setdefault((source_path, destination), []).append(targets)
         env_ids = range(len(plan.topology.world_prototype_layout))
         layer = self._sim.stage.GetRootLayer()
         # Order the segment containing the environment index, even when the world root is below it.

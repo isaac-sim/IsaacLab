@@ -24,8 +24,6 @@ from isaaclab.sensors.camera.camera import Camera
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils.warp import ProxyArray
 
-pytestmark = pytest.mark.kitless
-
 DEVICE = next(iter(test_devices(DeviceScope.DEFAULT_CUDA)), "cpu")
 TILES = SimpleNamespace(render_order="tiled", tile_rendering_width=8, tile_rendering_height=8)
 
@@ -72,7 +70,6 @@ def stub_camera(
     camera = object.__new__(FoveatedNewtonCamera)
     camera._gaze_angles = camera._gaze_rotation = camera._visibility = camera._grid_publish = None
     camera._published_shape = camera._segmentation_neighbors = None
-    camera._initialize_handle = camera._invalidate_initialize_handle = camera._prim_deletion_handle = None
     camera._view = camera._renderer = None
     camera._device = "cpu"
     camera.cfg = SimpleNamespace(
@@ -300,7 +297,6 @@ def test_runtime_intrinsics_leave_the_retinas_rays_alone(monkeypatch) -> None:
 
     monkeypatch.setattr(Camera, "set_intrinsic_matrices", replace_rays)
     camera = object.__new__(FoveatedNewtonCamera)
-    camera._initialize_handle = camera._invalidate_initialize_handle = camera._prim_deletion_handle = None
     camera._view = camera._renderer = None
     with pytest.warns(UserWarning, match="leaves a foveated camera as configured") as caught:
         camera.set_intrinsic_matrices(torch.eye(3).repeat(2, 1, 1))

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 import torch
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 from pxr import Sdf
 

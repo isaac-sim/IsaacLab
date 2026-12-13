@@ -13,9 +13,9 @@ from typing_extensions import deprecated
 
 from ...utils import configclass
 
-# Names that moved out of this submodule into ``isaaclab_isaacsim.sim.schemas.schemas_cfg``.
+# Names that moved out of this submodule into ``isaaclab_ov.sim.schemas.schemas_cfg``.
 # Resolved lazily so callers using ``from isaaclab.sim.schemas.schemas_cfg import
-# RigidBodyPropertiesCfg`` continue to work without importing ``isaaclab_isaacsim`` at module
+# RigidBodyPropertiesCfg`` continue to work without importing ``isaaclab_ov`` at module
 # load time.
 _PHYSX_FORWARDS = frozenset(
     {
@@ -65,11 +65,11 @@ _NEWTON_FORWARDS = frozenset(
 def __getattr__(name):
     if name in _PHYSX_FORWARDS:
         try:
-            from isaaclab_isaacsim.sim.schemas import schemas_cfg as _physx_cfg
+            from isaaclab_ov.sim.schemas import schemas_cfg as _physx_cfg
         except ImportError as e:
             raise ImportError(
                 f"'isaaclab.sim.schemas.schemas_cfg.{name}' has moved to"
-                " 'isaaclab_isaacsim.sim.schemas.schemas_cfg'. Install the isaaclab_isaacsim"
+                " 'isaaclab_ov.sim.schemas.schemas_cfg'. Install the isaaclab_ov"
                 " extension or update your import. This forwarding shim is scheduled for"
                 " removal in 4.0."
             ) from e
@@ -131,8 +131,8 @@ class SchemaFragment:
     which applied schema, if any, it owns (:attr:`_usd_applied_schema`). The :attr:`func`
     field names the callable that applies the fragment to a prim; the default generic applier
     (:func:`~isaaclab.sim.schemas.apply_namespaced`) reads the metadata and writes each
-    non-``None`` field as ``<namespace>:<camelCase(field)>``. Irregular APIs override
-    :attr:`func` with a custom applier.
+    non-``None`` field as ``<namespace>:<camelCase(field)>``, or as ``<namespace>:<name>`` with the name given by
+    :attr:`_usd_attribute_format`. Irregular APIs override :attr:`func` with a custom applier.
 
     .. note::
         A fragment present in a spawner slot means its schema is applied. ``None`` fields are
@@ -140,8 +140,8 @@ class SchemaFragment:
 
     .. important::
         For fragments using :func:`~isaaclab.sim.schemas.apply_namespaced`, every dataclass field
-        other than :attr:`func` is authored as ``<_usd_namespace>:<camelCase(field)>``. Irregular
-        schemas may use a custom applier for value conversion. The PhysX tendon fragments are a
+        other than :attr:`func` is authored in :attr:`_usd_namespace`, named by :attr:`_usd_attribute_format`.
+        Irregular schemas may use a custom applier for value conversion. The PhysX tendon fragments are a
         narrow exception: their custom appliers consume ``instance_names`` to address an existing
         multiple-apply schema instance and never author it. Do not add bookkeeping fields or treat
         multiple-apply behavior as a generic core-fragment convention.
@@ -150,6 +150,11 @@ class SchemaFragment:
     # -- Class metadata (not dataclass fields) --
     _usd_namespace: ClassVar[str | None] = None
     _usd_applied_schema: ClassVar[str | None] = None
+    _usd_attribute_format: ClassVar[str | None] = None
+    """Format string that turns a field name into its USD attribute name, e.g. ``"collider_{}"``.
+
+    ``None`` converts the field name to camelCase.
+    """
 
     func: Callable | str = "isaaclab.sim.schemas:apply_namespaced"
     """Callable (or its ``module:attr`` import string) that applies this fragment to a prim.
@@ -364,7 +369,7 @@ class UsdPhysicsDriveCfg(JointDriveFragment):
         Use :attr:`max_force` instead. The cfg field is renamed so its snake_case name maps
         identity-style to the USD camelCase attribute (``maxForce`` on ``UsdPhysics.DriveAPI``).
         The alias is forwarded to :attr:`max_force` in :meth:`__post_init__` and will be removed
-        in 3.2.
+        in 4.0.
     """
 
     stiffness: float | None = None
@@ -437,7 +442,7 @@ class ArticulationRootBaseCfg:
     ``PhysxArticulationAPI`` only when the user authored that one field.
     For PhysX-only articulation-root properties (self-collisions, TGS solver
     iterations, sleep / stabilization thresholds), use
-    :class:`~isaaclab_isaacsim.sim.schemas.PhysxArticulationRootPropertiesCfg`.
+    :class:`~isaaclab_ov.sim.schemas.PhysxArticulationRootPropertiesCfg`.
 
     See :meth:`modify_articulation_root_properties` for more information.
 
@@ -447,7 +452,7 @@ class ArticulationRootBaseCfg:
 
     .. deprecated:: 3.1
         Use the articulation-root fragments instead:
-        :class:`~isaaclab_isaacsim.sim.schemas.PhysxArticulationCfg` (which also carries
+        :class:`~isaaclab_ov.sim.schemas.PhysxArticulationCfg` (which also carries
         :attr:`articulation_enabled`) and
         :class:`~isaaclab_newton.sim.schemas.NewtonArticulationCfg`. The non-USD
         :attr:`fix_root_link` flag is now the ``fix_root_link`` argument of
@@ -520,7 +525,7 @@ class RigidBodyBaseCfg:
 
     .. deprecated:: 3.1
         Use :class:`UsdPhysicsRigidBodyCfg` for the ``physics:*`` fields and
-        :class:`~isaaclab_isaacsim.sim.schemas.PhysxRigidBodyCfg` for :attr:`disable_gravity`,
+        :class:`~isaaclab_ov.sim.schemas.PhysxRigidBodyCfg` for :attr:`disable_gravity`,
         passing both in the spawner's ``rigid_props`` slot. This class will be removed in 3.2.
 
     .. _UsdPhysics.RigidBodyAPI: https://openusd.org/dev/api/class_usd_physics_rigid_body_a_p_i.html
@@ -588,7 +593,7 @@ class CollisionBaseCfg:
     via the PhysX bridge resolver and populates ``Model.shape_collision_radius`` /
     ``Model.shape_collision_thickness`` from the ``gap`` and ``margin`` keys (see
     ``import_usd.py:2104, 2111``). For PhysX-only collision properties (e.g. torsional
-    patch friction), use :class:`~isaaclab_isaacsim.sim.schemas.PhysxCollisionPropertiesCfg`.
+    patch friction), use :class:`~isaaclab_ov.sim.schemas.PhysxCollisionPropertiesCfg`.
 
     See :meth:`modify_collision_properties` for more information.
 
@@ -598,7 +603,7 @@ class CollisionBaseCfg:
 
     .. deprecated:: 3.1
         Use :class:`UsdPhysicsCollisionCfg` for :attr:`collision_enabled` and
-        :class:`~isaaclab_isaacsim.sim.schemas.PhysxCollisionCfg` for :attr:`contact_offset` /
+        :class:`~isaaclab_ov.sim.schemas.PhysxCollisionCfg` for :attr:`contact_offset` /
         :attr:`rest_offset`, passing both in the spawner's ``collision_props`` slot. The nested
         :attr:`mesh_collision_property` is replaced by placing a mesh-collision fragment in the
         ``mesh_collision_props`` slot. This class will be removed in 3.2.
@@ -755,7 +760,7 @@ class JointDriveBaseCfg:
 
     .. deprecated:: 3.1
         Use :class:`UsdPhysicsDriveCfg` for the ``UsdPhysics.DriveAPI`` fields and
-        :class:`~isaaclab_isaacsim.sim.schemas.PhysxJointCfg` for :attr:`max_joint_velocity`,
+        :class:`~isaaclab_ov.sim.schemas.PhysxJointCfg` for :attr:`max_joint_velocity`,
         passing both in the spawner's ``joint_drive_props`` slot. The non-USD
         :attr:`ensure_drives_exist` flag is now the ``ensure_drives_exist`` argument of
         :func:`~isaaclab.sim.schemas.apply_joint_drive_properties`. This class will be removed
@@ -842,11 +847,10 @@ class JointDriveBaseCfg:
         Today this writes ``physxJoint:maxJointVelocity`` (a PhysX add-on schema attribute).
         Newton's USD importer consumes the same attribute via its PhysX-bridge resolver and
         populates ``Model.joint_velocity_limit``; the PhysX engine consumes it natively. The
-        Kamino solver honors the limit at the simulation step. The XPBD, Featherstone, and
-        Semi-implicit Newton solvers import the value but do not consume it in their kernels;
-        the MuJoCo (MJC) solver explicitly drops it. When Newton ships ``newton:maxJointVelocity``
-        as a registered applied API, the writer namespace will switch transparently and this
-        docstring caveat will be removed.
+        Kamino, XPBD, Featherstone, and Semi-implicit Newton solvers import the value but do
+        not enforce it in their kernels; the MuJoCo (MJC) solver explicitly drops it. When
+        Newton ships ``newton:maxJointVelocity`` as a registered applied API, the writer
+        namespace will switch transparently and this docstring caveat will be removed.
     """
 
     max_velocity: float | None = None
@@ -868,7 +872,7 @@ class MeshCollisionBaseCfg:
     Carries only the standard ``UsdPhysics:MeshCollisionAPI`` token
     (:attr:`mesh_approximation_name` -> ``physics:approximation``). For PhysX-cooking
     tunables (convex hull / decomposition / triangle mesh / SDF), use the
-    ``Physx*PropertiesCfg`` subclasses in :mod:`isaaclab_isaacsim.sim.schemas`.
+    ``Physx*PropertiesCfg`` subclasses in :mod:`isaaclab_ov.sim.schemas`.
 
     See :meth:`modify_mesh_collision_properties` for more information.
 
@@ -879,7 +883,7 @@ class MeshCollisionBaseCfg:
     .. deprecated:: 3.1
         Use :class:`UsdPhysicsMeshCollisionCfg` instead, passed in the spawner's
         ``mesh_collision_props`` slot. For backend cooking tunables, add the matching cooking
-        fragment (``Physx*Cfg`` in :mod:`isaaclab_isaacsim.sim.schemas`, ``Newton*Cfg`` in
+        fragment (``Physx*Cfg`` in :mod:`isaaclab_ov.sim.schemas`, ``Newton*Cfg`` in
         :mod:`isaaclab_newton.sim.schemas`), whose default approximation token replaces the
         :attr:`mesh_approximation_name` string. This class will be removed in 3.2.
     """

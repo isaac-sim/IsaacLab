@@ -261,10 +261,6 @@ class PinkIKController:
                     f"\nError: {error}"
                 )
 
-            if self.cfg.xr_enabled:
-                from ...ui.xr_widgets import XRVisualization
-
-                XRVisualization.push_event("ik_error", {"error": error})
             return torch.tensor(curr_controlled_joint_pos, device=self.device, dtype=torch.float32)
 
         # Solve IK using Pink's solver

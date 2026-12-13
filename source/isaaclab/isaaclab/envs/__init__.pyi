@@ -6,7 +6,6 @@
 __all__ = [
     "mdp",
     "reset",
-    "ui",
     "VecEnvObs",
     "VecEnvStepReturn",
     "DirectMARLEnv",
@@ -31,7 +30,7 @@ __all__ = [
     "MimicEnvCfg",
 ]
 
-from . import mdp, reset, ui
+from . import mdp, reset
 from .common import VecEnvObs, VecEnvStepReturn, ViewerCfg
 from .utils.video_recorder_cfg import VideoRecorderCfg
 from .direct_marl_env import DirectMARLEnv

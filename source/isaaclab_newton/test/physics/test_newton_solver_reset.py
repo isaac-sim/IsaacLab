@@ -17,8 +17,8 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_isaacsim.sim.schemas import PhysxJointCfg
 from isaaclab_newton.assets import Articulation
+from isaaclab_ov.sim.schemas import PhysxJointCfg
 from newton.solvers import SolverMuJoCo
 
 import isaaclab.sim as sim_utils
@@ -30,7 +30,9 @@ from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 
-def _generate_single_joint_articulations(num_articulations: int, device: str) -> Articulation:
+def _generate_single_joint_articulations(
+    sim: sim_utils.SimulationContext, num_articulations: int, device: str
+) -> Articulation:
     """Spawn ``num_articulations`` copies of the simple revolute articulation, one per env prim."""
     sim_utils.create_prim("/World/Env_0", "Xform")
     articulation_cfg = ArticulationCfg(
@@ -54,7 +56,7 @@ def _generate_single_joint_articulations(num_articulations: int, device: str) ->
     plan = clone_plan_from_env_0(
         CloneCfg(clone_template="/World/Env_{}"), (articulation_cfg,), num_articulations, 2.5, positions=positions
     )
-    articulation = Articulation(articulation_cfg)
+    articulation = Articulation(articulation_cfg, sim)
     replicate(plan)
     return articulation
 
@@ -81,8 +83,7 @@ def test_env_reset_clears_selected_mjwarp_solver_internals(device):
         ),
     )
     with build_simulation_context(sim_cfg=sim_cfg, device=device) as sim:
-        sim._app_control_on_stop_handle = None
-        articulation = _generate_single_joint_articulations(num_articulations=2, device=device)
+        articulation = _generate_single_joint_articulations(sim, num_articulations=2, device=device)
         sim.reset()
 
         solver = sim.backend_manager.backend.solver

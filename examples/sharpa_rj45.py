@@ -12,7 +12,7 @@ sequence. The managed dependencies include the Newton hydroelastic contact corre
 .. code-block:: bash
 
     uv run isaaclab example sharpa-rj45
-    uv run --extra isaacsim --extra video isaaclab example sharpa-rj45 --viz kit --video
+    uv run --extra video isaaclab example sharpa-rj45 --video
     uv run isaaclab example sharpa-rj45 --viz none
 
 """
@@ -495,7 +495,6 @@ def _run(args: argparse.Namespace) -> int:
 
     cfg = GB300SharpaInsertionEnvCfg()
     cfg.seed = args.seed
-    cfg.sim.device = args.device
     if args.video:
         cfg.video_recorders = [
             VideoRecorderCfg(

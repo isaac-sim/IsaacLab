@@ -11,7 +11,7 @@ from isaaclab.utils.dict import replace_strings_with_slices
 from isaaclab.utils.io import yaml as yaml_io
 from isaaclab.utils.io.yaml import dump_yaml, load_yaml
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 
 def test_dump_yaml_supports_current_working_directory(monkeypatch, tmp_path):

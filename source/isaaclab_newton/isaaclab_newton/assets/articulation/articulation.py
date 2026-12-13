@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import warnings
+import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -29,10 +30,8 @@ from isaaclab.actuators.actuator_base_cfg import _is_implicit_actuator_cfg
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
 from isaaclab.physics import PhysicsEvent
-from isaaclab.sim import SimulationContext
 from isaaclab.sim.utils.queries import resolve_matching_prims_from_source
 from isaaclab.utils.string import resolve_matching_names, resolve_matching_names_values
-from isaaclab.utils.version import get_isaac_sim_version, has_kit
 from isaaclab.utils.warp import ProxyArray, memory
 from isaaclab.utils.warp import math as warp_math
 from isaaclab.utils.warp.memory import resolve_1d_mask, resolve_ids, write_2d_with_mask
@@ -47,6 +46,7 @@ from .articulation_data import ArticulationData, _unsupported_fixed_tendon_prope
 
 if TYPE_CHECKING:
     from isaaclab.assets.articulation.articulation_cfg import ArticulationCfg
+    from isaaclab.sim import SimulationContext
 
 
 # import logger
@@ -93,10 +93,12 @@ class Articulation(BaseArticulation):
     An articulation is a collection of rigid bodies connected by joints. The joints can be either
     fixed or actuated. The joints can be of different types, such as revolute, prismatic, D-6, etc.
     However, the articulation class has currently been tested with revolute and prismatic joints.
-    The class supports both floating-base and fixed-base articulations. The type of articulation
-    is determined based on the root joint of the articulation. If the root joint is fixed, then
-    the articulation is considered a fixed-base system. Otherwise, it is considered a floating-base
-    system. This can be checked using the :attr:`Articulation.is_fixed_base` attribute.
+    The type of articulation is determined by its root joint. A fixed root joint makes a fixed-base
+    system, which :attr:`Articulation.is_fixed_base` reports, and a free root joint makes a floating-base
+    system. A root link jointed to the world by any other joint, such as the slider of a cart, is neither.
+    The root state always reports the root link. For a root that is not floating, a root pose write moves
+    the world joint's anchor so the root link reaches the pose at the current joint coordinates, and the
+    root velocity follows the joint velocities, so a root velocity write leaves it unchanged.
 
     For an asset to be considered an articulation, the root prim of the asset must have the
     `USD ArticulationRootAPI`_. This API is used to define the sub-tree of the articulation using
@@ -118,7 +120,7 @@ class Articulation(BaseArticulation):
     .. code-block:: python
 
         # an example instance of the articulation class
-        my_articulation = Articulation(cfg)
+        my_articulation = Articulation(cfg, sim)
 
         # set joint position targets
         my_articulation.set_joint_position_target(position)
@@ -152,19 +154,18 @@ class Articulation(BaseArticulation):
     attribute. They are used to compute the joint commands during the :meth:`write_data_to_sim` function.
     """
 
-    def __init__(self, cfg: ArticulationCfg):
+    def __init__(self, cfg: ArticulationCfg, sim: SimulationContext):
         """Initialize the articulation.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         if cfg.enable_joint_wrench:
             self._backend_manager.request_solver_observables(SolverBase.ObservableKind.BODY_PARENT_F, owner=self)
 
-        sim_ctx = SimulationContext.instance()
-        self._sim_cfg = sim_ctx.cfg if sim_ctx is not None else None
         # Solver-built fixed-tendon adapter, held like ``_actuator_control``; None when the active
         # solver has no tendon transmission. ``_process_tendons`` asks the manager for it.
         self._fixed_tendon_control = None
@@ -172,15 +173,16 @@ class Articulation(BaseArticulation):
     def _register_callbacks(self) -> None:
         """Register Newton lifecycle callbacks required before model finalization."""
         super()._register_callbacks()
-        self._model_init_handle = self._backend_manager.register_callback(
+        self._backend_manager.register_callback(
             self._configure_joint_target_modes,
             PhysicsEvent.MODEL_INIT,
             name=f"articulation_target_modes_{self.cfg.prim_path}",
+            owner=self,
         )
 
     def _configure_joint_target_modes(self, _event) -> None:
         """Apply configured actuator modes to the shared builder before model allocation."""
-        builder = SimulationContext.instance().backend_manager.builder
+        builder = self._backend_manager.builder
         root_prim_path_regex = _resolve_articulation_root_prim_path_expr(self.cfg)
         articulation_ids, _ = resolve_matching_names(
             root_prim_path_regex, builder.articulation_label, raise_when_no_match=False
@@ -710,9 +712,8 @@ class Articulation(BaseArticulation):
             outputs=[self.data._sim_bind_root_link_pose_w],
             device=self.device,
         )
-        # Nonfloating root bindings write model.joint_X_p, not state.joint_q.
-        if self._backend_manager.backend.solver is not None and not self.root_view.is_floating_base:
-            self._backend_manager.add_model_change(ModelFlags.JOINT_PROPERTIES)
+        if not self.root_view.is_floating_base:
+            self._place_world_joint_anchor(env_ids)
         # Let the data class handle the invalidation of the pose related properties.
         if not skip_forward:
             self.data._reset_pose()
@@ -756,8 +757,8 @@ class Articulation(BaseArticulation):
             outputs=[self.data._sim_bind_root_link_pose_w],
             device=self.device,
         )
-        if self._backend_manager.backend.solver is not None and not self.root_view.is_floating_base:
-            self._backend_manager.add_model_change(ModelFlags.JOINT_PROPERTIES)
+        if not self.root_view.is_floating_base:
+            self._place_world_joint_anchor(self._ALL_INDICES, env_mask)
         # Let the data class handle the invalidation of the pose related properties.
         if not skip_forward:
             self.data._reset_pose()
@@ -805,8 +806,8 @@ class Articulation(BaseArticulation):
             outputs=[self.data._sim_bind_root_link_pose_w],
             device=self.device,
         )
-        if self._backend_manager.backend.solver is not None and not self.root_view.is_floating_base:
-            self._backend_manager.add_model_change(ModelFlags.JOINT_PROPERTIES)
+        if not self.root_view.is_floating_base:
+            self._place_world_joint_anchor(env_ids)
         # Let the data class handle the invalidation of the pose related properties.
         if not skip_forward:
             self.data._reset_pose()
@@ -851,8 +852,8 @@ class Articulation(BaseArticulation):
             outputs=[self.data._sim_bind_root_link_pose_w],
             device=self.device,
         )
-        if self._backend_manager.backend.solver is not None and not self.root_view.is_floating_base:
-            self._backend_manager.add_model_change(ModelFlags.JOINT_PROPERTIES)
+        if not self.root_view.is_floating_base:
+            self._place_world_joint_anchor(self._ALL_INDICES, env_mask)
         # Let the data class handle the invalidation of the pose related properties.
         if not skip_forward:
             self.data._reset_pose()
@@ -1506,6 +1507,7 @@ class Articulation(BaseArticulation):
         value_name: str,
         user_buffer: wp.array2d(dtype=wp.float32),
         backend_buffer: wp.array2d(dtype=wp.float32),
+        model_flags: ModelFlags,
         joint_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
     ) -> None:
@@ -1533,7 +1535,7 @@ class Articulation(BaseArticulation):
             device=self.device,
         )
 
-        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_PROPERTIES)
+        self._backend_manager.add_model_change(model_flags)
 
     def _write_joint_float_property_to_sim_mask(
         self,
@@ -1542,6 +1544,7 @@ class Articulation(BaseArticulation):
         value_name: str,
         user_buffer: wp.array2d(dtype=wp.float32),
         backend_buffer: wp.array2d(dtype=wp.float32),
+        model_flags: ModelFlags,
         joint_mask: wp.array | None = None,
         env_mask: wp.array | None = None,
     ) -> None:
@@ -1568,7 +1571,19 @@ class Articulation(BaseArticulation):
             device=self.device,
         )
 
-        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_PROPERTIES)
+        self._backend_manager.add_model_change(model_flags)
+
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate the cached data derived from the root and joint state of the masked worlds, and schedule their
+        forward kinematics.
+
+        Args:
+            env_mask: Environment mask. If None, then all the instances are invalidated. Shape is (num_instances,).
+        """
+        self.data._reset_pose()
+        self.data._reset_velocity()
+        env_mask = self._resolve_mask(env_mask, self._ALL_ENV_MASK)
+        self._backend_manager.invalidate_fk(articulation_ids=self.root_view.articulation_ids, env_mask=env_mask)
 
     def write_joint_stiffness_to_sim_index(
         self,
@@ -1596,6 +1611,7 @@ class Articulation(BaseArticulation):
             value_name="stiffness",
             user_buffer=self.data._joint_stiffness_user,
             backend_buffer=self.data._sim_bind_joint_stiffness_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -1626,6 +1642,7 @@ class Articulation(BaseArticulation):
             value_name="stiffness",
             user_buffer=self.data._joint_stiffness_user,
             backend_buffer=self.data._sim_bind_joint_stiffness_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -1656,6 +1673,7 @@ class Articulation(BaseArticulation):
             value_name="damping",
             user_buffer=self.data._joint_damping_user,
             backend_buffer=self.data._sim_bind_joint_damping_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -1686,6 +1704,7 @@ class Articulation(BaseArticulation):
             value_name="damping",
             user_buffer=self.data._joint_damping_user,
             backend_buffer=self.data._sim_bind_joint_damping_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -1763,7 +1782,7 @@ class Articulation(BaseArticulation):
                 "Some default joint positions are outside of the range of the new joint limits. Default joint positions"
                 " will be clamped to be within the new joint limits.",
             )
-        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_PROPERTIES)
+        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_FORCE_PROPERTIES)
 
     def write_joint_position_limit_to_sim_mask(
         self,
@@ -1838,7 +1857,7 @@ class Articulation(BaseArticulation):
                 "Some default joint positions are outside of the range of the new joint limits. Default joint positions"
                 " will be clamped to be within the new joint limits.",
             )
-        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_PROPERTIES)
+        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_FORCE_PROPERTIES)
 
     def write_joint_velocity_limit_to_sim_index(
         self,
@@ -1870,6 +1889,7 @@ class Articulation(BaseArticulation):
             value_name="limits",
             user_buffer=self.data._joint_vel_limits_user,
             backend_buffer=self.data._sim_bind_joint_vel_limits_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -1904,6 +1924,7 @@ class Articulation(BaseArticulation):
             value_name="limits",
             user_buffer=self.data._joint_vel_limits_user,
             backend_buffer=self.data._sim_bind_joint_vel_limits_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -1937,6 +1958,7 @@ class Articulation(BaseArticulation):
             value_name="limits",
             user_buffer=self.data._joint_effort_limits_user,
             backend_buffer=self.data._sim_bind_joint_effort_limits_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -1970,6 +1992,7 @@ class Articulation(BaseArticulation):
             value_name="limits",
             user_buffer=self.data._joint_effort_limits_user,
             backend_buffer=self.data._sim_bind_joint_effort_limits_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -2003,6 +2026,7 @@ class Articulation(BaseArticulation):
             value_name="armature",
             user_buffer=self.data._joint_armature_user,
             backend_buffer=self.data._sim_bind_joint_armature,
+            model_flags=ModelFlags.JOINT_DOF_INERTIAL_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -2036,6 +2060,7 @@ class Articulation(BaseArticulation):
             value_name="armature",
             user_buffer=self.data._joint_armature_user,
             backend_buffer=self.data._sim_bind_joint_armature,
+            model_flags=ModelFlags.JOINT_DOF_INERTIAL_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -2100,6 +2125,7 @@ class Articulation(BaseArticulation):
             value_name="joint_friction_coeff",
             user_buffer=self.data._joint_friction_coeff_user,
             backend_buffer=self.data._sim_bind_joint_friction_coeff,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -2143,6 +2169,7 @@ class Articulation(BaseArticulation):
             value_name="joint_friction_coeff",
             user_buffer=self.data._joint_friction_coeff_user,
             backend_buffer=self.data._sim_bind_joint_friction_coeff,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -2170,6 +2197,7 @@ class Articulation(BaseArticulation):
             value_name="joint_viscous_friction_coeff",
             user_buffer=self.data._joint_viscous_friction_user,
             backend_buffer=self.data._sim_bind_joint_viscous_friction_coeff,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -2197,6 +2225,7 @@ class Articulation(BaseArticulation):
             value_name="joint_viscous_friction_coeff",
             user_buffer=self.data._joint_viscous_friction_user,
             backend_buffer=self.data._sim_bind_joint_viscous_friction_coeff,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -3270,7 +3299,7 @@ class Articulation(BaseArticulation):
 
         # container for data access
         self._data = ArticulationData(self.root_view, self.device, backend_manager=self._backend_manager)
-        self._backend_manager.register_solver_init_callback(self._data._bind_solver)
+        self._backend_manager.register_solver_init_callback(self._data._bind_solver, owner=self)
 
         # create buffers
         self._create_buffers()
@@ -3287,20 +3316,6 @@ class Articulation(BaseArticulation):
         # Let the articulation data know that it is fully instantiated and ready to use.
         self.data.is_primed = True
 
-    def _clear_callbacks(self) -> None:
-        """Clear lifecycle and post-step callbacks."""
-        super()._clear_callbacks()
-        if hasattr(self, "_model_init_handle") and self._model_init_handle is not None:
-            self._model_init_handle.deregister()
-            self._model_init_handle = None
-        # Remove the post-step republish hook registered in ``_create_buffers`` so the
-        # bound method does not linger on the backend's post-step callbacks after
-        # this articulation is gone (registered only for non-identity ordering).
-        post_step_callback = getattr(self, "_post_step_callback", None)
-        if post_step_callback is not None:
-            self._backend_manager.unregister_post_step_callback(post_step_callback)
-            self._post_step_callback = None
-
     def _create_buffers(self):
         self._ALL_INDICES = wp.array(np.arange(self.num_instances, dtype=np.int32), device=self.device)
         self._ALL_ENV_MASK = wp.ones((self.num_instances,), dtype=wp.bool, device=self.device)
@@ -3312,10 +3327,6 @@ class Articulation(BaseArticulation):
         self._ALL_BODY_MASK = wp.ones((self.num_bodies,), dtype=wp.bool, device=self.device)
         self._ALL_FIXED_TENDON_INDICES = wp.array(np.arange(self.num_fixed_tendons, dtype=np.int32), device=self.device)
         self._ALL_FIXED_TENDON_MASK = wp.ones((self.num_fixed_tendons,), dtype=wp.bool, device=self.device)
-        self._ALL_SPATIAL_TENDON_INDICES = wp.array(
-            np.arange(self.num_spatial_tendons, dtype=np.int32), device=self.device
-        )
-        self._ALL_SPATIAL_TENDON_MASK = wp.ones((self.num_spatial_tendons,), dtype=wp.bool, device=self.device)
         # Scratch counter for default joint positions clamped by a joint position-limit write.
         self._clamped_default_count = wp.zeros(1, dtype=wp.int32, device=self.device)
 
@@ -3343,14 +3354,12 @@ class Articulation(BaseArticulation):
         # gather keeps a plain identity-ordering, non-ball-joint scene at zero
         # overhead (empty callback list). The reorders are then recorded into
         # every captured graph, so passthrough state getters never replay stale.
-        # The stored handle is the exact bound method ``_clear_callbacks`` later
-        # deregisters.
         # A ball-jointed articulation also needs the slot: its DOF-space joint_pos is derived, not
         # sim-bound, so it has to be republished after every step just like the ordering shadows.
         self._post_step_callback = None
         if self.data.has_joint_ordering or self.data.has_body_ordering or self.data._joint_coord_map.required:
             self._post_step_callback = self._data._refresh_user_order_state
-            self._backend_manager.register_post_step_callback(self._post_step_callback)
+            self._backend_manager.register_post_step_callback(self._post_step_callback, owner=self)
         # tendon names are set in _process_tendons function
 
         # soft joint position limits (recommended not to be too close to limits).
@@ -3423,6 +3432,7 @@ class Articulation(BaseArticulation):
 
     def _process_actuators_cfg(self):
         """Process actuator configs through :class:`ActuatorCollection`."""
+        # the articulation owns its control; a weak proxy keeps the pair out of a reference cycle
         self._actuator_control = NewtonActuatorControl(self)
         self.actuators = ActuatorCollection(
             self.cfg.actuators,
@@ -3444,7 +3454,10 @@ class Articulation(BaseArticulation):
             # Only the solver knows whether it transmits to tendons.
             backend = self._backend_manager.backend
             solver_cfg = backend.cfg.solver_cfg
-            self._fixed_tendon_control = solver_cfg.class_type.fixed_tendon_control(solver_cfg, self, backend.model)
+            # the articulation owns its tendon control; a weak proxy keeps the pair out of a reference cycle
+            self._fixed_tendon_control = solver_cfg.class_type.fixed_tendon_control(
+                solver_cfg, weakref.proxy(self), backend.model
+            )
 
     """
     Internal helpers -- Debugging.
@@ -3558,20 +3571,52 @@ class Articulation(BaseArticulation):
         joint_table.align["Name"] = "l"
         # add info on each term
         for index, name in enumerate(self.joint_names):
-            # build row data based on Isaac Sim version
-            row_data = [index, name, stiffnesses[index], dampings[index], armatures[index]]
-            if has_kit() and get_isaac_sim_version().major < 5:
-                row_data.append(static_frictions[index])
-            else:
-                row_data.extend([static_frictions[index]])
-            row_data.extend([position_limits[index], velocity_limits[index], effort_limits[index]])
-            # add row to table
-            joint_table.add_row(row_data)
+            joint_table.add_row(
+                [
+                    index,
+                    name,
+                    stiffnesses[index],
+                    dampings[index],
+                    armatures[index],
+                    static_frictions[index],
+                    position_limits[index],
+                    velocity_limits[index],
+                    effort_limits[index],
+                ]
+            )
         # convert table to string
         logger.info(f"Simulation parameters for joints in {self.cfg.prim_path}:\n" + joint_table.get_string())
 
         if self.num_spatial_tendons > 0:
             raise NotImplementedError("Spatial tendons are not supported yet.")
+
+    def _place_world_joint_anchor(self, env_ids: wp.array | torch.Tensor, env_mask: wp.array | None = None) -> None:
+        """Move the world joint's anchor so the root link stays at its written pose at the current joint coordinates."""
+        backend = self._backend_manager.backend
+        model, state = backend.model, backend.state_0
+        wp.launch(
+            articulation_kernels.place_world_joint_anchor_kernel(env_ids),
+            dim=env_ids.shape[0],
+            inputs=[
+                env_ids,
+                env_mask,
+                self.data._sim_bind_root_link_pose_w,
+                self.root_view.articulation_ids,
+                model.articulation_start,
+                model.joint_type,
+                model.joint_q_start,
+                model.joint_qd_start,
+                model.joint_dof_dim,
+                state.joint_q,
+                state.joint_qd,
+                model.joint_axis,
+                model.joint_X_c,
+            ],
+            outputs=[model.joint_X_p],
+            device=self.device,
+        )
+        if backend.solver is not None:
+            self._backend_manager.add_model_change(ModelFlags.JOINT_PROPERTIES)
 
     def _invalidate_fk_index(self, env_ids: wp.array | torch.Tensor) -> None:
         """Schedule FK for env_ids through a scratch mask that the invalidation clears as it reads it."""
@@ -3626,32 +3671,10 @@ class Articulation(BaseArticulation):
         """
         return resolve_ids(ids=tendon_ids, all_ids=self._ALL_FIXED_TENDON_INDICES)
 
-    def _resolve_spatial_tendon_ids(
-        self, spatial_tendon_ids: Sequence[int] | torch.Tensor | wp.array | None
-    ) -> wp.array | torch.Tensor:
-        """Resolve spatial tendon indices to a warp array or tensor.
-
-        Args:
-            spatial_tendon_ids: Spatial tendon indices. If None, then all indices are used.
-
-        Returns:
-            A warp array of spatial tendon indices or a tensor of spatial tendon indices.
-        """
-        return resolve_ids(ids=spatial_tendon_ids, all_ids=self._ALL_SPATIAL_TENDON_INDICES)
-
     @staticmethod
     def _to_torch_ids(ids: wp.array | torch.Tensor) -> torch.Tensor:
         """View resolved indices as a torch tensor for indexing."""
         return (wp.to_torch(ids) if isinstance(ids, wp.array) else ids).long()
-
-    def _select_full_data(
-        self, data: float | torch.Tensor | wp.array, env_ids: wp.array | torch.Tensor, ids: wp.array | torch.Tensor
-    ) -> float | torch.Tensor:
-        """Select the rows and columns of full (num_instances, num_items, ...) data given by the indices."""
-        if isinstance(data, float):
-            return data
-        data = wp.to_torch(data) if isinstance(data, wp.array) else data
-        return data[self._to_torch_ids(env_ids)[:, None], self._to_torch_ids(ids)]
 
     def _resolve_mask(self, mask: wp.array | torch.Tensor | None, full_mask: wp.array) -> wp.array:
         """Resolve a mask to a warp array.

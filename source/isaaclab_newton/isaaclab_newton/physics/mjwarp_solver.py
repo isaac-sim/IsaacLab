@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import warp as wp
-from newton import Contacts, Model, State
+from newton import CollisionPipeline, Contacts, Model, State
 from newton.solvers import SolverMuJoCo
 
 from .newton_solver import NewtonSolver, solver_kwargs
@@ -66,6 +66,12 @@ class MJWarpSolver(NewtonSolver):
     single_state = True
     max_deterministic_mode = wp.DeterministicMode.RUN_TO_RUN
 
+    _overflow: wp.array | None = None
+    """Overflow bits accumulated since the last check; allocated with the debug observables."""
+
+    _warned_overflow_bits: int = 0
+    """Overflow bits already reported."""
+
     @classmethod
     def applied_deterministic_mode(cls, cfg: MJWarpSolverCfg, mode: wp.DeterministicMode) -> wp.DeterministicMode:
         """MuJoCo on the CPU is reproducible on its own and Warp's mode does not reach it, so none applies."""
@@ -98,6 +104,12 @@ class MJWarpSolver(NewtonSolver):
 
     def uses_collision_pipeline(self) -> bool:
         return not self.cfg.use_mujoco_contacts
+
+    def create_collision_pipeline(self, **kwargs) -> CollisionPipeline:
+        """Size the pipeline once for MuJoCo's contacts, preserving a larger model capacity."""
+        # The backend writes an explicit collision_cfg.rigid_contact_max to the model before building the solver.
+        kwargs["rigid_contact_max"] = max(self.native.model.rigid_contact_max or 0, self.native.get_max_contact_count())
+        return super().create_collision_pipeline(**kwargs)
 
     def create_contacts(self) -> Contacts:
         """Allocate contacts sized to MuJoCo's contact buffer for sensor contact indexing."""
@@ -148,17 +160,6 @@ class MJWarpSolver(NewtonSolver):
         (https://github.com/newton-physics/newton/issues/1266). Newton imports the authored state on every step.
         """
         self.native.reset(state, world_mask=world_mask, flags=0)
-
-    def check_step(self, captured: bool, debug: bool) -> None:
-        """Log MuJoCo solver convergence statistics in debug mode."""
-        if not debug:
-            return
-        solver = self.native
-        niter = solver.mjw_data.solver_niter.numpy()
-        data = {"max": np.max(niter), "mean": np.mean(niter), "min": np.min(niter), "std": np.std(niter)}
-        logger.info(f"Solver convergence data: {data}")
-        if np.max(niter) == solver.mjw_model.opt.iterations:
-            logger.warning(f"Solver didn't converge! max_iter={np.max(niter)}")
 
     @classmethod
     def fixed_tendon_control(cls, cfg: MJWarpSolverCfg, articulation, model: Model) -> MjWarpTendonControl | None:

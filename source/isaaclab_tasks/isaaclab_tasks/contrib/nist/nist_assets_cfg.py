@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxCollisionCfg, PhysxRigidBodyCfg
 from isaaclab_newton.sim.schemas import (
     MujocoRigidBodyCfg,
     NewtonArticulationCfg,
@@ -13,6 +12,7 @@ from isaaclab_newton.sim.schemas import (
     NewtonSDFCollisionCfg,
 )
 from isaaclab_newton.sim.spawners.materials import NewtonMaterialCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxCollisionCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg

@@ -3,6 +3,207 @@ Changelog
 
 .. towncrier release notes start
 
+37.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Added torso-contact termination above 1 N and pelvis clearance termination below 0.4 m above terrain to the Asimov-1 velocity task while retaining its orientation and timeout conditions.
+* Excluded head–torso collisions through the scene collision filter without modifying the Asimov-1 SimReady asset.
+* Removed the explicit ``integrator="euler"`` from the Kamino presets of the Ant, Cartpole, Four-bar Pole and DR Legs
+  tasks, since Euler is now the Kamino default.
+* Changed the PhysX physics of the G1 Terrain, Keyboard SO101, Drone ARL, and NutPour and ExhaustPipe GR1T2 Pink IK
+  tasks from Isaac Sim PhysX to :class:`~isaaclab_ov.physics.OvPhysxCfg`, so they run without Kit. The two Pink IK
+  tasks load the committed GR1T2 kinematics URDF instead of converting the robot USD with Isaac Sim at startup.
+* Changed the Humanoid AMP tasks to :class:`~isaaclab_ov.physics.OvPhysxCfg`. The motion files are matched to the
+  robot through the ``mjcf:<axis>:name`` joint attributes, because OVPhysX names multi-axis joint DOFs
+  ``<joint>:<n>``.
+* Changed the PhysX physics of the DrLegs Hold Pose and Walk tasks to :class:`~isaaclab_ov.physics.OvPhysxCfg`.
+  OVPhysX ignores the asset's legacy PhysX joint friction, so the tasks run without it until calibrated actuator
+  friction values exist.
+
+Removed
+^^^^^^^
+
+* Removed the PhysX particle variant of the G1 Terrain granular course, which needed Kit. The course runs on
+  Newton MPM and raises a :class:`ValueError` when :class:`~isaaclab_ov.physics.OvPhysxCfg` is selected.
+* Removed the Drone ARL tasks ``IsaacContrib-Navigation-3DObstacles-ARL-Robot-1`` and
+  ``IsaacContrib-TrackPositionNoObstacles-ARL-Robot-1``.
+
+Fixed
+^^^^^
+
+* Fixed the object-in-focus bookkeeping of the instance-randomized cube-stack task.
+  :class:`~isaaclab_tasks.contrib.stack.mdp.stack_events.randomize_rigid_objects_in_focus` rebuilt
+  ``env.rigid_objects_in_focus`` from the reset environments only, so a partial reset dropped the
+  selections of the other environments and the instance-randomize observations raised an
+  ``IndexError`` or read another environment's cubes. The event is now a class term that creates
+  ``env.rigid_objects_in_focus`` as a ``(num_envs, num_collections)`` tensor before the observation manager
+  sizes its terms, so ``object`` and ``cube_orientations`` are no longer sized as 9 values instead of 39 and 12.
+
+
+36.0.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added MicroDuck whole-body motion tracking with native BAM actuators
+  and in-memory source body-name and link-origin velocity adaptation without
+  modifying reference files or the shared motion loader.
+* Added a unified MicroDuck foot-and-head-tracking task with independent foot and head
+  height-error limits, reusing the shared tracking observations and PPO configuration.
+* Added optional body selection and per-body averaging to the shared position-tracking
+  reward while preserving its whole-body defaults.
+* Added the default Shuffle reference, Command Builder entry, and MicroDuck motion-tracking guide.
+
+Changed
+^^^^^^^
+
+* Changed the humanoid AMP ``MotionLoader`` to return body rotations in ``(x, y, z, w)`` order, converting the
+  motion file's ``(w, x, y, z)`` rotations once at load.
+* Replaced hand-written quaternion SLERP in the humanoid AMP motion loader, the Rizon coffee scripted policy, and the
+  G1 Newton wrist-target ramp with :func:`~isaaclab.utils.math.quat_slerp`.
+* Switched the ``newton_kamino`` presets for Cartpole, Ant, the multi-agent pendulum,
+  Fourbar Pole, and DR Legs to split constraint coupling (SCC). Fourbar Pole and
+  DR Legs also use SCC when no physics preset is specified. Revalidate policies
+  trained with P-ADMM; use the original Isaac Lab and Newton revisions for exact
+  reproduction.
+* Tuned the Cartpole and Fourbar Pole SCC presets for faster stepping with a
+  dense Jacobian and the ``LLTBRCM`` bilateral solver.
+* Restored the 3.1 N·m driven-joint effort limit for DR Legs on Kamino. Policies
+  trained with uncapped effort should be re-evaluated with the restored limit.
+* Changed the Rizon Sharpa coffee renderer to build its grains and water stage in metres with
+  :func:`~isaaclab.sim.utils.stage.create_new_stage`.
+* Changed the Allegro, Kuka-Allegro, Shadow Hand, Factory and AutoMate tasks to take their OVPhysX joint friction from
+  their robots' actuator configurations, as on Newton. ``KukaAllegroPhysicsCfg`` is removed; the Kuka-Allegro tasks use
+  the lift physics presets.
+* Removed the ignored ``collision_group`` settings from task scenes.
+
+Removed
+^^^^^^^
+
+* Removed the ``kit`` entry of :class:`~isaaclab_tasks.utils.presets.MultiBackendVisualizerCfg`, so the
+  ``visualizer=kit`` preset is gone.
+* Removed the Kit views of the contrib tasks: ``CoffeeKitBackendCfg`` and the Kit publication of the coffee demo,
+  and the Kit spectator camera of the G1 terrain task; ``prepare_view`` no longer takes a Kit visualizer.
+
+Fixed
+^^^^^
+
+* Fixed the humanoid AMP ``MotionLoader`` sampling between frames. It rounded
+  the frame position to the nearest frame, so for the second half of every frame interval it extrapolated with a
+  negative blend instead of interpolating from the previous frame. Times outside the motion now return its first
+  or last frame.
+* Fixed :class:`~isaaclab_tasks.contrib.deploy.mdp.ResetSampledConstantNoiseModel` sampling one scalar per
+  environment and copying it to every component, so the gear assembly ``gear_shaft_pos`` noise only moved the shaft
+  along the ``(1, 1, 1)`` diagonal. It now reuses :class:`~isaaclab.utils.noise.NoiseModelWithAdditiveBias`, so each
+  component gets its own noise, per-component tensor ranges no longer raise a shape error on reset, and ``reset``
+  accepts ``env_mask``. Its configuration now rejects non-``"add"`` operations, which were previously incorrect.
+
+
+35.0.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Moved the Galbot right-arm suction stack configurations to ``stack_right_arm_suction_env_cfg`` so the left-arm modules do not import :mod:`isaaclab_isaacsim`.
+* Stopped importing :mod:`isaaclab_isaacsim` in the contrib Stack, Lift and humanoid teleoperation tasks that
+  run on OVPhysX or Newton. The surface-gripper tasks keep Isaac Sim PhysX.
+* Moved the GR1T2 Fourier hand and Unitree Inspire hand dex-retargeting configurations next to their
+  pick-and-place tasks, since the Kit XR retargeters that held them were removed. They are now
+  included in the package data.
+* Removed the DLSS settings from the XR camera feeds of the GR1T2 and G1 pick-and-place tasks. Only the
+  removed Kit camera-feed presenter applied them.
+* Removed the ``placement`` setting from the XR camera feed layouts of the G1 pick-and-place tasks, since the
+  field was removed; OVXR shows the panels head-locked as before.
+* Moved the heterogeneous tabletop task's two serving trays to their published Isaac Sim 6.3 SimReady paths.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the duplicate ``create_primitive_mesh`` functions in the lift and NIST task utilities.
+  Use :func:`isaaclab.utils.mesh.create_trimesh_from_geom_shape` instead.
+
+Fixed
+^^^^^
+
+* Fixed the depth camera of the ``IsaacContrib-Navigation-3DObstacles-ARL-Robot-1`` task being mounted upside down.
+  Its offset rotation was the identity quaternion in the former ``(w, x, y, z)`` order, which in the current
+  ``(x, y, z, w)`` order is a 180 degree rotation about the x-axis. Policy checkpoints trained with the old
+  offset may need retraining because their depth images were rotated.
+* Fixed the GB300 Sharpa insertion hydroelastic contact setup, which failed with a ``TypeError`` because it
+  set the ``margin_contact_area`` option that Newton removed.
+* Fixed the Galbot right-arm suction RmpFlow stack task not enabling CCD in its Isaac Sim PhysX configuration.
+* Fixed lift and NIST point clouds and collision meshes ignoring primitive axes or shifting rotated cones.
+  Lift sampling caches now distinguish shape topology as well as dimensions and relative transforms.
+* Fixed the cabinet frame orientations of the heterogeneous multitask manipulation task. ``offset_body_pose``
+  converted its ``(x, y, z, w)`` offset rotation to ``(w, x, y, z)`` before composing it in ``(x, y, z, w)``,
+  so the identity TCP offset became a 180 degree rotation about the x-axis and ``cabinet_align_ee_handle``
+  paid 0 instead of 1 for a correctly aligned grasp. Policy checkpoints trained with the old reward may need
+  retraining.
+* Fixed the assemble trocar Newton collider conversion skipping meshes inside instances nested below a
+  collider Xform. Those colliders were removed without moving their collision API onto the meshes.
+* Publish Sharpa Coffee render geometry through the installed OVStage USD API
+  when the renderer uses an independent OVStage.
+* Fixed startup of ``IsaacContrib-UR10-Particle-Push`` with multiple environments by
+  resolving reset poses in the authored environment frame.
+
+
+34.1.0 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added reset-label by assembly-variant heatmaps of the success rate and sampling probability to the NIST
+  ``variant_reset_accumulator`` term, published to RSL-RL's image logging every ``image_interval`` steps.
+
+Changed
+^^^^^^^
+
+* Read OVRTX scene ownership from the native backend configuration when rendering coffee geometry.
+* Updated the heterogeneous tabletop task to use the relocated Isaac Sim 6.3 SimReady assets.
+  Kept the two serving trays on their available 6.2 URLs.
+
+Fixed
+^^^^^
+
+* Fixed wrist-camera initialization in the Franka visuomotor stacking tasks on Newton while retaining hierarchy-independent camera path expressions.
+* Fixed type checkers rejecting :class:`~isaaclab_tasks.utils.PresetCfg` instances, such as a physics preset passed as
+  ``SimulationCfg(physics=...)``: they now take a preset for the config that it resolves to.
+
+
+34.0.0 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the task configurations to import PhysX schema and material configurations from :mod:`isaaclab_ov`.
+* Set Isaac Sim PhysX explicitly on the GR1T2 exhaust pipe and nut pouring tasks, which relied on the
+  previous default physics.
+* Changed the ``physx`` physics preset to always select the task's :class:`~isaaclab_ov.physics.OvPhysxCfg` when the
+  task has one. It selected Isaac Sim PhysX when Kit was running. The DR legs, G1 terrain, SO101 keyboard, NIST and
+  surface-gripper stack tasks have no OvPhysX configuration and keep Isaac Sim PhysX under ``physx``.
+
+Removed
+^^^^^^^
+
+* Removed the ``isaacsim_physx`` physics preset from every task. Use ``physx`` or ``ovphysx``.
+
+Fixed
+^^^^^
+
+* Fixed the dual-Franka shoelace task installing both laces displaced by the first environment's origin when the
+  stage is not replicated (Kit-less Newton runs with more than one environment): the settled lace poses are now
+  read in the frame of the source environment prim.
+* Fixed :func:`~isaaclab_tasks.contrib.teleop_physics_cfg.prepare_humanoid_teleop_environment` failing on a
+  configuration whose ``sim.physics`` is unset. It now prepares the default Newton physics.
+
+
 33.0.1 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~~
 

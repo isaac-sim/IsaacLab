@@ -30,6 +30,7 @@ from .config import (
     episode_length,
     last_action,
     progress_field,
+    steps,
     term_state,
     terminated,
     time_out,
@@ -42,6 +43,7 @@ from .plan import (
     ObservationSlot,
     Segment,
     Step,
+    StepKind,
     TaskTree,
     TermOp,
     TunedValue,
@@ -66,9 +68,14 @@ class MDPState:
     - a field or subset selector: the selected fields of the scene, the fields of the MDP (``mdp2.last_action``,
       ``mdp2.commands.<name>``, ...), and the state of every term use, ``mdp2.term_state(use, name)``;
     - ``"rng"``: the random streams, ``(num_streams, num_worlds)``, see :mod:`.rng`;
+    - ``"rng_keys"``, ``"episode_number"`` and ``"next_episode_number"``, for an MDP with episode streams: the key of
+      each stream, ``(num_streams,)``, the number of the episode that each world runs, ``(num_worlds,)``, -1 before its
+      first reset, and the number that the next episode to start takes, ``(1,)``, all ``int32``, and, for the Warp
+      backend, ``"reset_count"``, the reset worlds up to each world in the last reset, ``(num_worlds,)``;
     - ``"reward_weights"``: ``(num_worlds, num_rewards)``, which may change while the MDP runs, also in a CUDA graph;
     - ``("timer", op)``: seconds left per world, for a timed op;
-    - ``("history", op)``: ``(num_worlds, history_length, size)``, for an observation with a history;
+    - ``("history", op)``: ``(num_worlds, history_length, size)``, for an observation with a history, a ring indexed
+      by ``mdp2.steps``, the control steps of each world, which ``evaluate`` counts;
     - ``("scratch", op)``: the output of a Python hook in a Warp MDP;
     - ``("selected", op)``: the worlds that the hook of a timed op, or of an op active in some worlds, acts on;
     - ``("active", op)``: the worlds where an op is active, for an op that is active in only some;
@@ -113,6 +120,18 @@ class MDPState:
         """Tunings applied in each world, ``int32`` of shape ``(num_worlds,)``; None without tunable values."""
         return self.arrays.get("revision")
 
+    @property
+    def episode_number(self) -> ProxyArray | None:
+        """The number of the episode that each world runs, in the order episodes started, ``int32`` of shape
+        ``(num_worlds,)``; None without episode streams."""
+        return self.arrays.get("episode_number")
+
+    @property
+    def next_episode_number(self) -> ProxyArray | None:
+        """The number that the next episode to start takes, ``int32`` of shape ``(1,)``; None without episode
+        streams. Set it to run episodes from a given number on."""
+        return self.arrays.get("next_episode_number")
+
 
 @dataclass
 class Transition:
@@ -122,7 +141,7 @@ class Transition:
     terminated: ProxyArray  # (num_worlds,)
     truncated: ProxyArray  # (num_worlds,)
     done: ProxyArray  # (num_worlds,), terminated or truncated: the worlds to reset
-    observations: dict[str, ProxyArray]  # Successor observations before resets, (num_worlds, group_dim) per group
+    observations: dict[str, ProxyArray]  # Observations after resets, (num_worlds, group_dim) per group
     reward_terms: ProxyArray | None = None  # (num_worlds, num_rewards) weighted rewards, only with diagnostics
     termination_terms: ProxyArray | None = None  # (num_worlds, num_terminations) flags, only with diagnostics
     # Observations of the worlds that ended, before their reset, per group; only with final observations. The rows of
@@ -142,12 +161,14 @@ class WorldConfig:
 @dataclass(frozen=True)
 class Columns:
     """Columns of the action, or of an observation buffer, that the ops of one name take or write, see
-    :meth:`MDP.spec`."""
+    :meth:`MDP.spec`. Each step of an observation's history takes ``columns`` moved by ``stride`` from the step before
+    it in the buffer, which holds the history oldest first, or newest first."""
 
     name: str
-    columns: slice  # For every step of the history
-    size: int  # Columns of one step of history
+    columns: slice  # Of the first step of the history in the buffer
+    stride: int  # Columns from one step of the history to the next
     history_length: int
+    newest_first: bool
     widths: Mapping[str, int]  # Columns of one step that each op takes or writes, by op name; the others are zero
     # Names of the elements of each op, by op name, such as joint names, for the ops whose inputs name them
     labels: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
@@ -172,8 +193,9 @@ class MDP:
     plan: ExecutionPlan
     action_dim: int
     observation_dims: Mapping[str, int]  # Elements per world of each observation buffer
-    # Per buffer: the shape after the world dimension and the element type. A concatenated group is (dim,) float32;
-    # a term of a group that is not concatenated is the buffer "group/term", with the term's own shape and type.
+    # Per buffer: the shape after the world dimension and the element type. A concatenated group is (dim,) float32,
+    # or float32 in its group shape; a term of a group that is not concatenated is the buffer "group/term", with the
+    # term's own shape and type. Buffers are flat per world: these shapes are views.
     observation_layouts: Mapping[str, tuple[tuple[int, ...], type]]
     max_episode_length: int | None  # Control steps until truncation, None without a time limit
     streams: tuple[str, ...]  # Use names of the rows of MDPState.rng, with "/noise" for observation noise
@@ -186,6 +208,8 @@ class MDP:
     slots: tuple[ObservationSlot, ...] = ()  # Observation slots that some op writes only in some steps
     action_slots: tuple[ActionSlot, ...] = ()  # The columns of the action of each name, in order
     tuned: tuple[TunedValue, ...] = ()  # Values declared Tunable, which tune changes
+    # Whether a reset restarts the random streams of a world from the number of the episode it starts, see rng.restart
+    episode_streams: bool = False
     launches: Launches | None = None  # Set by finalize, None for an MDP that was only validated
 
     @property
@@ -231,6 +255,19 @@ class MDP:
         return self._scene_writes(Phase.RESET_EVENTS)
 
     @property
+    def final_reset_writes(self) -> frozenset[FieldSelector]:
+        """Scene fields that the reset and start events write after the last commit of a reset, which the scene
+        commits after it. A commit can reload what later writes changed, as a mesh variant reloads the masses of its
+        bodies, so the fields that an earlier commit took are not committed again."""
+        writes = set()
+        for step in self.plan.reset:
+            if step.kind is StepKind.COMMIT:
+                writes.clear()
+            elif step.kind is StepKind.COMPUTE and isinstance(step.op, TermOp):
+                writes.update(selector for selector in step.op.writes if selector.scene)
+        return frozenset(writes)
+
+    @property
     def step_writes(self) -> frozenset[FieldSelector]:
         """Scene fields that events write during a step, the interval events and the start events of tasks that start
         during an episode, which the scene commits in the worlds where one ran."""
@@ -262,8 +299,9 @@ class MDP:
                 Columns(
                     name=name,
                     columns=ops[0].observation.columns,
-                    size=ops[0].observation.size,
+                    stride=ops[0].observation.stride,
                     history_length=ops[0].observation.history_length,
+                    newest_first=ops[0].observation.newest_first,
                     widths=MappingProxyType({op.name: math.prod(op.shape) for op in ops}),
                     labels=labels(ops),
                 )
@@ -275,8 +313,9 @@ class MDP:
             Columns(
                 name=slot.name,
                 columns=slot.columns,
-                size=slot.columns.stop - slot.columns.start,
+                stride=slot.columns.stop - slot.columns.start,
                 history_length=0,
+                newest_first=False,
                 widths=MappingProxyType({op.name: op.columns.stop - op.columns.start for op in slot.ops}),
                 labels=labels(list(slot.ops)),
             )
@@ -307,12 +346,10 @@ class MDP:
         for op in self.ops[Phase.OBSERVATIONS]:
             if op.observation.group != buffer:
                 continue
-            columns = op.observation.columns
-            width = torch.arange(columns.stop - columns.start, device=self.device) % op.observation.size
-            written = (width < math.prod(op.shape))[None, :]
-            if op.active_key is not None:
-                written = written & state.arrays[op.active_key].torch[:, None]
-            mask[:, columns] |= written
+            columns, stride = op.observation.columns, op.observation.stride
+            steps = mask[:, columns.start :].unfold(1, columns.stop - columns.start, stride)
+            written = steps[:, : max(op.observation.history_length, 1), : math.prod(op.shape)]
+            written |= True if op.active_key is None else state.arrays[op.active_key].torch[:, None, None]
         return mask
 
     def describe(self) -> str:
@@ -354,8 +391,12 @@ class MDP:
                     details += [f"{name}={value!r}" for name, value in op.params.items()]
                     details += [f"shape {op.shape}"] if op.shape else []
                     if op.observation is not None:
-                        columns = op.observation.columns
-                        details += [f"{op.observation.group}[{columns.start}:{columns.stop}]"]
+                        observation = op.observation
+                        columns = observation.columns
+                        details += [f"{observation.group}[{columns.start}:{columns.stop}]"]
+                        if observation.history_length:
+                            order = "newest first" if observation.newest_first else "oldest first"
+                            details += [f"history {observation.history_length} every {observation.stride}, {order}"]
                     if phase is Phase.REWARDS:
                         same = len(set(op.weights)) == 1
                         details += [f"weight {op.weights[0]}" if same else f"weights {op.weights}"]
@@ -392,6 +433,7 @@ class MDP:
         arrays: dict[Hashable, ProxyArray] = {
             last_action: self._zeros(self.num_worlds, self.action_dim),
             episode_length: self._zeros(self.num_worlds, dtype=wp.int32),
+            steps: self._zeros(self.num_worlds, dtype=wp.int32),
             terminated: self._zeros(self.num_worlds, dtype=wp.bool),
             time_out: self._zeros(self.num_worlds, dtype=wp.bool),
         }
@@ -434,12 +476,18 @@ class MDP:
         noises = [op.observation.noise for op in self.ops[Phase.OBSERVATIONS]]
         selectors += [noise.scale for noise in noises if noise is not None and noise.scale is not None]
         selectors += [op.when for op in self.term_ops if op.when is not None]
+        selectors += [op.scale for op in self.term_ops if op.scale is not None]
         for selector in selectors:
             if selector not in arrays:
                 arrays[selector] = scene_data.data(selector.entity, selector.field)
 
         # Random streams and reward weights.
         arrays["rng"] = ProxyArray(wp.from_torch(rng.streams(seed, self.streams, self.num_worlds, self.device)))
+        if self.episode_streams:
+            arrays["rng_keys"] = ProxyArray(wp.from_torch(rng.keys(seed, self.streams, self.device)))
+            arrays["episode_number"] = ProxyArray(wp.full(self.num_worlds, -1, dtype=wp.int32, device=self.device))
+            arrays["next_episode_number"] = self._zeros(1, dtype=wp.int32)
+            arrays["reset_count"] = self._zeros(self.num_worlds, dtype=wp.int32)
         weights = np.zeros((self.num_worlds, len(self.ops[Phase.REWARDS])), dtype=np.float32)
         for index, config in enumerate(self.world_configs):
             weights[config.worlds.start : config.worlds.stop] = [op.weights[index] for op in self.ops[Phase.REWARDS]]
@@ -583,7 +631,8 @@ class MDP:
 def _target(step: Step) -> str:
     """Return what a step works on, for :meth:`MDP.describe`."""
     if isinstance(step.op, ObservationSlot):
-        return f"{step.op.buffer}[{step.op.columns.start}:{step.op.columns.stop}]"
+        steps = f" x{step.op.steps} every {step.op.stride}" if step.op.steps > 1 else ""
+        return f"{step.op.buffer}[{step.op.columns.start}:{step.op.columns.stop}]{steps}"
     if isinstance(step.op, tuple):
         return "tasks"
     return f"{step.op.name}{' on start' if step.entry else ''}"

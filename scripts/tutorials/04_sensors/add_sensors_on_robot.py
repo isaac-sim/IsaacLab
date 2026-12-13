@@ -173,7 +173,6 @@ def main():
     sim_cfg = sim_utils.SimulationCfg(
         physics=OvPhysxCfg(),
         dt=0.005,
-        device=args_cli.device,
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = SensorsSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
@@ -183,7 +182,7 @@ def main():
         # Set main camera
         sim.set_camera_view(eye=[3.5, 3.5, 3.5], target=[0.0, 0.0, 0.0])
         # Design scene
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

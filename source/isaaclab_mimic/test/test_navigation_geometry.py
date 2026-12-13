@@ -21,8 +21,6 @@ from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import (
 from isaaclab_mimic.locomanipulation_sdg.path_utils import ParameterizedPath
 from isaaclab_mimic.locomanipulation_sdg.scene_utils import HasPose
 
-pytestmark = pytest.mark.kitless
-
 
 def test_navigation_map_geometry():
     occupied = np.zeros((11, 11), dtype=bool)

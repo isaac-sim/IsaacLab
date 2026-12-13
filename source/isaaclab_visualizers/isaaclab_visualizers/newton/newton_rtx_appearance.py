@@ -152,7 +152,7 @@ class RtxAppearance:
     @property
     def available(self) -> bool:
         """Whether the renderer accepts attribute writes; the shared-stage path does not yet."""
-        return not self._renderer._use_ovstage and self._renderer.backend.renderer is not None
+        return not self._renderer.backend.cfg.use_ovstage and self._renderer.backend.renderer is not None
 
     def _write(self, paths: list[str], attribute: str, tensor: Any, **kwargs: Any) -> bool:
         from ovrtx import PrimMode

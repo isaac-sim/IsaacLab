@@ -16,6 +16,9 @@ from __future__ import annotations
 import logging
 import sys
 from contextlib import contextmanager
+from typing import Literal, TextIO
+
+from ..utils.logger import ColoredFormatter, _supports_color
 
 _INFO_HANDLER_NAME = "isaaclab_info_stream"
 _FALLBACK_HANDLER_NAME = "isaaclab_fallback_stream"
@@ -77,6 +80,9 @@ def resolve_python_logging_level(args: dict | None = None) -> int:
 def ensure_console_handlers(level: int, fallback: bool = True) -> None:
     """Print Isaac Lab INFO records on stdout and, when no other handler does, warnings on stderr.
 
+    On a terminal, the warnings print in yellow and the errors in red, so they stand out from the output of native
+    libraries. Redirected output stays plain, and the ``NO_COLOR`` environment variable turns the colors off.
+
     Lowers the root logger to INFO so that Isaac Lab INFO records are created. Pass ``fallback=False`` once
     another handler prints warnings, such as Kit's log bridge. Safe to call repeatedly.
 
@@ -92,7 +98,7 @@ def ensure_console_handlers(level: int, fallback: bool = True) -> None:
         return
     info_handler = handlers.get(_INFO_HANDLER_NAME)
     if info_handler is None:
-        info_handler = logging.StreamHandler(sys.stdout)
+        info_handler = StdStreamHandler("stdout")
         info_handler.name = _INFO_HANDLER_NAME
         info_handler.addFilter(_is_isaaclab_info)
         info_handler.setFormatter(logging.Formatter("[INFO]: %(message)s"))
@@ -103,10 +109,11 @@ def ensure_console_handlers(level: int, fallback: bool = True) -> None:
     if fallback and not has_other_handlers:
         fallback_handler = handlers.get(_FALLBACK_HANDLER_NAME)
         if fallback_handler is None:
-            fallback_handler = logging.StreamHandler(sys.stderr)
+            fallback_handler = StdStreamHandler("stderr")
             fallback_handler.name = _FALLBACK_HANDLER_NAME
             fallback_handler.addFilter(lambda record: not _is_isaaclab_info(record))
-            fallback_handler.setFormatter(logging.Formatter("[%(levelname)s]: %(message)s"))
+            formatter = ColoredFormatter if _supports_color(fallback_handler.stream) else logging.Formatter
+            fallback_handler.setFormatter(formatter("[%(levelname)s]: %(message)s"))
             root.addHandler(fallback_handler)
         fallback_handler.setLevel(level)
     root.setLevel(min(level, logging.INFO))
@@ -133,3 +140,29 @@ def configure_console_logging(args: dict | None = None) -> int:
 def _is_isaaclab_info(record: logging.LogRecord) -> bool:
     """Return whether *record* is an INFO record from an Isaac Lab logger."""
     return record.levelno == logging.INFO and record.name.startswith("isaaclab")
+
+
+class StdStreamHandler(logging.StreamHandler):
+    """Stream handler that writes to whatever ``sys.stdout`` or ``sys.stderr`` is when each record is emitted.
+
+    A handler that bound the stream when installed under a temporary redirection, such as a notebook hiding
+    simulation output in a temporary file, would keep writing to that file after it is closed.
+
+    Args:
+        stream_name: The :mod:`sys` attribute to write to.
+    """
+
+    def __init__(self, stream_name: Literal["stdout", "stderr"]) -> None:
+        # skip StreamHandler.__init__, which binds a fixed stream
+        logging.Handler.__init__(self)
+        self.stream_name = stream_name
+        self._stream: TextIO | None = None
+
+    @property
+    def stream(self) -> TextIO:
+        """The stream given to :meth:`setStream`, otherwise the current ``sys.<stream_name>``."""
+        return getattr(sys, self.stream_name) if self._stream is None else self._stream
+
+    @stream.setter
+    def stream(self, stream: TextIO) -> None:
+        self._stream = stream

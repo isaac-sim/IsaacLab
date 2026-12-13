@@ -11,9 +11,10 @@ import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+import torch
 import warp as wp
 
-from .adapter import NewtonActuatorAdapter, build_implicit_dof_mask
+from .adapter import NewtonActuatorAdapter, NewtonActuatorSelection, build_implicit_dof_mask
 from .physx_wrapper import PhysxActuatorWrapper
 
 if TYPE_CHECKING:
@@ -83,8 +84,13 @@ class PhysxActuatorRuntime:
         )
         self.adapter.finalize(self.wrapper)
 
-    def finalize(self, collection: ActuatorCollection) -> None:
-        """Bind telemetry and native gain defaults after collection construction."""
+    def finalize(self, collection: ActuatorCollection) -> NewtonActuatorSelection | None:
+        """Bind telemetry and native gain defaults after collection construction.
+
+        Returns:
+            The Newton actuator selection over the flat environment-major joint layout,
+            or ``None`` when no Newton actuators were adapted.
+        """
         articulation = self._articulation
         if self.adapter is None:
             articulation._implicit_dof_mask, articulation._implicit_dof_mask_owner = build_implicit_dof_mask(
@@ -95,7 +101,7 @@ class PhysxActuatorRuntime:
                 dtype=wp.float32,
                 device=articulation.device,
             )
-            return
+            return None
 
         self.binding = self.adapter.bind_articulation(
             implicit_joint_indices=collection._implicit_group_joint_indices(),
@@ -105,6 +111,11 @@ class PhysxActuatorRuntime:
         articulation._implicit_dof_mask = self.binding.implicit_dof_mask
         articulation._implicit_dof_mask_owner = self.binding.implicit_dof_mask_owner
         articulation._data._sim_bind_joint_computed_effort = self.binding.computed_effort_view
+        joint_dof_indices = torch.arange(articulation.num_instances * articulation.num_joints)
+        return NewtonActuatorSelection(
+            actuators=self.adapter.actuators,
+            joint_dof_indices=joint_dof_indices.view(articulation.num_instances, articulation.num_joints),
+        )
 
     def compute(self, collection: ActuatorCollection, dt: float) -> None:
         """Compute native efforts and synchronize telemetry for one physics step."""

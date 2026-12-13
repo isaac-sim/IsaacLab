@@ -4,7 +4,7 @@
 
 Use these as starting points, then confirm the task's registered agent config exists.
 
-Training runs headless by default; omit any visualizer option for fastest training. To watch a run, pass `--viz kit` (or `--viz rerun,newton_gl,viser`). Use suffixless task names, for example `Isaac-Cartpole` instead of `Isaac-Cartpole-v0`.
+Training runs headless by default; omit any visualizer option for fastest training. To watch a run, pass `--viz newton` (or `--viz rerun,newton_gl,viser`). Use suffixless task names, for example `Isaac-Cartpole` instead of `Isaac-Cartpole-v0`.
 
 RSL-RL:
 
@@ -51,7 +51,7 @@ uv run --with tensorboard python -m tensorboard.main --logdir logs/rsl_rl/cartpo
 Play example:
 
 ```bash
-uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole --checkpoint logs/rsl_rl/cartpole/RUN_NAME/model_100.pt --viz kit
+uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole --checkpoint logs/rsl_rl/cartpole/RUN_NAME/model_100.pt --viz newton
 ```
 
 Resume example:

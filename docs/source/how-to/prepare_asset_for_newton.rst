@@ -55,14 +55,14 @@ backend fragments, passed alongside the common fragment(s) in the same spawner f
 * Use ``MujocoRigidBodyCfg``, ``MujocoJointCfg``, and ``MujocoCollisionCfg`` for MJWarp-specific
   properties.
 * Use the matching ``Newton*Cfg`` fragments for supported Newton-native collision, material,
-  articulation, and related properties.
+  articulation, joint-limit, and related properties.
 * Keep PhysX-only damping, stabilization, solver-iteration, friction-patch, and compliant-contact
   properties in the matching ``Physx*Cfg`` fragments.
 
 For the fragment model and how multiple fragments combine on one spawner field, see
 :ref:`schema-fragments`. Check the
 :doc:`Newton/MuJoCo schema API </source/api/lab_newton/isaaclab_newton.sim.schemas>` and
-:doc:`PhysX schema API </source/api/lab_isaacsim/isaaclab_isaacsim.sim.schemas>` for supported fields.
+:doc:`PhysX schema API </source/api/lab_ov/isaaclab_ov.sim.schemas>` for supported fields.
 A value present in a PhysX asset or imported Newton model is not proof that MJWarp consumes it.
 
 Audit the mechanical model
@@ -131,8 +131,8 @@ Run the same fixed task state through both backends before training or transfer:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim python scripts/environments/zero_agent.py --task TASK --num_envs 4 physics=physx
-   uv run --extra isaacsim python scripts/environments/zero_agent.py --task TASK --num_envs 4 physics=newton_mjwarp
+   uv run --extra ovphysx python scripts/environments/zero_agent.py --task TASK --num_envs 4 physics=ovphysx
+   uv run python scripts/environments/zero_agent.py --task TASK --num_envs 4 physics=newton_mjwarp
 
 Let each run cross multiple resets. Record object displacement, contact count, gripper effort,
 penetration, and success rate for the same fixed grasp. Also check for non-finite state, first-step
@@ -174,7 +174,6 @@ randomization, and the same action sequence in both backends. Localize the failu
 #. In dense scenes, compare the busiest environment with per-environment contact and constraint
    capacities.
 
-Enable ``NewtonCfg.debug_mode`` to inspect iteration-cap usage. Increase overflowing capacity first;
-change convergence settings only after the asset, reset, controller, contact model, and capacities
-are valid. Keep the smallest fixed-state reproduction and record the first non-finite quantity so
-later changes can be compared one at a time.
+Increase overflowing capacity first; change convergence settings only after the asset, reset,
+controller, contact model, and capacities are valid. Keep the smallest fixed-state reproduction
+and record the first non-finite quantity so later changes can be compared one at a time.

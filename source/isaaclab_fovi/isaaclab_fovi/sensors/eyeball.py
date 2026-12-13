@@ -55,9 +55,10 @@ class ViewerEyeball:
     _available: ClassVar[bool | None] = None
     """Whether :data:`EYEBALL_USD` exists, checked once."""
 
-    def __init__(self, name: str):
-        """Create the eyeball, drawn under the viewer path ``name``."""
+    def __init__(self, name: str, sim: SimulationContext):
+        """Create the eyeball, drawn under the viewer path ``name`` in ``sim``'s Newton viewer windows."""
         self.name = name
+        self._sim = sim
         self._windows: dict[int, Any] = {}
         """The Newton viewer windows the meshes are registered in, by identity."""
         self._arrays: list[wp.array] = []
@@ -104,9 +105,8 @@ class ViewerEyeball:
 
     def windows(self) -> list[Any]:
         """The open Newton viewer windows, each with the eyeball's meshes registered."""
-        sim = SimulationContext.instance()
         windows = []
-        for visualizer in [] if sim is None else sim.visualizers:
+        for visualizer in self._sim.visualizers:
             window = getattr(visualizer, "_viewer", None)
             if visualizer.cfg.backend.visualizer_type != "newton" or window is None:
                 continue

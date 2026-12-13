@@ -27,7 +27,6 @@ def test_xr_camera_reference_task_selects_recorded_camera():
 
     assert hasattr(cfg.observations.policy, camera_name)
     assert getattr(cfg.scene, camera_name).prim_path.startswith("{ENV_REGEX_NS}/Robot/")
-    assert cfg.isaac_teleop.xr_camera_feed_layout.use_scene_partition is False
 
 
 @pytest.mark.parametrize("env_cfg_type", [LocomanipulationG1EnvCfg, FixedBaseUpperBodyIKG1EnvCfg])
@@ -49,13 +48,9 @@ def test_g1_xr_camera_uses_calibration_and_head_locked_panel(env_cfg_type):
     assert camera_cfg.offset.pos == (0.04485, 0.0, 0.35325)
     assert camera_cfg.offset.rot == (-0.62721, 0.62721, -0.32651, 0.32651)
     assert camera_cfg.offset.convention == "ros"
-    assert cfg.isaac_teleop.xr_camera_feed_layout.placement == "head_locked"
-    assert cfg.isaac_teleop.xr_camera_feed_layout.use_scene_partition is False
     assert feed_cfg.offset_m == (0.0, -0.15)
     assert feed_cfg.panel_width_m == 0.48
     assert feed_cfg.distance_m == 0.8
-    assert feed_cfg.enable_dlss_ray_reconstruction is True
-    assert feed_cfg.dlss_exec_mode == "quality"
     assert feed_cfg.max_update_hz == (20.0 if env_cfg_type is FixedBaseUpperBodyIKG1EnvCfg else 0.0)
     assert camera_cfg.renderer_cfg == OVRTXRendererCfg()
 

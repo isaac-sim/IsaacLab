@@ -33,7 +33,7 @@ Use this mapping as the default starting point:
 
 For a new external migration, follow the [template scaffolding workflow](../create-environments/SKILL.md#scaffold-a-new-task) and the maintained [generator guide](../../../docs/source/developer-tools/template_generator.rst). Select **Direct | single-agent** for a typical Isaac Gym parity pass and the target RL library. Use a fresh project directory outside Isaac Lab; preserve an established project when one already exists.
 
-Replace the generated Cartpole implementation with the migrated environment and agent config. Preserve the current `src/<project>/tasks/<family>/config/<robot>/` layout and `isaaclab.tasks` entry point. UI extension metadata is optional, not required for task registration.
+Replace the generated Cartpole implementation with the migrated environment and agent config. Preserve the current `src/<project>/tasks/<family>/config/<robot>/` layout and `isaaclab.tasks` entry point.
 
 Run `uv sync` from the generated project root. Source-generated projects record editable paths to the originating Isaac Lab checkout in `[tool.uv.sources]`; verify these resolve to the intended checkout. Use `uv run python scripts/list_envs.py --show_presets` to check task discovery. Normal CLI use requires neither `PYTHONPATH` overrides nor external callbacks. A standalone Gym validation script must import `<project>.tasks` before Gym lookup; importing the passive top-level package alone does not register tasks.
 
@@ -88,7 +88,7 @@ uv run --extra ovphysx isaaclab train --rl_library rsl_rl \
   --task <TASK_NAME> physics=ovphysx \
   --device cuda:0 --num_envs 4096 --max_iterations 500
 uv run python validation/parse_tensorboard.py logs/path/to/run --output validation/train_metrics.json
-uv run --extra isaacsim python validation/evaluate_checkpoint.py \
+uv run python validation/evaluate_checkpoint.py \
   --checkpoint logs/path/to/run/model_499.pt \
   --num_envs 64 --steps 256 --device cuda:0
 ```
@@ -138,7 +138,7 @@ For multi-backend tasks, use `PresetCfg` variants so the PhysX and Newton config
 Import backend schema classes from their backend packages, not through deprecated core shims:
 
 - Core universal fragments/base cfgs: `from isaaclab.sim import schemas`
-- PhysX cfgs/fragments: `from isaaclab_isaacsim.sim import schemas as physx_schemas`
+- PhysX cfgs/fragments: `from isaaclab_ov.sim import schemas as physx_schemas`
 - Newton and MuJoCo cfgs/fragments: `from isaaclab_newton.sim import schemas as newton_schemas`
 
 ## Manager-Based Follow-Up Mapping

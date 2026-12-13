@@ -28,9 +28,9 @@ import warp as wp
 # the optional ovphysx wheel. Skip the OVPhysX tests gracefully in that case.
 pytest.importorskip("ovphysx.types", reason="ovphysx wheel not installed")
 
-from isaaclab_isaacsim.sim.schemas import PhysxJointCfg  # noqa: E402
 from isaaclab_ov import tensor_types as TT  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+from isaaclab_ov.sim.schemas import PhysxJointCfg  # noqa: E402
 from joint_wrench_contract import (  # noqa: E402, F401
     assert_sensors_reject_partial_environment_coverage,
     test_joint_wrench_body_ordering,
@@ -158,7 +158,7 @@ def test_data_before_init_is_none():
 @pytest.mark.parametrize("device,shared", [("cuda:0", True), ("cpu", False)])
 def test_initialization_and_shapes(sim, device, shared):
     """Shared wrench state precedes public callbacks while owned priorities stay unchanged."""
-    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=2))
+    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=2), sim)
     robot: Articulation = scene["robot"]
     sensor: JointWrenchSensor = scene["wrench"]
     if shared:
@@ -191,7 +191,7 @@ def test_initialization_and_shapes(sim, device, shared):
 @pytest.mark.parametrize("device", ["cuda:0", "cpu"])
 def test_nested_articulation_root_resolution(sim, device):
     """Resolve a nested articulation root and preserve the wrench belonging to each physical link."""
-    scene = InteractiveScene(_NestedRootAntSceneCfg(num_envs=1))
+    scene = InteractiveScene(_NestedRootAntSceneCfg(num_envs=1), sim)
     sim.reset()
 
     robot: Articulation = scene["robot"]
@@ -229,7 +229,7 @@ def test_reset_with_env_ids_only_zeros_selected_envs(sim, device):
     The public read after the full reset is also the regression for #4970: it must not surface the
     pre-reset wrenches that OVPhysX still holds.
     """
-    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=4))
+    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=4), sim)
     sim.reset()
 
     sensor: JointWrenchSensor = scene["wrench"]

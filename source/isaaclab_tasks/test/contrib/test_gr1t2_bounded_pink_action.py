@@ -123,8 +123,8 @@ def test_newton_contract_is_backend_scoped_and_complete(config_type):
 
 
 def test_newton_teleop_self_collision_matches_ovphysx_without_changing_asset_default():
-    from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg
     from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+    from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
     default_cfg = PickPlaceGR1T2EnvCfg()
     for backend, fragment_type, attribute in (
@@ -177,7 +177,7 @@ def test_hand_physical_limits_are_widened_only_for_ovphysx(monkeypatch, backend,
     cfg.scene.robot.spawn.semantic_tags = [("class", "gr1t2")]
     # AssetBase delegates to this exact constructor, which copies the asset config before spawning.
     with use_stage(stage):
-        asset = Asset(AssetBaseCfg(prim_path="/World/Robot", spawn=cfg.scene.robot.spawn))
+        asset = Asset(AssetBaseCfg(prim_path="/World/Robot", spawn=cfg.scene.robot.spawn), SimpleNamespace(stage=stage))
     assert asset.cfg.spawn is not cfg.scene.robot.spawn
     # The spawner records hand metadata on the asset's copy, not on the environment configuration.
     assert asset.cfg.spawn.hand_joint_limits
@@ -357,7 +357,7 @@ def test_robot_conditioning_authors_collision_offsets_and_deinstances_scopes():
         UsdPhysics.CollisionAPI.Apply(collision)
         return robot
 
-    from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+    from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
     spawn = SimpleNamespace(
         func=spawn_robot,

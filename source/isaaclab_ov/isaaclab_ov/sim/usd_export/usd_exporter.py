@@ -37,8 +37,7 @@ LEGACY_JOINT_ATTRIBUTES = {
     "joint_dynamic_friction_coeff": ("physxJoint:jointFriction", "newton:friction"),
     "joint_viscous_friction_coeff": ("physxJoint:jointFriction", "newton:damping"),
 }
-"""Joint property -> the ``PhysxJointAPI`` attribute Isaac Lab migrates before OVPhysX loads the stage, and the
-Newton attribute the migration keeps instead."""
+"""Joint property -> the ``PhysxJointAPI`` attribute OVPhysX ignores, and the Newton attribute it reads instead."""
 
 NEWTON_JOINT_ATTRIBUTES = {
     "joint_armature": "newton:armature",
@@ -73,7 +72,7 @@ class UsdExporter(PhysxUsdExporter):
         return edits
 
     def _get_properties_to_restate(self, prim, axis):
-        # OVPhysX ignores PhysxJointAPI; Isaac Lab migrated its values into the stage the engine loaded.
+        # OVPhysX ignores PhysxJointAPI, so a live value behind a legacy attribute is restated where OVPhysX reads it.
         table = self._get_joint_attribute_table(axis)
         return {
             name

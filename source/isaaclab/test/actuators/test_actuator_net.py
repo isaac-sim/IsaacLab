@@ -5,8 +5,6 @@
 
 """Resets of the neural-network actuators by environment mask, recorded in a CUDA graph."""
 
-import contextlib
-
 import pytest
 import torch
 import warp as wp
@@ -16,10 +14,8 @@ from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import instantiate
 from isaaclab.utils.types import ArticulationActions
 
-pytestmark = pytest.mark.kitless
 
-
-class _TorqueLSTM(torch.nn.Module):
+class TorqueLSTM(torch.nn.Module):
     """LSTM network shaped like the ANYdrive checkpoints: two LSTM layers and a linear torque head."""
 
     def __init__(self):
@@ -28,39 +24,55 @@ class _TorqueLSTM(torch.nn.Module):
         self.lstm = torch.nn.LSTM(input_size=2, hidden_size=4, num_layers=2, batch_first=True)
         self.linear = torch.nn.Linear(4, 1)
 
+    def scale_input(self, x: torch.Tensor) -> torch.Tensor:
+        return x
+
+    def head(self, y: torch.Tensor) -> torch.Tensor:
+        return self.linear(y)
+
     def forward(
         self, x: torch.Tensor, hc: tuple[torch.Tensor, torch.Tensor]
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
-        y, hc = self.lstm(x, hc)
-        return torch.squeeze(self.linear(y)), hc
+        y, hc = self.lstm(self.scale_input(x), hc)
+        return torch.squeeze(self.head(y)), hc
 
 
-class _CumsumHeadLinear(torch.nn.Linear):
-    """The linear network with a head that sums its single output cumulatively, which exports to CumSum, an operator
-    Warp-NN lacks."""
+class ScaledTorqueLSTM(TorqueLSTM):
+    """The LSTM with input and torque scales in its graph, as the ANYdrive network file holds them."""
+
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("input_scale", torch.tensor([0.5, 0.1]))
+
+    def scale_input(self, x: torch.Tensor) -> torch.Tensor:
+        return x * self.input_scale
+
+    def head(self, y: torch.Tensor) -> torch.Tensor:
+        return 20.0 * self.linear(y)
+
+
+class ScalarTorqueMLP(torch.nn.Module):
+    """Return a scalar torque for one sample."""
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return torch.nn.functional.linear(x, self.weight, self.bias).cumsum(dim=1)
+        return x.sum(dim=1).squeeze()
 
 
-def _feature_torque_mlp(num_features: int, network_class: type[torch.nn.Linear] = torch.nn.Linear) -> torch.nn.Linear:
+def _feature_torque_mlp(num_features: int) -> torch.nn.Linear:
     """A linear network that gives every packed history feature a distinct weight in the requested torque."""
-    network = network_class(num_features, 1)
+    network = torch.nn.Linear(num_features, 1)
     with torch.no_grad():
         network.weight.copy_(torch.arange(1.0, num_features + 1).unsqueeze(0))
         network.bias.zero_()
     return network
 
 
-class _CumsumHeadLSTM(_TorqueLSTM):
+class CumsumHeadLSTM(TorqueLSTM):
     """The LSTM with a head that sums its single time step cumulatively, which exports to CumSum, an operator
     Warp-NN lacks."""
 
-    def forward(
-        self, x: torch.Tensor, hc: tuple[torch.Tensor, torch.Tensor]
-    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
-        y, hc = self.lstm(x, hc)
-        return torch.squeeze(self.linear(y).cumsum(dim=1)), hc
+    def head(self, y: torch.Tensor) -> torch.Tensor:
+        return self.linear(y).cumsum(dim=1)
 
 
 def _lstm_sample(network: torch.nn.Module, batch: int) -> tuple:
@@ -68,14 +80,33 @@ def _lstm_sample(network: torch.nn.Module, batch: int) -> tuple:
     return torch.zeros(batch, 1, 2), (state, state)
 
 
+class TimeMajorLSTM(torch.nn.Module):
+    """A batch-first LSTM network in Newton's ONNX layout: a time-major input, the states as separate inputs and
+    outputs, and an effort per row."""
+
+    def __init__(self, network: TorqueLSTM) -> None:
+        super().__init__()
+        self.network = network
+
+    def forward(
+        self, x: torch.Tensor, h: torch.Tensor, c: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        y, (h, c) = self.network.lstm(self.network.scale_input(x).transpose(0, 1), (h, c))
+        return self.network.head(y).squeeze(2), h, c
+
+
 def _export_onnx(network: torch.nn.Module, path):
-    """Export ``network`` to ONNX: an MLP with names of its own, an LSTM with the names the actuator looks up."""
+    """Export ``network`` to ONNX: an MLP with names of its own, an LSTM in Newton's time-major layout with the names
+    the actuator looks up."""
     if isinstance(network, torch.nn.Linear):
         sample, (inputs, outputs) = (torch.zeros(1, network.in_features),), (["obs"], ["act"])
+        axes = {name: {0: "batch"} for name in inputs + outputs}
     else:
-        sample, (inputs, outputs) = _lstm_sample(network, batch=1), (["input", "h0", "c0"], ["torque", "h1", "c1"])
-    # the LSTM states put their batch second, after the layers
-    axes = {name: {1 if name[0] in "hc" else 0: "batch"} for name in inputs + outputs}
+        x, state = _lstm_sample(network, batch=2)
+        network, sample = TimeMajorLSTM(network), (x.transpose(0, 1), *state)
+        inputs, outputs = ["input", "h0", "c0"], ["torque", "h1", "c1"]
+        # the torque puts its batch first, the input and the states second
+        axes = {name: {0 if name == "torque" else 1: "batch"} for name in inputs + outputs}
     torch.onnx.export(
         network, sample, str(path), input_names=inputs, output_names=outputs, dynamic_axes=axes, dynamo=False
     )
@@ -83,7 +114,7 @@ def _export_onnx(network: torch.nn.Module, path):
 
 def _actuator(cfg_class, network: torch.nn.Module, tmp_path, device: str, network_format: str = "pt", **cfg):
     """Build the actuator from ``network`` saved as a scripted (``pt``) or ``traced`` TorchScript file, or as an ONNX
-    file (``onnx``)."""
+    file (``onnx``); Torch runs a TorchScript file and Warp-NN an ONNX file."""
     network_file = tmp_path / f"network.{'onnx' if network_format == 'onnx' else 'pt'}"
     if network_format == "onnx":
         _export_onnx(network, network_file)
@@ -128,7 +159,7 @@ def _assert_masked_zero(state: torch.Tensor, env_dim: int):
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_lstm_masked_reset_replays_from_a_cuda_graph(tmp_path, device):
-    actuator = _actuator(ActuatorNetLSTMCfg, _TorqueLSTM(), tmp_path, device)
+    actuator = _actuator(ActuatorNetLSTMCfg, TorqueLSTM(), tmp_path, device)
     mask = wp.array([True, False, True], dtype=wp.bool, device=device)
     graph = _record_masked_reset(actuator, mask)
     for _ in range(3):
@@ -196,9 +227,9 @@ def test_compute_replays_from_a_warp_graph(tmp_path, device, model):
             "input_order": "pos_vel",
         }
     else:
-        cfg_class, network, cfg = ActuatorNetLSTMCfg, _TorqueLSTM(), {}
-    eager = _actuator(cfg_class, network, tmp_path, device, **cfg)
-    recorded = _actuator(cfg_class, network, tmp_path, device, **cfg)
+        cfg_class, network, cfg = ActuatorNetLSTMCfg, TorqueLSTM(), {}
+    eager = _actuator(cfg_class, network, tmp_path, device, "onnx", **cfg)
+    recorded = _actuator(cfg_class, network, tmp_path, device, "onnx", **cfg)
     target, position, velocity = (torch.zeros(3, 2, device=device) for _ in range(3))
     torch.cuda.synchronize(device)
     with wp.ScopedCapture(device) as capture:
@@ -215,19 +246,17 @@ def test_compute_replays_from_a_warp_graph(tmp_path, device, model):
 
 
 @pytest.mark.parametrize("device", test_devices())
-@pytest.mark.parametrize("network_format", ["pt", "traced", "onnx", "torch-fallback"])
-def test_lstm_state_carries_across_steps(tmp_path, device, network_format):
-    """Computed torque follows the network with its hidden and cell states carried from step to step and zeroed by
-    partial resets, with a scripted or traced TorchScript or an ONNX network file, and with Torch running a
-    TorchScript network that Warp-NN cannot run; the applied torque is clipped to the DC motor's torque-speed curve."""
-    if network_format == "torch-fallback":
-        network = _CumsumHeadLSTM()
-        with pytest.warns(FutureWarning, match="CumSum"):
-            actuator = _actuator(ActuatorNetLSTMCfg, network, tmp_path, device)
-        assert not actuator.capturable and type(actuator).capturable
-    else:
-        network = _TorqueLSTM()
-        actuator = _actuator(ActuatorNetLSTMCfg, network, tmp_path, device, network_format)
+@pytest.mark.parametrize("network_format", ["pt", "traced", "onnx"])
+def test_lstm_state_carries_across_steps(tmp_path, device, network_format, monkeypatch):
+    """Computed torque follows the network, input and torque scales in its graph, with its hidden and cell states
+    carried from step to step and zeroed by partial resets, with a scripted or traced TorchScript or an ONNX network
+    file in Newton's layout run by Warp-NN, or a TorchScript file run by Torch; the applied torque is clipped to the
+    DC motor's torque-speed curve."""
+    # cuDNN's default TF32 math in the Torch reference would be amplified by the torque scale
+    monkeypatch.setattr(torch.backends.cudnn, "allow_tf32", False)
+    network = ScaledTorqueLSTM()
+    actuator = _actuator(ActuatorNetLSTMCfg, network, tmp_path, device, network_format)
+    assert actuator.capturable == (network_format == "onnx")
     network = network.to(device)
     state = (torch.zeros(2, 6, 4, device=device), torch.zeros(2, 6, 4, device=device))
     joints = torch.arange(6.0, device=device).reshape(3, 2)
@@ -248,12 +277,42 @@ def test_lstm_state_carries_across_steps(tmp_path, device, network_format):
         torch.testing.assert_close(actuator.applied_effort, _dc_motor_clip(actuator, expected, velocity))
 
 
-def test_lstm_names_the_onnx_file_warp_nn_cannot_run(tmp_path):
-    """An ONNX network with an operator Warp-NN does not support, which no Torch module can run instead, fails to
-    load with an error that names the network file and the operator."""
-    with pytest.raises(ValueError, match="CumSum") as error:
-        _actuator(ActuatorNetLSTMCfg, _CumsumHeadLSTM(), tmp_path, "cpu", "onnx")
-    assert str(tmp_path) in str(error.value)
+def test_onnx_network_warp_nn_cannot_run_fails_without_fallback(tmp_path):
+    """An ONNX network with an operator Warp-NN lacks fails at initialization instead of running with Torch."""
+    with pytest.raises(NotImplementedError, match="CumSum"):
+        _actuator(ActuatorNetLSTMCfg, CumsumHeadLSTM(), tmp_path, "cpu", "onnx")
+
+
+def test_torchscript_network_runs_with_torch(tmp_path):
+    """A TorchScript file runs with Torch, including an operator Warp-NN lacks, and is not CUDA graph capturable."""
+    actuator = _actuator(ActuatorNetLSTMCfg, CumsumHeadLSTM(), tmp_path, "cpu", "pt")
+    assert not actuator.capturable
+    zeros = torch.zeros(3, 2)
+    actuator.compute(ArticulationActions(joint_positions=zeros), zeros, zeros)
+
+
+@pytest.mark.parametrize("model", ["lstm", "mlp"])
+def test_torchscript_scalar_torque_for_one_joint_sample(tmp_path, model):
+    """A TorchScript network whose torque squeezes to a scalar for one joint sample still reaches the actuator."""
+    if model == "lstm":
+        cfg_class, network, settings = ActuatorNetLSTMCfg, TorqueLSTM(), {}
+    else:
+        cfg_class, network = ActuatorNetMLPCfg, ScalarTorqueMLP()
+        settings = dict(input_idx=[0], input_order="pos_vel", pos_scale=1.0, vel_scale=1.0, torque_scale=1.0)
+    path = tmp_path / "network.pt"
+    torch.jit.script(network).save(str(path))
+    cfg = cfg_class(
+        joint_names_expr=["joint"],
+        network_file=str(path),
+        saturation_effort=120.0,
+        actuator_effort_limit=80.0,
+        actuator_velocity_limit=7.5,
+        **settings,
+    )
+    actuator = instantiate(cfg, joint_names=["joint"], joint_ids=[0], num_envs=1, device="cpu")
+    zeros = torch.zeros(1, 1)
+    action = actuator.compute(ArticulationActions(joint_positions=zeros), zeros, zeros)
+    assert action.joint_efforts.shape == (1, 1)
 
 
 def test_mlp_rejects_invalid_history_before_loading_checkpoint(tmp_path):
@@ -277,27 +336,24 @@ def test_mlp_rejects_invalid_history_before_loading_checkpoint(tmp_path):
 @pytest.mark.parametrize("device", test_devices())
 @pytest.mark.parametrize(
     "input_idx,input_order,network_format",
-    [([0, 1, 2], "pos_vel", "pt"), ([3, 0, -2, 3], "vel_pos", "onnx"), ([0, 1, 2], "vel_pos", "torch-fallback")],
+    [([0, 1, 2], "pos_vel", "pt"), ([3, 0, -2, 3], "vel_pos", "onnx")],
 )
 def test_mlp_history_keeps_its_window(tmp_path, device, input_idx, input_order, network_format):
     """Computed torque follows the selected zero-padded history across wraparound and partial resets, with a
-    TorchScript or an ONNX network file, and with Torch running a TorchScript network that Warp-NN cannot run; the
-    applied torque is clipped to the DC motor's torque-speed curve."""
-    is_torch_fallback = network_format == "torch-fallback"
-    network = _feature_torque_mlp(2 * len(input_idx), _CumsumHeadLinear if is_torch_fallback else torch.nn.Linear)
-    with pytest.warns(FutureWarning, match="CumSum") if is_torch_fallback else contextlib.nullcontext():
-        actuator = _actuator(
-            ActuatorNetMLPCfg,
-            network,
-            tmp_path,
-            device,
-            network_format,
-            input_idx=input_idx,
-            pos_scale=-0.3,
-            vel_scale=1.25,
-            torque_scale=20.0,
-            input_order=input_order,
-        )
+    TorchScript or an ONNX network file; the applied torque is clipped to the DC motor's torque-speed curve."""
+    network = _feature_torque_mlp(2 * len(input_idx))
+    actuator = _actuator(
+        ActuatorNetMLPCfg,
+        network,
+        tmp_path,
+        device,
+        network_format,
+        input_idx=input_idx,
+        pos_scale=-0.3,
+        vel_scale=1.25,
+        torque_scale=20.0,
+        input_order=input_order,
+    )
     network = network.to(device)
     clipped = False
     length = max(input_idx) + 1

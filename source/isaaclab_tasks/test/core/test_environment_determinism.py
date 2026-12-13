@@ -19,7 +19,7 @@ import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils.hydra import resolve_presets
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry, parse_env_cfg
 
-pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.kitless]
+pytestmark = pytest.mark.isaacsim_ci
 
 
 def test_newton_cartpole_env_determinism():

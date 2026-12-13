@@ -46,7 +46,7 @@ class _RenderContext(_Context):
 def simulation(monkeypatch):
     registry = []
     sim = SimpleNamespace(
-        backend_manager=SimpleNamespace(clone_context_type=_Context),
+        backend_manager=SimpleNamespace(clone_context_type=_Context, apply_collision_filter=lambda plan, groups: None),
         cfg=SimpleNamespace(physics=SimpleNamespace(mesh_variant_source_root=None)),
         clone_contexts={},
         _backend_registry=registry,
@@ -171,7 +171,7 @@ def test_camera_registers_before_cloning_and_shares_the_plan(simulation, from_en
 
 
 def test_dispatch_order_and_usd_scope(simulation):
-    """USD clones only declared subtrees; all contexts receive the same topology."""
+    """Nested camera declarations retain their membership while USD copies their owning subtree."""
 
     class Late(_Context):
         replicate_priority = 1
@@ -181,11 +181,19 @@ def test_dispatch_order_and_usd_scope(simulation):
 
     contexts = UsdReplicateContext, Late, Early
     cfg = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Robot", spawn=CuboidCfg(size=(1, 1, 1)), cloning_contexts=contexts)
-    with ReplicateSession((cfg,), 2, 1.0) as session:
-        UsdGeom.Xform.Define(simulation.stage, cfg.spawn.spawn_path)
+    camera = CameraCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?Mount/Camera",
+        spawn=PinholeCameraCfg(),
+        renderer_cfg=RendererCfg(class_type=lambda cfg, sim: object(), renderer_type="test"),
+    )
+    with ReplicateSession((cfg, camera), 2, 1.0) as session:
+        UsdGeom.Xform.Define(simulation.stage, f"{cfg.spawn.spawn_path}/Geometry/link/Mount")
+        with use_stage(simulation.stage):
+            camera.spawn.func(camera.prim_path, camera.spawn)
         UsdGeom.Camera.Define(simulation.stage, "/World/envs/env_0/UndeclaredCamera")
+    np.testing.assert_array_equal(session.plan.topology.world_prototypes, [0, 1])
     assert simulation.calls == [(Early, session.plan, (0,)), (Late, session.plan, (0,))]
-    assert simulation.stage.GetPrimAtPath("/World/envs/env_1/Robot")
+    assert simulation.stage.GetPrimAtPath("/World/envs/env_1/Robot/Geometry/link/Mount/Camera").IsA(UsdGeom.Camera)
     assert not simulation.stage.GetPrimAtPath("/World/envs/env_1/UndeclaredCamera")
     np.testing.assert_array_equal(session.plan.positions, grid_transforms(2, 1.0)[0])
     for world_id, position in enumerate(session.plan.positions):

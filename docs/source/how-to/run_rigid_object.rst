@@ -33,7 +33,7 @@ The tutorial corresponds to the ``run_rigid_object.py`` script in the ``scripts/
 
    .. literalinclude:: ../../../scripts/tutorials/01_assets/run_rigid_object.py
       :language: python
-      :emphasize-lines: 59-78, 80-82, 107-119, 122-123, 129-132, 153-155, 161-162
+      :emphasize-lines: 59-78, 80-82, 107-119, 122-123, 129-132, 152-154, 160-161
       :linenos:
 
 
@@ -77,7 +77,7 @@ present in the scene, the rigid object prims are spawned at the locations ``/Wor
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_rigid_object.py
    :language: python
    :start-at: # Create separate groups called "Origin1", "Origin2", "Origin3"
-   :end-at: cone_object = RigidObject(cfg=cone_cfg)
+   :end-at: cone_object = RigidObject(cfg=cone_cfg, sim=sim)
 
 Since we want to interact with the rigid object, we pass this entity back to the main function. This entity
 is then used to interact with the rigid object in the simulation loop. In later tutorials, we will see a more

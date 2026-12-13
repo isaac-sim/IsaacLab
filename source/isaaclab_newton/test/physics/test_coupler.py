@@ -49,8 +49,6 @@ from pxr import Sdf, Usd, UsdGeom, UsdPhysics
 
 from isaaclab.cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE
 
-pytestmark = pytest.mark.kitless
-
 _CELL_TEMPLATE = "/Lab/Cells/Cell{}"
 """Clone-plan environment template naming environments ``/Lab/Cells/Cell{i}``."""
 
@@ -97,10 +95,6 @@ class _FakeModel:
         ]
     )
     particle_count: int = 3
-
-
-def _float_array(size: int, value: float) -> _FakeArray:
-    return _FakeArray(np.full(size, value, dtype=np.float32))
 
 
 _NG = wp.DeterministicMode.NOT_GUARANTEED
@@ -163,41 +157,6 @@ def test_proxy_rejects_unsupported_collision_options(collision_cfg):
 def test_config_validation_requires_entries():
     with pytest.raises(ValueError, match="at least one solver entry"):
         coupler._validate_cfg(CouplerProxyCfg())
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("contact_max_triangle_pairs", 0),
-        ("contact_max_triangle_pairs", 1.5),
-        ("contact_reduction_hashtable_size_factor", 0.0),
-        ("contact_reduction_hashtable_size_factor", float("nan")),
-        ("contact_reduction_hashtable_size_factor", float("inf")),
-    ],
-)
-def test_config_validation_rejects_invalid_admm_contact_capacity(field, value):
-    cfg = CouplerAdmmCfg(entries=[CouplerEntryCfg(name="entry", solver_cfg=XPBDSolverCfg())])
-    setattr(cfg, field, value)
-    with pytest.raises(ValueError, match=field):
-        coupler._validate_cfg(cfg)
-
-
-@pytest.mark.parametrize("matching", ["latest", "sticky", "disabled"])
-@pytest.mark.parametrize(
-    ("capacity", "valid_with_matching"),
-    [(None, True), (2**20 - 1, True), (2**20, False), (2**20 + 1, False)],
-)
-def test_config_validation_admm_contact_capacity_matching_limit(matching, capacity, valid_with_matching):
-    cfg = CouplerAdmmCfg(
-        entries=[CouplerEntryCfg(name="entry", solver_cfg=XPBDSolverCfg())],
-        contact_max_triangle_pairs=capacity,
-        rigid_contact_matching=matching,
-    )
-    if valid_with_matching or matching == "disabled":
-        coupler._validate_cfg(cfg)
-    else:
-        with pytest.raises(ValueError, match=r"contact_max_triangle_pairs.*2\*\*20.*rigid_contact_matching"):
-            coupler._validate_cfg(cfg)
 
 
 def test_config_validation_requires_nonempty_entry_names():
@@ -832,44 +791,6 @@ def test_admm_build_forwards_multiple_pairs_matching_and_proximal_options(monkey
     assert solver.coupling.contact_matching_pos_threshold == pytest.approx(0.01)
     assert solver.coupling.contact_matching_normal_dot_threshold == pytest.approx(0.8)
     assert solver.coupling.contact_matching_force_scale == pytest.approx(0.7)
-
-
-def test_admm_build_forwards_native_contact_capacity(monkeypatch):
-    @dataclass(frozen=True)
-    class NativeCapacityConfig(_RecordingAdmm.Config):
-        contact_max_triangle_pairs: int | None = None
-        contact_reduction_hashtable_size_factor: float | None = None
-
-    monkeypatch.setattr(_RecordingAdmm, "Config", NativeCapacityConfig)
-    monkeypatch.setattr(coupler, "SolverCoupledADMM", _RecordingAdmm)
-    cfg = CouplerAdmmCfg(
-        contact_pairs=[],
-        contact_max_triangle_pairs=8192,
-        contact_reduction_hashtable_size_factor=2.0,
-    )
-
-    solver = coupler._build_admm_coupled_solver(_FakeModel(), [], cfg, _NG)
-
-    assert solver.coupling.contact_max_triangle_pairs == 8192
-    assert solver.coupling.contact_reduction_hashtable_size_factor == 2.0
-
-
-@pytest.mark.parametrize(
-    ("name", "value"),
-    [("contact_max_triangle_pairs", 8192), ("contact_reduction_hashtable_size_factor", 2.0)],
-)
-def test_admm_build_rejects_contact_capacity_without_native_support(monkeypatch, name, value):
-    @dataclass(frozen=True)
-    class LegacyConfig:
-        contact_pairs: tuple = ()
-
-    monkeypatch.setattr(_RecordingAdmm, "Config", LegacyConfig)
-    monkeypatch.setattr(coupler, "SolverCoupledADMM", _RecordingAdmm)
-    cfg = CouplerAdmmCfg(contact_pairs=[])
-    setattr(cfg, name, value)
-
-    with pytest.raises(RuntimeError, match=rf"Newton.*does not support {name}"):
-        coupler._build_admm_coupled_solver(_FakeModel(), [], cfg, _NG)
 
 
 def test_admm_build_auto_detects_symmetric_contact_pairs_by_default(monkeypatch):

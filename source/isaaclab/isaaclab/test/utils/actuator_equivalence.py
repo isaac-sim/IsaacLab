@@ -213,7 +213,7 @@ def make_dummy_mlp_checkpoint(device: str = "cpu") -> str:
     return tmp_path
 
 
-class _DummyLSTM(torch.nn.Module):
+class DummyLSTM(torch.nn.Module):
     """Minimal LSTM network for actuator testing."""
 
     def __init__(self):
@@ -234,7 +234,7 @@ class _DummyLSTM(torch.nn.Module):
 def make_dummy_lstm_checkpoint(device: str = "cpu") -> str:
     """Create a minimal TorchScript LSTM checkpoint with metadata."""
     torch.manual_seed(42)
-    net = _DummyLSTM().to(device).eval()
+    net = DummyLSTM().to(device).eval()
     scripted = torch.jit.script(net)
 
     with tempfile.NamedTemporaryFile(suffix=".pt", delete=False) as tmp:
@@ -242,6 +242,67 @@ def make_dummy_lstm_checkpoint(device: str = "cpu") -> str:
     extra = {"metadata.json": json.dumps({"model_type": "lstm"})}
     torch.jit.save(scripted, tmp_path, _extra_files=extra)
     return tmp_path
+
+
+class NewtonLayoutLSTM(torch.nn.Module):
+    """An LSTM shaped like the ANYdrive network, in the graph Newton's LSTM drive runs: time-major input
+    ``(1, batch, 2)``, effort ``(batch, 1)``, and its input and output scales inside the graph."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lstm = torch.nn.LSTM(input_size=2, hidden_size=4, num_layers=2)
+        self.linear = torch.nn.Linear(4, 1)
+        self.register_buffer("in_scale", torch.tensor([[[2.0, 0.25]]]))
+        self.register_buffer("out_scale", torch.tensor([20.0]))
+
+    def forward(
+        self, x: torch.Tensor, h: torch.Tensor, c: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        y, (h, c) = self.lstm(self.in_scale * x, (h, c))
+        return self.out_scale * self.linear(y.squeeze(0)), h, c
+
+
+def make_newton_lstm_checkpoint(directory: str) -> str:
+    """Save a scaled two-layer LSTM network as an ONNX model in Newton's neural-drive layout.
+
+    The model takes the time-major input, hidden and cell states that Newton's LSTM drive passes, keeps its scales in
+    its graph and the graph names of Isaac Lab's LSTM actuator, and its metadata gives Newton those names and the state
+    size, as Newton documents its ONNX LSTM checkpoints.
+
+    Args:
+        directory: Directory to write ``lstm.onnx`` to.
+
+    Returns:
+        The ONNX path.
+    """
+    import onnx  # noqa: PLC0415
+
+    torch.manual_seed(0)
+    onnx_path = f"{directory}/lstm.onnx"
+    state = torch.zeros(2, 2, 4)
+    names = {"input_name": "input", "hidden_in_name": "h0", "cell_in_name": "c0"}
+    names |= {"output_name": "torque", "hidden_out_name": "h1", "cell_out_name": "c1"}
+    torch.onnx.export(
+        NewtonLayoutLSTM().eval(),
+        (torch.zeros(1, 2, 2), state, state),
+        onnx_path,
+        input_names=["input", "h0", "c0"],
+        output_names=["torque", "h1", "c1"],
+        dynamic_axes={
+            "input": {1: "b"},
+            "h0": {1: "b"},
+            "c0": {1: "b"},
+            "torque": {0: "b"},
+            "h1": {1: "b"},
+            "c1": {1: "b"},
+        },
+        dynamo=False,
+    )
+    model = onnx.load(onnx_path)
+    metadata = {"model_type": "lstm", "num_layers": 2, "hidden_size": 4} | names
+    onnx.helper.set_model_props(model, {"metadata": json.dumps(metadata)})
+    onnx.save(model, onnx_path)
+    return onnx_path
 
 
 # ---------------------------------------------------------------------------

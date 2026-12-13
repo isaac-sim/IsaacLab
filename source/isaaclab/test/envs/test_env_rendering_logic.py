@@ -218,8 +218,8 @@ def test_env_rendering_logic(env_type, render_interval, physics_callback, render
         physics_dt = env.cfg.sim.dt
 
         def wrapped_physics_step(*args, **kwargs):
-            original_physics_step(*args, **kwargs)
             physics_cb(physics_dt)
+            return original_physics_step(*args, **kwargs)
 
         env.sim.backend_manager.step = wrapped_physics_step
 
@@ -340,7 +340,6 @@ def test_headless_offscreen_render_does_not_pump_kit_every_step():
         env = create_manager_based_env_no_visualizer(render_interval=1)
         # simulate ``--video`` with offscreen render active and rtx_sensors False
         env.sim._has_offscreen_render = True
-        env.sim.set_setting("/isaaclab/video/enabled", True)
 
         env.reset()
 
@@ -409,8 +408,8 @@ def test_env_render_false_with_resets(physics_callback, render_callback):
         physics_dt = env.cfg.sim.dt
 
         def wrapped_physics_step(*args, **kwargs):
-            original_physics_step(*args, **kwargs)
             physics_cb(physics_dt)
+            return original_physics_step(*args, **kwargs)
 
         env.sim.backend_manager.step = wrapped_physics_step
 

@@ -44,6 +44,15 @@ Note: Any tests not listed here will use the default timeout.
 GIT_ASSET_STARTUP_TIMEOUT = 1000
 """Startup timeout for tests that may populate the external Git asset cache."""
 
+PER_TEST_PROGRESS_TIMEOUTS = {
+    "test_environments_newton.py": 1200,
+    "test_environments_ovphysx.py": 1200,
+}
+"""Seconds a test file may go without a crash-journal record after collection before it times out.
+
+Bounds a hung test well inside the file's :data:`PER_TEST_TIMEOUTS` budget. Console output is not progress.
+"""
+
 PER_TEST_STARTUP_TIMEOUTS = {
     "test_environments_newton.py": GIT_ASSET_STARTUP_TIMEOUT,
     "test_environments_ovphysx.py": GIT_ASSET_STARTUP_TIMEOUT,

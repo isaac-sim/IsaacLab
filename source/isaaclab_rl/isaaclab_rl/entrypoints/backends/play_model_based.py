@@ -87,7 +87,6 @@ def load_legacy_task(args):
     agent = legacy_agent_cfg(checkpoint)
     _restore_environment(cfg, checkpoint["env_cfg"])
 
-    cfg.sim.device = args.device
     cfg.episode_length_s = 1.0e9
     if args.motion_dir:
         cfg.commands.motion.motion_file = args.motion_dir

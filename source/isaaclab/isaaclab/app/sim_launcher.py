@@ -23,7 +23,6 @@ import torch
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
-from isaaclab_visualizers.kit import KitBackendCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
@@ -33,6 +32,7 @@ from ..physics.physics_manager_cfg import PhysicsCfg
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
 from ..sensors.camera.camera_cfg import CameraCfg
+from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from ..utils.device import set_cuda_device
@@ -57,8 +57,9 @@ class SimulationLauncher:
     """Starts the process runtime a resolved simulation config requires, and stops it.
 
     A backend package subclasses this and names the subclass in its config's ``launcher_type``.
-    :func:`launch_simulation` constructs it, which starts the runtime, and calls :meth:`close` when the
-    simulation ends.
+    :func:`launch_simulation` calls :meth:`resolve_configs` on every required launcher, then constructs each
+    one, which starts its runtime, and calls :meth:`close` when the simulation ends. Validation alone, such as
+    :func:`validate_launch`, does not import launchers.
     """
 
     device: str | None = None
@@ -78,12 +79,79 @@ class SimulationLauncher:
             exit_code: Exit status of the simulation, for runtimes that end the process.
         """
 
+    @staticmethod
+    def resolve_configs(configs: tuple[Any, ...]) -> None:
+        """Derive this runtime's settings from every consumer the launch declares.
+
+        :func:`launch_simulation` calls this once per required runtime, after :func:`validate_launch` declares
+        every consumer, including implicit viewer cameras, and before any runtime starts. The default leaves the
+        configurations unchanged.
+
+        Args:
+            configs: Configurations collected from the launch, such as physics, renderer, visualizer, and
+                sensor configurations, including nested ones.
+        """
+
 
 def add_launcher_args(parser: argparse.ArgumentParser) -> None:
-    """Add simulation-launcher CLI arguments (``--device``, ``--viz``, etc.) to *parser*.
+    """Add the simulation-launcher options to *parser*.
 
-    The arguments are defined by the Kit launcher, which consumes most of them.
+    The device, logging, reproducibility and visualizer options are defined here. The Kit launcher adds its own
+    options, such as ``--kit_args``.
+
+    * ``device`` (str): The device to run the simulation on: ``cpu``, ``cuda`` (device ID ``0``) or ``cuda:N``.
+    * ``visualizer`` (list[str]): Visualizer backends to run; omit it to run none. A visualizer configured in
+      :attr:`~isaaclab.sim.SimulationCfg.visualizer_cfgs` supplies the settings of its type when selected.
+      Valid options are ``rerun``, ``newton`` (``newton_gl`` is an alias) and ``viser``; several can be given
+      as a comma-delimited list, for example ``--viz rerun,newton,viser``.
+    * ``max_visible_envs`` (int): Caps how many environments the visualizers show. More partial visualization
+      settings are in :class:`~isaaclab.visualizers.VisualizerCfg`.
+
+    Args:
+        parser: Argument parser to extend.
     """
+    arg_group = parser.add_argument_group(
+        "launcher arguments",
+        description="Simulation device, logging, reproducibility and visualizer options.",
+    )
+    arg_group.add_argument(
+        "--device",
+        type=str,
+        default=None,
+        help=(
+            'The device to run the simulation on. Can be "cpu", "cuda", "cuda:N", where N is the device ID.'
+            ' Defaults to the task\'s device, or "cpu" on macOS.'
+        ),
+    )
+    arg_group.add_argument(
+        "--visualizer",
+        "--viz",
+        type=lambda value: value.split(","),
+        default=None,
+        help="Alias for visualizer=NAME (comma-separated names enable multiple viewers).",
+    )
+    arg_group.add_argument(
+        "--verbose",  # Also read from sys.argv by the Kit launcher
+        action="store_true",
+        help="Enable verbose-level log output from the simulation.",
+    )
+    arg_group.add_argument(
+        "--info",  # Also read from sys.argv by the Kit launcher
+        action="store_true",
+        help="Enable info-level log output from the simulation.",
+    )
+    arg_group.add_argument(
+        "--deterministic",
+        action="store_true",
+        default=False,
+        help="Request reproducible simulation and rendering.",
+    )
+    arg_group.add_argument(
+        "--max_visible_envs",
+        type=int,
+        default=argparse.SUPPRESS,
+        help="Caps how many environments the visualizers show.",
+    )
     string_to_callable(_KIT_LAUNCHER).add_launcher_args(parser)
 
 
@@ -133,7 +201,7 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)):
             configs.append(node)
             return node
-        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, CameraCfg, VideoRecorderCfg)):
+        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)):
             configs.append(node)
         if isinstance(node, tuple):
             children = tuple(visit(child) for child in node)
@@ -229,10 +297,6 @@ def validate_launch(  # noqa: C901
     max_visible = launcher_args.get("max_visible_envs")
     if max_visible is not None and max_visible < 0:
         raise ValueError("--max_visible_envs must be non-negative.")
-    livestream = launcher_args.get("livestream", -1)
-    livestream = int(os.environ.get("LIVESTREAM", 0) if livestream is None or int(livestream) < 0 else livestream)
-    if livestream not in (0, 1, 2):
-        raise ValueError(f"Invalid livestream mode: {livestream}. Expected 0 (disabled), 1, or 2.")
     cfg = SimulationCfg() if cfg is None else cfg
     physics = None
     if launcher_args.get("physics"):
@@ -244,7 +308,6 @@ def validate_launch(  # noqa: C901
         }
         physics = physics_options[launcher_args["physics"]]()
     visualizer_types = {
-        "kit": KitBackendCfg,
         "newton": NewtonGLBackendCfg,
         "rerun": RerunBackendCfg,
         "viser": ViserBackendCfg,
@@ -261,8 +324,6 @@ def validate_launch(  # noqa: C901
             selection = []
         if any(name not in visualizer_types for name in selection):
             raise ValueError(f"Invalid visualizer selection: {selection}. Expected one of {tuple(visualizer_types)}.")
-        if livestream and not selection:
-            raise ValueError("Livestreaming requires the Kit visualizer; visualizer=none disables it.")
 
     configs = _walk_runtime_configs(cfg)
     configured = []
@@ -285,7 +346,6 @@ def validate_launch(  # noqa: C901
                 viewers.append(viewer)
         node.visualizer_cfgs = viewers
         configured.extend(node.visualizer_cfgs)
-        template = node.visualizer_cfgs[0] if node.visualizer_cfgs else VisualizerCfg()
         if selection is not None:
             viewers = []
             for name in selection:
@@ -303,11 +363,6 @@ def validate_launch(  # noqa: C901
                     if isinstance(viewer.backend, NewtonGLBackendCfg):
                         for option, value in alias_options.items():
                             setattr(viewer.backend, option, value)
-        if livestream or launcher_args.get("xr", False):
-            if not any(isinstance(viewer.backend, KitBackendCfg) for viewer in node.visualizer_cfgs):
-                node.visualizer_cfgs.append(
-                    template.replace(backend=KitBackendCfg(), headless=bool(launcher_args.get("xr", False)))
-                )
         node.visualizer_cfgs = [viewer for viewer in node.visualizer_cfgs if viewer.backend]
 
     viewers = [viewer for sim in simulations for viewer in sim.visualizer_cfgs]
@@ -332,7 +387,7 @@ def validate_launch(  # noqa: C901
             if name not in CAPTURE_VISUALIZER_TYPES:
                 raise ValueError(
                     f"Cannot record video source {recorder.source!r}: the {name!r} visualizer streams to a viewer and"
-                    " has no frame capture. Use 'viz:kit', 'viz:newton', or 'sensor:<name>'."
+                    " has no frame capture. Use 'viz:newton' or 'sensor:<name>'."
                 )
             recorder.source = f"viz:{name}:{channel}" if channel else f"viz:{name}"
             producer = next(
@@ -348,8 +403,6 @@ def validate_launch(  # noqa: C901
                 producer = template.replace(backend=visualizer_types[name]())
             if channel == "streaming_view":
                 producer.streaming_view = True
-            if name == "kit":
-                launcher_args["enable_cameras"] = True
         if not any(viewer is producer for viewer in viewers):
             producer = producer.replace(headless=True)
             simulations[0].visualizer_cfgs.append(producer)
@@ -363,21 +416,24 @@ def validate_launch(  # noqa: C901
         if scene_cfg is not None and _wants_rtx_viewer_camera(visualizer):
             implicit_viewer_cameras.append(_declare_viewer_camera(scene_cfg, viewer_index, visualizer))
     configs = _walk_runtime_configs(cfg)
-    replacements = {id(node): physics for node in configs if isinstance(node, PhysicsCfg) and physics is not None}
+    # A config already of the selected backend and solver keeps the caller's settings.
+    selected = physics and (type(physics), type(getattr(physics, "solver_cfg", None)))
+    replacements = {
+        id(node): physics
+        for node in configs
+        if isinstance(node, PhysicsCfg)
+        and selected
+        and (type(node), type(getattr(node, "solver_cfg", None))) != selected
+    }
     configs = tuple(replacements.get(id(node), node) for node in configs)
     # Decide whether the process needs Isaac Sim / Kit.
     kit_sources = []
-    launcher_args["kit_visualizer"] = False
     launcher_args.setdefault("enable_cameras", False)
     for node in configs:
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type == _KIT_LAUNCHER:
-            kit_sources.append("the Kit visualizer" if isinstance(node, VisualizerBackendCfg) else type(node).__name__)
-        elif isinstance(node, VisualizerCfg) and isinstance(node.backend, KitBackendCfg):
-            launcher_args["kit_visualizer"] |= not node.headless
-            launcher_args["enable_cameras"] |= node.streaming_view or node.headless
+            kit_sources.append(type(node).__name__)
     for enabled, source in (
         (launcher_args.get("experience"), "an explicit Kit experience"),
-        (livestream, "livestreaming"),
         (launcher_args.get("require_kit"), "the caller's explicit Kit requirement"),
     ):
         if enabled:
@@ -409,8 +465,6 @@ def validate_launch(  # noqa: C901
                 f"Invalid backend combination: {conflict} cannot be used together with Isaac Sim / Kit "
                 f"({', '.join(kit_sources)}). Remove the Kit requirements and use a kitless renderer/visualizer."
             )
-    launcher_args["livestream"] = livestream
-
     return configs, kit_sources
 
 
@@ -438,7 +492,9 @@ def launch_simulation(
             arguments added by :func:`add_launcher_args`, the following keys are read when a script
             contributes them:
 
-            * ``physics``: Backend selector applied to every physics config in *cfg*.
+            * ``physics``: Backend selector applied to every physics config in *cfg*. A config
+              already of that backend (and, for Newton, that solver) keeps the values the caller
+              set. A different backend is replaced.
             * ``require_kit``: Whether the caller needs Kit for a reason *cfg* cannot express, e.g.
               a tool that reaches a Kit-only extension API. This is additive -- it can only turn a
               kitless launch into a Kit one, never the reverse, so a config that already needs Kit
@@ -462,23 +518,13 @@ def launch_simulation(
         launcher_args["device"] = f"cuda:{local_rank}" if local_rank < num_visible_gpus else "cuda:0"
         set_cuda_device(launcher_args["device"])
         logger.info("Distributed device resolved to %s (local_rank=%d)", launcher_args["device"], local_rank)
-    if (
-        sys.platform == "darwin"
-        and launcher_args.get("device") == "cpu"
-        and not launcher_args.get("device_explicit", False)
-    ):
-        # the --device default on macOS, which has no CUDA
+    if sys.platform == "darwin" and not launcher_args.get("device"):
         logger.warning("No --device given; using 'cpu' because macOS has no CUDA.")
+        launcher_args["device"] = "cpu"
     if sim_cfg is not None:
         launcher_args["device"] = launcher_args.get("device") or sim_cfg.device
 
-    livestream = launcher_args.get("livestream", -1)
-    livestream = int(os.environ.get("LIVESTREAM", 0) if livestream is None or int(livestream) < 0 else livestream)
-    xr = (
-        launcher_args.get("xr", False) is True or os.environ.get("XR", "0") == "1"
-    )  # the XR flag or environment variable
-    if kit_sources and not livestream and not xr:
-        # Livestreaming and XR need Kit and have no replacement yet, so they do not warn.
+    if kit_sources:
         warnings.warn(
             f"Running on Isaac Sim (Kit) is deprecated in 3.1 and will be removed in 3.2 ({', '.join(kit_sources)}). "
             "Use Newton or OvPhysX physics, the OVRTX or Newton Warp renderer, and the Newton GL visualizer.",
@@ -491,7 +537,11 @@ def launch_simulation(
         for node in configs
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type
     ]
-    launchers = [string_to_callable(launcher_type)(launcher_args) for launcher_type in dict.fromkeys(launcher_types)]
+    launcher_classes = [string_to_callable(launcher_type) for launcher_type in dict.fromkeys(launcher_types)]
+    # Every runtime resolves its settings before the first one starts.
+    for launcher_class in launcher_classes:
+        launcher_class.resolve_configs(configs)
+    launchers = [launcher_class(launcher_args) for launcher_class in launcher_classes]
     # after the launchers, so a started Kit already backs the settings
     device = launcher_args.get("device")
     for launcher in launchers:

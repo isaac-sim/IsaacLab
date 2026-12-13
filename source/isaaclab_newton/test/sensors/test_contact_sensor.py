@@ -30,21 +30,17 @@ import pytest
 import torch
 import warp as wp
 from flaky import flaky
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_newton.physics import KaminoPADMMSolverCfg, SteelSolverCfg, VBDSolverCfg, XPBDSolverCfg
 from isaaclab_newton.physics.newton_backend import _compile_label_pattern
 from isaaclab_newton.sensors.contact_sensor import ContactSensorCfg as NewtonContactSensorCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 from newton._src.utils.selection import match_labels
 from physics.physics_test_utils import (
     COLLISION_PIPELINES,
-    STABLE_SHAPES,
     ShapeType,
     create_shape_cfg,
-    get_shape_extent,
-    get_shape_height,
     make_sim_cfg,
     perform_sim_step,
-    shape_type_to_str,
 )
 
 import isaaclab.sim as sim_utils
@@ -92,13 +88,11 @@ def _rotated_lifecycle_cases() -> list:
     """
     devices = test_devices()
     cases = []
-    for i, shape_type in enumerate(STABLE_SHAPES):
+    for i, shape_type in enumerate(ShapeType):
         device = devices[i % len(devices)]
         pipeline = COLLISION_PIPELINES[(i // len(devices)) % len(COLLISION_PIPELINES)]
         cases.append(
-            pytest.param(
-                device, pipeline.values[0], shape_type, id=f"{shape_type_to_str(shape_type)}-{pipeline.id}-{device}"
-            )
+            pytest.param(device, pipeline.values[0], shape_type, id=f"{shape_type.name.lower()}-{pipeline.id}-{device}")
         )
     return cases
 
@@ -120,7 +114,7 @@ def test_contact_lifecycle(device: str, use_mujoco_contacts: bool, shape_type: S
     envs_per_group = num_envs // num_groups
 
     base_heights = [0.5, 1.5]
-    object_offset = get_shape_height(shape_type) / 2
+    object_offset = shape_type.height / 2
 
     gravity_mag = 9.81
     total_fall_steps = 100
@@ -135,7 +129,6 @@ def test_contact_lifecycle(device: str, use_mujoco_contacts: bool, shape_type: S
             "{ENV_REGEX_NS}/Object",
             pos=(0.0, 0.0, 3.0),
             disable_gravity=False,
-            activate_contact_sensors=True,
         )
         scene_cfg.contact_sensor_a = ContactSensorCfg(
             prim_path="{ENV_REGEX_NS}/Object",
@@ -144,7 +137,7 @@ def test_contact_lifecycle(device: str, use_mujoco_contacts: bool, shape_type: S
             track_air_time=True,
         )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -237,9 +230,7 @@ def _rotated_horizontal_collision_cases() -> list:
     for i, (shape_type, pipeline) in enumerate(rows):
         device = devices[i % len(devices)]
         cases.append(
-            pytest.param(
-                device, pipeline.values[0], shape_type, id=f"{shape_type_to_str(shape_type)}-{pipeline.id}-{device}"
-            )
+            pytest.param(device, pipeline.values[0], shape_type, id=f"{shape_type.name.lower()}-{pipeline.id}-{device}")
         )
     return cases
 
@@ -258,7 +249,7 @@ def test_horizontal_collision_detects_contact(device: str, use_mujoco_contacts: 
     num_envs = 8
     num_groups = 2
     envs_per_group = num_envs // num_groups
-    extent = get_shape_extent(shape_type)
+    extent = shape_type.extent
 
     group_configs = [
         (2.0, 0.6 + 2 * extent),
@@ -268,8 +259,6 @@ def test_horizontal_collision_detects_contact(device: str, use_mujoco_contacts: 
     sim_cfg = make_sim_cfg(use_mujoco_contacts=use_mujoco_contacts, device=device, gravity=(0.0, 0.0, 0.0))
 
     with build_simulation_context(sim_cfg=sim_cfg, auto_add_lighting=True) as sim:
-        sim._app_control_on_stop_handle = None
-
         max_separation = max(cfg[1] for cfg in group_configs)
         # Avoid MuJoCo-Warp #1527's symmetric zero-margin GJK edge case.
         lateral_offset = (
@@ -282,14 +271,12 @@ def test_horizontal_collision_detects_contact(device: str, use_mujoco_contacts: 
             "{ENV_REGEX_NS}/ObjectA",
             pos=(-max_separation / 2, 0.0, 0.5),
             disable_gravity=True,
-            activate_contact_sensors=True,
         )
         scene_cfg.object_b = create_shape_cfg(
             shape_type,
             "{ENV_REGEX_NS}/ObjectB",
             pos=(max_separation / 2, lateral_offset, 0.5),
             disable_gravity=True,
-            activate_contact_sensors=True,
         )
         scene_cfg.contact_sensor_a = ContactSensorCfg(
             prim_path="{ENV_REGEX_NS}/ObjectA",
@@ -302,7 +289,7 @@ def test_horizontal_collision_detects_contact(device: str, use_mujoco_contacts: 
             history_length=3,
         )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -366,7 +353,7 @@ def test_horizontal_collision_detects_contact(device: str, use_mujoco_contacts: 
             ("xpbd", XPBDSolverCfg()),
             ("vbd", VBDSolverCfg()),
             ("kamino", KaminoPADMMSolverCfg()),
-            ("kamino_native", KaminoPADMMSolverCfg(use_collision_detector=True)),
+            ("kamino_moreau", KaminoPADMMSolverCfg(integrator="moreau")),
             ("steel", SteelSolverCfg()),
         )
     ],
@@ -395,8 +382,6 @@ def test_resting_object_contact_force(device: str, use_mujoco_contacts: bool, so
         sim_cfg.physics.solver_cfg = solver_cfg
 
     with build_simulation_context(sim_cfg=sim_cfg, auto_add_lighting=True) as sim:
-        sim._app_control_on_stop_handle = None
-
         scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=5.0, lazy_sensor_update=False)
         rigid_props = [PhysxRigidBodyCfg(disable_gravity=False, linear_damping=0.5, angular_damping=0.5)]
 
@@ -429,7 +414,7 @@ def test_resting_object_contact_force(device: str, use_mujoco_contacts: bool, so
             prim_path="{ENV_REGEX_NS}/BoxB", update_period=0.0, history_length=1
         )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -525,8 +510,6 @@ def test_filtered_contact_forces_and_points(device: str, use_mujoco_contacts: bo
     sim_cfg = make_sim_cfg(use_mujoco_contacts=use_mujoco_contacts, device=device, gravity=(0.0, 0.0, -gravity))
 
     with build_simulation_context(sim_cfg=sim_cfg, auto_add_lighting=True) as sim:
-        sim._app_control_on_stop_handle = None
-
         scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=5.0, lazy_sensor_update=False)
 
         rigid_props = [PhysxRigidBodyCfg(disable_gravity=False, linear_damping=0.5, angular_damping=0.5)]
@@ -574,7 +557,7 @@ def test_filtered_contact_forces_and_points(device: str, use_mujoco_contacts: bo
             track_contact_points=True,
         )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -755,8 +738,6 @@ def test_finger_contact_sensor_isolation(device: str, use_mujoco_contacts: bool,
     sim_cfg = make_sim_cfg(use_mujoco_contacts=use_mujoco_contacts, device=device, gravity=(0.0, 0.0, 0.0))
 
     with build_simulation_context(sim_cfg=sim_cfg, add_lighting=True) as sim:
-        sim._app_control_on_stop_handle = None
-
         scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=1.0, lazy_sensor_update=False)
 
         scene_cfg.hand = clone(ALLEGRO_HAND_CFG)
@@ -811,7 +792,7 @@ def test_finger_contact_sensor_isolation(device: str, use_mujoco_contacts: bool,
             init_state=RigidObjectCfg.InitialStateCfg(pos=default_drop_pos),
         )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -927,7 +908,6 @@ def test_sensor_metadata(device: str):
     sim_cfg = make_sim_cfg(use_mujoco_contacts=False, device=device, gravity=(0.0, 0.0, -9.81))
 
     with build_simulation_context(sim_cfg=sim_cfg, auto_add_lighting=True) as sim:
-        sim._app_control_on_stop_handle = None
         scene_cfg = _make_two_box_scene_cfg(num_envs)
         # Body-mode, no filter: pattern matches two distinct body names per env.
         scene_cfg.contact_sensor_a = ContactSensorCfg(
@@ -952,7 +932,7 @@ def test_sensor_metadata(device: str):
             history_length=1,
         )
         with pytest.warns(UserWarning, match="'track_pose' is not supported by the Newton backend"):
-            scene = InteractiveScene(scene_cfg)
+            scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -1056,15 +1036,12 @@ def test_first_transition_with_aged_clock(device: str, history_length: int):
 
     sim_cfg = make_sim_cfg(use_mujoco_contacts=False, device=device, gravity=(0.0, 0.0, -9.81))
     with build_simulation_context(sim_cfg=sim_cfg, auto_add_lighting=True) as sim:
-        sim._app_control_on_stop_handle = None
-
         scene_cfg = ContactSensorTestSceneCfg(num_envs=1, env_spacing=5.0)
         scene_cfg.object_a = create_shape_cfg(
             ShapeType.BOX,
             "{ENV_REGEX_NS}/Object",
-            pos=(0.0, 0.0, get_shape_height(ShapeType.BOX) / 2),
+            pos=(0.0, 0.0, ShapeType.BOX.height / 2),
             disable_gravity=False,
-            activate_contact_sensors=True,
         )
         scene_cfg.contact_sensor_a = ContactSensorCfg(
             prim_path="{ENV_REGEX_NS}/Object",
@@ -1073,7 +1050,7 @@ def test_first_transition_with_aged_clock(device: str, history_length: int):
             track_air_time=True,
         )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

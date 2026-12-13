@@ -9,7 +9,7 @@ import warp as wp
 
 import isaaclab.utils.noise as noise
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 # Each operation runs once; the noise parameters start on the other device so the first call migrates them
 # to the data device and the second call reuses the migrated parameters.

@@ -12,7 +12,7 @@ from isaaclab.envs.reset import ResetStateSampler, ResetStateSamplerCfg
 
 from isaaclab_tasks.contrib.nist.utils.variant_sampling import BalancedVariantScoreCfg
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 
 @pytest.mark.parametrize("beta_weight,floor", [(1.0, 1e-4), (0.0, 1.0)])

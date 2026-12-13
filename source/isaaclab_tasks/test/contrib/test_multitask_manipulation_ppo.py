@@ -11,8 +11,6 @@ import pytest
 import torch
 from tensordict import TensorDict
 
-pytestmark = pytest.mark.kitless
-
 
 def test_task_balanced_ppo_returns_losses_and_task_statistics() -> None:
     """Real optimizer updates retain base statistics and report task scales separately from losses."""

@@ -90,7 +90,7 @@ jobs:
           --exclude-loopback
           --exclude '^file://'
           --exclude '^mailto:'
-          --exclude '^https://omniverse-content-production\.s3-us-west-2\.amazonaws\.com/Assets/Isaac/6\.2/Isaac/IsaacLab$'
+          --exclude '^https://omniverse-content-production\.s3-us-west-2\.amazonaws\.com/Assets/Isaac/6\.3/Isaac/IsaacLab$'
           --exclude '^https://github\.com/NVIDIA/so101-typing-task(?:\.git)?(?:[/?#]|$)'
           --exclude 'localhost'
           --exclude 'www\.tensorflow\.org/tensorboard'

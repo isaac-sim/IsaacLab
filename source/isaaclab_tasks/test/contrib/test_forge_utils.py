@@ -59,7 +59,6 @@ def test_change_FT_frame_matches_point_force_reference():
     torch.testing.assert_close(target_T, expected_T)
 
 
-@pytest.mark.kitless
 @pytest.mark.ov
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_noisy_pose_velocity(device):

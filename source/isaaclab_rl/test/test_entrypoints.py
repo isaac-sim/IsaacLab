@@ -733,7 +733,7 @@ def test_run_backend_restores_sys_argv_after_training(monkeypatch) -> None:
         sys.argv = [sys.argv[0]] + argv
 
     module.run = run
-    monkeypatch.setattr(importlib, "import_module", lambda name: module)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
 
     original_argv = list(sys.argv)
     dispatch._run_backend("fake_train_backend", ["physics=newton_mjwarp"])
@@ -939,7 +939,7 @@ def test_rsl_registers_external_task_before_agent_discovery(monkeypatch, mode) -
     task_name = "Isaac-ExternalCallbackOrderTest"
     callback_module_name = "_external_callback_order_test"
     callback_module = types.ModuleType(callback_module_name)
-    selections = ["--physics", "newton_mjwarp", "--renderer", "newton_warp", "--viz", "kit"]
+    selections = ["--physics", "newton_mjwarp", "--renderer", "newton_warp", "--viz", "newton"]
 
     def register_task() -> list[str]:
         gym.register(
@@ -966,7 +966,7 @@ def test_rsl_registers_external_task_before_agent_discovery(monkeypatch, mode) -
     assert args.task == task_name
     if mode == "train":
         assert not args.resume_optimizer_state
-    assert sys.argv[1:] == ["physics=newton_mjwarp", "renderer=newton_warp", "visualizer=kit"]
+    assert sys.argv[1:] == ["physics=newton_mjwarp", "renderer=newton_warp", "visualizer=newton"]
     assert not {"physics", "renderer", "visualizer"}.intersection(vars(args))
 
 
@@ -998,6 +998,7 @@ def test_skrl_agent_config_selection_is_explicit() -> None:
     assert resolve(None, None) == resolve(None, "PPO") == "skrl_cfg_entry_point"
     assert resolve(None, "AMP") == "skrl_amp_cfg_entry_point"
     assert resolve("skrl_custom_cfg_entry_point", None) == "skrl_custom_cfg_entry_point"
+    assert resolve("sac", None) == "skrl_sac_cfg_entry_point"
 
 
 def test_skrl_algorithm_comes_from_resolved_config() -> None:
@@ -1062,12 +1063,65 @@ def test_skrl_play_restores_jax_backend(monkeypatch) -> None:
     assert not hasattr(skrl.config.jax, "backend")
 
 
+def test_rsl_rl_logger_records_the_iteration_logs_and_images_of_a_logged_env(tmp_path) -> None:
+    """The logger records the means that an environment reads out for the iteration instead of its step logs, and its
+    images."""
+    pytest.importorskip("rsl_rl")
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+    from tensordict import TensorDict
+
+    from isaaclab_rl.entrypoints.backends.runner_rsl_rl import create_rsl_rl_runner
+
+    obs = TensorDict({"obs": torch.ones(1, 2)}, batch_size=[1])
+
+    class LoggedEnv:
+        """Step logs of 1, whose mean over the iteration the environment reads out as 5."""
+
+        def read_logs(self) -> dict[str, torch.Tensor]:
+            return {"Metrics/value": torch.tensor(5.0)}
+
+        def read_images(self) -> dict[str, torch.Tensor]:
+            return {"env/image": torch.full((4, 4, 3), 255, dtype=torch.uint8)}
+
+    env = SimpleNamespace(
+        get_observations=lambda: obs,
+        step=lambda actions: (obs, torch.zeros(1), torch.zeros(1), {"log": {"Metrics/value": torch.tensor(1.0)}}),
+        num_envs=1,
+        num_actions=1,
+        device="cpu",
+        cfg={},
+        unwrapped=LoggedEnv(),
+    )
+    cfg = {
+        "num_steps_per_env": 2,
+        "save_interval": 10,
+        "obs_groups": {"actor": ["obs"], "critic": ["obs"]},
+        "algorithm": {"class_name": "PPO", "num_mini_batches": 1},
+        "actor": {
+            "class_name": "MLPModel",
+            "hidden_dims": [4],
+            "distribution_cfg": {"class_name": "GaussianDistribution", "init_std": 1.0},
+        },
+        "critic": {"class_name": "MLPModel", "hidden_dims": [4]},
+    }
+    agent_cfg = SimpleNamespace(**cfg, class_name="rsl_rl.runners:OnPolicyRunner", device="cpu")
+    runner = create_rsl_rl_runner(env, agent_cfg, log_dir=str(tmp_path))
+    runner.learn(num_learning_iterations=1)
+    runner.logger.writer.flush()
+
+    events = EventAccumulator(str(tmp_path))
+    events.Reload()
+    assert [event.value for event in events.Scalars("Metrics/value")] == [5.0]
+    assert events.Tags()["images"] == ["env/image"]
+
+
 @pytest.mark.parametrize("resume_optimizer_state", [False, True])
 @pytest.mark.parametrize("runner_class", ["OnPolicyRunner", "DistillationRunner"])
 def test_rsl_rl_checkpoint_preserves_selected_optimizer_state(
     tmp_path, resume_optimizer_state: bool, runner_class: str
 ) -> None:
-    """Runner continuation restores models, iteration, and RND while optionally resetting the policy optimizer."""
+    """Runner continuation restores models, iteration, RND, and the environment's training progress while optionally
+    resetting the policy optimizer."""
     pytest.importorskip("rsl_rl")
     from tensordict import TensorDict
 
@@ -1076,11 +1130,24 @@ def test_rsl_rl_checkpoint_preserves_selected_optimizer_state(
     distillation = runner_class == "DistillationRunner"
     model_names = ("student", "teacher") if distillation else ("actor", "critic")
     obs = TensorDict({"obs": torch.ones(1, 2)}, batch_size=[1])
-    env = SimpleNamespace(
-        get_observations=lambda: obs, num_envs=1, num_actions=1, cfg={}, unwrapped=SimpleNamespace(step_dt=0.01)
-    )
 
-    def make_runner(learning_rate):
+    class ProgressEnv:
+        """Training progress that checkpoints keep, as the curricula of an MDP2 environment."""
+
+        step_dt = 0.01
+
+        def __init__(self, level: float):
+            self.level = torch.tensor([level])
+
+        def checkpoint(self) -> dict[str, torch.Tensor]:
+            return {"level": self.level.clone()}
+
+        def restore(self, saved: dict[str, torch.Tensor]) -> None:
+            self.level.copy_(saved["level"])
+
+    def make_runner(learning_rate, level):
+        unwrapped = ProgressEnv(level)
+        env = SimpleNamespace(get_observations=lambda: obs, num_envs=1, num_actions=1, cfg={}, unwrapped=unwrapped)
         cfg = {
             "num_steps_per_env": 15,
             "obs_groups": {name: ["obs"] for name in (*model_names, "rnd_state")},
@@ -1099,7 +1166,7 @@ def test_rsl_rl_checkpoint_preserves_selected_optimizer_state(
         agent_cfg = SimpleNamespace(**cfg, class_name=f"rsl_rl.runners:{runner_class}", device="cpu")
         return create_rsl_rl_runner(env, agent_cfg)
 
-    source = make_runner(3e-4)
+    source = make_runner(3e-4, 3.0)
     source.alg.get_policy()(obs).sum().backward()
     source.alg.optimizer.step()
     if not distillation:
@@ -1108,10 +1175,11 @@ def test_rsl_rl_checkpoint_preserves_selected_optimizer_state(
     source.current_learning_iteration = 17
     checkpoint = str(tmp_path / "model.pt")
     source.save(checkpoint)
-    destination = make_runner(1e-5)
+    destination = make_runner(1e-5, 0.0)
     destination.load(checkpoint, load_cfg=rsl_rl_load_cfg(destination, resume_optimizer_state))
 
     assert destination.current_learning_iteration == source.current_learning_iteration
+    assert destination.env.unwrapped.level.item() == 3.0
     if distillation:
         assert destination.alg.teacher_loaded
     source_state, destination_state = source.alg.save(), destination.alg.save()
