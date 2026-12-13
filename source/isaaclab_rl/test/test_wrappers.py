@@ -214,6 +214,8 @@ def test_rl_games_obs_groups_default_missing_keys(monkeypatch: pytest.MonkeyPatc
 
     with pytest.raises(ValueError, match="state"):
         wrap({"obs": ["policy"], "state": ["camera"]})
+    with pytest.raises(KeyError, match="missing"):
+        wrap({"obs": ["missing"]})
 
 
 def _assert_observation_buffer(env: Any) -> None:
