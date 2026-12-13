@@ -63,8 +63,8 @@ def ground():
     return _make_ground([(x, y, _slope(x)) for x, y in corners], [0, 1, 2, 0, 2, 3])
 
 
-def test_sheet_rises_to_the_top_of_a_step_higher_than_the_sand_is_deep():
-    """A step between two sheet vertices does not stick out: the vertex below it takes the height of its top."""
+def test_sheet_over_a_step_is_finer_and_rises_to_the_top_of_the_step():
+    """A step higher than the sand is deep does not stick out: the sheet vertex below it takes its top's height."""
     step_x, step_height = 1.3, 0.3
     # a low and a high level, joined by a vertical face between the sheet vertices at 1.0 and 1.5 m
     points = [
@@ -75,10 +75,17 @@ def test_sheet_rises_to_the_top_of_a_step_higher_than_the_sand_is_deep():
     indices = [i for quad in (0, 2, 4) for i in (quad, quad + 2, quad + 3, quad, quad + 3, quad + 1)]
     ground = _make_ground(points, indices)
 
-    points = ground.sheet._sheets[0]["points"].numpy()
-    on_top = points[:, 0] > step_x - TILE - 1.0e-4
+    sheet = ground.sheet._sheets[0]
+    # the sheet over a surface that is not a plane has several quads to a tile
+    cell = TILE / sheet["cells"]
+    assert sheet["cells"] > 1
+    points = sheet["points"].numpy()
+    on_top = points[:, 0] > step_x - cell - 1.0e-4
     np.testing.assert_allclose(points[on_top, 2], step_height + LEVEL, atol=1.0e-4)
     np.testing.assert_allclose(points[~on_top, 2], LEVEL, atol=1.0e-4)
+    # all quads of the sheet's 6 by 5 tiles are drawn
+    ground.sheet.update()
+    assert ground.logged["indices"].shape[0] == 6 * 5 * sheet["cells"] ** 2 * 2 * 3
 
 
 def test_sheet_follows_the_surface_and_leaves_out_drawn_sand(ground):

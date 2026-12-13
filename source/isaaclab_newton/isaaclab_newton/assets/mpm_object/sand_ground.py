@@ -12,19 +12,20 @@ import warp as wp
 
 from .kernels import blend_surface_to_ground, cut_surface_at_pools, sample_mesh_heights
 
-_STEP_SAMPLES = 9
-"""Rays along each axis with which a sheet vertex looks for a step of the surface around itself."""
-_MAX_SHEET_TILES = 1024
-"""Largest extent of a sheet along one axis [tiles]. A larger surface is covered around the pools only."""
+_CELLS_PER_TILE = 4
+"""Quads along each side of a tile in a sheet over a surface that is not a plane."""
+_MAX_SHEET_VERTICES = 1025
+"""Largest number of vertices of a sheet along one axis. A larger surface is covered around the pools only."""
 
 
 class SandGround:
     """Draw untouched sand as a sheet over the surface a cached streaming pool is placed on.
 
     A cached pool generates the sand of a tile when a pool first reaches it, so the ground beyond has no
-    particles to reconstruct a surface from. The sheet has one quad per tile, follows the surface mesh at the
-    height of untouched sand, and leaves out the tiles that hold drawn sand. Next to a step of the surface that
-    is higher than the sand is deep, the sheet rises to the step's top, so the step does not show through it.
+    particles to reconstruct a surface from. The sheet follows the surface mesh at the height of untouched sand
+    and leaves out the tiles that hold drawn sand. Over a plane it has one quad per tile. Over any other surface
+    it has several, and next to a step that is higher than the sand is deep it rises to the step's top, so that
+    the step does not show through it.
     :meth:`blend` pulls the rim of a sand surface toward the sheet so the two join without a step.
 
     Environments that share one surface mesh share one sheet.
@@ -60,50 +61,75 @@ class SandGround:
         for mesh_id in dict.fromkeys(mesh_ids.tolist()):
             worlds = np.flatnonzero(mesh_ids == mesh_id)
             bounds = pool.surface_bounds[worlds[0]]
-            lower = np.floor(bounds[0, :2] / self._tile).astype(int)
-            upper = np.ceil(bounds[1, :2] / self._tile).astype(int)
-            # a very large surface is covered around the pools' origins only
-            center = np.rint(origins[worlds].mean(axis=0) / self._tile).astype(int)
-            lower = np.maximum(lower, center - _MAX_SHEET_TILES // 2)
-            upper = np.minimum(upper, center + _MAX_SHEET_TILES // 2)
-            x = np.arange(lower[0], upper[0] + 1) * self._tile
-            y = np.arange(lower[1], upper[1] + 1) * self._tile
-            xx, yy = np.meshgrid(x, y, indexing="ij")
-            positions = np.stack((xx, yy, np.zeros_like(xx)), axis=-1).reshape(-1, 3).astype(np.float32)
-            # a ray on the outermost edge of the mesh is numerically ambiguous
-            positions[:, :2] = np.clip(positions[:, :2], bounds[0, :2] + 1.0e-4, bounds[1, :2] - 1.0e-4)
-            points = wp.array(positions, dtype=wp.vec3f, device=device)
-            hit = wp.zeros(len(positions), dtype=wp.int32, device=device)
-            wp.launch(
-                sample_mesh_heights,
-                dim=len(positions),
-                # A vertex also looks one tile around itself, over all the tiles it belongs to, so that no step
-                # of the surface inside them sticks out of the sheet.
-                inputs=[wp.uint64(mesh_id), pool.ray_z, pool.ray_length, level, self._tile, _STEP_SAMPLES],
-                outputs=[points, hit],
-                device=device,
+
+            def sample(x, y, reach=0.0, samples=1):
+                """Return the sheet's vertices on a grid of X and Y positions and which of them lie on the mesh."""
+                xx, yy = np.meshgrid(x, y, indexing="ij")
+                positions = np.stack((xx, yy, np.zeros_like(xx)), axis=-1).reshape(-1, 3).astype(np.float32)
+                # a ray on the outermost edge of the mesh is numerically ambiguous
+                positions[:, :2] = np.clip(positions[:, :2], bounds[0, :2] + 1.0e-4, bounds[1, :2] - 1.0e-4)
+                points = wp.array(positions, dtype=wp.vec3f, device=device)
+                hit = wp.zeros(len(positions), dtype=wp.int32, device=device)
+                wp.launch(
+                    sample_mesh_heights,
+                    dim=len(positions),
+                    inputs=[wp.uint64(mesh_id), pool.ray_z, pool.ray_length, level, reach, samples],
+                    outputs=[points, hit],
+                    device=device,
+                )
+                return points, hit.numpy().reshape(len(x), len(y)) != 0
+
+            def tiles(cells):
+                """Return the tile range of the sheet: the surface's, or the part of it around the pools."""
+                lower = np.floor(bounds[0, :2] / self._tile).astype(int)
+                upper = np.ceil(bounds[1, :2] / self._tile).astype(int)
+                center = np.rint(origins[worlds].mean(axis=0) / self._tile).astype(int)
+                reach = (_MAX_SHEET_VERTICES - 1) // (2 * cells)
+                return np.maximum(lower, center - reach), np.minimum(upper, center + reach)
+
+            # A plane is drawn exactly by one quad per tile: the middle of every tile then lies at the mean
+            # height of its corners.
+            lower, upper = tiles(1)
+            corners, _ = sample(
+                np.arange(lower[0], upper[0] + 1) * self._tile, np.arange(lower[1], upper[1] + 1) * self._tile
             )
+            middles, on_mesh = sample(
+                (np.arange(lower[0], upper[0]) + 0.5) * self._tile, (np.arange(lower[1], upper[1]) + 0.5) * self._tile
+            )
+            heights = corners.numpy()[:, 2].reshape(upper[0] - lower[0] + 1, upper[1] - lower[1] + 1)
+            mean = 0.25 * (heights[:-1, :-1] + heights[1:, :-1] + heights[:-1, 1:] + heights[1:, 1:])
+            bend = np.abs(middles.numpy()[:, 2].reshape(mean.shape) - mean)
+            cells = 1 if not on_mesh.any() or bend[on_mesh].max() < 1.0e-3 else _CELLS_PER_TILE
+            lower, upper = tiles(cells)
+            cell = self._tile / cells
+            x = np.arange(lower[0] * cells, upper[0] * cells + 1) * cell
+            y = np.arange(lower[1] * cells, upper[1] * cells + 1) * cell
+            # Over a surface with steps a vertex also looks one quad around itself, over all the quads it belongs
+            # to, so that no step inside them sticks out of the sheet.
+            points, on_mesh = sample(x, y, reach=cell, samples=3) if cells > 1 else sample(x, y)
             shape = (len(x), len(y))
             heights = points.numpy()[:, 2].reshape(shape)
-            slope_x = np.gradient(heights, self._tile, axis=0) if shape[0] > 1 else np.zeros_like(heights)
-            slope_y = np.gradient(heights, self._tile, axis=1) if shape[1] > 1 else np.zeros_like(heights)
+            slope_x = np.gradient(heights, cell, axis=0) if shape[0] > 1 else np.zeros_like(heights)
+            slope_y = np.gradient(heights, cell, axis=1) if shape[1] > 1 else np.zeros_like(heights)
             normals = np.stack((-slope_x, -slope_y, np.ones_like(heights)), axis=-1)
             normals /= np.linalg.norm(normals, axis=-1, keepdims=True)
             ii, jj = np.meshgrid(np.arange(shape[0] - 1), np.arange(shape[1] - 1), indexing="ij")
             a = (ii * shape[1] + jj).reshape(-1)
             faces = np.stack((a, a + shape[1], a + 1, a + 1, a + shape[1], a + shape[1] + 1), axis=1)
-            # a tile with a corner off the mesh has no surface to follow
-            on_mesh = hit.numpy().reshape(shape) != 0
-            drawable = on_mesh[:-1, :-1] & on_mesh[1:, :-1] & on_mesh[:-1, 1:] & on_mesh[1:, 1:]
+            # a tile with a vertex off the mesh has no surface to follow
+            quads = on_mesh[:-1, :-1] & on_mesh[1:, :-1] & on_mesh[:-1, 1:] & on_mesh[1:, 1:]
+            tile_shape = (shape[0] - 1) // cells, (shape[1] - 1) // cells
+            drawable = quads.reshape(tile_shape[0], cells, tile_shape[1], cells).all(axis=(1, 3))
             sheet = dict(
                 worlds=worlds.tolist(),
                 lower=lower,
+                cells=cells,
                 points=points,
                 grid_points=points.reshape(shape),
                 normals=wp.array(normals.reshape(-1, 3).astype(np.float32), dtype=wp.vec3f, device=device),
                 faces=faces,
                 drawable=drawable,
-                covered=wp.zeros((shape[0] - 1, shape[1] - 1), dtype=wp.int32, device=device),
+                covered=wp.zeros(tile_shape, dtype=wp.int32, device=device),
                 origin=wp.vec2f(*(lower * self._tile)),
             )
             sheet["grid_normals"] = sheet["normals"].reshape(shape)
@@ -128,7 +154,9 @@ class SandGround:
             for dx in range(3):
                 for dy in range(3):
                     interior &= padded[dx : dx + covered.shape[0], dy : dy + covered.shape[1]]
-            keep = (sheet["drawable"] & (interior == 0)).reshape(-1)
+            keep = sheet["drawable"] & (interior == 0)
+            # every quad of a kept tile is drawn
+            keep = np.repeat(np.repeat(keep, sheet["cells"], axis=0), sheet["cells"], axis=1).reshape(-1)
             hidden = not keep.any()
             # an empty mesh cannot be submitted: hide the sheet when sand covers all of it
             faces = sheet["faces"] if hidden else sheet["faces"][keep]
@@ -184,6 +212,7 @@ class SandGround:
                 sheet["covered"],
                 sheet["origin"],
                 self._tile,
+                sheet["cells"],
                 self._blend_width,
                 sheet["grid_points"],
                 sheet["grid_normals"],
