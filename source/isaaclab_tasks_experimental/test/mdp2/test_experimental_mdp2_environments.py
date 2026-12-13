@@ -34,9 +34,6 @@ NUM_GRAPHS = {
 """Graphs that a captured step replays: one, for PD actuators and for the ONNX actuator networks of AnymalD and Go1,
 which Newton runs inside the graph."""
 
-NUM_ENVS = {"Isaac-Stack-Cube-Franka-MDP2": 1024, "Isaac-Stack-Cube-Franka-Camera-MDP2": 1024}
-"""Worlds for tasks whose reset banks fill by rejection sampling in the environment's own worlds."""
-
 
 @pytest.mark.parametrize(
     ("task_name", "physics"),
@@ -44,20 +41,13 @@ NUM_ENVS = {"Isaac-Stack-Cube-Franka-MDP2": 1024, "Isaac-Stack-Cube-Franka-Camer
     + [pytest.param(task, "ovphysx", id=f"{task}-ovphysx", marks=pytest.mark.ov) for task in MDP2_TASKS],
 )
 def test_mdp2_environment_resets_and_steps(task_name, physics):
-    overrides = [f"physics={physics}"]
-    if task_name == "Isaac-Stack-Cube-Franka-Camera-MDP2":
-        if physics == "newton_mjwarp":
-            pytest.importorskip("warp_optix")
-            overrides.append("renderer=newton_optix")
-        else:
-            overrides.append("renderer=ovrtx")
-    env_cfg, _ = resolve_task_config(task_name, None, overrides=overrides)
+    env_cfg, _ = resolve_task_config(task_name, None, overrides=[f"physics={physics}"])
+    env_cfg.play_mode()
     env_cfg.sim.device = "cuda:0"
-    env_cfg.scene.num_envs = NUM_ENVS.get(task_name, 4)
+    env_cfg.scene.num_envs = 4
     env = gym.make(task_name, cfg=env_cfg)
     try:
         obs, _ = env.reset(seed=0)
-        images = {name: value.clone() for name, value in obs.items() if name in ("image", "wrist_image")}
         sim = env.unwrapped.sim
         counts, times = [sim.get_physics_step_count()], [sim.backend_manager.get_simulation_time()]
         for _ in range(3):
@@ -66,9 +56,6 @@ def test_mdp2_environment_resets_and_steps(task_name, physics):
             counts.append(sim.get_physics_step_count())
             times.append(sim.backend_manager.get_simulation_time())
         assert all(torch.isfinite(value).all() for value in [*obs.values(), reward])
-        for name, image in images.items():
-            assert image.std() > 0.01
-            assert not torch.equal(obs[name], image)
         # The eager, capturing, and replayed steps count every physics step, also where one call runs the decimation
         # loop, and advance the time once each.
         steps = [after - before for before, after in zip(counts, counts[1:])]

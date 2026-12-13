@@ -259,4 +259,4 @@ class StackEnvCfg(MDP2RLEnvCfg):
         super().play_mode()
         self.scene.num_envs = 16
         table = self.task.events["reset"].params["source"].sources[0]
-        self.task = replace(self.task, events={**self.task.events, "reset": reset_to(table)})
+        self.task = replace(self.task, events={**self.task.events, "reset": reset_to(replace(table, num_states=32))})
