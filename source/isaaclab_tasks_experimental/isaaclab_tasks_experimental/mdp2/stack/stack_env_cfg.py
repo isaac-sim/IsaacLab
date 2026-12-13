@@ -25,6 +25,7 @@ from isaaclab.utils import configclass, replace
 from isaaclab_tasks.utils import PresetCfg
 
 from . import mdp as stack
+from . import reset
 
 SIM_DT = 1 / 100
 DECIMATION = 2
@@ -145,7 +146,7 @@ def on_table(name: str) -> mdp2.Event:
 def on_cube(name: str, support: str, xy_range: float = 0.005) -> mdp2.Event:
     entity = CUBES[name][0]
     return mdp2.Event(
-        stack.place_on,
+        reset.place_on,
         inputs={"support_pose_w": CUBES[support][0].root_link_pose_w},
         outputs={"object_pose_w": entity.root_link_pose_w, "object_vel_w": entity.root_com_vel_w},
         params={"height": CUBE_SIZE, "xy_range": xy_range, "yaw_range": 0.1},
@@ -154,7 +155,7 @@ def on_cube(name: str, support: str, xy_range: float = 0.005) -> mdp2.Event:
 
 def hold(joints: mdp2.SubsetSelector, offset: float = 0.0) -> mdp2.Event:
     return mdp2.Event(
-        stack.hold_joints,
+        reset.hold_joints,
         inputs={"joint_pos": robot.joint_pos, "joint_ids": joints},
         outputs={"joint_pos_target": robot.joint_pos_target},
         params={"offset": offset},

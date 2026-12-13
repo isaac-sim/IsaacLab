@@ -18,6 +18,7 @@ from isaaclab_tasks_experimental.mdp2.lift import reset as lift_reset
 from isaaclab_tasks_experimental.mdp2.lift.config.franka.franka_env_cfg import FRANKA_ROBOT_CFG
 
 from ... import mdp as stack
+from ... import reset
 from ...stack_env_cfg import (
     CUBE,
     CUBE_SIZE,
@@ -106,7 +107,7 @@ def open_fingers(opening: tuple[float, float] = (GRIPPER_OPEN, GRIPPER_OPEN)) ->
 def under_tool(name: str, height: float = CUBE_SIZE / 2, xy_range: float = 0.01, yaw_range: float = 0.1) -> mdp2.Event:
     entity = CUBES[name][0]
     return mdp2.Event(
-        stack.place_under_tool,
+        reset.place_under_tool,
         inputs={"body_link_pose_w": robot.body_link_pose_w, "env_origins": scene.env_origins, "body_ids": hand},
         outputs={"object_pose_w": entity.root_link_pose_w, "object_vel_w": entity.root_com_vel_w},
         params={"tool_offset": TOOL_OFFSET, "height": height, "xy_range": xy_range, "yaw_range": yaw_range},
@@ -146,17 +147,17 @@ def generator(tool_height: tuple[float, float], grasped: bool = False, **placeme
         },
         terminations={
             "tool_outside": mdp2.Termination(
-                stack.tool_outside,
+                reset.tool_outside,
                 inputs={"body_link_pose_w": robot.body_link_pose_w, "env_origins": scene.env_origins, "body_ids": hand},
                 params={"tool_offset": TOOL_OFFSET, "max_tilt": 0.3, "tool_range": (*WORKSPACE, tool_height)},
             ),
             "crowded": mdp2.Termination(
-                stack.cubes_crowded,
+                reset.cubes_crowded,
                 inputs=POSES,
                 params={"min_distance": 0.09, "size": CUBE_SIZE},
             ),
             "moving": mdp2.Termination(
-                stack.moving,
+                reset.moving,
                 inputs={
                     **VELOCITIES,
                     "joint_vel": robot.joint_vel,
