@@ -161,8 +161,8 @@ def hold(joints: mdp2.SubsetSelector, offset: float = 0.0) -> mdp2.Event:
     )
 
 
-def stage_states(generator: mdp2.TaskCfg) -> mdp.FromTask:
-    return mdp.FromTask(generator, num_states=STATES_PER_STAGE, steps=SETTLE_STEPS, max_rolls=20000)
+def stage_states(generator: mdp2.TaskCfg, *, num_states: int = STATES_PER_STAGE) -> mdp.FromTask:
+    return mdp.FromTask(generator, num_states=num_states, steps=SETTLE_STEPS, max_rolls=20000)
 
 
 def reset_to(source: mdp.FromTask | mdp.FromSources, **params) -> mdp2.Event:
@@ -179,10 +179,10 @@ def reset_to(source: mdp.FromTask | mdp.FromSources, **params) -> mdp2.Event:
     )
 
 
-def reset_bank(generators: dict[str, mdp2.TaskCfg]) -> mdp2.Event:
+def reset_bank(generators: dict[str, mdp2.TaskCfg], *, num_states: int = STATES_PER_STAGE) -> mdp2.Event:
     """Starts from every stage of the stack, the first stage's on the table, each drawn by its recent success."""
     return reset_to(
-        mdp.FromSources([stage_states(generator) for generator in generators.values()]),
+        mdp.FromSources([stage_states(generator, num_states=num_states) for generator in generators.values()]),
         sampler=ResetStateSamplerCfg(
             history_length=50,
             scores=[BetaSamplingScoreCfg(target=0.3, kappa=2.0, weight=1.0)],

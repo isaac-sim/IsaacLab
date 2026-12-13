@@ -31,6 +31,54 @@ The tasks ``Isaac-Cartpole-MDP2``, ``Isaac-Velocity-Flat-UnitreeGo2-MDP2``,
 The :ref:`environment browser <environment-browser>` lists every MDP2 task. The tasks run on ``physics=newton_mjwarp``.
 
 
+Camera stacking
+^^^^^^^^^^^^^^^
+
+The camera stacking task uses a trained ``Isaac-Stack-Cube-Franka-MDP2`` policy as its teacher. The camera actor sees
+arm proprioception, its gripper command, previous actions, a fixed 96-by-96 RGB view, and a 64-by-64 wrist RGB view.
+Warm up the student on single-step episodes sampled across stacking stages, then resume with full ten-second episodes:
+
+.. code-block:: bash
+
+   uv run isaaclab train --task Isaac-Stack-Cube-Franka-MDP2 --seed 0 physics=newton_mjwarp
+   uv run isaaclab train --task Isaac-Stack-Cube-Franka-Camera-MDP2 --agent distillation --seed 1 \
+       --checkpoint /path/to/state/model.pt --max_iterations 1000 \
+       physics=newton_mjwarp renderer=newton_optix env.task.terminations.time_out.episode_length_s=0.02
+   uv run isaaclab train --task Isaac-Stack-Cube-Franka-Camera-MDP2 --agent distillation --seed 1 \
+       --checkpoint /path/to/warmup/model_999.pt physics=newton_mjwarp renderer=newton_optix
+
+Distillation applies the student's actions and uses the frozen teacher's actions as training targets. Refine the camera
+policy with PPO by initializing its actor from the distilled student and its critic from the trained state checkpoint:
+
+.. code-block:: python
+
+   import torch
+
+   student = torch.load("/path/to/distilled/model.pt", map_location="cpu", weights_only=False)
+   state = torch.load("/path/to/state/model.pt", map_location="cpu", weights_only=False)
+   actor = {
+       **student["student_state_dict"],
+       **{name: value for name, value in state["actor_state_dict"].items() if name.startswith("distribution.")},
+   }
+   actor["distribution.std_param"] = torch.full_like(actor["distribution.std_param"], 0.1)
+   torch.save(
+       {"actor_state_dict": actor, "critic_state_dict": state["critic_state_dict"], "iter": 0, "infos": None},
+       "/path/to/camera_ppo.pt",
+   )
+
+Start PPO with a fresh optimizer. Its configuration uses a small, fixed learning rate to preserve the initialized policy:
+
+.. code-block:: bash
+
+   uv run isaaclab train --task Isaac-Stack-Cube-Franka-Camera-MDP2 --seed 1 \
+       --checkpoint /path/to/camera_ppo.pt --no-resume_optimizer_state \
+       physics=newton_mjwarp renderer=newton_optix
+   uv run isaaclab play --task Isaac-Stack-Cube-Franka-Camera-MDP2 --checkpoint /path/to/ppo/model.pt \
+       physics=newton_mjwarp renderer=newton_optix --viz newton
+
+Use ``--agent distillation`` when playing an intermediate student checkpoint.
+
+
 Terms and uses
 --------------
 

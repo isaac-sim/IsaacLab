@@ -27,6 +27,9 @@ gym.register(
     kwargs={
         "env_cfg_entry_point": f"{__name__}.franka_camera_env_cfg:FrankaStackCameraEnvCfg",
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FrankaStackCameraPPORunnerCfg",
+        "rsl_rl_distillation_cfg_entry_point": (
+            f"{agents.__name__}.rsl_rl_ppo_cfg:FrankaStackCameraDistillationRunnerCfg"
+        ),
         "default_agent": "rsl_rl",
     },
 )

@@ -5,15 +5,22 @@
 
 """RSL-RL configurations of the Franka stack tasks."""
 
-from isaaclab.utils import configclass
+from isaaclab.utils import configclass, replace
 
-from isaaclab_rl.rsl_rl import RslRlCNNModelCfg, RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
+from isaaclab_rl.rsl_rl import (
+    RslRlCNNModelCfg,
+    RslRlDistillationAlgorithmCfg,
+    RslRlDistillationRunnerCfg,
+    RslRlMLPModelCfg,
+    RslRlOnPolicyRunnerCfg,
+    RslRlPpoAlgorithmCfg,
+)
 
 
 @configclass
 class FrankaStackPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 32
-    max_iterations = 3000
+    max_iterations = 2500
     save_interval = 100
     experiment_name = "stack_franka"
     init_at_random_ep_len = False
@@ -43,19 +50,48 @@ class FrankaStackPPORunnerCfg(RslRlOnPolicyRunnerCfg):
 
 @configclass
 class FrankaStackCameraPPORunnerCfg(FrankaStackPPORunnerCfg):
-    """CNN policy on the wrist image and the arm state, with a critic on the full state."""
+    """Fine-tune a camera policy with a critic on the full state."""
 
+    max_iterations = 1500
     experiment_name = "stack_franka_camera"
-    obs_groups = {"actor": ["policy", "image"], "critic": ["critic"]}
+    obs_groups = {"actor": ["policy", "image", "wrist_image"], "critic": ["critic"]}
     actor = RslRlCNNModelCfg(
         cnn_cfg=RslRlCNNModelCfg.CNNCfg(
-            output_channels=[32, 64, 64],
+            output_channels=[16, 32, 32],
             kernel_size=[5, 3, 3],
             stride=[2, 2, 2],
             activation="relu",
+            norm="layer",
         ),
         hidden_dims=[512, 256, 128],
         activation="elu",
-        obs_normalization=True,
-        distribution_cfg=RslRlCNNModelCfg.GaussianDistributionCfg(init_std=0.3, std_range=(0.05, 0.3)),
+        obs_normalization=False,
+        distribution_cfg=RslRlCNNModelCfg.GaussianDistributionCfg(init_std=0.1, std_range=(0.05, 0.3)),
+    )
+    algorithm = replace(
+        FrankaStackPPORunnerCfg().algorithm,
+        num_learning_epochs=3,
+        learning_rate=1.0e-5,
+        schedule="fixed",
+        use_mixed_precision=False,
+    )
+
+
+@configclass
+class FrankaStackCameraDistillationRunnerCfg(RslRlDistillationRunnerCfg):
+    """Distill a state policy into a camera policy using student rollouts and the teacher's actions."""
+
+    num_steps_per_env = 16
+    max_iterations = 5000
+    save_interval = 100
+    experiment_name = "stack_franka_camera"
+    init_at_random_ep_len = False
+    obs_groups = {"student": ["policy", "image", "wrist_image"], "teacher": ["critic"]}
+    student = replace(FrankaStackCameraPPORunnerCfg().actor, distribution_cfg=None)
+    teacher = FrankaStackPPORunnerCfg().actor
+    algorithm = RslRlDistillationAlgorithmCfg(
+        num_learning_epochs=2,
+        gradient_length=1,
+        learning_rate=1.0e-4,
+        max_grad_norm=1.0,
     )
