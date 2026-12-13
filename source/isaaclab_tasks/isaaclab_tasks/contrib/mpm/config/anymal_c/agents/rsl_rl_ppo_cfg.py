@@ -9,22 +9,22 @@ from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPp
 
 
 @configclass
-class AnymalCMPMPPORunnerCfg(RslRlOnPolicyRunnerCfg):
-    """PPO runner with the networks of the rigid flat ANYmal C task, so that its checkpoints load here."""
+class AnymalCMPMRoughPPORunnerCfg(RslRlOnPolicyRunnerCfg):
+    """PPO runner with the networks of the rigid rough ANYmal C task, so that its checkpoints load here."""
 
     num_steps_per_env = 24
-    max_iterations = 300
+    max_iterations = 1500
     save_interval = 50
-    experiment_name = "anymal_c_mpm"
+    experiment_name = "anymal_c_mpm_rough"
     obs_groups = {"actor": ["policy"], "critic": ["policy"]}
     actor = RslRlMLPModelCfg(
-        hidden_dims=[128, 128, 128],
+        hidden_dims=[512, 256, 128],
         activation="elu",
         obs_normalization=False,
         distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0),
     )
     critic = RslRlMLPModelCfg(
-        hidden_dims=[128, 128, 128],
+        hidden_dims=[512, 256, 128],
         activation="elu",
         obs_normalization=False,
     )
@@ -42,3 +42,16 @@ class AnymalCMPMPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         desired_kl=0.01,
         max_grad_norm=1.0,
     )
+
+
+@configclass
+class AnymalCMPMFlatPPORunnerCfg(AnymalCMPMRoughPPORunnerCfg):
+    """PPO runner with the networks of the rigid flat ANYmal C task, so that its checkpoints load here."""
+
+    def __post_init__(self):
+        super().__post_init__()
+
+        self.max_iterations = 300
+        self.experiment_name = "anymal_c_mpm_flat"
+        self.actor.hidden_dims = [128, 128, 128]
+        self.critic.hidden_dims = [128, 128, 128]
