@@ -170,10 +170,22 @@ class VisuoTactileSensor(SensorBase):
         env_mask = self._resolve_indices_and_mask(env_ids, env_mask)
         super().reset(env_mask=env_mask)
         self._invalidate_buffers(env_mask)
+        self._all_envs_due = env_mask is self._ALL_ENV_MASK
 
         # Reset camera sensor if enabled
         if self._camera_sensor:
             self._camera_sensor.reset(env_mask=env_mask)
+
+    def update(self, dt: float, force_recompute: bool = False) -> None:
+        """Advance the camera and tactile clocks together, including steps between samples."""
+        if not self.is_initialized:
+            return
+        if self._camera_sensor is not None:
+            self._camera_sensor.update(dt)
+        # A single step spanning the sampling period makes every row due, even after a partial reset.
+        if dt > 0.0:
+            self._all_envs_due = dt >= self.cfg.update_period
+        super().update(dt, force_recompute=force_recompute)
 
     """
     Implementation
@@ -183,6 +195,7 @@ class VisuoTactileSensor(SensorBase):
         """Initializes the sensor-related handles and internal buffers."""
         super()._initialize_impl()
         self._invalidate_buffers(self._ALL_ENV_MASK)
+        self._all_envs_due = True
 
         if self._backend_manager.backend_name != "ovphysx":
             raise RuntimeError(
@@ -503,8 +516,13 @@ class VisuoTactileSensor(SensorBase):
         This method updates both camera-based and force field tactile sensing data
         for the specified environments.
         """
-        mask = wp.to_torch(env_mask if env_mask is not None else self._ALL_ENV_MASK)
-        if not mask.any():
+        if env_mask is None:
+            env_mask = self._ALL_ENV_MASK
+        mask = wp.to_torch(env_mask)
+        # Avoid a CUDA scalar read on every frame. Only an uncertain selection needs a host
+        # decision to skip the full-batch camera render and SDF query when no sample is due.
+        all_due = env_mask is self._ALL_ENV_MASK or (env_mask is self._is_outdated and self._all_envs_due)
+        if not all_due and not mask.any():
             return
 
         # Update camera-based tactile data
@@ -527,8 +545,6 @@ class VisuoTactileSensor(SensorBase):
         """
         if self._nominal_tactile is None:
             raise RuntimeError("Nominal tactile is not set. Please call get_initial_render() first.")
-        # Update camera sensor
-        self._camera_sensor.update(self._sim_physics_dt)
 
         # Get camera data
         camera_data = self._camera_sensor.data
