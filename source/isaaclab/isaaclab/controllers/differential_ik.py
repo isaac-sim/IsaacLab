@@ -267,7 +267,10 @@ class DifferentialIKController:
             ratio = (sigma_min / params["sigma_thresh"]).clamp(max=1.0)
             lambda_sq = lambda_min**2 + (1.0 - ratio**2) * (lambda_max**2 - lambda_min**2)  # (N,)
             lambda_matrix = lambda_sq.view(-1, 1, 1) * torch.eye(n=jacobian.shape[1], device=self._device)
-            delta_joint_pos = jacobian_T @ torch.linalg.solve(jacobian @ jacobian_T + lambda_matrix, delta_pose)
+            # The damped system is singular only for a non-finite state. Keep that environment's NaN to itself
+            # instead of raising for the whole batch.
+            system = jacobian @ jacobian_T + lambda_matrix
+            delta_joint_pos = jacobian_T @ torch.linalg.solve_ex(system, delta_pose, check_errors=False).result
         else:
             raise ValueError(f"Unsupported inverse-kinematics method: {self.cfg.ik_method}")
 
