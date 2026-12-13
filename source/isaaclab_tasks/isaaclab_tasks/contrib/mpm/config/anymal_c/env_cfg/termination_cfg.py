@@ -8,7 +8,7 @@ from isaaclab.utils import configclass
 
 from isaaclab_tasks.core.velocity import mdp
 
-from ..mdp import root_outside_box
+from ..mdp.terminations import root_outside_box
 from .scene_cfg import PATCH_MARGIN, TEST_BED_SIZE
 
 TEST_BED_KEEP_OUT = PATCH_MARGIN + 0.8
