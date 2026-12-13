@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+5.0.2 (2026-12-13)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the Newton visualizer's keyboard handling, which failed every frame after Newton removed
+  ``ViewerGui.is_keyboard_capturing``; it now reads ``ViewerGui.ui.is_capturing_keyboard()``.
+
+
 5.0.1 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~
 
