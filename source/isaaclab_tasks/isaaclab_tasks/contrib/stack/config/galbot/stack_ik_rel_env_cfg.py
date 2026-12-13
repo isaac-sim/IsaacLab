@@ -14,6 +14,28 @@ from .stack_joint_pos_env_cfg import GalbotLeftArmCubeStackEnvCfg
 from .stack_visuomotor_env_cfg import GalbotLeftArmCubeStackVisuomotorEnvCfg
 
 
+@configclass
+class IKRelGalbotLeftArmCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
+    """Galbot left-arm cube stacking with relative end-effector pose commands."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _use_left_arm_ik(self)
+        self.sim.dt = 1 / 60
+        self.sim.render_interval = 6
+        self.decimation = 3
+        self.episode_length_s = 30.0
+
+
+@configclass
+class IKRelGalbotLeftArmCubeStackVisuomotorEnvCfg(GalbotLeftArmCubeStackVisuomotorEnvCfg):
+    """Galbot left-arm cube stacking with relative end-effector pose commands in the visuomotor camera scene."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _use_left_arm_ik(self)
+
+
 def _use_left_arm_ik(cfg: GalbotLeftArmCubeStackEnvCfg) -> None:
     """Drive the left arm with relative end-effector pose commands through differential IK."""
     # With the authored stiffness, individual joints reach their velocity limits at
@@ -39,25 +61,3 @@ def _use_left_arm_ik(cfg: GalbotLeftArmCubeStackEnvCfg) -> None:
             "spacemouse": Se3SpaceMouseCfg(pos_sensitivity=0.05, rot_sensitivity=0.05, sim_device=cfg.sim.device),
         }
     )
-
-
-@configclass
-class IKRelGalbotLeftArmCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
-    """Galbot left-arm cube stacking with relative end-effector pose commands."""
-
-    def __post_init__(self):
-        super().__post_init__()
-        _use_left_arm_ik(self)
-        self.sim.dt = 1 / 60
-        self.sim.render_interval = 6
-        self.decimation = 3
-        self.episode_length_s = 30.0
-
-
-@configclass
-class IKRelGalbotLeftArmCubeStackVisuomotorEnvCfg(GalbotLeftArmCubeStackVisuomotorEnvCfg):
-    """Galbot left-arm cube stacking with relative end-effector pose commands in the visuomotor camera scene."""
-
-    def __post_init__(self):
-        super().__post_init__()
-        _use_left_arm_ik(self)

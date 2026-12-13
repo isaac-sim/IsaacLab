@@ -8,19 +8,22 @@ import pytest
 import torch
 
 from isaaclab.app import launch_simulation
+from isaaclab.test.utils import DeviceScope, test_devices
 
 from isaaclab_tasks.utils import resolve_task_config
 
 
+@pytest.mark.ov
 @pytest.mark.integration
 @pytest.mark.parametrize("mode", ["IK-Rel", "Visuomotor-IK-Rel"])
-def test_galbot_left_arm_tracks_relative_translation(mode):
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_galbot_left_arm_tracks_relative_translation(mode: str, device: str) -> None:
     """A forward teleoperation command should move the TCP forward with little lateral drift."""
     task = f"IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-{mode}"
     cfg, _ = resolve_task_config(task, "", overrides=[])
     cfg.scene.num_envs = 1
     cfg.seed = 42
-    with launch_simulation(cfg, {"visualizer": [], "device": "cuda:0"}):
+    with launch_simulation(cfg, {"visualizer": [], "device": device}):
         with gym.make(task, cfg=cfg) as env, torch.inference_mode():
             env.reset(seed=42)
             robot = env.unwrapped.scene["robot"]
@@ -37,3 +40,9 @@ def test_galbot_left_arm_tracks_relative_translation(mode):
             displacement = robot.data.body_pos_w.torch[0, tcp] - start
             assert displacement[0] > 0.02, displacement
             assert displacement[1:].abs().max() < 0.005, displacement
+
+            arm_term = env.unwrapped.action_manager.get_term("arm_action")
+            probe = torch.tensor([[0.05, -0.05, 0.01, 0.5, -0.5, 0.25]], device=env.unwrapped.device)
+            expected = torch.tensor([[0.018, -0.018, 0.01, 0.5, -0.5, 0.25]], device=env.unwrapped.device)
+            arm_term.process_actions(probe)
+            torch.testing.assert_close(arm_term.processed_actions, expected)
