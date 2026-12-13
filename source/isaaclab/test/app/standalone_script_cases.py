@@ -317,6 +317,11 @@ OVERRIDES = {
         fixed_physics_backend="newton_vbd",
         visualizers=(None, "newton"),
     ),
+    "examples/sensors/tacsl_sensor.py": ScriptOverride(
+        fixed_physics_backend="ovphysx",
+        visualizers=(None, "newton"),
+        required_modules=("isaaclab_contrib",),
+    ),
     "examples/sensors/cameras.py": ScriptOverride(args=("--num_envs", "1"), startup_timeout=900.0),
     "examples/sensors/multi_mesh_raycaster.py": ScriptOverride(
         args=("--flat_ground",),
