@@ -603,20 +603,10 @@ class NewtonSDFCollisionCfg(MeshCollisionFragment):
     generation from ``NewtonSDFCollisionAPI`` itself and ignores the token on such a collider.
 
     .. note::
-        These ``newton:sdf*`` / ``newton:hydroelastic*`` attributes are read by Newton's USD
-        importer starting in Newton 1.3.0 (which also detects the unregistered
-        ``NewtonSDFCollisionAPI`` token via the raw ``apiSchemas`` list-op). On older Newton builds
-        they are authored but inert.
-
-    .. note::
         If the values are None, they are not modified.
     """
 
     _usd_namespace: ClassVar[str | None] = "newton"
-    # ``NewtonSDFCollisionAPI`` is authored into the prim's ``apiSchemas`` listOp (matching the
-    # legacy ``NewtonSDFCollisionPropertiesCfg``). It is not a *registered* applied API schema in
-    # the current Newton build, so it does not appear in the composed ``GetAppliedSchemas()`` until
-    # the schema ships -- but it is authored, and Newton's importer reads the ``newton:*`` attrs.
     _usd_applied_schema: ClassVar[str | None] = "NewtonSDFCollisionAPI"
 
     sdf_max_resolution: int | None = None
