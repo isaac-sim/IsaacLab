@@ -16,7 +16,7 @@ from .stack_rmp_rel_env_cfg import RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg
 
 def _use_left_arm_ik(cfg: GalbotLeftArmCubeStackEnvCfg) -> None:
     """Drive the left arm with relative end-effector pose commands through differential IK."""
-    # With the authored damping the arm misses the IK targets; 1e3 settles it.
+    # The authored joint damping (1e5) holds the arm back from the IK targets; 1e3 lets it reach them.
     actuators = cfg.scene.robot.actuators
     cfg.scene.robot = replace(
         cfg.scene.robot, actuators={**actuators, "left_arm": replace(actuators["left_arm"], damping=1000.0)}
@@ -25,10 +25,7 @@ def _use_left_arm_ik(cfg: GalbotLeftArmCubeStackEnvCfg) -> None:
         asset_name="robot",
         joint_names=["left_arm_joint.*"],
         body_name="left_gripper_tcp_link",
-        controller=DifferentialIKControllerCfg(
-            command_type="pose", use_relative_mode=True, ik_method="adaptive_dls", joint_limit_avoidance_gain=0.002
-        ),
-        scale=1.0,
+        controller=DifferentialIKControllerCfg(command_type="pose", use_relative_mode=True, ik_method="dls"),
     )
     # Relative commands come from the keyboard or SpaceMouse instead of the XR pipeline.
     cfg.isaac_teleop = None
