@@ -47,7 +47,7 @@ parser.add_argument(
     default=None,
     help="Optional: Override compliant contact damping (default: use USD asset values)",
 )
-parser.add_argument("--save_viz", action="store_true", help="Visualize tactile data.")
+parser.add_argument("--save_viz", action="store_true", help="Save tactile images (requires OpenCV).")
 parser.add_argument("--save_viz_dir", type=str, default="tactile_record", help="Directory to save tactile data.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 parser.add_argument("--use_tactile_rgb", action="store_true", help="Use tactile RGB sensor data collection.")
