@@ -36,7 +36,7 @@ def _cube_spawn_cfg(color: tuple[float, float, float], rigid_props: list[PhysxRi
         rigid_props=rigid_props,
         mass_props=sim_utils.MassCfg(mass=0.02),
         collision_props=sim_utils.UsdPhysicsCollisionCfg(),
-        physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=0.8, dynamic_friction=1.0),
+        physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=0.8, dynamic_friction=1.0),
         visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=color),
     )
 
