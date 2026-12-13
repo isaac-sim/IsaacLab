@@ -152,8 +152,9 @@ class LaunchCase:
 
     def command(self) -> list[str]:
         """Build the repository launcher command for this case."""
+        args = [arg.replace("{case_id}", self.id) for arg in self.spec.args]
         if self.spec.program is None:
-            command = ["uv", "run", "--no-sync", "isaaclab", "-p", self.spec.relative_path, *self.spec.args]
+            command = ["uv", "run", "--no-sync", "isaaclab", "-p", self.spec.relative_path, *args]
         else:
             program_command, program_name = self.spec.program
             command = [
@@ -166,7 +167,7 @@ class LaunchCase:
                 "isaaclab",
                 program_command,
                 program_name,
-                *self.spec.args,
+                *args,
             ]
         if "--num_envs" in self.spec.options and "--num_envs" not in self.spec.args:
             command.extend(("--num_envs", str(DEFAULT_BATCHED_NUM_ENVS)))
@@ -357,7 +358,7 @@ OVERRIDES = {
     "scripts/tools/convert_mesh.py": ScriptOverride(
         args=(
             str(ROOT / "source" / "isaaclab" / "test" / "sim" / "meshes" / "tetrahedron.obj"),
-            str(Path(tempfile.gettempdir()) / "isaaclab_converter_smoke" / "mesh" / "tetrahedron.usd"),
+            str(Path(tempfile.gettempdir()) / "isaaclab_converter_smoke" / "mesh" / "{case_id}" / "tetrahedron.usd"),
             "--mass",
             "1.0",
         ),

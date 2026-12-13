@@ -459,12 +459,11 @@ Using Mesh Importer
 
 The ``convert_mesh.py`` tool converts a triangle mesh into a USD asset. Internally, it creates a
 :class:`~sim.converters.MeshConverterCfg` and passes it to :class:`~sim.converters.MeshConverter`, which reads
-the mesh with trimesh and writes the geometry, display colors and the configured physics properties. Since a mesh
-file carries no physics information, the configuration accepts physics properties such as mass and collision
-approximation. The converter writes vertex and face colors as display colors. It binds USD preview materials
-for diffuse colors, base color textures, roughness and metallic factors. Keep the generated ``textures``
-directory with the USD when moving the asset. Normal maps, transparency, custom shaders and FBX files are
-not supported.
+the mesh with trimesh and writes the geometry, vertex/face display colors, and configured physics properties
+(such as mass and collision approximation, since a mesh file carries no physics information). It binds USD
+preview materials for diffuse colors, base color textures, roughness, and metallic factors. Keep the generated
+``textures`` directory with the USD when moving the asset. Normal maps, transparency, custom shaders, and FBX
+files are not supported.
 
 Example Usage
 ~~~~~~~~~~~~~

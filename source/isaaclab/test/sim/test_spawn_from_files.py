@@ -217,6 +217,36 @@ def test_spawn_mesh_from_file(sim, tmp_path):
     assert meshes[0].HasAPI(UsdPhysics.CollisionAPI)
     assert UsdPhysics.MeshCollisionAPI(meshes[0]).GetApproximationAttr().Get() == "convexHull"
 
+    # Two identically named sources converted into one output directory must not overwrite each other's textures.
+    out_dir = tmp_path / "shared_out"
+    textures_by_usd = {}
+    for subdir, usd_name, rgb in (("a", "first.usd", (255, 0, 0)), ("b", "second.usd", (0, 255, 0))):
+        src_dir = tmp_path / subdir
+        src_dir.mkdir()
+        box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
+        tex = Image.new("RGB", (4, 4), rgb)
+        box.visual = trimesh.visual.TextureVisuals(uv=box.vertices[:, :2] + 0.5, image=tex)
+        src_mesh = src_dir / "model.glb"
+        box.export(str(src_mesh))
+        conv = sim_utils.MeshConverter(
+            sim_utils.MeshConverterCfg(
+                asset_path=str(src_mesh),
+                usd_dir=str(out_dir),
+                usd_file_name=usd_name,
+                make_instanceable=False,
+                force_usd_conversion=True,
+            )
+        )
+        textures_by_usd[conv.usd_path] = rgb
+    for usd_path, expected_rgb in textures_by_usd.items():
+        usd_stage = Usd.Stage.Open(usd_path)
+        usd_mesh = next(p for p in usd_stage.Traverse() if p.IsA(UsdGeom.Mesh))
+        mat, _ = UsdShade.MaterialBindingAPI(usd_mesh).ComputeBoundMaterial()
+        surf, _, _ = mat.ComputeSurfaceSource()
+        tex_shader, _, _ = surf.GetInput("diffuseColor").GetConnectedSource()
+        with Image.open(tex_shader.GetInput("file").Get().resolvedPath) as loaded:
+            np.testing.assert_array_equal(np.asarray(loaded.convert("RGB"))[0, 0], expected_rgb)
+
 
 @pytest.mark.isaacsim_ci
 def test_spawn_usd_with_compliant_contact_material(sim):

@@ -3,8 +3,11 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+from __future__ import annotations
+
 import logging
 import os
+from typing import TYPE_CHECKING
 
 import numpy as np
 import trimesh
@@ -17,6 +20,9 @@ from ..spawners.utils import apply_schema_props
 from ..utils import delete_prim, export_prim_to_file
 from .asset_converter_base import AssetConverterBase
 from .mesh_converter_cfg import MeshConverterCfg
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +45,7 @@ class MeshConverter(AssetConverterBase):
     Due to the above, we follow the following structure:
 
     * ``{prim_path}`` - The root prim that is an Xform with the rigid body and mass APIs if configured.
-    * ``{prim_path}/geometry`` - The prim that contains the mesh.
+    * ``{prim_path}/geometry`` - The prim that contains the mesh (and ``Looks`` when materials are bound).
       If instancing is enabled, this prim will be an instanceable reference to the prototype prim.
 
     .. _trimesh: https://trimesh.org
@@ -76,6 +82,7 @@ class MeshConverter(AssetConverterBase):
             mesh_file_basename (default prim)
                 |- /geometry
                     |- /mesh
+                    |- /Looks (when materials are bound)
 
         Args:
             cfg: The configuration for conversion of mesh to USD.
@@ -124,13 +131,11 @@ class MeshConverter(AssetConverterBase):
         else:
             layer.Clear()
         stage = Usd.Stage.Open(layer)
-        # Z-up in meters
         UsdGeom.SetStageMetersPerUnit(stage, 1.0)
         UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
         xform_prim = UsdGeom.Xform.Define(stage, f"/{mesh_file_basename}").GetPrim()
         stage.SetDefaultPrim(xform_prim)
         geom_prim = UsdGeom.Xform.Define(stage, f"/{mesh_file_basename}/geometry").GetPrim()
-        # Write the triangles and their colors
         usd_mesh = UsdGeom.Mesh.Define(stage, f"/{mesh_file_basename}/geometry/mesh")
         usd_mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
         usd_mesh.CreatePointsAttr(Vt.Vec3fArray.FromNumpy(np.asarray(mesh.vertices, dtype=np.float32)))
@@ -147,36 +152,32 @@ class MeshConverter(AssetConverterBase):
         if materials:
             self._write_materials(usd_mesh, parts, materials)
 
-        # Apply collision schemas throughout the imported mesh hierarchy.
-        for mesh_prim in Usd.PrimRange(geom_prim):
-            if mesh_prim.IsA(UsdGeom.Mesh):
-                # Collider properties such as offset, scale, etc. anchor at this mesh prim.
-                if cfg.collision_props is not None:
-                    apply_schema_props(
-                        cfg.collision_props,
-                        str(mesh_prim.GetPath()),
-                        schemas.apply_collision_properties,
-                        schemas.define_collision_properties,
-                        stage,
-                    )
-                # Add collision mesh
-                if cfg.mesh_collision_props is not None:
-                    # Transition bridge: route a fragment (or list of fragments) through the new
-                    # ``apply_mesh_collision_properties`` family writer; otherwise fall back to the
-                    # legacy single-cfg ``define_mesh_collision_properties`` path.
-                    mesh_collision_frags = (
-                        cfg.mesh_collision_props
-                        if isinstance(cfg.mesh_collision_props, (list, tuple))
-                        else [cfg.mesh_collision_props]
-                    )
-                    if all(isinstance(f, SchemaFragment) for f in mesh_collision_frags):
-                        schemas.apply_mesh_collision_properties(
-                            prim_path=mesh_prim.GetPath(), fragments=mesh_collision_frags, stage=stage
-                        )
-                    else:
-                        schemas.define_mesh_collision_properties(
-                            prim_path=mesh_prim.GetPath(), cfg=cfg.mesh_collision_props, stage=stage
-                        )
+        mesh_prim_path = usd_mesh.GetPrim().GetPath()
+        if cfg.collision_props is not None:
+            apply_schema_props(
+                cfg.collision_props,
+                str(mesh_prim_path),
+                schemas.apply_collision_properties,
+                schemas.define_collision_properties,
+                stage,
+            )
+        if cfg.mesh_collision_props is not None:
+            # Transition bridge: route a fragment (or list of fragments) through the new
+            # ``apply_mesh_collision_properties`` family writer; otherwise fall back to the
+            # legacy single-cfg ``define_mesh_collision_properties`` path.
+            mesh_collision_frags = (
+                cfg.mesh_collision_props
+                if isinstance(cfg.mesh_collision_props, (list, tuple))
+                else [cfg.mesh_collision_props]
+            )
+            if all(isinstance(f, SchemaFragment) for f in mesh_collision_frags):
+                schemas.apply_mesh_collision_properties(
+                    prim_path=mesh_prim_path, fragments=mesh_collision_frags, stage=stage
+                )
+            else:
+                schemas.define_mesh_collision_properties(
+                    prim_path=mesh_prim_path, cfg=cfg.mesh_collision_props, stage=stage
+                )
         # Apply translation, rotation, and scale to the Xform
         geom_xform = UsdGeom.Xform(geom_prim)
         geom_xform.ClearXformOpOrder()
@@ -224,10 +225,14 @@ class MeshConverter(AssetConverterBase):
                 stage,
             )
 
-        # Write the USD file
         stage.Save()
 
-    def _write_materials(self, mesh: UsdGeom.Mesh, parts: list[trimesh.Trimesh], materials: dict) -> None:
+    def _write_materials(
+        self,
+        mesh: UsdGeom.Mesh,
+        parts: list[trimesh.Trimesh],
+        materials: dict[int, tuple[str | None, trimesh.visual.material.PBRMaterial, np.ndarray | None]],
+    ) -> None:
         """Bind preview surfaces to the original face ranges in the merged mesh."""
         stage = mesh.GetPrim().GetStage()
         looks = UsdGeom.Scope.Define(stage, mesh.GetPath().GetParentPath().AppendChild("Looks"))
@@ -269,12 +274,14 @@ class MeshConverter(AssetConverterBase):
             )
             st.Set(Vt.Vec2fArray.FromNumpy(uvs))
 
-    def _connect_texture(self, diffuse: UsdShade.Input, image, color: np.ndarray, index: int) -> None:
+    def _connect_texture(self, diffuse: UsdShade.Input, image: Image.Image, color: np.ndarray, index: int) -> None:
         """Write the base color image and connect its UV sampler to the preview surface."""
         stage = diffuse.GetPrim().GetStage()
         path = diffuse.GetPrim().GetPath().GetParentPath()
-        # Copy embedded and external textures beside the USD so the asset can be relocated.
-        filename = f"./textures/{stage.GetDefaultPrim().GetName()}_{index}.png"
+        # Copy embedded and external textures beside the USD, namespaced by output USD stem so distinct
+        # conversions in one directory cannot overwrite each other.
+        output_stem = os.path.splitext(os.path.basename(self.usd_file_name))[0]
+        filename = f"./textures/{output_stem}_{index}.png"
         os.makedirs(os.path.join(self.usd_dir, "textures"), exist_ok=True)
         image.convert("RGBA").save(os.path.join(self.usd_dir, filename))
         reader = UsdShade.Shader.Define(stage, f"{path}/UV")

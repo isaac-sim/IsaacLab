@@ -72,7 +72,7 @@ parser.add_argument(
 add_launcher_args(parser)
 args_cli = parser.parse_args()
 # Only URDF conversion without the standalone importers needs Kit.
-args_cli.require_kit = args_cli.conversion_type != "mesh" and not standalone_importers_available()
+args_cli.require_kit = args_cli.conversion_type.lower() != "mesh" and not standalone_importers_available()
 
 import os
 
