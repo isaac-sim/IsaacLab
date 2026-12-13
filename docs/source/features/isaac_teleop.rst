@@ -211,7 +211,8 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
        **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel``
      - Keyboard, SpaceMouse
-     - Same as ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel`` with camera observations.
+     - Same as ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel`` in the camera scene of
+       ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor``.
    * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow``
 
        **Requires Isaac Sim.**

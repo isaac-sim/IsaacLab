@@ -16,11 +16,10 @@ from .stack_rmp_rel_env_cfg import RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg
 
 def _use_left_arm_ik(cfg: GalbotLeftArmCubeStackEnvCfg) -> None:
     """Drive the left arm with relative end-effector pose commands through differential IK."""
-    # Keep the authored joint stiffness. With the authored damping the arm misses the IK targets; 1e3 settles it.
+    # With the authored damping the arm misses the IK targets; 1e3 settles it.
     actuators = cfg.scene.robot.actuators
     cfg.scene.robot = replace(
-        cfg.scene.robot,
-        actuators={**actuators, "left_arm": replace(actuators["left_arm"], stiffness=None, damping=1000.0)},
+        cfg.scene.robot, actuators={**actuators, "left_arm": replace(actuators["left_arm"], damping=1000.0)}
     )
     cfg.actions.arm_action = DifferentialInverseKinematicsActionCfg(
         asset_name="robot",
@@ -35,8 +34,8 @@ def _use_left_arm_ik(cfg: GalbotLeftArmCubeStackEnvCfg) -> None:
     cfg.isaac_teleop = None
     cfg.teleop_devices = DevicesCfg(
         devices={
-            "keyboard": Se3KeyboardCfg(pos_sensitivity=0.05, rot_sensitivity=0.05),
-            "spacemouse": Se3SpaceMouseCfg(pos_sensitivity=0.05, rot_sensitivity=0.05),
+            "keyboard": Se3KeyboardCfg(pos_sensitivity=0.05, rot_sensitivity=0.05, sim_device=cfg.sim.device),
+            "spacemouse": Se3SpaceMouseCfg(pos_sensitivity=0.05, rot_sensitivity=0.05, sim_device=cfg.sim.device),
         }
     )
 
@@ -56,7 +55,7 @@ class IKRelGalbotLeftArmCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
 
 @configclass
 class IKRelGalbotLeftArmCubeStackVisuomotorEnvCfg(RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg):
-    """Galbot left-arm cube stacking with relative end-effector pose commands and camera observations."""
+    """Galbot left-arm cube stacking with relative end-effector pose commands in the visuomotor camera scene."""
 
     def __post_init__(self):
         super().__post_init__()

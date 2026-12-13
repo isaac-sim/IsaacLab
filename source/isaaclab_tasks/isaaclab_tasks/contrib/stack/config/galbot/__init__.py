@@ -24,6 +24,9 @@ gym.register(
 )
 
 
+##
+# Differential IK in relative mode for Galbot Single Arm Cube Stack Task
+##
 gym.register(
     id="IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
@@ -56,9 +59,6 @@ gym.register(
     disable_env_checker=True,
 )
 
-##
-# Policy Close-loop Evaluation Task for Galbot Left Arm Cube Stack Task (in Joint Space)
-##
 gym.register(
     id="IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
@@ -68,6 +68,9 @@ gym.register(
     disable_env_checker=True,
 )
 
+##
+# Policy Close-loop Evaluation Task for Galbot Left Arm Cube Stack Task (in Joint Space)
+##
 gym.register(
     id="IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
