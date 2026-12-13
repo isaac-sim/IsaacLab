@@ -31,6 +31,7 @@ optional arguments:
 import argparse
 
 from isaaclab.app import add_launcher_args, launch_simulation
+from isaaclab.utils.version import standalone_importers_available
 
 parser = argparse.ArgumentParser(description="Utility to convert a URDF or mesh into an Instanceable asset.")
 parser.add_argument("input", type=str, help="The path to the input directory.")
@@ -70,8 +71,8 @@ parser.add_argument(
 
 add_launcher_args(parser)
 args_cli = parser.parse_args()
-# the URDF importer and mesh asset converter are Kit extensions
-args_cli.require_kit = True
+# Only URDF conversion without the standalone importers needs Kit.
+args_cli.require_kit = args_cli.conversion_type != "mesh" and not standalone_importers_available()
 
 import os
 
@@ -80,7 +81,6 @@ from isaaclab.sim.schemas import schemas_cfg
 
 
 def main():
-    # the mesh converter imports Kit modules, so load it after Kit starts
     from isaaclab.sim.converters import MeshConverter, UrdfConverter
 
     # Define conversion time given
@@ -113,7 +113,7 @@ def main():
                 print(f"Generated USD file: {urdf_converter.usd_path}")
 
             elif (conversion_type == "mesh" or conversion_type == "both") and (
-                filename.lower().endswith(".fbx")
+                filename.lower().endswith((".glb", ".gltf", ".ply"))
                 or filename.lower().endswith(".obj")
                 or filename.lower().endswith(".dae")
                 or filename.lower().endswith(".stl")

@@ -7,6 +7,7 @@ import os
 from types import SimpleNamespace
 
 import pytest
+import trimesh
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
@@ -158,6 +159,38 @@ def test_spawn_mesh_from_triangle_data(sim):
     assert mesh_prim.HasAPI(UsdPhysics.CollisionAPI)
     assert UsdPhysics.MeshCollisionAPI(mesh_prim).GetApproximationAttr().Get() == "convexHull"
     assert list(UsdGeom.Mesh(mesh_prim).GetDisplayColorAttr().Get()[0]) == [1.0, 0.0, 0.0]
+
+
+@pytest.mark.isaacsim_ci
+def test_spawn_mesh_from_file(sim, tmp_path):
+    """Test that a mesh file with two placed parts is converted into one colored, collidable rigid body."""
+    scene = trimesh.Scene()
+    for offset, color in (((0.0, 0.0, 0.0), (255, 0, 0, 255)), ((2.0, 0.0, 0.0), (0, 0, 255, 255))):
+        box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
+        box.visual.vertex_colors = color
+        scene.add_geometry(box, transform=trimesh.transformations.translation_matrix(offset))
+    mesh_path = str(tmp_path / "two_boxes.glb")
+    scene.export(mesh_path)
+
+    cfg = sim_utils.MeshFileCfg(
+        mesh=mesh_path,
+        rigid_props=[sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True)],
+        mass_props=[sim_utils.MassCfg(mass=2.0)],
+        **_CONVEX_HULL_COLLIDER,
+    )
+    prim = cfg.func("/World/Object", cfg)
+
+    assert prim.HasAPI(UsdPhysics.RigidBodyAPI)
+    assert UsdPhysics.MassAPI(prim).GetMassAttr().Get() == pytest.approx(2.0)
+    meshes = [p for p in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()) if p.IsA(UsdGeom.Mesh)]
+    assert len(meshes) == 1
+    mesh = UsdGeom.Mesh(meshes[0])
+    # both boxes are merged, with the second one's placement baked into its points
+    assert len(mesh.GetPointsAttr().Get()) == 16
+    assert [list(corner) for corner in mesh.GetExtentAttr().Get()] == [[-0.5, -0.5, -0.5], [2.5, 0.5, 0.5]]
+    assert {tuple(color) for color in mesh.GetDisplayColorAttr().Get()} == {(1.0, 0.0, 0.0), (0.0, 0.0, 1.0)}
+    assert meshes[0].HasAPI(UsdPhysics.CollisionAPI)
+    assert UsdPhysics.MeshCollisionAPI(meshes[0]).GetApproximationAttr().Get() == "convexHull"
 
 
 @pytest.mark.isaacsim_ci

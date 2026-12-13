@@ -4,27 +4,14 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 """
-Utility to convert a OBJ/STL/FBX into USD format.
+Utility to convert a triangle mesh (OBJ, STL, PLY, glTF) into USD format.
 
-The OBJ file format is a simple data-format that represents 3D geometry alone — namely, the position
-of each vertex, the UV position of each texture coordinate vertex, vertex normals, and the faces that
-make each polygon defined as a list of vertices, and texture vertices.
-
-An STL file describes a raw, unstructured triangulated surface by the unit normal and vertices (ordered
-by the right-hand rule) of the triangles using a three-dimensional Cartesian coordinate system.
-
-FBX files are a type of 3D model file created using the Autodesk FBX software. They can be designed and
-modified in various modeling applications, such as Maya, 3ds Max, and Blender. Moreover, FBX files typically
-contain mesh, material, texture, and skeletal animation data.
-Link: https://www.autodesk.com/products/fbx/overview
-
-
-This script uses the asset converter extension from Isaac Sim (``omni.kit.asset_converter``) to convert a
-OBJ/STL/FBX asset into USD format. It is designed as a convenience script for command-line use.
+The mesh is read with trimesh and written to USD with the physics properties given on the command line.
+FBX files and texture maps are not converted.
 
 
 positional arguments:
-  input               The path to the input mesh (.OBJ/.STL/.FBX) file.
+  input               The path to the input mesh file.
   output              The path to store the USD file.
 
 optional arguments:
@@ -81,7 +68,7 @@ args_cli = parser.parse_args()
 
 import os
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
@@ -193,9 +180,8 @@ def main():
     print("-" * 80)
     print("-" * 80)
 
-    sim_cfg = sim_utils.SimulationCfg(physics=PhysxCfg())
+    sim_cfg = sim_utils.SimulationCfg(physics=OvPhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
-        # the mesh converter imports Kit modules, so load it after Kit starts
         from isaaclab.sim.converters import MeshConverter
 
         # Create Mesh converter and import the file

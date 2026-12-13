@@ -3,18 +3,18 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import asyncio
 import logging
 import os
 
-import omni
-import omni.kit.commands
-from pxr import Gf, Tf, Usd, UsdGeom, UsdUtils
+import numpy as np
+import trimesh
+
+from pxr import Gf, Tf, Usd, UsdGeom, Vt
 
 from ..schemas import schemas
 from ..schemas.schemas_cfg import SchemaFragment
 from ..spawners.utils import apply_schema_props
-from ..utils import create_new_stage, delete_prim, enable_extension, export_prim_to_file
+from ..utils import delete_prim, export_prim_to_file
 from .asset_converter_base import AssetConverterBase
 from .mesh_converter_cfg import MeshConverterCfg
 
@@ -22,11 +22,13 @@ logger = logging.getLogger(__name__)
 
 
 class MeshConverter(AssetConverterBase):
-    """Converter for a mesh file in OBJ / STL / FBX format to a USD file.
+    """Converter for a triangle mesh file (for example OBJ, STL, PLY or glTF) to a USD file.
 
-    This class wraps around the `omni.kit.asset_converter`_ extension to provide a lazy implementation
-    for mesh to USD conversion. It stores the output USD file in an instanceable format since that is
-    what is typically used in all learning related applications.
+    This class reads the mesh with `trimesh`_ and writes its geometry and per-vertex or per-face colors to USD.
+    All meshes in the file are merged into one, with scene transforms baked in. Texture maps, animation and
+    skins are not converted, and the file formats are those the installed trimesh readers support (FBX is not
+    one of them). It stores the output USD file in an instanceable format since that is what is typically used
+    in all learning related applications.
 
     To make the asset instanceable, we must follow a certain structure dictated by how USD scene-graph
     instancing and physics work. The rigid body component must be added to each instance and not the
@@ -40,7 +42,7 @@ class MeshConverter(AssetConverterBase):
     * ``{prim_path}/geometry`` - The prim that contains the mesh and optionally the materials if configured.
       If instancing is enabled, this prim will be an instanceable reference to the prototype prim.
 
-    .. _omni.kit.asset_converter: https://docs.omniverse.nvidia.com/extensions/latest/ext_asset-converter.html
+    .. _trimesh: https://trimesh.org
 
     .. caution::
         When converting STL files, Z-up convention is assumed, even though this is not the default for many CAD
@@ -65,7 +67,7 @@ class MeshConverter(AssetConverterBase):
     """
 
     def _convert_asset(self, cfg: MeshConverterCfg):
-        """Generate USD from OBJ, STL or FBX.
+        """Generate USD from a triangle mesh file.
 
         The USD file has Z-up axis and is scaled to meters.
         The asset hierarchy is arranged as follows:
@@ -73,13 +75,13 @@ class MeshConverter(AssetConverterBase):
         .. code-block:: none
             mesh_file_basename (default prim)
                 |- /geometry
-                    |- <imported mesh hierarchy>
+                    |- /mesh
 
         Args:
             cfg: The configuration for conversion of mesh to USD.
 
         Raises:
-            RuntimeError: If the conversion using the Omniverse asset converter fails.
+            ValueError: If the file holds no triangle mesh, an empty mesh or non-finite coordinates.
         """
         # resolve mesh name and format
         mesh_file_basename = os.path.splitext(os.path.basename(cfg.asset_path))[0]
@@ -94,28 +96,37 @@ class MeshConverter(AssetConverterBase):
                 f" Renaming it to '{mesh_file_basename}' for the conversion."
             )
 
-        # Convert USD
-        asyncio.get_event_loop().run_until_complete(
-            self._convert_mesh_to_usd(in_file=cfg.asset_path, out_file=self.usd_path)
-        )
-        # Create a new Z-up stage in metres and kilograms
-        temp_stage = create_new_stage(set_current=False)
-        # Add mesh to stage
-        base_prim = temp_stage.DefinePrim(f"/{mesh_file_basename}", "Xform")
-        prim = temp_stage.DefinePrim(f"/{mesh_file_basename}/geometry", "Xform")
-        prim.GetReferences().AddReference(self.usd_path)
-        temp_stage.SetDefaultPrim(base_prim)
-        temp_stage.Export(self.usd_path)
+        # Read every mesh in the file and merge them into one, as the scene transforms are baked in
+        parts = trimesh.load_scene(cfg.asset_path, process=False).dump()
+        if len(parts) == 0 or any(not isinstance(part, trimesh.Trimesh) or part.is_empty for part in parts):
+            raise ValueError(f"Expected '{cfg.asset_path}' to contain only non-empty triangle meshes.")
+        mesh = trimesh.util.concatenate(parts)
+        if not np.isfinite(mesh.vertices).all():
+            raise ValueError(f"The mesh in '{cfg.asset_path}' contains non-finite coordinates.")
 
-        # Open converted USD stage
-        stage = Usd.Stage.Open(self.usd_path)
-        # Need to reload the stage to get the new prim structure, otherwise it can be taken from the cache
-        stage.Reload()
-        # Add USD to stage cache
-        stage_id = UsdUtils.StageCache.Get().Insert(stage)
-        # Get the default prim (which is the root prim) -- "/{mesh_file_basename}"
-        xform_prim = stage.GetDefaultPrim()
-        geom_prim = stage.GetPrimAtPath(f"/{mesh_file_basename}/geometry")
+        # Create a Z-up stage in meters
+        stage = Usd.Stage.CreateInMemory()
+        UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+        UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+        xform_prim = UsdGeom.Xform.Define(stage, f"/{mesh_file_basename}").GetPrim()
+        stage.SetDefaultPrim(xform_prim)
+        geom_prim = UsdGeom.Xform.Define(stage, f"/{mesh_file_basename}/geometry").GetPrim()
+        # Write the triangles and their colors
+        usd_mesh = UsdGeom.Mesh.Define(stage, f"/{mesh_file_basename}/geometry/mesh")
+        usd_mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
+        usd_mesh.CreatePointsAttr(Vt.Vec3fArray.FromNumpy(np.asarray(mesh.vertices, dtype=np.float32)))
+        usd_mesh.CreateFaceVertexCountsAttr(Vt.IntArray.FromNumpy(np.full(len(mesh.faces), 3, dtype=np.int32)))
+        usd_mesh.CreateFaceVertexIndicesAttr(Vt.IntArray.FromNumpy(np.asarray(mesh.faces, dtype=np.int32).ravel()))
+        usd_mesh.CreateExtentAttr(Vt.Vec3fArray.FromNumpy(np.asarray(mesh.bounds, dtype=np.float32)))
+        if mesh.visual.kind in ("vertex", "face"):
+            by_face = mesh.visual.kind == "face"
+            rgba = mesh.visual.face_colors if by_face else mesh.visual.vertex_colors
+            colors = np.ascontiguousarray(rgba[:, :3], dtype=np.float32) / 255.0
+            interpolation = UsdGeom.Tokens.uniform if by_face else UsdGeom.Tokens.vertex
+            usd_mesh.CreateDisplayColorPrimvar(interpolation).Set(Vt.Vec3fArray.FromNumpy(colors))
+        elif mesh.visual.kind == "texture":
+            logger.warning(f"Texture maps of '{cfg.asset_path}' are not converted.")
+
         # Apply collision schemas throughout the imported mesh hierarchy.
         for mesh_prim in Usd.PrimRange(geom_prim):
             if mesh_prim.IsA(UsdGeom.Mesh):
@@ -146,23 +157,9 @@ class MeshConverter(AssetConverterBase):
                         schemas.define_mesh_collision_properties(
                             prim_path=mesh_prim.GetPath(), cfg=cfg.mesh_collision_props, stage=stage
                         )
-        # Delete the old Xform and make the new Xform the default prim
-        stage.SetDefaultPrim(xform_prim)
-        # Apply default Xform rotation to mesh -> enable to set rotation and scale
-        omni.kit.commands.execute(
-            "CreateDefaultXformOnPrimCommand",
-            prim_path=xform_prim.GetPath(),
-            **{"stage": stage},
-        )
-
         # Apply translation, rotation, and scale to the Xform
         geom_xform = UsdGeom.Xform(geom_prim)
         geom_xform.ClearXformOpOrder()
-
-        # Remove any existing rotation attributes
-        rotate_attr = geom_prim.GetAttribute("xformOp:rotateXYZ")
-        if rotate_attr:
-            geom_prim.RemoveProperty(rotate_attr.GetName())
 
         # translation
         translate_op = geom_xform.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble)
@@ -207,60 +204,5 @@ class MeshConverter(AssetConverterBase):
                 stage,
             )
 
-        # Save changes to USD stage
-        stage.Save()
-        if stage_id is not None:
-            UsdUtils.StageCache.Get().Erase(stage_id)
-
-    """
-    Helper methods.
-    """
-
-    @staticmethod
-    async def _convert_mesh_to_usd(in_file: str, out_file: str, load_materials: bool = True) -> bool:
-        """Convert mesh from supported file types to USD.
-
-        This function uses the Omniverse Asset Converter extension to convert a mesh file to USD.
-        It is an asynchronous function and should be called using `asyncio.get_event_loop().run_until_complete()`.
-
-        The converted asset is stored in the USD format in the specified output file.
-        The USD file has Y-up axis and is scaled to cm.
-
-        Args:
-            in_file: The file to convert.
-            out_file: The path to store the output file.
-            load_materials: Set to True to enable attaching materials defined in the input file
-                to the generated USD mesh. Defaults to True.
-
-        Returns:
-            True if the conversion succeeds.
-        """
-        enable_extension("omni.kit.asset_converter")
-
-        import omni.kit.asset_converter as kit_asset_converter
-
-        # Create converter context
-        converter_context = kit_asset_converter.AssetConverterContext()
-        # Set up converter settings
-        # Don't import/export materials
-        converter_context.ignore_materials = not load_materials
-        converter_context.ignore_animations = True
-        converter_context.ignore_camera = True
-        converter_context.ignore_light = True
-        # Merge all meshes into one
-        converter_context.merge_all_meshes = True
-        # Sets world units to meters, this will also scale asset if it's centimeters model.
-        # This does not work right now :( so we need to scale the mesh manually
-        converter_context.use_meter_as_world_unit = True
-        converter_context.baking_scales = True
-        # Uses double precision for all transform ops.
-        converter_context.use_double_precision_to_usd_transform_op = True
-
-        # Create converter task
-        instance = kit_asset_converter.get_instance()
-        task = instance.create_converter_task(in_file, out_file, None, converter_context)
-        # Start conversion task and wait for it to finish
-        success = await task.wait_until_finished()
-        if not success:
-            raise RuntimeError(f"Failed to convert {in_file} to USD. Error: {task.get_error_message()}")
-        return success
+        # Write the USD file
+        stage.GetRootLayer().Export(self.usd_path)
