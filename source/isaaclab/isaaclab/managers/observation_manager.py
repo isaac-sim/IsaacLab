@@ -285,12 +285,13 @@ class ObservationManager(ManagerBase):
                             "delay_min_lag",
                             "delay_max_lag",
                             "delay_hold_prob",
-                            "delay_group",
                             "history_length",
                             "flatten_history_dim",
                             "history_newest_first",
                         ]:
                             overloads[k] = v
+                    if term_cfg.delay_group is not None:
+                        overloads["delay_group"] = term_cfg.delay_group
                     desc.update(overloads)
                     group_data[group_name].append(desc)
                 except Exception as e:

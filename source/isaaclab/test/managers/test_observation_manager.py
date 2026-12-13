@@ -1107,7 +1107,7 @@ class PacketCfg(ObservationGroupCfg):
 
 
 @pytest.mark.parametrize("hold_prob", [1.0, 0.5])
-def test_shared_packet_delay(hold_prob):
+def test_shared_packet_delay(hold_prob: float) -> None:
     """Both fields read the same sample through previews and partial resets."""
     torch.manual_seed(0)
     env = DummyEnv(num_envs=32)
@@ -1129,7 +1129,7 @@ def test_shared_packet_delay(hold_prob):
     assert delayed
 
 
-def test_delay_group_is_local_to_observation_group():
+def test_delay_group_is_local_to_observation_group() -> None:
     """The same packet name can use different delays in the actor and critic."""
     env = DummyEnv()
     actor, critic = PacketCfg(), PacketCfg()
@@ -1144,8 +1144,8 @@ def test_delay_group_is_local_to_observation_group():
     assert outputs["critic"][0].tolist() == [0.0, 0.0]
 
 
-def test_shared_packet_delay_requires_matching_settings():
-    """Reject conflicting delay settings before collecting observations."""
+def test_shared_packet_delay_requires_matching_settings() -> None:
+    """Reject conflicting delay settings during manager preparation."""
     cfg = PacketCfg()
     cfg.second.delay_max_lag = 0
     with pytest.raises(ValueError, match="policy.*second.*encoder"):
