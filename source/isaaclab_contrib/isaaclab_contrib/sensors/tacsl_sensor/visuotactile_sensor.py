@@ -173,7 +173,7 @@ class VisuoTactileSensor(SensorBase):
 
         # Reset camera sensor if enabled
         if self._camera_sensor:
-            self._camera_sensor.reset(env_ids, env_mask)
+            self._camera_sensor.reset(env_mask=env_mask)
 
     """
     Implementation
@@ -486,6 +486,8 @@ class VisuoTactileSensor(SensorBase):
         self._data.penetration_depth = torch.zeros((self._num_envs, num_pts), device=self._device)
         self._data.tactile_normal_force = torch.zeros((self._num_envs, num_pts), device=self._device)
         self._data.tactile_shear_force = torch.zeros((self._num_envs, num_pts, 2), device=self._device)
+        if self.cfg.visualize_sdf_closest_pts and self._contact_object_body_view is not None:
+            self.debug_closest_points_wolrd = torch.zeros_like(self._data.tactile_points_pos_w)
         # Pre-compute expanded tactile point tensors to avoid repeated unsqueeze/expand operations
         self._tactile_pos_expanded = self._tactile_pos_local.unsqueeze(0).expand(self._num_envs, -1, -1)
         self._tactile_quat_expanded = self._tactile_quat_local.unsqueeze(0).expand(self._num_envs, -1, -1)
@@ -501,24 +503,17 @@ class VisuoTactileSensor(SensorBase):
         This method updates both camera-based and force field tactile sensing data
         for the specified environments.
         """
-        env_ids = wp.to_torch(env_mask).nonzero(as_tuple=False).squeeze(-1)
-        if len(env_ids) == 0:
-            return
-        # Convert to proper indices for internal methods
-        if len(env_ids) == self._num_envs:
-            internal_env_ids = slice(None)
-        else:
-            internal_env_ids = env_ids
+        mask = wp.to_torch(env_mask if env_mask is not None else self._ALL_ENV_MASK)
 
         # Update camera-based tactile data
         if self.cfg.enable_camera_tactile:
-            self._update_camera_tactile(internal_env_ids)
+            self._update_camera_tactile(mask)
 
         # Update force field tactile data
         if self.cfg.enable_force_field:
-            self._update_force_field(internal_env_ids)
+            self._update_force_field(mask)
 
-    def _update_camera_tactile(self, env_ids: Sequence[int] | slice):
+    def _update_camera_tactile(self, mask: torch.Tensor):
         """Update camera-based tactile sensing data.
 
         This method updates the camera sensor and processes the depth information
@@ -526,8 +521,7 @@ class VisuoTactileSensor(SensorBase):
         (no-contact) state and renders it using the GelSight tactile renderer.
 
         Args:
-            env_ids: Environment indices or slice to update. Can be a sequence of
-                    integers or a slice object for batch processing.
+            mask: Boolean mask of environments to update.
         """
         if self._nominal_tactile is None:
             raise RuntimeError("Nominal tactile is not set. Please call get_initial_render() first.")
@@ -545,15 +539,20 @@ class VisuoTactileSensor(SensorBase):
             depth_key = "depth"
 
         if depth_key:
-            self._data.tactile_depth_image[env_ids] = camera_data.output[depth_key][env_ids].clone()
-            diff = self._nominal_tactile[depth_key][env_ids] - self._data.tactile_depth_image[env_ids]
-            self._data.tactile_rgb_image[env_ids] = self._tactile_rgb_render.render(diff.squeeze(-1))
+            depth = camera_data.output[depth_key]
+            diff = self._nominal_tactile[depth_key] - depth
+            rgb = self._tactile_rgb_render.render(diff.squeeze(-1))
+            image_mask = mask[:, None, None, None]
+            depth_out = self._data.tactile_depth_image
+            rgb_out = self._data.tactile_rgb_image
+            torch.where(image_mask, depth, depth_out, out=depth_out)
+            torch.where(image_mask, rgb, rgb_out, out=rgb_out)
 
     #########################################################################################
     # Force field tactile sensing
     #########################################################################################
 
-    def _update_force_field(self, env_ids: Sequence[int] | slice):
+    def _update_force_field(self, mask: torch.Tensor):
         """Update force field tactile sensing data.
 
         This method computes penalty-based tactile forces using Signed Distance Field (SDF)
@@ -562,8 +561,7 @@ class VisuoTactileSensor(SensorBase):
         penetration depth and relative velocities.
 
         Args:
-            env_ids: Environment indices or slice to update. Can be a sequence of
-                    integers or a slice object for batch processing.
+            mask: Boolean mask of environments to update.
 
         Note:
             Requires both elastomer and contact object body views to be initialized. Returns
@@ -576,9 +574,9 @@ class VisuoTactileSensor(SensorBase):
         )
 
         # Transform tactile points to world coordinates, used for visualization
-        self._transform_tactile_points_to_world(elastomer_pos_w, elastomer_quat_w)
+        self._transform_tactile_points_to_world(elastomer_pos_w, elastomer_quat_w, mask)
 
-        # earlly return if contact object body view is not available
+        # Early return if contact object body view is not available
         # this could happen if the contact object is not specified when tactile_points are required for visualization
         if self._contact_object_body_view is None:
             return
@@ -608,15 +606,16 @@ class VisuoTactileSensor(SensorBase):
             contact_object_pos_w,
             contact_object_quat_w,
             elastomer_quat_w,
-            env_ids,
+            mask,
         )
 
-    def _transform_tactile_points_to_world(self, pos_w: torch.Tensor, quat_w: torch.Tensor):
+    def _transform_tactile_points_to_world(self, pos_w: torch.Tensor, quat_w: torch.Tensor, mask: torch.Tensor):
         """Transform tactile points from local to world coordinates.
 
         Args:
             pos_w: Elastomer positions in world frame. Shape: (num_envs, 3)
             quat_w: Elastomer quaternions in world frame. Shape: (num_envs, 4)
+            mask: Boolean mask of environments to update.
         """
         num_pts = self.num_tactile_points
 
@@ -627,9 +626,10 @@ class VisuoTactileSensor(SensorBase):
         tactile_pos_w = math_utils.quat_apply(quat_expanded, self._tactile_pos_expanded) + pos_expanded
         tactile_quat_w = math_utils.quat_mul(quat_expanded, self._tactile_quat_expanded)
 
-        # Store in data
-        self._data.tactile_points_pos_w = tactile_pos_w
-        self._data.tactile_points_quat_w = tactile_quat_w
+        pos_out = self._data.tactile_points_pos_w
+        quat_out = self._data.tactile_points_quat_w
+        torch.where(mask[:, None, None], tactile_pos_w, pos_out, out=pos_out)
+        torch.where(mask[:, None, None], tactile_quat_w, quat_out, out=quat_out)
 
     def _transform_points_to_contact_object_local(
         self, world_points: torch.Tensor, contact_object_pos_w: torch.Tensor, contact_object_quat_w: torch.Tensor
@@ -698,12 +698,9 @@ class VisuoTactileSensor(SensorBase):
         contact_object_pos_w: torch.Tensor,
         contact_object_quat_w: torch.Tensor,
         elastomer_quat_w: torch.Tensor,
-        env_ids: Sequence[int] | slice,
+        mask: torch.Tensor,
     ) -> None:
-        """Optimized version: Compute tactile forces from SDF values using precomputed parameters.
-
-        This method now operates directly on the pre-allocated data tensors to avoid
-        unnecessary memory allocation and copying.
+        """Compute contact forces for the SDF batch and publish only the selected rows.
 
         Args:
             points_contact_object_local: Points in contact object local frame
@@ -712,118 +709,101 @@ class VisuoTactileSensor(SensorBase):
             contact_object_pos_w: Contact object positions in world frame
             contact_object_quat_w: Contact object quaternions in world frame
             elastomer_quat_w: Elastomer quaternions
-            env_ids: Environment indices being updated
+            mask: Boolean mask of environments to update.
 
         """
-        depth = self._data.penetration_depth[env_ids]
-        tactile_normal_force = self._data.tactile_normal_force[env_ids]
-        tactile_shear_force = self._data.tactile_shear_force[env_ids]
-
-        # Clear the output tensors
-        tactile_normal_force.zero_()
-        tactile_shear_force.zero_()
-        depth.zero_()
-
-        # Convert SDF values to penetration depth (positive for penetration)
-        depth[:] = torch.clamp(-sdf_values[env_ids], min=0.0)  # Negative SDF means inside (penetrating)
-
-        # Get collision mask for points that are penetrating
-        collision_mask = depth > 0.0
-
-        # Use pre-allocated tensors instead of creating new ones
+        # SDF queries return the full batch. Keep the mask on device and avoid writing
+        # through advanced indexing, which would update a copy of the selected rows.
         num_pts = self.num_tactile_points
+        depth = torch.clamp(-sdf_values, min=0.0)
 
-        if collision_mask.any() or self.cfg.visualize_sdf_closest_pts:
-            # Get contact object and elastomer velocities (com velocities)
-            contact_object_velocities = wp.to_torch(self._contact_object_body_view.get_velocities())
-            contact_object_linvel_w_com = contact_object_velocities[env_ids, :3]
-            contact_object_angvel_w = contact_object_velocities[env_ids, 3:]
+        # Get contact object and elastomer velocities (com velocities)
+        contact_object_velocities = wp.to_torch(self._contact_object_body_view.get_velocities())
+        contact_object_linvel_w_com = contact_object_velocities[:, :3]
+        contact_object_angvel_w = contact_object_velocities[:, 3:]
 
-            elastomer_velocities = wp.to_torch(self._elastomer_body_view.get_velocities())
-            elastomer_linvel_w_com = elastomer_velocities[env_ids, :3]
-            elastomer_angvel_w = elastomer_velocities[env_ids, 3:]
+        elastomer_velocities = wp.to_torch(self._elastomer_body_view.get_velocities())
+        elastomer_linvel_w_com = elastomer_velocities[:, :3]
+        elastomer_angvel_w = elastomer_velocities[:, 3:]
 
-            # Contact object adjustment
-            contact_object_com_w_offset = math_utils.quat_apply(
-                contact_object_quat_w[env_ids], self._contact_object_com_b[env_ids]
+        # Contact object adjustment
+        contact_object_com_w_offset = math_utils.quat_apply(contact_object_quat_w, self._contact_object_com_b)
+        contact_object_linvel_w = contact_object_linvel_w_com - torch.cross(
+            contact_object_angvel_w, contact_object_com_w_offset, dim=-1
+        )
+        # v_origin = v_com - w x (com_world_offset) where com_world_offset = quat_apply(quat, com_b)
+        elastomer_com_w_offset = math_utils.quat_apply(elastomer_quat_w, self._elastomer_com_b)
+        elastomer_linvel_w = elastomer_linvel_w_com - torch.cross(elastomer_angvel_w, elastomer_com_w_offset, dim=-1)
+
+        # Normalize gradients to get surface normals in local frame
+        normals_local = torch.nn.functional.normalize(sdf_gradients, dim=-1)
+
+        # Transform normals to world frame (rotate by contact object orientation) - use precomputed quaternions
+        contact_object_quat_expanded = contact_object_quat_w.unsqueeze(1).expand(-1, num_pts, 4)
+
+        # Apply quaternion transformation
+        normals_world = math_utils.quat_apply(contact_object_quat_expanded, normals_local)
+
+        # Compute normal contact force: F_n = k_n * depth
+        fc_norm = self.cfg.normal_contact_stiffness * depth
+        fc_world = fc_norm.unsqueeze(-1) * normals_world
+
+        # Get tactile point velocities using precomputed velocities
+        tactile_velocity_world = self._get_tactile_points_velocities(
+            elastomer_linvel_w, elastomer_angvel_w, elastomer_quat_w
+        )
+
+        # Use precomputed contact object velocities
+        closest_points_sdf = points_contact_object_local + depth.unsqueeze(-1) * normals_local
+
+        if self.cfg.visualize_sdf_closest_pts:
+            debug_closest_points_sdf = points_contact_object_local - sdf_values.unsqueeze(-1) * normals_local
+            closest_points_w = math_utils.quat_apply(
+                contact_object_quat_expanded, debug_closest_points_sdf
+            ) + contact_object_pos_w.unsqueeze(1).expand(-1, num_pts, 3)
+
+            closest_out = self.debug_closest_points_wolrd
+            torch.where(mask[:, None, None], closest_points_w, closest_out, out=closest_out)
+
+        contact_object_linvel_expanded = contact_object_linvel_w.unsqueeze(1).expand(-1, num_pts, 3)
+        contact_object_angvel_expanded = contact_object_angvel_w.unsqueeze(1).expand(-1, num_pts, 3)
+        closest_points_vel_world = (
+            torch.linalg.cross(
+                contact_object_angvel_expanded,
+                math_utils.quat_apply(contact_object_quat_expanded, closest_points_sdf),
             )
-            contact_object_linvel_w = contact_object_linvel_w_com - torch.cross(
-                contact_object_angvel_w, contact_object_com_w_offset, dim=-1
-            )
-            # v_origin = v_com - w x (com_world_offset) where com_world_offset = quat_apply(quat, com_b)
-            elastomer_com_w_offset = math_utils.quat_apply(elastomer_quat_w[env_ids], self._elastomer_com_b[env_ids])
-            elastomer_linvel_w = elastomer_linvel_w_com - torch.cross(
-                elastomer_angvel_w, elastomer_com_w_offset, dim=-1
-            )
+            + contact_object_linvel_expanded
+        )
 
-            # Normalize gradients to get surface normals in local frame
-            normals_local = torch.nn.functional.normalize(sdf_gradients[env_ids], dim=-1)
+        # Compute relative velocity at contact points
+        relative_velocity_world = tactile_velocity_world - closest_points_vel_world
 
-            # Transform normals to world frame (rotate by contact object orientation) - use precomputed quaternions
-            contact_object_quat_expanded = contact_object_quat_w[env_ids].unsqueeze(1).expand(-1, num_pts, 4)
+        # Compute tangential velocity (perpendicular to normal)
+        vt_world = relative_velocity_world - normals_world * torch.sum(
+            normals_world * relative_velocity_world, dim=-1, keepdim=True
+        )
+        vt_norm = torch.linalg.norm(vt_world, dim=-1)
 
-            # Apply quaternion transformation
-            normals_world = math_utils.quat_apply(contact_object_quat_expanded, normals_local)
+        # Compute friction force: F_t = min(k_t * |v_t|, mu * F_n)
+        ft_static_norm = self.cfg.tangential_stiffness * vt_norm
+        ft_dynamic_norm = self.cfg.friction_coefficient * fc_norm
+        ft_norm = torch.minimum(ft_static_norm, ft_dynamic_norm)
 
-            # Compute normal contact force: F_n = k_n * depth
-            fc_norm = self.cfg.normal_contact_stiffness * depth
-            fc_world = fc_norm.unsqueeze(-1) * normals_world
+        # Apply friction force opposite to tangential velocity
+        ft_world = -ft_norm.unsqueeze(-1) * vt_world / (vt_norm.unsqueeze(-1).clamp(min=1e-9))
 
-            # Get tactile point velocities using precomputed velocities
-            tactile_velocity_world = self._get_tactile_points_velocities(
-                elastomer_linvel_w, elastomer_angvel_w, elastomer_quat_w[env_ids]
-            )
+        # Total tactile force in world frame
+        tactile_force_world = fc_world + ft_world
 
-            # Use precomputed contact object velocities
-            closest_points_sdf = points_contact_object_local[env_ids] + depth.unsqueeze(-1) * normals_local
+        # Transform forces to tactile frame
+        tactile_force_tactile = math_utils.quat_apply_inverse(self._data.tactile_points_quat_w, tactile_force_world)
 
-            if self.cfg.visualize_sdf_closest_pts:
-                debug_closest_points_sdf = (
-                    points_contact_object_local[env_ids] - sdf_values[env_ids].unsqueeze(-1) * normals_local
-                )
-                self.debug_closest_points_wolrd = math_utils.quat_apply(
-                    contact_object_quat_expanded, debug_closest_points_sdf
-                ) + contact_object_pos_w[env_ids].unsqueeze(1).expand(-1, num_pts, 3)
-
-            contact_object_linvel_expanded = contact_object_linvel_w.unsqueeze(1).expand(-1, num_pts, 3)
-            contact_object_angvel_expanded = contact_object_angvel_w.unsqueeze(1).expand(-1, num_pts, 3)
-            closest_points_vel_world = (
-                torch.linalg.cross(
-                    contact_object_angvel_expanded,
-                    math_utils.quat_apply(contact_object_quat_expanded, closest_points_sdf),
-                )
-                + contact_object_linvel_expanded
-            )
-
-            # Compute relative velocity at contact points
-            relative_velocity_world = tactile_velocity_world - closest_points_vel_world
-
-            # Compute tangential velocity (perpendicular to normal)
-            vt_world = relative_velocity_world - normals_world * torch.sum(
-                normals_world * relative_velocity_world, dim=-1, keepdim=True
-            )
-            vt_norm = torch.linalg.norm(vt_world, dim=-1)
-
-            # Compute friction force: F_t = min(k_t * |v_t|, mu * F_n)
-            ft_static_norm = self.cfg.tangential_stiffness * vt_norm
-            ft_dynamic_norm = self.cfg.friction_coefficient * fc_norm
-            ft_norm = torch.minimum(ft_static_norm, ft_dynamic_norm)
-
-            # Apply friction force opposite to tangential velocity
-            ft_world = -ft_norm.unsqueeze(-1) * vt_world / (vt_norm.unsqueeze(-1).clamp(min=1e-9))
-
-            # Total tactile force in world frame
-            tactile_force_world = fc_world + ft_world
-
-            # Transform forces to tactile frame
-            tactile_force_tactile = math_utils.quat_apply_inverse(
-                self._data.tactile_points_quat_w[env_ids], tactile_force_world
-            )
-
-            # Extract normal and shear components
-            # Assume tactile frame has Z as normal direction
-            tactile_normal_force[:] = tactile_force_tactile[..., 2]  # Z component
-            tactile_shear_force[:] = tactile_force_tactile[..., :2]  # X,Y components
+        depth_out = self._data.penetration_depth
+        normal_out = self._data.tactile_normal_force
+        shear_out = self._data.tactile_shear_force
+        torch.where(mask[:, None], depth, depth_out, out=depth_out)
+        torch.where(mask[:, None], tactile_force_tactile[..., 2], normal_out, out=normal_out)
+        torch.where(mask[:, None, None], tactile_force_tactile[..., :2], shear_out, out=shear_out)
 
     #########################################################################################
     # Debug visualization
