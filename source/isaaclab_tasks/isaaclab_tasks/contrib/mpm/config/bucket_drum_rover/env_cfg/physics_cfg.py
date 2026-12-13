@@ -14,7 +14,7 @@ ROVER_ENTRY = "rover"
 """Name of the coupled solver's entry that steps the rover."""
 SOIL_ENTRY = "soil"
 """Name of the coupled solver's entry that steps the soil."""
-ACTIVE_CELLS_PER_ENV = 1 << 17
+ACTIVE_CELLS_PER_ENV = 1 << 18
 """MPM grid cells reserved for the soil pool of one environment. Memory and step time grow with it."""
 
 

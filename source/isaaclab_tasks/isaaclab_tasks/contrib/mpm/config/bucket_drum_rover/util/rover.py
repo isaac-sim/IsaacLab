@@ -24,7 +24,7 @@ import os
 import tempfile
 from collections.abc import Callable
 
-from pxr import Gf, Usd, UsdGeom, UsdPhysics
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
 import isaaclab.sim as sim_utils
 from isaaclab.utils import configclass
@@ -56,7 +56,7 @@ def spawn_bucket_drum_rover(
         The spawned prim.
     """
     dimensions = {name: getattr(cfg, name) for name in _DIMENSIONS}
-    digest = hashlib.sha1(repr(sorted(dimensions.items())).encode()).hexdigest()[:12]
+    digest = hashlib.sha1((repr(sorted(dimensions.items())) + _FILE_VERSION).encode()).hexdigest()[:12]
     usd_path = os.path.join(tempfile.gettempdir(), f"isaaclab_bucket_drum_rover_{digest}.usda")
     if not os.path.exists(usd_path):
         _author_rover(usd_path, cfg)
@@ -120,8 +120,16 @@ _DIMENSIONS = [
 ]
 
 
+_FILE_VERSION = "3"
+"""Changed whenever the authored file changes for the same dimensions, so that an older file is not reused."""
+
+
 def _author_rover(usd_path: str, cfg: BucketDrumRoverCfg) -> None:
-    """Write the rover's bodies, shapes and joints to a USD file."""
+    """Write the rover's bodies, shapes and joints to a USD file.
+
+    Boxes and cylinders are the collision shapes. A cylinder is hidden and drawn by a smooth mesh of the same
+    size; treads, hubs and the parts on the chassis are drawn only and do not collide.
+    """
     stage = Usd.Stage.CreateNew(usd_path)
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
@@ -129,6 +137,24 @@ def _author_rover(usd_path: str, cfg: BucketDrumRoverCfg) -> None:
     stage.SetDefaultPrim(root.GetPrim())
     UsdPhysics.ArticulationRootAPI.Apply(root.GetPrim())
     half_turn = Gf.Quatf(0.0, 0.0, 0.0, 1.0)
+
+    def look(name: str, color, metallic: float, roughness: float) -> tuple[UsdShade.Material, tuple]:
+        material = UsdShade.Material.Define(stage, f"/rover/looks/{name}")
+        shader = UsdShade.Shader.Define(stage, f"/rover/looks/{name}/surface")
+        shader.CreateIdAttr("UsdPreviewSurface")
+        shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*color))
+        shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(metallic)
+        shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(roughness)
+        material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
+        return material, color
+
+    UsdGeom.Scope.Define(stage, "/rover/looks")
+    aluminium = look("aluminium", (0.72, 0.74, 0.77), 0.9, 0.35)
+    steel = look("steel", (0.42, 0.44, 0.47), 0.9, 0.3)
+    rubber = look("rubber", (0.05, 0.05, 0.055), 0.0, 0.9)
+    paint = look("paint", (0.9, 0.42, 0.05), 0.3, 0.45)
+    panel = look("solar_panel", (0.03, 0.06, 0.2), 0.6, 0.15)
+    glass = look("lens", (0.01, 0.01, 0.015), 0.0, 0.05)
 
     def body(name: str, position, mass: float, turned: bool = False) -> str:
         path = f"/rover/{name}"
@@ -140,26 +166,60 @@ def _author_rover(usd_path: str, cfg: BucketDrumRoverCfg) -> None:
         UsdPhysics.MassAPI.Apply(xform.GetPrim()).CreateMassAttr(mass)
         return path
 
-    def shape(geom, position, color, pitch: float = 0.0, scale=None) -> None:
+    def place(geom, position, finish, pitch: float = 0.0, scale=None) -> None:
         geom.AddTranslateOp().Set(Gf.Vec3d(*position))
         if pitch:
             geom.AddOrientOp().Set(Gf.Quatf(math.cos(0.5 * pitch), 0.0, math.sin(0.5 * pitch), 0.0))
         if scale is not None:
             geom.AddScaleOp().Set(Gf.Vec3f(*scale))
+        material, color = finish
         geom.CreateDisplayColorAttr([Gf.Vec3f(*color)])
-        UsdPhysics.CollisionAPI.Apply(geom.GetPrim())
+        UsdShade.MaterialBindingAPI.Apply(geom.GetPrim()).Bind(material)
 
-    def box(parent: str, name: str, size, position, color, pitch: float = 0.0) -> None:
+    def box(parent: str, name: str, size, position, finish, pitch: float = 0.0, collide: bool = True) -> None:
         cube = UsdGeom.Cube.Define(stage, f"{parent}/{name}")
         cube.CreateSizeAttr(1.0)
-        shape(cube, position, color, pitch, scale=size)
+        place(cube, position, finish, pitch, scale=size)
+        if collide:
+            UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
 
-    def disc(parent: str, name: str, radius: float, width: float, position, color) -> None:
-        cylinder = UsdGeom.Cylinder.Define(stage, f"{parent}/{name}")
-        cylinder.CreateRadiusAttr(radius)
-        cylinder.CreateHeightAttr(width)
-        cylinder.CreateAxisAttr("Y")
-        shape(cylinder, position, color)
+    def disc(parent: str, name: str, radius: float, width: float, position, finish, sides: int = 64) -> None:
+        """Draw a smooth cylinder about Y: the rim with normals that point outward and the two flat faces."""
+        angles = [2.0 * math.pi * i / sides for i in range(sides)]
+        ring = [(radius * math.cos(a), radius * math.sin(a)) for a in angles]
+        points, normals, counts, indices = [], [], [], []
+        for y in (-0.5 * width, 0.5 * width):
+            points += [(x, y, z) for x, z in ring]
+            normals += [(math.cos(a), 0.0, math.sin(a)) for a in angles]
+        for i in range(sides):
+            j = (i + 1) % sides
+            counts.append(4)
+            indices += [i, i + sides, j + sides, j]
+        for y, order in ((-0.5 * width, 1), (0.5 * width, -1)):
+            start = len(points)
+            points += [(x, y, z) for x, z in ring]
+            normals += [(0.0, math.copysign(1.0, y), 0.0)] * sides
+            counts.append(sides)
+            indices += [start + i for i in range(sides)][::order]
+        mesh = UsdGeom.Mesh.Define(stage, f"{parent}/{name}")
+        mesh.CreatePointsAttr([Gf.Vec3f(*point) for point in points])
+        mesh.CreateFaceVertexCountsAttr(counts)
+        mesh.CreateFaceVertexIndicesAttr(indices)
+        mesh.CreateNormalsAttr([Gf.Vec3f(*normal) for normal in normals])
+        mesh.SetNormalsInterpolation(UsdGeom.Tokens.vertex)
+        mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
+        place(mesh, position, finish)
+
+    def cylinder(parent: str, name: str, radius: float, width: float, position, finish) -> None:
+        """A colliding cylinder about Y, hidden behind a smooth mesh of the same size."""
+        collider = UsdGeom.Cylinder.Define(stage, f"{parent}/{name}_collider")
+        collider.CreateRadiusAttr(radius)
+        collider.CreateHeightAttr(width)
+        collider.CreateAxisAttr("Y")
+        collider.AddTranslateOp().Set(Gf.Vec3d(*position))
+        collider.MakeInvisible()
+        UsdPhysics.CollisionAPI.Apply(collider.GetPrim())
+        disc(parent, name, radius, width, position, finish)
 
     def hinge(name: str, parent: str, child: str, position, turned: bool = False) -> None:
         joint = UsdPhysics.RevoluteJoint.Define(stage, f"/rover/joints/{name}")
@@ -173,32 +233,60 @@ def _author_rover(usd_path: str, cfg: BucketDrumRoverCfg) -> None:
         UsdPhysics.DriveAPI.Apply(joint.GetPrim(), "angular").CreateTypeAttr("force")
 
     UsdGeom.Scope.Define(stage, "/rover/joints")
-    grey, dark, orange = (0.55, 0.57, 0.6), (0.12, 0.12, 0.13), (0.85, 0.45, 0.1)
+    length, width, height = cfg.chassis_size
 
     chassis = body("chassis", (0.0, 0.0, 0.0), cfg.chassis_mass)
-    box(chassis, "hull", cfg.chassis_size, (0.0, 0.0, 0.0), grey)
+    box(chassis, "hull", cfg.chassis_size, (0.0, 0.0, 0.0), aluminium)
+    # drawn only: a solar panel on the deck, a stripe along each side, and a mast with a camera head
+    box(chassis, "deck", (0.8 * length, 0.8 * width, 0.01), (0.0, 0.0, 0.5 * height + 0.005), panel, collide=False)
+    for side, y in (("left", 1.0), ("right", -1.0)):
+        stripe = (0.9 * length, 0.004, 0.3 * height)
+        box(chassis, f"stripe_{side}", stripe, (0.0, y * (0.5 * width + 0.002), 0.0), paint, collide=False)
+    mast_top = 0.5 * height + 0.30
+    box(chassis, "mast", (0.03, 0.03, 0.30), (0.25 * length, 0.0, 0.5 * height + 0.15), aluminium, collide=False)
+    box(chassis, "head", (0.07, 0.20, 0.07), (0.25 * length, 0.0, mast_top + 0.035), aluminium, collide=False)
+    for side, y in (("left", 0.055), ("right", -0.055)):
+        box(
+            chassis,
+            f"lens_{side}",
+            (0.01, 0.04, 0.04),
+            (0.25 * length + 0.04, y, mast_top + 0.035),
+            glass,
+            collide=False,
+        )
 
+    lug_count = 28
     for end, x in (("front", 0.5 * cfg.wheel_base), ("rear", -0.5 * cfg.wheel_base)):
         for side, y in (("left", 0.5 * cfg.wheel_track), ("right", -0.5 * cfg.wheel_track)):
             wheel = body(f"wheel_{end}_{side}", (x, y, cfg.axle_height), cfg.wheel_mass)
-            disc(wheel, "tire", cfg.wheel_radius, cfg.wheel_width, (0.0, 0.0, 0.0), dark)
+            cylinder(wheel, "tire", cfg.wheel_radius, cfg.wheel_width, (0.0, 0.0, 0.0), rubber)
+            # drawn only: the lugs of the tire, the rim and the hub cap
+            for lug in range(lug_count):
+                angle = 2.0 * math.pi * lug / lug_count
+                position = (cfg.wheel_radius * math.cos(angle), 0.0, -cfg.wheel_radius * math.sin(angle))
+                box(wheel, f"lug_{lug}", (0.016, cfg.wheel_width, 0.02), position, rubber, angle, collide=False)
+            disc(wheel, "rim", 0.62 * cfg.wheel_radius, cfg.wheel_width + 0.006, (0.0, 0.0, 0.0), aluminium)
+            disc(wheel, "hub", 0.2 * cfg.wheel_radius, cfg.wheel_width + 0.016, (0.0, 0.0, 0.0), paint)
             hinge(f"wheel_{end}_{side}", chassis, wheel, (x, y, cfg.axle_height))
 
     # The plates of an arm run outside the drum's end caps and inside the wheels.
     plate_y = 0.5 * cfg.drum_width + cfg.scoop_thickness + 0.02
     for end, direction in (("front", 1.0), ("rear", -1.0)):
         turned = direction < 0.0
-        pivot = (direction * 0.5 * cfg.chassis_size[0], 0.0, cfg.arm_height)
+        pivot = (direction * 0.5 * length, 0.0, cfg.arm_height)
         arm = body(f"arm_{end}", pivot, cfg.arm_mass, turned)
         for side, y in (("left", plate_y), ("right", -plate_y)):
-            box(arm, f"plate_{side}", (cfg.arm_length, 0.02, 0.05), (0.5 * cfg.arm_length, y, 0.0), grey)
+            box(arm, f"plate_{side}", (cfg.arm_length, 0.02, 0.05), (0.5 * cfg.arm_length, y, 0.0), aluminium)
+            # drawn only: the bearings at the two ends of the plate
+            disc(arm, f"shoulder_{side}", 0.045, 0.03, (0.0, y, 0.0), steel)
+            disc(arm, f"wrist_{side}", 0.045, 0.03, (cfg.arm_length, y, 0.0), steel)
         hinge(f"arm_{end}", chassis, arm, pivot, turned)
 
         axis = (pivot[0] + direction * cfg.arm_length, 0.0, cfg.arm_height)
         drum = body(f"drum_{end}", axis, cfg.drum_mass, turned)
         for side, y in (("left", 1.0), ("right", -1.0)):
             cap_y = y * 0.5 * (cfg.drum_width + cfg.scoop_thickness)
-            disc(drum, f"cap_{side}", cfg.drum_radius, cfg.scoop_thickness, (0.0, cap_y, 0.0), orange)
+            cylinder(drum, f"cap_{side}", cfg.drum_radius, cfg.scoop_thickness, (0.0, cap_y, 0.0), paint)
         for scoop in range(cfg.scoop_count):
             points = []
             for segment in range(cfg.scoop_segments + 1):
@@ -208,13 +296,13 @@ def _author_rover(usd_path: str, cfg: BucketDrumRoverCfg) -> None:
                 radius = cfg.drum_radius - (cfg.drum_radius - cfg.scoop_inner_radius) * fraction
                 points.append((radius * math.cos(angle), -radius * math.sin(angle)))
             for segment, ((x0, z0), (x1, z1)) in enumerate(zip(points[:-1], points[1:])):
-                length = math.hypot(x1 - x0, z1 - z0) + cfg.scoop_thickness
                 box(
                     drum,
                     f"scoop_{scoop}_{segment}",
-                    (length, cfg.drum_width, cfg.scoop_thickness),
+                    (math.hypot(x1 - x0, z1 - z0) + cfg.scoop_thickness, cfg.drum_width, cfg.scoop_thickness),
                     (0.5 * (x0 + x1), 0.0, 0.5 * (z0 + z1)),
-                    orange,
+                    # the first plate of a scoop is its steel cutting edge
+                    steel if segment == 0 else paint,
                     pitch=math.atan2(-(z1 - z0), x1 - x0),
                 )
         hinge(f"drum_{end}", arm, drum, (cfg.arm_length, 0.0, 0.0))

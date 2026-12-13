@@ -27,7 +27,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab_tasks.utils import setup_preset_cli
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--cut", type=float, default=0.06, help="Depth the drums cut into the soil [m].")
+parser.add_argument("--cut", type=float, default=0.08, help="Depth the drums cut into the soil [m].")
 parser.add_argument("--drum_speed", type=float, default=2.0, help="Angular speed of the drums while digging [rad/s].")
 add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton_gl"])
@@ -36,12 +36,15 @@ args_cli, overrides = setup_preset_cli(parser)
 TASK = "IsaacContrib-Excavation-MPM-BucketDrumRover"
 DRIVE_SPEED = 0.3
 """Driving speed between the sites [m/s]."""
-DIG_SPEED = 0.05
-"""Driving speed while digging [m/s]."""
+DIG_SPEED = 0.15
+"""Speed of the wheel rims while digging [m/s]. The wheels slip against the drums' drag, and the rover advances
+at about a third of it."""
 RAISED_ARM_ANGLE = -math.radians(35.0)
 """Arm angle that holds the drums clear of the soil [rad]."""
 ARM_RATE = 0.5
-"""Fastest change of the arm angle [rad/s]."""
+"""Fastest change of the arm angle while the drums are off the soil [rad/s]."""
+CUT_RATE = 0.1
+"""Fastest change of the arm angle while the drums are lowered into the soil [rad/s]."""
 
 
 def main() -> None:
@@ -55,12 +58,18 @@ def main() -> None:
     phases = [
         ("settle", 1.0, 0.0, None, 0.0),
         ("drive to the dig site", 5.0, DRIVE_SPEED, None, 0.0),
-        ("dig", 15.0, DIG_SPEED, SOIL_DEPTH - args_cli.cut, args_cli.drum_speed),
+        ("dig", 18.0, DIG_SPEED, SOIL_DEPTH - args_cli.cut, args_cli.drum_speed),
         ("lift", 2.0, 0.0, None, 0.3),
         ("carry", 8.0, DRIVE_SPEED, None, 0.0),
         ("dump", 8.0, 0.0, None, -args_cli.drum_speed),
         ("drive back", 14.0, -DRIVE_SPEED, None, 0.0),
     ]
+
+    def arm_angle_for(ride_height: float, lowest: float) -> float:
+        """Return the arm angle [rad] that puts the drums' lowest point at a height over the ground [m]."""
+        drop = ride_height + ROVER.arm_height - (lowest + ROVER.drum_radius)
+        return math.asin(max(-1.0, min(1.0, drop / ROVER.arm_length)))
+
     env_cfg, _ = resolve_task_config(TASK, None, overrides=overrides)
     with launch_simulation(env_cfg, args_cli):
         import gymnasium as gym
@@ -79,12 +88,15 @@ def main() -> None:
                 if not base.sim.is_running():
                     break
                 position = robot.data.root_pos_w.torch[0]
-                target = RAISED_ARM_ANGLE
-                if drum_height is not None:
-                    # the arm angle that puts the drums' lowest point at the wanted height
-                    drop = float(position[2]) + ROVER.arm_height - (drum_height + ROVER.drum_radius)
-                    target = math.asin(max(-1.0, min(1.0, drop / ROVER.arm_length)))
-                arm_angle += max(-ARM_RATE * dt, min(ARM_RATE * dt, target - arm_angle))
+                if drum_height is None:
+                    target, rate = RAISED_ARM_ANGLE, ARM_RATE
+                    # the height the rover rides at, taken while its drums are off the soil
+                    ride_height = float(position[2])
+                else:
+                    # quickly down to the soil, then slowly into it, at the rate the drums cut
+                    target = arm_angle_for(ride_height, drum_height)
+                    rate = ARM_RATE if arm_angle < arm_angle_for(ride_height, SOIL_DEPTH) else CUT_RATE
+                arm_angle += max(-rate * dt, min(rate * dt, target - arm_angle))
                 action[:, 0:4] = speed / ROVER.wheel_radius
                 action[:, 4:6] = arm_angle
                 action[:, 6:8] = drum_speed
