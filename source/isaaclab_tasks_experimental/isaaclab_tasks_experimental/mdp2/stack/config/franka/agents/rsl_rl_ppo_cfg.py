@@ -52,7 +52,7 @@ class FrankaStackPPORunnerCfg(RslRlOnPolicyRunnerCfg):
 class FrankaStackCameraPPORunnerCfg(FrankaStackPPORunnerCfg):
     """Fine-tune a camera policy with a critic on the full state."""
 
-    max_iterations = 1500
+    max_iterations = 2000
     experiment_name = "stack_franka_camera"
     obs_groups = {"actor": ["policy", "image", "wrist_image"], "critic": ["critic"]}
     actor = RslRlCNNModelCfg(
