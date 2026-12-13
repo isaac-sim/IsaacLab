@@ -112,7 +112,7 @@ class TactileSensorsSceneCfg(InteractiveSceneCfg):
     # Robot with tactile sensor
     robot = ArticulationCfg(
         prim_path="{ENV_REGEX_NS}/Robot",
-        # The tactile sensor reads every environment's prims, so replicate them on the USD stage.
+        # The tactile RGB camera renders through OVRTX, which needs every environment's prims on the USD stage.
         cloning_contexts=("isaaclab.cloner:UsdReplicateContext",),
         spawn=sim_utils.UsdFileWithCompliantContactCfg(
             usd_path=f"{ISAACLAB_NUCLEUS_DIR}/TacSL/gelsight_r15_finger/gelsight_r15_finger.usd",
