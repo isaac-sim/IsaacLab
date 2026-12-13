@@ -1624,7 +1624,7 @@ ui = [
 
 [[package]]
 name = "isaaclab"
-version = "56.0.0"
+version = "57.0.0"
 source = { editable = "source/isaaclab" }
 
 [[package]]
@@ -2104,7 +2104,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-newton"
-version = "23.0.0"
+version = "23.0.1"
 source = { editable = "source/isaaclab_newton" }
 dependencies = [
     { name = "isaaclab" },
@@ -2201,7 +2201,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-visualizers"
-version = "5.0.1"
+version = "5.0.2"
 source = { editable = "source/isaaclab_visualizers" }
 dependencies = [
     { name = "isaaclab" },
