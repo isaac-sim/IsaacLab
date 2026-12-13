@@ -19,7 +19,7 @@ from newton.actuators import ActuatorControlBase, ComponentKind, register_actuat
 
 from isaaclab.actuators.actuator_bam_cfg import BAM_DRIVE_API
 
-from .bam_kernels import bam_delay_kernel, bam_friction_kernel, bam_motor_kernel, bam_state_reset_kernel
+from .bam_kernels import bam_drive_kernel, bam_state_reset_kernel
 
 
 class DriveBam(ActuatorControlBase):
@@ -289,7 +289,6 @@ class DriveBam(ActuatorControlBase):
         self.friction_budget = None
         self.effective_vin = None
         self.motor_torque = None
-        self._delayed_target: wp.array[float] | None = None
         self._next_state_arrays: dict[str, wp.array] = {}
 
     """
@@ -300,7 +299,6 @@ class DriveBam(ActuatorControlBase):
         self.friction_budget = wp.zeros(num_actuators, dtype=wp.float32, device=device)
         self.effective_vin = wp.zeros(num_actuators, dtype=wp.float32, device=device)
         self.motor_torque = wp.zeros(num_actuators, dtype=wp.float32, device=device)
-        self._delayed_target = wp.empty(num_actuators, dtype=wp.float32, device=device)
         self._next_state_arrays = {
             "prev_motor_torque": wp.zeros(num_actuators, dtype=wp.float32, device=device),
             "prev_applied_torque": wp.zeros(num_actuators, dtype=wp.float32, device=device),
@@ -372,7 +370,7 @@ class DriveBam(ActuatorControlBase):
         num_actuators = len(output)
         scratch = self._next_state_arrays
         wp.launch(
-            kernel=bam_delay_kernel,
+            kernel=bam_drive_kernel,
             dim=num_actuators,
             inputs=[
                 target_pos,
@@ -387,23 +385,8 @@ class DriveBam(ActuatorControlBase):
                 self.delay_hold_prob,
                 self.delay_update_period,
                 state.delay_rng_seed,
-            ],
-            outputs=[
-                self._delayed_target,
-                scratch["delay_ring"],
-                scratch["delay_lag"],
-                scratch["delay_fill"],
-                scratch["delay_step_count"],
-            ],
-            device=device,
-        )
-        wp.launch(
-            kernel=bam_motor_kernel,
-            dim=num_actuators,
-            inputs=[
                 positions,
                 velocities,
-                self._delayed_target,
                 pos_indices,
                 vel_indices,
                 self.backlash_pos_indices,
@@ -420,17 +403,6 @@ class DriveBam(ActuatorControlBase):
                 state.prev_motor_torque,
                 self.vin_min,
                 self.env_dof_stride,
-            ],
-            outputs=[self.motor_torque, self.effective_vin],
-            device=device,
-        )
-        wp.launch(
-            kernel=bam_friction_kernel,
-            dim=num_actuators,
-            inputs=[
-                velocities,
-                vel_indices,
-                self.motor_torque,
                 self.external_torque,
                 self.friction_scale,
                 self.friction_base,
@@ -450,6 +422,12 @@ class DriveBam(ActuatorControlBase):
                 self.quadratic,
             ],
             outputs=[
+                scratch["delay_ring"],
+                scratch["delay_lag"],
+                scratch["delay_fill"],
+                scratch["delay_step_count"],
+                self.motor_torque,
+                self.effective_vin,
                 output,
                 self.friction_budget,
                 scratch["prev_motor_torque"],

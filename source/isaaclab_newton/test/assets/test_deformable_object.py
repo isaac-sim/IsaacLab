@@ -17,6 +17,7 @@ import pytest
 import torch
 import warp as wp
 from flaky import flaky
+from isaaclab_newton.assets.deformable_object.kernels import particle_mean
 from isaaclab_newton.sim.spawners.materials import (
     NewtonDeformableBodyMaterialCfg,
     NewtonSurfaceDeformableBodyMaterialCfg,
@@ -602,3 +603,14 @@ def test_multiple_deformable_assets_do_not_alias(sim):
         asset.write_data_to_sim()
         np.testing.assert_array_equal(model.particle_inv_mass.numpy(), default_inv_mass)
         np.testing.assert_array_equal(model.particle_flags.numpy(), default_flags)
+
+
+@pytest.mark.parametrize("count", [17, 65, 517])
+def test_particle_mean(count):
+    """Each object includes its final partial group of particles in the mean."""
+    values = torch.arange(3 * (count + 1) * 3, dtype=torch.float32, device="cuda:0").reshape(3, count + 1, 3)
+    values[:, -1] *= -10.0
+    means = wp.empty(3, dtype=wp.vec3, device="cuda:0")
+    offsets = wp.array([1, count + 2, 2 * count + 3], dtype=wp.int32, device="cuda:0")
+    particle_mean(wp.from_torch(values.view(-1, 3), dtype=wp.vec3), offsets, count, means)
+    torch.testing.assert_close(wp.to_torch(means), values[:, 1:].mean(dim=1))

@@ -13,7 +13,7 @@ from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_newton.physics import NewtonManager
 
-from .kernels import compute_mean_vec3f_over_vertices, compute_nodal_state_w, gather_particles, vec6f
+from .kernels import gather_particle_state, gather_particles, particle_mean, vec6f
 
 
 class DeformableObjectData(BaseDeformableObjectData):
@@ -124,10 +124,11 @@ class DeformableObjectData(BaseDeformableObjectData):
         Shape is (num_instances, particles_per_body) vec6f.
         """
         if self._nodal_state_w.timestamp < self._sim_timestamp:
+            state = self._backend_manager.backend.state_0
             wp.launch(
-                compute_nodal_state_w,
+                gather_particle_state,
                 dim=(self._num_instances, self._particles_per_body),
-                inputs=[self.nodal_pos_w.warp, self.nodal_vel_w.warp],
+                inputs=[state.particle_q, state.particle_qd, self._particle_offsets],
                 outputs=[self._nodal_state_w.data],
                 device=self.device,
             )
@@ -145,12 +146,11 @@ class DeformableObjectData(BaseDeformableObjectData):
         This quantity is computed as the mean of the nodal positions.
         """
         if self._root_pos_w.timestamp < self._sim_timestamp:
-            wp.launch(
-                compute_mean_vec3f_over_vertices,
-                dim=(self._num_instances,),
-                inputs=[self.nodal_pos_w.warp, self._particles_per_body],
-                outputs=[self._root_pos_w.data],
-                device=self.device,
+            particle_mean(
+                self._backend_manager.backend.state_0.particle_q,
+                self._particle_offsets,
+                self._particles_per_body,
+                self._root_pos_w.data,
             )
             self._root_pos_w.timestamp = self._sim_timestamp
         return self._root_pos_w_ta
@@ -162,12 +162,11 @@ class DeformableObjectData(BaseDeformableObjectData):
         This quantity is computed as the mean of the nodal velocities.
         """
         if self._root_vel_w.timestamp < self._sim_timestamp:
-            wp.launch(
-                compute_mean_vec3f_over_vertices,
-                dim=(self._num_instances,),
-                inputs=[self.nodal_vel_w.warp, self._particles_per_body],
-                outputs=[self._root_vel_w.data],
-                device=self.device,
+            particle_mean(
+                self._backend_manager.backend.state_0.particle_qd,
+                self._particle_offsets,
+                self._particles_per_body,
+                self._root_vel_w.data,
             )
             self._root_vel_w.timestamp = self._sim_timestamp
         return self._root_vel_w_ta
