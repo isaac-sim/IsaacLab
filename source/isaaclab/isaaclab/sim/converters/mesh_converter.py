@@ -68,6 +68,11 @@ class MeshConverter(AssetConverterBase):
         """
         super().__init__(cfg=cfg)
 
+    @property
+    def usd_instanceable_meshes_path(self) -> str:
+        """Keep the prototype private to this output, even when two inputs have the same name."""
+        return f"./Props/{os.path.basename(self.usd_file_name)}_meshes.usd"
+
     """
     Implementation specific methods.
     """
@@ -278,10 +283,8 @@ class MeshConverter(AssetConverterBase):
         """Write the base color image and connect its UV sampler to the preview surface."""
         stage = diffuse.GetPrim().GetStage()
         path = diffuse.GetPrim().GetPath().GetParentPath()
-        # Copy embedded and external textures beside the USD, namespaced by output USD stem so distinct
-        # conversions in one directory cannot overwrite each other.
-        output_stem = os.path.splitext(os.path.basename(self.usd_file_name))[0]
-        filename = f"./textures/{output_stem}_{index}.png"
+        # Keep the extension so model.usd and model.usda can share a directory.
+        filename = f"./textures/{os.path.basename(self.usd_file_name)}_{index}.png"
         os.makedirs(os.path.join(self.usd_dir, "textures"), exist_ok=True)
         image.convert("RGBA").save(os.path.join(self.usd_dir, filename))
         reader = UsdShade.Shader.Define(stage, f"{path}/UV")
