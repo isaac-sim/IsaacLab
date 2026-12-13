@@ -15,14 +15,14 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 import warp as wp
-from newton.actuators import ComponentKind, DriveBase, register_actuator_component
+from newton.actuators import ActuatorControlBase, ComponentKind, register_actuator_component
 
 from isaaclab.actuators.actuator_bam_cfg import BAM_DRIVE_API
 
 from .bam_kernels import bam_delay_kernel, bam_friction_kernel, bam_motor_kernel, bam_state_reset_kernel
 
 
-class DriveBam(DriveBase):
+class DriveBam(ActuatorControlBase):
     """BAM voltage-domain servo drive.
 
     Each step delays the position command, sags the supply, runs the firmware proportional
@@ -94,7 +94,7 @@ class DriveBam(DriveBase):
     """Motor torque of the last step, before friction [N.m], shape ``(N,)``."""
 
     @dataclass
-    class State(DriveBase.State):
+    class State(ActuatorControlBase.State):
         """Double-buffered per-DOF state of the BAM drive."""
 
         prev_motor_torque: wp.array[float] | None = None
@@ -279,7 +279,7 @@ class DriveBam(DriveBase):
         self.delay_hold_prob = delay_hold_prob
         self.delay_update_period = delay_update_period
         self.delay_seed = delay_seed
-        # Newton's selection API reads and writes per-DOF parameters by attribute name.
+        # Group parameter access reads and writes per-DOF parameters by attribute name.
         for name in self.PER_DOF_PARAMS:
             setattr(self, name, per_dof[name])
 
@@ -364,12 +364,12 @@ class DriveBam(DriveBase):
         vel_indices: wp.array[wp.uint32],
         target_pos_indices: wp.array[wp.uint32],
         target_vel_indices: wp.array[wp.uint32],
-        forces: wp.array[float],
+        output: wp.array[float],
         state: DriveBam.State,
         dt: float,
         device: wp.Device | None = None,
     ) -> None:
-        num_actuators = len(forces)
+        num_actuators = len(output)
         scratch = self._next_state_arrays
         wp.launch(
             kernel=bam_delay_kernel,
@@ -450,7 +450,7 @@ class DriveBam(DriveBase):
                 self.quadratic,
             ],
             outputs=[
-                forces,
+                output,
                 self.friction_budget,
                 scratch["prev_motor_torque"],
                 scratch["prev_applied_torque"],
@@ -466,4 +466,4 @@ class DriveBam(DriveBase):
         wp.copy(next_state.delay_rng_seed, current_state.delay_rng_seed)
 
 
-register_actuator_component(BAM_DRIVE_API, DriveBam, ComponentKind.DRIVE)
+register_actuator_component(BAM_DRIVE_API, DriveBam, ComponentKind.CONTROL)

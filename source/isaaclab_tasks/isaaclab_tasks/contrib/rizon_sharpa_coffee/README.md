@@ -10,9 +10,8 @@ uv run --extra ovrtx isaaclab demo rizon-sharpa-coffee
 The default is a dry Newton scene with a 4 mm grid and one visual grain
 per physical particle. Add `--water` for a filled cup, physical coffee-to-liquid
 conversion, conservative colour diffusion and stirring. The Newton visualizer starts in RTX
-by default (`--visualizer newton_rtx`). It and Kit load the same full kitchen presentation;
-use `--water --visualizer kit` for Kit. Both support `--backdrop studio` for the
-plain studio. Use `--visualizer newton_gl` for the lightweight OpenGL tabletop scene. `--visualizer none --headless`
+by default (`--visualizer newton_rtx`) and loads the full kitchen presentation;
+`--backdrop studio` selects the plain studio. Use `--visualizer newton_gl` for the lightweight OpenGL tabletop scene. `--visualizer none --headless`
 runs physics without presentation.
 Use `--help` for voxel, solver-rate and rendering options. Material properties,
 tool margins and solver iteration limits belong to `CoffeeDemoEnvCfg`.
@@ -53,26 +52,23 @@ anisotropy suppress sampling ridges while preserving the larger stirring waves.
 | `physics.py`, `dissolution.py`, `attachment.py` | Coupled physics, soluble coffee and tool mounting |
 | `scripted.py` | Scoop, pour and stir state machine |
 | `rendering.py` | Shared grain, colour and native liquid-surface state for Newton viewers |
-| `kit_rendering.py` | Optional Kit USD publication, loaded after app startup |
 
 Native Newton reconstructs and smooths the surface using bounded reusable
-storage. The rendering code adds the local coffee colour. Kit stays separate
-because its runtime cannot be imported during configuration. Its camera
-session-layer handling is local to this demo. The RTX visualizer publishes grains and liquid colours into the scene camera's
+storage. The rendering code adds the local coffee colour. The RTX visualizer publishes grains and liquid colours into the scene camera's
 shared renderer; Newton displays the completed image.
 
 The custom MPM solver retains its manager's USD configuration preparation and
 only specializes solver construction. Task-specific RTX material paths and updates
 belong to the camera product and are released with it.
-Kit and RTX use the same backdrop declared in the scene configuration.
-The scene owns its lights, geometry and lifetime. Both use the
+RTX uses the backdrop declared in the scene configuration.
+The scene owns its lights, geometry and lifetime. RTX uses the
 authored refracting water material, with local coffee colour driving optical
 absorption. GL uses its native textured surface.
 
 ## Assets and runtime
 
 Use Isaac Lab's uv environment, Newton and a CUDA-capable NVIDIA GPU. Standalone
-RTX needs the `ovrtx` extra; Kit needs an Isaac Sim runtime. Assets are loaded
+RTX needs the `ovrtx` extra. Assets are loaded
 through the existing USD spawner and asset resolver.
 
 The fixed bowl, shallow cup, spoon, table and prepared kitchen are supplied at
@@ -131,7 +127,6 @@ Install the recording and renderer extras for the selected viewer:
 ```bash
 uv run --extra ovrtx --extra video isaaclab demo rizon-sharpa-coffee --water --video
 uv run --extra ovrtx --extra video isaaclab demo rizon-sharpa-coffee --water --video --visualizer newton
-uv run --extra isaacsim --extra video isaaclab demo rizon-sharpa-coffee --water --video --visualizer kit
 ```
 
 The selected visualizer supplies the camera and resolution, including headless

@@ -135,7 +135,8 @@ def export_rsl_rl_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: R
         agent_cfg.load_checkpoint = args_cli.checkpoint
     if args_cli.experiment_name is not None:
         agent_cfg.experiment_name = args_cli.experiment_name
-    agent_cfg.device = args_cli.device
+    if args_cli.device is not None:
+        agent_cfg.device = args_cli.device
 
     env_cfg.scene.num_envs = 1
     # certain randomizations occur in the environment initialization so we set the seed here
@@ -157,8 +158,7 @@ def export_rsl_rl_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: R
         logger.info(f"Loading model checkpoint from: {resume_path}")
         runner = create_rsl_rl_runner(env, agent_cfg, inference=True)
         runner.load(resume_path, map_location=agent_cfg.device)
-        # Capture portable operators instead of device-specific fused inference kernels.
-        policy = runner.get_inference_policy(device="cpu")
+        policy = runner.get_inference_policy()
         from rsl_rl.models import SuperMimicActor
 
         motion_policy = isinstance(policy, SuperMimicActor)
@@ -187,6 +187,12 @@ def export_policy(env, policy, args_cli, env_cfg, save_path, required_obs_groups
     from leapp import annotate
 
     policy_node_name = prepare_export_env(env, args_cli, required_obs_groups=required_obs_groups)
+    # ONNX needs portable operators instead of device-specific fused inference kernels.
+    # TorchScript preserves device transfers, so capture on the environment's device.
+    # TODO: Simplify this device selection when the deprecated TorchScript exporters
+    # (jit-script and jit-trace) are removed.
+    policy_device = env.unwrapped.device if args_cli.export_method in ("jit-script", "jit-trace") else "cpu"
+    policy.to(policy_device)
     recurrent = is_actor_recurrent_policy(policy)
 
     with leapp_capture(args_cli, save_path=save_path, env_cfg=env_cfg) as num_steps:
@@ -197,14 +203,14 @@ def export_policy(env, policy, args_cli, env_cfg, save_path, required_obs_groups
                     actor_hidden = ensure_actor_hidden_state_initialized(
                         policy,
                         batch_size=env.num_envs,
-                        device="cpu",
+                        device=policy_device,
                         dtype=next(policy.parameters()).dtype,
                     )
                     registered_state = annotate.state_tensors(
                         policy_node_name, state_dict_from_actor_hidden(actor_hidden)
                     )
                     set_actor_hidden_state(policy, actor_hidden_from_registered(registered_state, actor_hidden))
-                actions = policy(obs.to("cpu"))
+                actions = policy(obs.to(policy_device))
                 if recurrent:
                     annotate.update_state(
                         policy_node_name, state_dict_from_actor_hidden(get_actor_hidden_state(policy))

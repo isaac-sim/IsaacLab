@@ -956,7 +956,7 @@ def _launchable_env_cfg(task_name: str, run: tuple[str | None, str | None, str |
             warnings.filterwarnings("ignore", message="Selecting '.*' runs on Isaac Sim")
             env_cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(env_cfg)
-        validate_launch(env_cfg, {"livestream": 0})
+        validate_launch(env_cfg)
     except ValueError:
         return None
     return env_cfg
@@ -977,7 +977,7 @@ def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str 
 
     Each physics and renderer preset, or leaving that axis to the config, is crossed with each domain
     preset in turn. Every combination is resolved, validated with the env config's own checks, and
-    checked with :func:`~isaaclab.app.validate_launch` for a headless launch without livestreaming. Combinations
+    checked with :func:`~isaaclab.app.validate_launch` for a headless launch. Combinations
     that resolve to the same config, such as ``physics=physx`` and the backend it selects, are
     reported once, by their most explicit spelling.
 

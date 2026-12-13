@@ -47,6 +47,7 @@ from .config import (
     Termination,
     TimeLimit,
     Tunable,
+    actions,
     commands,
     episode_length,
     group_settings,
@@ -54,6 +55,7 @@ from .config import (
     last_action,
     progress_field,
     quantities,
+    split_shares,
     step_dt,
     steps,
     term_state,
@@ -74,7 +76,7 @@ from .plan import (
     build_plan,
 )
 from .scene import SceneSchema
-from .terms import Implementation, Term, hook_arguments, keyword_names
+from .terms import ExternalTerm, Implementation, Term, hook_arguments, keyword_names
 
 
 @dataclass(frozen=True)
@@ -138,7 +140,7 @@ class ScheduleEntry:
         if isinstance(self.cfg, Quantity):
             return (FieldSelector(quantities.name, self.path[1], scene=False),)
         if isinstance(self.cfg, (Event, Action)):
-            return tuple(self.cfg.outputs.values())
+            return tuple(selector for selector in self.cfg.outputs.values() if not _names_action(selector))
         return ()
 
     @property
@@ -185,6 +187,7 @@ class CompileContext:
     staged: dict[str, bool] = field(default_factory=dict)  # Whether the uses of each task start during an episode
     renamed: dict[str, str] = field(default_factory=dict)  # Uses merged into others, see _share_across_stages
     compiled: set[tuple[str, ...]] = field(default_factory=set)  # Uses compiled early, for the actions that read them
+    supplied: dict[str, ScheduleEntry] = field(default_factory=dict)  # External actions by the action they give
 
 
 class MDPBuilder:
@@ -283,6 +286,15 @@ class MDPBuilder:
             full = f"{prefix}.{name}" if prefix else name
             entry_path = (kind, full) if group is None else (kind, group, full)
             slot = ".".join((*columns, name))
+            if isinstance(cfg, Action):
+                # The actions that an external action gives the columns of are those of its task, by their names.
+                outputs = {
+                    arg: replace(selector, field=".".join((*columns, selector.field)))
+                    if _names_action(selector)
+                    else selector
+                    for arg, selector in cfg.outputs.items()
+                }
+                cfg = replace(cfg, outputs=outputs)
             entry = ScheduleEntry(entry_path, _scoped(cfg, scope), slot, None if setup else stage, settings)
             self._add(_checked_observation(entry) if group is not None else entry)
 
@@ -481,6 +493,16 @@ class MDPBuilder:
             contexts.append(context)
             time_limits.add(time_limit)
         action_dim = _allocate_action_slots(contexts)
+        for context in contexts:
+            names = {op.slot for op in context.ops[Phase.ACTIONS]}
+            for op in context.ops[Phase.ACTIONS]:
+                supplies = op.supplies if isinstance(op, TermOp) else ()
+                unknown = [name for name in supplies if name not in names - {op.slot}]
+                if unknown:
+                    context.errors.append(
+                        f"{op.name}: gives the columns of {unknown}, which are no other actions of its task:"
+                        f" {sorted(names - {op.slot})}."
+                    )
         for index, ((schedule, tasks, worlds), context) in enumerate(zip(configs, contexts)):
             context.mdp_fields[last_action] = ArrayLayout(wp.float32, 2, {"actions": action_dim}, (action_dim,))
             self._compile_schedule(schedule, tasks if tracked else {}, context)
@@ -559,6 +581,10 @@ class MDPBuilder:
         mixed = {buffer.split("/")[0] for buffer in observation_layouts if "/" in buffer} & set(observation_dims)
         if mixed:
             errors.append(f"The world configs disagree on whether the groups {sorted(mixed)} are concatenated.")
+        tags = [op.record for op in ops[Phase.QUANTITIES] if op.record]
+        if len(set(tags)) < len(tags):
+            repeated = sorted({tag for tag in tags if tags.count(tag) > 1})
+            errors.append(f"Several recorded quantities log under {repeated}: give them distinct tags.")
         if errors:
             raise ValueError("Invalid MDP:\n  " + "\n  ".join(errors))
         subsets = {selector: ids for context in contexts for selector, ids in context.subsets.items()}
@@ -809,6 +835,9 @@ class MDPBuilder:
         # Check the use, and resolve the shapes of its output and state.
         implementation = _implementation(entry, context.backend, errors)
         outputs = cfg.outputs if isinstance(cfg, (Event, Action)) else {}
+        # An external action gives the columns of other actions, which are no fields: its worker writes them.
+        supplies = tuple(selector.field for selector in outputs.values() if _names_action(selector))
+        outputs = {arg: selector for arg, selector in outputs.items() if not _names_action(selector)}
         # A command writes its own field, which every hook gets as ``command``.
         command = {"command": entry.writes[0]} if isinstance(cfg, Command) else {}
         # An action gets its columns of the action as ``action``.
@@ -845,7 +874,7 @@ class MDPBuilder:
         if output_shape and isinstance(cfg, (Reward, Termination)):
             errors.append(f"{entry}: {type(cfg).__name__} outputs must have shape ('worlds',), got {output_shape}.")
         if isinstance(cfg, Action):
-            _check_action(entry, output_shape, errors)
+            _check_action(entry, output_shape, outputs, supplies, context.supplied, errors)
         dtype = wp.bool if isinstance(cfg, Termination) else term.dtype or wp.float32
         _check_output_type(entry, dtype, errors)
         # State without the world dimension is one buffer for every world.
@@ -955,14 +984,18 @@ class MDPBuilder:
                 observation=observation,
                 timer=timer,
                 random=term.random,
-                capturable=term.capturable,
+                # Hooks that call scene entities write to the solver like the scene's commit.
+                capturable=term.capturable and (self.schema.capturable_commit or not entities),
                 torch_hooks=context.backend is Backend.WARP and implementation is term.torch,
                 init=term.init,
+                init_after_startup=term.init_after_startup,
                 commit=cfg.commit if isinstance(cfg, Event) else False,
                 start=isinstance(cfg, Event) and cfg.mode is EventMode.START,
-                record=isinstance(cfg, Quantity) and cfg.record,
+                record=_record_tag(cfg, str(entry)),
                 columns=columns,
                 slot=(entry.name or entry.path[-1]) if isinstance(cfg, Action) else "",
+                external=term if isinstance(term, ExternalTerm) else None,
+                supplies=supplies,
                 rate=cfg.rate if isinstance(cfg, Action) else ActionRate.PHYSICS,
                 labels=labels,
                 stage=entry.stage,
@@ -1139,6 +1172,14 @@ def _checked_observation(entry: ScheduleEntry) -> ScheduleEntry:
     return entry
 
 
+def _record_tag(cfg: TermCfg, name: str) -> str | None:
+    """Return the tag that a use logs under, ``Metrics/<name>`` for a recorded quantity without one, None if it does
+    not record."""
+    if not isinstance(cfg, Quantity) or not cfg.record:
+        return None
+    return cfg.record if isinstance(cfg.record, str) else f"Metrics/{name.split('.', 1)[1]}"
+
+
 def _check_event(entry: ScheduleEntry, errors: list[str]) -> None:
     """Record why an event cannot be compiled: its interval or its commit."""
     cfg = entry.cfg
@@ -1148,17 +1189,44 @@ def _check_event(entry: ScheduleEntry, errors: list[str]) -> None:
         errors.append(f"{entry}: only reset and start events can ask for a commit.")
 
 
-def _check_action(entry: ScheduleEntry, output_shape: tuple[int, ...] | None, errors: list[str]) -> None:
-    """Record why an action term cannot be compiled: its shape or its hooks.
+def _names_action(selector: object) -> bool:
+    """Return whether a selector names the columns of an action, see :data:`~.config.actions`."""
+    return isinstance(selector, FieldSelector) and not selector.scene and selector.entity == actions.name
+
+
+def _check_action(
+    entry: ScheduleEntry,
+    output_shape: tuple[int, ...] | None,
+    outputs: Mapping[str, FieldSelector | Entity],
+    supplies: tuple[str, ...],
+    supplied: dict[str, ScheduleEntry],
+    errors: list[str],
+) -> None:
+    """Record why an action term cannot be compiled: its shape, its hooks, or what it writes. ``supplied`` holds the
+    external actions compiled so far by the action whose columns each gives; a second one for an action is rejected.
 
     Actions write their fields in schedule order, so an action term may write elements of a field that other actions
-    also write, such as other joints of a joint target.
+    also write, such as other joints of a joint target. An external action writes no field: it gives the columns of
+    the actions that its outputs name.
     """
     term = entry.cfg.term
-    if term.random or term.init is not None:
-        errors.append(f"{entry}: action terms cannot be random or have an init hook.")
+    if term.random:
+        # Actions apply before every physics step, which would draw from the stream as often; a value drawn per
+        # episode, such as a delay, is a command.
+        errors.append(f"{entry}: action terms cannot be random; draw per-episode values with a command.")
     if output_shape is not None and len(output_shape) != 1:
         errors.append(f"{entry}: an action's shape is ('worlds', columns), got {term.shape}.")
+    if isinstance(term, ExternalTerm) and (output_shape != (0,) or outputs or not supplies):
+        errors.append(
+            f"{entry}: an external action takes no columns of its own, shape=('worlds', 0), and gives those of the"
+            " actions that its outputs name, such as mdp2.actions.arm."
+        )
+    elif supplies and not isinstance(term, ExternalTerm):
+        errors.append(f"{entry}: only an ExternalTerm gives the columns of other actions, {supplies}.")
+    for name in supplies:
+        other = supplied.setdefault(name, entry)
+        if other is not entry:
+            errors.append(f"{entry}: the external action {other} already gives the columns of action '{name}'.")
 
 
 def _check_output_type(entry: ScheduleEntry, dtype: type, errors: list[str]) -> None:
@@ -1480,18 +1548,10 @@ def _expand(task: TaskCfg, num_worlds: int) -> list[tuple[TaskCfg, int]]:
     the same worlds: a world runs, of each, the subtask of its share.
     """
     if task.mode is TaskMode.SPLIT:
-        names = list(task.subtasks)
-        if not names:
-            raise ValueError("A split needs at least one subtask.")
-        shares = task.worlds
-        if shares is None:
-            shares = {name: num_worlds // len(names) + (k < num_worlds % len(names)) for k, name in enumerate(names)}
-        if set(shares) != set(names) or sum(shares.values()) != num_worlds:
-            raise ValueError(f"A split must give its subtasks {names} all of its {num_worlds} worlds, got {shares}.")
         return [
-            (replace(task, subtasks={name: subtask}, worlds=None), count)
-            for name in names
-            for subtask, count in _expand(task.subtasks[name], shares[name])
+            (replace(alone, subtasks={name: subtask}), count)
+            for name, (alone, share) in split_shares(task, num_worlds).items()
+            for subtask, count in _expand(alone.subtasks[name], share)
         ]
 
     variants = {name: _expand(subtask, num_worlds) for name, subtask in task.subtasks.items()}

@@ -58,7 +58,7 @@ import isaaclab.sim as sim_utils
 
 def main():
     sim_dt = 1.0 / 120.0
-    sim_cfg = sim_utils.SimulationCfg(dt=sim_dt, device=args_cli.device, physics=PhysxCfg())
+    sim_cfg = sim_utils.SimulationCfg(dt=sim_dt, physics=PhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
 
@@ -66,7 +66,7 @@ def main():
             history_length=args_cli.history_length,
             num_envs=args_cli.num_envs,
         )
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

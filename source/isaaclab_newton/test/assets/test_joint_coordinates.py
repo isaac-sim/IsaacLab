@@ -83,6 +83,10 @@ def test_identity_quaternion_gathers_to_zero_rotation_vector(sign: float) -> Non
     np.testing.assert_array_equal(out.numpy()[0, ball_dof : ball_dof + 3], [0.0, 0.0, 0.0])
 
 
+class _WeakNamespace(SimpleNamespace):
+    """A namespace that, like an articulation, its actuator control can reference weakly."""
+
+
 @pytest.mark.parametrize("ball_joint", [False, True])
 def test_joint_commands_preserve_coordinate_layout(ball_joint):
     """DOF commands reach native coordinate targets without touching either world's free root."""
@@ -131,11 +135,18 @@ def test_joint_commands_preserve_coordinate_layout(ball_joint):
         _joint_vel_target_sim=wp.zeros((2, num_dofs), device="cpu"),
         _joint_effort_target_sim=wp.zeros((2, num_dofs), device="cpu"),
     )
-    articulation = SimpleNamespace(
+    articulation = _WeakNamespace(
         data=data, _backend_manager=backend_manager, _ALL_ENV_MASK=wp.array([True, True], dtype=wp.bool, device="cpu")
     )
-    NewtonActuatorControl(articulation).submit_commands(collection)
+    actuator = NewtonActuatorControl(articulation)
+    actuator.submit_commands(collection)
     np.testing.assert_allclose(control.joint_target_q.numpy().reshape(2, -1), expected, atol=1e-6)
+
+    # Effort-only commands must leave externally written position targets alone.
+    collection.has_implicit_actuators = False
+    control.joint_target_q.numpy().reshape(2, -1)[:, -1] = 0.75
+    actuator.submit_commands(collection)
+    np.testing.assert_array_equal(control.joint_target_q.numpy().reshape(2, -1)[:, -1], 0.75)
 
 
 def test_map_is_inert_without_ball_joints() -> None:

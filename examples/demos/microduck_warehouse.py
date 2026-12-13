@@ -93,7 +93,6 @@ class WarehouseDemoCfg(ManagerBasedEnvCfg):
     actions = {}
     observations = {}
     events = None
-    ui_window_class_type = None
     scene: WarehouseSceneCfg = WarehouseSceneCfg(num_envs=1, env_spacing=0.0)
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
         physics=NewtonCfg(solver_cfg=XPBDSolverCfg(), use_cuda_graph=False, load_visual_shapes=True),
@@ -141,7 +140,7 @@ def main() -> None:
             camera.CreateExposureTimeAttr(0.02)
             camera.CreateExposureIsoAttr(cfg.camera_exposure_iso)
         sim = sim_utils.SimulationContext(cfg.sim)
-        scene = instantiate(cfg.scene)
+        scene = instantiate(cfg.scene, sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         frame = 0

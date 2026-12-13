@@ -30,7 +30,14 @@ __all__ = [
     "randomize_rigid_body_material",
     "reset_joints",
     "reset_root_state_uniform",
+    "ang_vel_z_command_error",
+    "below",
+    "episode_mean",
+    "lin_vel_xy_command_error",
+    "reached",
+    "survival",
     "StateGenerator",
+    "FromSources",
     "FromTask",
     "FromFile",
     "FromTensors",
@@ -116,8 +123,10 @@ from .events import (
     reset_joints,
     reset_root_state_uniform,
 )
+from .metrics import ang_vel_z_command_error, below, episode_mean, lin_vel_xy_command_error, reached, survival
 from .reset_states import (
     StateGenerator,
+    FromSources,
     FromTask,
     FromFile,
     FromTensors,

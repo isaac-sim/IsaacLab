@@ -18,7 +18,6 @@ from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, Ne
 from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
 from isaaclab_newton.sim.schemas import MujocoJointCfg, NewtonCollisionCfg
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg
-from isaaclab_visualizers.kit import KitBackendCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
@@ -391,7 +390,6 @@ class UR10ParticlePushSceneCfg(InteractiveSceneCfg):
         prim_path="/World/GroundPlane",
         init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, -1.05)),
         spawn=sim_utils.GroundPlaneCfg(),
-        collision_group=-1,
     )
     light = AssetBaseCfg(
         prim_path="/World/Light",
@@ -619,7 +617,7 @@ class UR10ParticlePushEnvCfg(ManagerBasedRLEnvCfg):
         visualizer_cfgs=VisualizerCfg(
             eye=(1.7, 1.5, 1.0),
             lookat=(0.55, 0.0, 0.0),
-            backend=MultiBackendVisualizerCfg(kit=KitBackendCfg(origin_type="env", origin_env_index=0)),
+            backend=MultiBackendVisualizerCfg(),
             cameras=[TrackingCameraCfg(eye=(1.7, 1.5, 1.0), lookat=(0.55, 0.0, 0.0))],
         ),
     )

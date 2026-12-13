@@ -14,8 +14,6 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_visualizers.kit.kit_visualizer import KitVisualizer
-from isaaclab_visualizers.kit.kit_visualizer_cfg import KitBackendCfg
 from isaaclab_visualizers.newton.newton_visualizer_cfg import NewtonGLBackendCfg
 
 if importlib.util.find_spec("rerun") is not None:
@@ -65,35 +63,14 @@ def sim():
     sim_utils.close_stage()
 
 
-class _FakeMarkerVisualizer:
-    def __init__(self, *, enable_markers: bool = True, pumps_app_update: bool = False):
-        self.cfg = type("Cfg", (), {"enable_markers": enable_markers})()
-        self._pumps_app_update = pumps_app_update
-
-    def supports_markers(self):
-        return True
-
-    def pumps_app_update(self):
-        return self._pumps_app_update
-
-    def stop(self):
-        pass
-
-    def close(self):
-        pass
-
-
 @pytest.mark.parametrize(
-    ("has_gui", "rtx_sensors", "xr_enabled", "has_offscreen_render", "visualizers", "expected_backends"),
+    ("has_gui", "rtx_sensors", "has_offscreen_render", "visualizers", "expected_backends"),
     [
-        (True, False, False, False, [], ["kit"]),
-        (False, True, False, False, [], ["kit"]),
-        (False, False, True, False, [], ["kit"]),
-        (False, False, False, True, [], ["kit"]),
-        (False, False, False, False, [], []),
-        (False, False, False, False, [KitVisualizer(VisualizerCfg(backend=KitBackendCfg()))], ["kit"]),
+        (True, False, False, [], ["kit"]),
+        (False, True, False, [], ["kit"]),
+        (False, False, True, [], ["kit"]),
+        (False, False, False, [], []),
         (
-            False,
             False,
             False,
             False,
@@ -104,7 +81,6 @@ class _FakeMarkerVisualizer:
             False,
             False,
             False,
-            False,
             [rerun_visualizer.RerunVisualizer(VisualizerCfg(backend=RerunBackendCfg()))]
             if rerun_visualizer is not None
             else [],
@@ -112,7 +88,6 @@ class _FakeMarkerVisualizer:
             marks=pytest.mark.skipif(rerun_visualizer is None, reason="requires rerun"),
         ),
         pytest.param(
-            False,
             False,
             False,
             False,
@@ -128,7 +103,6 @@ def test_marker_backend_selection(
     monkeypatch,
     has_gui: bool,
     rtx_sensors: bool,
-    xr_enabled: bool,
     has_offscreen_render: bool,
     visualizers: list,
     expected_backends: list[str],
@@ -139,12 +113,12 @@ def test_marker_backend_selection(
     would still spin up the Kit/USD marker backend (because it also makes ``sim.is_rendering``
     true), leaving raw USD marker writes undigested by Fabric. That desynced the point-instancer
     prototype table and crashed the next PhysX GPU step. The ``newton``-only case below
-    (``rtx_sensors``/``xr_enabled``/``has_gui``/``has_offscreen_render`` all False) must select
+    (``rtx_sensors``/``has_gui``/``has_offscreen_render`` all False) must select
     only the ``newton`` backend, never ``kit``.
     """
     marker = object.__new__(VisualizationMarkers)
     marker._backends = []
-    settings = {"/isaaclab/render/rtx_sensors": rtx_sensors, "/isaaclab/xr/enabled": xr_enabled}
+    settings = {"/isaaclab/render/rtx_sensors": rtx_sensors}
     fake_sim = type(
         "FakeSim",
         (),
@@ -378,7 +352,7 @@ def test_visualization_skips_updates_when_invisible(sim):
 
 def test_newton_marker_backend_registers_and_updates_state_without_frame_capture(sim):
     """Newton marker backend state should be registered and ready for Newton-family viewers."""
-    sim._visualizers.append(_FakeMarkerVisualizer(pumps_app_update=False))
+    sim._visualizers.append(newton_visualizer.NewtonGLVisualizer(VisualizerCfg(backend=NewtonGLBackendCfg())))
     config = clone(POSITION_GOAL_MARKER_CFG)
     config.prim_path = "/World/Visuals/newton_marker_state"
     test_marker = VisualizationMarkers(config)
@@ -493,9 +467,9 @@ def test_visualizer_step_renders_markers_and_closes_frame(monkeypatch, caplog, m
         assert "Marker rendering failed; continuing body updates" in caplog.text
 
 
-def test_newton_marker_mesh_registration_is_per_viewer(monkeypatch: pytest.MonkeyPatch):
-    marker = object.__new__(newton_markers.NewtonVisualizationMarkers)
-    marker._registered_meshes = set()
+def test_newton_marker_mesh_registration_is_per_viewer_model(monkeypatch: pytest.MonkeyPatch):
+    """Meshes register once per viewer and again after set_model() discards the previous model's meshes."""
+    marker = newton_markers.NewtonVisualizationMarkers(VisualizationMarkersCfg(prim_path="/Visuals/marker", markers={}))
 
     class _FakeMesh:
         vertices = np.zeros((1, 3), dtype=np.float32)
@@ -507,6 +481,7 @@ def test_newton_marker_mesh_registration_is_per_viewer(monkeypatch: pytest.Monke
         device = "cpu"
 
         def __init__(self):
+            self.model = _FakeNewtonModel()
             self.meshes = []
 
         def log_mesh(self, name, vertices, indices, **kwargs):
@@ -524,6 +499,12 @@ def test_newton_marker_mesh_registration_is_per_viewer(monkeypatch: pytest.Monke
 
     assert len(viewer_a.meshes) == 1
     assert len(viewer_b.meshes) == 1
+
+    # a hard reset rebinds the viewer to a new model, whose mesh store no longer holds the marker mesh
+    viewer_a.model = _FakeNewtonModel()
+    marker._ensure_mesh_registered(viewer_a, "/Visuals/marker/meshes/arrow", spec)
+
+    assert len(viewer_a.meshes) == 2
 
 
 class _FakeNewtonMarkerMesh:
@@ -546,8 +527,13 @@ _NEWTON_MARKER_SPECS = {
 }
 
 
+class _FakeNewtonModel:
+    """Weak-referenceable stand-in for the model a Newton viewer is bound to."""
+
+
 class _FakeNewtonMarkerViewer:
     def __init__(self, world_offsets):
+        self.model = _FakeNewtonModel()
         self.world_offsets = world_offsets
         self.device = world_offsets.device
         self.meshes = []

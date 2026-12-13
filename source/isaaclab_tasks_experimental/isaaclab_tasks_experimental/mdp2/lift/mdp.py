@@ -11,6 +11,9 @@ fingertip sensor, the normal forces of each fingertip against the object.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+import numpy as np
 import torch
 import warp as wp
 from isaaclab_experimental.mdp2 import State, Term, TermContext
@@ -19,7 +22,8 @@ import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.utils import math as math_utils
 
-from .point_cloud import sample_object_point_cloud
+if TYPE_CHECKING:
+    from isaaclab.assets import RigidObject
 
 # Contacts.
 
@@ -180,15 +184,17 @@ def _object_ee_distance(
     finger_force: wp.array(dtype=float),
     std: float,
     contact_threshold: float,
+    offset: wp.vec3f,
+    no_contact_scale: float,
 ) -> float:
     object_position = wp.transform_get_translation(object_pose_w[world])
     distance = float(0.0)
     for k in range(body_ids.shape[0]):
-        body_position = wp.transform_get_translation(body_link_pose_w[world, body_ids[k]])
+        body_position = wp.transform_point(body_link_pose_w[world, body_ids[k]], offset)
         distance = wp.max(distance, wp.length(body_position - object_position))
 
     grasped = _grasped(world, thumb_force, finger_force, contact_threshold)
-    return (1.0 - wp.tanh(distance / std)) * wp.where(grasped, 1.0, 0.1)
+    return (1.0 - wp.tanh(distance / std)) * wp.where(grasped, 1.0, no_contact_scale)
 
 
 def _object_ee_distance_torch(
@@ -200,16 +206,26 @@ def _object_ee_distance_torch(
     *,
     std: float,
     contact_threshold: float,
+    offset: tuple[float, float, float],
+    no_contact_scale: float,
 ) -> torch.Tensor:
-    distance = (body_link_pose_w[:, body_ids, :3] - object_pose_w[:, None, :3]).norm(dim=-1).amax(dim=-1)
+    body = body_link_pose_w[:, body_ids]
+    # Per axis from host floats: a host copy cannot be captured in a CUDA graph.
+    offsets = torch.empty_like(body[..., :3])
+    for axis, value in enumerate(offset):
+        offsets[..., axis] = value
+    points = body[..., :3] + math_utils.quat_apply(body[..., 3:7], offsets)
+    distance = (points - object_pose_w[:, None, :3]).norm(dim=-1).amax(dim=-1)
     grasped = _grasped_torch(thumb_force, finger_force, contact_threshold)
-    return (1.0 - torch.tanh(distance / std)) * torch.where(grasped, 1.0, 0.1)
+    return (1.0 - torch.tanh(distance / std)) * torch.where(grasped, 1.0, no_contact_scale)
 
 
 object_ee_distance = Term(torch=_object_ee_distance_torch, warp=_object_ee_distance)
 """``1 - tanh(d / std)`` of the largest distance ``d`` from the ``body_ids`` bodies to the object.
 
-Scaled by 0.1 unless the object is grasped with forces above ``contact_threshold``.
+Distances are measured from ``offset`` in each body's frame, such as the point between the jaws of a gripper whose
+body origin is far from it, and scaled by ``no_contact_scale`` unless the object is grasped with forces above
+``contact_threshold``.
 """
 
 
@@ -395,23 +411,27 @@ The bounds move from ``in_bound_range`` to ``final_in_bound_range`` with a curri
 
 
 @wp.func
-def _object_quat_b(
+def _object_pose_b(
     world: int,
     element: int,
     root_link_pose_w: wp.array(dtype=wp.transformf),
     object_pose_w: wp.array(dtype=wp.transformf),
 ) -> float:
-    robot = wp.transform_get_rotation(root_link_pose_w[world])
-    quat = wp.quat_inverse(robot) * wp.transform_get_rotation(object_pose_w[world])
-    return quat[element]
+    pose = wp.transform_inverse(root_link_pose_w[world]) * object_pose_w[world]
+    if element < 3:
+        return wp.transform_get_translation(pose)[element]
+    return wp.transform_get_rotation(pose)[element - 3]
 
 
-def _object_quat_b_torch(root_link_pose_w: torch.Tensor, object_pose_w: torch.Tensor) -> torch.Tensor:
-    return math_utils.quat_mul(math_utils.quat_inv(root_link_pose_w[:, 3:7]), object_pose_w[:, 3:7])
+def _object_pose_b_torch(root_link_pose_w: torch.Tensor, object_pose_w: torch.Tensor) -> torch.Tensor:
+    position, quat = math_utils.subtract_frame_transforms(
+        root_link_pose_w[:, :3], root_link_pose_w[:, 3:7], object_pose_w[:, :3], object_pose_w[:, 3:7]
+    )
+    return torch.cat([position, quat], dim=-1)
 
 
-object_quat_b = Term(torch=_object_quat_b_torch, warp=_object_quat_b, shape=("worlds", 4))
-"""Orientation of the object in the robot's root frame."""
+object_pose_b = Term(torch=_object_pose_b_torch, warp=_object_pose_b, shape=("worlds", 7))
+"""Pose ``(x, y, z, qx, qy, qz, qw)`` of the object in the robot's root frame."""
 
 
 @wp.func
@@ -546,181 +566,76 @@ curriculum_gravity = Term(torch=_curriculum_gravity_torch, warp=_curriculum_grav
 ``progress`` input, like MDP1's ``randomize_physics_scene_gravity`` with its range moved by the curriculum."""
 
 
-# Candidate start states, which only the prefill of the reset bank runs, on the Warp backend.
+# Point clouds, sampled once in each object's frame.
 
 
-@wp.func
-def _reset_to_target(
-    world: int,
-    object_pose_w: wp.array(dtype=wp.transformf),
-    object_vel_w: wp.array(dtype=wp.spatial_vectorf),
-    body_link_pose_w: wp.array2d(dtype=wp.transformf),
-    body_ids: wp.array(dtype=wp.int32),
-    position_range: wp.types.matrix(shape=(3, 2), dtype=wp.float32),
-    probability: float,
-    rng: wp.int32,
-):
-    if wp.randf(wp.rand_init(rng, 0)) >= probability:
-        return
+def sample_object_point_cloud(asset: RigidObject, num_points: int) -> torch.Tensor:
+    """Return ``num_points`` surface points of the object of each world, ``(num_worlds, num_points, 3)``.
 
-    offset = wp.vec3f()
-    for axis in range(3):
-        offset[axis] = wp.randf(wp.rand_init(rng, 1 + axis), position_range[axis, 0], position_range[axis, 1])
+    Each object that a multi-asset spawner can choose is sampled once: area-weighted surface samples, twice as many
+    as needed, thinned by farthest point sampling. Worlds that spawned the same object get the same points.
+    """
+    import trimesh  # noqa: PLC0415
 
-    # A uniformly random orientation, from three uniform samples.
-    u = wp.randf(wp.rand_init(rng, 4))
-    a = 2.0 * wp.pi * wp.randf(wp.rand_init(rng, 5))
-    b = 2.0 * wp.pi * wp.randf(wp.rand_init(rng, 6))
-    orientation = wp.quatf(
-        wp.sqrt(1.0 - u) * wp.sin(a), wp.sqrt(1.0 - u) * wp.cos(a), wp.sqrt(u) * wp.sin(b), wp.sqrt(u) * wp.cos(b)
+    from pxr import UsdGeom  # noqa: PLC0415
+
+    from isaaclab.utils.mesh import (  # noqa: PLC0415
+        PRIMITIVE_MESH_TYPES,
+        create_trimesh_from_geom_mesh,
+        create_trimesh_from_geom_shape,
     )
 
-    position = wp.transform_point(body_link_pose_w[world, body_ids[0]], offset)
-    object_pose_w[world] = wp.transformf(position, orientation)
-    object_vel_w[world] = wp.spatial_vectorf()
-
-
-reset_to_target = Term(warp=_reset_to_target, random=True)
-"""Place the object at rest on the first of the ``body_ids`` bodies, in a share ``probability`` of the worlds.
-
-Its position is the body's plus a uniform offset from ``position_range`` in the body's frame, and its orientation is
-uniformly random. The event must ask for a commit, to read the body pose that the joint reset gave. Draws that
-penetrate the hand are for the reset bank's criteria to reject.
-"""
-
-
-@wp.func
-def _reset_joints_shared_offset(
-    world: int,
-    joint_pos: wp.array2d(dtype=float),
-    joint_vel: wp.array2d(dtype=float),
-    default_joint_pos: wp.array2d(dtype=float),
-    soft_joint_pos_limits: wp.array2d(dtype=wp.vec2f),
-    joint_ids: wp.array(dtype=wp.int32),
-    position_range: wp.vec2f,
-    rng: wp.int32,
-):
-    offset = wp.randf(wp.rand_init(rng, 0), position_range[0], position_range[1])
-    for k in range(joint_ids.shape[0]):
-        j = joint_ids[k]
-        limits = soft_joint_pos_limits[world, j]
-        joint_pos[world, j] = wp.clamp(default_joint_pos[world, j] + offset, limits[0], limits[1])
-        joint_vel[world, j] = 0.0
-
-
-reset_joints_shared_offset = Term(warp=_reset_joints_shared_offset, random=True)
-"""Set the ``joint_ids`` joints at rest at their defaults plus one offset drawn from ``position_range`` per world,
-within the soft limits, like MDP1's: coupled joints, such as the fingers of a parallel gripper, stay consistent."""
-
-
-def _grasp_geometry(shape: sim_utils.SpawnerCfg) -> tuple:
-    """Identify a shape by its geometry, independently of mesh authoring and prototype order."""
-    if isinstance(shape, (sim_utils.CuboidCfg, sim_utils.MeshCuboidCfg)):
-        return ("cuboid", *shape.size)
-    if isinstance(shape, (sim_utils.SphereCfg, sim_utils.MeshSphereCfg)):
-        return ("sphere", shape.radius)
-    if isinstance(shape, (sim_utils.CapsuleCfg, sim_utils.MeshCapsuleCfg)):
-        return ("capsule", shape.radius, shape.height, shape.axis)
-    raise ValueError(f"reset_to_grasp does not support shape {type(shape).__name__}.")
-
-
-def _init_grasps(ctx: TermContext, *, grasps: tuple, **params) -> None:
-    """Store the pre-grasp of the object that each world spawned: its finger opening and its orientation."""
-    by_geometry = {_grasp_geometry(shape): (opening, orientation) for shape, opening, orientation in grasps}
-    if len(by_geometry) != len(grasps):
-        raise ValueError("reset_to_grasp needs one pre-grasp per object geometry.")
-    asset = ctx.entity("object_pose_w")
+    points = torch.zeros(asset.num_instances, num_points, 3, device=asset.device)
+    stage = sim_utils.get_current_stage()
+    xform_cache = UsdGeom.XformCache()
     plan = sim_utils.SimulationContext.instance().get_clone_plan()
-    openings, orientations = ctx.state["opening"], ctx.state["orientation"]
-    assigned = torch.zeros_like(openings, dtype=torch.bool)
+    source_paths = cloner.path.get_asset_prototype_paths(plan)
+
     for index in cloner.path.get_asset_prototypes(plan, asset.cfg.prim_path):
-        spawn = plan.asset_cfgs[index].spawn
-        geometry = _grasp_geometry(spawn.assets_cfg[0] if isinstance(spawn, sim_utils.MultiAssetSpawnerCfg) else spawn)
-        if geometry not in by_geometry:
-            raise ValueError(f"reset_to_grasp has no pre-grasp for the object geometry {geometry}.")
-        world_ids, _ = cloner.query.get_asset_prototype_unique_world_index(plan.topology, int(index))
-        world_ids = torch.as_tensor(world_ids[world_ids >= 0], dtype=torch.long, device=openings.device)
-        opening, orientation = by_geometry[geometry]
-        openings[world_ids] = opening
-        orientations[world_ids] = orientations.new_tensor(orientation)
-        assigned[world_ids] = True
-    if not assigned.all():
-        raise ValueError("reset_to_grasp found worlds without an object.")
+        env_ids, _ = cloner.query.get_asset_prototype_unique_world_index(plan.topology, index)
+        if not len(env_ids):
+            continue
+        root = stage.GetPrimAtPath(source_paths[index])
+        root_from_world = xform_cache.GetLocalToWorldTransform(root).GetInverse()
+        prims = sim_utils.get_all_matching_child_prims(
+            source_paths[index], predicate=lambda prim: prim.GetTypeName() in [*PRIMITIVE_MESH_TYPES, "Mesh"]
+        )
+
+        # Sample each shape, then thin the samples of all shapes together.
+        samples = []
+        for prim in prims:
+            is_mesh = prim.GetTypeName() == "Mesh"
+            mesh = create_trimesh_from_geom_mesh(prim) if is_mesh else create_trimesh_from_geom_shape(prim)
+            surface, _ = trimesh.sample.sample_surface(mesh, 2 * num_points)
+            surface = torch.from_numpy(surface.astype(np.float32))
+            surface = surface[_farthest_points(surface, num_points)]
+
+            # Express the samples in the object's frame. USD matrices act on row vectors.
+            matrix = xform_cache.GetLocalToWorldTransform(prim) * root_from_world
+            matrix = torch.tensor([[matrix[r][c] for c in range(4)] for r in range(4)], dtype=torch.float32)
+            surface = torch.cat([surface, torch.ones(len(surface), 1)], dim=1) @ matrix
+            samples.append(surface[:, :3])
+        samples = torch.cat(samples)
+        samples = samples[_farthest_points(samples, num_points)]
+
+        scale = root.GetAttribute("xformOp:scale")
+        if scale and scale.Get() is not None:
+            samples = samples * torch.tensor(scale.Get(), dtype=torch.float32)
+        points[torch.as_tensor(env_ids, device=asset.device)] = samples.to(asset.device)
+    return points
 
 
-@wp.func
-def _reset_to_grasp(
-    world: int,
-    object_pose_w: wp.array(dtype=wp.transformf),
-    object_vel_w: wp.array(dtype=wp.spatial_vectorf),
-    joint_pos: wp.array2d(dtype=float),
-    joint_vel: wp.array2d(dtype=float),
-    body_link_pose_w: wp.array2d(dtype=wp.transformf),
-    body_ids: wp.array(dtype=wp.int32),
-    joint_ids: wp.array(dtype=wp.int32),
-    opening: wp.array(dtype=float),
-    orientation: wp.array2d(dtype=float),
-    position_range: wp.types.matrix(shape=(3, 2), dtype=wp.float32),
-    probability: float,
-    rng: wp.int32,
-):
-    if wp.randf(wp.rand_init(rng, 0)) >= probability:
-        return
+def _farthest_points(points: torch.Tensor, count: int) -> torch.Tensor:
+    """Return the indices of ``count`` points spread as far apart as possible, starting from a random one."""
+    if count >= len(points):
+        return torch.arange(len(points))
 
-    offset = wp.vec3f()
-    for axis in range(3):
-        offset[axis] = wp.randf(wp.rand_init(rng, 1 + axis), position_range[axis, 0], position_range[axis, 1])
-    hand = body_link_pose_w[world, body_ids[0]]
-    grasp = wp.quatf(orientation[world, 0], orientation[world, 1], orientation[world, 2], orientation[world, 3])
-    object_pose_w[world] = wp.transformf(wp.transform_point(hand, offset), wp.transform_get_rotation(hand) * grasp)
-    object_vel_w[world] = wp.spatial_vectorf()
-    for k in range(joint_ids.shape[0]):
-        joint_pos[world, joint_ids[k]] = opening[world]
-        joint_vel[world, joint_ids[k]] = 0.0
-
-
-reset_to_grasp = Term(
-    warp=_reset_to_grasp,
-    init=_init_grasps,
-    random=True,
-    state={"opening": State(persistent=True), "orientation": State(shape=("worlds", 4), persistent=True)},
-)
-"""Place the object at rest in an aligned pre-grasp of a parallel gripper, in a share ``probability`` of the worlds,
-like MDP1's.
-
-``grasps`` pairs each object shape with the opening of the ``joint_ids`` fingers [m or rad] and the object's
-orientation in the frame of the first of the ``body_ids`` bodies, ``(x, y, z, w)``: the geometry of the object a world
-spawned, not the order, selects its pre-grasp. The object sits at the body's position plus a uniform offset from
-``position_range`` in the body's frame. The event must ask for a commit, to read the body pose that the joint resets
-gave, and run after the reset of the fingers, whose opening it sets.
-"""
-
-
-@wp.func
-def _grasp_travel_distance(
-    world: int,
-    element: int,
-    body_link_pose_w: wp.array2d(dtype=wp.transformf),
-    body_ids: wp.array(dtype=wp.int32),
-    root_link_pose_w: wp.array(dtype=wp.transformf),
-    object_pose_w: wp.array(dtype=wp.transformf),
-    goal_center: wp.vec3f,
-) -> float:
-    object_position = wp.transform_get_translation(object_pose_w[world])
-    if element == 1:
-        return wp.length(wp.transform_point(root_link_pose_w[world], goal_center) - object_position)
-
-    distance = float(0.0)
-    for k in range(body_ids.shape[0]):
-        body_position = wp.transform_get_translation(body_link_pose_w[world, body_ids[k]])
-        distance = wp.max(distance, wp.length(body_position - object_position))
-    return distance
-
-
-grasp_travel_distance = Term(warp=_grasp_travel_distance, shape=("worlds", 2))
-"""How far the hand has to close on the object, and how far the object then has to travel [m].
-
-The largest distance from the ``body_ids`` bodies to the object, and the distance from the object to ``goal_center``,
-the middle of the goal region in the robot's root frame. The reset bank keeps the start states most spread over the
-two, which keeps the easy and hard corners that rejection sampling alone leaves rare.
-"""
+    chosen = torch.zeros(count, dtype=torch.long)
+    nearest = torch.full((len(points),), float("inf"))
+    farthest = torch.randint(len(points), (1,))
+    for k in range(count):
+        chosen[k] = farthest
+        # Distances from the chosen point only: the full pairwise matrix is quadratic in the samples.
+        nearest = torch.minimum(nearest, (points - points[farthest]).norm(dim=-1))
+        farthest = torch.argmax(nearest)
+    return chosen

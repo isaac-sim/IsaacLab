@@ -290,7 +290,7 @@ def _author_tendons(stage, prim_path: str) -> None:
         elbow.CreateAttribute(f"physxTendon:{instance}:gearing", Sdf.ValueTypeNames.FloatArray).Set([1.0])
 
 
-def _spawn_island(name: str, cfg: _IslandCfg, y_offset: float) -> Articulation:
+def _spawn_island(sim: SimulationContext, name: str, cfg: _IslandCfg, y_offset: float) -> Articulation:
     """Spawn one articulation island and author its USD variations."""
     island_path = f"/World/{name}"
     sim_utils.create_prim(island_path, "Xform", translation=(0.0, y_offset, 0.0))
@@ -307,7 +307,8 @@ def _spawn_island(name: str, cfg: _IslandCfg, y_offset: float) -> Articulation:
             joint_ordering=cfg.joint_ordering,
             body_ordering=cfg.body_ordering,
             articulation_root_prim_path=cfg.articulation_root_prim_path,
-        )
+        ),
+        sim,
     )
     stage = sim_utils.get_current_stage()
     for env_index in range(cfg.num_envs):
@@ -364,7 +365,7 @@ def scene(request: pytest.FixtureRequest) -> Iterator[_ArticulationScene]:
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, use_newton_actuators=native_actuators)
     with build_simulation_context(device=device, sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
         islands = {
-            name: _spawn_island(name, cfg, y_offset=3.0 * index)
+            name: _spawn_island(sim, name, cfg, y_offset=3.0 * index)
             for index, (name, cfg) in enumerate(_ISLANDS.items())
             if cfg.devices & device_scope
         }
@@ -377,7 +378,7 @@ def _read_binding_to_torch(articulation: Articulation, tensor_type: int, device:
     return wp.to_torch(articulation.root_view.get_attribute(tensor_type)).to(device)
 
 
-def _spawn_own_articulation(**cfg) -> Articulation:
+def _spawn_own_articulation(sim: SimulationContext, **cfg) -> Articulation:
     """Spawn one branching articulation for a test that needs its own scene."""
     return Articulation(
         ArticulationCfg(
@@ -385,7 +386,8 @@ def _spawn_own_articulation(**cfg) -> Articulation:
             spawn=sim_utils.UsdFileCfg(usd_path=str(_FIXTURE), joint_drive_props=list(_LIMIT_DRIVE_PROPS)),
             actuators=_implicit(),
             **cfg,
-        )
+        ),
+        sim,
     )
 
 
@@ -532,10 +534,6 @@ def _make_articulation_shell() -> Articulation:
     # view over these bindings so the metadata passthrough resolves without a real view.
     object.__setattr__(articulation, "_root_view", bindings.view)
     object.__setattr__(articulation, "_articulation_root_path", "/World/envs/env_0/Robot/root")
-    object.__setattr__(articulation, "_initialize_handle", None)
-    object.__setattr__(articulation, "_invalidate_initialize_handle", None)
-    object.__setattr__(articulation, "_prim_deletion_handle", None)
-    object.__setattr__(articulation, "_debug_vis_handle", None)
     object.__setattr__(
         articulation,
         "_data",
@@ -597,13 +595,17 @@ def test_root_worker_accepts_selector_widths(env_dtype: type) -> None:
     np.testing.assert_array_equal(sim_env_ids.numpy(), [1, 0])
 
 
+class _WeakNamespace(SimpleNamespace):
+    """A namespace that, like an articulation, its actuator control can reference weakly."""
+
+
 def test_prepare_native_actuators_leaves_implicit_only_articulation_on_standard_path(monkeypatch):
     """Keep implicit-only articulations on the unchanged solver-drive path."""
     runtime_prepare_calls = []
     runtime = SimpleNamespace(
         prepare=lambda *args, **kwargs: runtime_prepare_calls.append(True), wrapper=None, adapter=None
     )
-    articulation = SimpleNamespace(
+    articulation = _WeakNamespace(
         _sim_cfg=SimpleNamespace(use_newton_actuators=True),
         cfg=SimpleNamespace(prim_path="/World/Robot"),
     )
@@ -655,7 +657,7 @@ def test_mimic_finger_follows_commanded_finger(device: str) -> None:
     """
     cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0.0, 0.0, 0.0), use_newton_actuators=False)
     with build_simulation_context(device=device, sim_cfg=cfg) as sim:
-        articulation = Articulation(replace(FRANKA_PANDA_CFG, prim_path="/World/Franka"))
+        articulation = Articulation(replace(FRANKA_PANDA_CFG, prim_path="/World/Franka"), sim)
         sim.reset()
         leader_id = articulation.find_joints("panda_finger_joint1")[0][0]
         follower_id = articulation.find_joints("panda_finger_joint2")[0][0]
@@ -746,9 +748,9 @@ def test_heterogeneous_articulation_clone_indexed_state(device, variant, tmp_pat
         )
         if variant in ("d6_rotation", "fixed_tendon"):
             with pytest.raises(ValueError, match="incompatible.*(rotation axes|tendon)"):
-                InteractiveScene(cfg)
+                InteractiveScene(cfg, sim)
             return
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         if variant == "joint_type":
             with pytest.raises(RuntimeError, match="heterogeneous or empty view"):
                 sim.reset()
@@ -792,7 +794,7 @@ def test_out_of_range_default_joint_state(device: str, init_state: ArticulationC
     """Reject default joint positions outside the joint limits and default velocities above the velocity limits."""
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device)
     with build_simulation_context(device=device, sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
-        articulation = _spawn_own_articulation(init_state=init_state)
+        articulation = _spawn_own_articulation(sim, init_state=init_state)
         joint = UsdPhysics.RevoluteJoint.Get(sim.stage, "/World/Robot/left_shoulder")
         joint.CreateLowerLimitAttr(-90.0)
         joint.CreateUpperLimitAttr(90.0)
@@ -806,7 +808,7 @@ def test_setting_invalid_articulation_root_prim_path(device: str) -> None:
     """Reject an explicit articulation root path that matches no prim."""
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device)
     with build_simulation_context(device=device, sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
-        articulation = _spawn_own_articulation(articulation_root_prim_path="/non_existing_prim_path")
+        articulation = _spawn_own_articulation(sim, articulation_root_prim_path="/non_existing_prim_path")
         with pytest.raises(RuntimeError, match="Failed to find articulation root prim"):
             sim.reset()
         assert not articulation.is_initialized
@@ -1594,6 +1596,29 @@ def test_floating_articulation_root_state_dynamics_wrench_and_reset(scene: _Arti
     torch.testing.assert_close(
         articulation.data.root_com_lin_vel_w.torch[0, :2], torch.zeros(2, device=device), atol=1e-6, rtol=0
     )
+    articulation.reset()
+
+
+@pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)
+def test_root_writes_from_stale_data_buffers(scene: _ArticulationScene) -> None:
+    """Root states written in place into the data's own buffers, after a step left them stale, reach the solver."""
+    articulation = scene.islands["floating"]
+    device = scene.device
+    pose, velocity = articulation.data.root_link_pose_w, articulation.data.root_com_vel_w
+    scene.step(articulation)
+    mask = torch.zeros(articulation.num_instances, dtype=torch.bool, device=device)
+    mask[-1] = True
+    sim_pose = _read_binding_to_torch(articulation, TT.ROOT_POSE, device)
+    sim_velocity = _read_binding_to_torch(articulation, TT.ROOT_VELOCITY, device)
+    pose.torch[-1] = sim_pose[-1] + torch.tensor([0.1, 0.2, 0.3, 0.0, 0.0, 0.0, 0.0], device=device)
+    velocity.torch[-1] = torch.tensor([0.5, -0.5, 0.25, 0.1, 0.2, 0.3], device=device)
+    expected_pose, expected_velocity = sim_pose.clone(), sim_velocity.clone()
+    expected_pose[-1], expected_velocity[-1] = pose.torch[-1], velocity.torch[-1]
+
+    articulation.write_root_link_pose_to_sim_mask(root_pose=pose.warp, env_mask=wp.from_torch(mask))
+    articulation.write_root_com_velocity_to_sim_mask(root_velocity=velocity.warp, env_mask=wp.from_torch(mask))
+    torch.testing.assert_close(_read_binding_to_torch(articulation, TT.ROOT_POSE, device), expected_pose)
+    torch.testing.assert_close(_read_binding_to_torch(articulation, TT.ROOT_VELOCITY, device), expected_velocity)
     articulation.reset()
 
 
