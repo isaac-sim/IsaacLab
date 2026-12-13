@@ -3,20 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Term configurations of the bucket drum rover environment."""
+"""Term configurations of the bucket drum rover environment.
 
-from .action_cfg import ActionsCfg
-from .event_cfg import EventsCfg
-from .observation_cfg import ObservationsCfg
-from .physics_cfg import BucketDrumRoverPhysicsCfg
-from .scene_cfg import BucketDrumRoverSceneCfg
-from .termination_cfg import TerminationsCfg
-
-__all__ = [
-    "ActionsCfg",
-    "BucketDrumRoverPhysicsCfg",
-    "BucketDrumRoverSceneCfg",
-    "EventsCfg",
-    "ObservationsCfg",
-    "TerminationsCfg",
-]
+The package imports none of them: the task registry imports every package below the tasks, and the
+configurations are only needed once an environment is made.
+"""

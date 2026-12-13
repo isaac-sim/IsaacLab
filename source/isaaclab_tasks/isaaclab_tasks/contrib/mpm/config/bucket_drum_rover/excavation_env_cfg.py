@@ -8,16 +8,12 @@ from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.utils import configclass
 from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
-from .env_cfg import (
-    ActionsCfg,
-    BucketDrumRoverPhysicsCfg,
-    BucketDrumRoverSceneCfg,
-    EventsCfg,
-    ObservationsCfg,
-    TerminationsCfg,
-)
-from .env_cfg.physics_cfg import ACTIVE_CELLS_PER_ENV, SOIL_ENTRY
-from .env_cfg.scene_cfg import SURFACE_CELLS_PER_ENV
+from .env_cfg.action_cfg import ActionsCfg
+from .env_cfg.event_cfg import EventsCfg
+from .env_cfg.observation_cfg import ObservationsCfg
+from .env_cfg.physics_cfg import ACTIVE_CELLS_PER_ENV, SOIL_ENTRY, BucketDrumRoverPhysicsCfg
+from .env_cfg.scene_cfg import SURFACE_CELLS_PER_ENV, BucketDrumRoverSceneCfg
+from .env_cfg.termination_cfg import TerminationsCfg
 
 
 @configclass

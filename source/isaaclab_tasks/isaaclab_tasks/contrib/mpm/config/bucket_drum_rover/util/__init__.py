@@ -3,8 +3,4 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""The bucket drum rover, built from simple shapes."""
-
-from .rover import BucketDrumRoverCfg, spawn_bucket_drum_rover
-
-__all__ = ["BucketDrumRoverCfg", "spawn_bucket_drum_rover"]
+"""The bucket drum rover, authored from simple shapes."""
