@@ -104,7 +104,7 @@ class AnymalCMPMSceneCfg(InteractiveSceneCfg):
             static_friction=1.0,
             dynamic_friction=1.0,
         ),
-        # pale rock, so that the terrain does not stand out where it shows between the drawn snow at step edges
+        # pale rock; the terrain shows where the snow is not drawn, far from the robots
         visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.55, 0.6, 0.68), roughness=0.9),
         debug_vis=False,
     )

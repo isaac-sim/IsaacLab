@@ -1890,6 +1890,9 @@ class NewtonVisualizerBase(BaseVisualizer):
                 self._sim.forward()
                 if self.supports_markers():
                     self._sim.vis_marker_registry.dispatch_callbacks()
+                # The simulation's render step does not run in this mode, so what its callbacks hand to the
+                # viewer, such as the surface of an MPM material, is brought up to date for this frame here.
+                self._sim.dispatch_render_callbacks()
             self._render_frame()
         if self.current_image_view.camera is None:
             return self._viewer.get_frame(output)

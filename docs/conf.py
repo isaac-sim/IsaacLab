@@ -84,7 +84,6 @@ def _read_pinned_versions() -> dict:
 # Pinned external versions referenced by the installation docs. Shared with the
 # ``isaaclab_docs`` extension via config values of the same name.
 _pinned_versions = _read_pinned_versions()
-isaacsim_version = _pinned_versions["isaacsim"]
 torch_version = _pinned_versions["torch"]
 torchvision_version = _pinned_versions["torchvision"]
 ovrtx_version = _pinned_versions["ovrtx"]
@@ -93,7 +92,6 @@ ovphysx_version = _pinned_versions["ovphysx"]
 
 # Short version strings used in external documentation URLs and badges.
 torch_docs_version = ".".join(torch_version.split(".")[:2])  # e.g. "2.11"
-isaacsim_docs_version = ".".join(isaacsim_version.split(".")[:3])  # e.g. "6.2.0"
 # The rendered OVRTX docs are unversioned, so link its docs sources at the pinned release tag, e.g. "v0.5.1".
 ovrtx_docs_ref = f"v{'.'.join(ovrtx_version.split('.')[:3])}" if ovrtx_version[0].isdigit() else "main"
 
@@ -103,7 +101,6 @@ copybutton_selector = "div.highlight pre"
 rst_prolog = f"""
 .. |isaaclab_latest_branch| replace:: {isaaclab_latest_branch}
 .. |isaaclab_wheel_version| replace:: {isaaclab_wheel_version}
-.. |isaacsim_version| replace:: {isaacsim_version}
 .. |torch_version| replace:: {torch_version}
 .. |torchvision_version| replace:: {torchvision_version}
 .. |ovrtx_spec| replace:: {ovrtx_spec}
@@ -388,12 +385,6 @@ html_theme_options = {
             "url": "https://github.com/isaac-sim/IsaacLab",
             "icon": "fa-brands fa-square-github",
             "type": "fontawesome",
-        },
-        {
-            "name": "Isaac Sim",
-            "url": "https://developer.nvidia.com/isaac-sim",
-            "icon": f"https://img.shields.io/badge/IsaacSim-{isaacsim_docs_version}-silver.svg",
-            "type": "url",
         },
         {
             "name": "Stars",

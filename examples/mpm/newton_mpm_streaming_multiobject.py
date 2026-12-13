@@ -308,7 +308,7 @@ def main():
 
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=(0.0, -3.2, 4.6), target=(0.0, 0.0, 0.0))
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         pool = start_writing(sim, scene, paths)
         run_simulator(sim, scene, pool, paths.shape[1] // SUBSTEPS + 30)

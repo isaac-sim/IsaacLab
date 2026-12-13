@@ -79,8 +79,6 @@ of the shared ground plane. The two presets combine: `presets=testbed,no_cache`.
   of snow that the pool holds in place stands in the robot's way: on a 3 m bed the published policy fell
   44 times in 16 robots over 18 s, against 5 times on the shared ground. Under `presets=testbed` the bed is therefore 6 m wide and an
   episode ends 1 m before the edge (`TEST_BED_KEEP_OUT` in `env_cfg/termination_cfg.py`).
-- The snow surface is updated in the simulation's render step. A viewer (`--viz newton`) runs that step;
-  the `--video` recorder does not, so its clips show the particles.
 - 16 environments take about 9 GB of GPU memory in the flat task and 12 GB in the rough task. The MPM grid capacity scales with the number of
   environments (`ACTIVE_CELLS_PER_ENV` in `env_cfg/physics_cfg.py`).
 - The tasks need a Newton build with particle streaming.
