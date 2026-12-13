@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import contextlib
-import gc
 import logging
 import math
 import re
@@ -1040,7 +1039,7 @@ def capture_graph(device: wp.DeviceLike, fn: Callable[[], None]) -> wp.Graph:
         The captured graph, replayed with :func:`warp.capture_launch`.
     """
     if wp.get_device(device).is_cpu:
-        with _paused_gc(), wp.ScopedCapture(device=device) as capture:
+        with wp.ScopedCapture(device=device) as capture:
             fn()
         return capture.graph
     # A blocking capture stream forbids concurrent legacy-stream transfers,
@@ -1052,7 +1051,7 @@ def capture_graph(device: wp.DeviceLike, fn: Callable[[], None]) -> wp.Graph:
     # Torch work that the caller runs on Warp's current stream moves with it, so the graph still records it.
     torch_follows = torch.cuda.current_stream(torch_device).cuda_stream == wp.get_stream(device).cuda_stream
     follow = torch.cuda.stream(torch_stream) if torch_follows else contextlib.nullcontext()
-    with _paused_gc(), wp.ScopedStream(stream), follow:
+    with wp.ScopedStream(stream), follow:
         with wp.ScopedCapture(stream=stream) as capture:
             fn()
     return capture.graph
@@ -1085,16 +1084,3 @@ def _compile_label_pattern(expr: str | list[str] | None) -> re.Pattern[str] | No
     if not expr:
         return None
     return re.compile("|".join((expr,) if isinstance(expr, str) else expr))
-
-
-@contextlib.contextmanager
-def _paused_gc():
-    """Keep collection-driven frees out of graph capture."""
-    was_enabled = gc.isenabled()
-    gc.disable()
-    try:
-        yield
-    finally:
-        if was_enabled:
-            # Collection resumes on its own schedule: a full collection here would walk the whole heap per capture.
-            gc.enable()
