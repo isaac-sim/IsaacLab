@@ -267,7 +267,7 @@ EXAMPLES = (
         "tactile-sensor",
         "examples/sensors/tacsl_sensor.py",
         "Inspect camera and force-field tactile data.",
-        **_ISAACSIM,
+        extras=("ov", "ovrtx"),
     ),
     ProgramSpec(
         "foveated-camera",

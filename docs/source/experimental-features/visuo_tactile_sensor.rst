@@ -48,10 +48,9 @@ Available command-line options include:
 
 .. note::
 
-   Since Isaac Lab 3.0, visualizers are selected independently from the simulation backend. Use the ``--viz``
-   argument to choose the visualizer backend, such as ``newton``. The TacSL example currently supports
-   only the PhysX simulation backend; running the tactile sensor simulation with the Newton backend is not
-   supported.
+   Visualizers are selected independently from the simulation backend. Use the ``--viz`` argument to choose
+   the visualizer backend, such as ``newton``. The tactile sensor runs on OVPhysX only; it raises on the Newton
+   backend.
 
 
 For a complete list of available options:

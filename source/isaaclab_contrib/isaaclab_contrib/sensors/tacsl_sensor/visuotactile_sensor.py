@@ -24,6 +24,7 @@ from isaaclab.sensors.camera import Camera
 from isaaclab.sensors.sensor_base import SensorBase
 from isaaclab.utils.math import quat_apply, quat_inv
 
+from .ovphysx_views import OvPhysxTactileSimView
 from .visuotactile_render import GelsightRender
 from .visuotactile_sensor_data import VisuoTactileSensorData
 
@@ -183,8 +184,10 @@ class VisuoTactileSensor(SensorBase):
         super()._initialize_impl()
         self._invalidate_buffers(self._ALL_ENV_MASK)
 
-        # Obtain the backend simulation view.
-        self._physics_sim_view = self._backend_manager.get_physics_sim_view()
+        # The tactile model queries signed distance fields, which only OVPhysX provides.
+        if not hasattr(self._backend_manager, "get_physx_instance"):
+            raise RuntimeError(f"VisuoTactileSensor needs OVPhysX physics; got {type(self._backend_manager).__name__}.")
+        self._physics_sim_view = OvPhysxTactileSimView(self._backend_manager.get_physx_instance(), self._device)
 
         # Initialize camera-based tactile sensing
         if self.cfg.enable_camera_tactile:
