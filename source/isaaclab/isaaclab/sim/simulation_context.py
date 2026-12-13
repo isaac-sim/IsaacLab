@@ -521,7 +521,7 @@ class SimulationContext:
             viz.set_camera_view(eye, target)
 
     def add_render_callback(self, name: str, fn: Callable[[Any], None], order: int = 0) -> None:
-        """Register a callback to fire after every render step.
+        """Register a callback to fire after every render step, and before a frame that is drawn on demand.
 
         Args:
             name: Unique identifier. Silently replaces any existing callback with the same name.
@@ -655,9 +655,18 @@ class SimulationContext:
         self.backend_manager.pre_render()
         self.update_visualizers(self.get_rendering_dt(), skip_app_pumping=skip_app_pumping)
         self.backend_manager.after_visualizers_render()
+        self.dispatch_render_callbacks()
+        self._render_generation += 1
+
+    def dispatch_render_callbacks(self) -> None:
+        """Invoke the render callbacks, in their order.
+
+        :meth:`render` calls this after the visualizers have stepped. A visualizer that draws a frame on demand,
+        without :meth:`render` being called, such as a headless one that records a video, calls it before it
+        draws that frame.
+        """
         for _, callback in sorted(self._render_callbacks.values(), key=lambda x: x[0]):
             callback(None)
-        self._render_generation += 1
 
     def update_visualizers(self, dt: float, skip_app_pumping: bool = False) -> None:
         """Update visualizers without triggering renderer/GUI.
