@@ -78,6 +78,9 @@ Start PPO with a fresh optimizer. Its configuration uses a small, fixed learning
 
 Use ``--agent distillation`` when playing an intermediate student checkpoint.
 
+For OvPhysX and OVRTX, select ``physics=ovphysx renderer=ovrtx``. Both cameras use RTX Minimal rendering.
+Train or adapt the camera policy on the selected renderer's RGB images.
+
 
 Terms and uses
 --------------
