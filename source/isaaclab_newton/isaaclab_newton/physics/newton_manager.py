@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import re
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 import warp as wp
@@ -19,7 +19,7 @@ from newton.selection import ArticulationView
 from newton.sensors import SensorContact, SensorIMU
 from newton.solvers import SolverBase
 
-from pxr import UsdGeom
+from pxr import Usd, UsdGeom
 
 import isaaclab.cloner as cloner
 from isaaclab.physics import OwnedCallback, PhysicsEvent, PhysicsManager
@@ -28,7 +28,6 @@ from isaaclab.scene_data import SceneDataBackend, SceneDataProvider
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.timer import Timer
-from isaaclab.utils.version import has_kit
 
 from isaaclab_newton.physics.newton_backend_cfg import NewtonBackendCfg
 from isaaclab_newton.physics.newton_builder_cfg import NewtonBuilderCfg
@@ -192,7 +191,7 @@ class NewtonManager(PhysicsManager):
         return True
 
     def capture(self, fn: Callable[[], None]) -> Any:
-        """Record ``fn`` as the physics step is captured: relaxed, on a stream of its own, while Kit renders."""
+        """Record ``fn`` with the same capture settings as the physics step."""
         if not self.supports_step_capture():
             return super().capture(fn)
         return self.backend.capture(fn)
@@ -235,10 +234,6 @@ class NewtonManager(PhysicsManager):
         """Return the registered articulation views."""
         return list(self.views.values())
 
-    def is_fabric_enabled(self) -> bool:
-        """Check if fabric interface is enabled (not applicable for Newton)."""
-        return False
-
     def clear(self):
         """Clear all Newton-specific state (callbacks cleared by super().close())."""
         self._close_backend(self._sim, dispatch_stop=False)
@@ -252,6 +247,8 @@ class NewtonManager(PhysicsManager):
         # (body_pattern, xform floats) -> (label, transform)
         self._site_requests: dict[tuple[str | None, tuple[float, ...]], tuple[str, wp.transform]] = {}
         self._site_index_map: dict[str, SiteEntry] = {}
+        # prims that owners keep out of the import, read from the stage when the model is built
+        self._import_exclusions: list[OwnedCallback] = []
         self._clone: NewtonCloneRecord | None = None
         self.views.clear()
 
@@ -313,6 +310,22 @@ class NewtonManager(PhysicsManager):
             if not matched_any:
                 raise ValueError(f"Site '{label}' with body_pattern '{body_pattern}' matched no builder bodies.")
         return global_sites, source_sites
+
+    def register_import_exclusion(self, paths: Callable[[Usd.Stage], Iterable[str]], *, owner: object) -> None:
+        """Keep an owner's prims out of the Newton import.
+
+        Owners call this during ``__init__``. ``paths`` runs on the stage when the model is built, so it sees prims
+        that assets declared later spawn. The request ends with the owner; see :class:`~isaaclab.physics.OwnedCallback`.
+
+        Args:
+            paths: Returns the prim paths to exclude from a stage.
+            owner: The object whose lifetime the request follows.
+        """
+        self._import_exclusions.append(self._hook(paths, owner))
+
+    def import_exclusions(self, stage: Usd.Stage) -> list[str]:
+        """Return the prim paths that registered owners keep out of the Newton import of ``stage``."""
+        return [str(path) for paths in self._import_exclusions for path in paths(stage) or ()]
 
     def record_clone(self, record: NewtonCloneRecord, site_index_map: dict[str, SiteEntry]) -> None:
         """Record native replication outputs for model finalization and consumers.
@@ -383,58 +396,6 @@ class NewtonManager(PhysicsManager):
         self._mark_transforms_changed()
         self.backend.invalidate_body_state(env_mask, consume_mask=consume_mask)
 
-    def _drain_stale_cuda_error(self) -> None:
-        """Clear a stale CUDA error latched on the device before (re)initialization.
-
-        Warp 1.15 leaves the per-thread CUDA error uncleared when
-        ``wp_free_device_async`` fails to add a graph memory free node while a
-        capture is still registered (its "capture ended" sibling branch clears
-        the identical error as benign), and the next Warp array copy then
-        surfaces that stale error as its own failure, aborting simulation
-        initialization. Draining here keeps a prior simulation lifecycle's
-        latched error from poisoning this one. Remove once the upstream Warp
-        fix lands.
-        """
-        device = wp.get_device(str(self._device))
-        if not device.is_cuda:
-            return
-        # Private Warp API: the drain primitives are not exposed publicly; getting the
-        # device above guarantees the runtime is initialized. Guard the whole private
-        # interaction so a future Warp internals reshuffle degrades to a skipped drain
-        # rather than hard-failing simulation start.
-        try:
-            from warp._src.context import runtime as _wp_runtime
-
-            core = _wp_runtime.core
-            # wp_cuda_context_check drains via cudaGetLastError() but returns the
-            # post-sync error state (0 once a non-sticky error was drained), and its
-            # internal check_cuda() prints the drained error verbatim to stderr;
-            # suppress the print and diff Warp's error buffer to report the drain.
-            before = core.wp_get_error_string()
-            was_enabled = bool(core.wp_is_error_output_enabled())
-            core.wp_set_error_output_enabled(0)
-            try:
-                persistent = core.wp_cuda_context_check(device.context)
-            finally:
-                core.wp_set_error_output_enabled(1 if was_enabled else 0)
-            after = core.wp_get_error_string()
-        except (ImportError, AttributeError) as exc:
-            logger.warning("Skipping stale CUDA error drain; Warp internals unavailable: %s", exc)
-            return
-
-        if persistent != 0:
-            logger.error(
-                "CUDA error %d persists after drain; the device context is likely unrecoverable: %s",
-                persistent,
-                after.decode(errors="replace"),
-            )
-        elif after != before:
-            logger.warning(
-                "Drained stale CUDA error latched by a prior lifecycle: %s (last Warp error recorded before drain: %s)",
-                after.decode(errors="replace"),
-                before.decode(errors="replace") or "<none>",
-            )
-
     def start_simulation(self) -> None:
         """Start simulation by finalizing model and initializing state.
 
@@ -444,7 +405,6 @@ class NewtonManager(PhysicsManager):
         """
         sim = self._sim
         builder = self.builder
-        self._drain_stale_cuda_error()
 
         logger.info("Dispatching MODEL_INIT callbacks")
         self.dispatch_event(PhysicsEvent.MODEL_INIT)
@@ -506,7 +466,6 @@ class NewtonManager(PhysicsManager):
         ):
             backend.init_solver(
                 None if plan is None else plan.env_template,
-                relaxed_capture=self._relaxed_capture,
                 observable_kinds=set().union(*(kinds for _, kinds in self._requested_solver_observables)),
                 step=0 if sim is None else sim.get_physics_step_count(),
                 initial_body_variants=() if self._clone is None else self._clone.initial_body_variants,
@@ -514,11 +473,6 @@ class NewtonManager(PhysicsManager):
         if self._handled_actions is not None:
             self._handle_actions()
         self._mark_transforms_changed()
-
-    def _relaxed_capture(self) -> bool:
-        """Whether Kit rendering requires relaxed CUDA graph capture."""
-        sim = self._sim
-        return sim is not None and has_kit() and (sim.has_gui or sim.has_offscreen_render)
 
     def _prepare_visualizer_for_capture(self) -> None:
         """Let the Newton visualizer register picking forces before the step is captured."""
@@ -574,6 +528,7 @@ class NewtonManager(PhysicsManager):
         only when a request ended, and the step graph is captured again only when a hook or sensor ended.
         """
         super()._end_registrations(ends)
+        self._import_exclusions = [paths for paths in self._import_exclusions if not ends(paths.owner_ref)]
         requests = [(ref, kinds) for ref, kinds in self._requested_solver_observables if not ends(ref)]
         requests_ended = len(requests) != len(self._requested_solver_observables)
         self._requested_solver_observables = requests

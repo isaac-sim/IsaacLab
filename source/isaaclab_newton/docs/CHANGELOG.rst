@@ -3,6 +3,17 @@ Changelog
 
 .. towncrier release notes start
 
+23.0.1 (2026-12-13)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the root state of Newton articulations whose root link is jointed to the world: it now reports the
+  root link, and a root pose write moves the world joint's anchor so the root link reaches the pose at the
+  current joint coordinates.
+
+
 23.0.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 

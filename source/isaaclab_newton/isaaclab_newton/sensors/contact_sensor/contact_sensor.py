@@ -345,14 +345,12 @@ class ContactSensor(BaseContactSensor):
 
         # Assume homogeneous envs, i.e. all envs have the same number of sensors
         # Only get the names for the first env. Expected structure: /World/envs/env_.*/...
-        body_labels = self._get_model_labels("body")
-        shape_labels = self._get_model_labels("shape")
-
+        model = self._backend_manager.backend.model
         s_kind = self.contact_view.sensing_type
         if s_kind == "body":
-            s_labels = body_labels
+            s_labels = model.body_label
         elif s_kind == "shape":
-            s_labels = shape_labels
+            s_labels = model.shape_label
         else:
             raise RuntimeError(f"Unexpected Newton sensing_type {s_kind!r}; expected 'body' or 'shape'.")
         self._sensor_names = [s_labels[i].split("/")[-1] for i in self.contact_view.sensing_indices]
@@ -367,9 +365,9 @@ class ContactSensor(BaseContactSensor):
             self._filter_object_names = []
         else:
             if c_kind == "body":
-                c_labels = body_labels
+                c_labels = model.body_label
             elif c_kind == "shape":
-                c_labels = shape_labels
+                c_labels = model.shape_label
             else:
                 raise RuntimeError(f"Unexpected Newton counterpart_type {c_kind!r}; expected 'body' or 'shape'.")
             # Envs are homogeneous: every sensor row sees the same counterpart list. Take row 0.
@@ -456,18 +454,6 @@ class ContactSensor(BaseContactSensor):
             track_contact_points=self._track_contact_points,
             track_friction_forces=self.cfg.track_friction_forces,
         )
-
-    def _get_model_labels(self, kind: str) -> list[str]:
-        """Return Newton model labels in a version-compatible way."""
-        model = self._backend_manager.backend.model
-        primary = f"{kind}_label"
-        fallback = f"{kind}_key"
-        labels = getattr(model, primary, None)
-        if labels is None:
-            labels = getattr(model, fallback, None)
-        if labels is None:
-            raise RuntimeError(f"Newton model does not expose '{primary}' or '{fallback}'.")
-        return list(labels)
 
     def _update_buffers_impl(self, env_mask: wp.array):
         """Fills the buffers of the sensor data.
