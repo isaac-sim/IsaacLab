@@ -90,7 +90,8 @@ def _isaac_gripper_cups(gripper: Usd.Prim, prim_expr: str) -> tuple[str, list[Gf
         bodies.add(str(body.GetPath()))
         rotation = Gf.Rotation(Gf.Quatd(joint.GetLocalRot0Attr().Get()))
         frame = Gf.Matrix4d().SetTransform(rotation, Gf.Vec3d(joint.GetLocalPos0Attr().Get()))
-        axis = _FORWARD_AXIS_ROTATION[joint.GetPrim().GetAttribute("isaac:forwardAxis").Get() or "Z"]
+        # "X" is IsaacAttachmentPointAPI's fallback, which an unregistered schema does not supply.
+        axis = _FORWARD_AXIS_ROTATION[joint.GetPrim().GetAttribute("isaac:forwardAxis").Get() or "X"]
         anchor_in_body = xforms.GetLocalToWorldTransform(anchor) * xforms.GetLocalToWorldTransform(body).GetInverse()
         cups.append(axis * frame * anchor_in_body)
     if len(bodies) != 1:
@@ -130,6 +131,7 @@ def make_reset_pads() -> wp.Kernel:
     @wp.kernel(module="unique")
     def reset_pads(
         mask: wp.array[wp.bool],
+        pad_world_start: wp.array[wp.int32],
         enabled: wp.array[wp.bool],
         targets: wp.array[wp.int32],
         command: wp.array[wp.float32],
@@ -147,8 +149,7 @@ def make_reset_pads() -> wp.Kernel:
         targets[world] = -1
         command[world] = 0.0
         state[world] = -1.0
-        for offset in range(4):
-            pad = world * 4 + offset
+        for pad in range(pad_world_start[world], pad_world_start[world + 1]):
             previous[pad] = wp.vec2i(-1, -1)
             current[pad] = wp.vec2i(-1, -1)
             vacuum[pad] = 0.0
@@ -185,6 +186,7 @@ def make_update_engagement() -> wp.Kernel:
         tool_body: wp.array[wp.int32],
         tool_transform: wp.array[wp.transform],
         pad_transform: wp.array[wp.transform],
+        pad_world_start: wp.array[wp.int32],
         body_q: wp.array[wp.transform],
         shape_transform: wp.array[wp.transform],
         shape_scale: wp.array[wp.vec3],
@@ -200,15 +202,14 @@ def make_update_engagement() -> wp.Kernel:
         world = wp.tid()
         if mask and not mask[world]:
             return
-        first = world * 4
+        first, end = pad_world_start[world], pad_world_start[world + 1]
         body = previous[first][0]
         shape = previous[first][1]
         active = enabled[world]
         error = float(0.0)
         tool = body_q[tool_body[world]] * tool_transform[world]
         if body >= 0:
-            for offset in range(4):
-                pad = first + offset
+            for pad in range(first, end):
                 expected = body_q[body] * anchor[pad]
                 actual = tool * pad_transform[pad]
                 error = wp.max(
@@ -222,10 +223,10 @@ def make_update_engagement() -> wp.Kernel:
                     candidate_body = target_body[world, target]
                     candidate_shape = target_shape[world, target]
                     box = body_q[candidate_body] * shape_transform[candidate_shape]
-                    fits = True
-                    for offset in range(4):
+                    fits = bool(True)
+                    for pad in range(first, end):
                         fits = fits and _box_seal_fits(
-                            tool * pad_transform[first + offset], box, shape_scale[candidate_shape], radius, gap
+                            tool * pad_transform[pad], box, shape_scale[candidate_shape], radius, gap
                         )
                     if fits:
                         body = candidate_body
@@ -233,8 +234,7 @@ def make_update_engagement() -> wp.Kernel:
                         break
             active = active and body >= 0
         gripper_state[world] = wp.where(active, 1.0, wp.where(enabled[world], 0.0, -1.0))
-        for offset in range(4):
-            pad = first + offset
+        for pad in range(first, end):
             pair = wp.vec2i(-1, -1)
             if active:
                 pair = wp.vec2i(body, shape)
@@ -245,7 +245,7 @@ def make_update_engagement() -> wp.Kernel:
 
 
 class SurfaceGripper(BaseSurfaceGripper):
-    """One compliant suction tool per Newton world, with four pads per cup.
+    """One compliant suction tool per Newton world, with four pads per cup; the cups share the tool's seal gains.
 
     ``prim_path`` selects either an Isaac Sim surface-gripper prim, which places one cup at each of its
     attachment points and keeps those joints out of the Newton import, or a rigid tool body with one cup at
@@ -392,7 +392,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         wp.launch(
             make_reset_pads(),
             dim=self._num_envs,
-            inputs=[mask],
+            inputs=[mask, self._gripper.pad_world_start],
             outputs=[
                 self._enabled.warp,
                 self._target_ids.warp,
@@ -456,6 +456,11 @@ class SurfaceGripper(BaseSurfaceGripper):
         if any(self.cfg.tool_offset):
             raise ValueError("Surface-gripper tool_offset applies to a rigid tool body, not an Isaac Sim gripper prim.")
         tool_expr, cups = _isaac_gripper_cups(grippers[0], self._prim_expr)
+        # Every world binds the same cups, so robot variants must place them alike.
+        for gripper in grippers[1:]:
+            other_expr, other_cups = _isaac_gripper_cups(gripper, self._prim_expr)
+            if other_expr != tool_expr or len(other_cups) != len(cups) or not np.allclose(other_cups, cups, atol=1e-6):
+                raise ValueError(f"'{gripper.GetPath()}' places its cups unlike '{grippers[0].GetPath()}'.")
         return re.compile(tool_expr), cups
 
     def _bind(self) -> None:
@@ -505,30 +510,31 @@ class SurfaceGripper(BaseSurfaceGripper):
             for cup in cups
             for x, y in corners
         ]
+        # Each cup is four compliant pads. A tool's cups share these fixed hardware gains, since all of its pads
+        # seal together. They keep the 30 g / 40 mm parcel stable at 120 Hz; the 200 g parcel's static deflection
+        # is about 4 mm (m*g / (4*120 N/m)). The upstream damper still uses each actual body's mass and inertia
+        # every step.
+        share = 1.0 / len(cups)
         builder = SurfaceGripperBuilder()
         for world, bodies in enumerate(tool_bodies):
             gripper = NewtonSurfaceGripper(bodies[0], wp.transform_identity(), world=world)
-            # Each cup is four compliant pads. These fixed hardware gains keep the
-            # 30 g / 40 mm parcel stable at 120 Hz on one cup; the 200 g parcel's
-            # static deflection is about 4 mm (m*g / (4*120 N/m)). The upstream
-            # damper still uses each actual body's mass and inertia every step.
             gripper.set_stiffness_damping(
-                120.0,
-                0.6,
-                _PAD_FORCE_LIMIT,
-                50.0,
-                0.4,
-                50.0,
-                0.4,
-                _PAD_FORCE_LIMIT,
-                0.001,
-                0.00003,
-                0.001,
-                0.00003,
-                0.15,
-                0.0005,
-                0.00002,
-                0.08,
+                120.0 * share,
+                0.6 * share,
+                _PAD_FORCE_LIMIT * share,
+                50.0 * share,
+                0.4 * share,
+                50.0 * share,
+                0.4 * share,
+                _PAD_FORCE_LIMIT * share,
+                0.001 * share,
+                0.00003 * share,
+                0.001 * share,
+                0.00003 * share,
+                0.15 * share,
+                0.0005 * share,
+                0.00002 * share,
+                0.08 * share,
             )
             for pad in pads:
                 gripper.add_pad(pad, self.cfg.pad_radius, 0.0)
@@ -566,6 +572,7 @@ class SurfaceGripper(BaseSurfaceGripper):
                 gripper.gripper_body_id,
                 gripper.gripper_xform,
                 gripper.pad_xform,
+                gripper.pad_world_start,
                 state.body_q,
                 self._model.shape_transform,
                 self._model.shape_scale,

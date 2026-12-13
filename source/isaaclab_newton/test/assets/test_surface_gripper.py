@@ -14,7 +14,7 @@ from isaaclab_isaacsim.assets import SurfaceGripperCfg as PhysxSurfaceGripperCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg, NewtonCfg
 from newton import eval_fk
 
-from pxr import Gf, UsdGeom, UsdPhysics
+from pxr import Gf, Sdf, UsdGeom, UsdPhysics
 
 from isaaclab.assets import SurfaceGripper, SurfaceGripperCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
@@ -27,7 +27,8 @@ from isaaclab.test.utils import DeviceScope, test_devices
 def test_box_acquisition_lift_release_and_rebind(device, isaac_gripper):
     """Payloads lift after hard resets, release on command, and reset independently.
 
-    The cup sits either at ``tool_offset`` on the tool body or at the attachment point of an Isaac Sim gripper prim.
+    One cup sits at ``tool_offset`` on the tool body, or two cups sit at the attachment points of an Isaac Sim
+    gripper prim.
     """
     legacy_cfg = PhysxSurfaceGripperCfg(*([None] * 8), 0.01, 5.0, 3.0, 0.1)
     assert (
@@ -81,14 +82,18 @@ def test_box_acquisition_lift_release_and_rebind(device, isaac_gripper):
 
         scene_cfg = InteractiveSceneCfg(num_envs=2, env_spacing=0.0)
         if isaac_gripper:
-            # An Isaac Sim gripper authors its suction cup as an attachment joint on the tool body.
+            # An Isaac Sim gripper authors each suction cup as an attachment joint on the tool body.
             hand = UsdGeom.Xform.Define(sim.stage, "/World/envs/env_0/Robot/panda_hand").GetPrim()
             UsdPhysics.RigidBodyAPI.Apply(hand)
-            joint = UsdPhysics.Joint.Define(sim.stage, "/World/envs/env_0/Robot/panda_hand/suction_joint")
-            joint.CreateBody0Rel().SetTargets([hand.GetPath()])
-            joint.CreateLocalPos0Attr(Gf.Vec3f(0.0, 0.0, 0.105))
+            joints = []
+            for index, x in enumerate((-0.008, 0.008)):
+                joint = UsdPhysics.Joint.Define(sim.stage, f"/World/envs/env_0/Robot/panda_hand/suction_joint{index}")
+                joint.CreateBody0Rel().SetTargets([hand.GetPath()])
+                joint.CreateLocalPos0Attr(Gf.Vec3f(x, 0.0, 0.105))
+                joint.GetPrim().CreateAttribute("isaac:forwardAxis", Sdf.ValueTypeNames.Token).Set("Z")
+                joints.append(joint.GetPath())
             suction = sim.stage.DefinePrim("/World/envs/env_0/Robot/panda_hand/SurfaceGripper", "IsaacSurfaceGripper")
-            suction.CreateRelationship("isaac:attachmentPoints").SetTargets([joint.GetPath()])
+            suction.CreateRelationship("isaac:attachmentPoints").SetTargets(joints)
             cup = dict(prim_path=r".*/Robot/panda_hand/SurfaceGripper")
         else:
             cup = dict(prim_path=r".*/Robot/panda_hand", tool_offset=(0.0, 0.0, 0.105))

@@ -18,7 +18,8 @@ if TYPE_CHECKING:
 class SurfaceGripperCfg(AssetBaseCfg):
     """Configure a surface gripper using the active physics backend.
 
-    On Newton, each suction cup is four compliant pads with fixed force and seal thresholds.
+    On Newton, each suction cup is four compliant pads, and a tool's cups share its fixed seal
+    stiffness and force limits.
     ``prim_path`` selects either an Isaac Sim surface-gripper prim, which places one cup at
     each of its attachment points, or a rigid tool body with one cup at :attr:`tool_offset`.
     Payloads must have exactly one collider, of box type.
