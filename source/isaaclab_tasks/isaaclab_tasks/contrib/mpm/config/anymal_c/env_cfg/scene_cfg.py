@@ -104,6 +104,8 @@ class AnymalCMPMSceneCfg(InteractiveSceneCfg):
             static_friction=1.0,
             dynamic_friction=1.0,
         ),
+        # pale rock, so that the terrain does not stand out where it shows between the drawn snow at step edges
+        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.55, 0.6, 0.68), roughness=0.9),
         debug_vis=False,
     )
     # A floor under the terrain. A few snow particles slip through seams of the terrain mesh; the floor stops
