@@ -1094,3 +1094,59 @@ def test_dictionary_term_rejected(setup_env):
     cfg.sensors = ObservationTermCfg(func=lambda env: {"position": env.data.pos_w})
     with pytest.raises(TypeError, match=r"torch\.Tensor"):
         ObservationManager({"policy": cfg}, setup_env)
+
+
+@configclass
+class PacketCfg(ObservationGroupCfg):
+    """Two separately scaled fields of the same packet."""
+
+    first: ObservationTermCfg = ObservationTermCfg(func=dummy_observation, delay_max_lag=3, delay_group="encoder")
+    second: ObservationTermCfg = ObservationTermCfg(
+        func=dummy_observation, delay_max_lag=3, delay_group="encoder", scale=-2.0
+    )
+
+
+@pytest.mark.parametrize("hold_prob", [1.0, 0.5])
+def test_shared_packet_delay(hold_prob):
+    """Both fields read the same sample through previews and partial resets."""
+    torch.manual_seed(0)
+    env = DummyEnv(num_envs=32)
+    cfg = PacketCfg()
+    cfg.first.delay_hold_prob = cfg.second.delay_hold_prob = hold_prob
+    manager = ObservationManager({"policy": cfg}, cast("ManagerBasedEnv", env))
+    delayed = False
+    for step in range(12):
+        env.observation.fill_(step)
+        if step == 6:
+            manager.reset([0, 2])
+        packet = manager.compute(update_history=True)["policy"]
+        torch.testing.assert_close(packet[:, 1], -2 * packet[:, 0])
+        delayed |= bool((packet[:, 0] < step).any())
+        if step == 6:
+            assert packet[[0, 2], 0].tolist() == [step, step]
+        env.observation.fill_(-1)
+        torch.testing.assert_close(manager.compute()["policy"], packet)
+    assert delayed
+
+
+def test_delay_group_is_local_to_observation_group():
+    """The same packet name can use different delays in the actor and critic."""
+    env = DummyEnv()
+    actor, critic = PacketCfg(), PacketCfg()
+    for group, lag in ((actor, 1), (critic, 2)):
+        for term in (group.first, group.second):
+            term.delay_min_lag = term.delay_max_lag = lag
+    manager = ObservationManager({"actor": actor, "critic": critic}, cast("ManagerBasedEnv", env))
+    for step in range(3):
+        env.observation.fill_(step)
+        outputs = manager.compute(update_history=True)
+    assert outputs["actor"][0].tolist() == [1.0, -2.0]
+    assert outputs["critic"][0].tolist() == [0.0, 0.0]
+
+
+def test_shared_packet_delay_requires_matching_settings():
+    """Reject conflicting delay settings before collecting observations."""
+    cfg = PacketCfg()
+    cfg.second.delay_max_lag = 0
+    with pytest.raises(ValueError, match="policy.*second.*encoder"):
+        ObservationManager({"policy": cfg}, cast("ManagerBasedEnv", DummyEnv()))

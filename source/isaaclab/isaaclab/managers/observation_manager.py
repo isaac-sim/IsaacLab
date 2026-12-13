@@ -285,6 +285,7 @@ class ObservationManager(ManagerBase):
                             "delay_min_lag",
                             "delay_max_lag",
                             "delay_hold_prob",
+                            "delay_group",
                             "history_length",
                             "flatten_history_dim",
                             "history_newest_first",
@@ -314,6 +315,7 @@ class ObservationManager(ManagerBase):
                         "delay_min_lag",
                         "delay_max_lag",
                         "delay_hold_prob",
+                        "delay_group",
                         "history_length",
                         "flatten_history_dim",
                         "history_newest_first",
@@ -463,9 +465,11 @@ class ObservationManager(ManagerBase):
                 obs = obs.mul_(term_cfg.scale) if owned else obs * term_cfg.scale
                 owned = True
             if term_name in self._group_obs_term_delay_buffer[group_name]:
-                obs = self._group_obs_term_delay_buffer[group_name][term_name].compute(
-                    obs, update_history=update_history
-                )
+                delay = self._group_obs_term_delay_buffer[group_name][term_name]
+                # Terms run in registration order, so the first field has already sampled this step.
+                if update_history and delay in self._shared_lags:
+                    delay.time_lags.copy_(self._shared_lags[delay])
+                obs = delay.compute(obs, update_history=update_history)
                 # the delay buffer returns storage independent of its history
                 owned = True
             # Update the history buffer if observation term has history enabled
@@ -574,6 +578,7 @@ class ObservationManager(ManagerBase):
         self._group_obs_time_major: dict[str, bool] = {}
 
         self._group_obs_term_delay_buffer: dict[str, dict[str, DelayBuffer]] = {}
+        self._shared_lags: dict[DelayBuffer, torch.Tensor] = {}
         self._group_obs_term_history_buffer: dict[str, dict] = {}
         # create a list to store class instances, e.g., for tensor processors and noise models
         # we store it as a separate list to only call reset on them and prevent unnecessary calls
@@ -611,6 +616,7 @@ class ObservationManager(ManagerBase):
 
             # history buffers
             group_entry_delay_buffer: dict[str, DelayBuffer] = {}
+            delay_groups: dict[str, tuple[str, int, int, float]] = {}
             group_entry_history_buffer: dict[str, CircularBuffer] = {}
 
             # read common config for the group
@@ -755,14 +761,30 @@ class ObservationManager(ManagerBase):
                         )
                     self._group_obs_class_instances.append(term_cfg.noise.func)
 
+                packet = term_cfg.delay_group
+                source = None
+                if packet is not None:
+                    settings = (term_cfg.delay_min_lag, term_cfg.delay_max_lag, term_cfg.delay_hold_prob)
+                    if packet in delay_groups:
+                        source, low, high, hold = delay_groups[packet]
+                        if settings != (low, high, hold):
+                            raise ValueError(
+                                f"Observation '{group_name}/{term_name}' must match the lag bounds and hold probability"
+                                f" of delay group '{packet}'."
+                            )
+                    else:
+                        delay_groups[packet] = (term_name, *settings)
                 if term_cfg.delay_max_lag > 0:
                     group_entry_delay_buffer[term_name] = DelayBuffer(
                         term_cfg.delay_max_lag,
                         self.num_envs,
                         self.device,
                         min_lag=term_cfg.delay_min_lag,
-                        hold_prob=term_cfg.delay_hold_prob,
+                        hold_prob=term_cfg.delay_hold_prob if source is None else None,
                     )
+                    if source is not None:
+                        follower = group_entry_delay_buffer[term_name]
+                        self._shared_lags[follower] = group_entry_delay_buffer[source].time_lags
 
                 # create history buffers and calculate history term dimensions
                 if term_cfg.history_length > 0:

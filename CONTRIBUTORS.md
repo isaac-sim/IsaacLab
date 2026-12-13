@@ -21,6 +21,7 @@ Guidelines for modifications:
 
 * Antoine Richard
 * Antonio Serrano-Muñoz
+* Bayram Gök
 * Ben Johnston
 * Brian McCann
 * Clemens Schwarke

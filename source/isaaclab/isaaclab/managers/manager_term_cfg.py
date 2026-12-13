@@ -257,8 +257,18 @@ class ObservationTermCfg(ManagerTermBaseCfg):
     providing both raises :class:`ValueError`, even for empty lists.
     """
 
+    delay_group: str | None = None
+    """Optional packet name for terms that share a delay within this observation group.
+
+    Set both encoder terms to ``delay_group="encoders"`` to apply the same per-environment lag to both
+    channels. Delay bounds and hold probability must match. Each term keeps its own processing and history.
+    This assumes synchronous inputs and does not align sensor timestamps. Defaults to None for independent delays.
+    """
+
     def validate_config(self):
-        """Validate observation delay bounds."""
+        """Validate observation delay settings."""
+        if self.delay_group is not None and (not isinstance(self.delay_group, str) or not self.delay_group.strip()):
+            raise ValueError("delay_group must be a non-empty string or None.")
         if type(self.delay_min_lag) is not int or type(self.delay_max_lag) is not int:
             raise TypeError("Observation delay bounds must be integers.")
         if not 0 <= self.delay_min_lag <= self.delay_max_lag:
