@@ -303,7 +303,7 @@ def main():
 
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=(4.5, -6.5, 5.5), target=(0.0, 0.0, 0.1))
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         pool = start_spheres(sim, scene)
         run_simulator(sim, scene, pool)
