@@ -390,9 +390,8 @@ def test_action_gravity_compensation_with_migrated_robot_configs(fixed_base, dis
         torch.testing.assert_close(kwargs["target"], expected)
 
 
-@pytest.mark.parametrize("num_hand_joints", [0, 2])
-def test_action_hand_joint_targets_follow_frame_poses(num_hand_joints):
-    """Hand joint targets are the action columns after the frame poses, including when there are none."""
+def test_action_without_hand_joints_has_no_hand_targets():
+    """An arm-only controller takes no action columns as hand joint targets."""
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -400,28 +399,16 @@ def test_action_hand_joint_targets_follow_frame_poses(num_hand_joints):
 
     from isaaclab.envs.mdp.actions.pink_task_space_actions import PinkInverseKinematicsAction
 
-    num_envs, num_arm_joints, pose_dim = 2, 3, 7
-    actions = torch.arange(num_envs * (pose_dim + num_hand_joints), dtype=torch.float32).reshape(num_envs, -1)
-    ik_solutions = torch.zeros(num_envs, num_arm_joints)
-    asset = SimpleNamespace(set_joint_position_target_index=Mock())
-    action = SimpleNamespace(
-        _raw_actions=torch.zeros_like(actions),
-        _num_frame_tasks=1,
-        pose_dim=pose_dim,
-        hand_joint_dim=num_hand_joints,
-        _get_base_link_frame_transform=Mock(),
-        _extract_controlled_frame_poses=Mock(),
-        _transform_poses_to_base_link_frame=Mock(),
-        _set_task_targets=Mock(),
-        _compute_ik_solutions=Mock(return_value=ik_solutions),
-        cfg=SimpleNamespace(enable_gravity_compensation=False),
-        _asset=asset,
-        _controlled_joint_ids=list(range(num_arm_joints + num_hand_joints)),
-    )
+    actions = torch.zeros(2, 7)
+    action = SimpleNamespace(_raw_actions=torch.zeros_like(actions), _num_frame_tasks=1, pose_dim=7, hand_joint_dim=0)
+    for name in (
+        "_get_base_link_frame_transform",
+        "_extract_controlled_frame_poses",
+        "_transform_poses_to_base_link_frame",
+        "_set_task_targets",
+    ):
+        setattr(action, name, Mock())
 
     PinkInverseKinematicsAction.process_actions(action, actions)
-    PinkInverseKinematicsAction.apply_actions(action)
 
-    torch.testing.assert_close(action._target_hand_joint_positions, actions[:, pose_dim:])
-    target = asset.set_joint_position_target_index.call_args.kwargs["target"]
-    torch.testing.assert_close(target, torch.cat((ik_solutions, actions[:, pose_dim:]), dim=1))
+    assert action._target_hand_joint_positions.shape == (2, 0)

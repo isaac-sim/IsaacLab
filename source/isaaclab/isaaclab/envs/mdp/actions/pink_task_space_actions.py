@@ -193,8 +193,7 @@ class PinkInverseKinematicsAction(ActionTerm):
         # Store raw actions
         self._raw_actions[:] = actions
 
-        # Extract hand joint positions directly (no cloning needed). Slice from the end of the frame poses
-        # rather than with ``-self.hand_joint_dim``, which selects every column when there are no hand joints.
+        # Extract hand joint positions, the columns after the frame poses (no cloning needed)
         self._target_hand_joint_positions = actions[:, self._num_frame_tasks * self.pose_dim :]
 
         # Get base link frame transformation
