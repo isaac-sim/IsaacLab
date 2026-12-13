@@ -529,8 +529,10 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
     cfg = OVRTXLidarCfg(
         prim_path="/Lidar", update_period=0.1, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
     )
+    renderer._sim.stage.DefinePrim(cfg.prim_path)
     lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
     other = replace(cfg, prim_path="/OtherLidar", update_period=0.2)
+    renderer._sim.stage.DefinePrim(other.prim_path)
     renderer.create_lidar_render_data(other, [other.prim_path], 1)
     native = renderer.backend.renderer
     native.step.return_value = {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
@@ -753,6 +755,7 @@ def test_lidar_capture_fails_when_unavailable(monkeypatch, missing, message):
     cfg = OVRTXLidarCfg(
         prim_path="/Lidar", update_period=0.1, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
     )
+    renderer._sim.stage.DefinePrim(cfg.prim_path)
     lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
     if missing == "product":
         renderer.cleanup_lidar(lidar)
@@ -775,6 +778,7 @@ def _lidar_cfg(prim_path: str):
 
 def _register_lidar(renderer, prim_path: str, num_envs: int):
     paths = [f"{prim_path}_{index}" for index in range(num_envs)]
+    renderer._sim.stage.DefinePrim(paths[0])
     return renderer.create_lidar_render_data(_lidar_cfg(prim_path), paths, num_envs)
 
 
@@ -805,23 +809,53 @@ def _install_lidar_step(
     return submissions
 
 
-def test_ovrtx_lidar_direct_return_stays_one_product(monkeypatch, caplog):
-    """A direct return pipeline does not use the waveform point-cloud split."""
-    # An integer limit would split a waveform lidar. The renderer reads it at construction.
-    monkeypatch.setenv("ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT", "2")
+def _author_lidar_scan(stage, prim_path: str, mode: str, num_rays: int) -> None:
+    """Author a one-channel rotary scan whose ray count is ``num_rays``."""
+    from isaaclab_ov.renderers.ovrtx_compat import uses_ovrtx_08
+
+    from pxr import Sdf, Vt
+
+    prefix = "omni:sensor:lidar:generic:wpm" if uses_ovrtx_08() else "omni:sensor:LidarWpm"
+    subsampling = "tiledSubsampling" if uses_ovrtx_08() else "tiledSubSampling"
+    prim = stage.DefinePrim(prim_path)
+    prim.CreateAttribute(f"{prefix}:returnProcessingMode", Sdf.ValueTypeNames.Token).Set(mode)
+    prim.CreateAttribute(f"{prefix}:scanType", Sdf.ValueTypeNames.Token).Set("rotary")
+    prim.CreateAttribute(f"{prefix}:maxReturns", Sdf.ValueTypeNames.UInt).Set(1)
+    prim.CreateAttribute(f"{prefix}:validStartAzimuthDeg", Sdf.ValueTypeNames.Float).Set(0.0)
+    prim.CreateAttribute(f"{prefix}:validEndAzimuthDeg", Sdf.ValueTypeNames.Float).Set(float(num_rays))
+    prim.CreateAttribute(f"{prefix}:rotPatternFiringResDeg", Sdf.ValueTypeNames.Float).Set(1.0)
+    prim.CreateAttribute(f"{prefix}:firingPattern:p001:azimuthDeg", Sdf.ValueTypeNames.FloatArray).Set(
+        Vt.FloatArray([0.0])
+    )
+    prim.CreateAttribute(f"{prefix}:{subsampling}", Sdf.ValueTypeNames.UInt).Set(1)
+
+
+@pytest.mark.parametrize("mode", ["directDetector", "directMaterial"])
+def test_ovrtx_lidar_direct_return_uses_the_record_budget(monkeypatch, caplog, mode):
+    """Direct return modes split on an 80-byte record, and a later product keeps the source lidar."""
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     renderer._needs_transform_initialization = False
     cfg = _lidar_cfg("/World/Lidar")
-    cfg.return_processing_mode = "directDetector"
-    # 600000 published slots would also split a waveform lidar into groups of 2.
-    cfg.num_rays = lambda: 600_000
+    # 15000000 rays at 80 bytes fit 3 tiles. The same count at 2048 bytes cannot reserve a source lidar.
     paths = [f"/World/Lidar_{index}" for index in range(8)]
+    _author_lidar_scan(renderer._sim.stage, paths[0], mode, 15_000_000)
     with caplog.at_level(logging.WARNING):
         lidar = renderer.create_lidar_render_data(cfg, paths, 8)
 
-    assert [product.num_envs for product in lidar.products] == [8]
-    assert _lidar_camera_lists(renderer, lidar.render_scope_name) == [paths]
-    assert "at most" not in caplog.text
+    assert [product.num_envs for product in lidar.products] == [3, 2, 2, 1]
+    cameras = _lidar_camera_lists(renderer, lidar.render_scope_name)
+    assert cameras[0] == paths[:3]
+    offset = 3
+    for product, camera in zip(lidar.products[1:], cameras[1:]):
+        assert camera == [paths[0], *paths[offset : offset + product.num_envs]]
+        assert len(camera) == product.num_envs + 1 <= 3
+        offset += product.num_envs
+    assert any(
+        record.levelno == logging.WARNING
+        and "/World/Lidar" in record.getMessage()
+        and "at most 3" in record.getMessage()
+        for record in caplog.records
+    )
 
 
 def test_ovrtx_lidar_auto_uses_the_point_cloud_budget(monkeypatch, caplog):
@@ -831,15 +865,15 @@ def test_ovrtx_lidar_auto_uses_the_point_cloud_budget(monkeypatch, caplog):
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     renderer._needs_transform_initialization = False
     cfg = _lidar_cfg("/World/Lidar")
-    # 600000 published slots fit 3 tiles. The first product holds 3 environments; later products hold 2.
-    cfg.num_rays = lambda: 600_000
+    # 600000 rays fit 3 tiles. The first product holds 3 environments; later products hold 2.
     paths = [f"/World/Lidar_{index}" for index in range(8)]
+    _author_lidar_scan(renderer._sim.stage, paths[0], "waveform", 600_000)
     with caplog.at_level(logging.WARNING):
         lidar = renderer.create_lidar_render_data(cfg, paths, 8)
     other = _register_lidar(renderer, "/World/Other", 4)
     # One environment already exceeds 4 GiB, so a split cannot reserve the source lidar.
     huge = _lidar_cfg("/World/Huge")
-    huge.num_rays = lambda: (2**21) + 1
+    _author_lidar_scan(renderer._sim.stage, "/World/Huge_0", "waveform", (2**21) + 1)
     with pytest.raises(RuntimeError, match="cannot reserve the source lidar"):
         renderer.create_lidar_render_data(huge, ["/World/Huge_0", "/World/Huge_1"], 2)
 

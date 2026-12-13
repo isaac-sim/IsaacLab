@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
@@ -31,61 +32,118 @@ _COMPACTED = 2
 _SPHERICAL = 1
 
 
-def get_return_processing_mode(prim: Usd.Prim) -> str:
-    """Return the return processing mode authored on a lidar prim.
+def _lidar_model_prefix() -> str:
+    """Return the LidarWpm attribute prefix for the installed OVRTX version."""
+    return "omni:sensor:lidar:generic:wpm" if uses_ovrtx_08() else "omni:sensor:LidarWpm"
 
-    OVRTX 0.8 reads ``omni:sensor:lidar:generic:wpm:returnProcessingMode``. Earlier versions read
-    ``omni:sensor:LidarWpm:returnProcessingMode``. A missing attribute is ``waveform``.
+
+def _tiled_subsampling_name() -> str:
+    """Return the tiled-subsampling attribute name for the installed OVRTX version."""
+    return "tiledSubsampling" if uses_ovrtx_08() else "tiledSubSampling"
+
+
+def _prim_attr(prim: Usd.Prim, name: str, default):
+    """Return one authored lidar attribute, or ``default`` when it is absent."""
+    value = prim.GetAttribute(name).Get()
+    return value if value is not None else default
+
+
+def _get_num_rays(prim: Usd.Prim) -> int:
+    """Return the ray count authored on one lidar prim.
+
+    A solid-state scan fires its pattern once. A rotary scan repeats it once per azimuth step. Each firing
+    keeps ``maxReturns`` slots, and a tiled stride above 1 keeps one slot out of that many.
+    """
+    prefix = _lidar_model_prefix()
+
+    azimuth = _prim_attr(prim, f"{prefix}:firingPattern:p001:azimuthDeg", [])
+    ticks = 1
+
+    if str(_prim_attr(prim, f"{prefix}:scanType", "rotary")) == "rotary":
+        start_azimuth_deg = float(_prim_attr(prim, f"{prefix}:validStartAzimuthDeg", 0.0))
+        end_azimuth_deg = float(_prim_attr(prim, f"{prefix}:validEndAzimuthDeg", 360.0))
+        firing_res_deg = float(_prim_attr(prim, f"{prefix}:rotPatternFiringResDeg", 0.1))
+
+        span = end_azimuth_deg - start_azimuth_deg
+        if span <= 0.0:
+            span += 360.0
+
+        ticks = math.ceil(span / firing_res_deg)
+
+    max_returns = int(_prim_attr(prim, f"{prefix}:maxReturns", 2))
+    slots = ticks * len(azimuth) * max_returns
+
+    subsampling = int(_prim_attr(prim, f"{prefix}:{_tiled_subsampling_name()}", 0))
+    if subsampling > 1:
+        slots //= subsampling
+
+    return slots
+
+
+def _get_return_processing_mode(prim: Usd.Prim) -> str:
+    """Return the return processing mode authored on a lidar prim.
 
     Args:
         prim: Lidar prim to read.
 
     Returns:
         ``waveform``, ``directDetector``, or ``directMaterial``.
+
+    Raises:
+        RuntimeError: If ``prim`` is invalid.
     """
-    prefix = "omni:sensor:lidar:generic:wpm" if uses_ovrtx_08() else "omni:sensor:LidarWpm"
+    prefix = _lidar_model_prefix()
     attr_value = prim.GetAttribute(f"{prefix}:returnProcessingMode").Get()
     return str(attr_value) if attr_value else "waveform"
 
 
 def resolve_lidar_tile_budget(
-    prim_path: str,
+    prim: Usd.Prim,
     num_envs: int,
     max_envs_per_render_product: int | Literal["auto", "all"],
-    num_rays: int,
 ) -> int:
     """Resolve how many lidar tiles one render product should carry.
 
-    ``num_rays`` is the published point count of one lidar after ``tiled_subsampling``. The result is that
-    tile count. It does not reserve a slot for the source lidar.
+    The result is the tile count. It does not reserve a slot for the source lidar.
 
-    - ``auto``: How many lidars fit in 4 GiB at 2048 bytes per published point, capped at ``num_envs``.
-      No published points return ``num_envs``. A lidar larger than 4 GiB returns 0.
+    - ``auto``: How many lidars fit in a uint32 byte buffer, capped at ``num_envs``. The ray count and return
+      mode are read from ``prim``. ``waveform`` uses 2048 bytes per ray. ``directDetector`` and
+      ``directMaterial`` use 80. No rays return ``num_envs``. A lidar larger than the buffer returns 0.
     - ``all``: ``num_envs``.
-    - An integer: That tile count, capped at ``num_envs``. The 4 GiB budget is not applied.
+    - An integer: That tile count, capped at ``num_envs``. The byte budget is not applied.
 
     Args:
-        prim_path: Lidar prim path included in the auto-split warning.
+        prim: Source lidar prim. ``auto`` reads its scan and return mode.
         num_envs: Number of environments in the sensor.
         max_envs_per_render_product: ``auto``, ``all``, or the requested maximum lidar tiles in one product.
-        num_rays: Published points of one lidar.
 
     Returns:
         Lidar-tile count of one render product. ``num_envs`` covers every environment.
+
+    Raises:
+        KeyError: If ``auto`` is used with another return processing mode.
     """
     if max_envs_per_render_product == "auto":
-        # Automatic calculation of the budget based on the lidar config. If no rays are emitted by the lidar,
-        # the number of lidars per product won't be limited by ovrtx.
-        point_cloud_budget = 4 * 1024 * 1024 * 1024  # 4 GiB
-        bytes_per_ray = 2048
-        max_lidar_count = num_envs if num_rays < 1 else point_cloud_budget // (num_rays * bytes_per_ray)
+        # Vulkan storage buffers hold at most 2**32 - 1 bytes.
+        budget = 2**32 - 1
+
+        # Waveform keeps a sparse histogram per ray. Direct modes keep one return record.
+        bytes_per_ray_map = {"waveform": 2048, "directDetector": 80, "directMaterial": 80}
+
+        num_rays = _get_num_rays(prim)
+        bytes_per_ray = bytes_per_ray_map[_get_return_processing_mode(prim)]
+
+        # If no rays are emitted by the lidar, the number of lidars per product won't be limited by ovrtx.
+        max_lidar_count = num_envs if num_rays < 1 else budget // (num_rays * bytes_per_ray)
+
         if max_lidar_count < num_envs:
             logger.warning(
                 "Lidar %s emits %d rays per env, so at most %d lidars can be rendered per product.",
-                prim_path,
+                prim.GetPath(),
                 num_rays,
                 max_lidar_count,
             )
+
         return min(num_envs, max_lidar_count)
 
     # All lidars will be in one product.

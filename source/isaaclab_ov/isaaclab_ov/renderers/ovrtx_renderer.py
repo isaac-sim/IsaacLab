@@ -78,11 +78,7 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_map,
     decode_stable_id_semantic_id_map,
 )
-from isaaclab_ov.renderers.ovrtx_lidar import (
-    copy_tiled_point_cloud,
-    get_return_processing_mode,
-    resolve_lidar_tile_budget,
-)
+from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud, resolve_lidar_tile_budget
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
@@ -210,7 +206,7 @@ def _max_envs_per_render_product() -> int | Literal["auto", "all"]:
     """Return the maximum number of environments in one render product of a sensor.
 
     The environment variable :data:`_MAX_ENVS_PER_RENDER_PRODUCT_ENV` sets it. The renderer reads it once when it is
-    constructed. The value will be used for splitting render products of cameras and waveform lidars.
+    constructed. The value will be used for splitting render products of cameras and lidars.
 
     - Unset, empty or ``auto``: One render product, and smaller groups of environments after a failed first frame.
     - ``all``: Always one render product.
@@ -998,18 +994,12 @@ class OVRTXRenderer(BaseRenderer):
         scope = f"RenderLidar_{self.scene.next_camera_id}"
         update_period = float(cfg.update_period)
 
-        # A spawned lidar uses the config. A bound prim uses its attribute value.
-        if cfg.spawn is not None:
-            return_processing_mode = cfg.return_processing_mode
-        else:
-            return_processing_mode = get_return_processing_mode(self._sim.stage.GetPrimAtPath(lidar_paths[0]))
+        lidar_prim = self._sim.stage.GetPrimAtPath(lidar_paths[0])
+        if not lidar_prim.IsValid():
+            raise RuntimeError(f"Expected a valid prim at '{lidar_paths[0]}', found invalid.")
 
-        # Waveform passes the tile budget. The layout reserves a source-lidar slot on later products.
-        max_tiles_per_rp = (
-            resolve_lidar_tile_budget(prim_path, num_envs, self._max_envs_per_render_product, cfg.num_rays())
-            if return_processing_mode == "waveform"
-            else num_envs
-        )
+        # Resolve the max number of tiles per render product. The ray count and return mode come from the lidar prim.
+        max_tiles_per_rp = resolve_lidar_tile_budget(lidar_prim, num_envs, self._max_envs_per_render_product)
 
         render_data = OVRTXLidarRenderData(
             scope,
