@@ -212,3 +212,31 @@ def bam_state_reset_kernel(
         delay_phase[i] = wp.randi(wp.rand_init(reset_seed, i // env_dof_stride), 0, delay_update_period)
     else:
         delay_phase[i] = 0
+
+
+@wp.kernel
+def bam_copy_state_kernel(
+    prev_motor_torque: wp.array[float],
+    prev_applied_torque: wp.array[float],
+    delay_lag: wp.array[wp.int32],
+    delay_fill: wp.array[wp.int32],
+    delay_step_count: wp.array[wp.int32],
+    delay_phase: wp.array[wp.int32],
+    delay_rng_seed: wp.array[wp.int32],
+    next_prev_motor_torque: wp.array[float],
+    next_prev_applied_torque: wp.array[float],
+    next_delay_lag: wp.array[wp.int32],
+    next_delay_fill: wp.array[wp.int32],
+    next_delay_step_count: wp.array[wp.int32],
+    next_delay_phase: wp.array[wp.int32],
+    next_delay_rng_seed: wp.array[wp.int32],
+):
+    """Publish per-actuator state together. The contiguous delay ring is copied separately."""
+    i = wp.tid()
+    next_prev_motor_torque[i] = prev_motor_torque[i]
+    next_prev_applied_torque[i] = prev_applied_torque[i]
+    next_delay_lag[i] = delay_lag[i]
+    next_delay_fill[i] = delay_fill[i]
+    next_delay_step_count[i] = delay_step_count[i]
+    next_delay_phase[i] = delay_phase[i]
+    next_delay_rng_seed[i] = delay_rng_seed[i]

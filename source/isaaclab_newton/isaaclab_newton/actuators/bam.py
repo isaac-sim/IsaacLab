@@ -19,7 +19,7 @@ from newton.actuators import ActuatorControlBase, ComponentKind, register_actuat
 
 from isaaclab.actuators.actuator_bam_cfg import BAM_DRIVE_API
 
-from .bam_kernels import bam_drive_kernel, bam_state_reset_kernel
+from .bam_kernels import bam_copy_state_kernel, bam_drive_kernel, bam_state_reset_kernel
 
 
 class DriveBam(ActuatorControlBase):
@@ -437,11 +437,32 @@ class DriveBam(ActuatorControlBase):
         )
 
     def update_state(self, current_state: DriveBam.State, next_state: DriveBam.State) -> None:
-        for name, scratch in self._next_state_arrays.items():
-            wp.copy(getattr(next_state, name), scratch)
-        # The phase and seed only change on reset.
-        wp.copy(next_state.delay_phase, current_state.delay_phase)
-        wp.copy(next_state.delay_rng_seed, current_state.delay_rng_seed)
+        scratch = self._next_state_arrays
+        wp.copy(next_state.delay_ring, scratch["delay_ring"])
+        wp.launch(
+            bam_copy_state_kernel,
+            dim=len(next_state.prev_motor_torque),
+            inputs=[
+                scratch["prev_motor_torque"],
+                scratch["prev_applied_torque"],
+                scratch["delay_lag"],
+                scratch["delay_fill"],
+                scratch["delay_step_count"],
+                # Phase and seed only change on reset.
+                current_state.delay_phase,
+                current_state.delay_rng_seed,
+            ],
+            outputs=[
+                next_state.prev_motor_torque,
+                next_state.prev_applied_torque,
+                next_state.delay_lag,
+                next_state.delay_fill,
+                next_state.delay_step_count,
+                next_state.delay_phase,
+                next_state.delay_rng_seed,
+            ],
+            device=next_state.prev_motor_torque.device,
+        )
 
 
 register_actuator_component(BAM_DRIVE_API, DriveBam, ComponentKind.CONTROL)
