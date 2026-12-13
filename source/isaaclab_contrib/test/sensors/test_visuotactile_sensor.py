@@ -7,6 +7,7 @@
 """Regression tests for partial updates of tactile sensor data."""
 
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import torch
 import warp as wp
@@ -16,18 +17,25 @@ from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_sensor_cfg import VisuoT
 from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_sensor_data import VisuoTactileSensorData
 
 
-def test_partial_reset_refreshes_only_selected_contacts():
-    """A lifted contact must clear on reset while other environments keep their last sample."""
-    # Use one tactile point per environment and deterministic body and SDF samples.
+def _make_sensor(cfg: VisuoTactileSensorCfg, num_envs: int) -> VisuoTactileSensor:
+    """Use the real sampling clock with deterministic contact and camera inputs."""
     sensor = VisuoTactileSensor.__new__(VisuoTactileSensor)
     sensor._camera_sensor = None
-    sensor.cfg = VisuoTactileSensorCfg(enable_camera_tactile=False, enable_force_field=True)
-    sensor._num_envs = 2
+    sensor.cfg = cfg
+    sensor._is_initialized = True
+    sensor._num_envs = num_envs
     sensor._device = "cpu"
-    sensor._ALL_ENV_MASK = wp.ones(2, dtype=wp.bool, device="cpu")
+    sensor._sim_physics_dt = 0.05
+    sensor._ALL_ENV_MASK = wp.ones(num_envs, dtype=wp.bool, device="cpu")
     sensor._reset_mask = wp.zeros_like(sensor._ALL_ENV_MASK)
     sensor._create_timing_buffers()
     sensor._data = VisuoTactileSensorData()
+    return sensor
+
+
+def test_partial_reset_refreshes_only_selected_contacts():
+    """A lifted contact must clear on reset while other environments keep their last sample."""
+    sensor = _make_sensor(VisuoTactileSensorCfg(enable_camera_tactile=False, enable_force_field=True), num_envs=2)
     sensor.num_tactile_points = 1
     sensor._tactile_pos_local = torch.zeros(1, 3)
     sensor._tactile_quat_local = torch.tensor([[0.0, 0.0, 0.0, 1.0]])
@@ -71,3 +79,45 @@ def test_partial_reset_refreshes_only_selected_contacts():
 
     sensor.reset(env_ids=[0])
     assert torch.all(sensor.data.penetration_depth == 0)
+
+    # A positive step shorter than the sampling period must not trigger a full-batch query.
+    sensor.cfg.update_period = 0.1
+    sdf_calls = 0
+
+    def _count_sdf(points):
+        nonlocal sdf_calls
+        sdf_calls += 1
+        return wp.from_torch(sdf)
+
+    sensor._contact_object_sdf_view = SimpleNamespace(get_sdf_and_gradients=_count_sdf)
+    sensor.update(0.05, force_recompute=True)
+    assert sdf_calls == 0
+    sensor.update(0.05, force_recompute=True)
+    assert sdf_calls == 1
+
+    # An empty reset must not query the SDF or require an initial camera render.
+    sensor.cfg.enable_camera_tactile = True
+    sensor._nominal_tactile = None
+    sensor.reset(env_mask=wp.zeros(2, dtype=wp.bool, device="cpu"))
+    assert torch.all(sensor.data.penetration_depth == 0)
+    assert sdf_calls == 1
+
+
+def test_tactile_depth_uses_elapsed_time_between_samples():
+    """A camera with depth increasing by one metre per second must follow the tactile sampling period."""
+    cfg = VisuoTactileSensorCfg(enable_camera_tactile=True, enable_force_field=False, update_period=0.1)
+    sensor = _make_sensor(cfg, num_envs=1)
+    depth = torch.zeros(1, 1, 1, 1)
+    sensor._data.tactile_depth_image = torch.zeros_like(depth)
+    sensor._data.tactile_rgb_image = torch.zeros(1, 1, 1, 3)
+    sensor._nominal_tactile = {"depth": depth.clone()}
+    camera = SimpleNamespace(
+        update=depth.add_, data=SimpleNamespace(output={"depth": depth}), reset=lambda **kwargs: None
+    )
+    sensor._tactile_rgb_render = SimpleNamespace(render=lambda diff: diff.unsqueeze(-1).expand(-1, -1, -1, 3))
+
+    with patch.object(sensor, "_camera_sensor", camera):
+        sensor.reset()
+        for expected in (0.05, 0.05, 0.15):
+            sensor.update(0.05)
+            torch.testing.assert_close(sensor.data.tactile_depth_image, torch.full_like(depth, expected))
