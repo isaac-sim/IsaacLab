@@ -8,7 +8,6 @@ from isaaclab.test.utils import launch_test_simulation
 launch_test_simulation()
 
 import dataclasses
-import functools
 from dataclasses import MISSING
 from types import SimpleNamespace
 
