@@ -56,3 +56,9 @@ Variations
 
 .. automodule:: isaaclab_experimental.mdp2.mdp.variations
     :members:
+
+Metrics
+-------
+
+.. automodule:: isaaclab_experimental.mdp2.mdp.metrics
+    :members:

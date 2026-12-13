@@ -59,7 +59,6 @@ def sim():
         ),
     )
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
-        sim._app_control_on_stop_handle = None
         sim.set_camera_view(eye=(5.0, 5.0, 5.0), target=(0.0, 0.0, 0.0))
         yield sim
 

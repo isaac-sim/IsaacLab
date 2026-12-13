@@ -31,7 +31,6 @@
     XPBDSolverCfg
     FeatherstoneSolverCfg
     SteelSolverCfg
-    KaminoCollisionDetectorCfg
     KaminoConstraintsCfg
     KaminoDynamicsCfg
     KaminoFKCfg
@@ -189,11 +188,6 @@ Physics Configuration
   :show-inheritance:
   :exclude-members: __init__
 
-.. autoclass:: KaminoCollisionDetectorCfg
-  :members:
-  :show-inheritance:
-  :exclude-members: __init__
-
 .. autoclass:: KaminoMaterialsCfg
   :members:
   :show-inheritance:
@@ -253,3 +247,19 @@ Adaptive MPM Runtime
 .. autofunction:: configure_mpm_working_set
 
 .. autofunction:: defer_mpm_status_checks
+
+Solver Monitors
+---------------
+
+.. autoclass:: NewtonMonitorCfg
+  :members:
+  :show-inheritance:
+  :exclude-members: __init__
+
+.. autoclass:: MJWarpOverflowMonitorCfg
+  :members:
+  :show-inheritance:
+  :exclude-members: __init__
+
+.. autoclass:: isaaclab_newton.physics.monitors.NewtonMonitor
+  :members:

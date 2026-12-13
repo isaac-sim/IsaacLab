@@ -203,6 +203,7 @@ def run(argv: list[str]) -> BenchmarkResult:
     )
     from isaaclab.benchmark.metrics import RL_LIBRARY_DESCRIPTORS, parse_tf_logs
     from isaaclab.benchmark.schema import StartupTime
+    from isaaclab.utils.seed import configure_seed
 
     from isaaclab_rl.entrypoints.backends import cli_args_sb3 as cli_args
     from isaaclab_rl.sb3 import Sb3VecEnvWrapper, process_sb3_cfg
@@ -323,6 +324,8 @@ def run(argv: list[str]) -> BenchmarkResult:
 
             if args_cli.checkpoint is not None:
                 agent = agent.load(args_cli.checkpoint, env, print_system_info=True)
+            if args_cli.deterministic:
+                configure_seed(env_cfg.seed, torch_deterministic=True)
 
             BenchmarkCallback = _build_benchmark_callback_class()
             cb = BenchmarkCallback()
