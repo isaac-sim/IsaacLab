@@ -45,9 +45,12 @@ NUM_ENVS = {"Isaac-Stack-Cube-Franka-MDP2": 1024, "Isaac-Stack-Cube-Franka-Camer
 )
 def test_mdp2_environment_resets_and_steps(task_name, physics):
     overrides = [f"physics={physics}"]
-    if task_name == "Isaac-Stack-Cube-Franka-Camera-MDP2" and physics == "newton_mjwarp":
-        pytest.importorskip("warp_optix")
-        overrides.append("renderer=newton_optix")
+    if task_name == "Isaac-Stack-Cube-Franka-Camera-MDP2":
+        if physics == "newton_mjwarp":
+            pytest.importorskip("warp_optix")
+            overrides.append("renderer=newton_optix")
+        else:
+            overrides.append("renderer=ovrtx")
     env_cfg, _ = resolve_task_config(task_name, None, overrides=overrides)
     env_cfg.sim.device = "cuda:0"
     env_cfg.scene.num_envs = NUM_ENVS.get(task_name, 4)
