@@ -279,6 +279,26 @@ solver_velocity_iteration_count = 1
 
 </details>
 
+### Standalone Example
+
+A complete demonstration of TacSL tactile sensor is available:
+
+```bash
+# Run the TacSL tactile sensor example with RGB and force field sensing
+uv run --extra ov isaaclab example tactile-sensor \
+    --use_tactile_rgb \
+    --use_tactile_ff \
+    --num_envs 16 \
+    --contact_object_type nut
+
+# Save visualization data (requires OpenCV)
+uv run --extra ov isaaclab example tactile-sensor \
+    --use_tactile_rgb \
+    --use_tactile_ff \
+    --save_viz \
+    --save_viz_dir tactile_output
+```
+
 ---
 
 ## Testing

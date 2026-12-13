@@ -9,10 +9,10 @@ import logging
 import os
 from typing import TYPE_CHECKING
 
-import cv2
 import numpy as np
 import scipy
 import torch
+from PIL import Image
 
 from isaaclab.utils.assets import retrieve_file_path
 
@@ -46,6 +46,8 @@ def compute_tactile_shear_image(
     Returns:
         Image visualizing the tactile shear forces. Shape: (H * resolution, W * resolution, 3).
     """
+    import cv2
+
     nrows = tactile_normal_force.shape[0]
     ncols = tactile_normal_force.shape[1]
 
@@ -131,7 +133,8 @@ class GelsightRender:
                 f"Data dir: {self.cfg.sensor_data_dir_name}"
             )
 
-        self.background = cv2.cvtColor(cv2.imread(bg_path), cv2.COLOR_BGR2RGB)
+        with Image.open(bg_path) as image:
+            self.background = np.array(image.convert("RGB"))
 
         # Load calibration data directly
         calib_data = np.load(calib_path)

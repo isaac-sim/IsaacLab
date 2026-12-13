@@ -27,6 +27,5 @@
 * Removed :func:`~isaaclab.utils.has_kit`. Replication no longer adds
   :class:`~isaaclab.cloner.UsdReplicateContext` on its own; list it in ``cloning_contexts`` to replicate spawned prims
   on the USD stage.
-* Removed the ``tactile-sensor`` example from ``isaaclab example``. It ran on Isaac Sim PhysX.
 * Removed the scripts that needed Isaac Sim: ``scripts/tutorials/01_assets/run_surface_gripper.py`` and
   ``scripts/tools/check_instanceable.py``. The surface gripper how-to shows the Newton surface gripper.
