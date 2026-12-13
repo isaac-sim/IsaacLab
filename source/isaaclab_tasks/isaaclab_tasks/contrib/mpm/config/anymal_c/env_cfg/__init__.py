@@ -3,26 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Term configurations of the ANYmal C environment on streaming MPM snow."""
+"""Term configurations of the ANYmal C environments on streaming MPM snow.
 
-from .action_cfg import ActionsCfg
-from .commands_cfg import CommandsCfg
-from .curriculum_cfg import CurriculumCfg
-from .event_cfg import EventsCfg
-from .observation_cfg import ObservationsCfg
-from .physics_cfg import AnymalCMPMPhysicsCfg
-from .reward_cfg import RewardsCfg
-from .scene_cfg import AnymalCMPMSceneCfg
-from .termination_cfg import TerminationsCfg
-
-__all__ = [
-    "ActionsCfg",
-    "AnymalCMPMPhysicsCfg",
-    "AnymalCMPMSceneCfg",
-    "CommandsCfg",
-    "CurriculumCfg",
-    "EventsCfg",
-    "ObservationsCfg",
-    "RewardsCfg",
-    "TerminationsCfg",
-]
+The package imports none of them: the task registry imports every package below the tasks, and the
+configurations are only needed once an environment is made.
+"""

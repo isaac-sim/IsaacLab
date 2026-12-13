@@ -8,19 +8,21 @@ from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.utils import configclass
 from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
-from .env_cfg import (
-    ActionsCfg,
+from .env_cfg.action_cfg import ActionsCfg
+from .env_cfg.commands_cfg import CommandsCfg
+from .env_cfg.curriculum_cfg import CurriculumCfg
+from .env_cfg.event_cfg import EventsCfg
+from .env_cfg.observation_cfg import ObservationsCfg
+from .env_cfg.physics_cfg import (
+    ACTIVE_CELLS_PER_ENV,
+    LOWER_NODES_PER_ENV,
+    SNOW_ENTRY,
+    UPPER_NODES_PER_ENV,
     AnymalCMPMPhysicsCfg,
-    AnymalCMPMSceneCfg,
-    CommandsCfg,
-    CurriculumCfg,
-    EventsCfg,
-    ObservationsCfg,
-    RewardsCfg,
-    TerminationsCfg,
 )
-from .env_cfg.physics_cfg import ACTIVE_CELLS_PER_ENV, LOWER_NODES_PER_ENV, SNOW_ENTRY, UPPER_NODES_PER_ENV
-from .env_cfg.scene_cfg import SURFACE_CELLS_PER_ENV
+from .env_cfg.reward_cfg import RewardsCfg
+from .env_cfg.scene_cfg import SURFACE_CELLS_PER_ENV, AnymalCMPMSceneCfg
+from .env_cfg.termination_cfg import TerminationsCfg
 
 
 @configclass

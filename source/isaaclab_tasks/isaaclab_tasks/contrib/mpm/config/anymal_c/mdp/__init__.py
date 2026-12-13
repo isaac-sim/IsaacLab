@@ -3,8 +3,4 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""MDP functions of the ANYmal C environment on streaming MPM snow."""
-
-from .terminations import root_outside_box
-
-__all__ = ["root_outside_box"]
+"""MDP functions of the ANYmal C environments on streaming MPM snow."""
