@@ -113,16 +113,38 @@ def sample_mesh_heights(
     ray_z: float,
     ray_length: float,
     offset: float,
+    reach: float,
+    samples: int,
     points: wp.array(dtype=wp.vec3f),
     hit: wp.array(dtype=wp.int32),
 ):
-    """Set each point's height [m] to the mesh surface below its XY position plus an offset."""
+    """Set each point's height [m] to the mesh surface below its XY position plus an offset.
+
+    A step of the mesh between two points would stick out of a sheet drawn through them. The mesh is therefore
+    also sampled on ``samples`` by ``samples`` rays within ``reach`` [m] of the point along X and Y, and where
+    the highest of them lies more than the offset above the point's own height, the point takes that height.
+    """
     i = wp.tid()
     p = points[i]
-    query = wp.mesh_query_ray(mesh, wp.vec3f(p[0], p[1], ray_z), wp.vec3f(0.0, 0.0, -1.0), ray_length)
+    down = wp.vec3f(0.0, 0.0, -1.0)
+    query = wp.mesh_query_ray(mesh, wp.vec3f(p[0], p[1], ray_z), down, ray_length)
     hit[i] = wp.where(query.result, 1, 0)
-    if query.result:
-        points[i] = wp.vec3f(p[0], p[1], ray_z - query.t + offset)
+    if not query.result:
+        return
+    height = ray_z - query.t
+    highest = height
+    if samples > 1:
+        spacing = 2.0 * reach / float(samples - 1)
+        for a in range(samples):
+            for b in range(samples):
+                x = p[0] - reach + spacing * float(a)
+                y = p[1] - reach + spacing * float(b)
+                around = wp.mesh_query_ray(mesh, wp.vec3f(x, y, ray_z), down, ray_length)
+                if around.result:
+                    highest = wp.max(highest, ray_z - around.t)
+    if highest - height > offset:
+        height = highest
+    points[i] = wp.vec3f(p[0], p[1], height + offset)
 
 
 @wp.kernel

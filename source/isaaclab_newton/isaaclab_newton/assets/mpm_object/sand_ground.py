@@ -12,6 +12,8 @@ import warp as wp
 
 from .kernels import blend_surface_to_ground, cut_surface_at_pools, sample_mesh_heights
 
+_STEP_SAMPLES = 9
+"""Rays along each axis with which a sheet vertex looks for a step of the surface around itself."""
 _MAX_SHEET_TILES = 1024
 """Largest extent of a sheet along one axis [tiles]. A larger surface is covered around the pools only."""
 
@@ -21,8 +23,9 @@ class SandGround:
 
     A cached pool generates the sand of a tile when a pool first reaches it, so the ground beyond has no
     particles to reconstruct a surface from. The sheet has one quad per tile, follows the surface mesh at the
-    height of untouched sand, and leaves out the tiles that hold drawn sand. :meth:`blend` pulls the rim of a
-    sand surface toward the sheet so the two join without a step.
+    height of untouched sand, and leaves out the tiles that hold drawn sand. Next to a step of the surface that
+    is higher than the sand is deep, the sheet rises to the step's top, so the step does not show through it.
+    :meth:`blend` pulls the rim of a sand surface toward the sheet so the two join without a step.
 
     Environments that share one surface mesh share one sheet.
     """
@@ -74,7 +77,9 @@ class SandGround:
             wp.launch(
                 sample_mesh_heights,
                 dim=len(positions),
-                inputs=[wp.uint64(mesh_id), pool.ray_z, pool.ray_length, level],
+                # A vertex also looks one tile around itself, over all the tiles it belongs to, so that no step
+                # of the surface inside them sticks out of the sheet.
+                inputs=[wp.uint64(mesh_id), pool.ray_z, pool.ray_length, level, self._tile, _STEP_SAMPLES],
                 outputs=[points, hit],
                 device=device,
             )

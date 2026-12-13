@@ -3,6 +3,36 @@ Changelog
 
 .. towncrier release notes start
 
+1.3.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``IsaacContrib-Velocity-Trail-AnymalD-MDP2``, velocity tracking with ANYmal D along the trail terrains of
+  :mod:`isaaclab_contrib.terrains`.
+* Added ``ovphysx`` physics presets to the MDP2 Lift and velocity tasks, with the values of their core counterparts.
+* Added MDP1's logs to the MDP2 tasks: ``Metrics/success_rate`` for each task, the velocity errors of the velocity
+  tasks, the pose errors of the Reach and Lift tasks, and the curricula of Reach and Lift under ``Curriculum/``.
+* Added camera images to ``Isaac-Cartpole-Camera-MDP2``, which the RSL-RL runner logs.
+* Added ``Isaac-Lift-SO101-MDP2``, the SO-101 arm lifting a 3 cm cube, with Newton MJWarp and OvPhysX presets.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Replaced the Lift task's ``adr_progress`` quantity with ``adr_fraction``, logged as ``Curriculum/adr``.
+* **Breaking:** Moved ``survival`` from the locomotion tasks' ``mdp`` to :data:`isaaclab_experimental.mdp2.mdp.survival`.
+* **Breaking:** Replaced the Reach task's ``action_rate_scale`` and ``joint_vel_scale`` quantities with
+  ``action_rate_weight`` and ``joint_vel_weight``, the weights of their penalties, logged as MDP1's
+  ``Curriculum/action_rate`` and ``Curriculum/joint_vel``. The penalties have a weight of 1.0 and these as scales.
+* **Breaking:** Changed ``Isaac-Lift-Franka-MDP2`` to lift one cube, observed through its pose, from a reset bank
+  without clearance checks, and to train for 2000 iterations. The heterogeneous objects, their point clouds and the
+  clearance checks of the reset bank are now ``Isaac-Lift-KukaAllegro-MDP2``'s own.
+* **Breaking:** Moved the lift tasks' start-state terms and clearance criteria to their ``reset`` module, and the point
+  cloud sampling to their ``mdp`` module. ``object_quat_b`` is now ``object_pose_b``, the object's position and
+  orientation, and ``object_ee_distance`` takes an ``offset`` in the bodies' frames and a ``no_contact_scale``.
+
+
 1.2.1 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~
 

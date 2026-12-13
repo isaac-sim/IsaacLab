@@ -847,11 +847,10 @@ class JointDriveBaseCfg:
         Today this writes ``physxJoint:maxJointVelocity`` (a PhysX add-on schema attribute).
         Newton's USD importer consumes the same attribute via its PhysX-bridge resolver and
         populates ``Model.joint_velocity_limit``; the PhysX engine consumes it natively. The
-        Kamino solver honors the limit at the simulation step. The XPBD, Featherstone, and
-        Semi-implicit Newton solvers import the value but do not consume it in their kernels;
-        the MuJoCo (MJC) solver explicitly drops it. When Newton ships ``newton:maxJointVelocity``
-        as a registered applied API, the writer namespace will switch transparently and this
-        docstring caveat will be removed.
+        Kamino, XPBD, Featherstone, and Semi-implicit Newton solvers import the value but do
+        not enforce it in their kernels; the MuJoCo (MJC) solver explicitly drops it. When
+        Newton ships ``newton:maxJointVelocity`` as a registered applied API, the writer
+        namespace will switch transparently and this docstring caveat will be removed.
     """
 
     max_velocity: float | None = None

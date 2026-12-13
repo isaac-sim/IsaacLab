@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+4.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the ``ARL_ROBOT_1_CFG`` and ``CRAZYFLIE_CFG`` robot configurations.
+
+
 3.0.3 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~
 
