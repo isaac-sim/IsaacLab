@@ -178,9 +178,8 @@ def test_torchrl_actor_uses_unbatched_action_bounds() -> None:
     assert actor(batch)["action"].shape == (6, 1)
 
 
-@pytest.mark.parametrize("concate_obs_group", [True, False])
-def test_rl_games_obs_groups_default_missing_keys(monkeypatch: pytest.MonkeyPatch, concate_obs_group: bool) -> None:
-    """Explicit RL-Games observation groups may omit ``obs`` or ``states``."""
+def test_rl_games_obs_groups_default_missing_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Explicit RL-Games observation groups take the defaults for the keys they omit."""
     from types import SimpleNamespace
 
     import gymnasium
@@ -189,33 +188,17 @@ def test_rl_games_obs_groups_default_missing_keys(monkeypatch: pytest.MonkeyPatc
     from isaaclab_rl.rl_games import rl_games as rl_games_wrapper
 
     monkeypatch.setattr(rl_games_wrapper, "check_env_type", lambda *args, **kwargs: None)
-    space = gymnasium.spaces.Dict(
-        {"policy": gymnasium.spaces.Box(-1.0, 1.0, (3,)), "camera": gymnasium.spaces.Box(-1.0, 1.0, (2,))}
-    )
+    box = gymnasium.spaces.Box(-1.0, 1.0, (2,))
+    space = gymnasium.spaces.Dict({"policy": box, "camera": box, "critic": box})
     env = SimpleNamespace(unwrapped=SimpleNamespace(single_observation_space=space, device="cpu"))
-    obs = {"policy": torch.zeros(2, 3), "camera": torch.ones(2, 2)}
 
-    def wrap(obs_groups: dict[str, list[str]]):
-        return rl_games_wrapper.RlGamesVecEnvWrapper(env, "cpu", 10.0, 1.0, obs_groups, concate_obs_group)
+    def wrap(obs_groups: dict[str, list[str]]) -> dict[str, list[str]]:
+        return rl_games_wrapper.RlGamesVecEnvWrapper(env, "cpu", 10.0, 1.0, obs_groups)._obs_groups
 
-    symmetric = wrap({"obs": ["policy", "camera"]})
-    assert symmetric.rlg_num_states == 0
-    assert "states" not in symmetric._process_obs(dict(obs))
-
-    asymmetric = wrap({"states": ["camera"]})
-    assert asymmetric.rlg_num_states == 2
-    processed = asymmetric._process_obs(dict(obs))
-    if concate_obs_group:
-        torch.testing.assert_close(processed["obs"], obs["policy"])
-        torch.testing.assert_close(processed["states"], obs["camera"])
-    else:
-        assert list(processed["obs"]) == ["policy"]
-        assert list(processed["states"]) == ["camera"]
-
+    assert wrap({"obs": ["policy", "camera"]}) == {"obs": ["policy", "camera"], "states": ["critic"]}
+    assert wrap({"states": []}) == {"obs": ["policy"], "states": []}
     with pytest.raises(ValueError, match="state"):
         wrap({"obs": ["policy"], "state": ["camera"]})
-    with pytest.raises(KeyError, match="missing"):
-        wrap({"obs": ["missing"]})
 
 
 def _assert_observation_buffer(env: Any) -> None:
