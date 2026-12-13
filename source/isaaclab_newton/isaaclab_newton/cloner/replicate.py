@@ -198,6 +198,8 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
     # A parent source also owns deformables declared beneath it, even when the child has its own asset config.
     entries = deformable_prototypes(stage, plan, exclude_paths=exclude_paths)
     ignore_paths = [*exclude_paths, *(entry.root_path for entry in entries)]
+    if newton_physics:
+        ignore_paths.extend(sim.backend_manager.import_exclusions(stage))
     stage_info = None
     if newton_physics:
         ignore_paths.extend(inject_terrain_heightfields(stage, builder, root_paths=import_paths, device=sim.device))
