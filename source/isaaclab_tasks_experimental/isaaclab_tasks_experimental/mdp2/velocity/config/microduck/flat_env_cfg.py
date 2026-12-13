@@ -9,15 +9,16 @@
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 
+from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import SimulationCfg
+from isaaclab.sim.spawners.materials import RigidBodyMaterialBaseCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_tasks.contrib.microduck.flat_env_cfg import MicroDuckSceneCfg
-from isaaclab_tasks.contrib.microduck.flat_env_cfg import MicroDuckVelocityFlatEnvCfg as Recipe
-from isaaclab_tasks.utils import preset
+from isaaclab_assets.robots.microduck import MICRODUCK_CFG
 
-from ...velocity_env_cfg import VELOCITY_TASK
+from ...velocity_env_cfg import VELOCITY_TASK, FlatVelocitySceneCfg, PresetCfg
 from . import mdp as servo
 
 robot = mdp2.Entity("robot")
@@ -230,15 +231,57 @@ TASK = mdp2.TaskCfg(
         "nan_state": mdp2.Termination(mdp2.Term(torch=servo.nan_state, init=servo.bind)),
     },
 )
-_SOURCE = Recipe()
+
+
+@configclass
+class MicroDuckSceneCfg(FlatVelocitySceneCfg):
+    robot = MICRODUCK_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+    contact_forces = ContactSensorCfg(
+        update_period=0.005,
+        prim_path="{ENV_REGEX_NS}/Robot/Geometry/trunk_base(/.*/(ankle_left|ankle_right))?",
+        history_length=3,
+        track_air_time=True,
+    )
+    # The walking USD enables sole colliders only, so self-contact is foot against foot.
+    self_collision = ContactSensorCfg(
+        update_period=0.005,
+        prim_path="{ENV_REGEX_NS}/Robot/Geometry/trunk_base/.*/ankle_left",
+        filter_prim_paths_expr=["{ENV_REGEX_NS}/Robot/Geometry/trunk_base/.*/ankle_right"],
+    )
+
+
+@configclass
+class MicroDuckPhysicsCfg(PresetCfg):
+    newton_mjwarp: NewtonCfg = NewtonCfg(
+        solver_cfg=MJWarpSolverCfg(
+            njmax=96,
+            nconmax=16,
+            # microduck_rl's 10 iterations stop some contact solves short; MJWarp exits once every world converges.
+            iterations=100,
+            # The original 20-step budget exhausts line search with the current MJWarp solver.
+            ls_iterations=50,
+            cone="pyramidal",
+            impratio=1.0,
+            integrator="implicitfast",
+            use_mujoco_contacts=False,
+        ),
+        collision_cfg=NewtonCollisionPipelineCfg(max_triangle_pairs=2500000),
+        default_shape_cfg=NewtonShapeCfg(margin=0.0),
+        num_substeps=1,
+    )
+    default: NewtonCfg = newton_mjwarp
 
 
 @configclass
 class MicroDuckVelocityFlatEnvCfg(MDP2RLEnvCfg):
-    sim: SimulationCfg = replace(
-        _SOURCE.sim, physics=preset(default=_SOURCE.sim.physics, newton_mjwarp=_SOURCE.sim.physics)
+    sim: SimulationCfg = SimulationCfg(
+        dt=0.005,
+        render_interval=4,
+        use_newton_actuators=True,
+        physics=MicroDuckPhysicsCfg(),
+        physics_material=RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0),
     )
-    scene: MicroDuckSceneCfg = _SOURCE.scene
+    scene: MicroDuckSceneCfg = MicroDuckSceneCfg(num_envs=4096, env_spacing=2.0)
     decimation: int = 4
     task: mdp2.TaskCfg = TASK
     backend: mdp2.Backend = mdp2.Backend.TORCH

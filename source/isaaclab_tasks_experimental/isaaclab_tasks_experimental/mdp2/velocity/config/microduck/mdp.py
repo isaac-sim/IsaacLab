@@ -12,12 +12,12 @@ import torch
 import warp as wp
 from isaaclab_experimental.mdp2.rng import uniform
 
+from isaaclab.actuators.newton import write_group_parameter
 from isaaclab.utils import math as math_utils
 
-from isaaclab_tasks.contrib.microduck import mdp as duck
-from isaaclab_tasks.contrib.microduck.flat_env_cfg import MICRODUCK_STEPS_PER_ITERATION
-
 from isaaclab_assets.robots.microduck import MICRODUCK_JOINT_NAMES
+
+MICRODUCK_STEPS_PER_ITERATION = 24
 
 
 def bind(ctx, **params):
@@ -132,7 +132,16 @@ def sample_body(command, mask):
 def friction(mask, cache):
     ids = mask.nonzero().flatten()
     if ids.numel():
-        duck.randomize_bam_friction(cache["scene"], ids)
+        robot = cache["scene"].scene["robot"]
+        scales = torch.empty(len(ids), 1, device=mask.device).uniform_(0.9, 1.1)
+        write_group_parameter(
+            robot.actuators,
+            "servos",
+            "drive",
+            "friction_scale",
+            values=scales.expand(-1, len(MICRODUCK_JOINT_NAMES)),
+            env_ids=ids,
+        )
 
 
 def track_xy(command, robot):
@@ -249,11 +258,29 @@ def body_ang_vel(robot):
 
 
 def angular_momentum(cache):
-    return duck.angular_momentum_l2(cache["scene"])
+    asset = cache["scene"].scene["robot"]
+    mass = asset.data.body_mass.torch
+    pos_w = asset.data.body_com_pos_w.torch
+    lin_vel_w = asset.data.body_com_lin_vel_w.torch
+    ang_vel_w = asset.data.body_com_ang_vel_w.torch
+    quat_w = asset.data.body_com_quat_w.torch
+    inertia_b = asset.data.body_inertia.torch.view(*mass.shape, 3, 3)
+    total_mass = mass.sum(dim=1, keepdim=True).unsqueeze(-1)
+    com_pos_w = (mass.unsqueeze(-1) * pos_w).sum(dim=1, keepdim=True) / total_mass
+    com_lin_vel_w = (mass.unsqueeze(-1) * lin_vel_w).sum(dim=1, keepdim=True) / total_mass
+    rot = math_utils.matrix_from_quat(quat_w)
+    inertia_w = torch.matmul(rot, torch.matmul(inertia_b, rot.transpose(-2, -1)))
+    spin = torch.matmul(inertia_w, ang_vel_w.unsqueeze(-1)).squeeze(-1)
+    orbit = mass.unsqueeze(-1) * torch.cross(pos_w - com_pos_w, lin_vel_w - com_lin_vel_w, dim=-1)
+    momentum = (spin + orbit).sum(dim=1)
+    return momentum.square().sum(dim=1).nan_to_num(posinf=0.0)
 
 
 def dof_pos_limits(cache):
-    return duck.joint_pos_limits_finite(cache["scene"])
+    data = cache["scene"].scene["robot"].data
+    pos = data.joint_pos.torch
+    lower, upper = data.soft_joint_pos_limits.torch.unbind(-1)
+    return ((lower - pos).relu() + (pos - upper).relu()).sum(dim=1).nan_to_num(posinf=0.0)
 
 
 def air_time(air, moving):
@@ -277,7 +304,16 @@ def fell_over(robot):
 
 
 def nan_state(cache):
-    return duck.robot_state_is_nan(cache["scene"], ("contact_forces",))
+    scene = cache["scene"].scene
+    data = scene["robot"].data
+    is_broken = ~torch.isfinite(data.joint_pos.torch).all(dim=1)
+    is_broken |= ~torch.isfinite(data.joint_vel.torch).all(dim=1)
+    is_broken |= ~torch.isfinite(data.root_link_pos_w.torch).all(dim=1)
+    is_broken |= ~torch.isfinite(data.root_link_quat_w.torch).all(dim=1)
+    is_broken |= ~torch.isfinite(data.root_link_lin_vel_w.torch).all(dim=1)
+    is_broken |= ~torch.isfinite(data.root_link_ang_vel_w.torch).all(dim=1)
+    forces = scene["contact_forces"].data.net_forces_w.torch
+    return is_broken | ~torch.isfinite(forces).flatten(1).all(dim=1)
 
 
 def randomize_com(mask, rng, asset, body_ids, com, steps, cache, max_offset):
