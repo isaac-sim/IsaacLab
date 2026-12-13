@@ -452,7 +452,7 @@ class CollisionFilterSceneCfg(InteractiveSceneCfg):
     )
 
 
-@pytest.mark.parametrize("physics", ["ovphysx", "newton"])
+@pytest.mark.parametrize("physics", [pytest.param("ovphysx", marks=pytest.mark.ov), "newton"])
 def test_collision_filter_changes_contacts(tmp_path, physics):
     """Scene collision groups remove exactly the filtered contacts on each physics backend."""
     if physics == "newton":
