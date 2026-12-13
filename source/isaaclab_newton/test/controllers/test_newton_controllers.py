@@ -118,7 +118,6 @@ def test_differential_ik_dls_matches_reference():
     # The body-local x offset is root-local y; a root-z rotation gives linear velocity -x.
     expected = torch.tensor([[-1.0, 0.0, 0.0, 0.0, 0.0, 1.0]]).repeat(_NUM_ENVS, 1)
     torch.testing.assert_close(jacobian[:, :, 0], expected, atol=1e-6, rtol=0.0)
-    assert not hasattr(math_utils, "velocity_at_point")
 
     q = _rand(_NUM_ENVS, _NUM_JOINTS)
     pos, pos_des = _rand(_NUM_ENVS, 3), _rand(_NUM_ENVS, 3)

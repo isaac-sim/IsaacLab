@@ -22,7 +22,6 @@ from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataFormat
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
-from isaaclab.utils.version import has_kit
 from isaaclab.utils.warp.warp_math import replace_background_depth_wp
 
 from ..physics import NewtonBackendCfg, newton_backend
@@ -138,7 +137,7 @@ class RenderData:
         self.far_clip: float | None = float(clipping_range[1]) if clipping_range is not None else None
         self.render_config: SensorCamera.RenderConfig | None = None
 
-        # Packed RGBA; the default is the RTX renderer's 93% gray background.
+        # Packed RGBA with a 93% gray background.
         background_color = spec.cfg.background_color
         self.clear_color = 0xFFEEEEEE
         self._hdr_background_color = None
@@ -465,9 +464,7 @@ class NewtonWarpRenderer(BaseRenderer):
             else:
                 pointers = backend.state_pointers()
                 if data.graph is None or data.graph[0] != pointers:
-                    graph = newton_backend.capture_graph(
-                        backend.device, partial(self._launch_render, data), relaxed=has_kit()
-                    )
+                    graph = newton_backend.capture_graph(backend.device, partial(self._launch_render, data))
                     data.graph = pointers, graph
                 wp.capture_launch(data.graph[1])
 
