@@ -345,7 +345,7 @@ _KAMINO_PADMM_FIELD_VALUES = [
     ("linear_solver_tolerance", 1.0e-3),
     ("linear_solver_tolerance_ratio", 0.1),
     ("use_acceleration", False),
-    ("use_graph_conditionals", False),
+    ("use_graph_conditionals", True),
     ("warmstart_mode", "none"),
     ("contact_warmstart_method", "geom_pair_net_force"),
 ]
@@ -357,7 +357,7 @@ _KAMINO_SCC_FIELD_VALUES = [
     ("max_alternating_iterations", 15),
     ("inequality_sweeps_per_iteration", 2),
     ("bilateral_solve_interval", 2),
-    ("bilateral_solver_type", "LLTBRCM"),
+    ("bilateral_solver_type", "LLTB"),
     ("bilateral_solver_kwargs", {"block_size": 32}),
     ("warmstart_mode", "internal"),
     ("contact_warmstart_method", "geom_pair_net_force"),
