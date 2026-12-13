@@ -34,7 +34,7 @@ NUM_GRAPHS = {
 """Graphs that a captured step replays: one, for PD actuators and for the ONNX actuator networks of AnymalD and Go1,
 which Newton runs inside the graph."""
 
-NUM_ENVS = {"Isaac-Stack-Cube-Franka-MDP2": 1024}
+NUM_ENVS = {"Isaac-Stack-Cube-Franka-MDP2": 1024, "Isaac-Stack-Cube-Franka-Camera-MDP2": 1024}
 """Worlds for tasks whose reset banks fill by rejection sampling in the environment's own worlds."""
 
 

@@ -19,3 +19,14 @@ gym.register(
         "default_agent": "rsl_rl",
     },
 )
+
+gym.register(
+    id="Isaac-Stack-Cube-Franka-Camera-MDP2",
+    entry_point="isaaclab_experimental.envs:MDP2RLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.franka_camera_env_cfg:FrankaStackCameraEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FrankaStackCameraPPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)

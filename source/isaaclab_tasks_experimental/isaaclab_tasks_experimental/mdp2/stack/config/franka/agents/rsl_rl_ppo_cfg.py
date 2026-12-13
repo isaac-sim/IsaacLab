@@ -3,11 +3,11 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""RSL-RL configuration of the Franka stack task."""
+"""RSL-RL configurations of the Franka stack tasks."""
 
 from isaaclab.utils import configclass
 
-from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
+from isaaclab_rl.rsl_rl import RslRlCNNModelCfg, RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
 
 
 @configclass
@@ -38,4 +38,24 @@ class FrankaStackPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         lam=0.90,
         desired_kl=0.01,
         max_grad_norm=1.0,
+    )
+
+
+@configclass
+class FrankaStackCameraPPORunnerCfg(FrankaStackPPORunnerCfg):
+    """CNN policy on the wrist image and the arm state, with a critic on the full state."""
+
+    experiment_name = "stack_franka_camera"
+    obs_groups = {"actor": ["policy", "image"], "critic": ["critic"]}
+    actor = RslRlCNNModelCfg(
+        cnn_cfg=RslRlCNNModelCfg.CNNCfg(
+            output_channels=[32, 64, 64],
+            kernel_size=[5, 3, 3],
+            stride=[2, 2, 2],
+            activation="relu",
+        ),
+        hidden_dims=[512, 256, 128],
+        activation="elu",
+        obs_normalization=True,
+        distribution_cfg=RslRlCNNModelCfg.GaussianDistributionCfg(init_std=0.3, std_range=(0.05, 0.3)),
     )
