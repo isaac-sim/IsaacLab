@@ -43,37 +43,11 @@ from isaaclab.visualizers import VisualizerCfg, add_key_callbacks
 from isaaclab_assets.robots.pick_and_place import PICK_AND_PLACE_CFG
 
 
-def spawn_pick_and_place_robot(
-    prim_path: str,
-    cfg: sim_utils.UsdFileCfg,
-    translation: tuple[float, float, float] | None = None,
-    orientation: tuple[float, float, float, float] | None = None,
-    **kwargs,
-):
-    """Spawn the robot for Newton: drop Isaac Sim's suction-cup joints and stiffen the head's height limit."""
-    robot_prim = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
-    for root_prim in sim_utils.find_matching_prims(prim_path, stage=robot_prim.GetStage()):
-        # Newton would load these joints of Isaac Sim's suction gripper as robot joints.
-        if joints := root_prim.GetChild("suction_cups_joints"):
-            joints.SetActive(False)
-        # Newton's default height limit (1e4 N/m, 10 N*s/m) lets the 6 kg head run 0.25 m past it and bounce.
-        for joint in sim_utils.get_all_matching_child_prims(
-            root_prim.GetPath(), lambda prim: prim.GetName() == "z_axis", expected_num_matches=1
-        ):
-            sim_utils.safe_set_attribute_on_usd_prim(joint, "newton:limitStiffness", 1.0e5, camel_case=False)
-            sim_utils.safe_set_attribute_on_usd_prim(joint, "newton:limitDamping", 3.0e3, camel_case=False)
-    return robot_prim
-
-
 @configclass
 class PickAndPlaceSceneCfg(InteractiveSceneCfg):
     """Assets for the pick-and-place example."""
 
-    robot: ArticulationCfg = replace(
-        PICK_AND_PLACE_CFG,
-        prim_path="{ENV_REGEX_NS}/Robot",
-        spawn=replace(PICK_AND_PLACE_CFG.spawn, func=spawn_pick_and_place_robot),
-    )
+    robot: ArticulationCfg = replace(PICK_AND_PLACE_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     cube: RigidObjectCfg = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Cube",
         spawn=sim_utils.CuboidCfg(
@@ -86,15 +60,12 @@ class PickAndPlaceSceneCfg(InteractiveSceneCfg):
         init_state=RigidObjectCfg.InitialStateCfg(),
     )
 
-    # The picker head's +Z points up, so the pad frame is turned to face the cups 0.75 m below it.
     gripper = SurfaceGripperCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/picker_head",
+        prim_path="{ENV_REGEX_NS}/Robot/picker_head/SurfaceGripper",
         target_prim_path="{ENV_REGEX_NS}/Cube",
-        tool_offset=(0.0, 0.0, -0.75),
-        tool_rotation=(1.0, 0.0, 0.0, 0.0),
-        pad_spacing=0.1,
-        pad_radius=0.05,
-        # The default 4 N pads hold parcels; ten times stiffer pads carry the 1 kg cube.
+        pad_spacing=0.03,
+        pad_radius=0.02,
+        # The nine cups share the pad force limit. The 1 kg cube loses its seal on lift at the default 4 N.
         pad_force_limit=40.0,
     )
     ground: AssetBaseCfg = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
@@ -353,6 +324,9 @@ def main() -> None:
                 )
             )
             teleop.request_start()
+            # Hold the head above the cube while the operator aims, until the first down command.
+            lift_effort = 100.0
+            actions[:, 2] = lift_effort
             cleanup.callback(
                 add_key_callbacks(
                     visualizers,
@@ -374,10 +348,10 @@ def main() -> None:
                     pick_and_place.sim.render()
                     continue
                 actions[:, :2] = cmd[:2]
-                # Latch the gantry height effort. The head weighs about 66 N, so the down latch only
-                # lets it sink slowly: a harder press pushes the pads past their break distance.
-                if cmd[2] != 0:
-                    actions[:, 2] = 100.0 if cmd[2] > 0 else 30.0
+                # Latch Q/E on the device. The 66 N head needs some upward effort even on descent
+                # so it does not drive the pads past their break distance.
+                actions[:, 2].masked_fill_(cmd[2] > 0, lift_effort)
+                actions[:, 2].masked_fill_(cmd[2] < 0, 30.0)
                 # Capture reports +1 for open, the surface gripper uses -1 for open.
                 actions[:, 3] = -cmd[6]
             with torch.inference_mode():

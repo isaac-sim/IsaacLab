@@ -33,15 +33,17 @@ def test_physx_gripper_keeps_positional_fields_and_rejects_newton_properties():
     ) == (0.01, 5.0, 3.0, 0.1)
     with pytest.raises(NotImplementedError, match="Newton property 'pad_radius'"):
         PhysxSurfaceGripper(legacy_cfg.replace(pad_radius=0.02), sim=None)
-    with pytest.raises(NotImplementedError, match="Newton property 'tool_rotation'"):
-        PhysxSurfaceGripper(legacy_cfg.replace(tool_rotation=(1.0, 0.0, 0.0, 0.0)), sim=None)
     with pytest.raises(NotImplementedError, match="Newton property 'pad_force_limit'"):
         PhysxSurfaceGripper(legacy_cfg.replace(pad_force_limit=40.0), sim=None)
 
 
-@pytest.mark.parametrize("isaac_gripper", [False, True], ids=["tool-body", "isaac-gripper-prim"])
+@pytest.mark.parametrize(
+    ("isaac_gripper", "heavy"),
+    [(False, False), (True, False), (True, True)],
+    ids=["tool-body", "isaac-gripper-prim", "heavy-payload"],
+)
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-def test_box_acquisition_lift_release_and_rebind(device, isaac_gripper):
+def test_box_acquisition_lift_release_and_rebind(device, isaac_gripper, heavy):
     """Payloads lift after hard resets, release on command, and reset independently.
 
     One cup sits at ``tool_offset`` on the tool body, or two cups sit at the attachment points of an Isaac Sim
@@ -56,6 +58,8 @@ def test_box_acquisition_lift_release_and_rebind(device, isaac_gripper):
         ),
     )
     half_sizes = np.asarray(((0.02, 0.02, 0.02), (0.075, 0.045, 0.0425)))
+    # The 2.5 kg box weighs 24.5 N, above the default four-pad limit of 16 N across all cups.
+    masses = (0.3, 2.5) if heavy else (0.03, 0.2)
     with build_simulation_context(sim_cfg=cfg) as sim:
         manager = sim.backend_manager
         builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=cfg.physics))
@@ -78,7 +82,7 @@ def test_box_acquisition_lift_release_and_rebind(device, isaac_gripper):
                     hx=hx,
                     hy=hy,
                     hz=hz,
-                    cfg=builder.ShapeConfig(density=float((0.03, 0.2)[world] / (8 * hx * hy * hz))),
+                    cfg=builder.ShapeConfig(density=float(masses[world] / (8 * hx * hy * hz))),
                 )
                 if index == 1:
                     # Compound bodies are outside the single-box payload contract.
@@ -106,6 +110,8 @@ def test_box_acquisition_lift_release_and_rebind(device, isaac_gripper):
         else:
             cup = dict(prim_path=r".*/Robot/panda_hand", tool_offset=(0.0, 0.0, 0.105))
         scene_cfg.suction = SurfaceGripperCfg(target_prim_path=r".*/Cube[0-9]+", class_type=make_gripper, **cup)
+        if heavy:
+            scene_cfg.suction.pad_force_limit = 40.0
         scene = InteractiveScene(scene_cfg, sim)
         gripper = scene["suction"]
 

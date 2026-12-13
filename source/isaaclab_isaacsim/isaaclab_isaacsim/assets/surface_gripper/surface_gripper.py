@@ -95,7 +95,6 @@ class SurfaceGripper(AssetBase, BaseSurfaceGripper):
             ("tool_offset", tuple(cfg.tool_offset), defaults.tool_offset),
             ("pad_spacing", cfg.pad_spacing, defaults.pad_spacing),
             ("pad_radius", cfg.pad_radius, defaults.pad_radius),
-            ("tool_rotation", tuple(cfg.tool_rotation), defaults.tool_rotation),
             ("pad_force_limit", cfg.pad_force_limit, defaults.pad_force_limit),
         ):
             if value != default:

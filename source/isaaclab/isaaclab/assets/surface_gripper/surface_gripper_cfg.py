@@ -53,15 +53,8 @@ class SurfaceGripperCfg(AssetBaseCfg):
     pad_radius: float = 0.004
     """Newton pad radius [m]."""
 
-    tool_rotation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
-    """Newton pad-frame rotation (x, y, z, w) relative to the tool frame.
-
-    Pads face the pad frame's local +Z, which is the tool's local +Z by default. :attr:`tool_offset` is
-    not rotated.
-    """
-
     pad_force_limit: float = 4.0
-    """Newton grip force limit of each pad [N].
+    """Newton grip force limit per pad of a single-cup tool [N], shared across a tool's cups.
 
     Pad stiffness and damping scale with it, so the normal and shear stretch at the limit stays the same.
     Raise it only for heavier payloads: the stiffer pads can make a light payload unstable.

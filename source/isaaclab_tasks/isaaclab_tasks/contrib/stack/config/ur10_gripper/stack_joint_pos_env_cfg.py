@@ -3,8 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import math
-
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
@@ -29,9 +27,6 @@ from isaaclab_assets.robots.universal_robots import (  # isort: skip
 # Pre-defined configs
 ##
 from isaaclab.markers.config import FRAME_MARKER_CFG  # isort: skip
-
-SUCTION_TOOL_ROTATION = (0.0, math.sqrt(0.5), 0.0, math.sqrt(0.5))
-"""Rotation (x, y, z, w) that turns the suction pads' +Z axis onto the ``ee_link`` +X axis."""
 
 
 def _cube_spawn_cfg(color: tuple[float, float, float], rigid_props: list[PhysxRigidBodyCfg]) -> sim_utils.CuboidCfg:
@@ -101,7 +96,7 @@ class UR10CubeStackEnvCfg(StackEnvCfg):
     def __post_init__(self):
         # post init of parent
         super().__post_init__()
-        # The surface gripper runs on Newton.
+        # With two substeps the suction seal can break while carrying a cube.
         self.sim.physics = replace(PhysicsCfg().newton_mjwarp, num_substeps=4)
 
         # Set events
@@ -110,6 +105,10 @@ class UR10CubeStackEnvCfg(StackEnvCfg):
         # Set actions for the specific robot type (ur10)
         self.actions.arm_action = mdp.JointPositionActionCfg(
             asset_name="robot", joint_names=[".*_joint"], scale=0.5, use_default_offset=True
+        )
+        self.scene.surface_gripper = SurfaceGripperCfg(
+            prim_path="{ENV_REGEX_NS}/Robot/ee_link/SurfaceGripper",
+            target_prim_path="{ENV_REGEX_NS}/Cube_.*",
         )
         # Set surface gripper action
         self.actions.gripper_action = SurfaceGripperBinaryActionCfg(
@@ -157,14 +156,6 @@ class UR10LongSuctionCubeStackEnvCfg(UR10CubeStackEnvCfg):
         # Set UR10 as robot
         self.scene.robot = replace(UR10_LONG_SUCTION_CFG, prim_path="{ENV_REGEX_NS}/Robot")
 
-        # Set surface gripper: pads at the tip of the suction cup
-        self.scene.surface_gripper = SurfaceGripperCfg(
-            prim_path="{ENV_REGEX_NS}/Robot/ee_link",
-            target_prim_path="{ENV_REGEX_NS}/Cube_.*",
-            tool_offset=(0.22, 0.0, 0.0),
-            tool_rotation=SUCTION_TOOL_ROTATION,
-        )
-
         self.scene.ee_frame = FrameTransformerCfg(
             prim_path="{ENV_REGEX_NS}/Robot/base_link",
             debug_vis=True,
@@ -189,14 +180,6 @@ class UR10ShortSuctionCubeStackEnvCfg(UR10CubeStackEnvCfg):
 
         # Set UR10 as robot
         self.scene.robot = replace(UR10_SHORT_SUCTION_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-
-        # Set surface gripper: pads at the tip of the suction cup
-        self.scene.surface_gripper = SurfaceGripperCfg(
-            prim_path="{ENV_REGEX_NS}/Robot/ee_link",
-            target_prim_path="{ENV_REGEX_NS}/Cube_.*",
-            tool_offset=(0.1585, 0.0, 0.0),
-            tool_rotation=SUCTION_TOOL_ROTATION,
-        )
 
         self.scene.ee_frame = FrameTransformerCfg(
             prim_path="{ENV_REGEX_NS}/Robot/base_link",
