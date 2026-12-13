@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import warp as wp
+from newton._src.sim.articulation import eval_joint_motion
 
 from isaaclab.assets.articulation.ordering_kernels import resolve_backend_index
 from isaaclab.utils.warp.index_kernel import IndexKernelDispatcher
@@ -21,6 +22,46 @@ if TYPE_CHECKING:
 """
 Articulation-specific warp functions.
 """
+
+
+@wp.kernel
+def place_world_joint_anchor(
+    env_ids: wp.array(dtype=Any),
+    env_mask: wp.array(dtype=wp.bool),
+    root_link_pose_w: wp.array(dtype=wp.transformf),
+    articulation_ids: wp.array2d(dtype=wp.int32),
+    articulation_start: wp.array(dtype=wp.int32),
+    joint_type: wp.array(dtype=wp.int32),
+    joint_q_start: wp.array(dtype=wp.int32),
+    joint_qd_start: wp.array(dtype=wp.int32),
+    joint_dof_dim: wp.array2d(dtype=wp.int32),
+    joint_q: wp.array(dtype=wp.float32),
+    joint_qd: wp.array(dtype=wp.float32),
+    joint_axis: wp.array(dtype=wp.vec3f),
+    joint_X_c: wp.array(dtype=wp.transformf),
+    joint_X_p: wp.array(dtype=wp.transformf),
+):
+    """Move each selected root joint's world anchor so its root link reaches the root link pose."""
+    i = wp.tid()
+    if env_mask and not env_mask[i]:
+        return
+    env_id = wp.int32(env_ids[i])
+    joint_id = articulation_start[articulation_ids[env_id, 0]]
+    motion, _ = eval_joint_motion(
+        joint_type[joint_id],
+        joint_q_start[joint_id],
+        joint_qd_start[joint_id],
+        joint_dof_dim[joint_id, 0],
+        joint_dof_dim[joint_id, 1],
+        joint_q,
+        joint_qd,
+        joint_axis,
+    )
+    # Newton FK places the root link at joint_X_p * motion * inverse(joint_X_c).
+    joint_X_p[joint_id] = root_link_pose_w[env_id] * joint_X_c[joint_id] * wp.transform_inverse(motion)
+
+
+place_world_joint_anchor_kernel = IndexKernelDispatcher(place_world_joint_anchor, ("env_ids",)).select
 
 
 @wp.func
