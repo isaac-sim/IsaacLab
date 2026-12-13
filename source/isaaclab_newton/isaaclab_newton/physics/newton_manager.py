@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import re
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 import warp as wp
@@ -19,7 +19,7 @@ from newton.selection import ArticulationView
 from newton.sensors import SensorContact, SensorIMU
 from newton.solvers import SolverBase
 
-from pxr import UsdGeom
+from pxr import Usd, UsdGeom
 
 import isaaclab.cloner as cloner
 from isaaclab.physics import OwnedCallback, PhysicsEvent, PhysicsManager
@@ -247,6 +247,8 @@ class NewtonManager(PhysicsManager):
         # (body_pattern, xform floats) -> (label, transform)
         self._site_requests: dict[tuple[str | None, tuple[float, ...]], tuple[str, wp.transform]] = {}
         self._site_index_map: dict[str, SiteEntry] = {}
+        # prims that owners keep out of the import, read from the stage when the model is built
+        self._import_exclusions: list[OwnedCallback] = []
         self._clone: NewtonCloneRecord | None = None
         self.views.clear()
 
@@ -308,6 +310,22 @@ class NewtonManager(PhysicsManager):
             if not matched_any:
                 raise ValueError(f"Site '{label}' with body_pattern '{body_pattern}' matched no builder bodies.")
         return global_sites, source_sites
+
+    def register_import_exclusion(self, paths: Callable[[Usd.Stage], Iterable[str]], *, owner: object) -> None:
+        """Keep an owner's prims out of the Newton import.
+
+        Owners call this during ``__init__``. ``paths`` runs on the stage when the model is built, so it sees prims
+        that assets declared later spawn. The request ends with the owner; see :class:`~isaaclab.physics.OwnedCallback`.
+
+        Args:
+            paths: Returns the prim paths to exclude from a stage.
+            owner: The object whose lifetime the request follows.
+        """
+        self._import_exclusions.append(self._hook(paths, owner))
+
+    def import_exclusions(self, stage: Usd.Stage) -> list[str]:
+        """Return the prim paths that registered owners keep out of the Newton import of ``stage``."""
+        return [str(path) for paths in self._import_exclusions for path in paths(stage) or ()]
 
     def record_clone(self, record: NewtonCloneRecord, site_index_map: dict[str, SiteEntry]) -> None:
         """Record native replication outputs for model finalization and consumers.
@@ -510,6 +528,7 @@ class NewtonManager(PhysicsManager):
         only when a request ended, and the step graph is captured again only when a hook or sensor ended.
         """
         super()._end_registrations(ends)
+        self._import_exclusions = [paths for paths in self._import_exclusions if not ends(paths.owner_ref)]
         requests = [(ref, kinds) for ref, kinds in self._requested_solver_observables if not ends(ref)]
         requests_ended = len(requests) != len(self._requested_solver_observables)
         self._requested_solver_observables = requests
