@@ -11,6 +11,27 @@ import gymnasium as gym
 ##
 
 ##
+# Relative differential IK for the left arm, with and without cameras.
+##
+gym.register(
+    id="IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stack_ik_rel_env_cfg:IKRelGalbotLeftArmCubeStackEnvCfg",
+    },
+    disable_env_checker=True,
+)
+
+gym.register(
+    id="IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stack_ik_rel_env_cfg:IKRelGalbotLeftArmCubeStackVisuomotorEnvCfg",
+    },
+    disable_env_checker=True,
+)
+
+##
 # Policy Close-loop Evaluation Task for Galbot Left Arm Cube Stack Task (in Joint Space)
 ##
 gym.register(
