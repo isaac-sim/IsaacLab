@@ -61,12 +61,14 @@ def main():
         # Now we are ready!
         print("[INFO]: Setup complete...")
 
+        # Define simulation stepping
+        sim_dt = sim.get_physics_dt()
         # Simulate physics
         while sim.is_running():
             # perform step
             sim.step()
             # update the scene's sensors, such as the RTX camera that the newton_rtx viewer displays
-            scene.update(sim.get_physics_dt())
+            scene.update(sim_dt)
 
 
 if __name__ == "__main__":

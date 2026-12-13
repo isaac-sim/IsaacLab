@@ -82,7 +82,7 @@ def run_simulator(
     entities: dict[str, Articulation],
     origins: torch.Tensor,
     scene: "InteractiveScene",
-):
+) -> None:
     """Runs the simulation loop."""
     # Extract scene entities
     # note: we only do this here for readability. In general, it is better to access the entities directly from

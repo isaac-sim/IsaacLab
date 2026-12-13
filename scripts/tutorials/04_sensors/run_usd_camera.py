@@ -173,7 +173,7 @@ def design_scene(sim: sim_utils.SimulationContext) -> dict:
     return scene_entities
 
 
-def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict, scene: "InteractiveScene"):
+def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict, scene: "InteractiveScene") -> None:
     """Run the simulator."""
     # extract entities for simplified notation
     camera: Camera = scene_entities["camera"]
@@ -205,14 +205,16 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict, scene:
         cfg.markers["hit"].radius = 0.002
         pc_markers = VisualizationMarkers(cfg)
 
+    # Define simulation stepping
+    sim_dt = sim.get_physics_dt()
     # Simulate physics
     while sim.is_running():
         # Step simulation
         sim.step()
         # Update camera data
-        camera.update(dt=sim.get_physics_dt())
+        camera.update(dt=sim_dt)
         # Update the scene's sensors, such as the RTX camera that the newton_rtx viewer displays
-        scene.update(sim.get_physics_dt())
+        scene.update(sim_dt)
 
         # Print camera info
         print(camera)

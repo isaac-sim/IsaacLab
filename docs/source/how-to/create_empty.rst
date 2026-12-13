@@ -23,7 +23,7 @@ The tutorial corresponds to the ``create_empty.py`` script in the ``scripts/tuto
 
    .. literalinclude:: ../../../scripts/tutorials/00_sim/create_empty.py
       :language: python
-      :emphasize-lines: 18-34, 38, 44-56, 59-60, 64-69
+      :emphasize-lines: 18-34, 38, 44-56, 59-60, 64-71
       :linenos:
 
 
@@ -129,7 +129,7 @@ view moves.
 .. literalinclude:: ../../../scripts/tutorials/00_sim/create_empty.py
    :language: python
    :start-at: # Play the simulator
-   :end-at: scene.update(sim.get_physics_dt())
+   :end-at: scene.update(sim_dt)
 
 Exiting the simulation
 ----------------------

@@ -107,7 +107,7 @@ def design_scene(sim: sim_utils.SimulationContext):
     return scene_entities
 
 
-def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict, scene: "InteractiveScene"):
+def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict, scene: "InteractiveScene") -> None:
     """Run the simulator."""
     # extract entities for simplified notation
     camera: RayCasterCamera = scene_entities["camera"]
@@ -126,14 +126,16 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict, scene:
     # orientation = torch.tensor([[0.33985114, 0.82047325, -0.42470819, -0.17591989]], device=sim.device)
     # camera.set_world_poses(position, orientation, env_ids=[0], convention="ros")
 
+    # Define simulation stepping
+    sim_dt = sim.get_physics_dt()
     # Simulate physics
     while sim.is_running():
         # Step simulation
         sim.step()
         # Update camera data
-        camera.update(dt=sim.get_physics_dt())
+        camera.update(dt=sim_dt)
         # Update the scene's sensors, such as the RTX camera that the newton_rtx viewer displays
-        scene.update(sim.get_physics_dt())
+        scene.update(sim_dt)
 
         # Print camera info
         print(camera)

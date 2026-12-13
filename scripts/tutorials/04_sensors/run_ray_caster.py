@@ -99,7 +99,7 @@ def design_scene(sim: sim_utils.SimulationContext) -> dict:
     return scene_entities
 
 
-def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict, scene: "InteractiveScene"):
+def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict, scene: "InteractiveScene") -> None:
     """Run the simulator."""
     # Extract scene_entities for simplified notation
     ray_caster: RayCaster = scene_entities["ray_caster"]
@@ -110,6 +110,8 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict, scene:
     ball_default_pose[:, :3] = torch.rand_like(ball_default_pose[:, :3]) * 10
     ball_default_vel = balls.data.default_root_vel.torch.clone()
 
+    # Define simulation stepping
+    sim_dt = sim.get_physics_dt()
     # Create a counter for resetting the scene
     step_count = 0
     # Simulate physics
@@ -132,9 +134,9 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict, scene:
             synchronize="both",
             device=sim.device,
         ):
-            ray_caster.update(dt=sim.get_physics_dt(), force_recompute=True)
+            ray_caster.update(dt=sim_dt, force_recompute=True)
         # Update the scene's sensors, such as the RTX camera that the newton_rtx viewer displays
-        scene.update(sim.get_physics_dt())
+        scene.update(sim_dt)
         # Update counter
         step_count += 1
 
