@@ -169,27 +169,15 @@ class ObservationManager(ManagerBase):
             self.compute()
         obs_buffer: dict[str, torch.Tensor | dict[str, torch.Tensor]] = self._obs_buffer
 
-        for group_name, _ in self._group_obs_dim.items():
+        for group_name, term_layout in self.group_obs_term_layout.items():
             if not self.group_obs_concatenate[group_name]:
                 for name, term in obs_buffer[group_name].items():
                     terms.append((group_name + "-" + name, term[env_idx].cpu().tolist()))
                 continue
-
-            idx = 0
-            concat_dim = self._group_obs_concatenate_dim[group_name]
-            # handle cases where concat dim is positive, account for the batch dimension
-            if concat_dim > 0:
-                concat_dim -= 1
-            # add info for each term
-            data = obs_buffer[group_name]
-            for name, shape in zip(
-                self._group_obs_term_names[group_name],
-                self._group_obs_term_dim[group_name],
-            ):
-                # extract the term from the buffer based on the shape
-                term = data[env_idx].narrow(dim=concat_dim, start=idx, length=shape[concat_dim])
-                terms.append((group_name + "-" + name, term.cpu().tolist()))
-                idx += shape[concat_dim]
+            # the layout picks each term's values out of the group's output, oldest history sample first
+            values = obs_buffer[group_name][env_idx].flatten().cpu()
+            for (name, layout), shape in zip(term_layout.items(), self._group_obs_term_dim[group_name]):
+                terms.append((group_name + "-" + name, values[layout].reshape(shape).tolist()))
 
         return terms
 

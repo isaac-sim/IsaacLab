@@ -498,6 +498,27 @@ def test_group_history_flatten_order(setup_env, history_order, history_newest_fi
         torch.testing.assert_close(observation[:, layout], values.expand(env.num_envs, -1, -1))
 
 
+@pytest.mark.parametrize("history_order", ["term", "time"])
+@pytest.mark.parametrize("history_newest_first", [None, True])
+def test_group_history_active_iterable_terms(setup_env, history_order, history_newest_first):
+    """Active iterable terms report each term's own history, oldest first, in either group layout."""
+    env = setup_env
+    cfg = ObservationGroupCfg(history_length=2, history_order=history_order, history_newest_first=history_newest_first)
+    cfg.first = ObservationTermCfg(func=lambda env: env.data.pos_w[:, :2])
+    cfg.second = ObservationTermCfg(func=lambda env: env.data.lin_vel_w[:, :1])
+    manager = ObservationManager({"policy": cfg}, env)
+
+    for step in range(3):
+        env.data.pos_w[:, :2] = torch.tensor([step + 1.0, step + 2.0])
+        env.data.lin_vel_w[:, :1] = step + 10.0
+        manager.compute(update_history=True)
+
+    assert manager.get_active_iterable_terms(0) == [
+        ("policy-first", [2.0, 3.0, 3.0, 4.0]),
+        ("policy-second", [11.0, 12.0]),
+    ]
+
+
 def test_unflattened_term_history_newest_first(setup_env):
     """A term-level newest-first history puts the current step first without flattening."""
     env = setup_env
