@@ -177,6 +177,35 @@ class MujocoJointCfg(JointDriveFragment):
     """
 
 
+@configclass
+class NewtonJointCfg(JointDriveFragment):
+    """``newton:*`` joint attributes for Newton from ``NewtonJointAPI``.
+
+    A single-namespace fragment (see :class:`~isaaclab.sim.schemas.SchemaFragment`) carrying the
+    joint-limit spring. Applied alongside :class:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg` via
+    :func:`~isaaclab.sim.schemas.apply_joint_drive_properties`. A limit without these attributes uses
+    Newton's default spring.
+
+    .. note::
+        If the values are None, they are not modified.
+    """
+
+    _usd_namespace: ClassVar[str | None] = "newton"
+    _usd_applied_schema: ClassVar[str | None] = "NewtonJointAPI"
+
+    limit_stiffness: float | None = None
+    """Stiffness of the joint-limit spring [N/m or N·m/deg].
+
+    ``inf`` requests a hard limit where the solver supports one. Written to ``newton:limitStiffness``.
+    """
+
+    limit_damping: float | None = None
+    """Damping of the joint-limit spring [N·s/m or N·m·s/deg].
+
+    Written to ``newton:limitDamping``.
+    """
+
+
 @deprecated_schema_cfg("[UsdPhysicsDriveCfg(...), PhysxJointCfg(...)] (and set ensure_drives_exist on the spawner cfg)")
 @configclass
 class NewtonJointDrivePropertiesCfg(JointDriveBaseCfg):
