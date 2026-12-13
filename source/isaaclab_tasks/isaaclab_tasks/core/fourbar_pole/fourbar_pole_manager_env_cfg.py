@@ -7,7 +7,7 @@ import copy
 import math
 from dataclasses import MISSING
 
-from isaaclab_newton.physics import KaminoSCCCfg, KaminoSCCSolverCfg, NewtonCfg
+from isaaclab_newton.physics import KaminoSCCSolverCfg, NewtonCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
@@ -52,7 +52,6 @@ class FourbarPolePhysicsCfg(PresetCfg):
         solver_cfg=KaminoSCCSolverCfg(
             use_fk_solver=True,
             sparse_jacobian=False,
-            dynamics_solver_cfg=KaminoSCCCfg(bilateral_solver_type="LLTBRCM"),
         ),
         num_substeps=1,
         debug_mode=False,
