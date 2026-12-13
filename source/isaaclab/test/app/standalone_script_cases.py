@@ -34,6 +34,7 @@ SCRIPT_ROOTS = (EXAMPLE_ROOT, ROOT / "scripts" / "tutorials")
 EXTRA_SCRIPTS = (
     ROOT / "scripts" / "tools" / "convert_urdf.py",
     ROOT / "scripts" / "tools" / "convert_mjcf.py",
+    ROOT / "scripts" / "tools" / "convert_mesh.py",
 )
 VISUALIZERS = (None, "newton", "rerun", "viser")
 """Visualizer selections of the launch matrix; None launches without ``--viz``."""
