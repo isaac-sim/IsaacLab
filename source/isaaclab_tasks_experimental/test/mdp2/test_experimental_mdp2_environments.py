@@ -34,6 +34,9 @@ NUM_GRAPHS = {
 """Graphs that a captured step replays: one, for PD actuators and for the ONNX actuator networks of AnymalD and Go1,
 which Newton runs inside the graph."""
 
+NUM_ENVS = {"Isaac-Stack-Cube-Franka-MDP2": 1024}
+"""Worlds for tasks whose reset banks fill by rejection sampling in the environment's own worlds."""
+
 
 @pytest.mark.parametrize(
     ("task_name", "physics"),
@@ -43,7 +46,7 @@ which Newton runs inside the graph."""
 def test_mdp2_environment_resets_and_steps(task_name, physics):
     env_cfg, _ = resolve_task_config(task_name, None, overrides=[f"physics={physics}"])
     env_cfg.sim.device = "cuda:0"
-    env_cfg.scene.num_envs = 4
+    env_cfg.scene.num_envs = NUM_ENVS.get(task_name, 4)
     env = gym.make(task_name, cfg=env_cfg)
     try:
         obs, _ = env.reset(seed=0)
