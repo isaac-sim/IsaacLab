@@ -154,6 +154,7 @@ def blend_surface_to_ground(
     covered: wp.array2d(dtype=wp.int32),
     origin: wp.vec2f,
     tile_size: float,
+    cells_per_tile: int,
     blend_width: float,
     ground_points: wp.array2d(dtype=wp.vec3f),
     ground_normals: wp.array2d(dtype=wp.vec3f),
@@ -161,7 +162,8 @@ def blend_surface_to_ground(
     """Pull the rim of a sand surface toward the ground sheet that continues it, so the two join without a step.
 
     Only vertices within ``blend_width`` [m] of a tile that the sheet draws are moved; the rest of the surface
-    is untouched. ``covered`` marks the tiles of the sheet's grid that hold drawn sand.
+    is untouched. ``covered`` marks the tiles that hold drawn sand. The sheet has ``cells_per_tile`` quads along
+    each side of a tile.
     """
     vertex = wp.tid()
     p = points[vertex]
@@ -185,8 +187,9 @@ def blend_surface_to_ground(
         return
 
     # the height and normal of the sheet at this position, from the triangle the sheet draws there
-    u = (p[0] - origin[0]) / tile_size
-    v = (p[1] - origin[1]) / tile_size
+    cell_size = tile_size / float(cells_per_tile)
+    u = (p[0] - origin[0]) / cell_size
+    v = (p[1] - origin[1]) / cell_size
     x = wp.clamp(int(wp.floor(u)), 0, ground_points.shape[0] - 2)
     y = wp.clamp(int(wp.floor(v)), 0, ground_points.shape[1] - 2)
     fx, fy = wp.clamp(u - float(x), 0.0, 1.0), wp.clamp(v - float(y), 0.0, 1.0)
