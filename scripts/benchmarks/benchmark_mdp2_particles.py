@@ -145,7 +145,7 @@ class ParticleScene:
 
     def refresh(self):
         self.particles.update(self.schema.step_dt)
-        return self.particles.root_pos_w, self.particles.root_vel_w
+        return self.particles.get_root_pos_vel_w()
 
 
 def run(solver, worlds, steps, device):

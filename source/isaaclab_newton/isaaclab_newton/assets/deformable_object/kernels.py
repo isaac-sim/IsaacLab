@@ -202,12 +202,16 @@ def _particle_mean(
     result[i] = acc / float(count)
 
 
-@wp.kernel
-def _particle_mean_tiled(
-    data: wp.array(dtype=wp.vec3f), offsets: wp.array(dtype=wp.int32), count: int, result: wp.array(dtype=wp.vec3f)
+@wp.func
+def _reduce_particle_row(
+    i: int,
+    lane: int,
+    data: wp.array(dtype=wp.vec3f),
+    offsets: wp.array(dtype=wp.int32),
+    count: int,
+    result: wp.array(dtype=wp.vec3f),
 ):
     """Reduce one object per block, including a partial last group of particles."""
-    i, lane = wp.tid()
     acc = wp.vec3f(0.0)
     for j in range(lane, count, wp.block_dim()):
         acc += data[offsets[i] + j]
@@ -219,10 +223,38 @@ def _particle_mean_tiled(
         result[i] = mean
 
 
+@wp.kernel
+def _particle_mean_tiled(
+    data: wp.array(dtype=wp.vec3f), offsets: wp.array(dtype=wp.int32), count: int, result: wp.array(dtype=wp.vec3f)
+):
+    i, lane = wp.tid()
+    _reduce_particle_row(i, lane, data, offsets, count, result)
+
+
+@wp.kernel
+def particle_root_means(
+    positions: wp.array(dtype=wp.vec3f),
+    velocities: wp.array(dtype=wp.vec3f),
+    offsets: wp.array(dtype=wp.int32),
+    count: int,
+    root_pos: wp.array(dtype=wp.vec3f),
+    root_vel: wp.array(dtype=wp.vec3f),
+):
+    """Each block reduces one field of one object so all lanes take the same branch."""
+    field, i, lane = wp.tid()
+    if field == 0:
+        _reduce_particle_row(i, lane, positions, offsets, count, root_pos)
+    else:
+        _reduce_particle_row(i, lane, velocities, offsets, count, root_vel)
+
+
+_TILE_THRESHOLD = 64
+
+
 def particle_mean(data: wp.array, offsets: wp.array, count: int, result: wp.array) -> None:
     """Use a block reduction on CUDA when there is enough work to share."""
     worlds = offsets.shape[0]
-    if data.device.is_cuda and count >= 64:
+    if data.device.is_cuda and count >= _TILE_THRESHOLD:
         wp.launch_tiled(
             _particle_mean_tiled,
             dim=worlds,

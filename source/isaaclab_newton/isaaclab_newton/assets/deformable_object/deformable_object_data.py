@@ -13,7 +13,7 @@ from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_newton.physics import NewtonManager
 
-from .kernels import gather_particle_state, gather_particles, particle_mean, vec6f
+from .kernels import _TILE_THRESHOLD, gather_particle_state, gather_particles, particle_mean, particle_root_means, vec6f
 
 
 class DeformableObjectData(BaseDeformableObjectData):
@@ -138,6 +138,26 @@ class DeformableObjectData(BaseDeformableObjectData):
     ##
     # Derived properties.
     ##
+
+    def get_root_pos_vel_w(self) -> tuple[ProxyArray, ProxyArray]:
+        """Return both particle means, sharing one CUDA launch when both need refreshing."""
+        if (
+            self._root_pos_w.timestamp < self._sim_timestamp
+            and self._root_vel_w.timestamp < self._sim_timestamp
+            and self._particles_per_body >= _TILE_THRESHOLD
+            and self._particle_offsets.device.is_cuda
+        ):
+            state = self._backend_manager.backend.state_0
+            wp.launch_tiled(
+                particle_root_means,
+                dim=(2, self._num_instances),
+                inputs=[state.particle_q, state.particle_qd, self._particle_offsets, self._particles_per_body],
+                outputs=[self._root_pos_w.data, self._root_vel_w.data],
+                block_dim=256,
+                device=self.device,
+            )
+            self._root_pos_w.timestamp = self._root_vel_w.timestamp = self._sim_timestamp
+        return self.root_pos_w, self.root_vel_w
 
     @property
     def root_pos_w(self) -> ProxyArray:
