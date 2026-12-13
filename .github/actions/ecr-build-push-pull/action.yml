@@ -15,8 +15,8 @@ inputs:
     required: true
   isaacsim-base-image:
     description: >
-      Base image (passed as ISAACSIM_BASE_IMAGE_ARG build-arg). Dockerfile.kitless declares its
-      own, so the default only keys its deps cache.
+      Base image repository. Dockerfile.kitless builds from it joined with isaacsim-version
+      (BASE_IMAGE_ARG); the Isaac Sim Dockerfiles take it as ISAACSIM_BASE_IMAGE_ARG.
     default: 'ubuntu'
     required: false
   isaacsim-version:

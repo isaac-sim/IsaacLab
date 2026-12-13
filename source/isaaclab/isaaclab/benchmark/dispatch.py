@@ -220,14 +220,9 @@ def _launcher_argv(launcher: BenchmarkLauncherConfig) -> list[str]:
         argv.extend(("--visualizer", ",".join(launcher.visualizers)))
     _append_value(argv, "--max_visible_envs", launcher.max_visible_envs)
     _append_value(argv, "--experience", launcher.experience)
-    if launcher.animation_recording:
-        argv.append("--anim_recording_enabled")
-    _append_value(argv, "--anim_recording_start_time", launcher.animation_recording_start_time)
-    _append_value(argv, "--anim_recording_stop_time", launcher.animation_recording_stop_time)
     if launcher.deterministic:
         argv.append("--deterministic")
     _append_value(argv, "--kit_args", launcher.kit_args)
-    _append_value(argv, "--livestream", launcher.livestream)
     if launcher.verbose:
         argv.append("--verbose")
     if launcher.info:

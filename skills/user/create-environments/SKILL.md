@@ -29,7 +29,7 @@ uv run isaaclab --new
 
 `-n` is equivalent. Use a terminal for the prompts; do not invent non-interactive flags. Choose:
 
-- **External** for a standalone project; supply a parent directory outside Isaac Lab, a Python-compatible project name, task family, and robot/config name. The generator appends the project name and initializes a Git repository with an initial commit. Leave the optional Isaac Sim UI extension off unless needed.
+- **External** for a standalone project; supply a parent directory outside Isaac Lab, a Python-compatible project name, task family, and robot/config name. The generator appends the project name and initializes a Git repository with an initial commit.
 - **Internal** for a contribution under `source/isaaclab_tasks`; this option requires a source checkout and is unavailable in installed wheels.
 - The chosen workflow and only the RL libraries/algorithms needed. Direct multi-agent tasks use the supported multi-agent choices shown by the prompts.
 

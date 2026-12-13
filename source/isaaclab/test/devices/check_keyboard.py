@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Check Capture keyboard commands and visualizer hotkeys with --viz kit or --viz newton_gl."""
+"""Check Capture keyboard commands and visualizer hotkeys with --viz newton_gl."""
 
 import argparse
 from contextlib import ExitStack

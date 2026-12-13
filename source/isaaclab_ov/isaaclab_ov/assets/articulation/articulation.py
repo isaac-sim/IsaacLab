@@ -12,6 +12,7 @@ import logging
 import re
 import warnings
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -48,6 +49,9 @@ from .kernels import (
     write_joint_state_with_sim_ids_kernel,
     write_joint_velocity_with_sim_ids_kernel,
 )
+
+if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
 
 # import logger
 logger = logging.getLogger(__name__)
@@ -88,13 +92,14 @@ class Articulation(BaseArticulation):
     __backend_native_orderings__: tuple[str, ...] = ("physx",)
     """OVPhysX tensor-view order already matches the ``"physx"`` convention."""
 
-    def __init__(self, cfg: ArticulationCfg):
+    def __init__(self, cfg: ArticulationCfg, sim: SimulationContext):
         """Initialize the articulation.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         # the binding manager is created in ``_initialize_impl``; it owns all
         # TensorBinding creation, caching, and the CPU/GPU device policy.
         self._root_view: OvPhysxView | None = None

@@ -77,7 +77,7 @@ present in the scene, the rigid object prims are spawned at the locations ``/Wor
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_rigid_object.py
    :language: python
    :start-at: # Create separate groups called "Origin1", "Origin2", "Origin3"
-   :end-at: cone_object = RigidObject(cfg=cone_cfg)
+   :end-at: cone_object = RigidObject(cfg=cone_cfg, sim=sim)
 
 Since we want to interact with the rigid object, we pass this entity back to the main function. This entity
 is then used to interact with the rigid object in the simulation loop. In later tutorials, we will see a more

@@ -168,8 +168,8 @@ def _visualizer(visualizer_type: str) -> mock.Mock:
 def test_newton_gl_selector_omits_incompatible_programs():
     """The selector must feature GL-compatible showcases and omit Kit-only programs."""
     gl_visualizer = _visualizer("newton")
-    kit_visualizer = _visualizer("kit")
-    sim = mock.Mock(visualizers=[gl_visualizer, kit_visualizer])
+    rerun_visualizer = _visualizer("rerun")
+    sim = mock.Mock(visualizers=[gl_visualizer, rerun_visualizer])
     imgui = mock.Mock()
     imgui.collapsing_header.return_value = True
     imgui.tree_node.return_value = True
@@ -183,7 +183,7 @@ def test_newton_gl_selector_omits_incompatible_programs():
     labels = {call.args[0] for call in imgui.selectable.call_args_list}
     gl_visualizer.register_ui_callback.assert_called_once()
     assert gl_visualizer.register_ui_callback.call_args.kwargs == {"position": "panel"}
-    kit_visualizer.register_ui_callback.assert_not_called()
+    rerun_visualizer.register_ui_callback.assert_not_called()
     assert "Zoo##demo:zoo" in labels
     assert "Cables##example:cables" in labels
     assert "G1 Terrain##example:g1-terrain" in labels

@@ -56,14 +56,13 @@ The task is to stack the cubes in the following order: blue (bottom), red (middl
 the rest of this tutorial, you will encounter variations of this environment with different observation spaces
 (e.g. state-based, visuomotor, etc.).
 
-Run ``zero_agent.py`` to inspect the scene with zero actions. Scroll to zoom;
-hold Alt and drag to pan:
+Run ``zero_agent.py`` to inspect the scene with zero actions:
 
 .. code:: bash
 
    uv run python scripts/environments/zero_agent.py \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-   --viz kit \
+   --viz newton \
    --num_envs 1
 
 
@@ -73,7 +72,7 @@ Run ``random_agent.py`` to step the environment with random actions:
 
    uv run python scripts/environments/random_agent.py \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-   --viz kit \
+   --viz newton \
    --num_envs 1
 
 .. figure:: ../../_static/mimic/franka_cube_stacking_env.jpg
@@ -100,7 +99,7 @@ the environment by quitting the script with Ctrl+C.
 
    uv run --extra teleop,isaacsim isaaclab teleop run \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-   --viz kit \
+   --viz newton \
    --num_envs 1 \
    --teleop_device keyboard
 
@@ -151,7 +150,7 @@ Select the tab that matches your input device:
 
          uv run --extra teleop,isaacsim isaaclab teleop record \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-         --viz kit \
+         --viz newton \
          --dataset_file ./datasets/dataset.hdf5 \
          --num_demos 10 \
          --teleop_device keyboard
@@ -162,7 +161,7 @@ Select the tab that matches your input device:
 
          uv run --extra teleop,isaacsim isaaclab teleop record \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-         --viz kit \
+         --viz newton \
          --dataset_file ./datasets/dataset.hdf5 \
          --num_demos 10 \
          --teleop_device spacemouse
@@ -190,7 +189,7 @@ You can replay the collected demonstrations by running:
 
    uv run --extra teleop,isaacsim isaaclab teleop replay \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-   --viz kit \
+   --viz newton \
    --num_envs 1 \
    --reset_sim_buffer_each_episode \
    --dataset_file ./datasets/dataset.hdf5
@@ -246,7 +245,7 @@ Annotate the subtasks in the recording:
 
          uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
          --task Isaac-Stack-Cube-Franka-IK-Rel-Mimic-v0 \
-         --viz kit \
+         --viz newton \
          --auto \
          --input_file ./datasets/dataset.hdf5 \
          --output_file ./datasets/annotated_dataset.hdf5
@@ -258,7 +257,7 @@ Annotate the subtasks in the recording:
 
          uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
          --task Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-Mimic-v0 \
-         --viz kit \
+         --viz newton \
          --auto \
          --input_file ./datasets/dataset.hdf5 \
          --output_file ./datasets/annotated_dataset.hdf5
@@ -275,7 +274,7 @@ Next, use Isaac Lab Mimic to generate some additional demonstrations:
       .. code:: bash
 
          uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
-         --viz kit \
+         --viz newton \
          --num_envs 20 \
          --generation_num_trials 10 \
          --input_file ./datasets/annotated_dataset.hdf5 \
@@ -287,7 +286,7 @@ Next, use Isaac Lab Mimic to generate some additional demonstrations:
       .. code:: bash
 
          uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
-         --viz kit \
+         --viz newton \
          --num_envs 20 \
          --generation_num_trials 10 \
          --input_file ./datasets/annotated_dataset.hdf5 \
@@ -426,7 +425,7 @@ Run the trained policy to visualize the results:
 
          uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-         --viz kit \
+         --viz newton \
          --num_rollouts 50 \
          --checkpoint /PATH/TO/desired_model_checkpoint.pth
 
@@ -437,7 +436,7 @@ Run the trained policy to visualize the results:
 
          uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
-         --viz kit \
+         --viz newton \
          --num_rollouts 50 \
          --checkpoint /PATH/TO/desired_model_checkpoint.pth
 

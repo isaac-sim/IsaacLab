@@ -657,7 +657,7 @@ def _task_run_extras(task_name: str, run: tuple[str | None, str | None, str | No
     try:
         cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(cfg)
-        configs, kit_sources = validate_launch(cfg, {"livestream": 0})
+        configs, kit_sources = validate_launch(cfg)
     except ValueError:
         return None
     extras = set(TASK_REQUIRED_EXTRAS.get(task_name, ()))

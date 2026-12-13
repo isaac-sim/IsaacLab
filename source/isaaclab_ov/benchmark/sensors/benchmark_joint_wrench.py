@@ -65,7 +65,7 @@ def main() -> None:
             env_spacing=4.0,
             lazy_sensor_update=True,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

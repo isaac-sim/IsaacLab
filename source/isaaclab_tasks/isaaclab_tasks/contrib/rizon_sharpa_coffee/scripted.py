@@ -199,7 +199,7 @@ class CoffeeScoopDemo:
                 self._command_pose[:, 1] = self._stir_center[1] + self._stir_radius * math.sin(angle)
             else:
                 self._command_pose[:, :3] = torch.lerp(self._start_pose[:, :3], endpoint[:, :3], blend)
-                self._command_pose[:, 3:] = self._slerp(self._start_pose[:, 3:], endpoint[:, 3:], blend)
+                self._command_pose[:, 3:] = math_utils.quat_slerp(self._start_pose[:, 3:], endpoint[:, 3:], blend)
             if progress >= 1.0:
                 distance = torch.linalg.vector_norm(actual[:, :3] - endpoint[:, :3], dim=-1)
                 angle = math_utils.quat_error_magnitude(actual[:, 3:], endpoint[:, 3:])
@@ -249,16 +249,3 @@ class CoffeeScoopDemo:
             robot.root_pos_w.torch, robot.root_quat_w.torch, palm_pos_w, palm_quat_w
         )
         return torch.cat((pos_b, quat_b, self._hand), dim=-1)
-
-    @staticmethod
-    def _slerp(start: torch.Tensor, end: torch.Tensor, fraction: float) -> torch.Tensor:
-        """Interpolate a batch of XYZW quaternions along the shortest rotation."""
-        dot = torch.sum(start * end, dim=-1, keepdim=True)
-        end = torch.where(dot < 0.0, -end, end)
-        cosine = dot.abs().clamp(max=1.0)
-        angle = torch.acos(cosine)
-        denominator = torch.sin(angle).clamp_min(1.0e-6)
-        spherical = (torch.sin((1.0 - fraction) * angle) * start + torch.sin(fraction * angle) * end) / denominator
-        linear = torch.lerp(start, end, fraction)
-        result = torch.where(cosine > 0.9995, linear, spherical)
-        return result / torch.linalg.vector_norm(result, dim=-1, keepdim=True).clamp_min(1.0e-6)

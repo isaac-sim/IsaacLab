@@ -38,8 +38,7 @@ it is launched later, once we know which runtime the simulation configuration ne
 
 The launch-related command-line options are added to a user-defined :class:`argparse.ArgumentParser`
 by passing the parser instance to the :func:`app.add_launcher_args` function. It appends options such as
-``--device`` to choose the simulation device, ``--visualizer`` (or ``--viz``) to open a visualizer window,
-and ``--livestream`` to stream the simulator. These options are later handed to
+``--device`` to choose the simulation device and ``--visualizer`` (or ``--viz``) to open a visualizer window. These options are later handed to
 :func:`app.launch_simulation`.
 
 .. literalinclude:: ../../../scripts/tutorials/00_sim/create_empty.py

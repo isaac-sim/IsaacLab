@@ -78,7 +78,7 @@ class BaseArticulation(AssetBase):
     .. code-block:: python
 
         # an example instance of the articulation class
-        my_articulation = Articulation(cfg)
+        my_articulation = Articulation(cfg, sim)
 
         # set joint position targets
         my_articulation.set_joint_position_target(position)
@@ -126,15 +126,15 @@ class BaseArticulation(AssetBase):
     through ``articulation.actuators.target_command``.
     """
 
-    def __init__(self, cfg: ArticulationCfg):
+    def __init__(self, cfg: ArticulationCfg, sim: SimulationContext):
         """Initialize the articulation.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
-        sim_ctx = SimulationContext.instance()
-        self._sim_cfg = sim_ctx.cfg if sim_ctx is not None else None
+        super().__init__(cfg, sim)
+        self._sim_cfg = sim.cfg
         # Set when a fixed-tendon target is commanded, cleared once ``write_data_to_sim`` has
         # pushed it: carrying tendons alone schedules no write, and a property buffered
         # through the offset setter keeps its explicit-write contract.

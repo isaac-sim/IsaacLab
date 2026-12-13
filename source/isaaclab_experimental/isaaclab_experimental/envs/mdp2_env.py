@@ -86,7 +86,7 @@ class MDP2Env:
         scene_cfg.lazy_sensor_update = False
         scene_cfg.__dict__.update(_without_renderer_graphs(scene_cfg))
         with use_stage(sim.stage):
-            self.scene = InteractiveScene(scene_cfg)
+            self.scene = InteractiveScene(scene_cfg, sim)
         sim.register_interactive_scene(self.scene)
         with use_stage(sim.stage):
             sim.reset()

@@ -172,7 +172,7 @@ def test_frame_transformer_sources_and_targets(sim):
         prim_path="{ENV_REGEX_NS}/Robot/base",
         target_frames=[FrameTransformerCfg.FrameCfg(prim_path="{ENV_REGEX_NS}/Robot/[^/]*")],
     )
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     thigh_prim, thigh_path = sim_utils.resolve_matching_prims_from_source(f"{scene.env_regex_ns}/Robot/LF_THIGH")[0]
     sim_utils.create_prim(f"{thigh_prim.GetPath()}/SensorFrame", translation=(0.0, 0.0, 0.1))
     frame_view = FrameView(f"{thigh_path}/SensorFrame", device=sim.device)
@@ -432,7 +432,7 @@ def test_frame_transformer_duplicate_body_names(sim, source_robot, path_prefix):
             ),
         ],
     )
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
 
     # Play the simulator
     sim.reset()

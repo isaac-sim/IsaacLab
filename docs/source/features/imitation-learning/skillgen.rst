@@ -123,7 +123,7 @@ For trajectory visualization during development:
    * Enable trajectory visualization by setting ``visualize_plan = True`` in the cuRobo planner configuration
    * When enabled, cuRobo planner interface will stream planned end-effector trajectories, waypoints, and collision data to Rerun for interactive inspection
    * Visualization helps identify planning issues, collision problems, and trajectory smoothness before full dataset generation
-   * Can also run headless to reduce Isaac Sim visualization overhead while still visualizing and debugging end-effector trajectories with Rerun
+   * Can also run headless to reduce visualizer overhead while still visualizing and debugging end-effector trajectories with Rerun
 
 Step 4: Verify Installation
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -199,7 +199,7 @@ Download and Setup
             --teleop_device spacemouse \
             --dataset_file ./datasets/dataset_skillgen.hdf5 \
             --num_demos 10 \
-            --visualizer kit
+            --visualizer newton
 
    **Annotate demonstrations for SkillGen** (writes both term and start boundaries):
 
@@ -215,7 +215,7 @@ Download and Setup
             --input_file ./datasets/dataset_skillgen.hdf5 \
             --output_file ./datasets/annotated_dataset_skillgen.hdf5 \
             --annotate_subtask_start_signals \
-            --visualizer kit
+            --visualizer newton
 
 Understanding Dataset Annotation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -318,7 +318,7 @@ Start with a small dataset to verify everything works:
          --input_file ./datasets/annotated_dataset_skillgen.hdf5 \
          --output_file ./datasets/generated_dataset_small_skillgen_cube_stack.hdf5 \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen \
-         --use_skillgen --visualizer kit
+         --use_skillgen --visualizer newton
 
 Full-Scale Generation
 ^^^^^^^^^^^^^^^^^^^^^
@@ -342,7 +342,7 @@ Once satisfied with small-scale results, generate a full training dataset:
 
 .. note::
 
-   * Run headless for faster generation. Rerun visualization can be enabled by setting ``visualize_plan = True`` in the cuRobo planner configuration while keeping Isaac Sim visualizers disabled.
+   * Run headless for faster generation. Rerun visualization can be enabled by setting ``visualize_plan = True`` in the cuRobo planner configuration while keeping the visualizers disabled.
    * Adjust ``--num_envs`` based on your GPU memory (start with 1, increase gradually). The performance gain is not very significant when num_envs is greater than 1. A value of 5 seems to be a sweet spot for most GPUs to balance performance and memory usage between cuRobo instances and simulation environments.
    * Generation time: ~90 to 120 minutes for one environment with visualizers disabled for 1000 demonstrations on a RTX 6000 Ada GPU. Time depends on the GPU, the number of environments, and the success rate of the demonstrations (which depends on quality of the annotated dataset).
    * cuRobo planner interface and configurations are described in :ref:`cuRobo-interface-features`.
@@ -379,7 +379,7 @@ Test the adaptive stacking setup:
          --input_file ./datasets/annotated_dataset_skillgen.hdf5 \
          --output_file ./datasets/generated_dataset_small_skillgen_bin_cube_stack.hdf5 \
          --task IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic \
-         --use_skillgen --visualizer kit
+         --use_skillgen --visualizer newton
 
 Full-Scale Generation
 ^^^^^^^^^^^^^^^^^^^^^
@@ -477,7 +477,7 @@ Test your trained policies:
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen \
          --num_rollouts 50 \
          --checkpoint /path/to/model_checkpoint.pth \
-         --visualizer kit
+         --visualizer newton
 
 .. tab-set::
 
@@ -491,7 +491,7 @@ Test your trained policies:
          --task IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic \
          --num_rollouts 50 \
          --checkpoint /path/to/model_checkpoint.pth \
-         --visualizer kit
+         --visualizer newton
 
 .. note::
 

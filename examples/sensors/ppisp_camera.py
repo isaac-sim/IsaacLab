@@ -338,16 +338,18 @@ def make_ppisp_cfg(camera_prim: Usd.Prim, num_ppisp_bindings: int) -> PpispCfg:
     return ppisp_cfg
 
 
-def create_duplicated_env_scene() -> InteractiveScene:
+def create_duplicated_env_scene(sim: sim_utils.SimulationContext) -> InteractiveScene:
     """Create a production-style duplicated-env scene for tiled camera rendering."""
     scene_cfg = PpispCameraSceneCfg(num_envs=args_cli.num_envs, env_spacing=args_cli.env_spacing)
     scene_cfg.input_scene.spawn = sim_utils.UsdFileCfg(usd_path=args_cli.input_scene)
-    scene = instantiate(scene_cfg)
+    scene = instantiate(scene_cfg, sim)
     print(f"[INFO] Referenced input scene into {args_cli.num_envs} env(s).", flush=True)
     return scene
 
 
-def make_camera(camera_prim_path: str, *, ppisp_cfg: PpispCfg | None, width: int, height: int) -> Camera:
+def make_camera(
+    sim: sim_utils.SimulationContext, camera_prim_path: str, *, ppisp_cfg: PpispCfg | None, width: int, height: int
+) -> Camera:
     """Create a baseline or PPISP camera sensor for the duplicated-env camera batch."""
     camera_cfg = CameraCfg(
         prim_path=camera_prim_path,
@@ -362,7 +364,7 @@ def make_camera(camera_prim_path: str, *, ppisp_cfg: PpispCfg | None, width: int
         exposure=ExposureCfg(mode="neutral" if ppisp_cfg is not None else "default"),
         renderer_cfg=NewtonWarpRendererCfg(),
     )
-    return instantiate(camera_cfg)
+    return instantiate(camera_cfg, sim)
 
 
 def save_images_grid(
@@ -531,10 +533,10 @@ def main() -> None:
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=[2.5, 2.5, 2.5], target=[0.0, 0.0, 0.0])
 
-        scene = create_duplicated_env_scene()
+        scene = create_duplicated_env_scene(sim)
         bake_source_camera_pose_to_envs(source_stage, source_camera_prim_path)
-        baseline_camera = make_camera(camera_prim_path, ppisp_cfg=None, width=width, height=height)
-        ppisp_camera = make_camera(camera_prim_path, ppisp_cfg=ppisp_cfg, width=width, height=height)
+        baseline_camera = make_camera(sim, camera_prim_path, ppisp_cfg=None, width=width, height=height)
+        ppisp_camera = make_camera(sim, camera_prim_path, ppisp_cfg=ppisp_cfg, width=width, height=height)
         print(f"[INFO] Duplicated-env camera regex: {camera_prim_path}", flush=True)
         print(f"[INFO] Rendering {width}x{height} from source camera {source_camera_prim_path}.", flush=True)
 

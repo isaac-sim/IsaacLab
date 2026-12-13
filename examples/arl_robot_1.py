@@ -60,7 +60,7 @@ def main():
         # Spawn robot
         robot_cfg = replace(ARL_ROBOT_1_CFG, prim_path="/World/Robot")
         robot_cfg.actuators["thrusters"].dt = sim_cfg.dt
-        robot = instantiate(robot_cfg)
+        robot = instantiate(robot_cfg, sim)
 
         sim.reset()
 

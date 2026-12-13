@@ -262,7 +262,6 @@ def _configure_common_environment(env_cfg: Any) -> None:
     ]
     env_cfg.episode_length_s = 100.0
     env_cfg.curriculum.terrain_levels = None
-    env_cfg.ui_window_class_type = None
 
     command = env_cfg.commands.base_velocity
     command.resampling_time_range = (100.0, 100.0)

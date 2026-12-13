@@ -10,7 +10,7 @@ import math
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
-from isaaclab_newton.physics import KaminoPADMMSolverCfg, MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.physics import KaminoSCCSolverCfg, MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
@@ -48,7 +48,7 @@ class CartpolePhysicsCfg(PresetCfg):
         solver_cfg=MJWarpSolverCfg(njmax=5, nconmax=3, integrator="implicitfast"),
     )
     newton_kamino: NewtonCfg = NewtonCfg(
-        solver_cfg=KaminoPADMMSolverCfg(sparse_jacobian=True),
+        solver_cfg=KaminoSCCSolverCfg(integrator="euler", sparse_jacobian=True),
     )
     default: NewtonCfg = newton_mjwarp
 

@@ -154,7 +154,7 @@ class PhysicsCfg(PresetCfg):
 class HandoverSceneCfg(InteractiveSceneCfg):
     """Two Shadow Hands and the object passed between them."""
 
-    ground = AssetBaseCfg(prim_path="/World/ground", collision_group=-1, spawn=sim_utils.GroundPlaneCfg())
+    ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     right_robot: RightHandCfg = RightHandCfg()
     left_robot: LeftHandCfg = LeftHandCfg()
     object: RigidObjectCfg = BALL_CFG

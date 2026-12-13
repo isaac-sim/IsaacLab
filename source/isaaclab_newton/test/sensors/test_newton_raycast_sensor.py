@@ -142,7 +142,7 @@ def test_rays_hit_ground_plane(sim, generic_cfg):
     builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=sim.cfg.physics))
     scene_cfg = GenericRaycastTestSceneCfg(num_envs=2) if generic_cfg else RaycastTestSceneCfg(num_envs=2)
     scene_cfg.raycast.use_cuda_graph = sim.cfg.physics.use_cuda_graph
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     expected_bvh_flags = ShapeFlags.VISIBLE | ShapeFlags.COLLIDE_SHAPES
     assert builder.default_bvh_cfg.shape_flags == expected_bvh_flags
     sim.reset()
@@ -188,7 +188,7 @@ def test_legacy_multi_mesh_tracks_ad_hoc_regex_target(sim):
         mass_props=sim_utils.MassCfg(mass=1.0),
         collision_props=sim_utils.UsdPhysicsCollisionCfg(),
     )
-    obstacle = RigidObject(RigidObjectCfg(prim_path="/World/Origin_00/Obstacle", spawn=obstacle_cfg))
+    obstacle = RigidObject(RigidObjectCfg(prim_path="/World/Origin_00/Obstacle", spawn=obstacle_cfg), sim)
     part_cfg = sim_utils.CuboidCfg(size=(0.5, 0.5, 0.5))
     for index, x in enumerate((-0.75, 0.75)):
         part_cfg.func(f"/World/Origin_00/Obstacle/part_{index}", part_cfg, translation=(x, 0.0, 0.0))
@@ -204,7 +204,7 @@ def test_legacy_multi_mesh_tracks_ad_hoc_regex_target(sim):
         offset=MultiMeshRayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 2.0)),
         pattern_cfg=GridPatternCfg(resolution=1.5, size=(1.5, 0.0)),
     )
-    sensor = MultiMeshRayCaster(sensor_cfg)
+    sensor = MultiMeshRayCaster(sensor_cfg, sim)
 
     plan = cloner.clone_plan_from_env_0(
         cloner.CloneCfg(), (AssetBaseCfg(prim_path="/World/Origin_00/Obstacle"),), 1, 0.0
@@ -233,7 +233,7 @@ def test_partial_reset_resamples_drift_of_selected_envs_only(sim):
     scene_cfg = RaycastTestSceneCfg(num_envs=3)
     scene_cfg.raycast.drift_range = (0.01, 0.05)
     scene_cfg.raycast.ray_cast_drift_range = {"z": (0.1, 0.2)}
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     sim.reset()
     sensor: NewtonRaycastSensor = scene["raycast"]
     sensor.reset()
@@ -268,7 +268,7 @@ def test_drift_follows_the_environment_seed(sim):
     twin_offset = NewtonRaycastSensorCfg.OffsetCfg(pos=(0.1, 0.0, -RAY_OFFSET))
     scene_cfg.raycast_twin = replace(scene_cfg.raycast, offset=twin_offset)
     scene_cfg.raycast_copy = scene_cfg.raycast.copy()
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     configure_seed(123)
     sim.reset()
     sensor: NewtonRaycastSensor = scene["raycast"]
@@ -315,7 +315,7 @@ class MultiMeshTargetSceneCfg(RaycastTestSceneCfg):
 @pytest.mark.parametrize("sim", [pytest.param(False, id="eager")], indirect=True)
 def test_legacy_multi_mesh_tracks_cloned_targets(sim):
     """Cloned targets keep their per-env bindings across writes and CUDA graph replay."""
-    scene = InteractiveScene(MultiMeshTargetSceneCfg(num_envs=4))
+    scene = InteractiveScene(MultiMeshTargetSceneCfg(num_envs=4), sim)
     sim.reset()
     sim.step()
     scene.update(sim.get_physics_dt())
@@ -353,7 +353,7 @@ def test_bvh_refit_tracks_moving_geometry(sim):
 
     After a carrier pose write, the first sensor read resolves pending FK for both hits and poses.
     """
-    scene = InteractiveScene(RaycastTestSceneCfg(num_envs=1))
+    scene = InteractiveScene(RaycastTestSceneCfg(num_envs=1), sim)
     sim.reset()
     sensor = _step_and_read(sim, scene)
     torch.testing.assert_close(
@@ -422,7 +422,7 @@ def test_renderer_and_raycast_share_backend_with_independent_query_graphs(sim):
     cfg.camera.renderer_cfg.use_cuda_graph = sim.cfg.physics.use_cuda_graph
     cfg.camera.update_latest_camera_pose = True
     cfg.camera.renderer_cfg.depth_clipping_behavior = "max" if sim.cfg.physics.use_cuda_graph else "none"
-    scene = InteractiveScene(cfg)
+    scene = InteractiveScene(cfg, sim)
     y, x = torch.meshgrid(
         torch.arange(cfg.camera.height, device=sim.device),
         torch.arange(cfg.camera.width, device=sim.device),

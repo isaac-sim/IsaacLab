@@ -186,10 +186,11 @@ the command that will be applied to the robot. In this example, that happens in
 part of the pipeline. As with input annotations, the call uses ``self.spec.id``
 together with a dictionary that maps tensor names to tensors.
 
-The ``export_with`` argument restricts an output annotation to specific
-export backends. The supported backend names are ``onnx-dynamo``, ``onnx-torchscript``,
-``jit-script``, and ``jit-trace``. This argument is needed to actually generate the IR
-based on the tracing.
+The ``export_with`` argument selects the export backend for an output annotation.
+Use ``onnx`` for ONNX export, ``pt2`` for a PyTorch ExportedProgram, or another backend
+supported by LEAPP. See the
+`LEAPP export guide <https://nvidia-isaac.github.io/leapp/guides/export.html>`__
+for available backends and configuration options.
 
 Unlike ``annotate.input_tensors()``, output annotation should happen once for the
 final outputs of the pipeline stage. In this example, ``processed_actions`` is

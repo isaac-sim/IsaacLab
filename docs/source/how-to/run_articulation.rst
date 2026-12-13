@@ -50,7 +50,7 @@ an instance of the :class:`assets.Articulation` class by passing the configurati
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_articulation.py
    :language: python
    :start-at: # Create separate groups called "Origin1", "Origin2"
-   :end-at: cartpole = Articulation(cfg=cartpole_cfg)
+   :end-at: cartpole = Articulation(cfg=cartpole_cfg, sim=sim)
 
 
 Running the simulation loop
@@ -151,4 +151,4 @@ The packaged Zoo demo also animates several robot families in one scene:
 
       .. code-block:: bash
 
-         uv run --extra isaacsim isaaclab demo zoo --viz kit
+         uv run --extra isaacsim isaaclab demo zoo --viz newton

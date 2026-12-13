@@ -149,8 +149,8 @@ def test_data_before_init_is_none():
 
 def test_nested_articulation_root_resolution(sim):
     """A sensor initialized before its articulation uses the current model, including after hard resets."""
-    sensor = JointWrenchSensor(JointWrenchSensorCfg(prim_path="/World/envs/env_.*/Robot"))
-    scene = InteractiveScene(_NestedRootAntSceneCfg(num_envs=1, wrench=None))
+    sensor = JointWrenchSensor(JointWrenchSensorCfg(prim_path="/World/envs/env_.*/Robot"), sim)
+    scene = InteractiveScene(_NestedRootAntSceneCfg(num_envs=1, wrench=None), sim)
 
     robot: Articulation = scene["robot"]
     for _ in range(3):
@@ -183,7 +183,7 @@ def test_wrench_with_external_force_and_torque(sim):
     magnitudes are frame-independent, and so is ``dF . dtau``: with ``dF = -f`` and
     ``dtau = -(tau + r x f)`` for any anchor offset ``r``, it equals ``f . tau``.
     """
-    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=1))
+    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=1), sim)
     sim.reset()
 
     sensor: JointWrenchSensor = scene["wrench"]
@@ -238,7 +238,7 @@ def test_interior_joint_wrench_at_rest(sim, tmp_path, fixed_pole):
         UsdPhysics.FixedJoint.Define(stage, pole_joint.GetPath())
         scene_cfg.robot.spawn.usd_path = str(tmp_path / "fixed_cartpole.usda")
         stage.Export(scene_cfg.robot.spawn.usd_path)
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     sim.reset()
 
     sensor: JointWrenchSensor = scene["wrench"]
@@ -284,7 +284,7 @@ def test_no_stale_data_after_scene_reset(sim):
     A partial reset leaves the other envs untouched and a full sensor reset zeroes every env.
     """
     num_envs = 4
-    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=num_envs))
+    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=num_envs), sim)
     sim.reset()
 
     sensor: JointWrenchSensor = scene["wrench"]
@@ -361,7 +361,7 @@ def test_fixed_joint_selection(sim, monkeypatch, root_type):
     monkeypatch.setattr(sim.backend_manager, "backend", backend)
     monkeypatch.setattr(sensor_module.BaseJointWrenchSensor, "_initialize_impl", lambda self: None)
     monkeypatch.setattr(sensor_module, "resolve_matching_prims_from_source", lambda *a, **kw: [(None, root_expr)])
-    sensor = sensor_module.JointWrenchSensor(JointWrenchSensorCfg(prim_path=root_expr))
+    sensor = sensor_module.JointWrenchSensor(JointWrenchSensorCfg(prim_path=root_expr), sim)
     sensor._device, sensor._num_envs = "cpu", 2
     sensor._initialize_impl()
     for callback in backend.solver_init_callbacks:

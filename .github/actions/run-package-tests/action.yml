@@ -14,7 +14,7 @@ inputs:
     description: 'Docker image tag'
     required: true
   isaacsim-base-image:
-    description: 'Base image of the Dockerfile; Dockerfile.kitless declares its own, so its default only keys the deps cache'
+    description: 'Base image repository of the Dockerfile; Dockerfile.kitless builds from it joined with isaacsim-version'
     default: 'ubuntu'
     required: false
   isaacsim-version:

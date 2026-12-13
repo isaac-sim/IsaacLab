@@ -162,7 +162,6 @@ class Asimov1SceneCfg(MySceneCfg):
         terrain_type="generator",
         terrain_generator=COBBLESTONE_ROAD_CFG,
         max_init_terrain_level=COBBLESTONE_ROAD_CFG.num_rows - 1,
-        collision_group=-1,
         physics_material=sim_utils.RigidBodyMaterialCfg(
             friction_combine_mode="multiply",
             restitution_combine_mode="multiply",

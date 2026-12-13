@@ -56,7 +56,7 @@ def test_asset_configs(registered_entities, device):
             print(f">>> Testing entity {asset_name} on device {device}")
             sim_utils.create_prim("/World/Env_0", "Xform")
             entity_cfg.prim_path = "/World/Env_[^/]*/asset"
-            entity: AssetBase = instantiate(entity_cfg)  # type: ignore
+            entity: AssetBase = instantiate(entity_cfg, sim)  # type: ignore
             # Newton's CoACD convex decomposition takes ~9 min for AGIBOT_A2D; config validity does not depend on it
             for prim in sim.stage.Traverse():
                 approximation = UsdPhysics.MeshCollisionAPI(prim).GetApproximationAttr()

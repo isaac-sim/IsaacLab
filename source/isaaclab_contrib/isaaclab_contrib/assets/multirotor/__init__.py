@@ -34,7 +34,7 @@ Example:
         )
 
         # Create multirotor instance
-        multirotor = Multirotor(cfg)
+        multirotor = Multirotor(cfg, sim)
 
 .. seealso::
     - :mod:`isaaclab_contrib.actuators`: Thruster actuator models

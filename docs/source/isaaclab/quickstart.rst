@@ -210,9 +210,6 @@ without spaces, such as ``--viz newton,viser``.
    * - ``--viz rerun``
      - Stream the task to the Rerun visualizer. Deprecated in Isaac Lab 3.1 and removed in 3.2; use ``--viz viser``.
      - ``rerun``
-   * - ``--viz kit``
-     - Open the Kit visualizer when it is available in your environment.
-     - ``isaacsim``
    * - Omit ``--viz``
      - Run without a visualizer.
      - None

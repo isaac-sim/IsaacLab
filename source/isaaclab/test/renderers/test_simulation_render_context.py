@@ -668,7 +668,7 @@ def test_failed_processor_close_still_releases_the_camera(camera_batch_context):
     camera = _CpuCamera(renderer, "camera")
     camera._tensor_processors = [failing, closing]
     camera._view = None
-    camera._clear_debug_vis_handle = Mock()  # this test scene has no debug visualization
+    camera._clear_debug_vis_callback = Mock()  # this test scene has no debug visualization
     render_data = camera._render_data
 
     with pytest.raises(RuntimeError, match="close failed"):

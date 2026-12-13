@@ -40,7 +40,7 @@ from isaaclab_ov.sim.spawners.materials import PhysxRigidBodyMaterialCfg  # noqa
 import isaaclab.sim as sim_utils  # noqa: E402
 from isaaclab import cloner  # noqa: E402
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg, RigidObjectCollectionCfg  # noqa: E402
-from isaaclab.scene import InteractiveScene, InteractiveSceneCfg  # noqa: E402
+from isaaclab.scene import CollisionGroupCfg, InteractiveScene, InteractiveSceneCfg  # noqa: E402
 from isaaclab.sim import SimulationCfg, SimulationContext, build_simulation_context  # noqa: E402
 from isaaclab.test.utils import DeviceScope, test_devices  # noqa: E402
 from isaaclab.utils import configclass  # noqa: E402
@@ -52,7 +52,7 @@ _NUM_CUBES = 2
 _NUM_ENVS, _NUM_BODIES = 2, 3
 
 
-def _spawn_cubes(name: str, y_offset: float, **rigid_props) -> RigidObject:
+def _spawn_cubes(sim: SimulationContext, name: str, y_offset: float, **rigid_props) -> RigidObject:
     """Author one pair of local cuboids."""
     for index in range(_NUM_CUBES):
         sim_utils.create_prim(f"/World/{name}/Env_{index}", "Xform", translation=(2.0 * index, y_offset, 0.0))
@@ -66,11 +66,12 @@ def _spawn_cubes(name: str, y_offset: float, **rigid_props) -> RigidObject:
                 collision_props=sim_utils.CollisionPropertiesCfg(),
             ),
             init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 1.0)),
-        )
+        ),
+        sim,
     )
 
 
-def _spawn_static_colliders() -> RigidObject:
+def _spawn_static_colliders(sim: SimulationContext) -> RigidObject:
     """Author a collider without a rigid body at the rigid-object path."""
     for index in range(_NUM_CUBES):
         sim_utils.create_prim(f"/World/Env_{index}", "Xform", translation=(2.0 * index, 0.0, 0.0))
@@ -79,11 +80,14 @@ def _spawn_static_colliders() -> RigidObject:
             prim_path="/World/Env_[^/]*/Cube",
             spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1), collision_props=sim_utils.UsdPhysicsCollisionCfg()),
             init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 1.0)),
-        )
+        ),
+        sim,
     )
 
 
-def _spawn_collection(name: str, y_offset: float, spawn: sim_utils.SpawnerCfg | None = None) -> RigidObjectCollection:
+def _spawn_collection(
+    sim: SimulationContext, name: str, y_offset: float, spawn: sim_utils.SpawnerCfg | None = None
+) -> RigidObjectCollection:
     """Author one canonical ``N=2, B=3`` local collection."""
     if spawn is None:
         spawn = sim_utils.CuboidCfg(
@@ -104,7 +108,8 @@ def _spawn_collection(name: str, y_offset: float, spawn: sim_utils.SpawnerCfg | 
                 )
                 for body_index, body_name in enumerate(("left", "middle", "right"))
             }
-        )
+        ),
+        sim,
     )
 
 
@@ -142,30 +147,24 @@ _CUDA_SCENES = [
 
 
 @pytest.mark.parametrize(
-    ("device", "scene_variant", "filter_collisions"),
+    ("device", "scene_variant"),
     # CUDA replays native clones, so it covers every cloning path. CPU serializes the full stage, one path.
-    [(device, "native", False) for device in _CPU]
+    [(device, "native") for device in _CPU]
     + [
-        (device, *row)
+        (device, variant)
         for device in _CUDA
-        for row in (
-            ("native", False),
-            ("compliant", False),
-            ("usd_and_native", True),
-            ("usd", False),
-            ("usd_nested", True),
-        )
+        for variant in ("native", "compliant", "usd_and_native", "usd", "usd_nested")
     ],
 )
-def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant, filter_collisions):
+def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant):
     """Variants contact their own support, and indexed writes reach the environment-ordered bodies.
 
-    Scene variants cover cloning paths and compliant contacts; collision filtering varies independently.
+    Scene variants cover cloning paths and compliant contacts.
     """
     with build_simulation_context(
         device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device, dt=1.0 / 120.0)
     ) as sim:
-        cfg = HeterogeneousRigidSceneCfg(num_envs=6, env_spacing=2.0, filter_collisions=filter_collisions)
+        cfg = HeterogeneousRigidSceneCfg(num_envs=6, env_spacing=2.0)
         compliant = scene_variant == "compliant"
         if compliant:
             material = PhysxRigidBodyMaterialCfg(
@@ -192,7 +191,16 @@ def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant, f
             spawn = sim_utils.SpawnerCfg(func=lambda path, cfg, **kwargs: sim.stage.DefinePrim(path, "Xform"))
             cfg.assembly = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Assembly", spawn=spawn, cloning_contexts=None)
             cfg.clone_cfg.clone_combinations = [cloner.InclusionSet(assets=names) for names in (["assembly"], [])]
-        scene = InteractiveScene(cfg)
+        filtered = device == "cpu" or scene_variant == "usd_and_native"
+        if filtered:
+            cfg.collision_filter = {
+                "object": CollisionGroupCfg(
+                    prim_path_exprs=(cfg.clone_cfg.clone_template.format(3) + "/Object/.*",),
+                    filtered_groups=("support",),
+                ),
+                "support": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Support/.*",)),
+            }
+        scene = InteractiveScene(cfg, sim)
         sim.reset()
         obj = scene["object"]
         expected_paths = [f"{cfg.clone_cfg.clone_template.format(i)}/Object" for i in range(scene.num_envs)]
@@ -201,17 +209,25 @@ def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant, f
             sim.step()
             scene.update(sim.get_physics_dt())
         positions = obj.data.root_pos_w.torch
-        torch.testing.assert_close(positions[:, 2], torch.full_like(positions[:, 2], 0.2), atol=0.02, rtol=0.0)
+        resting = [0, 1, 2, 4, 5] if filtered else list(range(scene.num_envs))
+        if filtered:
+            assert positions[3, 2] < -0.5  # This collider passes through its support; all others still contact.
+        torch.testing.assert_close(
+            positions[resting, 2], torch.full_like(positions[resting, 2], 0.2), atol=0.02, rtol=0.0
+        )
         torch.testing.assert_close(positions[:, :2], scene.env_origins[:, :2], atol=0.02, rtol=0.0)
         if compliant:
             heights = positions[:, 2].reshape(2, 3)
             torch.testing.assert_close(heights[:, 1:], heights[:, :1].expand(-1, 2), atol=1e-5, rtol=0.0)
 
-        # Lift one resting body; an independent exact-path binding detects a write to the wrong body.
+        # Lift one body; an independent exact-path binding detects a write to the wrong body.
         selected = torch.tensor([3], device=device)
         pose = obj.data.root_pose_w.torch[selected].clone()
         pose[:, 2] = 3.0
         obj.write_root_pose_to_sim(pose, env_ids=selected)
+        obj.write_root_velocity_to_sim_index(
+            root_velocity=torch.zeros((len(selected), 6), device=device), env_ids=selected
+        )
         sim.step()
         scene.update(sim.get_physics_dt())
         binding = sim.backend_manager.get_physx_instance().create_tensor_binding(
@@ -235,7 +251,7 @@ def test_heterogeneous_clone_collision_isolation(device):
         device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device, dt=1.0 / 120.0)
     ) as sim:
         # Without GPU environment-ID filtering, 2048 overlapping worlds exhaust broadphase pairs.
-        scene = InteractiveScene(HeterogeneousRigidSceneCfg(num_envs=2048, env_spacing=0.0))
+        scene = InteractiveScene(HeterogeneousRigidSceneCfg(num_envs=2048, env_spacing=0.0), sim)
         sim.reset()
         for _ in range(60):
             sim.step()
@@ -251,7 +267,7 @@ def test_initialization_with_no_rigid_body(device: str) -> None:
     """Test that initialization fails when no rigid body is found at the provided prim path."""
     with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
         # Keep the asset alive: only a live asset initializes, and fails, on reset.
-        cube_object = _spawn_static_colliders()
+        cube_object = _spawn_static_colliders(sim)
         with pytest.raises(RuntimeError, match="Expected 1 prims"):
             sim.reset()
         assert not cube_object.is_initialized
@@ -267,7 +283,7 @@ def test_initialization_with_articulation_root(device: str) -> None:
     """Test that initialization fails when an articulation root is found at the provided prim path."""
     with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
         # Mark each rigid body as an articulation root; the asset must stay alive for reset.
-        _cube_object = _spawn_cubes("Rooted", y_offset=0.0)
+        _cube_object = _spawn_cubes(sim, "Rooted", y_offset=0.0)
         stage = sim_utils.get_current_stage()
         for index in range(_NUM_CUBES):
             UsdPhysics.ArticulationRootAPI.Apply(stage.GetPrimAtPath(f"/World/Rooted/Env_{index}/Cube"))
@@ -283,6 +299,7 @@ def test_collection_initialization_with_no_rigid_body(device: str) -> None:
     ) as sim:
         # Keep the asset alive: only a live asset initializes, and fails, on reset.
         object_collection = _spawn_collection(
+            sim,
             "Static",
             y_offset=0.0,
             spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1), collision_props=sim_utils.UsdPhysicsCollisionCfg()),
@@ -311,13 +328,13 @@ def scene(request: pytest.FixtureRequest) -> Iterator[_RigidScene]:
     """Initialize every cuboid pair and collection for one device once for this module."""
     device = request.param
     with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
-        dynamic = _spawn_cubes("Dynamic", y_offset=0.0, disable_gravity=True)
-        kinematic = _spawn_cubes("Kinematic", y_offset=2.0, kinematic_enabled=True)
-        spinning = _spawn_cubes("Spinning", y_offset=4.0, disable_gravity=True)
+        dynamic = _spawn_cubes(sim, "Dynamic", y_offset=0.0, disable_gravity=True)
+        kinematic = _spawn_cubes(sim, "Kinematic", y_offset=2.0, kinematic_enabled=True)
+        spinning = _spawn_cubes(sim, "Spinning", y_offset=4.0, disable_gravity=True)
         # Collection bodies disable gravity and span three units along y.
-        fused = _spawn_collection("Fused", y_offset=7.0)
-        stepped = _spawn_collection("Stepped", y_offset=11.0)
-        wrenched = _spawn_collection("Wrenched", y_offset=15.0)
+        fused = _spawn_collection(sim, "Fused", y_offset=7.0)
+        stepped = _spawn_collection(sim, "Stepped", y_offset=11.0)
+        wrenched = _spawn_collection(sim, "Wrenched", y_offset=15.0)
         sim.reset()
         yield _RigidScene(sim, device, dynamic, kinematic, spinning, fused, stepped, wrenched)
 

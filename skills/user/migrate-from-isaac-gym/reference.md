@@ -33,7 +33,7 @@ Use this mapping as the default starting point:
 
 For a new external migration, follow the [template scaffolding workflow](../create-environments/SKILL.md#scaffold-a-new-task) and the maintained [generator guide](../../../docs/source/developer-tools/template_generator.rst). Select **Direct | single-agent** for a typical Isaac Gym parity pass and the target RL library. Use a fresh project directory outside Isaac Lab; preserve an established project when one already exists.
 
-Replace the generated Cartpole implementation with the migrated environment and agent config. Preserve the current `src/<project>/tasks/<family>/config/<robot>/` layout and `isaaclab.tasks` entry point. UI extension metadata is optional, not required for task registration.
+Replace the generated Cartpole implementation with the migrated environment and agent config. Preserve the current `src/<project>/tasks/<family>/config/<robot>/` layout and `isaaclab.tasks` entry point.
 
 Run `uv sync` from the generated project root. Source-generated projects record editable paths to the originating Isaac Lab checkout in `[tool.uv.sources]`; verify these resolve to the intended checkout. Use `uv run python scripts/list_envs.py --show_presets` to check task discovery. Normal CLI use requires neither `PYTHONPATH` overrides nor external callbacks. A standalone Gym validation script must import `<project>.tasks` before Gym lookup; importing the passive top-level package alone does not register tasks.
 

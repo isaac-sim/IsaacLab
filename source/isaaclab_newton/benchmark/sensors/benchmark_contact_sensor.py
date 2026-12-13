@@ -60,7 +60,7 @@ def main():
             history_length=args_cli.history_length,
             num_envs=args_cli.num_envs,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

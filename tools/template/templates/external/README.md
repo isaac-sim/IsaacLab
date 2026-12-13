@@ -157,14 +157,6 @@ uv run isaaclab --editor --isaac_path <isaac-sim-path>
 uv run isaaclab --editor --isaac_path <isaac-sim-path>
 ```
 
-{% if include_ui_extension %}
-## Isaac Sim UI extension
-
-Add the project root to the Isaac Sim Extension Manager search paths, refresh, and enable the extension under
-`Third Party`. Launch Isaac Sim through the project's `isaacsim` extra so the UI dependencies are available. Kit loads
-`src/{{ name }}/ui_extension_example.py` through `config/extension.toml`.
-
-{% endif %}
 ## Troubleshooting
 
 If Pylance or basedpyright cannot resolve modules, confirm that the selected interpreter matches the one used to run the

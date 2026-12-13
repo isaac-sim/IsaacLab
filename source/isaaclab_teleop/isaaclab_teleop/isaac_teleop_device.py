@@ -13,9 +13,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import torch
-from scipy.spatial.transform import Rotation
 
-from isaaclab.sim.utils.stage import get_current_stage_id
 from isaaclab.utils import replace
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 
@@ -63,11 +61,9 @@ class IsaacTeleopDevice:
         frame.  When an application needs poses in a different frame (e.g.
         robot base link for IK), there are two options:
 
-        * **Config-driven** (recommended): set
-          :attr:`~IsaacTeleopCfg.target_frame_prim_path` to the USD prim
-          whose frame the output should be expressed in.  The device reads
-          the prim's world transform each frame and applies the rebase
-          automatically.
+        * **Target frame** (OVXR only): set
+          :attr:`~IsaacTeleopCfg.target_frame_prim_path`. The entrypoints read the prim's
+          pose through the OVXR session and pass its inverse to :meth:`advance`.
         * **Explicit**: pass a ``target_T_world`` matrix directly to
           :meth:`advance`.
 
@@ -93,13 +89,6 @@ class IsaacTeleopDevice:
             )
 
             # Poses in world frame (default)
-            with IsaacTeleopDevice(cfg, visualizers=env.sim.visualizers) as device:
-                while running:
-                    action = device.advance()
-                    env.step(action.repeat(num_envs, 1))
-
-            # Config-driven rebase into robot base frame
-            cfg.target_frame_prim_path = "/World/Robot/base_link"
             with IsaacTeleopDevice(cfg, visualizers=env.sim.visualizers) as device:
                 while running:
                     action = device.advance()
@@ -177,7 +166,6 @@ class IsaacTeleopDevice:
                 The default empty sequence disables window input.
         """
         self._cfg = cfg
-        self._target_world_matrix = None
         self._ovxr_session = ovxr_session or external_oxr_handles_provider is not None
 
         # Borrowed OVXR handles imply external anchor ownership.
@@ -245,27 +233,23 @@ class IsaacTeleopDevice:
         """Enter the context manager and prepare the Isaac Capture session.
 
         Builds the retargeting pipeline and starts the selected live or replay
-        input session. Kit sessions bind the configured target frame through
-        Fabric. External OVXR callers supply target transforms to :meth:`advance`
-        when rebasing is needed. If live OpenXR handles are not yet available,
-        session creation is deferred and retried on each :meth:`advance` call.
+        input session. A configured target frame needs an OVXR session, whose
+        callers supply target transforms to :meth:`advance` when rebasing is needed.
+        If live OpenXR handles are not yet available, session creation is deferred
+        and retried on each :meth:`advance` call.
 
         Returns:
             Self for context manager protocol.
 
         Raises:
-            ValueError: If the configured Kit target frame does not exist.
+            ValueError: If a target frame is configured without an OVXR session.
         """
         try:
             if not self._ovxr_session and self._cfg.target_frame_prim_path is not None:
-                import usdrt
-                from usdrt import Rt
-
-                stage = usdrt.Usd.Stage.Attach(get_current_stage_id())
-                prim = stage.GetPrimAtPath(self._cfg.target_frame_prim_path)
-                if not prim.IsValid():
-                    raise ValueError(f"No target frame at {self._cfg.target_frame_prim_path!r}.")
-                self._target_world_matrix = Rt.Xformable(prim).GetFabricHierarchyWorldMatrixAttr()
+                raise ValueError(
+                    f"Target frame {self._cfg.target_frame_prim_path!r} is read through the OVXR session;"
+                    " run with --ovxr."
+                )
             self._session_lifecycle.start()
         except BaseException as error:
             # A failed __enter__ has no automatic __exit__; unwind any runtime,
@@ -282,7 +266,6 @@ class IsaacTeleopDevice:
         input drain retains its resources, as indicated by
         :attr:`session_cleanup_failed`.
         """
-        self._target_world_matrix = None
         error = exc_val
         try:
             self._session_lifecycle.stop(exc_type, exc_val, exc_tb)
@@ -437,12 +420,8 @@ class IsaacTeleopDevice:
                 (``__dlpack__``), including :class:`numpy.ndarray`,
                 :class:`torch.Tensor`, and ``wp.array``.
 
-                For Kit sessions, when ``None`` and
-                :attr:`~IsaacTeleopCfg.target_frame_prim_path` is set, the
-                transform is computed automatically by reading the prim's
-                world matrix from Fabric and inverting it. External OVXR
-                sessions do not read Fabric: callers must supply this matrix
-                to rebase into a target frame. With ``None``, external output
+                OVXR callers supply this matrix to rebase into
+                :attr:`~IsaacTeleopCfg.target_frame_prim_path`. With ``None``, output
                 remains in the simulation world frame, using the configured
                 static anchor or the owner's latest committed dynamic anchor.
 
@@ -455,14 +434,6 @@ class IsaacTeleopDevice:
             RuntimeError: If called outside of a context manager or an external
                 dynamic anchor has no committed pose for the current reset epoch.
         """
-        if target_T_world is None and self._target_world_matrix is not None:
-            matrix = self._target_world_matrix.Get()
-            quaternion = matrix.ExtractRotationQuat()
-            inverse_rotation = Rotation.from_quat([*quaternion.GetImaginary(), quaternion.GetReal()]).as_matrix().T
-            target_T_world = np.eye(4, dtype=np.float32)
-            target_T_world[:3, :3] = inverse_rotation
-            target_T_world[:3, 3] = -inverse_rotation @ np.asarray(matrix.ExtractTranslation())
-
         # Step the session (handles lazy start and action extraction)
         action = self._session_lifecycle.step(
             anchor_world_matrix_fn=self._anchor_manager.get_world_matrix,

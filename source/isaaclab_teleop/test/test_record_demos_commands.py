@@ -254,7 +254,6 @@ def test_recording_ovxr_presentation_options_reach_session_construction(monkeypa
         raise SessionReached
 
     monkeypatch.setattr(record_demos, "launch_simulation", launch)
-    monkeypatch.setattr(record_demos, "has_kit", lambda: False)
     monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
     monkeypatch.setattr(SimulationContext, "instance", lambda: None)
     with pytest.raises(SessionReached):
@@ -276,10 +275,9 @@ def test_recording_ovxr_presentation_options_reach_session_construction(monkeypa
     assert all(camera.camera_cfg.renderer_cfg == renderer_cfg for camera in xr_cfg.camera_feeds)
 
 
-def test_instruction_display_logs_new_messages_without_kit_labels(caplog):
-    """Without a Kit window, instructions are logged once per change instead of dropped."""
+def test_instruction_display_logs_new_messages(caplog):
+    """Instructions are logged once per change."""
     import logging
-    from types import SimpleNamespace
 
     from isaaclab_teleop.entrypoints._instruction_display import InstructionDisplay
 
@@ -292,8 +290,3 @@ def test_instruction_display_logs_new_messages_without_kit_labels(caplog):
             "Current objective: stack",
             "Recorded 1 successful demonstrations.",
         ]
-        caplog.clear()
-        subtask_label, demo_label = SimpleNamespace(text=""), SimpleNamespace(text="")
-        display.set_labels(subtask_label, demo_label)
-        display.show_subtask("Next objective: place")
-        assert subtask_label.text == "Next objective: place" and not caplog.records

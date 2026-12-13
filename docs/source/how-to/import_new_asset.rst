@@ -205,7 +205,7 @@ The following shows the steps to clone the repository and run the converter:
       .. code-block:: bash
 
          # clone a repository with URDF files
-         git clone git@github.com:isaac-orbit/anymal_d_simple_description.git
+         git clone https://github.com/isaac-orbit/anymal_d_simple_description.git
 
          # go to top of the Isaac Lab repository
          cd IsaacLab
@@ -226,7 +226,7 @@ The following shows the steps to clone the repository and run the converter:
       .. code-block:: batch
 
          :: clone a repository with URDF files
-         git clone git@github.com:isaac-orbit/anymal_d_simple_description.git
+         git clone https://github.com/isaac-orbit/anymal_d_simple_description.git
 
          :: go to top of the Isaac Lab repository
          cd IsaacLab
@@ -260,7 +260,7 @@ is derived automatically from the robot name in the URDF):
 
 The examples pass ``--viz newton`` to open the converted asset in the standalone Newton
 visualizer. Use ``--viz viser`` for a browser-based preview, or omit ``--viz`` to exit as soon
-as conversion completes. The deprecated ``--viz kit`` preview requires the full Isaac Sim runtime.
+as conversion completes.
 
 Inspect the converted geometry and articulation in the viewer, then validate dynamics in the
 intended simulation backend. Check self-collisions, masses, inertias, and actuator gains if
@@ -370,7 +370,7 @@ The following shows the steps to clone the repository and run the converter:
       .. code-block:: bash
 
          # clone a repository with MJCF files
-         git clone git@github.com:google-deepmind/mujoco_menagerie.git
+         git clone https://github.com/google-deepmind/mujoco_menagerie.git
 
          # go to top of the Isaac Lab repository
          cd IsaacLab
@@ -387,7 +387,7 @@ The following shows the steps to clone the repository and run the converter:
       .. code-block:: batch
 
          :: clone a repository with MJCF files
-         git clone git@github.com:google-deepmind/mujoco_menagerie.git
+         git clone https://github.com/google-deepmind/mujoco_menagerie.git
 
          :: go to top of the Isaac Lab repository
          cd IsaacLab
@@ -496,7 +496,7 @@ the steps to clone the repository and run the converter:
       .. code-block:: bash
 
          # clone a repository with mesh files
-         git clone git@github.com:NVIDIA-Omniverse/IsaacGymEnvs.git
+         git clone https://github.com/NVIDIA-Omniverse/IsaacGymEnvs.git
 
          # go to top of the Isaac Lab repository
          cd IsaacLab
@@ -507,7 +507,7 @@ the steps to clone the repository and run the converter:
            --make-instanceable \
            --collision-approximation convexDecomposition \
            --mass 1.0 \
-           --viz kit
+           --viz newton
 
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
@@ -515,7 +515,7 @@ the steps to clone the repository and run the converter:
       .. code-block:: batch
 
          :: clone a repository with mesh files
-         git clone git@github.com:NVIDIA-Omniverse/IsaacGymEnvs.git
+         git clone https://github.com/NVIDIA-Omniverse/IsaacGymEnvs.git
 
          :: go to top of the Isaac Lab repository
          cd IsaacLab
@@ -526,12 +526,11 @@ the steps to clone the repository and run the converter:
            --make-instanceable ^
            --collision-approximation convexDecomposition ^
            --mass 1.0 ^
-           --viz kit
+           --viz newton
 
 The mesh converter requires Isaac Sim. The command writes the converted USD and its
 instanceable mesh payload under ``source/isaaclab_assets/data/Props/CubeMultiColor/`` and opens
-the Isaac Sim viewport. Select the asset and press ``F`` to frame it in the viewport.
-Omit ``--viz kit`` to convert without opening a preview.
+the Newton visualizer. Omit ``--viz newton`` to convert without opening a preview.
 
 * If you do not set the ``--mass`` flag, then no rigid body properties will be added to the asset.
   It will be imported as a static asset.
