@@ -271,4 +271,3 @@ For instance, to run a standalone script with verbose logging, you can use the f
 
 For more fine-grained control, you can modify the logging channels through the ``logger`` module.
 For more information, please refer to its `documentation <https://docs.python.org/3/library/logging.html>`__.
-
