@@ -34,6 +34,7 @@ class AnymalCMPMFlatEnvCfg(AnymalCMPMRoughEnvCfg):
         # scene
         self.scene.terrain.terrain_type = "plane"
         self.scene.terrain.terrain_generator = None
+        self.scene.terrain.visual_material = None
         self.scene.height_scanner = None
         self.scene.snow_catch = None
         # observations
