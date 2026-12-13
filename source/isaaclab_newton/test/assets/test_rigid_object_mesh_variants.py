@@ -93,7 +93,6 @@ def test_native_selection_preserves_initial_worlds_and_unused_variant(device: st
         ),
     )
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        sim._app_control_on_stop_handle = None
         scene = InteractiveScene(scene_cfg, sim)
         sim.register_interactive_scene(scene)
         sim.reset()
@@ -177,7 +176,6 @@ def test_semantic_worlds_choose_initial_variants(device: str) -> None:
         physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False), use_cuda_graph=False),
     )
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        sim._app_control_on_stop_handle = None
         scene = InteractiveScene(scene_cfg, sim)
         sim.register_interactive_scene(scene)
         sim.reset()
@@ -203,7 +201,6 @@ def test_multi_asset_variants_across_solvers(device: str, solver_cfg, static: bo
         physics=NewtonCfg(solver_cfg=solver_cfg, use_cuda_graph=False),
     )
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        sim._app_control_on_stop_handle = None
         scene_cfg = _VariantSceneCfg(num_envs=2, env_spacing=2.0)
         scene_cfg.object.spawn.static = static
         scene = InteractiveScene(scene_cfg, sim)

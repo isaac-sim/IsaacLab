@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import contextlib
-import gc
 import logging
 import math
 import re
@@ -528,7 +527,6 @@ class NewtonBackend:
             env_template: Environment prim path template that expands ``{ENV_REGEX_NS}`` in solver selectors.
             initial_body_variants: Clone selections applied after the solver compiles the shared shape layout.
             step: Completed physics steps at construction, anchoring monitor deadlines.
-
             observable_kinds: Solver output kinds to allocate before solver-init callbacks bind their consumers.
         """
         solver_cfg, mode = self.cfg.solver_cfg, self.deterministic_mode
@@ -575,7 +573,7 @@ class NewtonBackend:
         self.capture = None
         if self.cfg.use_cuda_graph:
             if ops.supports_capture():
-                self.capture = lambda fn: capture_graph(self.device, fn)
+                self.capture = partial(capture_graph, self.device)
             else:
                 logger.warning(
                     "%s cannot be captured in its current configuration; using eager execution.", type(solver).__name__
@@ -799,7 +797,7 @@ class NewtonBackend:
         with wp.ScopedDevice(self.device):
             self.forward()
             if actuators is None or actuators.is_all_graphable:
-                self._launch(("simulate", steps), partial(self._simulate, steps))
+                self._launch(("simulate", steps), self._simulate, steps)
             else:
                 if self.device.is_capturing:
                     raise RuntimeError("Newton actuators that cannot be captured prevent recording the step.")
@@ -809,9 +807,7 @@ class NewtonBackend:
                     actuators.step(self.state_0, self.control, self.dt)
                     # Only the final physics step supplies forces read by the sensors.
                     observables = self.contact_observables if i == steps - 1 else None
-                    self._launch(
-                        ("after_actuators", observables is not None), partial(self._after_actuators, observables)
-                    )
+                    self._launch(("after_actuators", observables is not None), self._after_actuators, observables)
                 self._launch("finish_step", self._finish_step)
         # Graph replays skip the per-substep increments.
         self.timestamp += 1
@@ -914,21 +910,21 @@ class NewtonBackend:
         args["deterministic"] = self.deterministic_mode != wp.DeterministicMode.NOT_GUARANTEED
         return args
 
-    def _launch(self, key: str | tuple[str, int], fn: Callable[[], None]) -> None:
+    def _launch(self, key: str | tuple[str, int], fn: Callable[..., None], *args: Any) -> None:
         """Replay ``fn`` from its captured graph, or run it and capture it; inside an enclosing capture, record it."""
         if self.device.is_capturing:
             # The enclosing graph replays this work from now on, in place of a graph of its own.
             self.graphs.pop(key, None)
-            fn()
+            fn(*args)
             return
         graph = self.graphs.get(key)
         if graph is not None:
             wp.capture_launch(graph)
             return
-        fn()
+        fn(*args)
         if self.capture is not None:
             with Timer(name="newton_graph_capture", msg="Graph capture took:"):
-                self.graphs[key] = self.capture(fn)
+                self.graphs[key] = self.capture(partial(fn, *args) if args else fn)
 
     def _simulate(self, steps: int) -> None:
         """Run ``steps`` physics steps with the Newton actuators, then finish the step."""
@@ -1033,8 +1029,6 @@ class NewtonBackend:
 def capture_graph(device: wp.DeviceLike, fn: Callable[[], None]) -> wp.Graph:
     """Record ``fn`` into a Warp graph without running it.
 
-    On the CPU, Warp records the kernel launches and memory operations of ``fn`` for native replay.
-
     Args:
         device: CUDA or CPU device.
         fn: Work to record. Perform lazy initialization before capture.
@@ -1043,7 +1037,7 @@ def capture_graph(device: wp.DeviceLike, fn: Callable[[], None]) -> wp.Graph:
         The captured graph, replayed with :func:`warp.capture_launch`.
     """
     if wp.get_device(device).is_cpu:
-        with _paused_gc(), wp.ScopedCapture(device=device) as capture:
+        with wp.ScopedCapture(device=device) as capture:
             fn()
         return capture.graph
     # A blocking capture stream forbids concurrent legacy-stream transfers,
@@ -1055,8 +1049,8 @@ def capture_graph(device: wp.DeviceLike, fn: Callable[[], None]) -> wp.Graph:
     # Torch work that the caller runs on Warp's current stream moves with it, so the graph still records it.
     torch_follows = torch.cuda.current_stream(torch_device).cuda_stream == wp.get_stream(device).cuda_stream
     follow = torch.cuda.stream(torch_stream) if torch_follows else contextlib.nullcontext()
-    with _paused_gc(), wp.ScopedStream(stream), follow:
-        with wp.ScopedCapture(stream=stream, capture_mode=wp.CaptureMode.THREAD_LOCAL) as capture:
+    with wp.ScopedStream(stream), follow:
+        with wp.ScopedCapture(stream=stream) as capture:
             fn()
     return capture.graph
 
@@ -1088,16 +1082,3 @@ def _compile_label_pattern(expr: str | list[str] | None) -> re.Pattern[str] | No
     if not expr:
         return None
     return re.compile("|".join((expr,) if isinstance(expr, str) else expr))
-
-
-@contextlib.contextmanager
-def _paused_gc():
-    """Keep collection-driven frees out of graph capture."""
-    was_enabled = gc.isenabled()
-    gc.disable()
-    try:
-        yield
-    finally:
-        if was_enabled:
-            # Collection resumes on its own schedule: a full collection here would walk the whole heap per capture.
-            gc.enable()

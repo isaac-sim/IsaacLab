@@ -146,7 +146,8 @@ class NewtonCfg(PhysicsCfg):
     """Whether to replay the physics step from a captured Warp graph.
 
     Graphs are captured immediately after the first eager physics step, after reset and decimation
-    setup. Capture does not advance physics and uses Warp's standard capture mode.
+    setup. Capture does not advance physics. CUDA capture uses a nonblocking stream and
+    thread-local capture mode.
 
     On the CPU, Warp's CPU graph capture records the step and removes Python launch overhead. A solver
     whose :meth:`~isaaclab_newton.physics.NewtonSolver.supports_capture` returns False steps eagerly.

@@ -137,7 +137,7 @@ class RenderData:
         self.far_clip: float | None = float(clipping_range[1]) if clipping_range is not None else None
         self.render_config: SensorCamera.RenderConfig | None = None
 
-        # Packed RGBA; the default is the RTX renderer's 93% gray background.
+        # Packed RGBA with a 93% gray background.
         background_color = spec.cfg.background_color
         self.clear_color = 0xFFEEEEEE
         self._hdr_background_color = None

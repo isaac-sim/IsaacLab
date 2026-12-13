@@ -37,8 +37,9 @@ toward the payload, and ``tool_offset`` locates the pads relative to the tool bo
        )
 
 The example models four suction pads. Contact must be within 6 mm to acquire and
-breaks at 25 mm. Each pad has a maximum force of 4 N; set ``pad_force_limit`` to grip
-heavier payloads, which also stiffens the pads.
+breaks at 25 mm. A single cup has four pads with a default limit of 4 N each.
+With multiple cups, each pad's limit is ``pad_force_limit`` divided by the number of cups.
+Increasing the limit for heavier payloads also increases pad stiffness and damping.
 
 Access the configured gripper with ``scene["suction"]``. Commands above 0.3 close the gripper,
 commands below -0.3 open it, and commands in between leave the enabled vacuum state as it is.
