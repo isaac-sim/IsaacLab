@@ -16,12 +16,14 @@ import numpy as np
 
 from isaaclab.utils import configclass
 
-from .mpm import _generate_grid_particles, spawn_mpm_particles
 from .mpm_cfg import MPMGridCfg, MPMPointsCfg
 
 
 def sample_particle_tile(cfg: StreamingMPMGridCfg) -> tuple[np.ndarray, float, float]:
     """Return local particle positions [m], mass [kg] and radius [m] of one tile of the pool."""
+    # Imported here so that importing the configuration does not load the simulation utilities.
+    from .mpm import _generate_grid_particles  # noqa: PLC0415
+
     size = cfg.tile_size
     positions, _, masses, radii = _generate_grid_particles(
         cfg.replace(lower=(0.0, 0.0, cfg.lower[2]), upper=(size, size, cfg.upper[2]))
@@ -36,6 +38,8 @@ def spawn_streaming_mpm_particles(prim_path, cfg: StreamingMPMGridCfg, translati
 
     Large particle arrays are generated here, at scene creation, to keep them out of serialized configs.
     """
+    from .mpm import spawn_mpm_particles  # noqa: PLC0415
+
     template, mass, radius = sample_particle_tile(cfg)
     # Duplicate positions only reserve storage. Unused slots become inactive before physics runs.
     positions = np.tile(template, (cfg.get_particle_count() // len(template), 1))
