@@ -132,7 +132,7 @@ def main():
         marker_locations = torch.stack([x_grid, y_grid, z_grid], dim=1)
         marker_indices = torch.arange(my_visualizer.num_prototypes).repeat(num_markers_per_type)
 
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         print("[INFO]: Setup complete...")
 

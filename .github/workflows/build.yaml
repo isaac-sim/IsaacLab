@@ -500,7 +500,7 @@ jobs:
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_rl"
-        extra-pip-packages: "git+https://github.com/nvidia-isaac/leapp.git@e43b3645edf66f34217ecafd26a11e56f7ac7870 torchrl>=0.13"
+        extra-pip-packages: "leapp==0.9.0 torchrl>=0.13"
         warp-cache: restore
         test-jobs: "4"
         container-name: isaac-lab-rl-test
@@ -730,7 +730,7 @@ jobs:
         include-files: >-
           test_contrib_environments_kitless.py,
           test_video_recording.py
-        extra-uv-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5"
+        extra-pip-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5"
         warp-cache: restore
         ovrtx-shader-cache: restore
         # Keep the shared GPU to one two-worker test file at a time.
@@ -1354,6 +1354,7 @@ jobs:
           test_rendering_kitless_newton_ovrtx.py,
           test_rendering_kitless_ovphysx_ovrtx.py,
           test_contrib_environments_kitless.py,
+          test_cartpole_lidar.py,
           test_ovrtx_lidar.py
         # Only the standalone OVRTX path compiles PSO blobs into the shader
         # cache directory. newton_warp exercises the Warp rasterizer, which

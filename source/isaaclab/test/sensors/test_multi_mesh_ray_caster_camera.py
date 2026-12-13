@@ -112,7 +112,7 @@ def test_camera_init(setup_simulation):
     camera_cfg.update_mesh_ids = True
     camera_cfg.data_types = ["distance_to_camera"]
     # Create camera
-    camera = MultiMeshRayCasterCamera(cfg=camera_cfg)
+    camera = MultiMeshRayCasterCamera(cfg=camera_cfg, sim=sim)
     # Play sim
     sim.reset()
     # Check if camera is initialized
@@ -161,7 +161,7 @@ def test_camera_set_world_poses(setup_simulation):
     """Test camera functions to set specific world poses directly and from view."""
     sim, dt, camera_cfg = setup_simulation
 
-    camera = MultiMeshRayCasterCamera(camera_cfg)
+    camera = MultiMeshRayCasterCamera(camera_cfg, sim)
     # play sim
     sim.reset()
 
@@ -297,7 +297,7 @@ def test_depth_output_equal_to_usd_camera_heterogeneous_scene(setup_simulation):
         depth_clipping_behavior="max",
         update_mesh_ids=True,
     )
-    camera_warp = MultiMeshRayCasterCamera(camera_cfg_warp)
+    camera_warp = MultiMeshRayCasterCamera(camera_cfg_warp, sim)
 
     camera_cfg_usd = CameraCfg(
         height=height,
@@ -312,7 +312,7 @@ def test_depth_output_equal_to_usd_camera_heterogeneous_scene(setup_simulation):
             clipping_range=(0.01, 25.0),
         ),
     )
-    camera_usd = Camera(camera_cfg_usd)
+    camera_usd = Camera(camera_cfg_usd, sim)
 
     sim.reset()
     sim.play()

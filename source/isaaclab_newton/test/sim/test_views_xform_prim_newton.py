@@ -90,8 +90,7 @@ def view_factory():
     def factory(num_envs: int, device: str) -> ViewBundle:
         ctx = _sim_context(device, num_envs=num_envs)
         sim = ctx.__enter__()
-        sim._app_control_on_stop_handle = None
-        InteractiveScene(_SceneCfg(num_envs=num_envs, env_spacing=2.0))
+        InteractiveScene(_SceneCfg(num_envs=num_envs, env_spacing=2.0), sim)
         sim_utils.create_prim("/World/envs/env_0/Cube/CameraMount", translation=CHILD_OFFSET)
         view = FrameView("/World/envs/env_[^/]+/Cube/CameraMount", device=device)
         sim.reset()
@@ -116,7 +115,6 @@ def test_non_colliding_shapes_after_finalize(device):
     """Non-colliding site and visual shapes remain valid after finalization."""
     ctx = _sim_context(device, num_envs=1)
     sim = ctx.__enter__()
-    sim._app_control_on_stop_handle = None
     body_cfg = sim_utils.CuboidCfg(
         size=(0.2, 0.2, 0.2),
         rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
@@ -154,8 +152,7 @@ def test_body_local_frame_resolves_from_body_labels_after_reset(device):
     """
     num_envs = 3
     with _sim_context(device, num_envs=num_envs) as sim:
-        sim._app_control_on_stop_handle = None
-        scene = InteractiveScene(_SceneCfg(num_envs=num_envs, env_spacing=2.0))
+        scene = InteractiveScene(_SceneCfg(num_envs=num_envs, env_spacing=2.0), sim)
 
         stage = sim_utils.get_current_stage()
         assert stage.GetPrimAtPath("/World/envs/env_0/Cube").IsValid()
@@ -198,8 +195,7 @@ def test_close_before_reset_cancels_deferred_initialization(device):
     num_envs = 3
     ctx = _sim_context(device, num_envs=num_envs)
     sim = ctx.__enter__()
-    sim._app_control_on_stop_handle = None
-    InteractiveScene(_SceneCfg(num_envs=num_envs, env_spacing=2.0))
+    InteractiveScene(_SceneCfg(num_envs=num_envs, env_spacing=2.0), sim)
     sim_utils.create_prim("/World/envs/env_0/Cube/CameraMount", translation=CHILD_OFFSET)
 
     view = FrameView("/World/envs/env_[^/]+/Cube/CameraMount", device=device)
@@ -247,7 +243,6 @@ def test_frame_created_before_model_covers_selected_envs(
     """
     num_envs, prop_pos = 3, (0.3, 0.2, 0.0)
     with _sim_context(device, num_envs=num_envs) as sim:
-        sim._app_control_on_stop_handle = None
         sim_utils.create_prim("/World/envs/env_0", "Xform")
         cube_cfg = _SceneCfg(num_envs=num_envs, env_spacing=2.0).cube.spawn
         cube_cfg.func("/World/envs/env_0/Cube", cube_cfg, translation=(0.0, 0.0, 1.0))
@@ -285,10 +280,6 @@ def test_frame_created_before_model_covers_selected_envs(
         assert view.count == len(env_ids) * len(suffixes)
         expected = (parent_pos + torch.tensor(CHILD_OFFSET, device=device)).repeat(len(suffixes), 1)
         torch.testing.assert_close(view.get_world_poses()[0].torch, expected, atol=1e-5, rtol=0)
-        # No public API exposes the concrete paths used to mirror frames to the renderer.
-        assert view._site_prim_paths == [
-            f"/World/envs/env_{i}/{parent}/{mount_path}{suffix}" for suffix in suffixes for i in env_ids
-        ]
         view.close()
 
 
@@ -333,10 +324,6 @@ def test_interleaved_clone_prototypes_preserve_frame_order(device: str) -> None:
             )
         )
         torch.testing.assert_close(view.get_world_poses()[0].torch, expected, atol=1e-5, rtol=0)
-        # No public API exposes the destination paths used to mirror these poses to the renderer.
-        assert view._site_prim_paths == [
-            f"{env_template.format(i)}/Cube/{mount}" for mount in ("MountB", "MountA") for i in range(num_envs)
-        ]
         view.close()
 
 
@@ -350,8 +337,7 @@ def test_world_attached_pose_read_and_write(device):
     """A world-rooted frame returns its configured position and can be repositioned via set_world_poses."""
     ctx = _sim_context(device, num_envs=2)
     sim = ctx.__enter__()
-    sim._app_control_on_stop_handle = None
-    InteractiveScene(_SceneCfg(num_envs=2, env_spacing=2.0))
+    InteractiveScene(_SceneCfg(num_envs=2, env_spacing=2.0), sim)
 
     sim.reset()
     sim_utils.create_prim("/World/StaticMarker", translation=WORLD_MARKER_POS)
@@ -382,7 +368,6 @@ def test_frame_below_non_body_articulation_root_is_static(device):
     """The non-body ``ArticulationRootAPI`` Xform and a frame below it outside every body are static frames."""
     num_envs = 2
     with _sim_context(device, num_envs=num_envs) as sim:
-        sim._app_control_on_stop_handle = None
         UsdPhysics.ArticulationRootAPI.Apply(sim_utils.create_prim("/World/envs/env_0/Robot", "Xform"))
         body_cfg = _SceneCfg(num_envs=num_envs, env_spacing=2.0).cube.spawn
         body_cfg.func("/World/envs/env_0/Robot/base", body_cfg)

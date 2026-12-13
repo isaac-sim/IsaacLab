@@ -51,10 +51,6 @@ import time
 import uuid
 from pathlib import Path
 
-_DIM = "\033[2m"
-_MAGENTA = "\033[95m"
-_RESET = "\033[0m"
-
 # Controls whether run_cmd() streams output by default.
 stream_output: bool = False
 
@@ -88,7 +84,7 @@ def run_cmd(
     merged_env = {**os.environ, **(env or {})}
     cmd_str = " ".join(str(a) for a in args)
     if stream:
-        sys.stdout.write(f"{_MAGENTA}[COMMAND] {cmd_str}{_RESET}\n")
+        sys.stdout.write(f"[COMMAND] {cmd_str}\n")
         sys.stdout.flush()
         t0 = time.monotonic()
         proc = subprocess.Popen(
@@ -103,7 +99,7 @@ def run_cmd(
         try:
             for line in proc.stdout:
                 lines.append(line)
-                sys.stdout.write(f"{_DIM}{line}{_RESET}")
+                sys.stdout.write(line)
                 sys.stdout.flush()
         except Exception:
             proc.kill()
@@ -115,7 +111,7 @@ def run_cmd(
             proc.wait()
             raise
         elapsed = time.monotonic() - t0
-        sys.stdout.write(f"{_MAGENTA}[{elapsed:.1f}s]{_RESET}\n")
+        sys.stdout.write(f"[{elapsed:.1f}s]\n")
         sys.stdout.flush()
         result = subprocess.CompletedProcess(
             args=proc.args,
@@ -160,7 +156,7 @@ def _build_isaaclab_wheel(repo_root: Path, debug: bool = False) -> Path:
     build_script = repo_root / "tools" / "wheel_builder" / "build.sh"
     dist_dir = repo_root / "tools" / "wheel_builder" / "build" / "dist"
     mode = "verbose" if debug else "quiet; pass --debug for full output"
-    print(f"{_MAGENTA}[BUILD-WHEEL] running {build_script} ({mode}){_RESET}")
+    print(f"[BUILD-WHEEL] running {build_script} ({mode})")
     t0 = time.monotonic()
     result = run_cmd(["bash", str(build_script)], cwd=repo_root, timeout=900, check=False, stream=debug)
     if result.returncode != 0:
@@ -173,7 +169,7 @@ def _build_isaaclab_wheel(repo_root: Path, debug: bool = False) -> Path:
     if len(wheels) != 1:
         raise RuntimeError(f"Expected exactly 1 wheel in {dist_dir}, found: {wheels}")
     elapsed = time.monotonic() - t0
-    print(f"{_MAGENTA}[BUILD-WHEEL] built {wheels[0]} ({elapsed:.1f}s){_RESET}")
+    print(f"[BUILD-WHEEL] built {wheels[0]} ({elapsed:.1f}s)")
     return wheels[0]
 
 
@@ -359,7 +355,7 @@ def _cmd_docker(args: argparse.Namespace) -> int:
             pytest_args = [f"--junitxml={container_results_xml}"] + pytest_args
         docker_run_cmd.extend([image_tag] + pytest_args)
 
-    print(f"{_MAGENTA}[COMMAND] {' '.join(docker_run_cmd)}{_RESET}")
+    print(f"[COMMAND] {' '.join(docker_run_cmd)}")
 
     t0 = time.monotonic()
     try:
@@ -375,7 +371,7 @@ def _cmd_docker(args: argparse.Namespace) -> int:
                 _copy_junit_xml(container_name, container_results_xml, host_results_xml)
             run_cmd(["docker", "rm", "-f", container_name], check=False, stream=True)
     elapsed = time.monotonic() - t0
-    print(f"{_MAGENTA}[{elapsed:.1f}s]{_RESET}")
+    print(f"[{elapsed:.1f}s]")
     return ret
 
 
@@ -397,12 +393,12 @@ def _cmd_native(args: argparse.Namespace) -> int:
     pytest_args = args.pytest_args or ["--tb=short"]
     cmd = [sys.executable, "-m", "pytest"] + pytest_args
 
-    print(f"{_MAGENTA}[COMMAND] {' '.join(cmd)}{_RESET}")
+    print(f"[COMMAND] {' '.join(cmd)}")
 
     t0 = time.monotonic()
     ret = subprocess.call(cmd, cwd=str(test_dir), env=env)
     elapsed = time.monotonic() - t0
-    print(f"{_MAGENTA}[{elapsed:.1f}s]{_RESET}")
+    print(f"[{elapsed:.1f}s]")
     return ret
 
 

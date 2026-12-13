@@ -3,11 +3,16 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+from types import SimpleNamespace
+from unittest.mock import patch
+
 import pytest
 
 from pxr import Sdf, Usd, UsdPhysics
 
 import isaaclab.sim as sim_utils
+from isaaclab.assets import AssetBaseCfg
+from isaaclab.cloner import make_clone_plan, path
 from isaaclab.sim.utils import queries
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 
@@ -150,6 +155,23 @@ def test_resolve_prim_path_mapping_uses_selected_stage():
         (other_prim, "/Source/Geometry/link/Mount", "/Target/env_{}/Geometry/link/Mount_1")
     ]
     assert queries.resolve_prim_path_mapping(source, destination, suffix_regex="/Missing") == []
+
+
+def test_resolve_matching_prims_skips_template_rebuild_for_shared_only_plan(monkeypatch):
+    """Resolving an authored shared prim must not rebuild unrelated shared asset names."""
+    prim_path = "/World/Shared/Cube"
+    stage = sim_utils.get_current_stage()
+    prim = stage.DefinePrim(prim_path, "Cube")
+    plan = make_clone_plan((AssetBaseCfg(prim_path=prim_path),), ((),), 2, shared_assets=(0,))
+    sim = SimpleNamespace(get_clone_plan=lambda: plan)
+    monkeypatch.setattr(queries.SimulationContext, "instance", lambda: sim)
+
+    with patch.object(
+        path, "get_world_prototype_asset_templates", wraps=path.get_world_prototype_asset_templates
+    ) as get_templates:
+        assert queries.resolve_matching_prims_from_source(prim_path) == [(prim, prim_path)]
+
+    get_templates.assert_not_called()
 
 
 def test_get_all_matching_child_prims():

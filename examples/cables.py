@@ -61,7 +61,6 @@ class CablesSceneCfg(InteractiveSceneCfg):
 
     def __post_init__(self):
         """Configure cable geometry and sample the initial pile."""
-        colorize = bool(args_cli.visualizer and "kit" in args_cli.visualizer)
         cable_length = 0.5
         segment_length = cable_length / args_cli.num_segments
         thickness = 0.01
@@ -84,16 +83,10 @@ class CablesSceneCfg(InteractiveSceneCfg):
                 z_base + index * z_spacing,
             )
             orientation = (0.0, 0.0, math.sin(0.5 * angle), math.cos(0.5 * angle))
-            visual_material = None
-            if colorize:
-                visual_material = sim_utils.PreviewSurfaceCfg(
-                    diffuse_color=(random.random(), random.random(), random.random())
-                )
             cfg = CableObjectCfg(
                 prim_path=f"{{ENV_REGEX_NS}}/Cable{index:03d}",
                 spawn=sim_utils.CableCfg(
                     positions=positions,
-                    visual_material=visual_material,
                     physics_material=sim_utils.CableMaterialCfg(
                         thickness=thickness,
                         density=100.0,
@@ -142,7 +135,7 @@ def main() -> None:
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=(2.0, 2.0, 1.0), target=(0.0, 0.0, 0.25))
 
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         print("[INFO]: Setup complete...")
         run_simulator(sim, scene, args_cli.max_steps)

@@ -173,13 +173,10 @@ def read_backend_joint_state(backend: str, art, raw_backend) -> tuple[np.ndarray
 
 
 def finish_shell(asset, *, supports_world_at_com: bool = True) -> None:
-    """Attach wrench composers and clear the callback handles that ``__del__`` releases."""
+    """Attach wrench composers and the simulation double that construction would store."""
+    asset._sim = MagicMock()
     asset._instantaneous_wrench_composer = WrenchComposer(asset, supports_world_at_com=supports_world_at_com)
     asset._permanent_wrench_composer = WrenchComposer(asset, supports_world_at_com=supports_world_at_com)
-    asset._initialize_handle = None
-    asset._invalidate_initialize_handle = None
-    asset._prim_deletion_handle = None
-    asset._debug_vis_handle = None
 
 
 def indices(count: int, device: str) -> wp.array:

@@ -99,7 +99,6 @@ def _author_mpm_scene_config(scene_prim: Usd.Prim, solver_cfg: MPMSolverCfg) -> 
     """Author schema-representable MPM solver settings on a physics scene."""
     from pxr import Sdf, Vt  # noqa: PLC0415
 
-    # Preserve the raw API metadata when Kit's registry predates the installed codeless schemas.
     if not scene_prim.AddAppliedSchema("NewtonMPMSceneAPI"):
         raise RuntimeError(f"Failed to apply NewtonMPMSceneAPI to '{scene_prim.GetPath()}'.")
 
@@ -437,9 +436,9 @@ class MPMSolver(NewtonSolver):
         exact history reset call :func:`reset_mpm_solver_state` after authoring their state.
         """
 
-    def check_step(self, debug: bool) -> None:
+    def check_step(self) -> None:
         """Raise sparse-grid rebuild failures after eager and replayed steps unless checks are deferred."""
-        if debug or self.native not in _deferred_status_checks.get():
+        if self.native not in _deferred_status_checks.get():
             self.native.check_sparse_grid_rebuild_status()
 
 

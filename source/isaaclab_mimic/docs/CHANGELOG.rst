@@ -3,6 +3,38 @@ Changelog
 
 .. towncrier release notes start
 
+2.2.4 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed :func:`~isaaclab_mimic.datagen.utils.setup_output_paths` raising ``FileNotFoundError`` for an output file
+  name without a directory, such as ``--output_file dataset.hdf5``. The dataset file handler now creates the
+  export directory, so the dataset is written to the current working directory.
+
+
+2.2.3 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed data generation progress output writing terminal escape codes into logs and pipes. Progress reports now
+  append plain text in both terminals and redirected output.
+* Fixed nested randomizable parameters being omitted from the list returned by ``interactive_update_randomizable_params()``.
+
+
+2.2.2 (2026-12-10)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Moved the Galbot right-arm suction Mimic environment configurations to ``galbot_suction_stack_rmp_rel_mimic_env_cfg`` and
+  ``galbot_suction_stack_rmp_abs_mimic_env_cfg`` so the left-arm Mimic modules do not import :mod:`isaaclab_isaacsim`.
+
+
 2.2.1 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~
 

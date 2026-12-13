@@ -41,7 +41,8 @@ def test_gravity_event_changes_rigid_body_motion(device: str, monkeypatch: pytes
                     mass_props=sim_utils.MassCfg(mass=1.0),
                     collision_props=sim_utils.UsdPhysicsCollisionCfg(),
                 ),
-            )
+            ),
+            sim,
         )
         sim.reset()
         dt = sim.get_physics_dt()

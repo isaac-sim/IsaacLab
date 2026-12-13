@@ -40,11 +40,9 @@ import math
 import os
 import sys
 import time
-from typing import TYPE_CHECKING
 
 import gymnasium as gym
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
@@ -54,7 +52,6 @@ from isaaclab.envs.mdp.recorders.recorders_cfg import ActionStateRecorderManager
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.managers import CommandTermCfg, DatasetExportMode
 from isaaclab.utils.string import string_to_callable
-from isaaclab.utils.version import has_kit
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
@@ -71,6 +68,7 @@ from .. import (
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
 from ..device_selection import create_teleop_device, select_teleop_cfg
+from ._instruction_display import InstructionDisplay, show_subtask_instructions
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
@@ -90,9 +88,6 @@ from ._ovxr_runtime import (
     requires_hard_sim_reset,
     warn_rejected_teleop_frame,
 )
-
-if TYPE_CHECKING:
-    from ._instruction_display import InstructionDisplay
 
 # Mimic task variants (``*-Mimic-v0``) are registered when isaaclab_mimic is installed.
 if importlib.util.find_spec("isaaclab_mimic") is not None:
@@ -236,7 +231,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     # Enable external camera rendering by default (``--disable_external_cameras`` turns it off). The
     # ``--enable_cameras`` CLI flag was removed in Isaac Lab 3.0 (see #6656), so pass the intent to
-    # the launcher; this selects a camera-rendering experience that provides RTX/DLSS support.
+    # the launcher.
     # Everywhere else we read ``args_cli.disable_external_cameras`` directly.
     args_cli.enable_cameras = not args_cli.disable_external_cameras
     if args_cli.ovxr_step_hz is not None:
@@ -309,8 +304,8 @@ class RateLimiter:
 def setup_output_directories() -> tuple[str, str]:
     """Set up output directories for saving demonstrations.
 
-    Creates the output directory if it doesn't exist and extracts the file name
-    from the dataset file path.
+    Splits the dataset file path into the export directory and file name. The dataset file
+    handler creates the directory when it writes the dataset.
 
     Returns:
         tuple[str, str]: A tuple containing:
@@ -320,12 +315,6 @@ def setup_output_directories() -> tuple[str, str]:
     # get directory path and file name (without extension) from cli arguments
     output_dir = os.path.dirname(args_cli.dataset_file)
     output_file_name = os.path.splitext(os.path.basename(args_cli.dataset_file))[0]
-
-    # create directory if it does not exist
-    if not os.path.exists(output_dir):
-        os.makedirs(output_dir)
-        print(f"Created output directory: {output_dir}")
-
     return output_dir, output_file_name
 
 
@@ -446,36 +435,6 @@ def create_environment_config(
     return env_cfg, success_term, teleop_cfg, selected_cameras
 
 
-def setup_ui(label_text: str, env: gym.Env) -> "InstructionDisplay":
-    """Set up the user interface elements.
-
-    Creates instruction display and UI window with labels for showing information
-    to the user during demonstration recording.
-
-    Args:
-        label_text: Text to display showing current recording status
-        env: The environment instance for which UI is being created
-
-    Returns:
-        InstructionDisplay: The configured instruction display object
-    """
-    from ._instruction_display import InstructionDisplay
-
-    instruction_display = InstructionDisplay()
-    if has_kit():
-        import omni.ui as ui
-
-        from isaaclab.envs.ui import EmptyWindow
-
-        window = EmptyWindow(env, "Instruction")
-        with window.ui_window_elements["main_vstack"]:
-            demo_label = ui.Label(label_text)
-            subtask_label = ui.Label("")
-            instruction_display.set_labels(subtask_label, demo_label)
-
-    return instruction_display
-
-
 def process_success_condition(env: gym.Env, success_term: object | None, success_step_count: int) -> tuple[int, bool]:
     """Process the success condition for the current step.
 
@@ -525,7 +484,7 @@ def _reset_sim_buffer(env: gym.Env) -> bool:
 def handle_reset(
     env: gym.Env,
     success_step_count: int,
-    instruction_display: "InstructionDisplay",
+    instruction_display: InstructionDisplay,
     label_text: str,
     teleop_interface: object | None = None,
 ) -> int:
@@ -592,8 +551,8 @@ def run_simulation_loop(  # noqa: C901
 ) -> int:
     """Run the main simulation loop for collecting demonstrations.
 
-    Sets up callback functions for teleop device, initializes the UI,
-    and runs the main loop that processes user inputs and environment steps.
+    Sets up callback functions for the teleop device and runs the main loop that processes user inputs and
+    environment steps.
     Records demonstrations when success conditions are met.
 
     Args:
@@ -693,7 +652,7 @@ def run_simulation_loop(  # noqa: C901
         print("Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset")
 
     label_text = f"Recorded {current_recorded_demo_count} successful demonstrations."
-    instruction_display = setup_ui(label_text, env)
+    instruction_display = InstructionDisplay()
 
     def ovxr_shutdown_requested() -> bool:
         return presentation is not None and presentation.session.shutdown_requested
@@ -738,8 +697,6 @@ def run_simulation_loop(  # noqa: C901
 
         if use_isaac_teleop:
             from .. import poll_control_events
-
-        from ._instruction_display import show_subtask_instructions
 
         with contextlib.suppress(KeyboardInterrupt), torch.inference_mode():
             while env.sim.is_running() and not ovxr_shutdown_requested():
@@ -922,15 +879,6 @@ def record_demos(
     selected_cameras: tuple[OvLibrariesXrCameraFeedCfg, ...] = (),
 ) -> None:
     """Create the environment and record demonstrations until the session ends."""
-    # Apply the RTX/DLSS global settings when Kit runs an RTX render pipeline (Kit visualizer
-    # or external cameras). OVXR renders without Kit.
-    if not args_cli.using_ovxr and has_kit() and (not args_cli.disable_external_cameras or args_cli.kit_visualizer):
-        from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import apply_isaac_rtx_global_settings
-
-        apply_isaac_rtx_global_settings(
-            IsaacRtxRendererGlobalSettingsCfg(antialiasing_mode="DLSS"),
-        )
-
     if args_cli.using_ovxr:
         current_recorded_demo_count = _record_ovxr_demos(env_cfg, success_term, teleop_cfg, selected_cameras)
         print(f"Recording session completed with {current_recorded_demo_count} successful demonstrations")

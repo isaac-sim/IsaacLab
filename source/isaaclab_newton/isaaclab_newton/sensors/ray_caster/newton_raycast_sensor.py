@@ -5,18 +5,22 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import newton
 import numpy as np
 import warp as wp
 
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors.ray_caster.base_ray_caster import BaseRayCaster
-from isaaclab.utils.version import has_kit
 from isaaclab.utils.warp import ProxyArray
 
 from ...physics import NewtonBuilderCfg, newton_backend
 from .newton_raycast_sensor_cfg import NewtonRaycastSensorCfg
 from .newton_raycast_sensor_data import NewtonRaycastSensorData
+
+if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
 
 
 @wp.kernel(enable_backward=False)
@@ -69,10 +73,10 @@ class NewtonRaycastSensor(BaseRayCaster):
     cfg: NewtonRaycastSensorCfg
     """The configuration parameters."""
 
-    def __init__(self, cfg: NewtonRaycastSensorCfg):
+    def __init__(self, cfg: NewtonRaycastSensorCfg, sim: SimulationContext):
         if cfg.max_distance <= 0.0:
             raise ValueError(f"max_distance must be positive, received {cfg.max_distance}.")
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         builder = self._sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=self._sim.cfg.physics))
         builder.default_bvh_cfg.shape_flags |= newton.ShapeFlags.COLLIDE_SHAPES
         self._data = NewtonRaycastSensorData()
@@ -174,7 +178,7 @@ class NewtonRaycastSensor(BaseRayCaster):
             return
         pointers = backend.state_pointers()
         if self._graph is None or self._graph[0] != pointers:
-            graph = newton_backend.capture_graph(backend.device, self._launch_raycast, relaxed=has_kit())
+            graph = newton_backend.capture_graph(backend.device, self._launch_raycast)
             self._graph = pointers, graph
         wp.capture_launch(self._graph[1])
 

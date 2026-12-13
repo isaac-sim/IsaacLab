@@ -186,9 +186,8 @@ The ``B`` / ``P`` / ``R`` start/pause/reset keys work with every pipeline, inclu
 and gamepad ones: :class:`~isaaclab_teleop.IsaacTeleopDevice` reads them from the focused visualizer
 window.
 
-Tasks marked **Requires Isaac Sim** need the ``isaacsim`` extra (for example,
-``uv run --extra teleop,isaacsim``): RMPFlow tasks load Isaac Sim's ``lula`` library, and
-suction-gripper tasks run only on Isaac Sim PhysX.
+Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow tasks load Isaac Sim's
+``lula`` library, and suction-gripper tasks run only on Isaac Sim PhysX.
 
 .. list-table::
    :header-rows: 1
@@ -520,7 +519,7 @@ machine locally:
 * On startup they call :meth:`~isaaclab_teleop.IsaacTeleopDevice.request_start`, which transitions
   the teleop state machine to RUNNING (see :ref:`isaac-teleop-control-states`) -- so a headless
   session begins running immediately, with no headset UI.
-* When a Kit viewport window is present, they also bind keys for interactive control:
+* When a visualizer window is present, they also bind keys for interactive control:
 
   .. list-table::
      :header-rows: 1
@@ -533,7 +532,14 @@ machine locally:
      * - ``P``
        - Pause teleoperation (robot holds position).
      * - ``R``
-       - Reset the environment.
+       - Reset the environment and pause teleoperation.
+
+``R`` and the SpaceMouse right button reset the environment and leave teleoperation paused; another
+reset while paused does not resume it. Press ``B`` in the focused visualizer window to resume. The
+pause lets the operator get back into position before the robot follows their input again.
+Automatic resets keep teleoperation running: when the task ends an episode (for example, on
+success) and when the recording script resets after a successful demonstration. A script can reset
+the same way with :meth:`~isaaclab_teleop.IsaacTeleopDevice.reset`, which does not pause by default.
 
 Both paths flow through the same state machine, so
 :meth:`~isaaclab_teleop.IsaacTeleopDevice.request_start` /
@@ -734,7 +740,7 @@ The script calls :meth:`~isaaclab_teleop.IsaacTeleopDevice.request_start`
 automatically on startup, so the follower begins mirroring the leader immediately with no
 additional input required.
 
-When the Kit viewport is open you can also control the session with keyboard
+When a visualizer window is open you can also control the session with keyboard
 shortcuts:
 
 .. list-table::
@@ -748,16 +754,17 @@ shortcuts:
    * - ``P``
      - Pause teleoperation (follower holds position).
    * - ``R``
-     - Reset the environment.
+     - Reset the environment and pause teleoperation.
 
 .. note::
 
    Pressing ``R`` both resets the environment **and pauses teleoperation** -- it does not resume
-   automatically. This is intentional: this task's joint-teleop pipeline mirrors the leader arm's
-   raw joint angles onto the follower with no re-anchoring or clutch, so resuming immediately after
-   a reset would snap the follower straight to wherever the physical leader arm currently is,
-   causing a sudden, large joint motion. Before pressing ``B`` to resume, move the physical leader
-   arm to match the follower's reset pose.
+   automatically, as with every operator reset (see :ref:`isaac-teleop-standalone`). This
+   matters most for this task: its joint-teleop pipeline mirrors the leader arm's raw joint angles
+   onto the follower with no re-anchoring or clutch, so resuming immediately after a reset would
+   snap the follower straight to wherever the physical leader arm currently is, causing a sudden,
+   large joint motion. Before pressing ``B`` to resume, move the physical leader arm to match the
+   follower's reset pose.
 
 Move the physical SO-101 leader arm and the simulated follower will mirror its joint angles in real
 time. To record demonstrations from this task, run ``scripts/tools/record_demos.py`` with the same
@@ -1527,7 +1534,8 @@ Key ``IsaacTeleopCfg`` fields:
 * ``plugins`` -- list of Isaac Capture plugin configurations (e.g. Manus).
 * ``sim_device`` -- torch device string (default ``"cuda:0"``).
 * ``retargeting_execution`` -- Isaac Capture retargeting execution settings.
-  Defaults to ``RetargetingExecutionConfig(mode="pipelined")`` with
+  Defaults to ``RetargetingExecutionConfig(mode="sync")`` for an MCAP replay, otherwise
+  ``RetargetingExecutionConfig(mode="pipelined")`` with
   ``DeadlinePacingConfig(safety_margin_s=0.025)`` so retargeting can run on
   the Isaac Capture worker instead of blocking the simulation loop.
   The 25 ms safety margin staggers Isaac Capture's Python work behind Isaac

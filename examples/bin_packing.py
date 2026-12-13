@@ -425,7 +425,7 @@ def main():
         layouts = [combination.assets for combination in scene_cfg.clone_cfg.clone_combinations]
         print(f"[INFO] Drawn bin layouts (objects per layout): {[len(layout) for layout in layouts]}")
         with Timer("[INFO] Time to create scene: "):
-            scene = instantiate(scene_cfg)
+            scene = instantiate(scene_cfg, sim)
 
         sim.reset()
         print("[INFO]: Setup complete...")

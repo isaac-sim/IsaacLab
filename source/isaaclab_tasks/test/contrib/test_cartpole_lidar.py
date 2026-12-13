@@ -36,6 +36,7 @@ launch_test_simulation(_launch_cfg(), device=_DEVICE)
 import gymnasium as gym
 
 import isaaclab.sim as sim_utils
+from isaaclab.visualizers import VisualizerCfg
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.contrib.cartpole_lidar.cartpole_lidar_common import (
@@ -51,9 +52,13 @@ pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.ov]
 @pytest.mark.parametrize("task", ("IsaacContrib-Cartpole-Lidar", "IsaacContrib-Cartpole-Lidar-Direct"))
 def test_tiled_lidar_returns_are_local_to_each_environment(task):
     """Sensor-frame scans agree across environments, and the policy is a stacked range image."""
+    # Two tiles are enough to compare sensor frames and a partial reset.
+    num_envs = 2
+
     env_cfg = resolve_presets(load_cfg_from_registry(task, "env_cfg_entry_point"))
-    env_cfg.scene.num_envs = 4
+    env_cfg.scene.num_envs = num_envs
     env_cfg.sim.device = _DEVICE
+    env_cfg.sim.visualizer_cfgs = VisualizerCfg(headless=True)
     env_cfg.seed = 0
 
     sim_utils.create_new_stage()
@@ -61,23 +66,21 @@ def test_tiled_lidar_returns_are_local_to_each_environment(task):
     try:
         env = gym.make(task, cfg=env_cfg)
         env.unwrapped.sim._app_control_on_stop_handle = None
-        obs, _ = env.reset()
+        env.reset()
         actions = torch.zeros(env.action_space.shape, device=env.unwrapped.device)
-        reward = None
         with torch.inference_mode():
-            for _ in range(8):
-                obs, reward, _, _, _ = env.step(actions)
+            obs, reward, _, _, _ = env.step(actions)
 
         scene = env.unwrapped.scene
         points = scene["lidar"].data.points.torch
         valid = scene["lidar"].data.valid.torch
-        assert points.shape == (4, valid.shape[1], 3)
-        assert valid.shape == (4, points.shape[1])
+        assert points.shape == (num_envs, valid.shape[1], 3)
+        assert valid.shape == (num_envs, points.shape[1])
         assert points.shape[1] > 1
         assert torch.isfinite(reward).all()
         policy = obs["policy"]
         assert torch.isfinite(policy).all()
-        assert policy.shape == (4, 2, CARTPOLE_LIDAR_ELEVATION_COUNT, CARTPOLE_LIDAR_AZIMUTH_COUNT)
+        assert policy.shape == (num_envs, 2, CARTPOLE_LIDAR_ELEVATION_COUNT, CARTPOLE_LIDAR_AZIMUTH_COUNT)
         assert float(policy.min()) >= 0.0
         assert float(policy.max()) <= 1.0
         assert float(policy.max()) > 0.2

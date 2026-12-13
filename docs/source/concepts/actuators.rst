@@ -199,7 +199,7 @@ Configure topology before creating the articulation:
 .. code-block:: python
 
     robot_cfg.actuators["gripper"] = ImplicitActuatorCfg(...)
-    robot = Articulation(robot_cfg)
+    robot = Articulation(robot_cfg, sim)
 
 At runtime, both ``robot.actuators["gripper"] = ...`` and
 ``del robot.actuators["gripper"]`` raise :class:`TypeError`. Group membership and joint coverage

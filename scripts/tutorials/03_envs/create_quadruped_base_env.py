@@ -90,7 +90,6 @@ class MySceneCfg(InteractiveSceneCfg):
         terrain_type="generator",
         terrain_generator=ROUGH_TERRAINS_CFG,
         max_init_terrain_level=5,
-        collision_group=-1,
         physics_material=sim_utils.PhysxRigidBodyMaterialCfg(
             friction_combine_mode="multiply",
             restitution_combine_mode="multiply",

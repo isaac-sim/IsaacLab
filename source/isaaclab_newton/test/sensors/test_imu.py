@@ -60,7 +60,6 @@ def sim():
         ),
     )
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
-        sim._app_control_on_stop_handle = None
         sim.set_camera_view(eye=(5.0, 5.0, 5.0), target=(0.0, 0.0, 0.0))
         yield sim
 
@@ -71,7 +70,7 @@ def test_at_rest_measures_gravity_and_zero_angular_velocity(sim):
     While the cube still falls, the accelerometer reads near zero (proper, not coordinate, acceleration).
     """
     scene_cfg = ImuTestSceneCfg(num_envs=2)
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     sim.reset()
 
     imu: Imu = scene["imu"]
@@ -120,7 +119,7 @@ def test_no_stale_data_after_scene_reset(sim):
     ground first so the stale reading (gravity, ~9.81 m/s^2) is distinguishable from a reset one.
     """
     scene_cfg = ImuTestSceneCfg(num_envs=2)
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     sim.reset()
     scene.reset()
 

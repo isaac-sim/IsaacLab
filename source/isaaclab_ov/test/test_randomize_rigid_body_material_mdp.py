@@ -44,7 +44,7 @@ def _ovphysx_sim_context(device: str, **kwargs):
     return build_simulation_context(device=device, sim_cfg=sim_cfg, **kwargs)
 
 
-def _make_cubes(num_cubes: int, device: str) -> RigidObject:
+def _make_cubes(sim: sim_utils.SimulationContext, num_cubes: int, device: str) -> RigidObject:
     """Spawn ``num_cubes`` rigid-body cubes as a single RigidObject."""
     for i in range(num_cubes):
         sim_utils.create_prim(f"/World/Table_{i}", "Xform", translation=(i * 1.0, 0.0, 1.0))
@@ -53,7 +53,7 @@ def _make_cubes(num_cubes: int, device: str) -> RigidObject:
         spawn=sim_utils.UsdFileCfg(usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Blocks/DexCube/dex_cube_instanceable.usd"),
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 1.0)),
     )
-    return RigidObject(cfg=cfg)
+    return RigidObject(cfg=cfg, sim=sim)
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
@@ -64,7 +64,7 @@ def test_randomize_material_writes_friction_within_range(device):
     """
     num_cubes = 2
     with _ovphysx_sim_context(device=device, auto_add_lighting=True) as sim:
-        cube_object = _make_cubes(num_cubes, device)
+        cube_object = _make_cubes(sim, num_cubes, device)
         sim.reset()
 
         # The ranges exclude the asset's default material, so values inside them prove the write happened.
