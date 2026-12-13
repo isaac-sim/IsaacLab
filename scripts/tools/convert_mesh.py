@@ -7,7 +7,9 @@
 Utility to convert a triangle mesh (OBJ, STL, PLY, glTF) into USD format.
 
 The mesh is read with trimesh and written to USD with the physics properties given on the command line.
-Colors are kept as display colors. FBX files, material definitions and textures are not converted.
+Vertex and face colors become display colors, and preview materials preserve diffuse colors, base color
+textures, roughness, and metallic factors. FBX files, normal maps, transparency, and custom shaders are
+not converted.
 
 
 positional arguments:

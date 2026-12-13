@@ -70,7 +70,7 @@ parser.add_argument(
 
 add_launcher_args(parser)
 args_cli = parser.parse_args()
-if args_cli.conversion_type != "mesh" and not standalone_importers_available():
+if args_cli.conversion_type.lower() != "mesh" and not standalone_importers_available():
     raise SystemExit("URDF conversion requires the importers extra. Run with uv run --extra importers.")
 
 import os

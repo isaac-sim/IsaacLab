@@ -219,6 +219,45 @@ def test_spawn_mesh_from_file(sim, tmp_path):
 
 
 @pytest.mark.isaacsim_ci
+def test_mesh_outputs_share_directory_without_overwriting_assets(tmp_path):
+    """Reopening one output must still resolve its original prototype and texture."""
+    out_dir = tmp_path / "shared_out"
+    outputs = [
+        ("first.usd", True, (255, 0, 0)),
+        ("second.usd", True, (0, 255, 0)),
+        ("first.usda", False, (0, 0, 255)),
+    ]
+    for width, (usd_name, instanceable, rgb) in enumerate(outputs, start=1):
+        src_dir = tmp_path / str(width)
+        src_dir.mkdir()
+        box = trimesh.creation.box(extents=(width, 1.0, 1.0))
+        tex = Image.new("RGB", (4, 4), rgb)
+        box.visual = trimesh.visual.TextureVisuals(uv=box.vertices[:, :2] + 0.5, image=tex)
+        src_mesh = src_dir / "model.glb"
+        box.export(str(src_mesh))
+        sim_utils.MeshConverter(
+            sim_utils.MeshConverterCfg(
+                asset_path=str(src_mesh),
+                usd_dir=str(out_dir),
+                usd_file_name=usd_name,
+                make_instanceable=instanceable,
+            )
+        )
+
+    for width, (usd_name, _, expected_rgb) in enumerate(outputs, start=1):
+        stage = Usd.Stage.Open(str(out_dir / usd_name))
+        prims = Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies())
+        mesh = next(prim for prim in prims if prim.IsA(UsdGeom.Mesh))
+        points = np.asarray(UsdGeom.Mesh(mesh).GetPointsAttr().Get())
+        np.testing.assert_allclose(np.ptp(points, axis=0), (width, 1.0, 1.0))
+        mat, _ = UsdShade.MaterialBindingAPI(mesh).ComputeBoundMaterial()
+        surf, _, _ = mat.ComputeSurfaceSource()
+        tex_shader, _, _ = surf.GetInput("diffuseColor").GetConnectedSource()
+        with Image.open(tex_shader.GetInput("file").Get().resolvedPath) as loaded:
+            np.testing.assert_array_equal(np.asarray(loaded.convert("RGB"))[0, 0], expected_rgb)
+
+
+@pytest.mark.isaacsim_ci
 def test_spawn_usd_with_compliant_contact_material(sim):
     """Test loading prim from USD file with physics material applied to a prim, several prims, or none."""
     usd_file_path = f"{ISAACLAB_NUCLEUS_DIR}/TacSL/gelsight_r15_finger/gelsight_r15_finger.usd"
