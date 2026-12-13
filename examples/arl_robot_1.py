@@ -16,6 +16,7 @@
 """
 
 import argparse
+from types import SimpleNamespace
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.utils import instantiate, replace
@@ -35,6 +36,8 @@ if args_cli.max_steps == 0 or args_cli.max_steps < -1:
 import torch
 
 import isaaclab.sim as sim_utils
+from isaaclab.assets import AssetBaseCfg
+from isaaclab.scene import InteractiveSceneCfg
 
 from isaaclab_contrib.controllers.lee_position_control import LeePosController
 from isaaclab_contrib.controllers.lee_position_control_cfg import LeePosControllerCfg
@@ -46,21 +49,20 @@ def main():
     """Main function to spawn arl_robot_1."""
     # ThrusterCfg is implemented in Isaac Lab and has no Newton-native execution path.
     sim_cfg = sim_utils.SimulationCfg(dt=0.01, use_newton_actuators=False)
-    with launch_simulation(sim_cfg, args_cli):
+    # Declare assets through a scene so standalone visualizers such as Newton receive them in the clone plan.
+    scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=0.0)
+    # Create a dome light with light blue color
+    scene_cfg.dome_light = AssetBaseCfg(
+        prim_path="/World/DomeLight", spawn=sim_utils.DomeLightCfg(intensity=1000.0, color=(0.53, 0.81, 0.92))
+    )
+    scene_cfg.ground = AssetBaseCfg(prim_path="/World/defaultGroundPlane", spawn=sim_utils.GroundPlaneCfg())
+    scene_cfg.robot = replace(ARL_ROBOT_1_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    scene_cfg.robot.actuators["thrusters"].dt = sim_cfg.dt
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
-
-        # Create a dome light with light blue color
-        light_cfg = sim_utils.DomeLightCfg(intensity=1000.0, color=(0.53, 0.81, 0.92))
-        light_cfg.func("/World/DomeLight", light_cfg)
-
-        # Spawn ground plane
-        ground_cfg = sim_utils.GroundPlaneCfg()
-        ground_cfg.func("/World/defaultGroundPlane", ground_cfg)
-
-        # Spawn robot
-        robot_cfg = replace(ARL_ROBOT_1_CFG, prim_path="/World/Robot")
-        robot_cfg.actuators["thrusters"].dt = sim_cfg.dt
-        robot = instantiate(robot_cfg)
+        scene = instantiate(scene_cfg)
+        robot = scene["robot"]
+        robot_cfg = scene_cfg.robot
 
         sim.reset()
 
