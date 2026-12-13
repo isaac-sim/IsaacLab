@@ -60,6 +60,12 @@ def test_layout_without_contract_resets_to_authored_poses(tmp_path):
     expected = [[[0.75, 0.0, 0.025, 0, 0, 0, 1], [0.55, -0.1, 0.025, 0, 0, 0, 1]]]
     np.testing.assert_allclose(usd_layout.SolvedLayouts(usd_path).poses(), expected, atol=1e-6)
 
+    stage = Usd.Stage.Open(usd_path)
+    UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, "/Layout/Shelf_Box").GetPrim())
+    stage.Save()
+    with pytest.raises(ValueError, match="both name the entity 'Shelf_Box'"):
+        usd_layout.usd_layout(usd_path)
+
 
 def test_layouts_are_cached_until_the_contract_changes(tmp_path, monkeypatch):
     pytest.importorskip("usd_randomizer")

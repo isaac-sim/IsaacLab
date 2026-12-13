@@ -2027,18 +2027,18 @@ def test_tasks_bring_scene_entities():
     from isaaclab_experimental.mdp2.config import scene_entities
 
     table, mug, other_mug = object(), object(), object()
-    layout = mdp2.TaskCfg(scene={"table": table, "mug": mug})
-    task = mdp2.compose(layout, mdp2.TaskCfg(scene={"table": None}))
+    layout = mdp2.TaskCfg(entities={"table": table, "mug": mug})
+    task = mdp2.compose(layout, mdp2.TaskCfg(entities={"table": None}))
     assert scene_entities(task) == {"mug": mug}
     assert scene_entities(mdp2.rename(layout, mug="cup")) == {"table": table, "cup": mug}
-    assert scene_entities(mdp2.compose(left=layout, right=mdp2.TaskCfg(scene={"cup": other_mug}))) == {
+    assert scene_entities(mdp2.compose(left=layout, right=mdp2.TaskCfg(entities={"cup": other_mug}))) == {
         "table": table,
         "mug": mug,
         "cup": other_mug,
     }
 
-    with pytest.raises(ValueError, match="Tasks 0 and 1 both define 'scene.mug'"):
-        mdp2.compose(layout, mdp2.TaskCfg(scene={"mug": other_mug}))
+    with pytest.raises(ValueError, match="Tasks 0 and 1 both define 'entities.mug'"):
+        mdp2.compose(layout, mdp2.TaskCfg(entities={"mug": other_mug}))
     with pytest.raises(ValueError, match="Subtask 'right' brings the scene entity 'table'"):
         scene_entities(mdp2.compose(left=layout, right=layout))
 

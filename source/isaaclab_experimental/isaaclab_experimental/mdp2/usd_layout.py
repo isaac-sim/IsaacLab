@@ -51,11 +51,11 @@ def usd_layout(
 ) -> TaskCfg:
     """Return a task part with the file, an entity per rigid body named by its path, and its contract's events."""
     stage, root, bodies = _read(usd_path)
-    scene: dict[str, Any] = {"layout_file": AssetBaseCfg(prim_path=prim_path, spawn=UsdFileCfg(usd_path=usd_path))}
+    entities: dict[str, Any] = {"layout_file": AssetBaseCfg(prim_path=prim_path, spawn=UsdFileCfg(usd_path=usd_path))}
     for name, path in bodies.items():
-        scene[name] = RigidObjectCfg(prim_path=prim_path + path[len(root) :], spawn=None)
+        entities[name] = RigidObjectCfg(prim_path=prim_path + path[len(root) :], spawn=None)
     if not bodies:
-        return TaskCfg(scene=scene)
+        return TaskCfg(entities=entities)
     outputs = {}
     for name in bodies:
         outputs |= {f"{name}_pose": Entity(name).root_link_pose_w, f"{name}_velocity": Entity(name).root_com_vel_w}
@@ -70,7 +70,7 @@ def usd_layout(
     }
     if _has_contract(stage):
         events |= _mass_events(usd_path, bodies, seed)
-    return TaskCfg(events=events, scene=scene)
+    return TaskCfg(events=events, entities=entities)
 
 
 @dataclass
@@ -124,7 +124,10 @@ def _read(usd_path: str) -> tuple[Usd.Stage, str, dict[str, str]]:
     for prim in prims:
         path = prim.GetPath().pathString
         if prim.HasAPI(UsdPhysics.RigidBodyAPI):
-            bodies[path[len(root_path) + 1 :].replace("/", "_")] = path
+            name = path[len(root_path) + 1 :].replace("/", "_")
+            if name in bodies:
+                raise ValueError(f"{path} and {bodies[name]} of {usd_path} both name the entity '{name}'.")
+            bodies[name] = path
         if prim.HasAPI(UsdPhysics.RigidBodyAPI) or prim.HasAPI(UsdPhysics.ArticulationRootAPI):
             prims.PruneChildren()
     return stage, root_path, bodies
@@ -229,7 +232,11 @@ def _init_mass(ctx: TermContext, *, usd_path: str, distribution: str, target: st
     value = ctx.state["value"]
     drawn = value.new_tensor([float(draws.value(distribution, identity, env)) for env in range(ctx.num_worlds)])
     nominal = ctx.entity("asset").data.body_mass.torch[:, 0].to(value.device)
-    value.copy_({"set": drawn, "offset": nominal + drawn, "scale": nominal * drawn}[mode])
+    if mode == "offset":
+        drawn += nominal
+    elif mode == "scale":
+        drawn *= nominal
+    value.copy_(drawn)
 
 
 def _write_mass(mask: torch.Tensor, asset: Any, value: torch.Tensor) -> None:

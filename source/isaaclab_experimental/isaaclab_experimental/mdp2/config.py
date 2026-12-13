@@ -418,7 +418,7 @@ class TaskCfg:
     rewards: dict[str, Reward | None] = field(default_factory=dict)
     terminations: dict[str, Termination | TimeLimit | None] = field(default_factory=dict)
     events: dict[str, Event | None] = field(default_factory=dict)
-    scene: dict[str, Any] = field(default_factory=dict)  # Asset configs by name that the task adds to the scene
+    entities: dict[str, Any] = field(default_factory=dict)  # Asset configs by name that the task adds to the scene
 
     # Completion of a task without subtasks: a field of one value per world, true where it is positive.
     done: FieldSelector | None = None
@@ -519,7 +519,7 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
         merge(("rewards",), composed.rewards, task.rewards, index)
         merge(("terminations",), composed.terminations, task.terminations, index)
         merge(("events",), composed.events, task.events, index)
-        merge(("scene",), composed.scene, task.scene, index)
+        merge(("entities",), composed.entities, task.entities, index)
         for group, observations in task.observations.items():
             if settings.setdefault(group, group_settings(observations)) != group_settings(observations):
                 errors.append(f"Task {index} and an earlier task give group '{group}' different settings.")
@@ -568,10 +568,10 @@ def _renamed(value: Any, entities: dict[str, str]) -> Any:
         changes = {
             spec.name: _renamed(getattr(value, spec.name), entities)
             for spec in dataclasses.fields(value)
-            if spec.init and spec.name not in ("params", "term", "scene")
+            if spec.init and spec.name not in ("params", "term", "entities")
         }
         if isinstance(value, TaskCfg):  # Scene entities take the new names and keep their configs
-            changes["scene"] = {entities.get(name, name): entity for name, entity in value.scene.items()}
+            changes["entities"] = {entities.get(name, name): entity for name, entity in value.entities.items()}
         return dataclasses.replace(value, **changes)
     return value
 
@@ -606,7 +606,7 @@ def split(worlds: dict[str, int] | None = None, **subtasks: TaskCfg) -> TaskCfg:
 
 def scene_entities(task: TaskCfg) -> dict[str, Any]:
     """Return the scene entities of a task and its subtasks, raising if two bring the same name."""
-    entities = {name: entity for name, entity in task.scene.items() if entity is not None}
+    entities = {name: entity for name, entity in task.entities.items() if entity is not None}
     for subtask_name, subtask in task.subtasks.items():
         for name, entity in scene_entities(subtask).items():
             if name in entities:

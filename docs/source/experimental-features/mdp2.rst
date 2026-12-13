@@ -618,7 +618,7 @@ A USD layout is a file whose rigid bodies are the objects a task acts on, option
 (``usd_randomizer``) that says how they vary: where they are placed, the conditions every layout keeps, such as
 settled and stable, and their masses. :func:`~isaaclab_experimental.mdp2.usd_layout.usd_layout` returns a task part
 that brings the file into every world, with an entity per rigid body named by its path (``Shelf/Mug`` is
-``Shelf_Mug``). Task parts may bring scene entities (``TaskCfg.scene``), which
+``Shelf_Mug``). Task parts may bring scene entities (``TaskCfg.entities``), which
 :func:`~isaaclab_experimental.mdp2.compose` merges as it merges uses, so a layout binds to any task with
 :func:`~isaaclab_experimental.mdp2.rename`:
 

@@ -85,10 +85,10 @@ class MDP2Env:
         # Terms read sensor data in kernels, so sensors refresh every step rather than when their data is read. A
         # shallow copy keeps the entities that were added to the config as attributes, and the caller's config.
         scene_cfg = copy.copy(cfg.scene)
-        for name, entity in scene_entities(cfg.task).items():
-            if getattr(scene_cfg, name, None) is not None:
-                raise ValueError(f"The task brings the scene entity '{name}', which the scene config also defines.")
-            setattr(scene_cfg, name, entity)
+        entities = scene_entities(cfg.task)
+        if defined := [name for name in entities if scene_cfg.__dict__.get(name) is not None]:
+            raise ValueError(f"The task brings scene entities that the scene config also defines: {defined}.")
+        scene_cfg.__dict__.update(entities)
         scene_cfg.lazy_sensor_update = False
         scene_cfg.__dict__.update(_without_renderer_graphs(scene_cfg))
         with use_stage(sim.stage):
