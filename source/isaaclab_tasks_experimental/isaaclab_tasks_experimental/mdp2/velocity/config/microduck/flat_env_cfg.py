@@ -1,0 +1,244 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+
+"""Flat-ground MicroDuck velocity tracking with BAM servos and delayed encoder readings."""
+
+from isaaclab_experimental import mdp2
+from isaaclab_experimental.envs import MDP2RLEnvCfg
+from isaaclab_experimental.mdp2 import mdp
+
+from isaaclab.sim import SimulationCfg
+from isaaclab.utils import configclass, replace
+
+from isaaclab_tasks.contrib.microduck.flat_env_cfg import MicroDuckSceneCfg
+from isaaclab_tasks.contrib.microduck.flat_env_cfg import MicroDuckVelocityFlatEnvCfg as Recipe
+from isaaclab_tasks.utils import preset
+
+from ...velocity_env_cfg import VELOCITY_TASK
+from . import mdp as servo
+
+robot = mdp2.Entity("robot")
+q = mdp2.quantities
+velocity = mdp2.commands.base_velocity
+bias = mdp2.term_state("events.encoder_bias", "bias")
+command_inputs = {"steps": mdp2.steps}
+base = VELOCITY_TASK.events
+trunk = robot.bodies("trunk_base")
+feet = robot.bodies("ankle_left", "ankle_right")
+
+
+def _vector(fn, width, init=None, **kwargs):
+    return mdp2.Term(torch=fn, shape=("worlds", width), init=init, **kwargs)
+
+
+def _read(field, width):
+    return mdp2.Observation(_vector(servo.identity, width), inputs={"value": field})
+
+
+def _contact(field, width):
+    return mdp2.Quantity(_vector(servo.foot_sensor, width, servo.feet), params={"field": field})
+
+
+def _com(body_ids, max_offset=0.01):
+    return mdp2.Event(
+        replace(mdp.randomize_rigid_body_com, torch=servo.randomize_com),
+        inputs={"asset": robot, "body_ids": body_ids, "steps": mdp2.steps},
+        params={"max_offset": max_offset},
+    )
+
+
+COMMANDS = {
+    "base_velocity": mdp2.Command(
+        _vector(servo.sample_velocity, 3, capturable=False), inputs=command_inputs, resampling_time_range=(3.0, 8.0)
+    ),
+    "head_pose": mdp2.Command(
+        _vector(servo.sample_head, 4, capturable=False), inputs=command_inputs, resampling_time_range=(2.0, 5.0)
+    ),
+    "body_pose": mdp2.Command(_vector(servo.sample_body, 6, capturable=False), resampling_time_range=(2.0, 5.0)),
+}
+QUANTITIES = {
+    "position": mdp2.Quantity(_vector(servo.encoders, 14, servo.servos), inputs={"robot": robot}),
+    "head_error": mdp2.Quantity(
+        _vector(servo.head_error, 4), inputs={"pos": q.position, "goal": mdp2.commands.head_pose}
+    ),
+    "moving": mdp2.Quantity(mdp2.Term(torch=servo.moving), inputs={"command": velocity}),
+    "height": mdp2.Quantity(_vector(servo.foot_height, 2, servo.feet)),
+    "speed": mdp2.Quantity(_vector(servo.foot_speed, 2, servo.feet)),
+    "air": _contact("current_air_time", 2),
+    "contact": _contact("current_contact_time", 2),
+    "forces": mdp2.Quantity(
+        mdp2.Term(torch=servo.foot_sensor, shape=("worlds", 2, 3), init=servo.feet), params={"field": "net_forces_w"}
+    ),
+    "action_penalty": mdp2.Quantity(mdp2.Term(torch=servo.action_penalty), inputs=command_inputs),
+    "bias_penalty": mdp2.Quantity(mdp2.Term(torch=servo.bias_penalty), inputs=command_inputs),
+}
+IMU = _vector(
+    mdp2.Implementation(servo.imu, update=servo.update_imu, reset=servo.reset_imu),
+    6,
+    servo.mount,
+    random=True,
+    state={
+        "mounting": mdp2.State(("worlds", 4), persistent=True),
+        "lag": mdp2.State(("worlds", 2)),
+        "phase": mdp2.State(("worlds", 2)),
+        "previous": mdp2.State(("worlds", 2, 3)),
+    },
+    capturable=False,
+)
+ACTIONS = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action})
+POSE = {
+    "head_pose_commands": _read(mdp2.commands.head_pose, 4),
+    "body_pose_commands": _read(mdp2.commands.body_pose, 6),
+}
+POLICY = {
+    "imu": mdp2.Observation(IMU, inputs={"robot": robot, "age": mdp2.episode_length}),
+    "joint_pos": mdp2.Observation(
+        _vector(servo.encoders, 14, servo.servos),
+        inputs={"robot": robot, "bias": bias},
+        noise=mdp2.UniformNoise(-0.001, 0.001),
+    ),
+    "joint_vel": mdp2.Observation(
+        _vector(
+            mdp2.Implementation(servo.delayed_velocity, update=servo.remember_velocity),
+            14,
+            servo.servos,
+            state={"previous": mdp2.State(("worlds", 14))},
+        ),
+        inputs={"robot": robot, "age": mdp2.episode_length},
+        noise=mdp2.UniformNoise(-0.25, 0.25),
+    ),
+    "actions": ACTIONS,
+    "velocity_commands": _read(velocity, 3),
+    **POSE,
+}
+CRITIC = {
+    "base_lin_vel": mdp2.Observation(_vector(servo.base_lin_vel, 3), inputs={"robot": robot}),
+    "base_ang_vel": mdp2.Observation(_vector(servo.base_ang_vel, 3), inputs={"robot": robot}),
+    "projected_gravity": mdp2.Observation(_vector(servo.projected_gravity, 3), inputs={"robot": robot}),
+    "joint_pos": _read(q.position, 14),
+    "joint_vel": mdp2.Observation(_vector(servo.velocity, 14, servo.servos), inputs={"robot": robot}),
+    "actions": ACTIONS,
+    "velocity_commands": _read(velocity, 3),
+    "foot_height": _read(q.height, 2),
+    "foot_air_time": _read(q.air, 2),
+    "foot_contact": mdp2.Observation(_vector(servo.foot_contact, 2), inputs={"forces": q.forces}),
+    "foot_contact_forces": mdp2.Observation(_vector(servo.foot_contact_forces, 6), inputs={"forces": q.forces}),
+    **POSE,
+}
+REWARDS = {
+    "track_lin_vel": mdp2.Reward(
+        mdp2.Term(torch=servo.track_xy), inputs={"command": velocity, "robot": robot}, weight=4.0
+    ),
+    "track_ang_vel": mdp2.Reward(
+        mdp2.Term(torch=servo.track_yaw), inputs={"command": velocity, "robot": robot}, weight=4.0
+    ),
+    "upright": mdp2.Reward(mdp2.Term(torch=servo.upright), inputs={"robot": robot}, weight=2.0),
+    "pose": mdp2.Reward(
+        mdp2.Term(torch=servo.pose, capturable=False), inputs={"command": velocity, "position": q.position}
+    ),
+    "body_ang_vel": mdp2.Reward(mdp2.Term(torch=servo.body_ang_vel), inputs={"robot": robot}, weight=-0.05),
+    "angular_momentum": mdp2.Reward(mdp2.Term(torch=servo.angular_momentum, init=servo.bind), weight=-0.02),
+    "dof_pos_limits": mdp2.Reward(mdp2.Term(torch=servo.dof_pos_limits, init=servo.bind), weight=-1.0),
+    "action_rate_l2": mdp2.Reward(
+        mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, weight=-1.0, scale=q.action_penalty
+    ),
+    "air_time": mdp2.Reward(mdp2.Term(torch=servo.air_time), inputs={"air": q.air, "moving": q.moving}, weight=3.0),
+    "foot_clearance": mdp2.Reward(
+        mdp2.Term(torch=servo.foot_clearance),
+        inputs={"height": q.height, "speed": q.speed, "moving": q.moving},
+        weight=-2.0,
+    ),
+    "foot_swing_height": mdp2.Reward(
+        mdp2.Term(torch=servo.swing, state={"peak": mdp2.State(("worlds", 2))}),
+        inputs={"contact": q.contact, "height": q.height, "moving": q.moving},
+        weight=-1.12890625,
+    ),
+    "foot_slip": mdp2.Reward(
+        mdp2.Term(torch=servo.foot_slip),
+        inputs={"speed": q.speed, "contact": q.contact, "moving": q.moving},
+        weight=-0.1,
+    ),
+    "self_collisions": mdp2.Reward(mdp2.Term(torch=servo.collision, init=servo.bind), weight=-1.0),
+    "head_pose_tracking": mdp2.Reward(
+        mdp2.Term(torch=servo.head_pose_tracking), inputs={"error": q.head_error}, weight=2.0
+    ),
+    "head_pose_bias": mdp2.Reward(
+        mdp2.Term(torch=servo.head_bias, state={"ema": mdp2.State(("worlds", 4))}),
+        inputs={"error": q.head_error},
+        weight=-1.0,
+        scale=q.bias_penalty,
+    ),
+}
+EVENTS = {
+    "encoder_bias": mdp2.Event(
+        mdp2.Term(torch=servo.calibrate, state={"bias": mdp2.State(("worlds", 14), persistent=True)}, capturable=False),
+        mode=mdp2.EventMode.STARTUP,
+    ),
+    "foot_friction": mdp2.Event(
+        mdp.randomize_rigid_body_material,
+        mode=mdp2.EventMode.STARTUP,
+        inputs={"asset": robot, "body_ids": feet},
+        params={"friction_range": (0.7, 1.3), "restitution_range": (0.0, 0.0), "num_buckets": 64},
+    ),
+    "mass_inertia": mdp2.Event(
+        mdp.randomize_rigid_body_mass,
+        mode=mdp2.EventMode.STARTUP,
+        inputs={"asset": robot, "body_ids": trunk},
+        params={"mass_distribution_params": (0.95, 1.05), "operation": "scale"},
+    ),
+    "reset_base": replace(
+        base["reset_base"],
+        params={
+            "pose_range": ((-0.5, 0.5), (-0.5, 0.5), (-0.005, 0.005), (0.0, 0.0), (0.0, 0.0), (-3.14, 3.14)),
+            "velocity_range": ((0.0, 0.0),) * 6,
+        },
+    ),
+    "reset_robot_joints": replace(base["reset_robot_joints"], params={"offset": ((0.0, 0.0), (0.0, 0.0))}),
+    "randomize_com": _com(trunk, max_offset=0.015),
+    "randomize_head_com": _com(robot.bodies("neck", "neck_pitch(_[0-9]+)?", "yaw_roll_motion", "jaw_soft")),
+    "randomize_joint_friction": mdp2.Event(mdp2.Term(torch=servo.friction, init=servo.bind, capturable=False)),
+    "randomize_armature": mdp2.Event(
+        mdp.randomize_joint_parameters,
+        inputs={"asset": robot, "joint_ids": robot.joints(".*")},
+        params={"armature_distribution_params": (0.9, 1.1), "operation": "scale"},
+    ),
+    "push_robot": replace(
+        base["push_robot"],
+        interval_range_s=(3.0, 6.0),
+        params={"velocity_range": ((-0.3, 0.3), (-0.3, 0.3)) + ((0.0, 0.0),) * 4},
+    ),
+}
+TASK = mdp2.TaskCfg(
+    actions={
+        "joint_pos": mdp2.Action(
+            _vector(servo.apply, 14, servo.servos),
+            inputs={"robot": robot, "bias": bias},
+            outputs={"target": robot.joint_pos_target},
+        )
+    },
+    commands=COMMANDS,
+    quantities=QUANTITIES,
+    observations={"policy": POLICY, "critic": CRITIC},
+    rewards=REWARDS,
+    events=EVENTS,
+    terminations={
+        "time_out": mdp2.TimeLimit(episode_length_s=20.0),
+        "fell_over": mdp2.Termination(mdp2.Term(torch=servo.fell_over), inputs={"robot": robot}),
+        "nan_state": mdp2.Termination(mdp2.Term(torch=servo.nan_state, init=servo.bind)),
+    },
+)
+_SOURCE = Recipe()
+
+
+@configclass
+class MicroDuckVelocityFlatEnvCfg(MDP2RLEnvCfg):
+    sim: SimulationCfg = replace(
+        _SOURCE.sim, physics=preset(default=_SOURCE.sim.physics, newton_mjwarp=_SOURCE.sim.physics)
+    )
+    scene: MicroDuckSceneCfg = _SOURCE.scene
+    decimation: int = 4
+    task: mdp2.TaskCfg = TASK
+    backend: mdp2.Backend = mdp2.Backend.TORCH

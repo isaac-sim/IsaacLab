@@ -41,7 +41,7 @@ def randomize_bam_friction(
         env_ids = torch.arange(env.num_envs, device=env.device)
     elif isinstance(env_ids, slice):
         env_ids = torch.arange(env.num_envs, device=env.device)[env_ids]
-    scales = torch.empty(len(env_ids), 1, device=env.device).uniform_(*scale_range)
+    scales = torch.empty(len(env_ids), 1, device=asset.device).uniform_(*scale_range)
     for name, actuator_cfg in asset.cfg.actuators.items():
         if not isinstance(actuator_cfg, BamActuatorCfg):
             continue
