@@ -85,6 +85,7 @@ else:
 class DeformableSceneCfg(InteractiveSceneCfg):
     """Soft cubes on a shared ground plane."""
 
+    filter_collisions = False
     clone_cfg = CloneCfg(clone_template="/World/env_{}")
 
     ground = AssetBaseCfg(prim_path="/World/defaultGroundPlane", spawn=sim_utils.GroundPlaneCfg())

@@ -22,7 +22,6 @@ from pxr import UsdGeom
 
 import isaaclab.cloner as cloner
 from isaaclab.physics import CallbackHandle, PhysicsEvent, PhysicsManager
-from isaaclab.physics.collision_filter import CollisionFilter
 from isaaclab.scene_data import SceneDataBackend, SceneDataProvider
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.string import resolve_matching_names
@@ -79,7 +78,6 @@ class NewtonManager(PhysicsManager):
     def __init__(self, cfg: NewtonCfg):
         super().__init__(cfg)
         self._cfg: NewtonCfg = cfg
-        self.collision_filter: CollisionFilter | None = None
         self.builder: ModelBuilder | None = None
         """Shared construction builder, acquired at :meth:`initialize` and kept across hard resets."""
         self.backend: NewtonBackend | None = None
@@ -116,9 +114,6 @@ class NewtonManager(PhysicsManager):
             vis_mesh.GetFaceVertexCountsAttr().Set(sim_mesh.GetFaceVertexCountsAttr().Get())
         if not prim.AddAppliedSchema("PhysicsDeformableBodyAPI"):
             raise RuntimeError(f"Failed to set deformable body API on prim '{prim.GetPath().pathString}'.")
-
-    def apply_collision_filter(self, plan, policy: CollisionFilter | None) -> None:
-        self.collision_filter = policy
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the manager with simulation context.
@@ -217,9 +212,7 @@ class NewtonManager(PhysicsManager):
     def check_step(self) -> None:
         """Check completed device work, including outer graph replays, after publishing state and time."""
         if self.backend is not None and not self.backend.device.is_capturing:
-            self.backend.solver_ops.check_step()
-            for monitor in self.backend.monitors:
-                monitor.report(self._sim.get_physics_step_count())
+            self.backend.solver_ops.check_step(self._cfg.debug_mode)
 
     def close(self) -> None:
         """Clean up Newton physics resources."""
@@ -516,7 +509,6 @@ class NewtonManager(PhysicsManager):
                 None if plan is None else plan.env_template,
                 relaxed_capture=self._relaxed_capture,
                 observable_kinds=set().union(*self._requested_solver_observables.values()),
-                step=0 if sim is None else sim.get_physics_step_count(),
                 initial_body_variants=() if self._clone is None else self._clone.initial_body_variants,
             )
         if self._handled_actions is not None:
@@ -574,8 +566,18 @@ class NewtonManager(PhysicsManager):
         kinds = set().union(*self._requested_solver_observables.values())
         if kinds == backend.solver_observables.kinds:
             return
-        outputs = backend.step_observables if backend.contact_observables is None else backend.contact_observables
-        backend.select_observables(outputs, kinds)
+        backend.solver_observables = backend.solver_observables.select(kinds) if kinds else None
+        diagnostic = (
+            backend.solver_ops.diagnostic_kinds & backend.solver.supported_observables
+            if self._cfg.debug_mode
+            else frozenset()
+        )
+        step_kinds = kinds | diagnostic
+        backend.step_observables = backend.step_observables.select(step_kinds) if step_kinds else None
+        if backend.contact_observables is not None:
+            backend.contact_observables = backend.contact_observables.select(
+                step_kinds | SensorContact.solver_observable_kinds
+            )
         backend.invalidate_graph()
 
     def get_solver_observables(self) -> SolverBase.Observables | None:

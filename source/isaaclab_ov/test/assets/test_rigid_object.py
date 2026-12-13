@@ -40,7 +40,7 @@ from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
 import isaaclab.sim as sim_utils  # noqa: E402
 from isaaclab import cloner  # noqa: E402
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg, RigidObjectCollectionCfg  # noqa: E402
-from isaaclab.scene import CollisionGroupCfg, InteractiveScene, InteractiveSceneCfg  # noqa: E402
+from isaaclab.scene import InteractiveScene, InteractiveSceneCfg  # noqa: E402
 from isaaclab.sim import SimulationCfg, SimulationContext, build_simulation_context  # noqa: E402
 from isaaclab.test.utils import DeviceScope, test_devices  # noqa: E402
 from isaaclab.utils import configclass  # noqa: E402
@@ -142,24 +142,30 @@ _CUDA_SCENES = [
 
 
 @pytest.mark.parametrize(
-    ("device", "scene_variant"),
+    ("device", "scene_variant", "filter_collisions"),
     # CUDA replays native clones, so it covers every cloning path. CPU serializes the full stage, one path.
-    [(device, "native") for device in _CPU]
+    [(device, "native", False) for device in _CPU]
     + [
-        (device, variant)
+        (device, *row)
         for device in _CUDA
-        for variant in ("native", "compliant", "usd_and_native", "usd", "usd_nested")
+        for row in (
+            ("native", False),
+            ("compliant", False),
+            ("usd_and_native", True),
+            ("usd", False),
+            ("usd_nested", True),
+        )
     ],
 )
-def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant):
+def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant, filter_collisions):
     """Variants contact their own support, and indexed writes reach the environment-ordered bodies.
 
-    Scene variants cover cloning paths and compliant contacts.
+    Scene variants cover cloning paths and compliant contacts; collision filtering varies independently.
     """
     with build_simulation_context(
         device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device, dt=1.0 / 120.0)
     ) as sim:
-        cfg = HeterogeneousRigidSceneCfg(num_envs=6, env_spacing=2.0)
+        cfg = HeterogeneousRigidSceneCfg(num_envs=6, env_spacing=2.0, filter_collisions=filter_collisions)
         compliant = scene_variant == "compliant"
         if compliant:
             material = PhysxRigidBodyMaterialCfg(
@@ -186,15 +192,6 @@ def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant):
             spawn = sim_utils.SpawnerCfg(func=lambda path, cfg, **kwargs: sim.stage.DefinePrim(path, "Xform"))
             cfg.assembly = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Assembly", spawn=spawn, cloning_contexts=None)
             cfg.clone_cfg.clone_combinations = [cloner.InclusionSet(assets=names) for names in (["assembly"], [])]
-        filtered = device == "cpu" or scene_variant == "usd_and_native"
-        if filtered:
-            cfg.collision_filter = {
-                "object": CollisionGroupCfg(
-                    prim_path_exprs=(cfg.clone_cfg.clone_template.format(3) + "/Object/.*",),
-                    filtered_groups=("support",),
-                ),
-                "support": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Support/.*",)),
-            }
         scene = InteractiveScene(cfg)
         sim.reset()
         obj = scene["object"]
@@ -204,25 +201,17 @@ def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant):
             sim.step()
             scene.update(sim.get_physics_dt())
         positions = obj.data.root_pos_w.torch
-        resting = [0, 1, 2, 4, 5] if filtered else list(range(scene.num_envs))
-        if filtered:
-            assert positions[3, 2] < -0.5  # This collider passes through its support; all others still contact.
-        torch.testing.assert_close(
-            positions[resting, 2], torch.full_like(positions[resting, 2], 0.2), atol=0.02, rtol=0.0
-        )
+        torch.testing.assert_close(positions[:, 2], torch.full_like(positions[:, 2], 0.2), atol=0.02, rtol=0.0)
         torch.testing.assert_close(positions[:, :2], scene.env_origins[:, :2], atol=0.02, rtol=0.0)
         if compliant:
             heights = positions[:, 2].reshape(2, 3)
             torch.testing.assert_close(heights[:, 1:], heights[:, :1].expand(-1, 2), atol=1e-5, rtol=0.0)
 
-        # Lift one body; an independent exact-path binding detects a write to the wrong body.
+        # Lift one resting body; an independent exact-path binding detects a write to the wrong body.
         selected = torch.tensor([3], device=device)
         pose = obj.data.root_pose_w.torch[selected].clone()
         pose[:, 2] = 3.0
         obj.write_root_pose_to_sim(pose, env_ids=selected)
-        obj.write_root_velocity_to_sim_index(
-            root_velocity=torch.zeros((len(selected), 6), device=device), env_ids=selected
-        )
         sim.step()
         scene.update(sim.get_physics_dt())
         binding = sim.backend_manager.get_physx_instance().create_tensor_binding(

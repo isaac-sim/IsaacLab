@@ -19,6 +19,7 @@ from isaaclab_tasks.utils import PresetCfg
 TERRAIN_CFG = TerrainImporterCfg(
     prim_path="/World/ground",
     terrain_type="plane",
+    collision_group=-1,
     physics_material=sim_utils.PhysxRigidBodyMaterialCfg(
         friction_combine_mode="average",
         restitution_combine_mode="average",

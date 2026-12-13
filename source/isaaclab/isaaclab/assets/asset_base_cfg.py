@@ -5,9 +5,8 @@
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import MISSING
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from ..sim import SpawnerCfg
 from ..utils import configclass
@@ -82,11 +81,11 @@ class AssetBaseCfg:
     init_state: InitialStateCfg = InitialStateCfg()
     """Initial state of the rigid object. Defaults to identity pose."""
 
-    collision_group: int | None = None
-    """Deprecated and ignored. Defaults to ``None``.
+    collision_group: Literal[0, -1] = 0
+    """Collision group of the asset. Defaults to ``0``.
 
-    Cloned worlds are always isolated, and assets outside the environment namespace collide with every world.
-    Declare other collider relationships with :attr:`~isaaclab.scene.InteractiveSceneCfg.collision_filter`.
+    * ``-1``: global collision group (collides with all assets in the scene).
+    * ``0``: local collision group (collides with other assets in the same environment).
     """
 
     debug_vis: bool = False
@@ -104,16 +103,6 @@ class AssetBaseCfg:
     When ``None`` (the default), shape checks follow Python's ``__debug__``
     flag — enabled in normal mode, disabled with ``python -O``.
     """
-
-    def validate_config(self) -> None:
-        """Report the deprecated :attr:`collision_group`."""
-        if self.collision_group is not None:
-            warnings.warn(
-                f"{type(self).__name__}.collision_group is deprecated and ignored; see"
-                " InteractiveSceneCfg.collision_filter.",
-                FutureWarning,
-                stacklevel=2,
-            )
 
     def _post_spawn(self, stage: Any) -> None:
         """Hook invoked by :class:`~isaaclab.assets.Asset` after its spawner returns a valid prim.

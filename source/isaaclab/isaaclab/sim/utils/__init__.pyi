@@ -15,7 +15,6 @@ __all__ = [
     "get_next_free_path",
     "create_prim",
     "delete_prim",
-    "make_ancestors_uninstanceable",
     "make_uninstanceable",
     "move_rigid_body_to_root",
     "set_prim_visibility",
@@ -84,7 +83,6 @@ from .legacy import (
 from .prims import (
     create_prim,
     delete_prim,
-    make_ancestors_uninstanceable,
     make_uninstanceable,
     move_rigid_body_to_root,
     set_prim_visibility,
