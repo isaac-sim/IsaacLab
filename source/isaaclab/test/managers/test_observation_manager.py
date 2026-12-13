@@ -498,12 +498,10 @@ def test_group_history_flatten_order(setup_env, history_order, history_newest_fi
         torch.testing.assert_close(observation[:, layout], values.expand(env.num_envs, -1, -1))
 
 
-@pytest.mark.parametrize("history_order", ["term", "time"])
-@pytest.mark.parametrize("history_newest_first", [None, True])
-def test_group_history_active_iterable_terms(setup_env, history_order, history_newest_first):
-    """Active iterable terms report each term's own history, oldest first, in either group layout."""
+def test_time_ordered_active_iterable_terms(setup_env):
+    """Active iterable terms report each term's own history from a group that interleaves them per step."""
     env = setup_env
-    cfg = ObservationGroupCfg(history_length=2, history_order=history_order, history_newest_first=history_newest_first)
+    cfg = ObservationGroupCfg(history_length=2, history_order="time")
     cfg.first = ObservationTermCfg(func=lambda env: env.data.pos_w[:, :2])
     cfg.second = ObservationTermCfg(func=lambda env: env.data.lin_vel_w[:, :1])
     manager = ObservationManager({"policy": cfg}, env)

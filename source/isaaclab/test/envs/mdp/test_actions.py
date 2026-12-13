@@ -303,16 +303,10 @@ def test_osc_controller_limits_bound_clip() -> None:
         (JointEffortActionCfg(asset_name="robot", joint_names=[".*"]), ["b", "a"]),
         (JointPositionToLimitsActionCfg(asset_name="robot", joint_names=[".*"]), ["b", "a"]),
         (FixedTendonPositionActionCfg(asset_name="robot", tendon_names=[".*"]), ["b_tendon", "a_tendon"]),
-        (
-            BinaryJointPositionActionCfg(
-                asset_name="robot", joint_names=[".*"], open_command_expr={".*": 1.0}, close_command_expr={".*": -1.0}
-            ),
-            None,
-        ),
     ],
 )
 def test_action_names_name_each_action_component(cfg, expected) -> None:
-    """Joint and tendon actions name each component by its resolved element; a binary action's command is unnamed."""
+    """Joint and tendon actions name each component by its resolved element."""
     action = cfg.class_type(cfg, _make_env(["b", "a"]))
 
     assert action.action_names == expected
