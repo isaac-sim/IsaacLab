@@ -87,8 +87,8 @@ def _capture_at_heights(physics_cfg, heights_m: tuple[float, ...]) -> list[tuple
     captures = []
     with build_simulation_context(device=device, sim_cfg=sim_cfg, add_ground_plane=True, add_lighting=True) as sim:
         sim._app_control_on_stop_handle = None
-        InteractiveScene(_SceneCfg(num_envs=1, env_spacing=2.0))
-        camera = Camera(camera_cfg)
+        InteractiveScene(_SceneCfg(num_envs=1, env_spacing=2.0), sim)
+        camera = Camera(camera_cfg, sim)
         sim.reset()
 
         orientations = torch.tensor([[0.0, 0.0, 0.0, 1.0]], device=device)
@@ -151,7 +151,7 @@ def test_physx_mounted_warp_camera_tracks_motion_and_state_writes(device):
             offset=CameraCfg.OffsetCfg(pos=(1.0, 0.0, 0.5), convention="opengl"),
             spawn=sim_utils.PinholeCameraCfg(),
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         camera = scene["camera"]
         sim.set_setting("/physics/fabricUpdateTransformations", False)
         sim.reset()

@@ -199,7 +199,7 @@ Configure topology before creating the articulation:
 .. code-block:: python
 
     robot_cfg.actuators["gripper"] = ImplicitActuatorCfg(...)
-    robot = Articulation(robot_cfg)
+    robot = Articulation(robot_cfg, sim)
 
 At runtime, both ``robot.actuators["gripper"] = ...`` and
 ``del robot.actuators["gripper"]`` raise :class:`TypeError`. Group membership and joint coverage
@@ -740,7 +740,7 @@ Newton executes native actuators through drives, and the collection exposes that
 directly: ``robot.actuators[name]`` returns the Newton ``Actuator`` object driving the group's
 joints instead of an Isaac Lab model. Newton merges structurally identical joints into one
 actuator, so several groups can share an object (a group spanning several returns them as a
-tuple). Raw component access through ``actuator.drive`` reads and writes drive storage in Newton's layout; for
+tuple). Raw component access through ``actuator.control`` reads and writes drive storage in Newton's layout; for
 group-scoped access in public joint order, use
 :func:`~isaaclab.actuators.newton.read_group_parameter` and
 :func:`~isaaclab.actuators.newton.write_group_parameter`:
@@ -771,14 +771,14 @@ staging.
     * - :class:`~isaaclab.actuators.IdealPDActuatorCfg`
       - ``NewtonPDControlAPI`` + ``NewtonMaxEffortClampingAPI``
     * - :class:`~isaaclab.actuators.DCMotorCfg`
-      - ``NewtonPDControlAPI`` + ``NewtonDCMotorClampingAPI``
+      - ``NewtonPDControlAPI`` + ``NewtonEffortSpeedClampingAPI``
     * - :class:`~isaaclab.actuators.DelayedPDActuatorCfg`
       - ideal PD + ``NewtonActuatorDelayAPI``
     * - :class:`~isaaclab.actuators.RemotizedPDActuatorCfg`
       - ``NewtonPDControlAPI`` + ``NewtonPositionBasedClampingAPI`` + ``NewtonActuatorDelayAPI``
     * - :class:`~isaaclab.actuators.ActuatorNetMLPCfg` /
         :class:`~isaaclab.actuators.ActuatorNetLSTMCfg`
-      - ``NewtonNeuralControlAPI`` + ``NewtonDCMotorClampingAPI``
+      - ``NewtonNeuralControlAPI`` + ``NewtonEffortSpeedClampingAPI``
     * - :class:`~isaaclab.actuators.BamActuatorCfg`
       - ``NewtonBamDriveAPI`` (Newton only; see :ref:`actuators-bam-paths`)
 
@@ -801,7 +801,8 @@ first joint. For a covered joint whose actuator prim has the config's drive sche
   ``actuator_effort_limit`` for the joint, a max-effort or DC motor clamp the config adds takes the
   joint's USD drive limit, or no limit if the joint has none. Unless the config sets
   ``actuator_velocity_limit``, an added DC motor clamp has no velocity limit, so its torque limit
-  does not decrease with speed.
+  does not decrease with speed. A kept ``NewtonDCMotorClampingAPI``, deprecated in
+  ``newton-usd-schemas`` 0.9, is replaced by ``NewtonEffortSpeedClampingAPI`` with its values unchanged.
 * A remotized PD config can leave ``joint_parameter_lookup=None`` to keep the asset's lookup table.
   Neural configs can leave ``network_file=None`` to keep the asset's checkpoint and its preprocessing
   metadata. To replace an MLP checkpoint, supply ``network_file`` together with ``input_order``,

@@ -70,7 +70,6 @@ def stub_camera(
     camera = object.__new__(FoveatedNewtonCamera)
     camera._gaze_angles = camera._gaze_rotation = camera._visibility = camera._grid_publish = None
     camera._published_shape = camera._segmentation_neighbors = None
-    camera._initialize_handle = camera._invalidate_initialize_handle = camera._prim_deletion_handle = None
     camera._view = camera._renderer = None
     camera._device = "cpu"
     camera.cfg = SimpleNamespace(
@@ -298,7 +297,6 @@ def test_runtime_intrinsics_leave_the_retinas_rays_alone(monkeypatch) -> None:
 
     monkeypatch.setattr(Camera, "set_intrinsic_matrices", replace_rays)
     camera = object.__new__(FoveatedNewtonCamera)
-    camera._initialize_handle = camera._invalidate_initialize_handle = camera._prim_deletion_handle = None
     camera._view = camera._renderer = None
     with pytest.warns(UserWarning, match="leaves a foveated camera as configured") as caught:
         camera.set_intrinsic_matrices(torch.eye(3).repeat(2, 1, 1))

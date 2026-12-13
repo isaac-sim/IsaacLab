@@ -36,6 +36,7 @@ _SKIPPED_TASKS = {
     "IsaacContrib-AutoMate-Disassembly-Direct": "Requires CUDA support outside the standard environment test runner.",
     "IsaacContrib-Cartpole-Lidar": "Requires OVRTX tiled lidar and CUDA.",
     "IsaacContrib-Cartpole-Lidar-Direct": "Requires OVRTX tiled lidar and CUDA.",
+    "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor": "Uses RMPFlow; lula ships only with Isaac Sim.",
 }
 _SKIPPED_TASK_SUBSTRINGS = {
     "RmpFlow": "Uses SingleArticulation, which requires an update.",

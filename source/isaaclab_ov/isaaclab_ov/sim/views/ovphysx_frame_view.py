@@ -359,9 +359,7 @@ class OvPhysxFrameView(BaseFrameView):
             self._initialize_impl()
         else:
             self._backend_manager.register_callback(
-                self._on_physics_ready,
-                PhysicsEvent.PHYSICS_READY,
-                name=f"ovphysx_frame_view_{prim_path}",
+                self._on_physics_ready, PhysicsEvent.PHYSICS_READY, name=f"ovphysx_frame_view_{prim_path}", owner=self
             )
 
     def _on_physics_ready(self, _event) -> None:

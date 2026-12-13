@@ -139,7 +139,7 @@ class NewtonKeyEventSource(KeyEventSource):
         if self.closed:  # a failed native unhook can leave callbacks behind
             return False
         viewer = self._viewer
-        has_keyboard = viewer.gui is not None and bool(viewer.gui.is_keyboard_capturing())
+        has_keyboard = viewer.gui is not None and bool(viewer.gui.ui.is_capturing_keyboard())
         if has_keyboard and not self._ui_has_keyboard:
             self._emit_focus_lost()
         self._ui_has_keyboard = has_keyboard

@@ -36,6 +36,8 @@ from .camera_data import CameraData, RenderBufferKind
 from .camera_exposure import apply_neutral_exposure
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from ...utils.tensor_processors import TensorProcessor
     from .camera_cfg import CameraCfg
 
@@ -223,11 +225,12 @@ class Camera(SensorBase):
     }
     """The set of sensor types that are not supported by the camera class."""
 
-    def __init__(self, cfg: CameraCfg):
+    def __init__(self, cfg: CameraCfg, sim: SimulationContext):
         """Initializes the camera sensor.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
 
         Raises:
             RuntimeError: If no camera prim is found at the given path.
@@ -236,7 +239,7 @@ class Camera(SensorBase):
         # perform check on supported data types
         self._check_supported_data_types(cfg)
         # initialize base class
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         # Compute camera orientation (convention conversion) and spawn.
         rot = torch.tensor(self.cfg.offset.rot, dtype=torch.float32, device="cpu").unsqueeze(0)
@@ -307,15 +310,14 @@ class Camera(SensorBase):
         # Every renderer backend draws the visual-only geometry, so it must survive cloning even
         # when the run is otherwise headless. This must happen before plan dispatch, which is why
         # it is here rather than in ``_initialize_impl``.
-        sim_ctx = sim_utils.SimulationContext.instance()
-        sim_ctx.require_visual_shapes()
+        self._sim.require_visual_shapes()
 
         # UsdGeom Camera prim for the sensor
         self._sensor_prims: list[UsdGeom.Camera] = []
         # Allocated in :meth:`_create_buffers` once the renderer's output contract is known.
         self._data: CameraData | None = None
         # Register before clone dispatch; sensor initialization runs only after physics is ready.
-        self._renderer: BaseRenderer = sim_ctx.get_or_create_backend(self.cfg.renderer_cfg)
+        self._renderer: BaseRenderer = self._sim.get_or_create_backend(self.cfg.renderer_cfg)
         with force_log_level(logging.INFO):
             logger.info("Using renderer: %s", type(self._renderer).__name__)
         # Render data and outputs — assigned in _initialize_impl; processors — at the first capture.
@@ -326,16 +328,13 @@ class Camera(SensorBase):
         self._view: FrameView | None = None
 
     def __del__(self, _sys=sys):
-        """Unsubscribes from callbacks and cleans up renderer resources.
+        """Cleans up renderer resources.
 
         Skips cleanup during interpreter shutdown so destructor-time imports or renderer teardown
         cannot raise ``ImportError: sys.meta_path is None`` and mask the original exception.
         """
         if _sys.is_finalizing() or _sys.meta_path is None:
             return
-        # unsubscribe callbacks
-        super().__del__()
-
         # release the frame view's backend state, getattr covers partial initialization
         if getattr(self, "_view", None) is not None:
             self._view.close()

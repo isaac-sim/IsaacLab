@@ -22,6 +22,7 @@ import tomllib
 import torch
 
 import isaaclab.cli as cli
+from isaaclab.visualizers import KeyEventSource
 
 pytestmark = pytest.mark.unit
 
@@ -62,7 +63,7 @@ def test_teleop_workflow_help_exposes_task_preset_selectors(source_checkout_root
 @pytest.mark.parametrize(("command", "script_parts"), TELEOP_WORKFLOWS.items())
 def test_teleop_dispatches_to_its_workflow(source_checkout_root: Path, command, script_parts, monkeypatch):
     """``isaaclab teleop`` runs each workflow's entrypoint in process with the remaining arguments."""
-    args = [command, "--task", "IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "--xr"]
+    args = [command, "--task", "IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "--ovxr"]
     module_name, entrypoint = TELEOP_ENTRYPOINTS[command]
     workflow = mock.Mock(return_value=0)
     monkeypatch.setattr(importlib.import_module(module_name), entrypoint, workflow)
@@ -209,18 +210,19 @@ def test_mimic_teleop_holds_the_gripper_while_capture_starts_or_pauses(source_ch
     torch.testing.assert_close(torch.cat(actions), expected[:, :6] if task == "Reach" else expected)
 
 
-@pytest.mark.parametrize("has_gui", [False, True])
+@pytest.mark.parametrize("has_keyboard", [False, True], ids=["windowless", "standalone-window"])
 def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
-    source_checkout_root, monkeypatch, has_gui
+    source_checkout_root, monkeypatch, capsys, has_keyboard
 ):
-    """Windowless demos need no device; GUI input waits through startup/pause and closes before its windows."""
+    """A standalone window enables controls even when Kit is headless."""
     import isaaclab_teleop
 
     script = source_checkout_root / "examples/demos/pick_and_place.py"
     monkeypatch.setattr(sys, "argv", [str(script), "--max_steps", "1"])
     run = runpy.run_path(str(script))["main"]
     closed = []
-    sim = mock.Mock(has_gui=has_gui, visualizers=[])
+    keyboard = KeyEventSource() if has_keyboard else None
+    sim = mock.Mock(has_gui=False, visualizers=[SimpleNamespace(key_event_source=keyboard)])
     env = mock.Mock(sim=sim, num_envs=1, device="cpu")
     env.close.side_effect = lambda: closed.append("environment")
     monkeypatch.setitem(run.__globals__, "PickAndPlaceEnv", lambda cfg: env)
@@ -239,7 +241,9 @@ def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
     factory = mock.Mock(return_value=teleop)
     monkeypatch.setattr(isaaclab_teleop, "create_isaac_teleop_device", factory)
     run()
-    if has_gui:
+    instructions = capsys.readouterr().out
+    assert ("W/S and A/D move the gantries" in instructions) == has_keyboard
+    if has_keyboard:
         torch.testing.assert_close(env.step.call_args.args[0], torch.tensor([[0.25, -0.5, -200.0, 1.0]]))
         assert sim.render.call_count == 2
         assert closed == ["capture", "environment"]

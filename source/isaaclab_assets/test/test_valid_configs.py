@@ -15,6 +15,8 @@ launch_test_simulation(cfg=NewtonCfg())
 
 import pytest
 
+from pxr import UsdPhysics
+
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import BamActuatorCfg
 from isaaclab.assets import ArticulationCfg, AssetBase, AssetBaseCfg
@@ -54,7 +56,12 @@ def test_asset_configs(registered_entities, device):
             print(f">>> Testing entity {asset_name} on device {device}")
             sim_utils.create_prim("/World/Env_0", "Xform")
             entity_cfg.prim_path = "/World/Env_[^/]*/asset"
-            entity: AssetBase = instantiate(entity_cfg)  # type: ignore
+            entity: AssetBase = instantiate(entity_cfg, sim)  # type: ignore
+            # Newton's CoACD convex decomposition takes ~9 min for AGIBOT_A2D; config validity does not depend on it
+            for prim in sim.stage.Traverse():
+                approximation = UsdPhysics.MeshCollisionAPI(prim).GetApproximationAttr()
+                if approximation and approximation.Get() == UsdPhysics.Tokens.convexDecomposition:
+                    approximation.Set(UsdPhysics.Tokens.convexHull)
             clone_plan_from_env_0(CloneCfg(clone_template="/World/Env_{}"), [entity_cfg], 1, 1.0)
             replicate(sim.get_clone_plan())
 

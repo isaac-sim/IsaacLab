@@ -317,12 +317,3 @@ def _terminated_penalty(world: int, terminated: wp.array(dtype=wp.bool), step_dt
 
 terminated_penalty = Term(torch=lambda terminated, step_dt: terminated.float() / step_dt, warp=_terminated_penalty)
 """One over ``step_dt`` [1/s] for worlds whose episode terminated this step, bound to ``mdp2.terminated``."""
-
-
-@wp.func
-def _survival(world: int, time_out: wp.array(dtype=wp.bool)) -> float:
-    return float(time_out[world])
-
-
-survival = Term(torch=lambda time_out: time_out.float(), warp=_survival)
-"""One for worlds whose episode reached its time limit this step, bound to ``mdp2.time_out``."""

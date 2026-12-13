@@ -109,6 +109,10 @@ use case.
    - **Output coverage:** Provides RTX Minimal and photo-real rendering with geometry, motion, and
      label outputs, plus :ref:`asynchronous rendering <renderers-async-data-flow>`.
    - **Configuration:** :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`
+   - **Renderer messages:** The renderer writes its native messages to the log file at
+     :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_file_path` and prints only fatal messages to the terminal.
+     Set :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_to_terminal` to ``True`` to print all of them to the
+     terminal.
    - **Best for:** RTX image quality without running Isaac Sim.
 
 Installing the OVRTX renderer
@@ -284,7 +288,7 @@ motion vectors, while Newton Warp does not. The :ref:`renderer visual comparison
 .. note::
 
    Visualization markers are debug overlays provided by visualizers, not camera outputs. Their
-   support is independent of the camera renderer: the Kit, Newton, Rerun, and Viser visualizers
+   support is independent of the camera renderer: the Newton, Rerun, and Viser visualizers
    support markers, in both OpenGL and RTX rendering for Newton. See
    :doc:`/source/concepts/visualization` for the visualizer support matrix.
 

@@ -69,7 +69,7 @@ _PD_API = "NewtonPDControlAPI"
 _PID_API = "NewtonPIDControlAPI"
 _NEURAL_API = "NewtonNeuralControlAPI"
 _MAX_EFFORT_API = "NewtonMaxEffortClampingAPI"
-_DC_MOTOR_API = "NewtonDCMotorClampingAPI"
+_DC_MOTOR_API = "NewtonEffortSpeedClampingAPI"
 _POSITION_BASED_API = "NewtonPositionBasedClampingAPI"
 _DELAY_API = "NewtonActuatorDelayAPI"
 
@@ -79,7 +79,12 @@ _DRIVE_APIS = frozenset({_PD_API, _PID_API, _NEURAL_API, BAM_DRIVE_API})
 _COMPONENT_APIS = _DRIVE_APIS | {_MAX_EFFORT_API, _DC_MOTOR_API, _POSITION_BASED_API, _DELAY_API}
 """Actuator component schemas whose presence an actuator config decides."""
 
-_KNOWN_ACTUATOR_APIS = _COMPONENT_APIS | {"NewtonActuatorControlBaseAPI", "NewtonActuatorClampingBaseAPI"}
+_DEPRECATED_APIS = {"NewtonDCMotorClampingAPI": _DC_MOTOR_API}
+"""Deprecated schemas and their replacements; authoring swaps them and keeps their authored values."""
+
+_KNOWN_ACTUATOR_APIS = (
+    _COMPONENT_APIS | _DEPRECATED_APIS.keys() | {"NewtonActuatorControlBaseAPI", "NewtonActuatorClampingBaseAPI"}
+)
 """Every schema token a config can be authored next to; base APIs are built into the component schemas."""
 
 _FLOAT = Sdf.ValueTypeNames.Float
@@ -325,7 +330,9 @@ def _author_group(
     for joint_name, joint_prim in joints.items():
         existing = actuator_prims.get(str(joint_prim.GetPath()), [])
         prim, reason = _override_target(existing, layout.drive)
-        present = _applied_schemas(prim) if prim is not None else set()
+        applied = _applied_schemas(prim) if prim is not None else set()
+        deprecated = applied & _DEPRECATED_APIS.keys()
+        present = (applied - deprecated) | {_DEPRECATED_APIS[schema] for schema in deprecated}
         # A zero max_delay removes the delay component instead of authoring it.
         disabled = {_DELAY_API} if configured.get(_DELAY.attr, {}).get(joint_name) == 0 else set()
         dropped = sorted((present & _COMPONENT_APIS) - allowed)
@@ -366,7 +373,7 @@ def _author_group(
             prim.CreateRelationship("newton:targets").SetTargets([joint_prim.GetPath()])
             for old_prim in existing:
                 old_prim.SetActive(False)
-        for schema in remove:
+        for schema in sorted({*remove, *deprecated} & applied):
             prim.RemoveAppliedSchema(schema)
         if remove:
             removed_attrs = {
@@ -381,7 +388,7 @@ def _author_group(
                 if (attr := prim.GetAttribute(name)) and attr.HasAuthoredValue():
                     attr.Block()
         for schema in dict.fromkeys([layout.drive, *(f.schema for f, _ in values)]):
-            if schema not in present:
+            if schema not in applied:
                 prim.AddAppliedSchema(schema)
         for field, value in values:
             attr = prim.CreateAttribute(field.attr, field.type_name)

@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Device-only visual-material writes for OVRTX-owned scenes."""
+"""Device-only visual-material writes for OVRTX rendering."""
 
 from __future__ import annotations
 
@@ -15,7 +15,12 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 import warp as wp
-from ovrtx import BindingFlag, DataAccess, PrimMode
+
+from .ovrtx_compat import requires_ovstage
+
+# These enums apply only to renderer-owned bindings. The attached OVStage uses queries.
+if TYPE_CHECKING or not requires_ovstage():
+    from ovrtx import BindingFlag, DataAccess, PrimMode
 
 if TYPE_CHECKING:
     from isaaclab.renderers.base_renderer import VisualMaterialBatch

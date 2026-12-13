@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 
-from isaaclab_newton.physics import KaminoPADMMSolverCfg, MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.physics import KaminoSCCSolverCfg, MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
@@ -43,7 +43,7 @@ class PendulumPhysicsCfg(PresetCfg):
     )
     default: NewtonCfg = newton_mjwarp
     newton_kamino: NewtonCfg = NewtonCfg(
-        solver_cfg=KaminoPADMMSolverCfg(sparse_jacobian=True),
+        solver_cfg=KaminoSCCSolverCfg(integrator="euler", sparse_jacobian=True),
         debug_mode=False,
         use_cuda_graph=True,
     )

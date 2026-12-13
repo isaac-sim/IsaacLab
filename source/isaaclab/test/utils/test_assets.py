@@ -422,6 +422,25 @@ def test_http_assets_are_retrieved(asset_cache, http_assets):
         assets_utils.retrieve_file_path(f"{root}/missing.usda")
 
 
+def test_localized_usd_preserves_conditional_sublayer(asset_cache, http_assets):
+    """Keep a disabled sublayer expression evaluable when localizing a remote USD."""
+    from pxr import Sdf, Usd
+
+    served, root = http_assets
+    expression = '`if(${ROS}, "./Payloads/Ros/ros.usd")`'
+    layer = Sdf.Layer.CreateNew(str(served / "robot.usda"))
+    layer.expressionVariables = {"ROS": False}
+    layer.subLayerPaths = ["./base.usda", expression]
+    layer.Save()
+    (served / "base.usda").write_text('#usda 1.0\ndef Xform "Base" {}\n', encoding="utf-8")
+
+    localized = assets_utils.retrieve_file_path(f"{root}/robot.usda")
+    stage = Usd.Stage.Open(localized)
+    assert not stage.GetCompositionErrors()
+    assert stage.GetPrimAtPath("/Base").IsValid()
+    assert expression in stage.GetRootLayer().subLayerPaths
+
+
 def test_rewritten_usd_layers_outlive_the_process_only_in_a_given_download_dir(asset_cache, http_assets):
     """Test rewritten USD layers and their re-retrievals outlive exit only when a download directory was given."""
     from pxr import Usd

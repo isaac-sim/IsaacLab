@@ -54,16 +54,14 @@ class JointWrenchBenchmarkSceneCfg(InteractiveSceneCfg):
 def main() -> None:
     """Run the benchmark and print latency and output sanity statistics."""
     sim_dt = 1.0 / 120.0
-    sim_cfg = sim_utils.SimulationCfg(
-        dt=sim_dt, device=args_cli.device, physics=create_microbenchmark_physics_cfg(args_cli.physics_variant)
-    )
-    with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
+    sim_cfg = sim_utils.SimulationCfg(dt=sim_dt, physics=create_microbenchmark_physics_cfg(args_cli.physics_variant))
+    with sim_utils.build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = JointWrenchBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
             env_spacing=4.0,
             lazy_sensor_update=True,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
