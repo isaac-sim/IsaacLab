@@ -237,6 +237,7 @@ STACK_TASK = mdp2.TaskCfg(
             stack.out_of_workspace,
             inputs={**POSES, "env_origins": scene.env_origins},
             params={"workspace": ((0.1, 0.9), (-0.5, 0.5), (-0.05, 0.6))},
+            time_out=True,
         ),
         "abnormal_robot": mdp2.Termination(mdp.is_positive, inputs={"value": mdp2.quantities.abnormal_robot}),
     },
