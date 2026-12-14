@@ -33,9 +33,6 @@ from .kernels import (
 from .mpm_object_data import MPMObjectData
 from .sand_ground import SandGround
 
-_SURFACE_CALLBACK = "mpm_particle_surface"
-"""Name of the render callback that updates the surface; one surface covers all MPM particles of a scene."""
-
 if TYPE_CHECKING:
     from .mpm_object_cfg import MPMObjectCfg
 
@@ -281,9 +278,10 @@ class MPMObject(BaseDeformableObject):
         self._surface_renderer = None
         self._sand_ground = None
         self._resting_revision = None
-        if getattr(self.cfg.spawn, "visual_surface", None) is not None:
-            # Visualizers start after the assets, so the surface is created on the first rendered frame.
-            self._sim.add_render_callback(_SURFACE_CALLBACK, self._update_surface)
+        if self.cfg.spawn.visual_surface is not None:
+            # Visualizers start after the assets, so the surface is created on the first rendered frame. One
+            # surface covers all MPM particles of a scene, so the callback has one name for all objects.
+            self._sim.add_render_callback("mpm_particle_surface", self._update_surface)
 
     def _create_streaming_pool(self) -> None:
         """Make the object's particles a pool that follows the anchor bodies of :attr:`MPMObjectCfg.streaming`.
