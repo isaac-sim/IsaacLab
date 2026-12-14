@@ -11,12 +11,10 @@ The following configurations are available:
 * :obj:`FRANKA_MINIMAL_CFG`: Shared asset with gripper-only colliders
 * :obj:`FRANKA_PANDA_HIGH_PD_CFG`: Flat asset with stiffer PD control
 * :obj:`FRANKA_PANDA_LEGACY_CFG`: Legacy asset and actuators
-* :obj:`FRANKA_PANDA_LEGACY_HIGH_PD_CFG`: Legacy high-PD configuration
-* :obj:`FRANKA_PANDA_MENAGERIE_CFG`: Menagerie actuator configuration
 * :obj:`FRANKA_ROBOTIQ_GRIPPER_CFG`: Franka robot with a Robotiq 2F-85 gripper
 
 Use ``FRANKA_PANDA_CFG`` for new code and select its ``Physics`` variant for the chosen backend.
-Use the explicit ``LEGACY`` configurations to retain the original USD path and actuator groups.
+Use ``FRANKA_PANDA_LEGACY_CFG`` to retain the original USD path and actuator groups.
 The published ``franka_panda.usda`` is now the flat asset; the former nested-instance file remains
 available as an explicit USD-path override.
 
@@ -88,14 +86,6 @@ FRANKA_PANDA_LEGACY_CFG = ArticulationCfg(
 """Configuration of the legacy Franka Emika Panda robot asset."""
 
 
-FRANKA_PANDA_LEGACY_HIGH_PD_CFG = clone(FRANKA_PANDA_LEGACY_CFG)
-FRANKA_PANDA_LEGACY_HIGH_PD_CFG.spawn.rigid_props.disable_gravity = True
-for actuator in ("panda_shoulder", "panda_forearm"):
-    FRANKA_PANDA_LEGACY_HIGH_PD_CFG.actuators[actuator].stiffness = 400.0
-    FRANKA_PANDA_LEGACY_HIGH_PD_CFG.actuators[actuator].damping = 80.0
-"""Configuration of the legacy Franka Emika Panda robot with stiffer PD control."""
-
-
 FRANKA_PANDA_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda",
@@ -164,24 +154,6 @@ FRANKA_PANDA_HIGH_PD_CFG.actuators["panda_arm"].damping = 80.0
 
 This configuration is useful for task-space control using differential IK.
 """
-
-
-FRANKA_PANDA_MENAGERIE_CFG = clone(FRANKA_PANDA_LEGACY_CFG)
-FRANKA_PANDA_MENAGERIE_CFG.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda"
-FRANKA_PANDA_MENAGERIE_CFG.actuators = {
-    "panda_arm": ImplicitActuatorCfg(
-        joint_names_expr=["panda_joint[1-7]"],
-        joint_velocity_limit={"panda_joint[1-4]": 20.0, "panda_joint[5-7]": 25.0},
-        stiffness=None,
-        damping=None,
-    ),
-    "panda_hand": ImplicitActuatorCfg(
-        joint_names_expr=["panda_finger_joint.*"],
-        stiffness=None,
-        damping=None,
-    ),
-}
-"""Configuration of the Franka Emika Panda robot with Menagerie actuator settings."""
 
 
 FRANKA_ROBOTIQ_GRIPPER_CFG = clone(FRANKA_PANDA_LEGACY_CFG)

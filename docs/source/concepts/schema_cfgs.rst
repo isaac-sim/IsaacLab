@@ -139,10 +139,10 @@ asset. Use a dictionary when different parts need different settings:
    from isaaclab.sim.schemas import UsdPhysicsDriveCfg, UsdPhysicsRigidBodyCfg
    from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg
    from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
-   from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+   from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
    spawn = sim_utils.UsdFileCfg(
-       usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/Franka/franka_instanceable.usd",
+       usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda",
        rigid_props={
            # every rigid body: universal + PhysX + MuJoCo attributes side by side
            "/.*": [
@@ -231,11 +231,11 @@ force limits apply; otherwise it goes through the passive-force channel.
 .. code-block:: python
 
    import isaaclab.sim as sim_utils
-   from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+   from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
    from isaaclab_newton.sim.schemas import MujocoJointCfg, MujocoRigidBodyCfg
 
    spawn = sim_utils.UsdFileCfg(
-       usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/Franka/franka_instanceable.usd",
+       usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda",
        rigid_props=MujocoRigidBodyCfg(gravcomp=1.0),
        joint_drive_props=MujocoJointCfg(actuatorgravcomp=True),
    )
