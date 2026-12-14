@@ -279,8 +279,6 @@ class MPMObject(BaseDeformableObject):
         self._sand_ground = None
         self._resting_revision = None
         if self.cfg.spawn.visual_surface is not None:
-            # Visualizers start after the assets, so the surface is created on the first rendered frame. One
-            # surface covers all MPM particles of a scene, so the callback has one name for all objects.
             self._sim.add_render_callback("mpm_particle_surface", self._update_surface)
 
     def _create_streaming_pool(self) -> None:
