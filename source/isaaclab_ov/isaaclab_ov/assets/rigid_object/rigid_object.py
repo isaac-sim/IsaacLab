@@ -16,7 +16,7 @@ import numpy as np
 import torch
 import warp as wp
 
-from pxr import Usd, UsdPhysics
+from pxr import UsdPhysics
 
 from isaaclab import cloner
 from isaaclab.assets.rigid_object.base_rigid_object import BaseRigidObject
@@ -999,7 +999,7 @@ class RigidObject(BaseRigidObject):
             return bool(prim.HasAPI(UsdPhysics.RigidBodyAPI))
 
         resolve_kwargs = {"predicate": has_rigid_body_api, "expected_num_matches": 1}
-        root_prim, root_prim_path_expr = resolve_matching_prims_from_source(self.cfg.prim_path, **resolve_kwargs)[0]
+        _, root_prim_path_expr = resolve_matching_prims_from_source(self.cfg.prim_path, **resolve_kwargs)[0]
 
         # IsaacLab paths may use ``.*`` regex or ``{ENV_REGEX_NS}`` placeholder; ovphysx
         # ``create_tensor_binding`` expects fnmatch globs.
@@ -1055,7 +1055,7 @@ class RigidObject(BaseRigidObject):
 
         # create buffers
         self._create_buffers()
-        self._configure_velocity_writes(root_prim.GetStage())
+        self._configure_velocity_writes()
         # process configuration
         self._process_cfg()
         # update the rigid body data
@@ -1063,40 +1063,9 @@ class RigidObject(BaseRigidObject):
         # Let the rigid object data know that it is fully instantiated and ready to use.
         self._data.is_primed = True
 
-    def _configure_velocity_writes(self, stage: Usd.Stage) -> None:
-        """Read kinematic flags in binding order, including replicas with no authored USD prim."""
-        plan = self._backend_manager._sim.get_clone_plan()
-        replica_flags = {}
-        if plan is not None:
-            # Native OVPhysX clones share an authored prototype. Resolve each prototype once,
-            # since different variants of a single asset may have different rigid body flags.
-            roots = cloner.path.get_asset_prototype_paths(plan)
-            templates, starts, worlds, offsets = cloner.path.get_world_prototype_asset_templates(
-                plan, include_world_indices=True
-            )
-            for group in range(1, len(starts) - 1):
-                for index in range(starts[group], starts[group + 1]):
-                    match = cloner.path.match(self._binding_pattern, templates[index])
-                    if match is None:
-                        continue
-                    root = roots[plan.topology.world_prototypes[index]]
-                    if root is None:
-                        continue
-                    source = stage.GetPrimAtPath(root + match.suffix)
-                    if source:
-                        dynamic = not UsdPhysics.RigidBodyAPI(source).GetKinematicEnabledAttr().Get()
-                        for world in worlds[offsets[group] : offsets[group + 1]]:
-                            replica_flags[templates[index].format(world) + match.suffix] = dynamic
-
-        def is_dynamic(path: str) -> bool:
-            prim = stage.GetPrimAtPath(path)
-            if prim:
-                return not UsdPhysics.RigidBodyAPI(prim).GetKinematicEnabledAttr().Get()
-            if path not in replica_flags:
-                raise RuntimeError(f"Could not resolve the USD source of OVPhysX rigid body {path!r}.")
-            return replica_flags[path]
-
-        dynamic = np.array([is_dynamic(path) for path in self._root_view.prim_paths], dtype=bool)
+    def _configure_velocity_writes(self) -> None:
+        """Allocate selection buffers only for mixed kinematic and dynamic bindings."""
+        dynamic = self._backend_manager._dynamic_body_flags(self._root_view.prim_paths)
         self._is_kinematic = not dynamic.any()
         if not self._is_kinematic and not dynamic.all():
             self._dynamic_mask = wp.array(dynamic, dtype=wp.bool, device=self._device)
@@ -1128,6 +1097,7 @@ class RigidObject(BaseRigidObject):
         B = 1  # rigid object always has a single body
         device = self._device
 
+        self._is_kinematic = False
         self._dynamic_mask: wp.array | None = None
 
         # constants
