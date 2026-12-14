@@ -3,6 +3,40 @@ Changelog
 
 .. towncrier release notes start
 
+24.0.0 (2026-12-14)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added support for Isaac Sim surface-gripper prims to :class:`~isaaclab_newton.assets.SurfaceGripper`. A ``prim_path``
+  that selects one places a cup at each of its attachment points and keeps those joints out of the Newton import.
+  The cups share the tool's seal gains, so a tool holds and stays stable the same way with any number of cups.
+* Added :meth:`~isaaclab_newton.physics.NewtonManager.register_import_exclusion` to keep an owner's prims out of the
+  Newton import.
+* Added :class:`~isaaclab_newton.sim.schemas.NewtonJointCfg` to set the stiffness and damping of Newton joint limits.
+
+Changed
+^^^^^^^
+
+* Deferred binding Newton step arguments until graph capture, avoiding temporary callables on replay.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed Kit-specific relaxed capture from Newton. CUDA graphs use Warp's thread-local capture mode.
+  Omit the ``relaxed_capture`` argument to ``NewtonBackend.init_solver()`` and the ``relaxed`` argument
+  to ``newton_backend.capture_graph()``.
+* **Breaking:** Removed ``NewtonManager.is_fabric_enabled()``. Newton does not use Fabric.
+* Removed the CUDA error drain at simulation startup and the garbage collection pause during graph capture.
+  Warp 1.20 retains parent graph allocations released inside conditional capture until the owning graph is destroyed.
+
+Fixed
+^^^^^
+
+* Fixed effort-only actuator commands overwriting position targets on articulations with ball joints.
+
+
 23.0.1 (2026-12-13)
 ~~~~~~~~~~~~~~~~~~~
 

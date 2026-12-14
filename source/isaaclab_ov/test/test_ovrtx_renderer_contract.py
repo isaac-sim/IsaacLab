@@ -52,13 +52,14 @@ if not _MISSING_MODULES:
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
     from isaaclab_ov.renderers.ovrtx_renderer import (  # noqa: E402
         _DISABLE_LINUX_CUDA_CPU_SYNC_ENV,
-        _MAX_ENVS_PER_RENDER_PRODUCT_ENV,
+        _MAX_CAMERAS_PER_RENDER_PRODUCT_ENV,
+        _MAX_LIDARS_PER_RENDER_PRODUCT_ENV,
         OVRTXBackend,
         OVRTXCameraRenderData,
         OVRTXRenderer,
         _AsyncWriteBuffers,
         _gpu_side_render_var_sync_enabled,
-        _max_envs_per_render_product,
+        _parse_max_envs_per_render_product,
     )
 else:
     OVRTXCameraRenderData = None
@@ -66,9 +67,10 @@ else:
     OVRTXRendererCfg = None
     ovrtx_renderer_module = None
     _DISABLE_LINUX_CUDA_CPU_SYNC_ENV = None
-    _MAX_ENVS_PER_RENDER_PRODUCT_ENV = None
+    _MAX_CAMERAS_PER_RENDER_PRODUCT_ENV = None
+    _MAX_LIDARS_PER_RENDER_PRODUCT_ENV = None
     _gpu_side_render_var_sync_enabled = None
-    _max_envs_per_render_product = None
+    _parse_max_envs_per_render_product = None
 
 _SPAWN = PinholeCameraCfg(
     focal_length=24.0,
@@ -184,6 +186,7 @@ def _simulation_registry(monkeypatch):
         "ISAAC_LAB_OVRTX_USE_OVSTAGE",
         "ISAAC_LAB_SHARE_OVSTAGE",
         "ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT",
+        "ISAAC_LAB_OVRTX_MAX_LIDARS_PER_RENDER_PRODUCT",
     ):
         monkeypatch.delenv(name, raising=False)
     registry = []
@@ -548,8 +551,10 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
     cfg = OVRTXLidarCfg(
         prim_path="/Lidar", update_period=0.1, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
     )
+    renderer._sim.stage.DefinePrim(cfg.prim_path)
     lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
     other = replace(cfg, prim_path="/OtherLidar", update_period=0.2)
+    renderer._sim.stage.DefinePrim(other.prim_path)
     renderer.create_lidar_render_data(other, [other.prim_path], 1)
     native = renderer.backend.renderer
     native.step.return_value = {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
@@ -563,13 +568,27 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
     data = LidarData(1, 1, "cpu")
     env_mask = wp.ones(1, dtype=wp.bool, device="cpu")
     renderer.render_lidar(lidar, data, env_mask=env_mask)
-    native.step.assert_called_with(render_products={lidar.render_product_path}, delta_time=0.1)
+    native.step.assert_called_with(render_products=set(lidar.render_product_paths), delta_time=0.1)
     publish.assert_called_once_with(lidar, native.step.return_value, data, env_mask=env_mask)
 
 
 def test_lidar_output_readback(monkeypatch):
     """Test the lidar output readback - OVRTXRenderer._publish_lidar_output."""
     from isaaclab.sensors import LidarData
+
+    class _OpenedCloud:
+        """Mapped stand-in whose token is the render variable the test supplied."""
+
+        def __init__(self, token):
+            self.token = token
+
+        def __contains__(self, key):
+            return key == "Coordinates"
+
+        def __getitem__(self, key):
+            if key != "Coordinates":
+                raise KeyError(key)
+            return types.SimpleNamespace(shape=(1, 3))
 
     def new_lidar_data():
         lidar_data = LidarData(1, 1, "cpu")
@@ -578,19 +597,34 @@ def test_lidar_output_readback(monkeypatch):
         lidar_data.valid.torch.fill_(True)
         return lidar_data
 
-    def copy(point_cloud, _lidar_data, _device, *, env_mask):
+    @contextlib.contextmanager
+    def open_cloud(point_cloud, _device):
         if point_cloud == "incomplete":
             raise RuntimeError(
                 "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV 'PointCloud'"
             )
-        if point_cloud == "other-map-failure":
+        if point_cloud in ("other-map-failure", "bad"):
             raise RuntimeError("Failed to map output: something else")
-        copied.append(point_cloud)
+        yield _OpenedCloud(point_cloud)
+
+    def copy_cloud(mapped, points, intensity, valid, *, env_mask, skip_leading_tile=False):
+        copied.append(mapped.token)
+        if not isinstance(mapped.token, (int, float)):
+            return
+        due = wp.to_torch(env_mask).reshape(-1).to(dtype=torch.bool)
+        if due.shape[0] != points.shape[0]:
+            raise RuntimeError(f"env_mask length {due.shape[0]} does not match the {points.shape[0]} destination rows.")
+        value = float(mapped.token)
+        points[due] = value
+        intensity[due] = value
+        valid[due] = True
 
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    monkeypatch.setattr(renderer, "_copy_mapped_lidar_point_cloud", copy)
+    monkeypatch.setattr(renderer, "_map_lidar_point_cloud", open_cloud)
+    monkeypatch.setattr(ovrtx_renderer_module, "copy_tiled_point_cloud", copy_cloud)
 
-    lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", 0.1, ["/Lidar"])
+    lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", 0.1, ["/Lidar"], 1)
+    (product_path,) = lidar.render_product_paths
     env_mask = wp.ones(1, dtype=wp.bool, device="cpu")
     copied = []
 
@@ -603,7 +637,7 @@ def test_lidar_output_readback(monkeypatch):
         types.SimpleNamespace(end_time=0.2, render_vars={lidar.point_cloud_path: "middle"}),
         types.SimpleNamespace(end_time=0.1, render_vars={lidar.point_cloud_path: "oldest"}),
     ]
-    products = {lidar.render_product_path: types.SimpleNamespace(frames=frames)}
+    products = {product_path: types.SimpleNamespace(frames=frames)}
     renderer._publish_lidar_output(lidar, products, new_lidar_data(), env_mask=env_mask)
     assert copied == ["newest"]
 
@@ -636,7 +670,7 @@ def test_lidar_output_readback(monkeypatch):
     # If the lidar product is empty, the previous returns stay in place.
     lidar_data = new_lidar_data()
     renderer._publish_lidar_output(
-        lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, lidar_data, env_mask=env_mask
+        lidar, {product_path: types.SimpleNamespace(frames=[])}, lidar_data, env_mask=env_mask
     )
     assert copied == []
     assert lidar_data.points.torch.eq(1).all()
@@ -644,9 +678,7 @@ def test_lidar_output_readback(monkeypatch):
     assert lidar_data.valid.torch.all()
 
     # If the point cloud is missing in the lidar frames , an error is raised.
-    missing = {
-        lidar.render_product_path: types.SimpleNamespace(frames=[types.SimpleNamespace(end_time=0.1, render_vars={})])
-    }
+    missing = {product_path: types.SimpleNamespace(frames=[types.SimpleNamespace(end_time=0.1, render_vars={})])}
     with pytest.raises(KeyError):
         renderer._publish_lidar_output(lidar, missing, new_lidar_data(), env_mask=env_mask)
 
@@ -659,7 +691,7 @@ def test_lidar_output_readback(monkeypatch):
     ]
     copied.clear()
     renderer._publish_lidar_output(
-        lidar, {lidar.render_product_path: types.SimpleNamespace(frames=unordered)}, new_lidar_data(), env_mask=env_mask
+        lidar, {product_path: types.SimpleNamespace(frames=unordered)}, new_lidar_data(), env_mask=env_mask
     )
     assert copied == ["newest"]
 
@@ -668,21 +700,75 @@ def test_lidar_output_readback(monkeypatch):
     lidar_data = new_lidar_data()
     with pytest.raises(RuntimeError, match="Failed to get render data for AOV"):
         renderer._publish_lidar_output(
-            lidar, {lidar.render_product_path: types.SimpleNamespace(frames=unordered)}, lidar_data, env_mask=env_mask
+            lidar, {product_path: types.SimpleNamespace(frames=unordered)}, lidar_data, env_mask=env_mask
         )
     assert copied == []
     assert lidar_data.points.torch.eq(1).all()
 
     lidar_data = new_lidar_data()
     renderer._publish_lidar_output(
-        lidar, {lidar.render_product_path: types.SimpleNamespace(frames=[])}, lidar_data, env_mask=env_mask
+        lidar, {product_path: types.SimpleNamespace(frames=[])}, lidar_data, env_mask=env_mask
     )
     assert copied == []
     assert lidar_data.points.torch.eq(1).all()
 
+    # Several products are copied only after every product has a frame, in environment order.
+    # A budget of 3 tiles puts 3 environments in the first product and 1 in the next.
+    split = ovrtx_renderer_module.OVRTXLidarRenderData("SplitLidar", 0.1, ["/L0", "/L1", "/L2", "/L3"], 3)
+    first, second = split.render_product_paths
 
-@pytest.mark.parametrize("missing", ["product", "renderer", "backend"])
-def test_lidar_capture_fails_when_unavailable(monkeypatch, missing):
+    ordered = LidarData(4, 1, "cpu")
+    ordered.points.torch.fill_(1.0)
+    ordered.intensity.torch.fill_(1.0)
+    ordered.valid.torch.fill_(True)
+
+    def frame(value):
+        render_vars = {split.point_cloud_path: value}
+        return types.SimpleNamespace(frames=[types.SimpleNamespace(end_time=1.0, render_vars=render_vars)])
+
+    split_products = {first: frame(3.0), second: frame(5.0)}
+    split_mask = wp.ones(4, dtype=wp.bool, device="cpu")
+    renderer._publish_lidar_output(split, split_products, ordered, env_mask=split_mask)
+    assert ordered.points.torch[:3].eq(3).all()
+    assert ordered.points.torch[3:].eq(5).all()
+    assert ordered.intensity.torch[:3].eq(3).all()
+    assert ordered.valid.torch[3:].all()
+
+    # A masked row keeps the previous return. The other row of that product still updates.
+    partial = LidarData(4, 1, "cpu")
+    partial.points.torch.fill_(1.0)
+    partial.intensity.torch.fill_(1.0)
+    partial.valid.torch.fill_(True)
+    partial_mask = wp.array([True, False, True, True], dtype=wp.bool, device="cpu")
+    renderer._publish_lidar_output(split, split_products, partial, env_mask=partial_mask)
+    assert partial.points.torch[0].eq(3).all()
+    assert partial.points.torch[1].eq(1).all()
+    assert partial.intensity.torch[1].eq(1).all()
+    assert partial.valid.torch[1].all()
+    assert partial.points.torch[2].eq(3).all()
+    assert partial.points.torch[3].eq(5).all()
+
+    # A product with no frame, or a map error on a later product, leaves every previous return in place.
+    unchanged = LidarData(4, 1, "cpu")
+    unchanged.points.torch.fill_(1.0)
+    unchanged.intensity.torch.fill_(1.0)
+    unchanged.valid.torch.fill_(True)
+    empty_second = {first: split_products[first], second: types.SimpleNamespace(frames=[])}
+    renderer._publish_lidar_output(split, empty_second, unchanged, env_mask=split_mask)
+    assert unchanged.points.torch.eq(1).all()
+    bad_second = {first: split_products[first], second: frame("bad")}
+    with pytest.raises(RuntimeError, match="something else"):
+        renderer._publish_lidar_output(split, bad_second, unchanged, env_mask=split_mask)
+    assert unchanged.points.torch.eq(1).all()
+    assert unchanged.intensity.torch.eq(1).all()
+    assert unchanged.valid.torch.all()
+
+
+@pytest.mark.parametrize(
+    ("missing", "message"),
+    [("product", "not registered"), ("renderer", "unavailable"), ("backend", "unavailable")],
+)
+def test_lidar_capture_fails_when_unavailable(monkeypatch, missing, message):
     from isaaclab_ov.renderers import OVRTXLidarCfg
 
     from isaaclab.sensors import LidarData
@@ -691,6 +777,7 @@ def test_lidar_capture_fails_when_unavailable(monkeypatch, missing):
     cfg = OVRTXLidarCfg(
         prim_path="/Lidar", update_period=0.1, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
     )
+    renderer._sim.stage.DefinePrim(cfg.prim_path)
     lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
     if missing == "product":
         renderer.cleanup_lidar(lidar)
@@ -699,8 +786,393 @@ def test_lidar_capture_fails_when_unavailable(monkeypatch, missing):
     else:
         renderer.backend = None
 
-    with pytest.raises(RuntimeError, match=lidar.render_product_path):
+    with pytest.raises(RuntimeError, match=message):
         renderer.render_lidar(lidar, LidarData(1, 1, "cpu"), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
+
+
+def _lidar_cfg(prim_path: str):
+    from isaaclab_ov.renderers import OVRTXLidarCfg
+
+    return OVRTXLidarCfg(
+        prim_path=prim_path, update_period=0.1, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
+    )
+
+
+def _register_lidar(renderer, prim_path: str, num_envs: int):
+    paths = [f"{prim_path}_{index}" for index in range(num_envs)]
+    renderer._sim.stage.DefinePrim(paths[0])
+    return renderer.create_lidar_render_data(_lidar_cfg(prim_path), paths, num_envs)
+
+
+def _lidar_camera_lists(renderer, scope: str) -> list[list[str]]:
+    """Return camera relationships written for one lidar scope, in product order."""
+    prefix = f"/{scope}/"
+    return [
+        call.kwargs["tensors"][0]
+        for call in renderer.backend.renderer.write_array_attribute.call_args_list
+        if call.kwargs.get("attribute_name") == "camera" and str(call.kwargs["prim_paths"][0]).startswith(prefix)
+    ]
+
+
+def _assert_lidar_product_layout(renderer, lidar, paths: list[str], group_sizes: list[int], max_tiles: int) -> None:
+    """Require one lidar's products to match ``group_sizes`` and fill ``max_tiles`` cameras.
+
+    The first product's cameras are its environments. Each later product prepends the source lidar.
+    Every product except the last has exactly ``max_tiles`` cameras. The last product may be shorter.
+
+    Args:
+        renderer: Renderer whose camera relationships were written for ``lidar``.
+        lidar: Lidar render data under test.
+        paths: Lidar prim paths in environment order.
+        group_sizes: Environment count of each product, in product order.
+        max_tiles: Camera count of every product except a shorter final remainder.
+    """
+    products = lidar.products
+    assert [product.num_envs for product in products] == group_sizes
+
+    camera_lists = _lidar_camera_lists(renderer, lidar.render_scope_name)
+    offset = 0
+    for index, (product, camera_list) in enumerate(zip(products, camera_lists, strict=True)):
+        # The first product's environments already start with the source lidar. Later products prepend it.
+        if index == 0:
+            expected_cameras = paths[offset : offset + product.num_envs]
+        else:
+            expected_cameras = [paths[0], *paths[offset : offset + product.num_envs]]
+        assert camera_list == expected_cameras
+
+        num_cameras = len(camera_list)
+        if index < len(products) - 1:
+            assert num_cameras == max_tiles, f"Render product {index} has {num_cameras} cameras: {camera_list}"
+        else:
+            assert num_cameras <= max_tiles, f"Render product {index} has {num_cameras} cameras: {camera_list}"
+        offset += product.num_envs
+
+
+def _mapped_cartesian_lidar_cloud(tile_markers: list[float], num_rays: int):
+    """Return a dense Cartesian cloud with one identifiable tile per marker.
+
+    Tile ``i`` stores ``tile_markers[i]`` in X and in intensity. Y is the ray index, so a one-ray shift
+    cannot alias a whole tile.
+
+    Args:
+        tile_markers: Value of each tile, in tile order.
+        num_rays: Point slots in every tile.
+    """
+    num_tiles = len(tile_markers)
+    count = num_tiles * num_rays
+
+    coordinates = np.zeros((count, 3), dtype=np.float32)
+    coordinates[:, 0] = np.repeat(np.asarray(tile_markers, dtype=np.float32), num_rays)
+    coordinates[:, 1] = np.tile(np.arange(num_rays, dtype=np.float32), num_tiles)
+
+    class MappedCloud(dict):
+        def __init__(self):
+            super().__init__(
+                Coordinates=coordinates,
+                Flags=np.full(count, 0x40, dtype=np.int32),
+                Intensity=coordinates[:, 0].copy(),
+            )
+            self.params = {
+                "coordsType": np.array([0], dtype=np.int32),
+                "tileStridePoints": np.array([num_rays], dtype=np.int32),
+                "tileCount": np.array([num_tiles], dtype=np.int32),
+            }
+
+    return MappedCloud()
+
+
+def _assert_repeated_source_tile_is_dropped(renderer, lidar_render_data) -> None:
+    """Later products publish each environment's returns and omit the prepended source tile.
+
+    The first product's tiles are its environments. Each later product starts with a source tile whose
+    marker is not an environment return. Dropping a different tile of the same length would move every
+    environment in that product onto the previous tile.
+
+    Args:
+        renderer: Renderer that publishes ``lidar``.
+        lidar_render_data: Split lidar whose camera lists already include the repeated source tile.
+    """
+    from isaaclab.sensors import LidarData
+
+    num_rays = 2
+    source_marker = -1.0
+    num_envs = sum(product.num_envs for product in lidar_render_data.products)
+
+    def cloud_for(product):
+        # camera_targets prepends the source lidar on every product after the first.
+        leading = len(lidar_render_data.camera_targets(product)) - product.num_envs
+        markers = [source_marker] * leading
+        markers.extend(float(index) for index in range(product.env_offset, product.env_offset + product.num_envs))
+        return _mapped_cartesian_lidar_cloud(markers, num_rays)
+
+    products = {
+        product.path: types.SimpleNamespace(
+            frames=[
+                types.SimpleNamespace(
+                    end_time=1.0,
+                    render_vars={lidar_render_data.point_cloud_path: cloud_for(product)},
+                )
+            ]
+        )
+        for product in lidar_render_data.products
+    }
+
+    @contextlib.contextmanager
+    def open_cloud(point_cloud, _device):
+        yield point_cloud
+
+    lidar_data = LidarData(num_envs, num_rays, "cpu")
+    env_mask = wp.ones(num_envs, dtype=wp.bool, device="cpu")
+    original_map = renderer._map_lidar_point_cloud
+    renderer._map_lidar_point_cloud = open_cloud
+    try:
+        renderer._publish_lidar_output(lidar_render_data, products, lidar_data, env_mask=env_mask)
+    finally:
+        renderer._map_lidar_point_cloud = original_map
+
+    # Environment i must keep marker i. A same-length slice that drops another tile writes the
+    # source marker or the previous environment into these rows.
+    points = lidar_data.points.torch
+    intensity = lidar_data.intensity.torch
+    ray_index = torch.arange(num_rays, dtype=points.dtype)
+    for env_index in range(num_envs):
+        expected = torch.zeros((num_rays, 3), dtype=points.dtype)
+        expected[:, 0] = float(env_index)
+        expected[:, 1] = ray_index
+
+        torch.testing.assert_close(points[env_index], expected)
+        torch.testing.assert_close(intensity[env_index], expected[:, 0])
+
+    assert lidar_data.valid.torch.all()
+
+
+def _install_lidar_step(renderer, fail: Callable[[set[str], float], bool], message: str):
+    """Record each lidar step and fail when ``fail`` says so."""
+    submissions = []
+
+    def step(*args, **kwargs):
+        products = set(kwargs["render_products"])
+        submissions.append((kwargs["delta_time"], products))
+        if fail(products, kwargs["delta_time"]):
+            raise RuntimeError(message)
+        return {path: types.SimpleNamespace(frames=[]) for path in products}
+
+    # backend.renderer is a MagicMock. side_effect runs this function on each step call
+    # instead of returning another mock.
+    renderer.backend.renderer.step.side_effect = step
+    return submissions
+
+
+def _assert_lidar_capture_submits_every_product(renderer, lidar_render_data) -> None:
+    """A capture submits every product of one lidar, and a failed frame leaves that layout in place.
+
+    The step fails before any point cloud is published. Submitting only the first product would leave the
+    later environments unrendered, and a smaller split would replace ``render_product_paths``.
+
+    Args:
+        renderer: Renderer that captures ``lidar_render_data``.
+        lidar_render_data: Split lidar whose products are already registered.
+    """
+    from isaaclab.sensors import LidarData
+
+    lidar_layout = lidar_render_data.render_product_paths
+    num_envs = sum(product.num_envs for product in lidar_render_data.products)
+    lidar_data = LidarData(num_envs, 1, "cpu")
+    env_mask = wp.ones(num_envs, dtype=wp.bool, device="cpu")
+    message = "renderer failed to produce a frame"
+    submissions = _install_lidar_step(renderer, lambda products, delta_time: True, message)
+
+    with pytest.raises(RuntimeError, match=message):
+        renderer.render_lidar(lidar_render_data, lidar_data, env_mask=env_mask)
+
+    assert submissions == [(lidar_render_data.sample_dt, set(lidar_layout))]
+    assert lidar_render_data.render_product_paths == lidar_layout
+
+
+def _author_lidar_scan(
+    stage,
+    prim_path: str,
+    return_processing_mode: str,
+    valid_start_azimuth_deg: float,
+    valid_end_azimuth_deg: float,
+    rot_pattern_firing_res_deg: float,
+    max_returns: int,
+) -> None:
+    """Author a one-channel rotary scan on ``prim_path``.
+
+    Writes the rotary azimuth window and firing step as ``validStartAzimuthDeg``, ``validEndAzimuthDeg``,
+    and ``rotPatternFiringResDeg``.
+
+    Args:
+        stage: USD stage that receives the prim.
+        prim_path: Prim path to define.
+        return_processing_mode: Return processing mode.
+        valid_start_azimuth_deg: Start of the rotary azimuth window, in degrees.
+        valid_end_azimuth_deg: End of the rotary azimuth window, in degrees.
+        rot_pattern_firing_res_deg: Azimuth step between rotary firings, in degrees.
+        max_returns: Echoes stored for each firing.
+    """
+    from isaaclab_ov.renderers.ovrtx_compat import uses_ovrtx_08
+
+    from pxr import Sdf, Vt
+
+    prefix = "omni:sensor:lidar:generic:wpm" if uses_ovrtx_08() else "omni:sensor:LidarWpm"
+    subsampling = "tiledSubsampling" if uses_ovrtx_08() else "tiledSubSampling"
+    prim = stage.DefinePrim(prim_path)
+    prim.CreateAttribute(f"{prefix}:returnProcessingMode", Sdf.ValueTypeNames.Token).Set(return_processing_mode)
+    prim.CreateAttribute(f"{prefix}:scanType", Sdf.ValueTypeNames.Token).Set("rotary")
+    prim.CreateAttribute(f"{prefix}:maxReturns", Sdf.ValueTypeNames.UInt).Set(max_returns)
+    prim.CreateAttribute(f"{prefix}:validStartAzimuthDeg", Sdf.ValueTypeNames.Float).Set(valid_start_azimuth_deg)
+    prim.CreateAttribute(f"{prefix}:validEndAzimuthDeg", Sdf.ValueTypeNames.Float).Set(valid_end_azimuth_deg)
+    prim.CreateAttribute(f"{prefix}:rotPatternFiringResDeg", Sdf.ValueTypeNames.Float).Set(rot_pattern_firing_res_deg)
+    prim.CreateAttribute(f"{prefix}:firingPattern:p001:azimuthDeg", Sdf.ValueTypeNames.FloatArray).Set(
+        Vt.FloatArray([0.0])
+    )
+    prim.CreateAttribute(f"{prefix}:{subsampling}", Sdf.ValueTypeNames.UInt).Set(1)
+
+
+@pytest.mark.parametrize("return_processing_mode", ["directDetector", "directMaterial"])
+def test_ovrtx_lidar_direct_return_modes(monkeypatch, caplog, return_processing_mode):
+    """Direct return modes split on an 80-byte record, and a capture submits every product of that lidar.
+
+    A later product drops the repeated source tile. A failed frame keeps the layout.
+    """
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer._needs_transform_initialization = False
+
+    cfg = _lidar_cfg("/World/Lidar")
+    paths = [f"/World/Lidar_{index}" for index in range(8)]
+    _author_lidar_scan(
+        renderer._sim.stage,
+        paths[0],
+        return_processing_mode,
+        valid_start_azimuth_deg=0.0,
+        valid_end_azimuth_deg=7_500_000.0,
+        rot_pattern_firing_res_deg=1.0,
+        max_returns=2,
+    )
+
+    # 7_500_000 firings with 2 echoes are 15_000_000 records at 80 bytes.
+    # (2**32 - 1) // (7_500_000 * 2 * 80) is 3, so one product holds at most 3 lidar tiles.
+    # The first product uses those tiles for environments. Each later product has to reserve one tile
+    # for the source lidar to workaround an ovrtx bug (NVBUG-7220107), so it holds at most 2 envs.
+    # Therefore, 8 environments become 4 products: 3, 2, 2, and 1.
+    with caplog.at_level(logging.WARNING):
+        lidar_render_data = renderer.create_lidar_render_data(cfg, paths, 8)
+
+    assert any(
+        record.levelno == logging.WARNING
+        and "/World/Lidar" in record.getMessage()
+        and "at most 3" in record.getMessage()
+        for record in caplog.records
+    )
+
+    _assert_lidar_product_layout(renderer, lidar_render_data, paths, [3, 2, 2, 1], max_tiles=3)
+    _assert_repeated_source_tile_is_dropped(renderer, lidar_render_data)
+    _assert_lidar_capture_submits_every_product(renderer, lidar_render_data)
+
+
+def test_ovrtx_lidar_waveform_return_mode(monkeypatch, caplog):
+    """The default budget drops the repeated source tile, and a capture submits every product of that lidar.
+
+    A failed frame keeps the layout and does not select a smaller split.
+    """
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer._needs_transform_initialization = False
+
+    cfg = _lidar_cfg("/World/Lidar")
+
+    paths = [f"/World/Lidar_{index}" for index in range(8)]
+
+    _author_lidar_scan(
+        renderer._sim.stage,
+        paths[0],
+        "waveform",
+        valid_start_azimuth_deg=0.0,
+        valid_end_azimuth_deg=600_000.0,
+        rot_pattern_firing_res_deg=1.0,
+        max_returns=1,
+    )
+
+    # Waveform limits each tile by the histogram: 600_000 receivers * 16 bins * 128 bytes
+    # = 1_228_800_000 bytes. The 80-byte echo buffer is 48_000_000 bytes and is smaller.
+    # (2**32 - 1) // 1_228_800_000 is 3, so one product holds at most 3 lidar tiles.
+    # The first product uses those tiles for environments. Each later product has to reserve one tile
+    # for the source lidar to workaround an ovrtx bug (NVBUG-7220107), so it holds at most 2 envs.
+    # Therefore, 8 environments become 4 products: 3, 2, 2, and 1.
+    with caplog.at_level(logging.WARNING):
+        lidar_render_data = renderer.create_lidar_render_data(cfg, paths, 8)
+
+    assert any(
+        record.levelno == logging.WARNING
+        and "/World/Lidar" in record.getMessage()
+        and "at most 3" in record.getMessage()
+        for record in caplog.records
+    )
+
+    _assert_lidar_product_layout(renderer, lidar_render_data, paths, [3, 2, 2, 1], max_tiles=3)
+    _assert_repeated_source_tile_is_dropped(renderer, lidar_render_data)
+    _assert_lidar_capture_submits_every_product(renderer, lidar_render_data)
+
+
+def test_ovrtx_lidar_huge_tile(monkeypatch):
+    """A tile larger than the storage buffer leaves no room to reserve the source lidar."""
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer._needs_transform_initialization = False
+
+    # One environment already exceeds 4 GiB: (2**21 + 1) * 16 * 128 bytes > 4 GiB,
+    # so a split cannot reserve the source lidar.
+    huge = _lidar_cfg("/World/Huge")
+    _author_lidar_scan(
+        renderer._sim.stage,
+        "/World/Huge_0",
+        "waveform",
+        valid_start_azimuth_deg=0.0,
+        valid_end_azimuth_deg=(2**21) + 1,
+        rot_pattern_firing_res_deg=1.0,
+        max_returns=1,
+    )
+
+    with pytest.raises(RuntimeError, match="A group below 2 cannot reserve the source lidar"):
+        renderer.create_lidar_render_data(huge, ["/World/Huge_0", "/World/Huge_1"], 2)
+
+
+@pytest.mark.parametrize(
+    ("value", "groups"),
+    [("2", [2, 1, 1, 1, 1, 1, 1]), ("5", [5, 3]), ("all", [8])],
+    ids=["integer", "above-budget", "all"],
+)
+def test_ovrtx_lidar_tile_override(monkeypatch, caplog, value, groups):
+    """An integer is the tile count, including a count above the byte budget. all keeps one product."""
+    monkeypatch.setenv(_MAX_LIDARS_PER_RENDER_PRODUCT_ENV, value)
+
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer._needs_transform_initialization = False
+
+    paths = [f"/World/Lidar_{index}" for index in range(8)]
+
+    _author_lidar_scan(
+        renderer._sim.stage,
+        paths[0],
+        "waveform",
+        valid_start_azimuth_deg=0.0,
+        valid_end_azimuth_deg=600_000.0,
+        rot_pattern_firing_res_deg=1.0,
+        max_returns=1,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        lidar_render_data = renderer.create_lidar_render_data(_lidar_cfg("/World/Lidar"), paths, 8)
+
+    assert not any(
+        record.levelno == logging.WARNING and "/World/Lidar" in record.getMessage() and "at most" in record.getMessage()
+        for record in caplog.records
+    )
+
+    # The override replaces the 3-tile byte budget. all keeps every environment in one product.
+    num_envs = len(paths)
+    max_tiles = num_envs if value == "all" else min(num_envs, int(value))
+    _assert_lidar_product_layout(renderer, lidar_render_data, paths, groups, max_tiles)
 
 
 def test_ovrtx_render_batch_empty_sequence_does_not_require_initialized_backend():
@@ -765,29 +1237,44 @@ def test_ovrtx_failed_frame_error_names_the_render_product_split(mode, failed_fr
 
 
 @pytest.mark.parametrize(
-    "value, expected",
+    "env_var",
+    [_MAX_CAMERAS_PER_RENDER_PRODUCT_ENV, _MAX_LIDARS_PER_RENDER_PRODUCT_ENV],
+    ids=["cameras", "lidars"],
+)
+@pytest.mark.parametrize(
+    ("value", "expected"),
     [(None, "auto"), ("", "auto"), ("auto", "auto"), ("all", "all"), ("3", 3)],
     ids=["unset", "empty", "auto", "all", "integer"],
 )
-def test_ovrtx_max_envs_per_render_product_reads_its_environment_variable(monkeypatch, value, expected):
-    """An unset or empty variable gives "auto". Otherwise the variable gives "auto", "all" or an integer >= 1."""
+def test_ovrtx_render_product_cap_reads_its_environment_variable(monkeypatch, env_var, value, expected):
+    """An unset, empty, or auto value gives "auto". Otherwise the value is "all" or an integer >= 1."""
     if value is not None:
-        monkeypatch.setenv(_MAX_ENVS_PER_RENDER_PRODUCT_ENV, value)
-    assert _max_envs_per_render_product() == expected
+        monkeypatch.setenv(env_var, value)
+    assert _parse_max_envs_per_render_product(env_var) == expected
 
 
-def test_ovrtx_max_envs_per_render_product_rejects_another_value(monkeypatch):
-    """A value such as 0 is a configuration error, not a silent fallback to the default."""
-    monkeypatch.setenv(_MAX_ENVS_PER_RENDER_PRODUCT_ENV, "0")
-    expected = "ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT.*Expected auto, all or an integer >= 1"
-    with pytest.raises(ValueError, match=expected):
-        _max_envs_per_render_product()
+@pytest.mark.parametrize(
+    "env_var",
+    [_MAX_CAMERAS_PER_RENDER_PRODUCT_ENV, _MAX_LIDARS_PER_RENDER_PRODUCT_ENV],
+    ids=["cameras", "lidars"],
+)
+@pytest.mark.parametrize("value", ["0", "half"])
+def test_ovrtx_render_product_cap_rejects_another_value(monkeypatch, env_var, value):
+    """A value such as 0 or half is a configuration error, not a silent fallback to the default."""
+    monkeypatch.setenv(env_var, value)
+    with pytest.raises(ValueError, match=f"{env_var}.*Expected auto, all or an integer >= 1"):
+        _parse_max_envs_per_render_product(env_var)
 
 
-def test_ovrtx_renderer_rejects_a_wrong_max_envs_per_render_product_at_construction(monkeypatch):
-    """A wrong value of the variable fails before the scene is built, not when the first camera sensor registers."""
-    monkeypatch.setenv(_MAX_ENVS_PER_RENDER_PRODUCT_ENV, "half")
-    with pytest.raises(ValueError, match="ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT.*'half'"):
+@pytest.mark.parametrize(
+    "env_var",
+    [_MAX_CAMERAS_PER_RENDER_PRODUCT_ENV, _MAX_LIDARS_PER_RENDER_PRODUCT_ENV],
+    ids=["cameras", "lidars"],
+)
+def test_ovrtx_renderer_rejects_a_wrong_render_product_cap_at_construction(monkeypatch, env_var):
+    """A wrong render-product cap fails before the scene is built, not when the first sensor registers."""
+    monkeypatch.setenv(env_var, "half")
+    with pytest.raises(ValueError, match=f"{env_var}.*'half'"):
         _make_ovrtx_renderer_without_backend()
 
 
@@ -804,7 +1291,7 @@ def _add_search_camera(
 
     The renderer reads the variable once, so the test gives each sensor its own value of ``max_envs``.
     """
-    renderer._max_envs_per_render_product = max_envs
+    renderer._max_cameras_per_render_product = max_envs
     cfg = _make_camera_cfg(["rgb"])
     cfg.prim_path = f"/World/envs/env_.*/{name}"
     cfg.width = cfg.height = width
@@ -1666,7 +2153,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
             # One environment per render product splits the second camera in the asynchronous rows. The test gives
             # each sensor its own value.
             split = asynchronous and index == 1
-            renderer._max_envs_per_render_product = 1 if split else "auto"
+            renderer._max_cameras_per_render_product = 1 if split else "auto"
             spec = CameraRenderSpec(
                 cfg=cfg,
                 device="cuda:0",
@@ -1997,7 +2484,7 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
     def add_camera(data_types, max_envs):
         # One renderer start costs seconds, so the sensors share one renderer and the test gives each sensor its own
         # value.
-        renderer._max_envs_per_render_product = max_envs
+        renderer._max_cameras_per_render_product = max_envs
         camera_cfg = _make_camera_cfg(data_types)
         camera_cfg.height = camera_cfg.width = _SPLIT_IMAGE_SIZE
         paths = tuple(env_template.format(i) + f"/cam{len(cameras)}" for i in range(1 if use_ovstage else num_envs))
@@ -2473,7 +2960,7 @@ def test_ovrtx_process_frame_writes_each_render_product_into_its_environment_ran
     )
     monkeypatch.setattr(renderer, "_map_render_var_to_dlpack", contextlib.nullcontext)
 
-    renderer._max_envs_per_render_product = 3
+    renderer._max_cameras_per_render_product = 3
     cfg = _make_camera_cfg(["rgba", "depth", "semantic_segmentation"])
     render_data = _register_camera(renderer, CameraRenderSpec(cfg, "cpu", num_envs, tuple(camera_paths), num_envs))
     paths = render_data.render_product_paths
@@ -3113,7 +3600,14 @@ def test_scene_preparation_respects_physics_population_and_camera_transform_mode
 
 @pytest.mark.parametrize(
     ("gpu_side", "cuda_stream", "expected_stream", "consumer_fails"),
-    [(True, 0, 1, False), (True, 99, 99, True), (False, 0, 1, False)],
+    [
+        # GPU-side wait. OVRTX treats CUDA stream 0 as "no sync", so the renderer substitutes 1.
+        (True, 0, 1, False),
+        # A real stream is passed through. Release still runs when the consumer raises.
+        (True, 99, 99, True),
+        # Host wait: map with sync_stream 0, then wait() before the consumer. Release still uses stream 1.
+        (False, 0, 1, False),
+    ],
 )
 def test_ovrtx_lidar_map_orders_the_copy_against_map_release(
     monkeypatch, gpu_side, cuda_stream, expected_stream, consumer_fails
@@ -3130,34 +3624,23 @@ def test_ovrtx_lidar_map_orders_the_copy_against_map_release(
         def unmap(self, *, stream):
             events.append(("release", stream))
 
-        def __contains__(self, key):
-            return key == "Coordinates"
-
-        def __getitem__(self, key):
-            return types.SimpleNamespace(shape=(4, 3))
-
     mapped = _Mapped()
     point_cloud = types.SimpleNamespace(map=MagicMock(return_value=mapped))
     monkeypatch.setattr(ovrtx_renderer_module, "_gpu_side_render_var_sync_enabled", lambda: gpu_side)
 
+    # Stand-in for the point-cloud copy. It only records that the yielded mapping was consumed, or raises.
     def consume(*_args, **_kwargs):
         events.append("consume")
         if consumer_fails:
             raise ValueError("consumer failed")
 
-    monkeypatch.setattr(ovrtx_renderer_module, "copy_tiled_point_cloud", consume)
-
     renderer = _make_ovrtx_renderer_without_backend()
     renderer._warp_device = types.SimpleNamespace(stream=types.SimpleNamespace(cuda_stream=cuda_stream))
-    lidar_data = types.SimpleNamespace(
-        points=types.SimpleNamespace(torch=object()),
-        intensity=types.SimpleNamespace(torch=object()),
-        valid=types.SimpleNamespace(torch=object()),
-    )
+
+    # The consumer error must propagate. The context manager's finally block must still unmap.
     with pytest.raises(ValueError, match="consumer failed") if consumer_fails else contextlib.nullcontext():
-        renderer._copy_mapped_lidar_point_cloud(
-            point_cloud, lidar_data, ovrtx_renderer_module.Device.CUDA, env_mask=object()
-        )
+        with renderer._map_lidar_point_cloud(point_cloud, ovrtx_renderer_module.Device.CUDA) as mapped_cloud:
+            consume(mapped_cloud)
 
     assert point_cloud.map.call_args.kwargs["sync_stream"] == (expected_stream if gpu_side else 0)
     assert events == ([] if gpu_side else ["wait"]) + ["consume", ("release", expected_stream)]

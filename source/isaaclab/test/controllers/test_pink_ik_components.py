@@ -334,3 +334,27 @@ def test_action_gravity_compensation_with_migrated_robot_configs(fixed_base, dis
         assert kwargs["joint_ids"] == [0, 2]
         expected = forces[:, [0, 2]] if fixed_base else forces[:, [6, 8]]
         torch.testing.assert_close(kwargs["target"], expected)
+
+
+def test_action_without_hand_joints_has_no_hand_targets():
+    """An arm-only controller takes no action columns as hand joint targets."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import torch
+
+    from isaaclab.envs.mdp.actions.pink_task_space_actions import PinkInverseKinematicsAction
+
+    actions = torch.zeros(2, 7)
+    action = SimpleNamespace(_raw_actions=torch.zeros_like(actions), _num_frame_tasks=1, pose_dim=7, hand_joint_dim=0)
+    for name in (
+        "_get_base_link_frame_transform",
+        "_extract_controlled_frame_poses",
+        "_transform_poses_to_base_link_frame",
+        "_set_task_targets",
+    ):
+        setattr(action, name, Mock())
+
+    PinkInverseKinematicsAction.process_actions(action, actions)
+
+    assert action._target_hand_joint_positions.shape == (2, 0)

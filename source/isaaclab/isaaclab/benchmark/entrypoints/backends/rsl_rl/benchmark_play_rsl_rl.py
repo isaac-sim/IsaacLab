@@ -254,7 +254,7 @@ def run(argv: list[str]) -> BenchmarkResult:
                 video_path=env_cfg.video_recorders[0].output_dir if args.video else None,
             )
 
-            benchmark.attach_bundle(bundle)
+            bundle = benchmark.attach_bundle(bundle, camera_env=env)
 
             output_paths = benchmark.finalize()
             result = BenchmarkResult(bundle=bundle, output_paths=output_paths)
