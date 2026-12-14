@@ -274,27 +274,16 @@ def save_viz_helper(
     tactile_force_field_dir, tactile_rgb_image_dir = dir_path_list
 
     if tactile_data.tactile_shear_force is not None and tactile_data.tactile_normal_force is not None:
-        # visualize tactile forces
-        tactile_normal_force = tactile_data.tactile_normal_force.view((num_envs, nrows, ncols))
-        tactile_shear_force = tactile_data.tactile_shear_force.view((num_envs, nrows, ncols, 2))
-
-        tactile_image = compute_tactile_shear_image(
-            tactile_normal_force[0, :, :].detach().cpu().numpy(), tactile_shear_force[0, :, :].detach().cpu().numpy()
+        # The nut reaches about 0.73 mN per sample at rest. Use a fixed color scale across pads and frames.
+        normal = tactile_data.tactile_normal_force.view(num_envs, nrows, ncols)[:2].detach().cpu().numpy()
+        shear = tactile_data.tactile_shear_force.view(num_envs, nrows, ncols, 2)[:2].detach().cpu().numpy()
+        images = [
+            compute_tactile_shear_image(normal_force, shear_force, normal_force_threshold=8.0e-4)
+            for normal_force, shear_force in zip(normal, shear, strict=True)
+        ]
+        cv2.imwrite(
+            os.path.join(tactile_force_field_dir, f"{count:04d}.png"), (np.vstack(images) * 255).astype(np.uint8)
         )
-
-        if tactile_normal_force.shape[0] > 1:
-            tactile_image_1 = compute_tactile_shear_image(
-                tactile_normal_force[1, :, :].detach().cpu().numpy(),
-                tactile_shear_force[1, :, :].detach().cpu().numpy(),
-            )
-            combined_image = np.vstack([tactile_image, tactile_image_1])
-            cv2.imwrite(
-                os.path.join(tactile_force_field_dir, f"{count:04d}.png"), (combined_image * 255).astype(np.uint8)
-            )
-        else:
-            cv2.imwrite(
-                os.path.join(tactile_force_field_dir, f"{count:04d}.png"), (tactile_image * 255).astype(np.uint8)
-            )
 
     if tactile_data.tactile_rgb_image is not None:
         tactile_rgb_data = tactile_data.tactile_rgb_image.cpu().numpy()
