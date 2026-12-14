@@ -69,7 +69,13 @@ For a complete list of available options:
 .. figure:: ../_static/overview/sensors/tacsl_demo.jpg
     :align: center
     :figwidth: 100%
-    :alt: TacSL tactile sensor demo showing RGB tactile images and force field visualizations
+    :alt: A four-by-four grid of GelSight sensors, each with a yellow nut on its red pad
+
+    The Newton visualizer shows the 16 environments simulated by OVPhysX.
+    With ``--save_viz``, the example saves tactile RGB images and force field images
+    in separate directories under ``tactile_record/`` by default.
+    The force field arrows show shear. Their color runs from green at zero normal force
+    to red at a magnitude of 0.8 mN per sample. This scale only affects the saved images.
 
 The tactile sensor supports multiple data modalities that provide comprehensive information about contact interactions:
 
