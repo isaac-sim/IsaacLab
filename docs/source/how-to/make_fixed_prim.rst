@@ -147,14 +147,14 @@ and instancing layout. ``fix_root_link`` is consumed on this path regardless of 
           Lab's cartpole does with its rail.
 
    In layouts 2 and 5, the fixed joint's frame on the ``Body`` side must be the identity; PhysX and OVPhysX raise an
-   error otherwise. Move the offset into the joint's world-side frame. In layout 5, setting
+   error otherwise. Move the offset into the joint's world-side frame and author ``Body`` at that frame: PhysX
+   keeps ``Body`` where it is authored, while Newton places it at the frame. In layout 5, setting
    :attr:`~isaaclab.sim.spawners.from_files.UsdFileCfg.fix_root_link` to False is not supported: it logs a warning
    and leaves the joint enabled. To obtain a floating base, author the asset without the world joint, or convert it
    with ``fix_base=False``.
 
    A root joint whose world side is a disabled or kinematic rigid body raises an error on PhysX and OVPhysX: the
-   PhysX parser treats that body as the world, while Newton keeps it in the articulation. Attach the joint to the
-   world itself.
+   PhysX parser treats that body as the world, while Newton loads it as a body. Attach the joint to the world itself.
 
    In layout 3, Newton roots the articulation at the body that is no joint's ``body1``, while the PhysX parser picks
    the link whose longest joint path to the other links is shortest, and on a tie the one with more joints. The two

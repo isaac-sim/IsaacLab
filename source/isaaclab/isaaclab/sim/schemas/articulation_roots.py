@@ -20,7 +20,8 @@ _JOINT_AXES = ("transX", "transY", "transZ", "rotX", "rotY", "rotZ")
 def normalize_spawned_articulation_roots(cfg: ArticulationCfg, prim: Usd.Prim | None, stage: Usd.Stage) -> None:
     """Run :func:`normalize_physx_articulation_roots` once on each prim the asset's spawner authored.
 
-    Every environment copies one of them, so the copies need no pass of their own.
+    A scene copies each of them to every environment afterwards, so its copies need no pass of their own. Outside a
+    scene, the spawner has already copied its prim to every parent the asset's path matches, so each copy gets one.
     """
     from isaaclab.sim.spawners.wrappers import MultiAssetSpawnerCfg, MultiUsdFileCfg  # noqa: PLC0415
     from isaaclab.sim.utils.queries import find_matching_prims  # noqa: PLC0415
@@ -29,9 +30,9 @@ def normalize_spawned_articulation_roots(cfg: ArticulationCfg, prim: Usd.Prim | 
     several = isinstance(spawn, (MultiAssetSpawnerCfg, MultiUsdFileCfg))
     if several and spawn.spawn_paths is not None:
         sources = [stage.GetPrimAtPath(path) for path in spawn.spawn_paths if path is not None]
-    elif spawn is not None and not several:
+    elif spawn is not None and not several and spawn.spawn_path is not None:
         sources = [prim]
-    else:  # no spawner, or several assets spawned outside a scene
+    else:  # no spawner, or a spawner outside a scene
         sources = find_matching_prims(cfg.prim_path, stage=stage)
     for source in sources:
         normalize_physx_articulation_roots(source)
@@ -94,7 +95,7 @@ def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
         if bodies[1 - side] is not None:
             problem = (
                 f"attaches '{bodies[1 - side].GetPath()}' on the world side, a disabled or kinematic body that the"
-                " PhysX parser treats as the world while Newton keeps it as a body. Attach the joint to the world"
+                " PhysX parser treats as the world while Newton loads it as a body. Attach the joint to the world"
             )
         elif has_dofs:
             problem = (
@@ -104,7 +105,7 @@ def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
         elif has_frame:
             problem = (
                 "has a frame on the articulation side, which the PhysX parser ignores. Move that offset into the"
-                " joint's world-side frame"
+                " joint's world-side frame, and author the base at that frame"
             )
         else:
             if bodies[side].HasAPI(UsdPhysics.ArticulationRootAPI):

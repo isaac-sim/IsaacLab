@@ -81,10 +81,11 @@ def test_physx_check_rejects_a_root_joint_with_dofs(root_joint: str):
 
 
 def test_physx_check_rejects_a_frame_on_the_articulation_side():
-    """The PhysX parser ignores a fixed root joint's frames; only the world-side one can carry an offset."""
+    """The PhysX parser ignores a fixed root joint's frames; an offset goes in the world-side frame, at the base."""
     stage = _author_robot("fixed", "ancestor")
     joint = UsdPhysics.Joint(stage.GetPrimAtPath("/World/Robot/root_joint"))
     joint.CreateLocalPos0Attr(Gf.Vec3f(0.0, 0.0, 0.1))
+    UsdGeom.Xform(stage.GetPrimAtPath("/World/Robot/base")).AddTranslateOp().Set(Gf.Vec3d(0.0, 0.0, 0.1))
     _check(stage)
 
     joint.CreateLocalRot1Attr(Gf.Quatf(0.0, 0.0, 0.0, 1.0))
@@ -94,7 +95,7 @@ def test_physx_check_rejects_a_frame_on_the_articulation_side():
 
 @pytest.mark.parametrize("rail_kind", ["kinematic", "disabled"])
 def test_physx_check_rejects_a_root_joint_on_a_body_physx_treats_as_the_world(rail_kind: str):
-    """PhysX treats a kinematic or disabled body as the world, but Newton keeps it in the articulation."""
+    """PhysX treats a kinematic or disabled body as the world, but Newton loads it as a body."""
     stage = _author_robot("fixed", "ancestor")
     rail = UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, "/World/Robot/rail").GetPrim())
     UsdPhysics.Joint(stage.GetPrimAtPath("/World/Robot/root_joint")).GetBody0Rel().SetTargets(["/World/Robot/rail"])
@@ -144,3 +145,13 @@ def test_spawned_check_covers_every_variant_source():
     cfg.spawn.spawn_paths = ["/World/envs/env_0/Robot", "/World/envs/env_1/Robot"]
     with pytest.raises(ValueError, match="'/World/envs/env_1/Robot/root_joint' has degrees of freedom"):
         normalize_spawned_articulation_roots(cfg, stage.GetPrimAtPath("/World/envs/env_0/Robot"), stage)
+
+
+def test_spawned_normalize_reaches_every_copy_outside_a_scene():
+    """Outside a scene the spawner copies its prim to every matching parent before the asset normalizes it."""
+    stage = _author_robot("fixed", "body", path="/World/envs/env_0/Robot")
+    _author_robot("fixed", "body", stage, path="/World/envs/env_1/Robot")
+    cfg = ArticulationCfg(prim_path="/World/envs/env_.*/Robot", spawn=sim_utils.UsdFileCfg(usd_path="robot.usd"))
+    normalize_spawned_articulation_roots(cfg, stage.GetPrimAtPath("/World/envs/env_0/Robot"), stage)
+    for env in ("env_0", "env_1"):
+        assert stage.GetPrimAtPath(f"/World/envs/{env}/Robot/root_joint").HasAPI(UsdPhysics.ArticulationRootAPI)
