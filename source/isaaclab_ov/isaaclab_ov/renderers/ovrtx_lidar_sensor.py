@@ -209,7 +209,7 @@ class OVRTXLidar(SensorBase):
 
     @property
     def data(self) -> LidarData:
-        """Latest lidar returns. Reading this captures the sensor when its buffers are due."""
+        """Latest completed lidar scan. Reading publishes retained data without simulating the sensor."""
         self._update_outdated_buffers()
         return self._data
 
@@ -228,11 +228,6 @@ class OVRTXLidar(SensorBase):
             super().update(dt, force_recompute=force_recompute)
         finally:
             self._force_capture = False
-
-    @property
-    def supports_batch_update(self) -> bool:
-        """Group lidars with other batched sensors during eager scene updates."""
-        return True
 
     def reset(self, env_ids=None, env_mask=None) -> None:
         """Clear returns for the reset environments until a step of simulated time completes a new scan.
@@ -305,7 +300,6 @@ class OVRTXLidar(SensorBase):
         if due_envs_only and not bool(env_mask.numpy().any()):
             return
 
-        self._sim.render_context.update_scene_state(self._sim.get_physics_step_count())
         self._renderer.render_lidar(
             self._render_data, self._data, env_mask=env_mask if due_envs_only else self._ALL_ENV_MASK
         )

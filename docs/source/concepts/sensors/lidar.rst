@@ -87,15 +87,17 @@ environment zero and preserves the other environments' returns.
 Sampling and the frame rate
 ---------------------------
 
-``update_period`` and ``frame_rate`` are separate clocks. ``update_period`` decides when Isaac Lab
-reads the cloud. ``frame_rate`` decides how many complete scans the modeled lidar is able to produce
-in one second.
+Physics ticks drive lidar simulation independently of reads. ``frame_rate`` controls complete scans
+per second, while ``update_period`` controls when reading ``data`` publishes the latest completed scan.
+These are separate schedules using the same physics time reference.
 
-``update_period`` is this sensor's sampling period in simulated seconds.
+``update_period`` is this sensor's publication period in simulated seconds.
 ``0.0`` marks the sensor due on every positive ``scene.update``. A positive value marks it due
 once that much simulated time has elapsed since the previous sample. Reading ``data`` fills the
 buffer when the sensor is due. A read that is not due keeps the previous cloud. Set it to how
-often the task reads the cloud.
+often the task reads the cloud. It does not suppress the intermediate scene samples needed by a sweep.
+The default ``render_on_demand=True`` keeps publication lazy even in an eager scene; it does not make
+sensor simulation depend on reads.
 
 ``frame_rate`` is a ``(numerator, denominator)`` pair in hertz.
 ``numerator / denominator`` is the number of scans per second. The default

@@ -1,7 +1,6 @@
-* Fixed OVRTX cameras and lidars on one engine counting the same simulated time more than once and leaving
-  lidars out of each other's steps. A capture reads the physics step count from its owning simulation and steps the
-  engine once to that step for every camera and lidar product. An idle engine starts counting time when its first
-  sensor registers. Each lidar keeps its newest complete scan until it publishes its due environments, and the step
-  samples every lidar's current mount pose. A lidar now has no returns before the first physics step, and after a reset
-  until a step of simulated time completes a new scan,
-  because the engine no longer adds simulated time to scan it.
+* Fixed OVRTX sensor timing by sampling engines with lidars after each physics tick, independently of reads.
+  Each timed step included all products and current mount poses, retained completed scans and peer camera frames,
+  and derived elapsed time from the simulation's physics counter. Lidar reads only published retained scans.
+  Removing the last lidar stopped automatic sampling. Camera-only engines continued to capture on demand.
+  Unread lidars now incurred the simulation work needed to preserve intermediate motion; custom outer graph
+  loops needed a host boundary per physics tick instead of one end-of-replay notification.

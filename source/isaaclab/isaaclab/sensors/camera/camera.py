@@ -9,6 +9,7 @@ import logging
 import sys
 import uuid
 import warnings
+import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -171,6 +172,27 @@ def _camera_update_state_kernel(
         pose_pending[dst_id] = True
 
 
+@wp.kernel
+def _camera_capture_pose_kernel(
+    view_pos: wp.array(dtype=wp.vec3f),
+    view_quat: wp.array(dtype=wp.quatf),
+    pos_w: wp.array(dtype=wp.vec3f),
+    quat_w_world: wp.array(dtype=wp.quatf),
+    pose_pending: wp.array(dtype=wp.bool),
+    track_parent: bool,
+    out_pos: wp.array(dtype=wp.vec3f),
+    out_quat_world: wp.array(dtype=wp.quatf),
+):
+    """Sample tracked mounts at capture time; preserve explicitly fixed poses and pending reset poses."""
+    env_id = wp.tid()
+    if track_parent or pose_pending[env_id]:
+        out_pos[env_id] = view_pos[env_id]
+        out_quat_world[env_id] = view_quat[env_id] * wp.quatf(-0.5, 0.5, 0.5, 0.5)
+    else:
+        out_pos[env_id] = pos_w[env_id]
+        out_quat_world[env_id] = quat_w_world[env_id]
+
+
 class Camera(SensorBase):
     r"""The camera sensor for acquiring visual data.
 
@@ -240,6 +262,7 @@ class Camera(SensorBase):
         self._check_supported_data_types(cfg)
         # initialize base class
         super().__init__(cfg, sim)
+        self._capture_pose_version = 0
 
         # Compute camera orientation (convention conversion) and spawn.
         rot = torch.tensor(self.cfg.offset.rot, dtype=torch.float32, device="cpu").unsqueeze(0)
@@ -598,6 +621,7 @@ class Camera(SensorBase):
         # write through to the data buffers so explicitly set poses are never stale,
         # regardless of :attr:`CameraCfg.update_latest_camera_pose`
         self._update_poses(env_ids=idx_wp, frame_op=0)
+        self._capture_pose_version += 1
         wp.indexedarray(self._is_outdated, idx_wp).fill_(True)
         self._data_dirty = True
 
@@ -660,6 +684,7 @@ class Camera(SensorBase):
         # write through to the data buffers so explicitly set poses are never stale,
         # regardless of :attr:`CameraCfg.update_latest_camera_pose`
         self._update_poses(env_ids=idx_wp, frame_op=0)
+        self._capture_pose_version += 1
         wp.indexedarray(self._is_outdated, idx_wp).fill_(True)
         self._data_dirty = True
 
@@ -687,6 +712,7 @@ class Camera(SensorBase):
         # Reset events can move cameras after sensors reset. Read poses at the next capture.
         self._update_camera_state(env_mask=reset_mask, frame_op=2)
         self._has_pending_poses = True
+        self._capture_pose_version += 1
 
     """
     Implementation.
@@ -714,13 +740,6 @@ class Camera(SensorBase):
         cam_paths = tuple(str(p.GetPath()) for p in sim_utils.find_matching_prims(self.cfg.prim_path, self.stage))
         # The renderer produces processor inputs instead of processor outputs.
         render_cfg = replace(self.cfg, data_types=self._render_data_types) if self.cfg.tensor_processors else self.cfg
-        render_spec = CameraRenderSpec(
-            cfg=render_cfg,
-            device=str(self._device),
-            num_instances=self._num_envs,
-            camera_prim_paths=cam_paths,
-            view_count=self._num_envs,
-        )
 
         # Stage preprocessing must happen before creating the view because the view keeps
         # references to prims located in the stage.
@@ -757,6 +776,22 @@ class Camera(SensorBase):
             # Add to list
             self._sensor_prims.append(UsdGeom.Camera(cam_prim))
 
+        # The renderer can sample a live camera without retaining the sensor or duplicating its pose state.
+        self._capture_pose_version = 0
+        self._capture_pose_buffers = None
+        pose_source = None
+        if type(self)._update_poses is Camera._update_poses and (
+            type(self)._update_camera_state is Camera._update_camera_state
+        ):
+            pose_source = weakref.WeakMethod(self._get_capture_pose)
+        render_spec = CameraRenderSpec(
+            cfg=render_cfg,
+            device=str(self._device),
+            num_instances=self._num_envs,
+            camera_prim_paths=cam_paths,
+            view_count=self._num_envs,
+            pose=pose_source,
+        )
         data_path = f"/CameraSensor/rp_{uuid.uuid4().hex}"
         self._renderer.create_render_data(render_spec, data_path=data_path)
         self._render_data = data_path
@@ -1074,6 +1109,34 @@ class Camera(SensorBase):
             ],
             device=self._device,
         )
+
+    def _get_capture_pose(self, refresh: bool = True) -> tuple[wp.array | None, wp.array | None, int]:
+        """Return the pose for an independently scheduled capture, or only its invalidation version."""
+        if not refresh:
+            return None, None, self._capture_pose_version
+        if not (self.cfg.update_latest_camera_pose or self._has_pending_poses):
+            return self._data.pos_w.warp, self._data.quat_w_world.warp, self._capture_pose_version
+        if self._capture_pose_buffers is None:
+            self._capture_pose_buffers = (
+                wp.empty_like(self._data.pos_w.warp),
+                wp.empty_like(self._data.quat_w_world.warp),
+            )
+        view_pos, view_quat = self._view.get_world_poses()
+        wp.launch(
+            _camera_capture_pose_kernel,
+            dim=self._num_envs,
+            inputs=[
+                view_pos.warp.view(wp.vec3f),
+                view_quat.warp.view(wp.quatf),
+                self._data.pos_w.warp,
+                self._data.quat_w_world.warp,
+                self._pose_pending,
+                self.cfg.update_latest_camera_pose,
+            ],
+            outputs=list(self._capture_pose_buffers),
+            device=self._device,
+        )
+        return *self._capture_pose_buffers, self._capture_pose_version
 
     def _as_device_tensor(self, value: np.ndarray | torch.Tensor | Sequence, num_cols: int) -> torch.Tensor:
         """Convert array-like input to a float32 tensor of shape (N, ``num_cols``) on the camera device."""

@@ -424,13 +424,23 @@ rendering, then read each camera's output. An empty sequence performs no renderi
 The default ``render_batch()`` implementation calls ``render()`` for each entry. OVRTX steps all
 registered render products together and publishes the requested cameras' observations.
 
-Cameras and lidars on one OVRTX engine share its clock. At capture, OVRTX reads
-:meth:`~isaaclab.sim.SimulationContext.get_physics_step_count` from its owning simulation and steps
-the engine by the physics time since its last accepted submission, for every camera and lidar product.
-Later captures at the same step add no time. Physics steps taken without a capture do no rendering;
-the next capture includes their elapsed time, including steps counted by
-:meth:`~isaaclab.sim.SimulationContext.after_replay`. An engine starts counting time when its first
-sensor registers, excluding earlier steps when it had no sensors.
+Sensor simulation, completed measurements, and data reads have different schedules. Physics time is
+the authoritative reference. A scanning lidar needs intermediate scene samples even when nobody reads
+its data: at 50 Hz physics and 10 Hz scans, it samples every 20 ms and completes a scan every 100 ms.
+Reading at 100 ms retrieves that scan rather than simulating the whole interval from its final pose.
+
+An OVRTX engine with a lidar samples after every physics tick through
+:attr:`~isaaclab.physics.PhysicsEvent.AFTER_STEP`. Each timed submission includes every product on the
+engine and retains the latest completed lidar scans and peer camera frames. Lidar reads only publish
+retained data. A camera can reuse the frame at the same physics tick unless a reset or scene edit
+invalidates it. Camera-only engines continue to capture on demand, deriving elapsed time from
+:meth:`~isaaclab.sim.SimulationContext.get_physics_step_count`.
+
+Host sampling requires intermediate states. MDP2 keeps physics with these callbacks outside its outer
+CUDA graphs; Newton can still replay its internal physics graphs one tick at a time, including native
+decimation. Replaying several ticks and calling ``after_replay`` once cannot recover the missing
+samples and is rejected when these callbacks are registered. Unread lidars therefore still incur
+simulation cost. This is independent of eager versus lazy publication.
 
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera

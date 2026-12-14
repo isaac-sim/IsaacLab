@@ -660,6 +660,42 @@ def test_stages_run_where_they_are_in_the_step_inside_and_between_graphs():
         env.close()
 
 
+def test_physics_samples_preserve_intermediate_states_with_decimation_and_graphs():
+    """Host sensors observe each Newton tick, including after the surrounding MDP work is captured."""
+    from isaaclab.physics import PhysicsEvent
+
+    samples = []
+
+    def register(sim):
+        def sample(tick):
+            # A host read both observes actual intermediate motion and rejects accidental outer graph capture.
+            samples.append((tick, sim.backend_manager.backend.state_0.body_q.numpy().copy()))
+
+        sim.backend_manager.register_callback(sample, PhysicsEvent.AFTER_STEP)
+
+    SimulationContext.add_reset_callback("test_sensor_sampling", register)
+    try:
+        cfg = cartpole_cfg()
+        env = MDP2RLEnv(cfg)
+        try:
+            env.reset()
+            for _ in range(4):
+                env.step(torch.ones(NUM_ENVS, 1, device=env.device))
+            ticks = [tick for tick, _ in samples]
+            assert ticks == list(range(ticks[0], ticks[0] + 4 * cfg.decimation))
+            assert env.is_captured and env.num_graphs > 0
+            assert all(not np.array_equal(a[1], b[1]) for a, b in zip(samples, samples[1:]))
+            assert env.sim.backend_manager.backend.decimation == cfg.decimation
+            with pytest.raises(RuntimeError, match="host boundary"):
+                env.sim.after_replay(1)
+            with pytest.raises(RuntimeError, match="host boundary"):
+                env.sim.backend_manager.capture(lambda: env.sim.step(render=False))
+        finally:
+            env.close()
+    finally:
+        SimulationContext.remove_reset_callback("test_sensor_sampling")
+
+
 def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs():
     """The actions apply before every physics step, inside it: one that runs on the host keeps the physics between the
     graphs, so that it runs every time rather than only at capture."""

@@ -213,6 +213,17 @@ class NewtonManager(PhysicsManager):
         steps = self.after_replay(1)
         return 0 if self.backend.device.is_capturing else steps
 
+    def step_with_callback(self, after_step: Callable[[int], None]) -> None:
+        """Replay one physics tick at a time so host sensors observe every intermediate state."""
+        decimation = self.backend.decimation
+        steps = decimation if self.backend.handles_decimation() else 1
+        try:
+            self.backend.set_decimation(1)
+            for _ in range(steps):
+                after_step(self.step())
+        finally:
+            self.backend.set_decimation(decimation)
+
     def after_replay(self, num_steps: int) -> int:
         """Publish that the bodies moved, and return the physics steps of the decimation loops the calls ran."""
         self._mark_transforms_changed()

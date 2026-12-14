@@ -154,6 +154,8 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.backend.unrendered = {}
     renderer.backend.rendered_step = 0
     renderer.backend.lidars = {}
+    renderer.backend.cameras = {}
+    renderer.backend.scene_version = 0
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
     renderer.backend.cfg = cfg
@@ -210,7 +212,12 @@ def _simulation_registry(monkeypatch):
         _backend_registry=registry,
         _render_context=RenderContext(registry),
         backend_manager=types.SimpleNamespace(
-            clone_context_type=None, backend=None, _clone_recipes=[], apply_collision_filter=lambda plan, groups: None
+            clone_context_type=None,
+            backend=None,
+            _clone_recipes=[],
+            apply_collision_filter=lambda plan, groups: None,
+            register_callback=MagicMock(),
+            has_callbacks=lambda event: False,
         ),
         clone_contexts={},
         stage=Usd.Stage.CreateInMemory(),
@@ -552,44 +559,28 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         assert not published_ordinals
 
 
-def test_replayed_physics_time_is_shared_across_renderers(monkeypatch):
-    """Renderers sharing an engine spend replayed physics time once and remove cleaned-up products."""
-    from isaaclab_ov.renderers import OVRTXLidarCfg
-
-    from isaaclab.sensors import LidarData
-
+def test_camera_only_engine_counts_replayed_physics_time(monkeypatch):
+    """On-demand snapshot captures can consume elapsed replay time without intermediate host samples."""
     sim = SimulationContext.instance()
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     camera = _make_ovrtx_camera_render_data()
     path = "/Render/Camera"
     renderer._camera_render_data[path] = camera
     renderer.backend.render_products.update(camera.render_product_paths)
-    other = OVRTXRenderer(OVRTXRendererCfg(enable_shadows=True), sim=sim)
-    other.backend, other.scene = renderer.backend, renderer.scene
-    other._initialized_scene = True
-    cfg = OVRTXLidarCfg(prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0])
-    lidar = other.create_lidar_render_data(cfg, [cfg.prim_path], 1)
-    products = {*camera.render_product_paths, lidar.render_product_path}
     native = renderer.backend.renderer
     native.step_async.return_value = _finished(
-        {p: types.SimpleNamespace(frames=[object()] if p in camera.render_product_paths else []) for p in products}
+        {p: types.SimpleNamespace(frames=[object()]) for p in camera.render_product_paths}
     )
     monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
-
     sim._wait_while_paused = lambda: None
     sim.backend_manager.after_replay = lambda count: count * 4
     sim.backend_manager.check_step = lambda: None
     SimulationContext.after_replay(sim, 2)
     native.step_async.assert_not_called()
     renderer.render(path)
-    _assert_stepped(native, products, 8 * _PHYSICS_DT)
-    other.render_lidar(lidar, LidarData(1, cfg.num_rays(), "cpu"), env_mask=lidar.all_envs)
-    assert native.step_async.call_count == 1
-
-    other.cleanup_lidar(lidar)
-    sim._physics_step_count += 1
+    _assert_stepped(native, set(camera.render_product_paths), 8 * _PHYSICS_DT)
     renderer.render(path)
-    _assert_stepped(native, set(camera.render_product_paths), _PHYSICS_DT)
+    _assert_stepped(native, set(camera.render_product_paths), 0.0)
 
 
 @pytest.mark.parametrize("first_sensor", ["camera", "lidar"])
@@ -647,6 +638,7 @@ def test_first_sensor_after_idle_starts_at_registration_step(monkeypatch, first_
     if first_sensor == "camera":
         renderer.render(path)
     else:
+        renderer._sample_lidars(sim.get_physics_step_count())
         renderer.render_lidar(lidar, output, env_mask=lidar.all_envs)
     _assert_stepped(native, {product, other_product}, 3 * _PHYSICS_DT)
 

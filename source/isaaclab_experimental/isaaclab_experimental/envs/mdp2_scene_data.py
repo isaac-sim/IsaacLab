@@ -16,6 +16,7 @@ import torch
 import warp as wp
 
 from isaaclab.actuators import ActuatorBase
+from isaaclab.physics import PhysicsEvent
 from isaaclab.scene import InteractiveScene
 from isaaclab.sensors import BaseContactSensor, BaseJointWrenchSensor, Camera, SensorBase
 from isaaclab.sensors.ray_caster import BaseRayCaster, BaseRayCasterCamera
@@ -336,7 +337,11 @@ class InteractiveSceneData:
     @property
     def physics_capturable(self) -> bool:
         """Whether a CUDA graph can capture :meth:`simulate`: the backend captures its step and every actuator."""
-        return self.sim.backend_manager.supports_step_capture() and self.actuators_capturable
+        return (
+            self.sim.backend_manager.supports_step_capture()
+            and self.actuators_capturable
+            and not self.sim.backend_manager.has_callbacks(PhysicsEvent.AFTER_STEP)
+        )
 
     def capture(
         self, work: Sequence[tuple[bool, Callable[[], None]]], pool: torch.cuda.MemPool
@@ -414,7 +419,7 @@ class InteractiveSceneData:
         if self._batched_sensors:
             SensorBase.update_batch(self._batched_sensors, dt)
         for sensor in self._sensors:
-            sensor.update(dt, force_recompute=True)
+            sensor.update(dt, force_recompute=not getattr(sensor.cfg, "render_on_demand", False))
 
     def refresh(self) -> None:
         """Refresh the bound views of assets that read their data from the simulation when it is read, after the
