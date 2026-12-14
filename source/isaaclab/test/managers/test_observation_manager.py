@@ -498,10 +498,11 @@ def test_group_history_flatten_order(setup_env, history_order, history_newest_fi
         torch.testing.assert_close(observation[:, layout], values.expand(env.num_envs, -1, -1))
 
 
-def test_time_ordered_active_iterable_terms(setup_env):
-    """Active iterable terms report each term's own history from a group that interleaves them per step."""
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_time_ordered_active_iterable_terms(setup_env, newest_first):
+    """Active iterable terms report each term's own history, in its configured order, from an interleaved group."""
     env = setup_env
-    cfg = ObservationGroupCfg(history_length=2, history_order="time")
+    cfg = ObservationGroupCfg(history_length=2, history_order="time", history_newest_first=newest_first)
     cfg.first = ObservationTermCfg(func=lambda env: env.data.pos_w[:, :2])
     cfg.second = ObservationTermCfg(func=lambda env: env.data.lin_vel_w[:, :1])
     manager = ObservationManager({"policy": cfg}, env)
@@ -511,10 +512,8 @@ def test_time_ordered_active_iterable_terms(setup_env):
         env.data.lin_vel_w[:, :1] = step + 10.0
         manager.compute(update_history=True)
 
-    assert manager.get_active_iterable_terms(0) == [
-        ("policy-first", [2.0, 3.0, 3.0, 4.0]),
-        ("policy-second", [11.0, 12.0]),
-    ]
+    first, second = ([3.0, 4.0, 2.0, 3.0], [12.0, 11.0]) if newest_first else ([2.0, 3.0, 3.0, 4.0], [11.0, 12.0])
+    assert manager.get_active_iterable_terms(0) == [("policy-first", first), ("policy-second", second)]
 
 
 def test_unflattened_term_history_newest_first(setup_env):

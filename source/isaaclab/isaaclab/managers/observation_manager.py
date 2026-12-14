@@ -176,7 +176,9 @@ class ObservationManager(ManagerBase):
                 continue
             # the layout picks each term's values out of the group's output, oldest history sample first
             values = obs_buffer[group_name][env_idx].flatten().cpu()
-            for (name, layout), shape in zip(term_layout.items(), self._group_obs_term_dim[group_name]):
+            term_cfgs, term_dims = self._group_obs_term_cfgs[group_name], self._group_obs_term_dim[group_name]
+            for (name, layout), cfg, shape in zip(term_layout.items(), term_cfgs, term_dims):
+                layout = layout.flip(0) if cfg.history_newest_first else layout
                 terms.append((group_name + "-" + name, values[layout].reshape(shape).tolist()))
 
         return terms
@@ -519,7 +521,7 @@ class ObservationManager(ManagerBase):
         identities, outputs, offset = {}, {}, 0
         term_names, term_cfgs = self._group_obs_term_names[group_name], self._group_obs_term_cfgs[group_name]
         for term_name, term_cfg, shape in zip(term_names, term_cfgs, self._group_obs_term_sample_shape[group_name]):
-            identities[term_name] = torch.arange(offset, offset + math.prod(shape)).view(shape)
+            identities[term_name] = torch.arange(offset, offset + math.prod(shape), device="cpu").view(shape)
             offset += identities[term_name].numel()
             output = identities[term_name].flip(0) if term_cfg.history_newest_first else identities[term_name]
             if term_cfg.history_length == 0:
@@ -530,9 +532,9 @@ class ObservationManager(ManagerBase):
         orders = (
             [self._concatenate(group_name, outputs)] if self._group_obs_concatenate[group_name] else outputs.values()
         )
-        position = torch.empty(offset, dtype=torch.long)
+        position = torch.empty(offset, dtype=torch.long, device="cpu")
         for order in orders:
-            position[order.flatten()] = torch.arange(order.numel())
+            position[order.flatten()] = torch.arange(order.numel(), device="cpu")
         return {term_name: position[identity] for term_name, identity in identities.items()}
 
     def serialize(self) -> dict:
