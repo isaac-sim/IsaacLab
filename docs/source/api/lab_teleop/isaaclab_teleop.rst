@@ -10,6 +10,7 @@ isaaclab_teleop
   .. autosummary::
 
     AgentClient
+    AgentError
     IsaacTeleopCfg
     IsaacTeleopDevice
     XrCameraFeedCfg
@@ -127,6 +128,8 @@ See :ref:`isaac-teleop-mdp2` for the workflow.
 
 .. autoclass:: AgentClient
     :members:
+
+.. autoexception:: AgentError
 
 Haptic Feedback
 ---------------

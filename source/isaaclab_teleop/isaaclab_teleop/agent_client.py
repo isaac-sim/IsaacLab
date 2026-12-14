@@ -5,10 +5,9 @@
 
 """Wire format and reference client for an agent that gives actions of an MDP2 task.
 
-A message is a 4-byte big-endian header length, a UTF-8 JSON object, and the
-raw little-endian bytes of each array listed under the header's ``arrays`` key,
-in order. Nothing is unpickled or evaluated, so a peer running generated code
-cannot make the simulator execute it. This module needs only NumPy.
+A message is a 4-byte big-endian header length, a UTF-8 JSON object, and the raw little-endian bytes of each array
+listed under the header's ``arrays`` key, in order. Nothing is unpickled or evaluated, so a peer running generated
+code cannot make the simulator execute it. This module imports only the standard library and NumPy.
 """
 
 from __future__ import annotations
@@ -31,9 +30,13 @@ DEFAULT_PORT = 5730
 """Default loopback port shared by :func:`~isaaclab_teleop.agent_action` and this client."""
 
 MAX_HEADER_BYTES = 1 << 20
-MAX_PAYLOAD_BYTES = 1 << 28
+"""Largest JSON header of a message [bytes]."""
 
-_DTYPE = re.compile(r"[<|][biuf][1248]")
+MAX_PAYLOAD_BYTES = 1 << 28
+"""Largest total size of the arrays of a message [bytes]."""
+
+_DTYPE = re.compile(r"[<|](?:b1|[iu][1248]|f[248])")
+"""The array types of the wire format: booleans, integers and floats, little-endian."""
 
 
 class AgentError(RuntimeError):
@@ -80,7 +83,11 @@ def _array_plan(header: dict[str, Any]) -> list[tuple[str, np.dtype, tuple[int, 
 
 
 def _parse_header(body: bytes) -> dict[str, Any]:
-    header = json.loads(body)
+    """Return the JSON object of a message header, or raise ValueError for anything else."""
+    try:
+        header = json.loads(body)
+    except RecursionError as error:
+        raise ValueError("Message header is nested too deeply.") from error
     if not isinstance(header, dict):
         raise ValueError("Message header must be a JSON object.")
     return header
@@ -90,8 +97,7 @@ def decode_message(buffer: bytes | bytearray) -> tuple[dict[str, Any], dict[str,
     """Parse one message from the start of ``buffer``.
 
     Returns:
-        The header, its arrays, and the number of bytes consumed, or ``None``
-        until the message is complete.
+        The header, its arrays, and the number of bytes consumed, or ``None`` until the message is complete.
 
     Raises:
         ValueError: If the message violates the wire format.
@@ -116,6 +122,7 @@ def decode_message(buffer: bytes | bytearray) -> tuple[dict[str, Any], dict[str,
 
 
 def _receive(connection: socket.socket, size: int) -> bytes:
+    """Block until ``size`` bytes arrived on ``connection``, and return them."""
     data = bytearray()
     while len(data) < size:
         chunk = connection.recv(min(size - len(data), 1 << 20))
@@ -140,12 +147,12 @@ def read_message(connection: socket.socket) -> tuple[dict[str, Any], dict[str, n
 class AgentClient:
     """Blocking client for a task that takes its actions from :func:`~isaaclab_teleop.agent_action`.
 
-    Every method sends one request and returns the simulator's reply as a
-    dictionary; observations requested with it appear under ``"observations"``.
-    Requests are answered in order, where a control step starts.
-    Every reply carries ``step``, ``episode_step``, the number of finished
-    ``episodes``, and ``last_episode`` with that episode's length and whether it
-    ``terminated`` or reached its ``time_out``.
+    Every method sends one request and returns the simulator's reply as a dictionary; observations requested with
+    it appear under ``"observations"``. Requests are answered in order, where a control step starts. Every reply
+    carries ``step``, ``episode_step``, the number of finished ``episodes``, and ``last_episode`` with that episode's
+    length and whether it ``terminated`` or reached its ``time_out``. A request that fails part-way, such as on a
+    reply that takes longer than ``timeout_s``, closes the connection, since its late reply would answer the next
+    request.
     """
 
     def __init__(
@@ -162,8 +169,8 @@ class AgentClient:
             host: Address the task listens on.
             port: Port the task listens on.
             connect_timeout_s: Longest wait for the task to accept [s].
-            timeout_s: Longest wait for any reply [s]; ``None`` waits indefinitely,
-                which a task that waits for its agent requires.
+            timeout_s: Longest wait for any reply [s]; ``None`` waits indefinitely, which a task that waits for its
+                agent requires.
         """
         deadline = time.monotonic() + connect_timeout_s
         while True:
@@ -201,7 +208,7 @@ class AgentClient:
 
     def act(
         self,
-        actions: Any,
+        actions: Sequence[float] | np.ndarray,
         *,
         steps: int | None = 1,
         wait: bool = True,
@@ -211,22 +218,14 @@ class AgentClient:
 
         Args:
             actions: Action vector in the layout that ``describe`` reports.
-            steps: Number of control steps to apply it for; ``None`` holds it until
-                replaced, which requires ``wait=False``.
-            wait: Whether the reply is deferred until the steps have been applied or
-                the episode has ended, which the reply's ``reset`` field reports.
-                ``stopped`` reports that the task closed first.
-            observe: Names of the observations to return with a deferred reply;
-                ``True`` returns every one.
+            steps: Number of control steps to apply it for; ``None`` holds it until replaced, which requires
+                ``wait=False``.
+            wait: Whether the reply is deferred until the steps have been applied or the episode has ended, which
+                the reply's ``reset`` field reports. ``stopped`` reports that the task closed first.
+            observe: Names of the observations to return with a deferred reply; ``True`` returns every one.
         """
         header = {"op": "act", "steps": steps, "wait": wait, "observe": _groups(observe)}
         return self._request(header, {"actions": np.asarray(actions, dtype=np.float32)})
-
-    def release(
-        self, *, steps: int | None = 1, wait: bool = True, observe: Sequence[str] | bool = False
-    ) -> dict[str, Any]:
-        """Yield the actions to the policy for the next control steps. Not supported by MDP2 tasks yet."""
-        return self._request({"op": "release", "steps": steps, "wait": wait, "observe": _groups(observe)})
 
     def reset(self, *, wait: bool = True, observe: Sequence[str] | bool = False) -> dict[str, Any]:
         """Start new episodes: the environment resets where the step after the next one starts."""
@@ -241,8 +240,14 @@ class AgentClient:
         self._connection.close()
 
     def _request(self, header: dict[str, Any], arrays: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        self._connection.sendall(encode_message(header, arrays))
-        reply, observations = read_message(self._connection)
+        """Send one request and return its reply, or raise :class:`AgentError` if the simulator rejected it."""
+        message = encode_message(header, arrays)
+        try:
+            self._connection.sendall(message)
+            reply, observations = read_message(self._connection)
+        except (OSError, ValueError):
+            self._connection.close()  # The reply that is still due would answer the next request
+            raise
         if not reply.get("ok", False):
             raise AgentError(reply.get("error", "The simulator rejected the request."))
         reply["observations"] = observations
@@ -250,4 +255,5 @@ class AgentClient:
 
 
 def _groups(observe: Sequence[str] | bool) -> list[str] | bool:
+    """Return the ``observe`` field of a request, which JSON carries as a list or a boolean."""
     return observe if isinstance(observe, bool) else list(observe)

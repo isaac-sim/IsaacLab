@@ -5,7 +5,7 @@
 
 """Move the arm of the Franka Reach task between two poses from a separate process.
 
-Start ``franka_reach_mdp2.py`` first. This program needs only NumPy and the client module.
+Start ``franka_reach_mdp2.py`` first. This program imports only NumPy and the client module of ``isaaclab_teleop``.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ POSES = (np.array([0.6, -0.4, 0.4, 0.6, 0.0, 0.4, 0.0]), np.array([-0.6, 0.4, -0
 
 
 def main() -> None:
+    """Drive the episodes that the arguments ask for."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--host", default="127.0.0.1", help="Address that the task listens on.")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port that the task listens on.")

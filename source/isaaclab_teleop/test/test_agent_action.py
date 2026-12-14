@@ -16,8 +16,9 @@ import isaaclab_tasks_experimental  # noqa: F401
 import pytest
 import torch
 from isaaclab_experimental import mdp2
+from isaaclab_experimental.envs import MDP2RLEnv
 from isaaclab_teleop import AgentClient, AgentError, agent_action
-from isaaclab_teleop.agent_client import encode_message
+from isaaclab_teleop.agent_client import encode_message, read_message
 
 from isaaclab.utils import replace
 
@@ -30,13 +31,11 @@ NUM_ENVS = 2
 CALLER = 0.25  # The action that the program stepping the task passes, as a policy would
 
 
-def make_env(**options):
-    """Return Cartpole with an agent giving its cart action, and the port that the agent connects to."""
+def make_agent(**options: Any) -> tuple[mdp2.Action, int]:
+    """Return an action through which an agent gives Cartpole's cart action, and the port that the agent connects
+    to."""
     with socket.create_server(("127.0.0.1", 0)) as free:
         port = free.getsockname()[1]
-    env_cfg, _ = resolve_task_config(TASK, None, overrides=["physics=newton_mjwarp"])
-    env_cfg.sim.device = "cuda:0"
-    env_cfg.scene.num_envs = NUM_ENVS
     agent = agent_action(
         {"cart": mdp2.actions.joint_effort},
         1,
@@ -46,8 +45,16 @@ def make_env(**options):
         timeout=30.0,
         **options,
     )
+    return agent, port
+
+
+def make_env(agent: mdp2.Action) -> MDP2RLEnv:
+    """Return Cartpole with ``agent`` giving its cart action."""
+    env_cfg, _ = resolve_task_config(TASK, None, overrides=["physics=newton_mjwarp"])
+    env_cfg.sim.device = "cuda:0"
+    env_cfg.scene.num_envs = NUM_ENVS
     env_cfg.task = replace(env_cfg.task, actions={**env_cfg.task.actions, "agent": agent})
-    return gym.make(TASK, cfg=env_cfg).unwrapped, port
+    return gym.make(TASK, cfg=env_cfg).unwrapped
 
 
 def run_agent(port: int, script: Callable[[AgentClient], Any]) -> tuple[threading.Thread, dict]:
@@ -67,7 +74,7 @@ def run_agent(port: int, script: Callable[[AgentClient], Any]) -> tuple[threadin
     return thread, outcome
 
 
-def step_until_stopped(env, thread: threading.Thread, outcome: dict) -> Any:
+def step_until_stopped(env: MDP2RLEnv, thread: threading.Thread, outcome: dict) -> Any:
     """Step the task as a program would until the agent stops it, and return what the agent's script returned."""
     with pytest.raises(SystemExit) as stopped:
         while True:
@@ -90,7 +97,8 @@ def test_agent_reads_the_task_and_gives_its_action_for_the_steps_it_asks():
         effort = env.scene["robot"].data.joint_effort_target.torch[:, 0].clone()
         return info, before, acted, actions, effort, agent.status()
 
-    env, port = make_env()
+    agent, port = make_agent()
+    env = make_env(agent)
     try:
         env.reset()
         info, before, acted, actions, effort, status = step_until_stopped(env, *run_agent(port, script))
@@ -115,14 +123,14 @@ def test_invalid_requests_are_refused_and_the_connection_goes_on():
             lambda: agent.act([float("nan")]),
             lambda: agent.act([0.5], steps=None),
             lambda: agent.observe(["joint_vel"]),
-            lambda: agent.release(),
         ):
             with pytest.raises(AgentError) as refused:
                 request()
             errors.append(str(refused.value))
         return errors, agent.act([0.5])["applied_steps"]
 
-    env, port = make_env()
+    agent, port = make_agent()
+    env = make_env(agent)
     try:
         env.reset()
         errors, applied = step_until_stopped(env, *run_agent(port, script))
@@ -133,7 +141,6 @@ def test_invalid_requests_are_refused_and_the_connection_goes_on():
         "Actions must be finite",
         "A held command never completes",
         "Observations must be a list of names among ['joint_pos']",
-        "An MDP2 task cannot take its actions back",
     )
     assert all(error.startswith(start) for error, start in zip(errors, expected, strict=True)), errors
     assert applied == 1
@@ -149,7 +156,8 @@ def test_episodes_end_by_the_agent_and_by_the_task():
         pushed = agent.act([1.0], steps=1000)  # The cart leaves its range long before
         return asked, pushed
 
-    env, port = make_env()
+    agent, port = make_agent()
+    env = make_env(agent)
     try:
         env.reset()
         asked, pushed = step_until_stopped(env, *run_agent(port, script))
@@ -168,14 +176,15 @@ def test_episodes_end_by_the_agent_and_by_the_task():
 
 def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
     """Without waiting, the steps go on with the caller's action until the agent's first command, which then holds
-    until the next one."""
+    until the next one. The reply of a command comes when its steps have run with it."""
 
     def script(agent: AgentClient):
         first = agent.status()["step"]
         agent.act([0.5], steps=None, wait=False)
         return first, agent.act([0.75], steps=2)
 
-    env, port = make_env(wait=False)
+    agent, port = make_agent(on_missing=mdp2.OnMissing.HOLD)
+    env = make_env(agent)
     try:
         env.reset()
         for _ in range(3):
@@ -184,42 +193,78 @@ def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
         thread, outcome = run_agent(port, script)
         seen = []
         with pytest.raises(SystemExit):
-            while True:
+            for _ in range(2000):  # The agent stops the program long before
                 env.step(torch.full((NUM_ENVS, 1), CALLER, device=env.device))
                 seen.append(float(env.state.actions.torch[0, 0]))
+                time.sleep(0.005)  # The worker returns each result before the next step starts
         thread.join(timeout=30.0)
     finally:
         env.close()
+    if "error" in outcome:
+        raise outcome["error"]
     first, replaced = outcome["result"]
     assert first >= 3  # The steps before the agent connected
-    assert replaced["applied_steps"] >= 2 and not replaced["reset"]
     # Each action holds from the step after its command until the next command's.
     assert sorted(set(seen), key=seen.index) == [CALLER, 0.5, 0.75]
+    # Three steps ran before the first that is seen, so these are the steps that had run when the reply came.
+    assert seen[: replaced["step"] - 3].count(0.75) == replaced["applied_steps"] == 2 and not replaced["reset"]
 
 
-def test_stop_ends_the_program_although_the_agent_disconnects_at_once():
-    """A stop request ends the stepping program even when its agent is gone before the task reads it."""
+def test_requests_take_effect_although_their_agent_disconnects_at_once():
+    """Requests that an agent sends together are answered in order. A reset and a stop take effect although the
+    agent is gone before the task reads them, and the action then serves a second environment."""
 
-    def agent() -> None:
-        for _ in range(300):  # The task listens from its first step on
+    def send(*messages: bytes, replies: int = 0) -> list[dict[str, Any]]:
+        """Send ``messages`` in one write once the task listens, return the headers of as many ``replies``, and
+        disconnect."""
+        deadline = time.monotonic() + 30.0
+        while True:
             try:
-                connection = socket.create_connection(("127.0.0.1", port))
-            except ConnectionRefusedError:
-                time.sleep(0.1)
-                continue
-            with connection:
-                connection.sendall(encode_message({"op": "stop"}))
-            return
+                connection = socket.create_connection(("127.0.0.1", port), timeout=30.0)
+                break
+            except ConnectionRefusedError:  # The task listens from its first step on
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
+        with connection:
+            connection.sendall(b"".join(messages))
+            return [read_message(connection)[0] for _ in range(replies)]
 
-    env, port = make_env()
+    def step() -> None:
+        env.step(torch.full((NUM_ENVS, 1), CALLER, device=env.device))
+
+    agent, port = make_agent()
+    env = make_env(agent)
     try:
         env.reset()
-        thread = threading.Thread(target=agent, daemon=True)
-        thread.start()
+        act = encode_message({"op": "act", "steps": 2}, {"actions": [0.5]})
+        answered = []
+        together = threading.Thread(
+            target=lambda: answered.extend(send(act, encode_message({"op": "status"}), replies=2)), daemon=True
+        )
+        together.start()
+        step()
+        step()
+        threading.Thread(target=send, args=(encode_message({"op": "reset", "wait": False}),), daemon=True).start()
+        step()  # Answers the first agent where it starts, then runs for the reset, whose agent is gone
+        together.join(timeout=30.0)
+        assert [(reply.get("applied_steps"), reply["step"]) for reply in answered] == [(2, 2), (None, 2)]
+        assert env.episode_length_buf.tolist() == [3, 3]
+        threading.Thread(target=send, args=(encode_message({"op": "stop"}),), daemon=True).start()
         with pytest.raises(SystemExit) as stopped:
             for _ in range(3):
-                env.step(torch.full((NUM_ENVS, 1), CALLER, device=env.device))
+                step()
         assert stopped.value.code == 0
-        thread.join(timeout=30.0)
+        assert env.episode_length_buf.tolist() == [1, 1]  # The reset started new episodes, of which one step ran
+    finally:
+        env.close()
+
+    env = make_env(agent)
+    try:
+        env.reset()
+        thread, outcome = run_agent(
+            port, lambda client: (client.status()["episodes"], client.act([0.5])["applied_steps"])
+        )
+        assert step_until_stopped(env, thread, outcome) == (0, 1)
     finally:
         env.close()

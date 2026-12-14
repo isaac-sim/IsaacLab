@@ -10,8 +10,8 @@ its commands. The zero-action agent steps it; start ``franka_reach_agent.py`` ne
 
 .. code-block:: bash
 
-    uv run scripts/environments/agent_input/franka_reach_mdp2.py --viz newton
-    uv run scripts/environments/agent_input/franka_reach_agent.py --stop
+    uv run --extra teleop python scripts/environments/agent_input/franka_reach_mdp2.py --viz newton
+    uv run --extra teleop python scripts/environments/agent_input/franka_reach_agent.py --stop
 """
 
 # Warp captures ``enable_backward`` when a module is created, which happens at import
