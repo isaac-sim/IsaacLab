@@ -76,10 +76,7 @@ class AntPhysicsCfg(PresetCfg):
         ),
     )
     newton_kamino: NewtonCfg = NewtonCfg(
-        solver_cfg=KaminoSCCSolverCfg(
-            sparse_jacobian=True,
-            sparse_dynamics=True,
-        ),
+        solver_cfg=KaminoSCCSolverCfg(sparse_jacobian=True, sparse_dynamics=True),
         debug_mode=False,
         use_cuda_graph=True,
     )

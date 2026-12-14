@@ -49,10 +49,7 @@ class FourbarPolePhysicsCfg(PresetCfg):
 
     default: NewtonCfg = MISSING
     newton_kamino: NewtonCfg = NewtonCfg(
-        solver_cfg=KaminoSCCSolverCfg(
-            use_fk_solver=True,
-            sparse_jacobian=False,
-        ),
+        solver_cfg=KaminoSCCSolverCfg(use_fk_solver=True, sparse_jacobian=False),
         num_substeps=1,
         debug_mode=False,
         use_cuda_graph=True,

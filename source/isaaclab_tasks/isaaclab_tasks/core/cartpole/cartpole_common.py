@@ -48,9 +48,7 @@ class CartpolePhysicsCfg(PresetCfg):
         ),
     )
     newton_kamino: NewtonCfg = NewtonCfg(
-        solver_cfg=KaminoSCCSolverCfg(
-            sparse_jacobian=False,
-        ),
+        solver_cfg=KaminoSCCSolverCfg(sparse_jacobian=False),
         debug_mode=False,
         use_cuda_graph=True,
     )
