@@ -268,6 +268,11 @@ class SimulationContext:
         type(self)._instance = self
         self._create_visualizers()
 
+    def make_current(self) -> None:
+        """Restore this open simulation and its USD stage as current after building another simulation."""
+        type(self)._instance = self
+        stage_utils._context.stage = self.stage
+
     def _init_usd_physics_scene(self) -> None:
         """Create and configure the USD physics scene."""
         from pxr import Gf, UsdGeom, UsdPhysics  # noqa: PLC0415

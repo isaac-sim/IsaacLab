@@ -579,6 +579,45 @@ The values and structure of a task can change while it runs, at the cost of what
 Measured on Go2 at 4096 worlds (MDP time per step, physics replaced by nothing): the plain task 64 µs, every reward
 weight and tracking width tunable 64 µs, all rewards switched 72 µs, the rewards in two stages of a sequence 74 µs.
 
+Editing a running scene
+^^^^^^^^^^^^^^^^^^^^^^^
+
+Use :meth:`~isaaclab_experimental.envs.MDP2Env.recompose` to queue a complete replacement from any
+thread. For example, given a scene with a target and a reward that reads it, remove both together.
+
+.. code-block:: python
+
+   import copy
+
+   scene = copy.copy(env.cfg.scene)
+   scene.target = None
+   task = mdp2.compose(env.cfg.task, mdp2.TaskCfg(rewards={"inspect": None}))
+   env.recompose(scene=scene, task=task, at="step")
+
+Leave the submitted configs unchanged. The simulation thread builds the replacement synchronously
+before applying the next action. A task alone reuses the scene. A scene edit builds a second Newton
+simulation, runs startup, and transfers root and joint state by name. Keep entity names stable and
+allow GPU memory for both simulations. Sensor histories and solver caches start fresh. Reacquire
+views and spaces after an edit. An incompatible action width needs a full reset.
+
+The default, ``at="reset"``, waits for an explicit ``env.reset()``, even if individual worlds finish
+episodes. This allows a new action width and starts fresh episodes. Keep the world count fixed and
+disable video recorders for scene changes. Build errors reach the caller of ``step`` or ``reset``.
+Warmup and graph capture follow the same sequence as on a new environment.
+
+Run ``uv run python scripts/environments/live_mdp2.py`` for a scripted Franka inspection.
+On Linux, another process can send named edits through a local socket. Run the first command in
+one terminal and send the remaining commands from another terminal in the same directory.
+
+.. code-block:: bash
+
+   uv run python scripts/environments/live_mdp2.py --socket reach.sock
+   uv run python scripts/environments/live_mdp2.py --socket reach.sock --send add
+   uv run python scripts/environments/live_mdp2.py --socket reach.sock --send score
+   uv run python scripts/environments/live_mdp2.py --socket reach.sock --send clear
+   uv run python scripts/environments/live_mdp2.py --socket reach.sock --send stop
+
+
 
 Porting from Arena
 ------------------
