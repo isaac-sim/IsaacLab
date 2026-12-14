@@ -66,8 +66,8 @@ def _place_under_tool(
 
 place_under_tool = Term(warp=_place_under_tool, random=True)
 """Place the object at rest below the tool, at ``height`` above the environment origin [m], within ``xy_range`` of
-the tool horizontally [m] and turned by up to ``yaw_range`` [rad] from the hand's heading. The event must ask for a
-commit, to read the body pose that the joint reset gave."""
+the tool horizontally [m] and turned by up to ``yaw_range`` [rad] from the hand's heading. It reads the body pose
+that the joint reset gave, so it needs a commit before it, which ``Event.commit=None`` infers."""
 
 
 @wp.func

@@ -58,8 +58,13 @@ def cube(name: str, color: tuple[float, float, float], y: float) -> RigidObjectC
     )
 
 
+CUBE_CONFIGS = {
+    "cube_1": cube("Cube1", (0.05, 0.15, 0.8), -0.1),
+    "cube_2": cube("Cube2", (0.8, 0.05, 0.05), 0.0),
+    "cube_3": cube("Cube3", (0.05, 0.65, 0.1), 0.1),
+}
+
 robot = mdp2.Entity("robot")
-cube_1, cube_2, cube_3 = mdp2.Entity("cube_1"), mdp2.Entity("cube_2"), mdp2.Entity("cube_3")
 scene = mdp2.Entity("scene")
 
 
@@ -112,9 +117,9 @@ class FrankaStackSceneCfg(InteractiveSceneCfg):
         ),
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.5, 0.0, -0.02)),
     )
-    cube_1 = cube("Cube1", (0.05, 0.15, 0.8), -0.1)
-    cube_2 = cube("Cube2", (0.8, 0.05, 0.05), 0.0)
-    cube_3 = cube("Cube3", (0.05, 0.65, 0.1), 0.1)
+    cube_1 = CUBE_CONFIGS["cube_1"]
+    cube_2 = CUBE_CONFIGS["cube_2"]
+    cube_3 = CUBE_CONFIGS["cube_3"]
     plane = AssetBaseCfg(
         prim_path="/World/GroundPlane",
         init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, -0.8)),
@@ -147,9 +152,9 @@ class StackPhysicsCfg(PresetCfg):
 
 
 WORKSPACE = ((0.35, 0.65), (-0.25, 0.25))
-CUBES = {"cube_1": (cube_1, -0.1), "cube_2": (cube_2, 0.0), "cube_3": (cube_3, 0.1)}
-POSES = {f"{name}_pose_w": entity.root_link_pose_w for name, (entity, _) in CUBES.items()}
-VELOCITIES = {f"{name}_vel_w": entity.root_com_vel_w for name, (entity, _) in CUBES.items()}
+CUBES = {name: mdp2.Entity(name) for name in CUBE_CONFIGS}
+POSES = {f"{name}_pose_w": entity.root_link_pose_w for name, entity in CUBES.items()}
+VELOCITIES = {f"{name}_vel_w": entity.root_com_vel_w for name, entity in CUBES.items()}
 STACK = {**POSES, "placed": mdp2.quantities.placed}
 ROLES = {"base": 0, "next": 1, "spare": 2}
 STATE = {"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel, **POSES, **VELOCITIES}
@@ -159,7 +164,8 @@ SETTLE_STEPS = 8
 
 
 def on_table(name: str) -> mdp2.Event:
-    entity, y = CUBES[name]
+    entity = CUBES[name]
+    x, y, _ = CUBE_CONFIGS[name].init_state.pos
     (x_min, x_max), (y_min, y_max) = WORKSPACE
     return mdp2.Event(
         mdp.reset_root_state_uniform,
@@ -171,7 +177,7 @@ def on_table(name: str) -> mdp2.Event:
         outputs={"root_link_pose_w": entity.root_link_pose_w, "root_com_vel_w": entity.root_com_vel_w},
         params={
             "pose_range": (
-                (x_min - 0.5, x_max - 0.5),
+                (x_min - x, x_max - x),
                 (y_min - y, y_max - y),
                 (0.0, 0.0),
                 (0.0, 0.0),
@@ -184,10 +190,10 @@ def on_table(name: str) -> mdp2.Event:
 
 
 def on_cube(name: str, support: str, xy_range: float = 0.005) -> mdp2.Event:
-    entity = CUBES[name][0]
+    entity = CUBES[name]
     return mdp2.Event(
         reset.place_on,
-        inputs={"support_pose_w": CUBES[support][0].root_link_pose_w},
+        inputs={"support_pose_w": CUBES[support].root_link_pose_w},
         outputs={"object_pose_w": entity.root_link_pose_w, "object_vel_w": entity.root_com_vel_w},
         params={"height": CUBE_SIZE, "xy_range": xy_range, "yaw_range": 0.1},
     )
@@ -261,7 +267,7 @@ def open_fingers(opening: tuple[float, float] = (GRIPPER_OPEN, GRIPPER_OPEN)) ->
 
 
 def under_tool(name: str, height: float = CUBE_SIZE / 2, xy_range: float = 0.01, yaw_range: float = 0.1) -> mdp2.Event:
-    entity = CUBES[name][0]
+    entity = CUBES[name]
     return mdp2.Event(
         reset.place_under_tool,
         inputs={"body_link_pose_w": robot.body_link_pose_w, "env_origins": scene.env_origins, "body_ids": hand},
@@ -271,7 +277,7 @@ def under_tool(name: str, height: float = CUBE_SIZE / 2, xy_range: float = 0.01,
 
 
 def in_hand(name: str) -> mdp2.Event:
-    entity = CUBES[name][0]
+    entity = CUBES[name]
     return mdp2.Event(
         lift_reset.reset_to_grasp,
         inputs={"body_link_pose_w": robot.body_link_pose_w, "body_ids": hand, "joint_ids": fingers},
@@ -509,5 +515,5 @@ class FrankaStackEnvCfg(MDP2RLEnvCfg):
     def play_mode(self) -> None:
         super().play_mode()
         self.scene.num_envs = 16
-        table = self.task.events["reset"].params["source"].sources[0]
-        self.task = replace(self.task, events={**self.task.events, "reset": reset_to(replace(table, num_states=32))})
+        table = mdp.FromTask(GENERATORS["table"], num_states=32, steps=SETTLE_STEPS, max_rolls=20000)
+        self.task = replace(self.task, events={**self.task.events, "reset": reset_to(table)})
