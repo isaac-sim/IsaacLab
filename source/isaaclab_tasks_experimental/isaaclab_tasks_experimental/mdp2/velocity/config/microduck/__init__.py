@@ -3,14 +3,14 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Register IsaacContrib-Velocity-Flat-MicroDuck with MDP2."""
+"""Register Isaac-Velocity-Flat-MicroDuck with MDP2."""
 
 import gymnasium as gym
 
 from . import agents
 
 gym.register(
-    id="IsaacContrib-Velocity-Flat-MicroDuck-MDP2",
+    id="Isaac-Velocity-Flat-MicroDuck-MDP2",
     entry_point="isaaclab_experimental.envs:MDP2RLEnv",
     disable_env_checker=True,
     kwargs={
