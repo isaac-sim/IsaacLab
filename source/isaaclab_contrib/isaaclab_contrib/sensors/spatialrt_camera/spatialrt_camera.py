@@ -35,10 +35,14 @@ class SpatialRTCamera(SensorBase):
       :class:`~isaaclab.scene.InteractiveSceneCfg` with ``prim_path`` pointing to the parent body
       or frame and ``offset`` specifying the local mount pose ``(pos, rot)`` using Isaac Lab's
       ``(x, y, z, w)`` quaternion convention.
+    - **Cloned environment origins**: Scene-driven updates automatically forward the active scene
+      or clone-plan ``env_origins`` to ``SplitSpaceSensor`` so cloned environments query local
+      capsule coordinates while :attr:`SpatialRTCameraData.pos_w` remains in world coordinates.
     - **Capsule ownership**: When :attr:`SpatialRTCameraCfg.capsule_path` points to an existing
       ``.npz`` capsule, the file remains caller-owned. When empty, initialization bakes a
       temporary arena capsule owned by this sensor and deletes it in :meth:`close`.
-    - **Outputs**: :attr:`data` refreshes due buffers lazily and exposes mounted world poses
+    - **Outputs**: :attr:`data` refreshes only due environment rows lazily according to
+      :attr:`SpatialRTCameraCfg.update_period` and exposes mounted world poses
       (:attr:`SpatialRTCameraData.pos_w` [m], :attr:`SpatialRTCameraData.quat_w_world` in
       ``(x, y, z, w)``) together with ``data.output["rgb"]`` ``(N, H, W, 3)`` and
       ``data.output["distance_to_image_plane"]`` [m] ``(N, H, W, 1)``.
@@ -173,15 +177,99 @@ class SpatialRTCamera(SensorBase):
             .unsqueeze(0)
             .repeat(self._num_envs, 1)
         )
+        self._data.output = {}
         self._invalidate_buffers(self._ALL_ENV_MASK)
 
+    def _resolve_scene_env_origins(self) -> torch.Tensor:
+        """Resolve per-environment world origins from the active scene or clone plan."""
+        assert self._zero_origins is not None
+        if self._is_global:
+            return self._zero_origins
+        provider = self._sim.get_scene_data_provider()
+        get_scene = getattr(provider, "get_interactive_scene", None)
+        scene = get_scene() if callable(get_scene) else None
+        scene_origins = getattr(scene, "env_origins", None) if scene is not None else None
+        if scene_origins is not None:
+            return torch.as_tensor(scene_origins, dtype=torch.float32, device=self._device)
+        clone_plan = self._sim.get_clone_plan()
+        plan_positions = getattr(clone_plan, "positions", None) if clone_plan is not None else None
+        if plan_positions is not None:
+            return torch.as_tensor(plan_positions, dtype=torch.float32, device=self._device)
+        return self._zero_origins
+
+    def _publish_rgbd_rows(
+        self,
+        rgbd: torch.Tensor,
+        cam_pos_w: torch.Tensor,
+        cam_quat_xyzw: torch.Tensor,
+        env_ids: torch.Tensor | None = None,
+    ) -> dict[str, torch.Tensor]:
+        """Write rendered RGB-D and mounted world poses into sensor-owned output storage."""
+        assert self._data.pos_w is not None and self._data.quat_w_world is not None
+        if "rgb" in self.cfg.data_types and (
+            "rgb" not in self._data.output or self._data.output["rgb"].dtype != rgbd.dtype
+        ):
+            self._data.output["rgb"] = torch.zeros(
+                (self._num_envs, self.cfg.height, self.cfg.width, 3),
+                dtype=rgbd.dtype,
+                device=rgbd.device,
+            )
+        if "distance_to_image_plane" in self.cfg.data_types and (
+            "distance_to_image_plane" not in self._data.output
+            or self._data.output["distance_to_image_plane"].dtype != rgbd.dtype
+        ):
+            self._data.output["distance_to_image_plane"] = torch.zeros(
+                (self._num_envs, self.cfg.height, self.cfg.width, 1),
+                dtype=rgbd.dtype,
+                device=rgbd.device,
+            )
+
+        if env_ids is None:
+            self._data.pos_w.copy_(cam_pos_w)
+            self._data.quat_w_world.copy_(cam_quat_xyzw)
+            if "rgb" in self.cfg.data_types:
+                self._data.output["rgb"].copy_(rgbd[..., :3])
+            if "distance_to_image_plane" in self.cfg.data_types:
+                self._data.output["distance_to_image_plane"].copy_(rgbd[..., 3:4])
+        else:
+            self._data.pos_w[env_ids] = cam_pos_w
+            self._data.quat_w_world[env_ids] = cam_quat_xyzw
+            if "rgb" in self.cfg.data_types:
+                self._data.output["rgb"][env_ids] = rgbd[..., :3]
+            if "distance_to_image_plane" in self.cfg.data_types:
+                self._data.output["distance_to_image_plane"][env_ids] = rgbd[..., 3:4]
+        return self._data.output
+
     def _update_buffers_impl(self, env_mask: wp.array) -> None:
-        """Query current parent poses from the frame view and synthesize RGB-D buffers."""
-        del env_mask
-        if self._view is None:
+        """Refresh RGB-D buffers and poses only for environments marked due in ``env_mask``."""
+        if self._view is None or self._sensor is None or self._offset_pos_b is None or self._offset_quat_xyzw is None:
             raise RuntimeError(f"SpatialRTCamera at '{self.cfg.prim_path}' has not been initialized.")
+
+        due_ids = wp.to_torch(env_mask).to(dtype=torch.bool).nonzero(as_tuple=False).squeeze(-1)
+        if due_ids.numel() == 0:
+            return
+
         parent_pos_w, parent_quat_xyzw = self._view.get_world_poses()
-        self.render_from_poses(parent_pos_w.torch, parent_quat_xyzw.torch)
+        scene_origins = self._resolve_scene_env_origins()
+
+        if due_ids.numel() == self._num_envs:
+            self.render_from_poses(parent_pos_w.torch, parent_quat_xyzw.torch, env_origins=scene_origins)
+            return
+
+        sub_pos = parent_pos_w.torch[due_ids].to(device=self._device, dtype=torch.float32)
+        sub_quat = math_utils.normalize(parent_quat_xyzw.torch[due_ids].to(device=self._device, dtype=torch.float32))
+        sub_origins = scene_origins[due_ids]
+
+        cam_pos_w = sub_pos + math_utils.quat_apply(sub_quat, self._offset_pos_b[due_ids])
+        cam_quat_xyzw = math_utils.normalize(math_utils.quat_mul(sub_quat, self._offset_quat_xyzw[due_ids]))
+        cam_quat_wxyz = math_utils.convert_quat(cam_quat_xyzw, to="wxyz")
+
+        rgbd = self._sensor.render_from_isaac_states(
+            base_pos_w=cam_pos_w,
+            base_quat_wxyz=cam_quat_wxyz,
+            env_origins=sub_origins,
+        )
+        self._publish_rgbd_rows(rgbd, cam_pos_w, cam_quat_xyzw, env_ids=due_ids)
 
     def render_from_poses(
         self,
@@ -246,17 +334,7 @@ class SpatialRTCamera(SensorBase):
             base_quat_wxyz=cam_quat_wxyz,
             env_origins=origins,
         )
-
-        self._data.pos_w.copy_(cam_pos_w)
-        self._data.quat_w_world.copy_(cam_quat_xyzw)
-
-        out: dict[str, torch.Tensor] = {}
-        if "rgb" in self.cfg.data_types:
-            out["rgb"] = rgbd[..., :3]
-        if "distance_to_image_plane" in self.cfg.data_types:
-            out["distance_to_image_plane"] = rgbd[..., 3:4]
-        self._data.output = out
-        return out
+        return self._publish_rgbd_rows(rgbd, cam_pos_w, cam_quat_xyzw)
 
     def close(self) -> None:
         """Release the frame view and remove any temporary auto-baked capsule directory."""
