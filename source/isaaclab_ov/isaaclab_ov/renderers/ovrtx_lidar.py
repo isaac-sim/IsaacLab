@@ -48,15 +48,29 @@ def _prim_attr(prim: Usd.Prim, name: str, default):
     return value if value is not None else default
 
 
-def _get_num_rays(prim: Usd.Prim) -> int:
-    """Return the ray count authored on one lidar prim.
+def _get_receivers_per_tile(prim: Usd.Prim) -> int:
+    """Return ``receiversPerTile`` for one lidar prim.
 
-    A solid-state scan fires its pattern once. A rotary scan repeats it once per azimuth step. Each firing
-    keeps ``maxReturns`` slots, and a tiled stride above 1 keeps one slot out of that many.
+    ``receiversPerTile`` is the number of emitter rows one sensor keeps after subsampling.
+    It is the same for every tile.
+
+    The schedule builds one transmitter/receiver pair per emitter row, then keeps:
+    - a solid-state scan: floor(rows in that pattern / factor) for each firing pattern, summed
+    - a rotary scan: floor(rows in the whole sweep / factor)
+
+    factor is max(tiledSubSampling, 1), so 0 and 1 keep every row.
+
+    Args:
+        prim: Lidar prim to read.
+
+    Returns:
+        Compact receiver count for one tile. Each selected firing-pattern row is one receiver.
     """
     prefix = _lidar_model_prefix()
 
-    azimuth = _prim_attr(prim, f"{prefix}:firingPattern:p001:azimuthDeg", [])
+    # Only single firing pattern is supported for now.
+    num_rows = len(_prim_attr(prim, f"{prefix}:firingPattern:p001:azimuthDeg", []))
+
     ticks = 1
 
     if str(_prim_attr(prim, f"{prefix}:scanType", "rotary")) == "rotary":
@@ -70,14 +84,26 @@ def _get_num_rays(prim: Usd.Prim) -> int:
 
         ticks = math.ceil(span / firing_res_deg)
 
-    max_returns = int(_prim_attr(prim, f"{prefix}:maxReturns", 2))
-    slots = ticks * len(azimuth) * max_returns
+    receivers_per_tile = ticks * num_rows
 
     subsampling = int(_prim_attr(prim, f"{prefix}:{_tiled_subsampling_name()}", 0))
     if subsampling > 1:
-        slots //= subsampling
+        receivers_per_tile //= subsampling
 
-    return slots
+    return receivers_per_tile
+
+
+def _get_max_returns(prim: Usd.Prim) -> int:
+    """Return ``maxReturns`` authored on one lidar prim.
+
+    Args:
+        prim: Lidar prim to read.
+
+    Returns:
+        Number of echoes stored for each receiver.
+    """
+    prefix = _lidar_model_prefix()
+    return max(int(_prim_attr(prim, f"{prefix}:maxReturns", 2)), 0)
 
 
 def _get_return_processing_mode(prim: Usd.Prim) -> str:
@@ -100,58 +126,54 @@ def _get_return_processing_mode(prim: Usd.Prim) -> str:
 def resolve_lidar_tile_budget(
     prim: Usd.Prim,
     num_envs: int,
-    max_envs_per_render_product: int | Literal["auto", "all"],
+    max_lidars_per_render_product: int | Literal["auto", "all"],
 ) -> int:
     """Resolve how many lidar tiles one render product should carry.
 
     The result is the tile count. It does not reserve a slot for the source lidar.
 
-    - ``auto``: How many lidars fit in a uint32 byte buffer, capped at ``num_envs``. The ray count and return
-      mode are read from ``prim``. ``waveform`` uses 2048 bytes per ray. ``directDetector`` and
-      ``directMaterial`` use 80. No rays return ``num_envs``. A lidar larger than the buffer returns 0.
-    - ``all``: ``num_envs``.
+    - ``auto``: How many lidars fit in a uint32 byte buffer, capped at ``num_envs``.
+    - ``all``: ``num_envs``. The byte budget is not applied.
     - An integer: That tile count, capped at ``num_envs``. The byte budget is not applied.
 
     Args:
-        prim: Source lidar prim. ``auto`` reads its scan and return mode.
+        prim: Source lidar prim. The budget reads its scan and return mode.
         num_envs: Number of environments in the sensor.
-        max_envs_per_render_product: ``auto``, ``all``, or the requested maximum lidar tiles in one product.
+        max_lidars_per_render_product: ``auto``, ``all``, or the requested maximum lidar tiles in one product.
 
     Returns:
         Lidar-tile count of one render product. ``num_envs`` covers every environment.
-
-    Raises:
-        KeyError: If ``auto`` is used with another return processing mode.
     """
-    if max_envs_per_render_product == "auto":
-        # Vulkan storage buffers hold at most 2**32 - 1 bytes.
-        budget = 2**32 - 1
+    if max_lidars_per_render_product == "auto":
+        receivers_per_tile = _get_receivers_per_tile(prim)
+        max_returns = _get_max_returns(prim)
+        return_processing_mode = _get_return_processing_mode(prim)
 
-        # Waveform keeps a sparse histogram per ray. Direct modes keep one return record.
-        bytes_per_ray_map = {"waveform": 2048, "directDetector": 80, "directMaterial": 80}
+        # Peak records are 80 bytes per echo. A waveform histogram is 16 sparse range bins of 128 bytes,
+        # and the larger of the two buffers limits the tile.
+        peak_bytes_per_tile = receivers_per_tile * max_returns * 80
+        if return_processing_mode == "waveform":
+            peak_bytes_per_tile = max(receivers_per_tile * 128 * 16, peak_bytes_per_tile)
 
-        num_rays = _get_num_rays(prim)
-        bytes_per_ray = bytes_per_ray_map[_get_return_processing_mode(prim)]
-
-        # If no rays are emitted by the lidar, the number of lidars per product won't be limited by ovrtx.
-        max_lidar_count = num_envs if num_rays < 1 else budget // (num_rays * bytes_per_ray)
-
-        if max_lidar_count < num_envs:
+        # Vulkan storage buffers hold at most this many bytes. No receivers means the buffer does not grow
+        # with the tile count.
+        storage_buffer_bytes = 2**32 - 1
+        num_tiles = num_envs if peak_bytes_per_tile < 1 else storage_buffer_bytes // peak_bytes_per_tile
+        if num_tiles < num_envs:
             logger.warning(
-                "Lidar %s emits %d rays per env, so at most %d lidars can be rendered per product.",
+                "Lidar %s uses %d bytes, so at most %d lidars can be rendered per product.",
                 prim.GetPath(),
-                num_rays,
-                max_lidar_count,
+                peak_bytes_per_tile,
+                num_tiles,
             )
-
-        return min(num_envs, max_lidar_count)
+        return min(num_envs, num_tiles)
 
     # All lidars will be in one product.
-    if max_envs_per_render_product == "all":
+    if max_lidars_per_render_product == "all":
         return num_envs
 
     # Honor the env variable value if it is an integer.
-    return min(num_envs, int(max_envs_per_render_product))
+    return min(num_envs, int(max_lidars_per_render_product))
 
 
 def _as_torch(value, *, clone: bool = True) -> torch.Tensor:

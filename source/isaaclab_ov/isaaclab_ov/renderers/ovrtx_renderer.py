@@ -198,24 +198,35 @@ def _gpu_side_render_var_sync_enabled() -> bool:
     return value == "1"
 
 
-# TODO: Remove the render product split workaround once OVRTX fixes the 4GiB limitation of Vulkan storage buffer.
-_MAX_ENVS_PER_RENDER_PRODUCT_ENV = "ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT"
+# TODO: Remove the camera render product split workaround once the OVRTX 4GiB limit is removed.
+_MAX_CAMERAS_PER_RENDER_PRODUCT_ENV = "ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT"
+
+# TODO: Remove the lidar render product split workaround once the OVRTX 4GiB limit is removed.
+_MAX_LIDARS_PER_RENDER_PRODUCT_ENV = "ISAAC_LAB_OVRTX_MAX_LIDARS_PER_RENDER_PRODUCT"
 
 
-def _max_envs_per_render_product() -> int | Literal["auto", "all"]:
+def _parse_max_envs_per_render_product(env_var: str) -> int | Literal["auto", "all"]:
     """Return the maximum number of environments in one render product of a sensor.
 
-    The environment variable :data:`_MAX_ENVS_PER_RENDER_PRODUCT_ENV` sets it. The renderer reads it once when it is
-    constructed. The value will be used for splitting render products of cameras and lidars.
+    The renderer reads ``ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT`` for cameras and
+    ``ISAAC_LAB_OVRTX_MAX_LIDARS_PER_RENDER_PRODUCT`` for lidars once at initialization.
+    The values will be used for splitting render products of cameras and lidars respectively
+    until the underlying limitation is removed by OVRTX.
 
     - Unset, empty or ``auto``: One render product, and smaller groups of environments after a failed first frame.
     - ``all``: Always one render product.
     - An integer of at least 1: At most this many environments in one render product.
 
+    Args:
+        env_var: Environment variable to read.
+
+    Returns:
+        ``auto``, ``all``, a positive integer.
+
     Raises:
         ValueError: If the variable has another value.
     """
-    value = os.environ.get(_MAX_ENVS_PER_RENDER_PRODUCT_ENV, "").strip()
+    value = os.environ.get(env_var, "").strip()
     if value in ("", "auto"):
         return "auto"
     if value == "all":
@@ -223,8 +234,7 @@ def _max_envs_per_render_product() -> int | Literal["auto", "all"]:
     if value.isdecimal() and int(value) >= 1:
         return int(value)
     raise ValueError(
-        f"Invalid value for environment variable `{_MAX_ENVS_PER_RENDER_PRODUCT_ENV}`: {value!r}."
-        " Expected auto, all or an integer >= 1."
+        f"Invalid value for environment variable `{env_var}`: {value!r}. Expected auto, all or an integer >= 1."
     )
 
 
@@ -463,7 +473,7 @@ class OVRTXCameraRenderData:
             render_scope_name: Root scope containing this camera's render products and RenderVars.
             camera_paths: Concrete camera paths in sensor row order.
             max_envs_per_render_product: Maximum number of environments in one render product, see
-                :func:`_max_envs_per_render_product`.
+                :func:`_parse_max_envs_per_render_product`.
         """
         self.spec = spec
         self.camera_paths = camera_paths
@@ -676,8 +686,14 @@ class OVRTXRenderer(BaseRenderer):
 
     def __init__(self, cfg: OVRTXRendererCfg, *, sim: SimulationContext):
         super().__init__(cfg, sim=sim)
-        # A wrong value of the variable fails here, before the scene is built, and not at the first camera sensor.
-        self._max_envs_per_render_product: int | Literal["auto", "all"] = _max_envs_per_render_product()
+        # A wrong value of either environment variable fails here, before the scene is built,
+        # and not at the first sensor.
+        self._max_cameras_per_render_product: int | Literal["auto", "all"] = _parse_max_envs_per_render_product(
+            _MAX_CAMERAS_PER_RENDER_PRODUCT_ENV
+        )
+        self._max_lidars_per_render_product: int | Literal["auto", "all"] = _parse_max_envs_per_render_product(
+            _MAX_LIDARS_PER_RENDER_PRODUCT_ENV
+        )
         self._warp_device = wp.get_device(self._sim.device)
         self._device = str(self._warp_device)
         self._lidars: list[OVRTXLidarRenderData] = []
@@ -999,7 +1015,7 @@ class OVRTXRenderer(BaseRenderer):
             raise RuntimeError(f"Expected a valid prim at '{lidar_paths[0]}', found invalid.")
 
         # Resolve the max number of tiles per render product. The ray count and return mode come from the lidar prim.
-        max_tiles_per_rp = resolve_lidar_tile_budget(lidar_prim, num_envs, self._max_envs_per_render_product)
+        max_tiles_per_rp = resolve_lidar_tile_budget(lidar_prim, num_envs, self._max_lidars_per_render_product)
 
         render_data = OVRTXLidarRenderData(
             scope,
@@ -1410,7 +1426,7 @@ class OVRTXRenderer(BaseRenderer):
                 for path in camera_paths
             ]
         render_data = OVRTXCameraRenderData(
-            spec, f"RenderCamera_{self.scene.next_camera_id}", camera_paths, self._max_envs_per_render_product
+            spec, f"RenderCamera_{self.scene.next_camera_id}", camera_paths, self._max_cameras_per_render_product
         )
         try:
             self._add_render_products(render_data, spec)

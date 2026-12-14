@@ -215,10 +215,11 @@ If RTX image quality is not required, the Newton Warp and Newton OptiX renderers
 (``renderer=newton_warp`` or ``renderer=newton_optix``) do not render through Vulkan and are not
 subject to this limit.
 
-The same limit also applies to a waveform lidar. All lidars named in a tiled render product share
-a single Vulkan storage buffer which has a 4 GiB limit. The render will fail if it exceeds that
-limit. Each ray of a waveform lidar costs 2 KiB, so more rays per lidar leave room for fewer
-lidars per product.
+The same limit also applies to a tiled lidar render product. Lidars in one render product share a
+Vulkan storage buffer across all tiles. The render fails when that buffer exceeds the shader-access
+range of about 4 GiB, so a higher-resolution scan leaves room for fewer lidars per product.
+Until the limitation is removed by OVRTX, the renderer splits the lidars into groups that fit in
+the range at initialization.
 
 Using instanceable assets for markers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
