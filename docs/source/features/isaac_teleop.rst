@@ -400,8 +400,8 @@ Teleoperate an MDP2 Task
 
 A task written with :ref:`MDP2 <mdp2>` takes an operator's input as one more action of its configuration, and needs
 no teleoperation loop. :func:`~isaaclab_teleop.teleop_action` returns that action for an Isaac Capture device: it
-polls the device once per control step and stands in for the policy for the actions of the task that it names, so
-the task scales, clips and applies the operator's action as it does a policy's.
+polls the device where each control step starts and stands in for the policy for the actions of the task that it
+names, so the task scales, clips and applies the operator's action as it does a policy's.
 
 .. code-block:: python
 
@@ -428,7 +428,7 @@ the keyboard this way:
 
 .. code-block:: bash
 
-   uv run --extra teleop scripts/environments/teleoperation/teleop_franka_reach_mdp2.py --viz newton
+   uv run --extra teleop python scripts/environments/teleoperation/teleop_franka_reach_mdp2.py --viz newton
 
 Keyboard, gamepad and SpaceMouse devices are supported. A device that needs an XR presentation, the recording of
 demonstrations, and handing the actions back to the policy within an episode are not supported for MDP2 tasks yet.
