@@ -219,7 +219,12 @@ to emit, in environment order. Use ``uv run --no-sync`` to preserve the pins.
 H2 + Sharpa checkpoints and assets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The H2 examples use N1.7. Download the checkpoint for either task and the shared Cosmos backbone:
+The H2 examples use N1.7. The Apple and Pack AGX checkpoint repositories are private.
+Use a Hugging Face account with access to the selected checkpoint and the gated Cosmos backbone.
+Sign in with ``uv run --no-sync hf auth login`` before downloading the models.
+An HTTP 401 response can indicate missing repository access even after you sign in.
+
+Download the checkpoint for either task and the shared Cosmos backbone:
 
 .. code-block:: bash
 
@@ -228,9 +233,6 @@ The H2 examples use N1.7. Download the checkpoint for either task and the shared
    uv run --no-sync hf download nvidia/GR00T-N1.7-3B_Pack_AGX \
        --local-dir .pretrained_checkpoints/rlinf/GR00T-N1.7-3B_Pack_AGX
    uv run --no-sync hf download nvidia/Cosmos-Reason2-2B --local-dir .pretrained_checkpoints/rlinf/Cosmos-Reason2-2B
-
-Authenticate with ``uv run --no-sync hf auth login`` if required, using an account with access to the
-selected checkpoint repositories.
 
 The H2 + Sharpa robot, NuRec capture, and scene objects are hosted on the official Isaac asset server
 under :attr:`~isaaclab.utils.assets.ISAACLAB_NUCLEUS_DIR`. To use a local mirror, configure the shared
@@ -399,15 +401,13 @@ Both recipes use the model download locations above.
    uv run --no-sync isaaclab train --rl_library rlinf --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg
    uv run --no-sync isaaclab play --rl_library rlinf --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg --video
 
-For single-GPU playback of the published H2 checkpoints, copy the two YAML files from
+For single-GPU playback of the H2 checkpoints, copy the two YAML files from
 ``source/isaaclab_tasks/isaaclab_tasks/contrib/h2_sharpa/*/agents/`` to a separate
 directory. Keep the original recipes for PPO training. In each playback copy, set
 ``actor,env,rollout`` under ``cluster.component_placement`` to ``"0"`` and change these two values:
 
 * Set ``actor.model.num_action_chunks`` to ``32`` to execute 32 actions per model query.
 * Set ``actor.model.rl_head_config.padding_value`` to ``0`` to use the natural token length.
-  The `Pack AGX model card <https://huggingface.co/nvidia/GR00T-N1.7-3B_Pack_AGX>`__
-  reports that padding to 2,048 tokens substantially reduces packing success.
 
 Run one evaluation batch for each checkpoint with the copied recipes:
 
