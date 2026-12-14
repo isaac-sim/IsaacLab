@@ -31,9 +31,6 @@ from .kernels import (
 )
 from .mpm_object_data import MPMObjectData
 
-_SURFACE_CALLBACK = "mpm_particle_surface"
-"""Name of the render callback that updates the surface; one surface covers all MPM particles of a scene."""
-
 if TYPE_CHECKING:
     from .mpm_object_cfg import MPMObjectCfg
 
@@ -252,9 +249,10 @@ class MPMObject(BaseDeformableObject):
         self._create_buffers()
         self.update(0.0)
         self._surface_renderer = None
-        if getattr(self.cfg.spawn, "visual_surface", None) is not None:
-            # Visualizers start after the assets, so the surface is created on the first rendered frame.
-            self._sim.add_render_callback(_SURFACE_CALLBACK, self._update_surface)
+        if self.cfg.spawn.visual_surface is not None:
+            # Visualizers start after the assets, so the surface is created on the first rendered frame. One
+            # surface covers all MPM particles of a scene, so the callback has one name for all objects.
+            self._sim.add_render_callback("mpm_particle_surface", self._update_surface)
 
     def _update_surface(self, _event=None) -> None:
         """Reconstruct the material's surface and hand it to the visualizers, in place of its particles."""
