@@ -417,13 +417,11 @@ class MPMObject(BaseDeformableObject):
                 color=tuple(cfg.color),
                 opacity=cfg.opacity,
                 roughness=cfg.roughness,
-                # Sizing the grid on the fly reads back from the device, which a CUDA graph cannot record.
                 use_cuda_graph=cfg.max_grid_cells is not None,
                 backend_manager=self._backend_manager,
                 # Sand that a streaming pool keeps but does not simulate is drawn apart.
                 static_surface=newton.geometry.ParticleSurface(**settings),
             )
-            # The surface stands in for the particles.
             for visualizer in self._sim.visualizers:
                 if hasattr(visualizer, "set_particles_visible"):
                     visualizer.set_particles_visible(False)
