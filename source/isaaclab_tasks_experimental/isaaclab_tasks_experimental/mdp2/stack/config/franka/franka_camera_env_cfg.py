@@ -40,11 +40,8 @@ wrist_camera = mdp2.Entity("wrist_camera")
 class FrankaStackCameraSceneCfg(FrankaStackSceneCfg):
     """Fixed and wrist RGB views of the Franka workspace."""
 
-    light = AssetBaseCfg(
-        prim_path="/World/Light",
-        init_state=AssetBaseCfg.InitialStateCfg(rot=(-0.1464466, -0.3535534, -0.3535534, 0.8535534)),
-        spawn=sim_utils.DistantLightCfg(intensity=1.5),
-    )
+    # Neutral exposure maps unit radiance to white.
+    light = AssetBaseCfg(prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=1.0))
     camera: CameraCfg = CameraCfg(
         prim_path="{ENV_REGEX_NS}/Camera",
         offset=CameraCfg.OffsetCfg(
