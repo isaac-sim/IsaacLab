@@ -28,6 +28,8 @@ from ..cloner import path as clone_path
 from .collision_filter import CollisionFilter, collision_memberships, filters_collision
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from pxr import Sdf, Usd, UsdPhysics
 
     from ..cloner import ClonePlan
@@ -84,21 +86,29 @@ def assets_missing_usd_destinations(stage: Usd.Stage, plan: ClonePlan) -> tuple[
     )
 
 
-def author_environment_isolation(stage: Usd.Stage, physics_scene_path: str, plan: ClonePlan, invert_attr: str) -> None:
+def author_environment_isolation(
+    stage: Usd.Stage,
+    physics_scene_path: str,
+    plan: ClonePlan,
+    invert_attr: str,
+    worlds: Iterable[int] | None = None,
+) -> None:
     """Isolate cloned worlds with one group per environment root, sharing the plan's shared assets.
 
-    Use this when :func:`requires_collider_groups` is false. A plan with fewer than two worlds needs no groups.
+    Use this when :func:`requires_collider_groups` is false. Fewer than two worlds need no groups.
 
     Args:
         stage: Stage containing the assembled environments.
         physics_scene_path: Path of the active physics scene.
         plan: Completed clone layout.
         invert_attr: Physics-scene attribute that reads every group's filtered groups as an allow-list.
+        worlds: Worlds whose colliders the stage holds, or ``None`` for every planned world. A backend whose
+            native copies keep their source's group and stay apart by native world ID passes only its sources.
     """
     from pxr import Sdf  # noqa: PLC0415
 
-    num_worlds = len(plan.topology.world_prototype_layout)
-    if num_worlds < 2:
+    worlds = range(len(plan.topology.world_prototype_layout)) if worlds is None else sorted(worlds)
+    if len(worlds) < 2:
         return
     shared = _shared_templates(plan)
     scope = _define_scope(stage, physics_scene_path, invert_attr, ENVIRONMENT_COLLISION_ROOT)
@@ -106,7 +116,7 @@ def author_environment_isolation(stage: Usd.Stage, physics_scene_path: str, plan
         shared_group = _define_group(scope, "global_group", shared, "expandPrims") if shared else None
         if shared_group is not None:
             shared_group[1].targetPathList.Append(shared_group[0])
-        for env_id in range(num_worlds):
+        for env_id in worlds:
             env_path, env_filtered = _define_group(scope, f"group{env_id}", [plan.env_template.format(env_id)])
             env_filtered.targetPathList.Append(env_path)
             if shared_group is not None:
