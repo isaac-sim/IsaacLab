@@ -125,6 +125,7 @@ def _ovphysx_rigid_object(num_instances: int, device: str, monkeypatch: pytest.M
     obj._bindings = bindings.bindings
     obj._num_instances = num_instances
     obj._num_bodies = 1
+    obj._is_kinematic = False
     obj._body_names = ["body_0"]
     obj._backend_manager = manager
     obj._data = ovphysx_assets.RigidObjectData(bindings.view, device, backend_manager=manager)

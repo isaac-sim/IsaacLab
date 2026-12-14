@@ -133,6 +133,7 @@ def create_test_rigid_object(
     object.__setattr__(rigid_object, "_check_shapes", not args.no_shape_checks)
     object.__setattr__(rigid_object, "_num_instances", num_instances)
     object.__setattr__(rigid_object, "_num_bodies", 1)
+    object.__setattr__(rigid_object, "_is_kinematic", False)
     object.__setattr__(rigid_object, "_body_names", ["base_link"])
 
     backend_manager = _create_backend_manager()
