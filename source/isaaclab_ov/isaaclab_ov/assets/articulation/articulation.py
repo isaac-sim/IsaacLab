@@ -26,7 +26,7 @@ from isaaclab.actuators import ActuatorCollection
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.articulation_cfg import ArticulationCfg
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
-from isaaclab.sim.schemas.articulation_roots import normalize_spawned_articulation_roots
+from isaaclab.sim.schemas import normalize_spawned_articulation_roots
 from isaaclab.utils.buffers import TimestampedBuffer, reset_timestamps
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.warp import ProxyArray, memory
@@ -66,7 +66,7 @@ class Articulation(BaseArticulation):
     However, the articulation class has currently been tested with revolute and prismatic joints.
     OVPhysX keeps only a fixed root joint. On creation, a fixed root joint's body that carries the articulation root
     schema has the schema moved onto the joint, and an asset whose root joint OVPhysX would still load differently is
-    rejected (:func:`~isaaclab.sim.schemas.articulation_roots.normalize_physx_articulation_roots`).
+    rejected (:func:`~isaaclab.sim.schemas.normalize_physx_articulation_roots`).
 
     For an asset to be considered an articulation, the root prim of the asset must have the
     `USD ArticulationRootAPI`_. This API is used to define the sub-tree of the articulation using
@@ -761,10 +761,10 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        if not self.is_floating_base:
-            return
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
+        if not self.is_floating_base:
+            return
         sim_env_ids = self._sim_env_ids_view(env_ids.shape[0])
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_index_kernel(env_ids),
@@ -808,10 +808,10 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        if not self.is_floating_base:
-            return
         env_mask_wp = self._resolve_env_mask(env_mask)
         self.assert_shape_and_dtype(root_velocity, (self._num_instances,), wp.spatial_vectorf, "root_velocity")
+        if not self.is_floating_base:
+            return
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_mask,
             dim=self._num_instances,
@@ -854,10 +854,10 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        if not self.is_floating_base:
-            return
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
+        if not self.is_floating_base:
+            return
         sim_env_ids = self._sim_env_ids_view(env_ids.shape[0])
         wp.launch(
             shared_kernels.set_root_link_velocity_to_sim_index_kernel(env_ids),
@@ -912,10 +912,10 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        if not self.is_floating_base:
-            return
         env_mask_wp = self._resolve_env_mask(env_mask)
         self.assert_shape_and_dtype(root_velocity, (self._num_instances,), wp.spatial_vectorf, "root_velocity")
+        if not self.is_floating_base:
+            return
         wp.launch(
             shared_kernels.set_root_link_velocity_to_sim_mask,
             dim=self._num_instances,

@@ -38,6 +38,8 @@ __all__ = [
     "modify_mesh_collision_properties",
     "modify_rigid_body_properties",
     "modify_spatial_tendon_properties",
+    "normalize_physx_articulation_roots",
+    "normalize_spawned_articulation_roots",
     "ArticulationRootBaseCfg",
     "BoundingCubePropertiesCfg",
     "BoundingSpherePropertiesCfg",
@@ -109,6 +111,8 @@ from .schemas import (
     modify_mesh_collision_properties,
     modify_rigid_body_properties,
     modify_spatial_tendon_properties,
+    normalize_physx_articulation_roots,
+    normalize_spawned_articulation_roots,
 )
 from .schemas_actuators import (
     define_actuator_properties,

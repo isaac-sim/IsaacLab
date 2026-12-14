@@ -498,7 +498,7 @@ _NEWTON_TENDON_WRITERS = {"set_fixed_tendon_stiffness", "set_fixed_tendon_dampin
 
 @pytest.mark.parametrize("selection", ["index", "mask"])
 def test_fixed_root_is_a_static_mount(monkeypatch, backend, selection):
-    """A fixed root has no mass and does not move: its center-of-mass pose is its pose; velocity writes are ignored."""
+    """A fixed root is a static mount: its COM pose is its pose; velocity writes are validated, then ignored."""
     art, _ = _articulation(backend, "cpu", monkeypatch, is_fixed_base=True)
     art.data.update(dt=0.01)
     assert not art.is_floating_base
@@ -516,7 +516,9 @@ def test_fixed_root_is_a_static_mount(monkeypatch, backend, selection):
     velocity = art.data.root_com_vel_w.torch.clone()
     for writer in ("write_root_velocity_to_sim", "write_root_com_velocity_to_sim", "write_root_link_velocity_to_sim"):
         getattr(art, f"{writer}_{selection}")(root_velocity=torch.ones((N, 6)), **selector)
-    _assert_reads_back(art.data.root_com_vel_w, velocity, "root_com_vel_w")
+        _assert_reads_back(art.data.root_com_vel_w, velocity, f"root_com_vel_w after {writer}")
+        with pytest.raises((AssertionError, RuntimeError)):
+            getattr(art, f"{writer}_{selection}")(root_velocity=torch.ones((N + 1, 6)), **selector)
 
 
 @pytest.mark.parametrize("selection", ["index", "mask"])

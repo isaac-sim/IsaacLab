@@ -146,7 +146,7 @@ and instancing layout. ``fix_root_link`` is consumed on this path regardless of 
           OVPhysX raise an error. Fix a base body to the world and connect ``Body`` to it through that joint, as Isaac
           Lab's cartpole does with its rail.
 
-   In layouts 2 and 5, the fixed joint's frame on the ``Body`` side must be the identity; PhysX and OVPhysX raise an
+   In layouts 2, 4 and 5, the fixed joint's frame on the ``Body`` side must be the identity; PhysX and OVPhysX raise an
    error otherwise. Move the offset into the joint's world-side frame and author ``Body`` at that frame: PhysX
    keeps ``Body`` where it is authored, while Newton places it at the frame. In layout 5, setting
    :attr:`~isaaclab.sim.spawners.from_files.UsdFileCfg.fix_root_link` to False is not supported: it logs a warning

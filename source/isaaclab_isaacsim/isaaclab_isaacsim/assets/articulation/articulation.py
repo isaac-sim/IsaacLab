@@ -23,7 +23,7 @@ from pxr import UsdPhysics
 from isaaclab.actuators import ActuatorCollection
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
-from isaaclab.sim.schemas.articulation_roots import normalize_spawned_articulation_roots
+from isaaclab.sim.schemas import normalize_spawned_articulation_roots
 from isaaclab.sim.utils.queries import path_expr_to_glob, resolve_matching_prims_from_source
 from isaaclab.utils.buffers import reset_timestamps
 from isaaclab.utils.string import resolve_matching_names, resolve_matching_names_values
@@ -61,7 +61,7 @@ class Articulation(BaseArticulation):
     However, the articulation class has currently been tested with revolute and prismatic joints.
     PhysX keeps only a fixed root joint. On creation, a fixed root joint's body that carries the articulation root
     schema has the schema moved onto the joint, and an asset whose root joint PhysX would still load differently is
-    rejected (:func:`~isaaclab.sim.schemas.articulation_roots.normalize_physx_articulation_roots`).
+    rejected (:func:`~isaaclab.sim.schemas.normalize_physx_articulation_roots`).
 
     For an asset to be considered an articulation, the root prim of the asset must have the
     `USD ArticulationRootAPI`_. This API is used to define the sub-tree of the articulation using
@@ -811,8 +811,6 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        if not self.is_floating_base:
-            return
         # resolve all indices
         env_ids = self._resolve_env_ids(env_ids)
         if full_data:
@@ -825,6 +823,8 @@ class Articulation(BaseArticulation):
             )
         else:
             self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
+        if not self.is_floating_base:
+            return
         sim_env_ids = self._sim_env_ids_view(env_ids.shape[0])
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_kernel(env_ids),
@@ -919,8 +919,6 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        if not self.is_floating_base:
-            return
         # resolve all indices
         env_ids = self._resolve_env_ids(env_ids)
         if full_data:
@@ -933,6 +931,8 @@ class Articulation(BaseArticulation):
             )
         else:
             self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
+        if not self.is_floating_base:
+            return
         sim_env_ids = self._sim_env_ids_view(env_ids.shape[0])
         # Note: we are doing a single launch for faster performance. Prior versions would do multiple launches.
         wp.launch(

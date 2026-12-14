@@ -775,6 +775,7 @@ class BaseArticulation(AssetBase):
 
         The root pose comprises of the cartesian position and quaternion orientation in (x, y, z, w).
         The orientation is the orientation of the principal axes of inertia.
+        A root that is not floating is a massless mount, so the pose written is its link pose.
 
         .. note::
             This method expects partial data.
@@ -804,6 +805,7 @@ class BaseArticulation(AssetBase):
 
         The root pose comprises of the cartesian position and quaternion orientation in (x, y, z, w).
         The orientation is the orientation of the principal axes of inertia.
+        A root that is not floating is a massless mount, so the pose written is its link pose.
 
         .. note::
             This method expects full data.

@@ -9,7 +9,7 @@ import pytest
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg
-from isaaclab.sim.schemas.articulation_roots import (
+from isaaclab.sim.schemas import (
     normalize_physx_articulation_roots,
     normalize_spawned_articulation_roots,
 )
