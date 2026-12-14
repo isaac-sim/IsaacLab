@@ -151,7 +151,7 @@ class _OvPhysxFrameViewSceneCfg(InteractiveSceneCfg):
 
 
 def test_body_frame_reads_native_pose():
-    """Body views follow native writes; only the asset API may move the physics body."""
+    """Body views follow native writes, bind only their bodies, and leave the asset API to move them."""
     with build_simulation_context(device="cpu", sim_cfg=OVPHYSX_SIM_CFG) as sim:
         cfg = _OvPhysxFrameViewSceneCfg(num_envs=2, env_spacing=2.0)
         cfg.clone_cfg.clone_template = "/Lab/Cells/Cell{}"
@@ -159,6 +159,8 @@ def test_body_frame_reads_native_pose():
         scene = InteractiveScene(cfg, sim)
         sim.reset()
         view = FrameView(scene.env_regex_ns, device="cpu")
+        # The renderer-only publication of every body in every world stays unbuilt.
+        assert sim.backend_manager.backend.rigid_body_view is None
         pose = scene["cube"].data.root_link_pose_w.torch.clone()
         torch.testing.assert_close(view.get_world_transforms().torch, pose)
         torch.testing.assert_close(view.get_world_poses()[0].torch, pose[:, :3])
