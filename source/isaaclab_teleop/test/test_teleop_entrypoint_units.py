@@ -2041,3 +2041,22 @@ def test_live_auto_reset_rebases_dynamic_anchor_before_next_input(monkeypatch, r
     # tracking frame by the jump between the two episodes.
     np.testing.assert_allclose(reads[0][1][:3, :3], reads[1][1][:3, :3], atol=1e-6)
     assert publications[:3] == [((1, 0), True), ((2, 1), True), ((2, 1), True)]
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    ("device", "controls"),
+    [
+        ("keyboard", ("W/S", "A/D", "Q/E", "Z/X", "T/G", "C/V", "[K]", "suction")),
+        ("spacemouse", ("knob", "Left button", "suction", "Right button")),
+        (None, ("https://isaac-sim.github.io/IsaacLab/",)),
+    ],
+)
+def test_startup_controls_explain_motion_grip_focus_and_resume(capsys, device, controls):
+    """Operators can discover device bindings and resume after reset from the startup output."""
+    from isaaclab_teleop.entrypoints._instruction_display import print_teleop_controls
+
+    print_teleop_controls(device)
+    output = capsys.readouterr().out
+    for control in (*controls, "[B] start/resume", "[P] pause", "[R] reset and pause", "B resumes", "Focus"):
+        assert control in output
