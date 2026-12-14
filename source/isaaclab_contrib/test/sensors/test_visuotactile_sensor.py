@@ -10,7 +10,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
+import trimesh
 import warp as wp
+
+from pxr import Usd, UsdGeom
+
+import isaaclab.sim as sim_utils
+from isaaclab.utils.math import quat_apply
 
 from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_sensor import VisuoTactileSensor
 from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_sensor_cfg import VisuoTactileSensorCfg
@@ -31,6 +37,35 @@ def _make_sensor(cfg: VisuoTactileSensorCfg, num_envs: int) -> VisuoTactileSenso
     sensor._create_timing_buffers()
     sensor._data = VisuoTactileSensorData()
     return sensor
+
+
+def test_tactile_normal_follows_pad_face():
+    """The GelSight pad is thin along local Y. Its normal channel must be perpendicular to the sampled grid."""
+    cfg = VisuoTactileSensorCfg(
+        prim_path="/Pad/cam", tactile_array_size=(2, 2), enable_camera_tactile=False, enable_force_field=True
+    )
+    sensor = _make_sensor(cfg, num_envs=1)
+    stage = Usd.Stage.CreateInMemory()
+    pad = stage.DefinePrim("/Pad", "Xform")
+    mesh = UsdGeom.Mesh.Define(stage, "/Pad/Visual")
+    # The broad contact face lies at -Y. Taper the back so the two sides are distinguishable.
+    shape = trimesh.creation.box(extents=(0.04, 0.002, 0.03))
+    shape.vertices[shape.vertices[:, 1] > 0, 0] *= 0.5
+    mesh.CreatePointsAttr(shape.vertices.tolist())
+    mesh.CreateFaceVertexIndicesAttr(shape.faces.flatten().tolist())
+    with (
+        patch.object(sim_utils, "resolve_matching_prims_from_source", return_value=[[pad]]),
+        patch.object(sim_utils, "get_first_matching_child_prim", return_value=mesh.GetPrim()),
+    ):
+        sensor._generate_tactile_points([2, 2], margin=0.001, visualize=False)
+
+    sensor._initialize_force_field_buffers()
+    # The finger is mounted at -90 degrees around X, with the contact face pointing up.
+    half_sqrt = 0.5**0.5
+    pose = torch.tensor([[-half_sqrt, 0.0, 0.0, half_sqrt]])
+    sensor._transform_tactile_points_to_world(torch.zeros(1, 3), pose, torch.tensor([True]))
+    axis = torch.tensor([0.0, 0.0, 1.0]).expand(1, 4, 3)
+    torch.testing.assert_close(quat_apply(sensor._data.tactile_points_quat_w, axis), axis)
 
 
 def test_partial_reset_refreshes_only_selected_contacts():

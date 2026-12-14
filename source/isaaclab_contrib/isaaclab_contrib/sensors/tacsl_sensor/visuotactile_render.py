@@ -33,7 +33,7 @@ def compute_tactile_shear_image(
     """Visualize the tactile shear field.
 
     This function creates a visualization of tactile forces using arrows to represent shear forces
-    and color coding to represent normal forces. The thresholds are used to normalize forces for
+    and color coding to represent normal force magnitudes. The thresholds are used to normalize forces for
     visualization, chosen empirically to provide clear visual representation.
 
     Args:
@@ -59,12 +59,9 @@ def compute_tactile_shear_image(
             loc0_y = col * resolution + resolution // 2
             loc1_x = loc0_x + tactile_shear_force[row, col][0] / shear_force_threshold * resolution
             loc1_y = loc0_y + tactile_shear_force[row, col][1] / shear_force_threshold * resolution
-            normalized_normal_force = float(tactile_normal_force[row][col]) / normal_force_threshold
-            color = (
-                0.0,
-                max(0.0, 1.0 - normalized_normal_force),
-                min(1.0, normalized_normal_force),
-            )
+            magnitude = abs(float(tactile_normal_force[row, col]))
+            intensity = min(1.0, magnitude / normal_force_threshold)
+            color = (0.0, 1.0 - intensity, intensity)
 
             cv2.arrowedLine(
                 imgs_tactile, (int(loc0_y), int(loc0_x)), (int(loc1_y), int(loc1_x)), color, 6, tipLength=0.4

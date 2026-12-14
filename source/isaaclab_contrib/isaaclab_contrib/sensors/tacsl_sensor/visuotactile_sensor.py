@@ -479,13 +479,14 @@ class VisuoTactileSensor(SensorBase):
                 f" {self.cfg.tactile_array_size[0] * self.cfg.tactile_array_size[1]}"
             )
 
-        # Assume tactile frame rotation are all the same
-        rotation = torch.tensor([0, 0, -torch.pi], device=self._device)
-        self._tactile_quat_local = (
-            math_utils.quat_from_euler_xyz(rotation[0], rotation[1], rotation[2])
-            .unsqueeze(0)
-            .repeat(len(tactile_points), 1)
-        )
+        # The normal channel is local +Z. Align it with the sampled face, preserving
+        # the existing reversed first grid axis and a right-handed shear frame.
+        axes = np.eye(3, dtype=np.float32)
+        normal = tip_direction_sign * axes[slim_axis]
+        tangent = -axes[axis_idxs[0]]
+        frame = np.column_stack((tangent, np.cross(normal, tangent), normal))
+        rotation = math_utils.quat_from_matrix(torch.from_numpy(frame))
+        self._tactile_quat_local = rotation.to(self._device).expand(self.num_tactile_points, -1)
 
         logger.info(f"Generated {len(tactile_points)} tactile points from USD mesh using ray casting")
 
