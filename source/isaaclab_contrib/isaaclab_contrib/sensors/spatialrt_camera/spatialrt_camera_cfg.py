@@ -5,40 +5,54 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-try:
-    from isaaclab.utils import configclass
-except ImportError:  # Allows standalone unit testing without Kit runtime
-    configclass = dataclass
+from isaaclab.sensors import SensorBaseCfg
+from isaaclab.utils import configclass
+
+if TYPE_CHECKING:
+    from .spatialrt_camera import SpatialRTCamera
 
 
 @configclass
-class SpatialRTCameraCfg:
-    """Configuration for the pure-CUDA / Metal SpatialRT RGB-D camera sensor.
+class SpatialRTCameraCfg(SensorBaseCfg):
+    """Configuration for :class:`SpatialRTCamera`.
 
-    Synthesizes batched photorealistic RGB and metric depth directly in GPU memory
-    via the external ``spatialrt`` operator without Vulkan, OpenGL, Hydra-RTX, or
-    hardware RT cores (supporting non-RTX ``A100`` / ``A800`` / ``H100`` GPUs).
+    Configures scene-capsule resolution, image dimensions, enabled output modalities, and mount
+    offset relative to the parent frame matched by :attr:`prim_path`. When :attr:`capsule_path`
+    is empty, initialization bakes a temporary arena capsule at :attr:`face_res` cubemap
+    resolution and removes it when :meth:`SpatialRTCamera.close` runs.
     """
 
+    class_type: type[SpatialRTCamera] | str = "{DIR}.spatialrt_camera:SpatialRTCamera"
+
+    @configclass
+    class OffsetCfg:
+        """Offset pose of the camera frame relative to its parent frame."""
+
+        pos: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        """Translation relative to the parent frame [m]. Defaults to (0.0, 0.0, 0.0)."""
+
+        rot: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+        """Quaternion orientation ``(x, y, z, w)`` relative to the parent frame. Defaults to (0.0, 0.0, 0.0, 1.0)."""
+
+    offset: OffsetCfg = OffsetCfg()
+    """Offset pose of the camera frame relative to its parent frame. Defaults to identity."""
+
     capsule_path: str = ""
-    """Path to a pre-baked SpatialRT ``.npz`` Scene Capsule. Empty auto-bakes a demo capsule."""
+    """Path to a pre-baked SpatialRT ``.npz`` scene capsule. Empty bakes a temporary arena capsule."""
 
     height: int = 128
-    """Image height in pixels."""
+    """Image height in pixels. Must be positive. Defaults to 128."""
 
     width: int = 128
-    """Image width in pixels."""
+    """Image width in pixels. Must be positive. Defaults to 128."""
 
-    data_types: tuple[str, ...] = ("rgb", "distance_to_image_plane")
-    """Modalities populated in :attr:`SpatialRTCameraData.output`."""
+    data_types: list[str] = ["rgb", "distance_to_image_plane"]
+    """Modalities populated in :attr:`SpatialRTCameraData.output`.
 
-    offset_pos: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    """Local mount translation ``(x, y, z)`` in meters relative to parent body."""
-
-    offset_rot_wxyz: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
-    """Local mount quaternion ``(w, x, y, z)`` relative to parent body."""
+    Supported modalities are ``"rgb"`` and ``"distance_to_image_plane"``. Defaults to both.
+    """
 
     face_res: int = 160
-    """Cubemap face resolution used when auto-baking a default arena capsule."""
+    """Cubemap face resolution in pixels used when baking a temporary capsule. Must be positive. Defaults to 160."""
