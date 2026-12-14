@@ -313,9 +313,10 @@ def test_adaptive_dls_damps_singularity():
     assert dq.norm().item() < dq_min.norm().item()
 
 
-def test_adaptive_dls_keeps_a_diverged_env_to_itself():
+@pytest.mark.parametrize("ik_method", ["dls", "adaptive_dls"])
+def test_damped_solve_keeps_a_diverged_env_to_itself(ik_method: str) -> None:
     """A Jacobian that swamps the damping into a singular system holds that environment and spares the batch."""
-    cfg = _make_cfg("adaptive_dls", orientation_weight=1.0)
+    cfg = _make_cfg(ik_method, orientation_weight=1.0)
     jacobian = torch.eye(6, _NUM_JOINTS).repeat(2, 1, 1)
     jacobian[1] = 1e10 * torch.outer(torch.ones(6), torch.linspace(0.5, 2.0, _NUM_JOINTS))
     ee_pos = torch.zeros(2, 3)
