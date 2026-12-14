@@ -94,7 +94,6 @@ This list includes only community projects based on Isaac Lab 3.0 or later.
 * [robot_lab](https://github.com/fan-ziqi/robot_lab): Locomotion tasks for quadrupeds, wheeled-legged robots, and humanoids.
 * [SpatialRT](https://github.com/xkqin/SpatialRT): Pure-CUDA photorealistic RGB-D camera sensor and 3D-ESDF backend for high-concurrency visual RL on RTX and RT-core-free datacenter GPUs.
 
-
 See [Community Projects](docs/source/isaaclab/community_projects.rst)
 for how to add your project. Follow each project's documentation for its supported versions and setup.
 
