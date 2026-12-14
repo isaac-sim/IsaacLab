@@ -3,9 +3,9 @@
 Installation
 ============
 
-.. image:: https://img.shields.io/badge/IsaacSim-6.2.0-silver.svg
+.. image:: https://img.shields.io/badge/IsaacSim-6.3.0-silver.svg
    :target: https://developer.nvidia.com/isaac-sim
-   :alt: Isaac Sim 6.2.0
+   :alt: Isaac Sim 6.3.0
 
 .. image:: https://img.shields.io/badge/python-3.12-blue.svg
    :target: https://www.python.org/downloads/release/python-3120/
@@ -114,7 +114,7 @@ See :ref:`rlinf-flash-attn-toolkit` for CUDA 13.0 setup and the GR00T SDPA alter
 Optional Isaac Sim and rendering
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-* **Isaac Sim:** Install the ``isaacsim`` extra for Isaac Sim 6.2 / PhysX workflows. On Linux,
+* **Isaac Sim:** Install the ``isaacsim`` extra for Isaac Sim 6.3 / PhysX workflows. On Linux,
   its wheels require GLIBC 2.35+. For x86_64 workstations, plan for at least 32 GB RAM,
   16 GB VRAM, and a supported RTX GPU; training and rendering may need more. Check the
   `Isaac Sim requirements <https://docs.isaacsim.omniverse.nvidia.com/latest/installation/requirements.html>`__
@@ -508,8 +508,8 @@ Install this extra to convert URDF and MJCF files without Isaac Sim.
 Installing the ``isaacsim`` extra
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Isaac Sim 6.2 pins dependencies that conflict with Isaac Lab. Install the ``isaacsim`` extra with
-the tested overrides:
+Isaac Sim can pin dependencies that conflict with Isaac Lab. Install the ``isaacsim`` extra with
+the repository's compatibility overrides:
 
 .. isaaclab-uv-isaacsim-wheel-install::
 

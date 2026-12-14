@@ -183,7 +183,7 @@ rerun = [
 ]
 
 isaacsim = [
-    "isaacsim[all,extscache]==6.2.0.0",
+    "isaacsim[all,extscache]==6.3.0.0",
     "PyJWT[crypto]>=2.15.1,<3",
 ]
 
@@ -247,7 +247,7 @@ all = [
 # the extras above, and [tool.uv].override-dependencies mirror these values;
 # ``test_version_single_source`` fails CI if they drift.
 [tool.isaaclab.versions]
-isaacsim = "6.2.0.0"
+isaacsim = "6.3.0.0"
 usd_exchange = "3.0.1"
 torch = "2.11.0"
 torchvision = "0.26.0"
