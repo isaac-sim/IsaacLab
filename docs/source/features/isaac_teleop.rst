@@ -224,6 +224,13 @@ window.
      - **Arm:** relative Newton IK end-effector control. Gripper disabled.
 
 
+.. note::
+
+   Differential IK leaves joint targets unbounded by default. The Galbot relative IK tasks
+   enable joint-limit avoidance and keep commanded positions inside the joint limits.
+   Actual joint positions can still deviate from these targets while the drives track them.
+
+
 Isaac Capture (XR Headset) Environments
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

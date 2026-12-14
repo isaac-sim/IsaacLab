@@ -135,6 +135,15 @@ def test_diff_ik_action_names(command_type: str, use_relative_mode: bool, expect
     assert len(action.action_names) == action.action_dim
 
 
+@pytest.mark.parametrize("margin", [-0.01, float("nan"), float("inf")])
+def test_diff_ik_rejects_invalid_joint_limit_margin(margin: float) -> None:
+    """Reject an invalid margin before the first simulation step."""
+    cfg = _diff_ik_cfg("pose", True)
+    cfg.joint_limit_margin = margin
+    with pytest.raises(ValueError, match="finite, non-negative joint_limit_margin"):
+        DifferentialInverseKinematicsAction(cfg, _make_env())
+
+
 @pytest.mark.parametrize(
     ("action_cls", "make_cfg"),
     [

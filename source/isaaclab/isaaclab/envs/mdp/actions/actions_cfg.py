@@ -336,8 +336,9 @@ class DifferentialInverseKinematicsActionCfg(ActionTermCfg):
     joint_limit_margin: float | None = None
     """Clearance inside each position limit for IK targets, in radians or meters.
 
-    None leaves targets unchanged. Zero clips to the physical limits. The clearance is
-    capped at half the available travel for each joint. This bounds commands only.
+    None leaves targets unchanged. A configured margin must be finite and non-negative.
+    Zero clips to the physical limits. The clearance is capped at half the travel of each
+    joint. It applies to the final command, including holds for uninitialized frames.
     """
 
 
