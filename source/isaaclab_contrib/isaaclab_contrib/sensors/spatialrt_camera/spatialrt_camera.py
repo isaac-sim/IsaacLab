@@ -5,93 +5,250 @@
 
 from __future__ import annotations
 
-import importlib
 import pathlib
+import sys
 import tempfile
-from typing import Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import torch
+import warp as wp
+
+import isaaclab.utils.math as math_utils
+from isaaclab.sensors.sensor_base import SensorBase
+from isaaclab.sim.views import FrameView
 
 from .spatialrt_camera_cfg import SpatialRTCameraCfg
 from .spatialrt_camera_data import SpatialRTCameraData
 
-
-def _load_spatialrt() -> Any:
-    """Lazily loads the optional ``spatialrt`` package."""
-    try:
-        return importlib.import_module("spatialrt")
-    except ModuleNotFoundError as exc:
-        raise ModuleNotFoundError(
-            "SpatialRTCamera requires the optional 'spatialrt' package. "
-            "Install it via: pip install git+https://github.com/xkqin/SpatialRT.git"
-        ) from exc
+if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
 
 
-class SpatialRTCamera:
-    """Pure-CUDA / Metal RGB-D camera sensor backed by SpatialRT ``SplitSpace``.
+class SpatialRTCamera(SensorBase):
+    """Scene-managed RGB-D camera sensor backed by the optional ``spatialrt`` package.
 
-    Provides a drop-in ``sensor.data.output["rgb"]`` and
-    ``sensor.data.output["distance_to_image_plane"]`` interface compatible with
-    Isaac Lab 3.0+ (Newton / Warp) and 2.x (PhysX) on both RTX workstations and
-    RT-core-free datacenter GPUs (``A100``, ``A800``, ``H100``, ``H800``).
+    Integrates with :class:`~isaaclab.scene.InteractiveScene` through :class:`SensorBase` and
+    :class:`SpatialRTCameraCfg`:
+
+    - **Scene construction**: Declare :class:`SpatialRTCameraCfg` on an
+      :class:`~isaaclab.scene.InteractiveSceneCfg` with ``prim_path`` pointing to the parent body
+      or frame and ``offset`` specifying the local mount pose ``(pos, rot)`` using Isaac Lab's
+      ``(x, y, z, w)`` quaternion convention.
+    - **Capsule ownership**: When :attr:`SpatialRTCameraCfg.capsule_path` points to an existing
+      ``.npz`` capsule, the file remains caller-owned. When empty, initialization bakes a
+      temporary arena capsule owned by this sensor and deletes it in :meth:`close`.
+    - **Outputs**: :attr:`data` refreshes due buffers lazily and exposes mounted world poses
+      (:attr:`SpatialRTCameraData.pos_w` [m], :attr:`SpatialRTCameraData.quat_w_world` in
+      ``(x, y, z, w)``) together with ``data.output["rgb"]`` ``(N, H, W, 3)`` and
+      ``data.output["distance_to_image_plane"]`` [m] ``(N, H, W, 1)``.
     """
 
-    def __init__(
-        self,
-        cfg: SpatialRTCameraCfg,
-        num_envs: int,
-        device: str | torch.device = "cuda:0",
-        spatialrt_module: Any | None = None,
-    ) -> None:
+    SUPPORTED_DATA_TYPES: ClassVar[frozenset[str]] = frozenset({"rgb", "distance_to_image_plane"})
+    """Supported output modality names for :attr:`SpatialRTCameraCfg.data_types`."""
+
+    cfg: SpatialRTCameraCfg
+    """The configuration parameters."""
+
+    def __init__(self, cfg: SpatialRTCameraCfg, sim: SimulationContext) -> None:
+        """Initialize the SpatialRT camera sensor.
+
+        Args:
+            cfg: Configuration parameters for the sensor.
+            sim: Simulation context the sensor belongs to.
+
+        Raises:
+            ValueError: If image dimensions, ``face_res``, or ``data_types`` are invalid.
+            ModuleNotFoundError: If the optional ``spatialrt`` package (or one of its dependencies)
+                is not installed.
+        """
         if cfg.width <= 0 or cfg.height <= 0:
             raise ValueError(f"Camera dimensions must be positive, got ({cfg.width}, {cfg.height}).")
-        if num_envs <= 0:
-            raise ValueError(f"num_envs must be positive, got {num_envs}.")
+        if cfg.face_res <= 0:
+            raise ValueError(f"Cubemap face_res must be positive, got {cfg.face_res}.")
+        if not cfg.data_types:
+            raise ValueError("SpatialRTCameraCfg.data_types must specify at least one modality.")
+        unsupported = [name for name in cfg.data_types if name not in self.SUPPORTED_DATA_TYPES]
+        if unsupported:
+            raise ValueError(
+                f"Unsupported SpatialRTCamera data_types: {unsupported}. "
+                f"Supported data_types: {sorted(self.SUPPORTED_DATA_TYPES)}."
+            )
 
-        self.cfg = cfg
-        self.num_envs = num_envs
-        self.device = str(device)
+        import spatialrt  # noqa: PLC0415
+
+        self._srt: Any = spatialrt
         self._data = SpatialRTCameraData()
-        self._srt = spatialrt_module if spatialrt_module is not None else _load_spatialrt()
+        self._view: FrameView | None = None
+        self._sensor: Any | None = None
         self._tmp_dir: tempfile.TemporaryDirectory[str] | None = None
+        self._zero_origins: torch.Tensor | None = None
+        self._offset_pos_b: torch.Tensor | None = None
+        self._offset_quat_xyzw: torch.Tensor | None = None
 
-        capsule_path = cfg.capsule_path
-        if not capsule_path:
-            self._tmp_dir = tempfile.TemporaryDirectory()
-            auto_cap = pathlib.Path(self._tmp_dir.name) / "spatialrt_auto_capsule.npz"
-            self._srt.build_demo_arena_capsule(auto_cap, device=self.device, face_res=cfg.face_res)
-            capsule_path = str(auto_cap)
+        super().__init__(cfg, sim)
 
-        srt_cfg = self._srt.SplitSpaceCameraCfg(
-            capsule_path=capsule_path,
-            width=cfg.width,
-            height=cfg.height,
-            offset_pos=cfg.offset_pos,
+    def __del__(self, _sys: Any = sys) -> None:
+        """Release view handles and temporary capsule directories outside interpreter shutdown."""
+        if _sys.is_finalizing() or _sys.meta_path is None:
+            return
+        self.close()
+
+    def __str__(self) -> str:
+        """Return a human-readable summary of the sensor instance."""
+        return (
+            f"SpatialRTCamera @ '{self.cfg.prim_path}':\n"
+            f"\tdata types        : {list(self.cfg.data_types)}\n"
+            f"\tupdate period (s) : {self.cfg.update_period}\n"
+            f"\tshape             : {self.image_shape}\n"
+            f"\tnum instances     : {self.num_instances}\n"
         )
-        self._sensor = self._srt.SplitSpaceSensor(cfg=srt_cfg, num_envs=num_envs, device=self.device)
+
+    @property
+    def image_shape(self) -> tuple[int, int]:
+        """Image dimensions as ``(height, width)`` in pixels."""
+        return (self.cfg.height, self.cfg.width)
 
     @property
     def data(self) -> SpatialRTCameraData:
-        """Returns the latest rendered sensor data container."""
+        """Sensor output data container, refreshing outdated buffers lazily."""
+        self._update_outdated_buffers()
         return self._data
 
-    def render_from_states(
+    def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
+        """Reset sensor timing clocks and mark the selected environments outdated.
+
+        Args:
+            env_ids: Environment indices to reset. Defaults to None (all environments).
+            env_mask: Boolean Warp mask selecting environments to reset. Takes precedence over
+                ``env_ids`` when provided.
+        """
+        resolved_mask = self._resolve_indices_and_mask(env_ids, env_mask)
+        super().reset(env_mask=resolved_mask)
+        self._invalidate_buffers(resolved_mask)
+
+    def _initialize_impl(self) -> None:
+        """Bind parent frame views, prepare the scene capsule, and allocate GPU render buffers."""
+        super()._initialize_impl()
+
+        provider = self._sim.get_scene_data_provider()
+        self._view = FrameView(
+            self.cfg.prim_path, device=self._device, stage=self.stage, scene_data_backend=provider.backend
+        )
+        self._check_env_count(self._view.count, self.cfg.prim_path)
+
+        capsule_path = self.cfg.capsule_path
+        if not capsule_path:
+            if self._tmp_dir is None:
+                self._tmp_dir = tempfile.TemporaryDirectory()
+            auto_cap = pathlib.Path(self._tmp_dir.name) / "spatialrt_auto_capsule.npz"
+            self._srt.build_demo_arena_capsule(auto_cap, device=str(self._device), face_res=self.cfg.face_res)
+            capsule_path = str(auto_cap)
+
+        # Mount translation and rotation are composed on the Isaac Lab side so reported camera poses
+        # in SpatialRTCameraData match the exact pose supplied to SplitSpaceSensor.
+        srt_cfg = self._srt.SplitSpaceCameraCfg(
+            capsule_path=capsule_path,
+            width=self.cfg.width,
+            height=self.cfg.height,
+            offset_pos=(0.0, 0.0, 0.0),
+            offset_quat_wxyz=(1.0, 0.0, 0.0, 0.0),
+        )
+        self._sensor = self._srt.SplitSpaceSensor(
+            cfg=srt_cfg,
+            num_envs=self._num_envs,
+            device=str(self._device),
+        )
+
+        self._zero_origins = torch.zeros((self._num_envs, 3), dtype=torch.float32, device=self._device)
+        self._offset_pos_b = torch.tensor(
+            self.cfg.offset.pos, dtype=torch.float32, device=self._device
+        ).expand(self._num_envs, 3)
+        offset_q = torch.tensor(self.cfg.offset.rot, dtype=torch.float32, device=self._device).unsqueeze(0)
+        self._offset_quat_xyzw = math_utils.normalize(offset_q).expand(self._num_envs, 4)
+
+        self._data.pos_w = torch.zeros((self._num_envs, 3), dtype=torch.float32, device=self._device)
+        self._data.quat_w_world = (
+            torch.tensor([0.0, 0.0, 0.0, 1.0], dtype=torch.float32, device=self._device)
+            .unsqueeze(0)
+            .repeat(self._num_envs, 1)
+        )
+        self._invalidate_buffers(self._ALL_ENV_MASK)
+
+    def _update_buffers_impl(self, env_mask: wp.array) -> None:
+        """Query current parent poses from the frame view and synthesize RGB-D buffers."""
+        del env_mask
+        if self._view is None:
+            raise RuntimeError(f"SpatialRTCamera at '{self.cfg.prim_path}' has not been initialized.")
+        parent_pos_w, parent_quat_xyzw = self._view.get_world_poses()
+        self.render_from_poses(parent_pos_w.torch, parent_quat_xyzw.torch)
+
+    def render_from_poses(
         self,
-        base_pos_w: torch.Tensor,
-        base_quat_wxyz: torch.Tensor,
+        parent_pos_w: torch.Tensor,
+        parent_quat_xyzw: torch.Tensor,
         env_origins: torch.Tensor | None = None,
     ) -> dict[str, torch.Tensor]:
-        """Synthesizes batched RGB-D observations from body poses in world coordinates."""
-        if env_origins is None:
-            env_origins = torch.zeros_like(base_pos_w)
+        """Compose the camera mount offset with parent poses and render batched RGB-D observations.
+
+        Args:
+            parent_pos_w: Parent-frame positions in world coordinates [m] with shape ``(N, 3)``.
+            parent_quat_xyzw: Parent-frame orientations in world coordinates as ``(x, y, z, w)``
+                quaternions with shape ``(N, 4)``.
+            env_origins: Optional per-environment world origins [m] with shape ``(N, 3)`` subtracted
+                before querying capsule coordinates. When ``None``, reuses an internal zero-origin
+                buffer on the sensor device without allocating.
+
+        Returns:
+            Dictionary mapping each configured modality in :attr:`SpatialRTCameraCfg.data_types` to
+            its rendered tensor: ``"rgb"`` with shape ``(N, H, W, 3)`` and/or
+            ``"distance_to_image_plane"`` in meters [m] with shape ``(N, H, W, 1)``.
+
+        Raises:
+            RuntimeError: If the sensor has not been initialized yet.
+            ValueError: If input pose tensors do not match ``(num_instances, 3)`` and
+                ``(num_instances, 4)``.
+        """
+        if (
+            self._sensor is None
+            or self._zero_origins is None
+            or self._offset_pos_b is None
+            or self._offset_quat_xyzw is None
+            or self._data.pos_w is None
+            or self._data.quat_w_world is None
+        ):
+            raise RuntimeError(f"SpatialRTCamera at '{self.cfg.prim_path}' has not been initialized.")
+
+        if parent_pos_w.shape != (self._num_envs, 3):
+            raise ValueError(
+                f"Expected parent_pos_w shape ({self._num_envs}, 3), got {tuple(parent_pos_w.shape)}."
+            )
+        if parent_quat_xyzw.shape != (self._num_envs, 4):
+            raise ValueError(
+                f"Expected parent_quat_xyzw shape ({self._num_envs}, 4), got {tuple(parent_quat_xyzw.shape)}."
+            )
+
+        parent_pos = parent_pos_w.to(device=self._device, dtype=torch.float32)
+        parent_quat = math_utils.normalize(parent_quat_xyzw.to(device=self._device, dtype=torch.float32))
+
+        cam_pos_w = parent_pos + math_utils.quat_apply(parent_quat, self._offset_pos_b)
+        cam_quat_xyzw = math_utils.normalize(math_utils.quat_mul(parent_quat, self._offset_quat_xyzw))
+        cam_quat_wxyz = math_utils.convert_quat(cam_quat_xyzw, to="wxyz")
+
+        origins = (
+            self._zero_origins
+            if env_origins is None
+            else env_origins.to(device=self._device, dtype=torch.float32)
+        )
 
         rgbd = self._sensor.render_from_isaac_states(
-            base_pos_w=base_pos_w,
-            base_quat_wxyz=base_quat_wxyz,
-            env_origins=env_origins,
+            base_pos_w=cam_pos_w,
+            base_quat_wxyz=cam_quat_wxyz,
+            env_origins=origins,
         )
-        self._data.pos_w = base_pos_w
-        self._data.quat_w_world = base_quat_wxyz
+
+        self._data.pos_w.copy_(cam_pos_w)
+        self._data.quat_w_world.copy_(cam_quat_xyzw)
 
         out: dict[str, torch.Tensor] = {}
         if "rgb" in self.cfg.data_types:
@@ -102,7 +259,10 @@ class SpatialRTCamera:
         return out
 
     def close(self) -> None:
-        """Cleans up temporary auto-baked capsule directories if created."""
-        if self._tmp_dir is not None:
+        """Release the frame view and remove any temporary auto-baked capsule directory."""
+        if getattr(self, "_view", None) is not None:
+            self._view.close()
+            self._view = None
+        if getattr(self, "_tmp_dir", None) is not None:
             self._tmp_dir.cleanup()
             self._tmp_dir = None
