@@ -46,9 +46,25 @@ XY_RANGE = float(os.environ.get("PACK_AGX_XY_RANGE", "0.05"))
 YAW_RANGE = math.radians(float(os.environ.get("PACK_AGX_YAW_RANGE_DEG", "10")))
 
 
+def spawn_protective_box(prim_path, cfg, *args, **kwargs):
+    """Preserve the thin box floor that lets the AGX fall through with convex hull collision."""
+    from pxr import UsdPhysics
+
+    prim = sim_utils.spawn_from_usd(prim_path, cfg, *args, **kwargs)
+    floor = prim.GetPrimAtPath("ProtectiveBox001/Collisions/ProtectiveBox001_Collider9")
+    if floor and floor.HasAPI(UsdPhysics.MeshCollisionAPI):
+        approximation = UsdPhysics.MeshCollisionAPI(floor).GetApproximationAttr()
+        if approximation.Get() == UsdPhysics.Tokens.convexHull:
+            approximation.Set(UsdPhysics.Tokens.boundingCube)
+    return prim
+
+
 @configclass
 class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
     """Independent H2 scene for packing an AGX Orin."""
+
+    # OVRTX renders the NuRec capture as bright tiles in env_0. Keep the replicated room and lights.
+    background = None
 
     table = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Table",
@@ -93,6 +109,7 @@ class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
         prim_path="{ENV_REGEX_NS}/ProtectiveBox",
         spawn=sim_utils.UsdFileCfg(
             usd_path=PROTECTIVE_BOX_USD,
+            func=spawn_protective_box,
             visual_material_path=None,
             visual_material=sim_utils.PbrMdlCfg(
                 diffuse_color_constant=None,

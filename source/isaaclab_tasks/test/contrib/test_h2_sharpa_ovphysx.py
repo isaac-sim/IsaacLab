@@ -67,3 +67,49 @@ def test_h2_sharpa_replicated_tabletop(device: str) -> None:
                 assert (image.float().flatten(1).std(dim=1) > 1).all()
         finally:
             env.close()
+
+
+@pytest.mark.ov
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+@torch.inference_mode()
+def test_pack_agx_seating(device: str) -> None:
+    """The floor supports a centered AGX and the seating phase rejects rim and table heights."""
+    cfg = parse_env_cfg(_PACK, device=device, num_envs=3)
+    cfg.scene.front_camera = cfg.scene.left_wrist_camera = cfg.scene.right_wrist_camera = None
+    cfg.observations.camera_images = None
+    cfg.seed = 0
+    with launch_simulation(cfg, {"device": device, "headless": True}):
+        env = gym.make(_PACK, cfg=cfg)
+        try:
+            env.reset(seed=0)
+            task = env.unwrapped
+            agx = task.scene["agx_orin"]
+            box = task.scene["protective_box"]
+            term = task.termination_manager.get_term_cfg("task_success")
+            pose = torch.cat((box.data.root_pos_w.torch, box.data.root_quat_w.torch), dim=-1)
+            pose[:, 2] += 0.1
+            agx.write_root_pose_to_sim_index(root_pose=pose)
+            for _ in range(term.params["lift_hold_steps"] + term.params["align_hold_steps"]):
+                term.func(task, **term.params)
+            assert (term.func.phase == 2).all()
+
+            # Release from rest just above the floor and let the contact settle.
+            pose[:, 2] = box.data.root_pos_w.torch[:, 2] + 0.006
+            agx.write_root_pose_to_sim_index(root_pose=pose)
+            agx.write_root_velocity_to_sim_index(root_velocity=torch.zeros((3, 6), device=device))
+            for _ in range(60):
+                task.sim.step(render=False)
+                task.scene.update(cfg.sim.dt)
+            settled = agx.data.root_pos_w.torch[:, 2] - box.data.root_pos_w.torch[:, 2]
+            assert (settled.abs() < 0.001).all()
+
+            # Replay the measured rim and table heights alongside the supported pose.
+            pose[:, 2] = agx.data.root_pos_w.torch[:, 2]
+            pose[1, 2] = box.data.root_pos_w.torch[1, 2] + 0.072
+            pose[2, 2] = box.data.root_pos_w.torch[2, 2] - 0.01945
+            agx.write_root_pose_to_sim_index(root_pose=pose)
+            for _ in range(term.params["seat_hold_steps"]):
+                term.func(task, **term.params)
+            torch.testing.assert_close(term.func.phase, torch.tensor([3, 2, 2], device=device))
+        finally:
+            env.close()

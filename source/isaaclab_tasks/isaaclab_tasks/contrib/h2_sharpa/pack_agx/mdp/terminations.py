@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from isaaclab.managers import ManagerTermBase, SceneEntityCfg, TerminationTermCfg
-from isaaclab.utils.math import euler_xyz_from_quat
+from isaaclab.utils.math import euler_xyz_from_quat, quat_apply_inverse
 
 from isaaclab_tasks.contrib.h2_sharpa.mdp import advance_phase
 
@@ -54,7 +54,8 @@ class task_success(ManagerTermBase):
         agx = env.scene[agx_orin_cfg.name]
         robot = env.scene[robot_cfg.name]
         position = agx.data.root_pos_w
-        delta = position - env.scene[protective_box_cfg.name].data.root_pos_w
+        box = env.scene[protective_box_cfg.name]
+        delta = position - box.data.root_pos_w
         roll, pitch, _ = euler_xyz_from_quat(agx.data.root_quat_w.torch)
         horizontal = (roll.abs() <= rotation_tolerance) & (pitch.abs() <= rotation_tolerance)
         lifted = (position[:, 2] > self.initial_height + lift_z) & horizontal
@@ -65,8 +66,11 @@ class task_success(ManagerTermBase):
         aligned = (self.previous_phase == 1) & lifted & (torch.linalg.vector_norm(alignment, dim=-1) <= align_xy)
         self.phase, self.hold_counter = advance_phase(self.phase, self.hold_counter, 1, aligned, align_hold_steps)
 
-        in_box = (delta[:, :2].abs() <= 0.01).all(dim=-1) & (delta[:, 2].abs() <= 0.03)
-        in_box &= (roll.abs() <= 0.2) & (pitch.abs() <= 0.2)
+        # ProtectiveBox001's floor is 36.04 mm below its origin. MiniPc001's feet are
+        # 35.55 mm below its origin. Allow 2 mm of settling error, excluding table-height poses.
+        local_delta = quat_apply_inverse(box.data.root_quat_w.torch, delta)
+        floor_gap = local_delta[:, 2] - 0.03555 + 0.03604
+        in_box = (local_delta[:, :2].abs() <= 0.01).all(dim=-1) & (floor_gap.abs() <= 0.002) & horizontal
         seated = (self.previous_phase == 2) & in_box
         self.phase, self.hold_counter = advance_phase(self.phase, self.hold_counter, 2, seated, seat_hold_steps)
         wrist_pos = robot.data.body_pos_w.torch[:, robot_cfg.body_ids].squeeze(1)

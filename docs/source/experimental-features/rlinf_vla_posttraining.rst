@@ -234,7 +234,7 @@ Download the checkpoint for either task and the shared Cosmos backbone:
        --local-dir .pretrained_checkpoints/rlinf/GR00T-N1.7-3B_Pack_AGX
    uv run --no-sync hf download nvidia/Cosmos-Reason2-2B --local-dir .pretrained_checkpoints/rlinf/Cosmos-Reason2-2B
 
-The H2 + Sharpa robot, NuRec capture, and scene objects are hosted on the official Isaac asset server
+The H2 + Sharpa robot, Apple NuRec capture, and scene objects are hosted on the official Isaac asset server
 under :attr:`~isaaclab.utils.assets.ISAACLAB_NUCLEUS_DIR`. To use a local mirror, configure the shared
 Isaac asset root before launching:
 
@@ -243,7 +243,9 @@ Isaac asset root before launching:
    export ISAACSIM_ASSET_ROOT=/path/to/mirror
 
 The mirror must retain the ``Isaac/IsaacLab`` subtree, including ``Robots/Unitree/H2``,
-``Environments/Grid`` (the default ground plane), ``Environments/NuRec``, and ``Objects``.
+``Environments/Grid`` (the default ground plane) and ``Objects``. Apple also uses ``Environments/NuRec``.
+Pack AGX uses the replicated room and lights without the NuRec capture because OVRTX renders
+bright tiles in the first environment when the capture is enabled.
 For example, the robot USD must be located at
 ``/path/to/mirror/Isaac/IsaacLab/Robots/Unitree/H2/H2_with_sharpa_flat.usd``.
 
