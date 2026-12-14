@@ -490,14 +490,9 @@ class ObservationManager(ManagerBase):
                     )
                     circular_buffer.append(obs)
 
-                obs = circular_buffer.buffer
-                owned = False
-                if term_cfg.history_newest_first:
-                    # flip always copies, so the result no longer borrows the history storage
-                    obs = obs.flip(dims=[1])
-                    owned = True
-                if term_cfg.flatten_history_dim:
-                    obs = obs.reshape(self._env.num_envs, -1)
+                obs = self._arrange_history(term_cfg, circular_buffer.buffer)
+                # flip always copies, so a newest-first result no longer borrows the history storage
+                owned = term_cfg.history_newest_first
             # Secure borrowed storage before another term can overwrite it, including shared scratch buffers.
             group_obs[term_name] = obs if owned else obs.clone()
 
@@ -516,6 +511,13 @@ class ObservationManager(ManagerBase):
         # the concatenate dimension accounts for the batch dimension if a positive dimension is given
         return torch.cat(list(group_obs.values()), dim=self._group_obs_concatenate_dim[group_name])
 
+    @staticmethod
+    def _arrange_history(term_cfg: ObservationTermCfg, history: torch.Tensor) -> torch.Tensor:
+        """Order and flatten a term's history, shaped (batch, history, ...), as the term outputs it."""
+        if term_cfg.history_newest_first:
+            history = history.flip(1)
+        return history.flatten(1) if term_cfg.flatten_history_dim else history
+
     def _layout(self, group_name: str) -> dict[str, torch.Tensor]:
         """Place each term's values in its output by arranging their identities as :meth:`compute_group` does."""
         identities, outputs, offset = {}, {}, 0
@@ -523,12 +525,8 @@ class ObservationManager(ManagerBase):
         for term_name, term_cfg, shape in zip(term_names, term_cfgs, self._group_obs_term_sample_shape[group_name]):
             identities[term_name] = torch.arange(offset, offset + math.prod(shape), device="cpu").view(shape)
             offset += identities[term_name].numel()
-            output = identities[term_name].flip(0) if term_cfg.history_newest_first else identities[term_name]
-            if term_cfg.history_length == 0:
-                output = output[0]
-            elif term_cfg.flatten_history_dim:
-                output = output.flatten()
-            outputs[term_name] = output.unsqueeze(0)
+            samples = identities[term_name].unsqueeze(0)
+            outputs[term_name] = self._arrange_history(term_cfg, samples) if term_cfg.history_length else samples[:, 0]
         orders = (
             [self._concatenate(group_name, outputs)] if self._group_obs_concatenate[group_name] else outputs.values()
         )
