@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import pytest
+from isaaclab_newton.physics import NewtonCfg
 
 from isaaclab.utils import validate
 
@@ -38,3 +39,21 @@ def test_galbot_rmpflow_suction_task_enables_ccd(selected: tuple[str, ...]) -> N
     env_cfg = resolve_presets(env_cfg, selected=selected)
 
     assert env_cfg.sim.physics.enable_ccd
+
+
+def test_galbot_suction_controls_use_the_right_arm_and_cup_frame() -> None:
+    """The IK command, suction and end-effector observations must use the same arm."""
+    cfg = load_cfg_from_registry("IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel", "env_cfg_entry_point")
+    assert isinstance(cfg.sim.physics, NewtonCfg)
+    assert cfg.scene.robot.body_ordering is None
+    assert cfg.scene.surface_gripper.target_prim_path == "{ENV_REGEX_NS}/Cube_.*"
+    cfg.sim.device = "cuda:0"
+    validate(cfg)
+    arm = cfg.actions.arm_action
+    assert arm.joint_names == ["right_arm_joint.*"]
+    assert arm.body_name == "right_suction_cup_tcp_link"
+    assert arm.controller.use_relative_mode
+    assert arm.joint_limit_margin > 0
+    assert cfg.scene.ee_frame.target_frames[0].prim_path.endswith("/" + arm.body_name)
+    assert cfg.scene.surface_gripper.prim_path.endswith(f"/{arm.body_name}/SurfaceGripper")
+    assert set(cfg.teleop_devices.devices) == {"keyboard", "spacemouse"}
