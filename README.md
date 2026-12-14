@@ -69,6 +69,7 @@ Isaac Sim versions.
 
 | Isaac Lab Version             | Isaac Sim Version         |
 | ----------------------------- | ------------------------- |
+| `release/3.1.0` branch        | Isaac Sim 6.2             |
 | `release/3.0.0` branch        | Isaac Sim 6.2             |
 | `main` branch                 | Isaac Sim 6.2             |
 | `v3.0.0-EA` tag               | Isaac Sim 6.1             |
