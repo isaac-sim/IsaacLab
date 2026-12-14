@@ -3,6 +3,19 @@ Changelog
 
 .. towncrier release notes start
 
+5.7.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added environment training progress to RSL-RL training checkpoints: for an environment with ``checkpoint`` and
+  ``restore`` methods, such as :class:`~isaaclab_experimental.envs.MDP2RLEnv`, the runner saves its progress, such as
+  its curricula's, with each checkpoint and restores it when training resumes.
+* Added logging of MDP2 environments to the RSL-RL runner: once per iteration, it logs
+  :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs` in place of the logs of each step.
+
+
 5.6.1 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~
 

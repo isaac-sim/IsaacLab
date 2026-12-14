@@ -134,17 +134,24 @@ def resolve_paths(
 # ##############################################################################
 
 
-def create_new_stage() -> Usd.Stage:
+def create_new_stage(set_current: bool = True) -> Usd.Stage:
     """Create a new in-memory, Z-up USD stage in metres and kilograms.
 
-    Creates a new stage using pure USD (``Usd.Stage.CreateInMemory()``).
+    Creates a new stage using pure USD (``Usd.Stage.CreateInMemory()``). USD reads a stage without authored units as
+    centimeters, so :func:`~isaaclab.sim.utils.prims.add_usd_reference` refuses to reference a metre asset into a
+    stage from ``Usd.Stage.CreateInMemory()``; a stage from this function holds metres.
 
     If Kit is running and Kit extensions need to discover this stage (e.g.
     PhysX, ``isaacsim.core.experimental.prims.Articulation``), call
     :func:`attach_stage_to_usd_context` after scene setup.
 
+    Args:
+        set_current: Whether to make the stage the current stage and add it to the USD stage cache, as the
+            simulation's stage needs. Defaults to True. Pass False for a stage a component builds for itself (such
+            as marker prototypes handed to a renderer), which leaves both unchanged.
+
     Returns:
-        Usd.Stage: The created USD stage.
+        The created USD stage.
 
     Example:
         >>> import isaaclab.sim as sim_utils
@@ -160,8 +167,9 @@ def create_new_stage() -> Usd.Stage:
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     UsdPhysics.SetStageKilogramsPerUnit(stage, 1.0)
-    _context.stage = stage
-    UsdUtils.StageCache.Get().Insert(stage)
+    if set_current:
+        _context.stage = stage
+        UsdUtils.StageCache.Get().Insert(stage)
     return stage
 
 
@@ -216,10 +224,9 @@ def use_stage(stage: Usd.Stage) -> Generator[None, None, None]:
         TypeError: If the stage is not a USD stage instance.
 
     Example:
-        >>> from pxr import Usd
         >>> import isaaclab.sim as sim_utils
         >>>
-        >>> stage_in_memory = Usd.Stage.CreateInMemory()
+        >>> stage_in_memory = sim_utils.create_new_stage(set_current=False)
         >>> with sim_utils.use_stage(stage_in_memory):
         ...     # operate on the specified stage
         ...     pass

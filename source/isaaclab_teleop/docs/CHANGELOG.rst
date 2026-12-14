@@ -3,6 +3,19 @@ Changelog
 
 .. towncrier release notes start
 
+0.12.3 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed ``record_demos`` raising ``FileNotFoundError`` for a ``--dataset_file`` name without a directory, such as
+  ``--dataset_file dataset.hdf5``. The dataset file handler now creates the export directory, so the dataset is
+  written to the current working directory.
+* Fixed OVXR renderer markers referencing a USD file being scaled by 100: the marker stage now authors metres instead
+  of USD's centimeter fallback.
+
+
 0.12.2 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~~
 

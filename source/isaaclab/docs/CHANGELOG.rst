@@ -3,6 +3,55 @@ Changelog
 
 .. towncrier release notes start
 
+52.1.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added the ``set_current`` argument to :func:`~isaaclab.sim.utils.stage.create_new_stage`.
+  ``create_new_stage(set_current=False)`` builds a Z-up stage in metres and kilograms that leaves the current stage
+  and the USD stage cache unchanged, for a stage a component builds for itself.
+* Enabled ``--physics newton_steel`` playback in the NIST demo with explicit robot gravity compensation
+  and larger constraint buffers, and provisioned SDF collisions for every finite collider while preserving
+  authored part SDF settings.
+* Added :meth:`~isaaclab.assets.BaseArticulation.invalidate_state_mask` and
+  :meth:`~isaaclab.assets.BaseRigidObject.invalidate_state_mask`, which do the work that state writes skip with
+  ``skip_forward``, so that several writes can share it.
+* Added :class:`~isaaclab.envs.reset.BalancedStrataScore` and :class:`~isaaclab.envs.reset.BalancedStrataScoreCfg`,
+  a sampling score that balances the weighted scores it wraps over the axes of the entries' strata, a metric, such as
+  reset strategies and objects, by iterative proportional fitting inside CUDA graphs, with
+  :attr:`~isaaclab.envs.reset.BalancedStrataScore.stratum_probabilities`.
+* Added :meth:`~isaaclab.physics.PhysicsManager.supports_write_capture`, whether a CUDA graph can record the assets'
+  masked state writes, and :attr:`~isaaclab.renderers.BaseRenderer.is_graphable` and
+  :attr:`~isaaclab.renderers.BaseRenderer.is_reset_graphable`, whether it can record a renderer's renders and resets.
+* Added :func:`~isaaclab.envs.mdp.events.actuator_gain_groups` and
+  :func:`~isaaclab.envs.mdp.events.actuator_group_gains`, which resolve the actuator groups that have PD gains and
+  read each group's gains where it keeps them, for :class:`~isaaclab.envs.mdp.events.randomize_actuator_gains` and
+  its MDP2 counterpart.
+* Added :func:`~isaaclab.envs.mdp.events.get_backend_events`, which selects the physics backend's event
+  implementations from a simulation, for MDP1's backend-dispatched events and MDP2's.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed :func:`~isaaclab.sim.utils.prims.add_usd_reference` to raise a :class:`ValueError` when the
+  stage authors no ``metersPerUnit``, which USD reads as centimeters, and the referenced file is in other units,
+  instead of scaling the file by that fallback. Create a stage holding metres with
+  :func:`~isaaclab.sim.utils.stage.create_new_stage`, or author the stage's units with
+  :func:`pxr.UsdGeom.SetStageMetersPerUnit`.
+
+Fixed
+^^^^^
+
+* Fixed slow spawning in the Newton dominoes example by resolving exact schema fragment targets directly
+  and skipping clone-template lookup for scenes containing only shared assets.
+* Fixed missing keyboard controls and terminal instructions in the pick-and-place demo when using the Newton visualizer.
+* Fixed :func:`~isaaclab.terrains.trimesh.mesh_terrains.repeated_objects_terrain` placing objects across the
+  terrain edge and onto the center platform. Object footprints now stay inside the terrain and clear of the
+  platform grown by its clearance about its center, instead of a keep-out that scaled the platform's world corners.
+
+
 52.0.0 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from pxr import Usd, UsdGeom, UsdPhysics
+from pxr import Usd, UsdGeom, UsdPhysics, UsdUtils
 
 import isaaclab.sim as sim_utils
 
@@ -32,13 +32,28 @@ def test_create_new_stage():
     assert UsdGeom.GetStageMetersPerUnit(stage) == 1.0
     assert UsdPhysics.GetStageKilogramsPerUnit(stage) == 1.0
 
-    # Stage should be the current stage
+    # Stage should be the current stage, in the stage cache
     current_stage = sim_utils.get_current_stage()
     assert stage == current_stage
+    assert UsdUtils.StageCache.Get().GetId(stage).IsValid()
 
     # Stage should have a root prim
     root_prim = stage.GetPseudoRoot()
     assert root_prim.IsValid()
+
+
+def test_create_new_stage_keeps_current_stage():
+    """Test a stage created with set_current=False carries the Z-up, metre and kilogram conventions and leaves the
+    current stage and the stage cache unchanged."""
+    current_stage = sim_utils.create_new_stage()
+    stage = sim_utils.create_new_stage(set_current=False)
+
+    assert stage != current_stage
+    assert UsdGeom.GetStageUpAxis(stage) == UsdGeom.Tokens.z
+    assert UsdGeom.GetStageMetersPerUnit(stage) == 1.0
+    assert UsdPhysics.GetStageKilogramsPerUnit(stage) == 1.0
+    assert sim_utils.get_current_stage() == current_stage
+    assert not UsdUtils.StageCache.Get().GetId(stage).IsValid()
 
 
 def test_save_and_open_stage():

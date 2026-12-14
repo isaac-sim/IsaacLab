@@ -8,11 +8,16 @@ from isaaclab.test.utils import launch_test_simulation
 
 launch_test_simulation(enable_cameras=True)
 
+from types import SimpleNamespace
+from unittest.mock import patch
+
 import pytest
 
 from pxr import Sdf, Usd, UsdPhysics
 
 import isaaclab.sim as sim_utils
+from isaaclab.assets import AssetBaseCfg
+from isaaclab.cloner import make_clone_plan, path
 from isaaclab.sim.utils import queries
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 
@@ -157,6 +162,23 @@ def test_resolve_prim_path_mapping_uses_selected_stage():
     assert queries.resolve_prim_path_mapping(source, destination, suffix_regex="/Missing") == []
 
 
+def test_resolve_matching_prims_skips_template_rebuild_for_shared_only_plan(monkeypatch):
+    """Resolving an authored shared prim must not rebuild unrelated shared asset names."""
+    prim_path = "/World/Shared/Cube"
+    stage = sim_utils.get_current_stage()
+    prim = stage.DefinePrim(prim_path, "Cube")
+    plan = make_clone_plan((AssetBaseCfg(prim_path=prim_path),), ((),), 2, shared_assets=(0,))
+    sim = SimpleNamespace(get_clone_plan=lambda: plan)
+    monkeypatch.setattr(queries.SimulationContext, "instance", lambda: sim)
+
+    with patch.object(
+        path, "get_world_prototype_asset_templates", wraps=path.get_world_prototype_asset_templates
+    ) as get_templates:
+        assert queries.resolve_matching_prims_from_source(prim_path) == [(prim, prim_path)]
+
+    get_templates.assert_not_called()
+
+
 def test_get_all_matching_child_prims():
     """Test get_all_matching_child_prims() function."""
     # create scene
@@ -236,15 +258,28 @@ def test_get_first_matching_child_prim():
 
 
 def test_find_matching_prims_traverses_instance_proxies():
-    """Matching descends into instanceable prims so callers can detect (and skip) proxy carriers."""
+    """Stage queries expose instance proxies while only explicit mappings can target backing prototypes."""
     stage = sim_utils.get_current_stage()
     stage.DefinePrim("/World/Source", "Xform")
     stage.DefinePrim("/World/Source/body", "Xform")
-    instance = stage.DefinePrim("/World/Asset", "Xform")
+    instance_path = "/World/Asset"
+    instance = stage.DefinePrim(instance_path, "Xform")
     instance.GetReferences().AddInternalReference("/World/Source")
     instance.SetInstanceable(True)
-    matched_paths = sim_utils.find_matching_prim_paths("/World/Asset(/.*)?")
-    assert "/World/Asset/body" in matched_paths
+
+    proxy_path = f"{instance_path}/body"
+    assert sim_utils.find_matching_prim_paths(f"{instance_path}(/.*)?") == [instance_path, proxy_path]
+    assert sim_utils.find_matching_prim_paths(proxy_path) == [proxy_path]
+
+    prototype = instance.GetPrototype()
+    prototype_path = prototype.GetPath().pathString
+    prototype_body_path = f"{prototype_path}/body"
+    assert sim_utils.find_matching_prim_paths(f"{prototype_path}(/.*)?") == []
+    assert sim_utils.find_matching_prim_paths(prototype_path) == []
+    assert sim_utils.find_matching_prim_paths(prototype_body_path) == []
+    assert queries.resolve_prim_path_mapping(prototype_path, "/World/Target", stage) == [
+        (prototype, prototype_path, "/World/Target")
+    ]
 
 
 def test_find_global_fixed_joint_prim():
