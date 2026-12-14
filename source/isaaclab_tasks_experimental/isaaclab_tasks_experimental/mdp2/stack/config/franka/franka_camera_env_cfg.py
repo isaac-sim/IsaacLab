@@ -129,6 +129,6 @@ class FrankaStackCameraEnvCfg(FrankaStackEnvCfg):
     scene: FrankaStackCameraSceneCfg = FrankaStackCameraSceneCfg(num_envs=1024, env_spacing=2.5)
     task: mdp2.TaskCfg = TASK
     images: dict[str, ImageViewCfg] = {
-        "camera/rgb": ImageViewCfg(source="camera", envs=tuple(range(16))),
-        "wrist_camera/rgb": ImageViewCfg(source="wrist_camera", envs=tuple(range(16))),
+        "camera/rgb": ImageViewCfg(source="camera"),
+        "wrist_camera/rgb": ImageViewCfg(source="wrist_camera"),
     }
