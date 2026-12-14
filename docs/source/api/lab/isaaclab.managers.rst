@@ -117,6 +117,24 @@ For a delay buffer with no recorded sample after initialization or reset, the cu
 without recording it. Once recording starts, delays exceeding the available history return the oldest
 sample. Partial resets invalidate only the selected environments' histories.
 
+**One delay per sensor packet**
+
+Separate terms sample their lags independently, even with identical delay settings.
+If a single encoder packet contains both wheel velocities, return both values from one term
+so that a delayed observation cannot mix readings from different packets.
+
+.. code-block:: python
+
+    from isaaclab.envs import mdp
+    from isaaclab.managers import ObservationTermCfg
+
+    # The robot has two joints, ordered left wheel then right wheel.
+    wheels = ObservationTermCfg(func=mdp.joint_vel, delay_min_lag=0, delay_max_lag=2)
+
+With group concatenation disabled (``concatenate_terms=False``), split the delayed term downstream
+with ``left, right = observations["policy"]["wheels"].unbind(dim=-1)``.
+Keep any recorder-specific mapping in the task.
+
 Observation outputs are independent snapshots: later simulation steps, processor updates, and resets
 do not overwrite previously returned tensors. The manager automatically copies borrowed storage before
 mutation or retention. Term and custom callback outputs are treated conservatively, without decorators
