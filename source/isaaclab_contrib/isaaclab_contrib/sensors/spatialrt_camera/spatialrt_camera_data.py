@@ -12,13 +12,15 @@ import torch
 
 @dataclass
 class SpatialRTCameraData:
-    """Data container for :class:`SpatialRTCamera` matching Isaac Lab camera output conventions."""
+    """Data container for :class:`SpatialRTCamera`."""
 
     pos_w: torch.Tensor | None = None
-    """Camera positions in world frame with shape ``(num_envs, 3)``."""
+    """Mounted camera positions in the world frame [m] with shape ``(N, 3)``."""
 
     quat_w_world: torch.Tensor | None = None
-    """Camera orientations ``(w, x, y, z)`` in world frame with shape ``(num_envs, 4)``."""
+    """Mounted camera quaternion orientations ``(x, y, z, w)`` in the world frame with shape ``(N, 4)``."""
 
     output: dict[str, torch.Tensor] = field(default_factory=dict)
-    """Rendered buffers keyed by ``"rgb"`` ``(N, H, W, 3)`` and ``"distance_to_image_plane"`` ``(N, H, W, 1)``."""
+    """Rendered modality buffers keyed by ``"rgb"`` ``(N, H, W, 3)`` and ``"distance_to_image_plane"`` [m]
+    ``(N, H, W, 1)``.
+    """
