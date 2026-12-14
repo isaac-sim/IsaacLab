@@ -177,7 +177,8 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                     cuda_matmul_allow_tf32=True,
                     cudnn_allow_tf32=True,
                     cudnn_deterministic=False,
-                    cudnn_benchmark=False,
+                    # Autotune like the regular trainer; --deterministic turns it off via configure_seed.
+                    cudnn_benchmark=True,
                 )
             )
             app_t1 = time.perf_counter_ns()
