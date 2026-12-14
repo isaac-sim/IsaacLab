@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import torch
 
@@ -43,6 +43,9 @@ class JointAction(ActionTerm):
     Based on above, this kind of action transformation ensures that the input and output actions are in the same
     units and dimensions. The child classes of this action term can then map the output action to a specific
     desired command of the articulation's joints (e.g. position, velocity, etc.).
+
+    With :attr:`~JointActionCfg.chunk_length` above one, the action is a chunk of commands that apply in order over
+    the physics steps of an environment step; see the "Applying action chunks" how-to guide.
     """
 
     cfg: actions_cfg.JointActionCfg
@@ -55,8 +58,31 @@ class JointAction(ActionTerm):
     """The offset applied to the input action."""
     _clip: torch.Tensor
     """The clip applied to the input action."""
+    _chunk: torch.Tensor | None = None
+    """The commands of a chunk, viewed one row per command; None when one command holds for the environment step."""
+
+    supports_chunks: ClassVar[bool] = False
+    """Whether :meth:`apply_actions` applies chunks, so :attr:`~JointActionCfg.chunk_length` may exceed one."""
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # A subclass that overrides how actions are processed or applied declares its own flag; it does not inherit it.
+        if "apply_actions" in cls.__dict__ or "process_actions" in cls.__dict__:
+            cls.supports_chunks = cls.__dict__.get("supports_chunks", False)
 
     def __init__(self, cfg: actions_cfg.JointActionCfg, env: ManagerBasedEnv) -> None:
+        if cfg.chunk_length != 1 and not self.supports_chunks:
+            raise ValueError(
+                f"{type(self).__name__} applies one command per environment step, so chunk_length must be 1; got"
+                f" {cfg.chunk_length}."
+            )
+        if cfg.chunk_length != 1 and (
+            not isinstance(cfg.chunk_length, int) or cfg.chunk_length < 1 or env.cfg.decimation % cfg.chunk_length
+        ):
+            raise ValueError(
+                f"chunk_length must be a positive divisor of the environment step's {env.cfg.decimation} physics"
+                f" steps (decimation), so that each command holds for the same number of steps; got {cfg.chunk_length}."
+            )
         # initialize the action term
         super().__init__(cfg, env)
 
@@ -84,7 +110,7 @@ class JointAction(ActionTerm):
         if isinstance(cfg.scale, (float, int)):
             self._scale = float(cfg.scale)
         elif isinstance(cfg.scale, dict):
-            self._scale = torch.ones(self.num_envs, self.action_dim, device=self.device)
+            self._scale = torch.ones(self.num_envs, self._num_joints, device=self.device)
             # resolve the dictionary config
             index_list, _, value_list = string_utils.resolve_matching_names_values(self.cfg.scale, self._joint_names)
             self._scale[:, index_list] = torch.tensor(value_list, device=self.device)
@@ -94,7 +120,7 @@ class JointAction(ActionTerm):
         if isinstance(cfg.offset, (float, int)):
             self._offset = float(cfg.offset)
         elif isinstance(cfg.offset, dict):
-            self._offset = torch.zeros_like(self._raw_actions)
+            self._offset = torch.zeros(self.num_envs, self._num_joints, device=self.device)
             # resolve the dictionary config
             index_list, _, value_list = string_utils.resolve_matching_names_values(self.cfg.offset, self._joint_names)
             self._offset[:, index_list] = torch.tensor(value_list, device=self.device)
@@ -104,12 +130,14 @@ class JointAction(ActionTerm):
         if self.cfg.clip is not None:
             if isinstance(cfg.clip, dict):
                 self._clip = torch.tensor([[-float("inf"), float("inf")]], device=self.device).repeat(
-                    self.num_envs, self.action_dim, 1
+                    self.num_envs, self._num_joints, 1
                 )
                 index_list, _, value_list = string_utils.resolve_matching_names_values(self.cfg.clip, self._joint_names)
                 self._clip[:, index_list] = torch.tensor(value_list, device=self.device)
             else:
                 raise ValueError(f"Unsupported clip type: {type(cfg.clip)}. Supported types are dict.")
+        if cfg.chunk_length != 1:
+            self._create_chunk_buffers(env.cfg.decimation)
 
     """
     Properties.
@@ -117,7 +145,7 @@ class JointAction(ActionTerm):
 
     @property
     def action_dim(self) -> int:
-        return self._num_joints
+        return self._num_joints * self._commands_per_action()
 
     @property
     def raw_actions(self) -> torch.Tensor:
@@ -137,6 +165,7 @@ class JointAction(ActionTerm):
         - scale: The scale of the action term.
         - offset: The offset of the action term.
         - clip: The clip of the action term.
+        - commands_per_joint: The commands per joint in one action, ordered by command, then by joint.
 
         Returns:
             The IO descriptor of the action term.
@@ -146,6 +175,7 @@ class JointAction(ActionTerm):
         self._IO_descriptor.dtype = str(self.raw_actions.dtype)
         self._IO_descriptor.action_type = "JointAction"
         self._IO_descriptor.joint_names = self._joint_names
+        self._IO_descriptor.commands_per_joint = self._commands_per_action()
         self._IO_descriptor.scale = self._scale
         # This seems to be always [4xNum_joints] IDK why. Need to check.
         if isinstance(self._offset, torch.Tensor):
@@ -169,6 +199,9 @@ class JointAction(ActionTerm):
     def process_actions(self, actions: torch.Tensor):
         # store the raw actions
         self._raw_actions[:] = actions
+        if self._chunk is not None:
+            self._process_chunk()
+            return
         # apply the affine transformations in place: a recorded apply_actions reads this buffer
         self._processed_actions[:] = self._raw_actions * self._scale
         self._processed_actions.add_(self._offset)
@@ -189,30 +222,128 @@ class JointAction(ActionTerm):
         """Offset rows to restore on reset, since events may change asset defaults; None keeps the offset."""
         return None
 
+    """
+    Chunks.
+    """
+
+    def _commands_per_action(self) -> int:
+        """Number of commands per joint in one action: the chunk length, or one if a subclass expands it."""
+        return self.cfg.chunk_length
+
+    def _write_chunk(self, commands: torch.Tensor) -> None:
+        """Write the processed action, shape ``(N, A, J)``, into the chunk's commands; a subclass may expand it."""
+        self._chunk.copy_(commands)
+
+    def _process_chunk(self) -> None:
+        """Process the raw action into the chunk's commands and restart the chunk."""
+        # in place, into preallocated buffers: a recorded apply_actions reads the chunk, and no step allocates
+        torch.mul(
+            self._raw_actions.view(self.num_envs, -1, self._num_joints), _per_command(self._scale), out=self._commands
+        )
+        self._commands.add_(_per_command(self._offset))
+        if self.cfg.clip is not None:
+            torch.clamp(
+                self._commands, min=self._clip[:, None, :, 0], max=self._clip[:, None, :, 1], out=self._commands
+            )
+        self._write_chunk(self._commands)
+        self._physics_step.zero_()
+
+    def _next_command(self) -> torch.Tensor:
+        """Return the command of this physics step and advance to the next one, on the device."""
+        if self._env._physics_handles_decimation and not self._env._physics_handles_actions:
+            raise RuntimeError(
+                "A chunk changes the joint commands between physics steps, but the physics backend runs the decimation"
+                " loop without running the actions, so only the chunk's first command would apply. Make every action"
+                " term and asset graphable so that the backend runs the actions too."
+            )
+        torch.div(self._physics_step, self._hold, rounding_mode="floor", out=self._index)
+        self._index.clamp_(max=self.cfg.chunk_length - 1)
+        torch.index_select(self._chunk, 1, self._index, out=self._command)
+        self._physics_step.add_(1)
+        return self._command[:, 0]
+
+    def _create_chunk_buffers(self, decimation: int) -> None:
+        """Allocate the commands of a chunk and the physics-step counter."""
+        steps = self.cfg.chunk_length
+        self._hold = decimation // steps
+        # flat like every term's processed actions, so recorders concatenate the terms
+        self._processed_actions = torch.zeros(self.num_envs, steps * self._num_joints, device=self.device)
+        self._chunk = self._processed_actions.view(self.num_envs, steps, self._num_joints)
+        # the physics step since the action, and the command that step applies; the counter stays on the device so a
+        # backend that records apply_actions once and replays it every physics step applies the right command
+        self._physics_step = torch.zeros(1, dtype=torch.long, device=self.device)
+        self._index = torch.zeros_like(self._physics_step)
+        self._command = torch.zeros(self.num_envs, 1, self._num_joints, device=self.device)
+        # the processed action before it is written into the chunk
+        self._commands = torch.zeros(self.num_envs, self._commands_per_action(), self._num_joints, device=self.device)
+
 
 class JointPositionAction(JointAction):
-    """Joint action term that applies the processed actions to the articulation's joints as position commands."""
+    """Joint action term that applies the processed actions to the articulation's joints as position commands.
+
+    With :attr:`~JointActionCfg.chunk_length` above one, the action is a chunk of position targets (see
+    :class:`JointAction`). With :attr:`~JointPositionActionCfg.interpolate`, it is one target per joint instead,
+    reached in ``chunk_length`` equal increments from the previous chunk's last target, or from the joint positions
+    after a reset.
+    """
 
     is_graphable = True
+    supports_chunks = True
 
     cfg: actions_cfg.JointPositionActionCfg
     """The configuration of the action term."""
 
     def __init__(self, cfg: actions_cfg.JointPositionActionCfg, env: ManagerBasedEnv):
+        if cfg.interpolate and cfg.chunk_length == 1:
+            raise ValueError(
+                "interpolate reaches one target in chunk_length equal increments, so it needs a chunk_length above one."
+            )
         # initialize the action term
         super().__init__(cfg, env)
         # use default joint positions as offset
         if cfg.use_default_offset:
             self._offset = self._asset.data.default_joint_pos.torch[:, self._joint_ids].clone()
+        if self._chunk is not None and cfg.interpolate:
+            # the increments, and the environments that start from their joint positions after a reset
+            steps = cfg.chunk_length
+            self._fractions = (torch.arange(1, steps + 1, device=self.device) / steps).view(1, -1, 1)
+            self._restart = torch.ones(self.num_envs, 1, 1, dtype=torch.bool, device=self.device)
+            self._start = torch.zeros(self.num_envs, 1, self._num_joints, device=self.device)
+
+    def reset(self, env_ids: Sequence[int] | None = None) -> None:
+        super().reset(env_ids)
+        if self._chunk is not None and self.cfg.interpolate:
+            index_fill_(self._restart, env_ids, True)
 
     def apply_actions(self):
+        target = self.processed_actions if self._chunk is None else self._next_command()
         # set position targets
-        self._asset.set_joint_position_target_index(target=self.processed_actions, joint_ids=self._joint_ids)
+        self._asset.set_joint_position_target_index(target=target, joint_ids=self._joint_ids)
+
+    def _commands_per_action(self) -> int:
+        return 1 if self.cfg.interpolate else self.cfg.chunk_length
+
+    def _write_chunk(self, commands: torch.Tensor) -> None:
+        if not self.cfg.interpolate:
+            super()._write_chunk(commands)
+            return
+        # From the previous chunk's last target, which the joints may still lag, so the command never steps back.
+        joint_pos = self._asset.data.joint_pos.torch[:, self._joint_ids].unsqueeze(1)
+        torch.where(self._restart, joint_pos, self._chunk[:, -1:], out=self._start)
+        self._restart.zero_()
+        commands.sub_(self._start)
+        torch.mul(self._fractions, commands, out=self._chunk)
+        self._chunk.add_(self._start)
 
     def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
         if not self.cfg.use_default_offset:
             return None
         return self._asset.data.default_joint_pos.torch[env_ids][:, self._joint_ids]
+
+
+def _per_command(value: torch.Tensor | float) -> torch.Tensor | float:
+    """Broadcast a per-joint scale or offset ``(N, J)`` over the commands of a chunk ``(N, K, J)``."""
+    return value.unsqueeze(1) if isinstance(value, torch.Tensor) else value
 
 
 class RelativeJointPositionAction(JointAction):
@@ -252,6 +383,7 @@ class JointVelocityAction(JointAction):
     """Joint action term that applies the processed actions to the articulation's joints as velocity commands."""
 
     is_graphable = True
+    supports_chunks = True
 
     cfg: actions_cfg.JointVelocityActionCfg
     """The configuration of the action term."""
@@ -264,8 +396,9 @@ class JointVelocityAction(JointAction):
             self._offset = self._asset.data.default_joint_vel.torch[:, self._joint_ids].clone()
 
     def apply_actions(self):
+        target = self.processed_actions if self._chunk is None else self._next_command()
         # set joint velocity targets
-        self._asset.set_joint_velocity_target_index(target=self.processed_actions, joint_ids=self._joint_ids)
+        self._asset.set_joint_velocity_target_index(target=target, joint_ids=self._joint_ids)
 
     def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
         if not self.cfg.use_default_offset:
@@ -277,6 +410,7 @@ class JointEffortAction(JointAction):
     """Joint action term that applies the processed actions to the articulation's joints as effort commands."""
 
     is_graphable = True
+    supports_chunks = True
 
     cfg: actions_cfg.JointEffortActionCfg
     """The configuration of the action term."""
@@ -285,5 +419,6 @@ class JointEffortAction(JointAction):
         super().__init__(cfg, env)
 
     def apply_actions(self):
+        target = self.processed_actions if self._chunk is None else self._next_command()
         # set joint effort targets
-        self._asset.set_joint_effort_target_index(target=self.processed_actions, joint_ids=self._joint_ids)
+        self._asset.set_joint_effort_target_index(target=target, joint_ids=self._joint_ids)
