@@ -8,10 +8,13 @@
 import math
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from isaaclab.envs.mdp.rewards import joint_pos_target_l2
 from isaaclab.managers import SceneEntityCfg
+
+pytestmark = pytest.mark.unit
 
 
 def _env_with_joint_pos(joint_pos: torch.Tensor) -> SimpleNamespace:
@@ -21,7 +24,7 @@ def _env_with_joint_pos(joint_pos: torch.Tensor) -> SimpleNamespace:
 
 def test_joint_pos_target_l2_wraps_the_deviation_from_the_target() -> None:
     """A joint is penalized by its angular distance to the target, also across pi and after full revolutions."""
-    # Per environment, with target 3 rad: 0.2 rad past the target across pi, 0.28 rad short of it across -pi,
+    # Per environment, with target 3 rad: 0.2 rad past the target across pi, 0.28 rad past it across -pi,
     # a full revolution past it, and 0.5 rad short of it without crossing pi.
     joint_pos = torch.tensor([[3.2], [-3.0], [3.0 + 2.0 * math.pi], [2.5]])
     env = _env_with_joint_pos(joint_pos)
