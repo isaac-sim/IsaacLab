@@ -314,7 +314,7 @@ def test_adaptive_dls_damps_singularity():
 
 
 def test_adaptive_dls_keeps_a_diverged_env_to_itself():
-    """A diverged environment's Jacobian swamps the damping into a singular system, which must not fail the batch."""
+    """A Jacobian that swamps the damping into a singular system holds that environment and spares the batch."""
     cfg = _make_cfg("adaptive_dls", orientation_weight=1.0)
     jacobian = torch.eye(6, _NUM_JOINTS).repeat(2, 1, 1)
     jacobian[1] = 1e10 * torch.outer(torch.ones(6), torch.linspace(0.5, 2.0, _NUM_JOINTS))
@@ -326,6 +326,7 @@ def test_adaptive_dls_keeps_a_diverged_env_to_itself():
     alone = _compute(cfg, ee_pos[:1], ee_quat[:1], jacobian[:1], torch.zeros(1, _NUM_JOINTS), command[:1])
 
     torch.testing.assert_close(dq[:1], alone)
+    assert torch.equal(dq[1], torch.zeros(_NUM_JOINTS))
 
 
 @pytest.mark.parametrize("gain, with_limits", [(0.0, True), (1.0, False)])
