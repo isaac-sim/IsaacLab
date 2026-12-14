@@ -226,11 +226,9 @@ OVERRIDES = {
     "examples/demos/h1_locomotion.py": ScriptOverride(startup_timeout=600.0),
     "examples/demos/nist.py": ScriptOverride(
         startup_timeout=600.0,
-        fixed_physics_backend="newton_mjwarp",
         visualizers=(None, "newton"),
     ),
     "examples/sharpa_rj45.py": ScriptOverride(
-        args=("--max_steps", "1800"),
         startup_timeout=600.0,
         fixed_physics_backend="newton_coupler",
         visualizers=(None, "newton"),

@@ -61,7 +61,6 @@ class RigidBodyMaterialWriter:
     """Masked writes of the friction and restitution of the collision shapes of an asset's bodies to Newton's model.
 
     The writes take every world and select the masked ones on the device, so that CUDA graphs can capture them.
-    Solvers that share materials across worlds, like Kamino's own collision detection, are not supported.
     """
 
     def __init__(self, sim: SimulationContext, asset: RigidObject | Articulation, body_ids: Sequence[int]) -> None:
@@ -71,13 +70,8 @@ class RigidBodyMaterialWriter:
             sim: The simulation.
             asset: The asset.
             body_ids: The bodies whose shapes to write, in public articulation order.
-
-        Raises:
-            ValueError: If the solver shares materials across worlds.
         """
         self._manager = sim.backend_manager
-        if self._manager.shares_materials:
-            raise ValueError("The solver shares materials across worlds, so they cannot be randomized per world.")
         friction, restitution, shape_indices = rigid_body_material_bindings(
             asset, body_ids, self._manager.backend.model
         )
@@ -105,11 +99,6 @@ class randomize_rigid_body_material(ManagerTermBase):
 
     Newton uses one friction coefficient, so ``dynamic_friction_range``, ``num_buckets``,
     and ``make_consistent`` are ignored.
-
-    With its own collision detector, Kamino shares materials across environments. It then samples
-    one value per original ``(mu, restitution)`` group and applies it to every environment, ignoring
-    ``env_ids``. With Newton's collision pipeline, Kamino reads each shape's values per contact, so
-    sampling is per environment and shape as for the other solvers.
     """
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv) -> None:
@@ -126,9 +115,6 @@ class randomize_rigid_body_material(ManagerTermBase):
         self.asset = asset
         self.asset_cfg = asset_cfg
         self._newton_manager = env.sim.backend_manager
-        # Capture material groups on the first call, before any randomized writes.
-        self._kamino_group_inverse: torch.Tensor | None = None
-        self._kamino_num_groups = 0
 
         self._static_friction_range = cfg.params["static_friction_range"]
         self._restitution_range = cfg.params["restitution_range"]
@@ -163,8 +149,7 @@ class randomize_rigid_body_material(ManagerTermBase):
 
         Args:
             env: Environment owning this term.
-            env_ids: Environment selection; ignored by Kamino's shared material groups.
-                None selects all environments.
+            env_ids: Environment selection. None selects all environments.
             static_friction_range: Friction bounds captured at construction.
             dynamic_friction_range: Unused; Newton has a single friction coefficient.
             restitution_range: Restitution bounds captured at construction.
@@ -186,31 +171,14 @@ class randomize_rigid_body_material(ManagerTermBase):
         restitution_view = wp.to_torch(self._restitution_binding)
 
         num_envs = len(range(env.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
-        if self._newton_manager.shares_materials:
-            # Kamino's collision detector shares each material group across all environments.
-            if self._kamino_group_inverse is None:
-                build_keys = torch.stack((friction_view[0, shape_idx], restitution_view[0, shape_idx]), dim=-1)
-                _, inverse = torch.unique(build_keys, dim=0, return_inverse=True)
-                self._kamino_group_inverse = inverse
-                self._kamino_num_groups = int(inverse.max().item()) + 1 if inverse.numel() else 0
-            inverse = self._kamino_group_inverse
-            friction_groups = math_utils.sample_uniform(
-                friction_range[0], friction_range[1], (self._kamino_num_groups,), device=device
-            )
-            restitution_groups = math_utils.sample_uniform(
-                restitution_range_t[0], restitution_range_t[1], (self._kamino_num_groups,), device=device
-            )
-            friction_view[:, shape_idx] = friction_groups[inverse]
-            restitution_view[:, shape_idx] = restitution_groups[inverse]
-        else:
-            friction_samples = math_utils.sample_uniform(
-                friction_range[0], friction_range[1], (num_envs, num_shapes), device=device
-            )
-            restitution_samples = math_utils.sample_uniform(
-                restitution_range_t[0], restitution_range_t[1], (num_envs, num_shapes), device=device
-            )
-            friction_view[env_rows, shape_idx] = friction_samples
-            restitution_view[env_rows, shape_idx] = restitution_samples
+        friction_samples = math_utils.sample_uniform(
+            friction_range[0], friction_range[1], (num_envs, num_shapes), device=device
+        )
+        restitution_samples = math_utils.sample_uniform(
+            restitution_range_t[0], restitution_range_t[1], (num_envs, num_shapes), device=device
+        )
+        friction_view[env_rows, shape_idx] = friction_samples
+        restitution_view[env_rows, shape_idx] = restitution_samples
 
         for binding, value_range in self._contact_bindings:
             values = wp.to_torch(binding)
