@@ -41,6 +41,12 @@ def test_galbot_left_arm_tracks_relative_translation(mode: str, device: str) -> 
             assert displacement[0] > 0.02, displacement
             assert displacement[1:].abs().max() < 0.005, displacement
 
+            if mode == "Visuomotor-IK-Rel":
+                for name in ("ego_cam", "left_wrist_cam", "right_wrist_cam"):
+                    output = env.unwrapped.scene[name].data.output
+                    assert output["rgb"].shape == (1, 256, 256, 3)
+                    assert output["distance_to_image_plane"].shape == (1, 256, 256, 1)
+
             arm_term = env.unwrapped.action_manager.get_term("arm_action")
             probe = torch.tensor([[0.05, -0.05, 0.01, 0.5, -0.5, 0.25]], device=env.unwrapped.device)
             expected = torch.tensor([[0.018, -0.018, 0.01, 0.5, -0.5, 0.25]], device=env.unwrapped.device)

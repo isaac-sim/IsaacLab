@@ -274,11 +274,10 @@ For right-arm suction stacking on Galbot without Isaac Sim, use
 
 .. note::
 
-   Humanoid arms (e.g. Galbot, Agibot) have joint limits that inverse kinematics must respect.
-   The differential IK controller ignores these limits, so RMPFlow is preferred for teleoperating
-   them as it enforces joint limits while solving IK. Consequently, the arm may occasionally stop
-   responding when the commanded target pose is unreachable within those limits -- this is expected,
-   not a bug.
+   Differential IK leaves joint targets unbounded by default. The Galbot relative IK tasks
+   enable joint-limit avoidance and keep commanded positions inside the joint limits.
+   Actual joint positions can still deviate from these targets while the drives track them.
+   RMPFlow enforces limits while solving IK and can stop the arm at an unreachable target.
 
 
 Isaac Capture (XR Headset) Environments
