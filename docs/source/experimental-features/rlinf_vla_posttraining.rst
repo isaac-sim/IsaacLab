@@ -399,7 +399,26 @@ Both recipes use the model download locations above.
    uv run --no-sync isaaclab train --rl_library rlinf --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg
    uv run --no-sync isaaclab play --rl_library rlinf --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg --video
 
-Changing ``--num_envs`` alone can break RLinf's batch arithmetic:
+For single-GPU playback of the published H2 checkpoints, copy the two YAML files from
+``source/isaaclab_tasks/isaaclab_tasks/contrib/h2_sharpa/*/agents/`` to a separate
+directory. Keep the original recipes for PPO training. In each playback copy, set
+``actor,env,rollout`` under ``cluster.component_placement`` to ``"0"`` and change these two values:
+
+* Set ``actor.model.num_action_chunks`` to ``32`` to execute 32 actions per model query.
+* Set ``actor.model.rl_head_config.padding_value`` to ``0`` to use the natural token length.
+  The `Pack AGX model card <https://huggingface.co/nvidia/GR00T-N1.7-3B_Pack_AGX>`__
+  reports that padding to 2,048 tokens substantially reduces packing success.
+
+Run one evaluation batch for each checkpoint with the copied recipes:
+
+.. code-block:: bash
+
+   uv run --no-sync isaaclab play --rl_library rlinf --config_path /absolute/path/to/h2-play \
+       --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg --num_envs 1 --num_episodes 1 --video
+   uv run --no-sync isaaclab play --rl_library rlinf --config_path /absolute/path/to/h2-play \
+       --config_name rlinf_gr00t_pack_agx_ppo_cfg --num_envs 4 --num_episodes 1 --video
+
+For PPO training, changing ``--num_envs`` alone can break RLinf's batch arithmetic:
 ``total_num_envs * max_steps_per_rollout_epoch / num_action_chunks`` must remain a multiple of
 ``actor.global_batch_size``. For a smaller smoke run, copy the YAML, reduce its batch sizes too,
 and select its containing directory with ``--config_path`` as shown above.
