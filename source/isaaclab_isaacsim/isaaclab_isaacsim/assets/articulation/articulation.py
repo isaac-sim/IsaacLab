@@ -1333,6 +1333,16 @@ class Articulation(BaseArticulation):
             velocity=velocity, joint_ids=joint_ids, env_ids=env_ids, full_data=True, skip_forward=skip_forward
         )
 
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate the cached data derived from the root and joint state. The caches hold every instance, so the mask
+        does not narrow it.
+
+        Args:
+            env_mask: Environment mask. Shape is (num_instances,).
+        """
+        self.data._reset_pose()
+        self.data._reset_velocity()
+
     """
     Operations - Simulation Parameters Writers.
     """

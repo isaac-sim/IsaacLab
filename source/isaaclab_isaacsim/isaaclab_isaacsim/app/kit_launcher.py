@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import atexit
-import importlib.metadata
 import importlib.util
 import logging
 import os
@@ -80,42 +79,25 @@ def _sanitize_sys_argv_for_kit(argv: list[str]) -> list[str]:
 
 
 class KitLauncher(SimulationLauncher):
-    """A utility class to launch Isaac Sim application based on command-line arguments and environment variables.
-
-    The class resolves the simulation app settings that appear through environments variables,
-    command-line arguments (CLI) or as input keyword arguments. Based on these settings, it launches the
-    simulation app and configures the extensions to load (as a part of post-launch setup).
-
-    The input arguments provided to the class are given higher priority than the values set
-    from the corresponding environment variables. This provides flexibility to deal with different
-    users' preferences.
-
-    The ``ISAACLAB_FABRIC_USE_GPU_INTEROP`` environment variable optionally overrides the
-    ``/physics/fabricUseGPUInterop`` Kit setting. Set it to ``1`` or ``0`` to enable or disable the setting.
-    When unset, Kit's configured default is preserved.
-
-    """
+    """Retain the Kit command-line options while Kit startup is disabled."""
 
     def __init__(self, launcher_args: argparse.Namespace | dict | None = None):
-        """Create a `SimulationApp`_ instance based on the input settings.
+        """Reject Kit startup, including when Isaac Sim is installed.
 
         Args:
             launcher_args: Launcher arguments, as normalized by :func:`~isaaclab.app.launch_simulation`.
-                Defaults to None, which is equivalent to passing an empty dictionary. Keys named like
-                `SimulationApp`_ config fields (e.g. ``width``) are forwarded to it.
 
         Raises:
-            SystemExit: If the full Isaac Sim runtime is unavailable.
-            ValueError: If incompatible or undefined values are assigned to relevant environment values,
-                such as ``ISAACLAB_FABRIC_USE_GPU_INTEROP``.
-
-        .. _SimulationApp: https://docs.isaacsim.omniverse.nvidia.com/latest/py/source/extensions/isaacsim.simulation_app/docs/index.html#isaacsim.simulation_app.SimulationApp
+            RuntimeError: Kit startup is disabled.
         """
+        if not self.is_available():
+            raise RuntimeError(
+                "Kit startup is disabled. Use Newton or OVPhysX for standalone simulation, or Isaac Lab 3.1 for Kit."
+            )
         self._app = None
         if has_kit():
             # a Kit app already runs in this process; it is owned (and closed) by whoever started it
             return
-        _ensure_isaac_sim_available()
 
         if launcher_args is None:
             launcher_args = {}
@@ -177,19 +159,11 @@ class KitLauncher(SimulationLauncher):
         # Kit exits 0 from inside close() and from its own SIGINT handler: close with the real
         # status at exit, and let Ctrl-C unwind user code. Other signals keep their default action.
         atexit.register(lambda: self._app.close(exit_code=1 if getattr(sys, "last_exc", None) is not None else 0))
-        # Kit's close exits without the remaining atexit handlers, so this one is registered to run first.
-        from isaaclab.utils.assets import _remove_temporary_usd_dir  # noqa: PLC0415
-
-        atexit.register(_remove_temporary_usd_dir)
         signal.signal(signal.SIGINT, signal.default_int_handler)
 
     def close(self, exit_code: int = 0) -> None:
         """Close the Kit app this launcher started; another SIGINT forces exit."""
         if self._app is not None:
-            from isaaclab.utils.assets import _remove_temporary_usd_dir  # noqa: PLC0415
-
-            # Kit's close exits without running atexit handlers
-            _remove_temporary_usd_dir()
             previous_handler = signal.signal(signal.SIGINT, signal.SIG_DFL)
             try:
                 # let callbacks queued by the closing simulation run before shutdown
@@ -204,13 +178,8 @@ class KitLauncher(SimulationLauncher):
 
     @classmethod
     def is_available(cls) -> bool:
-        """Return whether the full Isaac Sim runtime is importable, i.e. Kit can be launched.
-
-        This reports launchability, not running state: it is ``True`` in any process with a
-        full Isaac Sim installation, before and after Kit starts. Use
-        :func:`~isaaclab.utils.version.has_kit` to check whether Kit is currently running.
-        """
-        return SimulationApp is not None
+        """Return False even if Isaac Sim is installed, since this launcher no longer starts Kit."""
+        return False
 
     @staticmethod
     def add_launcher_args(parser: argparse.ArgumentParser) -> None:
@@ -533,51 +502,3 @@ def _share_stage_context() -> None:
 
     # Isaac Sim stage helpers read this singleton context.
     sim_stage._context = stage_utils._context
-
-
-def _ensure_isaac_sim_available() -> None:
-    """Raise ``SystemExit`` with an actionable hint when Isaac Sim / Kit is missing."""
-    if KitLauncher.is_available():
-        return
-
-    local_sim = ISAACLAB_ROOT / "_isaac_sim"
-    extra_hint = ""
-    if local_sim.is_dir():
-        extra_hint = (
-            f"  Found a local Isaac Sim at {local_sim} but its environment is not active.\n"
-            "  Run through `uv run isaaclab -p <script>` to load the source-build environment.\n"
-        )
-
-    try:
-        installed_version = importlib.metadata.version("isaacsim")
-    except importlib.metadata.PackageNotFoundError:
-        installed_version = None
-
-    if installed_version:
-        logger.error(
-            f"\n[ERROR] Isaac Sim {installed_version} is installed, but its full runtime is unavailable.\n"
-            "\n"
-            "  This environment requires Isaac Sim and Omniverse Kit.\n"
-            "    The Isaac Sim PhysX backend requires Isaac Sim.\n"
-            "\n"
-            "  The current Python environment does not expose the SimulationApp API.\n"
-            f"{extra_hint}"
-            "  Install the full Isaac Sim runtime from the Isaac Lab directory by running:\n"
-            "    uv sync --extra isaacsim\n"
-            "\n"
-            "  See https://isaac-sim.github.io/IsaacLab/main/source/setup/installation for details.\n"
-        )
-        raise SystemExit(1)
-
-    logger.error(
-        "\n[ERROR] Isaac Sim is not installed or not found on PYTHONPATH.\n"
-        "\n"
-        "  This environment requires Isaac Sim and Omniverse Kit.\n"
-        "    The Isaac Sim PhysX backend requires Isaac Sim.\n"
-        "\n"
-        f"{extra_hint}"
-        "  To fix this, ensure Isaac Sim is installed and available in the current environment.\n"
-        "\n"
-        "  See https://isaac-sim.github.io/IsaacLab/main/source/setup/installation for details.\n"
-    )
-    raise SystemExit(1)

@@ -64,6 +64,12 @@ def spawn_preview_surface(
     material.CreateSurfaceOutput().ConnectToSource(shader.CreateOutput("surface", Sdf.ValueTypeNames.Token))
     material.CreateDisplacementOutput().ConnectToSource(shader.CreateOutput("displacement", Sdf.ValueTypeNames.Token))
     _author_material_inputs(shader.GetPrim(), cfg)
+    if cfg.diffuse_color_primvar is not None:
+        reader = UsdShade.Shader.Define(stage, f"{prim_path}/DiffuseColorPrimvar")
+        reader.CreateIdAttr("UsdPrimvarReader_float3")
+        reader.CreateInput("varname", Sdf.ValueTypeNames.String).Set(cfg.diffuse_color_primvar)
+        reader.CreateOutput("result", Sdf.ValueTypeNames.Float3)
+        shader.GetInput("diffuseColor").ConnectToSource(reader.ConnectableAPI(), "result")
     return shader.GetPrim()
 
 
@@ -123,7 +129,15 @@ def _author_material_inputs(prim: Usd.Prim, cfg: visual_materials_cfg.VisualMate
 
     The caller supplies a shader matching the config; its source and connections remain unchanged.
     """
-    ignored = ("func", "visible", "semantic_tags", "copy_from_source", "spawn_path", "mdl_path")
+    ignored = (
+        "func",
+        "visible",
+        "semantic_tags",
+        "copy_from_source",
+        "spawn_path",
+        "mdl_path",
+        "diffuse_color_primvar",
+    )
     camel_case = isinstance(cfg, PreviewSurfaceCfg)
     for name, value in to_dict(cfg).items():
         if name not in ignored and value is not None:

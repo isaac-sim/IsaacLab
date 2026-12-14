@@ -243,6 +243,12 @@ def test_observations_and_rewards_match_mdp1(env: MDP2Env, backend: str):
             inputs={"command": robot.joint_pos, "root_com_vel_w": robot.root_com_vel_w},
             params={"std": 0.5},
         ),
+        "lin_vel_xy_command_error": mdp2.Observation(
+            mdp.lin_vel_xy_command_error, inputs={**root_state, "command": robot.joint_pos}
+        ),
+        "ang_vel_z_command_error": mdp2.Observation(
+            mdp.ang_vel_z_command_error, inputs={**root_state, "command": robot.joint_pos}
+        ),
         "pose": mdp2.Command(fixed_pose_command),
         "position_command_error": mdp2.Observation(mdp.position_command_error, inputs=pose_tracking),
         "orientation_command_error": mdp2.Observation(mdp.orientation_command_error, inputs=pose_tracking),
@@ -259,6 +265,8 @@ def test_observations_and_rewards_match_mdp1(env: MDP2Env, backend: str):
     values = mdp2_values(env, backend, uses)
 
     mdp1_env = MDP1Env(env)
+    data = env.scene["robot"].data
+    velocity = mdp1_env.get_command("velocity")
     leg_cfg, root_cfg = robot_cfg(env, LEG_NAMES), robot_cfg(env)
     shank_cfg = bodies_cfg(env, "robot", ["LF_SHANK"])
     wrench_cfg = bodies_cfg(env, "joint_wrench", [".*_SHANK"])
@@ -291,6 +299,9 @@ def test_observations_and_rewards_match_mdp1(env: MDP2Env, backend: str):
             mdp1_env, 0.5, "velocity", root_cfg
         ),
         "track_ang_vel_z_world_exp": velocity_mdp1.track_ang_vel_z_world_exp(mdp1_env, "velocity", 0.5, root_cfg),
+        # The per-step errors of MDP1's velocity command metrics.
+        "lin_vel_xy_command_error": torch.linalg.norm(velocity[:, :2] - data.root_lin_vel_b.torch[:, :2], dim=-1),
+        "ang_vel_z_command_error": (velocity[:, 2] - data.root_ang_vel_b.torch[:, 2]).abs(),
         "position_command_error": mdp1.position_command_error(mdp1_env, "pose", shank_cfg),
         "orientation_command_error": mdp1.orientation_command_error(mdp1_env, "pose", shank_cfg),
         "body_incoming_wrench": mdp1.body_incoming_wrench(mdp1_env, wrench_cfg),

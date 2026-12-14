@@ -200,6 +200,7 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
     ignore_paths = [*exclude_paths, *(entry.root_path for entry in entries)]
     stage_info = None
     if newton_physics:
+        ignore_paths.extend(sim.backend_manager.import_exclusions(stage))
         ignore_paths.extend(inject_terrain_heightfields(stage, builder, root_paths=import_paths, device=sim.device))
         stage_info = builder.add_usd(
             stage,
