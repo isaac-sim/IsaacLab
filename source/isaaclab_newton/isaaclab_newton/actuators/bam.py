@@ -127,11 +127,8 @@ class DriveBam(ActuatorControlBase):
         env_dof_stride: int = 1
         """DOFs sharing one command-delay stream."""
 
-        delay_seed: int = 0
-        """Base seed of the lag and phase draws."""
-
-        reset_count: int = 0
-        """Number of resets applied, which decorrelates successive episodes."""
+        reset_seed: wp.array[wp.int32] | None = None
+        """Next reset seed per actuator. A Python counter would freeze during CUDA graph capture."""
 
         def assign(self, other: DriveBam.State) -> None:
             """Copy another state into this one, keeping this state's array storage."""
@@ -145,11 +142,9 @@ class DriveBam(ActuatorControlBase):
             self.delay_rng_seed.assign(other.delay_rng_seed)
             self.delay_update_period = other.delay_update_period
             self.env_dof_stride = other.env_dof_stride
-            self.delay_seed = other.delay_seed
-            self.reset_count = other.reset_count
+            self.reset_seed.assign(other.reset_seed)
 
         def reset(self, mask: wp.array[wp.bool] | None = None) -> None:
-            self.reset_count += 1
             wp.launch(
                 bam_state_reset_kernel,
                 dim=len(self.prev_motor_torque),
@@ -165,7 +160,7 @@ class DriveBam(ActuatorControlBase):
                     self.delay_rng_seed,
                     self.delay_update_period,
                     self.env_dof_stride,
-                    self.delay_seed + self.reset_count,
+                    self.reset_seed,
                 ],
                 device=self.prev_motor_torque.device,
             )
@@ -326,29 +321,11 @@ class DriveBam(ActuatorControlBase):
             delay_rng_seed=wp.full(num_actuators, self.delay_seed, dtype=wp.int32, device=device),
             delay_update_period=self.delay_update_period,
             env_dof_stride=self.env_dof_stride,
-            delay_seed=self.delay_seed,
+            reset_seed=wp.full(num_actuators, self.delay_seed, dtype=wp.int32, device=device),
         )
-        # Seed environments and phases identically in both ping-pong buffers.
+        # Seed both ping-pong buffers identically before the first physics step.
         if self.max_delay > 0:
-            wp.launch(
-                bam_state_reset_kernel,
-                dim=num_actuators,
-                inputs=[
-                    None,
-                    state.prev_motor_torque,
-                    state.prev_applied_torque,
-                    state.delay_ring,
-                    state.delay_lag,
-                    state.delay_fill,
-                    state.delay_step_count,
-                    state.delay_phase,
-                    state.delay_rng_seed,
-                    self.delay_update_period,
-                    self.env_dof_stride,
-                    self.delay_seed,
-                ],
-                device=device,
-            )
+            state.reset()
         return state
 
     def compute(
