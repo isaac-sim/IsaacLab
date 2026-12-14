@@ -31,6 +31,8 @@ def test_h2_sharpa_eval_defaults(task: str) -> None:
         camera = getattr(cfg.scene, name)
         assert isinstance(camera.renderer_cfg, OVRTXRendererCfg)
         assert camera.spawn.projection_type == "fisheyePolynomial"
+        if name in ("left_wrist_camera", "right_wrist_camera"):
+            assert camera.update_latest_camera_pose
 
 
 @pytest.mark.ov
@@ -45,6 +47,8 @@ def test_h2_sharpa_replicated_tabletop(device: str) -> None:
         try:
             obs, _ = env.reset(seed=42)
             initial = obs["policy"]["robot_policy_joint_pos"].clone()
+            wrists = [env.unwrapped.scene[name] for name in ("left_wrist_camera", "right_wrist_camera")]
+            initial_positions = [camera.data.pos_w.torch.clone() for camera in wrists]
             target = initial.clone()
             target[:, [0, 7]] += 0.15
             for _ in range(30):
@@ -54,6 +58,9 @@ def test_h2_sharpa_replicated_tabletop(device: str) -> None:
             assert torch.isfinite(delta).all()
             assert (delta[:, [0, 7]] > 0.1).all()
             assert (env.unwrapped.scene["apple"].data.root_pos_w[:, 2] > 1.0).all()
+            for camera, position in zip(wrists, initial_positions, strict=True):
+                displacement = torch.linalg.vector_norm(camera.data.pos_w.torch - position, dim=-1)
+                assert (displacement > 0.01).all()
             for name in _CAMERAS:
                 image = obs["camera_images"][name]
                 assert image.shape == (2, 240, 320, 3)

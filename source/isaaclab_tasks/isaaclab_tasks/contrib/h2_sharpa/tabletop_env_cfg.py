@@ -106,6 +106,8 @@ H2_TABLETOP_ROBOT_CFG = H2_SHARPA_CFG.replace(
 """H2 + Sharpa robot in the starting pose shared by both tabletop tasks."""
 
 LEFT_WRIST_CAMERA_CFG = CameraCfg(
+    # OVRTX needs a fresh world pose for each capture as the hand moves.
+    update_latest_camera_pose=True,
     prim_path="{ENV_REGEX_NS}/Robot/left_hand_C_MC/left_wrist_camera",
     update_period=0.02,
     height=480,
