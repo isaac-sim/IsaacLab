@@ -192,10 +192,11 @@ def pelvis_height_deficit_l2(
 
 
 def body_ang_vel_xy_l2(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
-    """Penalize the squared world-frame roll/pitch angular velocity of the selected bodies.
+    """Penalize the roll/pitch angular velocity of the selected bodies using L2 squared kernel.
 
-    The squared x and y components of each body's world-frame angular velocity are summed over the bodies
-    selected by :attr:`asset_cfg`.
+    Returns:
+        The squared x and y components of the world-frame angular velocity, summed over the bodies selected
+        by :attr:`asset_cfg` [rad^2/s^2]. Shape is (num_envs,).
     """
     asset = env.scene[asset_cfg.name]
     omega_xy = asset.data.body_ang_vel_w.torch[:, asset_cfg.body_ids, :2]
