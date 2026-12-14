@@ -27,11 +27,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from isaaclab.benchmark import BenchmarkResult
 
 import argparse
+import gc
 import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -192,6 +196,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
             profile_physics = benchmark_mode is not None and os.environ.get("ISAACLAB_PHYSICS_PROFILE", "0") != "0"
             profile_timings: list[tuple[str, float]] = []
             with (
+                _scope_benchmark_gc(),
                 stepping.profile_renderers(
                     env.unwrapped.sim.render_context, active=profile_render, timings=profile_timings
                 ),
@@ -297,6 +302,30 @@ def run(argv: list[str]) -> BenchmarkResult | None:
             console.print_runtime_report(bundle, output_paths)
 
     return result
+
+
+@contextmanager
+def _scope_benchmark_gc() -> Iterator[None]:
+    """Collect before timing and exclude existing objects from GC scans during timing."""
+    if not gc.isenabled():
+        yield
+        return
+
+    gc.collect()
+    # Unfreezing would also move objects frozen before the benchmark back into GC scans.
+    if gc.get_freeze_count():
+        gc.disable()
+        try:
+            yield
+        finally:
+            gc.enable()
+        return
+
+    gc.freeze()
+    try:
+        yield
+    finally:
+        gc.unfreeze()
 
 
 if __name__ == "__main__":
