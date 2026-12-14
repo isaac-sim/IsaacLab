@@ -12,7 +12,7 @@ import torch
 import warp as wp
 from isaaclab_experimental.mdp2.rng import uniform
 
-from isaaclab.actuators.newton import write_group_parameter
+from isaaclab.actuators.newton import read_group_parameter, write_group_parameter
 from isaaclab.utils import math as math_utils
 
 from isaaclab_assets.robots.microduck import MICRODUCK_JOINT_NAMES
@@ -64,10 +64,10 @@ def mount(ctx):
     ctx.state["mounting"].copy_(math_utils.quat_from_angle_axis(angle, axis))
 
 
-def reset_imu(mask, phase, lag, previous):
-    phase[mask] = torch.randint_like(phase, 64)[mask]
-    lag[mask] = 0
-    previous[mask] = 0
+def reset_imu(mask, phase, lag, previous, rng):
+    phase.copy_(torch.where(mask[:, None], uniform(rng, 0, 64, (2,)).floor(), phase))
+    lag.masked_fill_(mask[:, None], 0)
+    previous.masked_fill_(mask[:, None, None], 0)
 
 
 def reading(robot, mounting):
@@ -83,10 +83,10 @@ def imu(robot, mounting, previous, lag, age, rng):
     return signal + noise
 
 
-def update_imu(robot, mounting, previous, phase, lag, age):
+def update_imu(robot, mounting, previous, phase, lag, age, rng):
     previous.copy_(reading(robot, mounting))
     due = (age[:, None] + phase) % 64 == 0
-    lag.copy_(torch.where(due, torch.randint_like(lag, 2), lag))
+    lag.copy_(torch.where(due, uniform(rng, 0, 2, (2,), offset=6).floor(), lag))
 
 
 def schedule(steps, initial, stages):
@@ -96,52 +96,48 @@ def schedule(steps, initial, stages):
     return value
 
 
-def sample_velocity(command, mask, steps):
-    draw = torch.rand_like(command)
-    sample = (2 * torch.rand_like(command) - 1) * command.new_tensor([0.4, 0.3, 1.0])
-    forward = draw[:, 0] < 0.2
-    sample[forward, 0] = sample[forward, 0].abs().clamp(min=0.3)
-    sample[forward, 1:] = 0
+def sample_velocity(command, mask, steps, rng):
+    draw = uniform(rng, 0, 1, (7,))
+    x, y, yaw = (2 * draw[:, :3] - 1).unbind(1)
+    forward = draw[:, 3] < 0.2
+    x = torch.where(forward, (0.4 * x).abs().clamp(min=0.3), 0.4 * x)
+    sample = torch.stack((x, torch.where(forward, 0.0, 0.3 * y), torch.where(forward, 0.0, yaw)), 1)
     standing = schedule(steps, 0.02, ((500, 0.05), (750, 0.1), (1000, 0.15), (1500, 0.2), (2000, 0.25)))
-    sample[draw[:, 1] < standing] = 0
-    turn = draw[:, 2] < 0.15
-    sample[turn, :2] = 0
-    spin = 2 * torch.rand_like(command[:, 2]) - 1
-    sample[turn, 2] = (spin.sign() * (0.4 + 0.6 * spin.abs()))[turn]
-    command[mask] = sample[mask]
+    turn = draw[:, 5] < 0.15
+    sample.masked_fill_(((draw[:, 4] < standing) | turn)[:, None], 0)
+    spin = 2 * draw[:, 6] - 1
+    sample[:, 2] = torch.where(turn, spin.sign() * (0.4 + 0.6 * spin.abs()), sample[:, 2])
+    command.copy_(torch.where(mask[:, None], sample, command))
 
 
-def sample_head(command, mask, steps):
-    bounds = command.new_tensor(
+def head_bounds(ctx):
+    ctx.cache["bounds"] = torch.tensor(
         [
             [0.05, 0.05, 0.07, 0.015],
             [0.17, 0.17, 0.21, 0.047],
             [0.39, 0.39, 0.49, 0.11],
             [0.72, 0.72, 0.91, 0.2],
             [1.1, 1.1, 1.4, 0.31],
-        ]
+        ],
+        device=ctx.scene_data.scene.device,
     )
+
+
+def sample_head(command, mask, steps, rng, cache):
     stage = (steps // (500 * MICRODUCK_STEPS_PER_ITERATION)).clamp(max=4)
-    command[mask] = ((torch.rand_like(command) * 2 - 1) * bounds[stage])[mask]
+    command.copy_(torch.where(mask[:, None], uniform(rng, -1, 1, (4,)) * cache["bounds"][stage], command))
 
 
-def sample_body(command, mask):
-    command[mask] = ((torch.rand_like(command) * 2 - 1) * command.new_tensor([0.005] * 3 + [0.05] * 3))[mask]
+def sample_body(command, mask, rng):
+    sample = uniform(rng, -0.05, 0.05, (6,))
+    sample[:, :3] *= 0.1
+    command.copy_(torch.where(mask[:, None], sample, command))
 
 
-def friction(mask, cache):
-    ids = mask.nonzero().flatten()
-    if ids.numel():
-        robot = cache["scene"].scene["robot"]
-        scales = torch.empty(len(ids), 1, device=mask.device).uniform_(0.9, 1.1)
-        write_group_parameter(
-            robot.actuators,
-            "servos",
-            "drive",
-            "friction_scale",
-            values=scales.expand(-1, len(MICRODUCK_JOINT_NAMES)),
-            env_ids=ids,
-        )
+def friction(mask, robot, rng):
+    current = read_group_parameter(robot.actuators, "servos", "drive", "friction_scale")
+    scales = torch.where(mask[:, None], uniform(rng, 0.9, 1.1, (1,)), current)
+    write_group_parameter(robot.actuators, "servos", "drive", "friction_scale", scales)
 
 
 def track_xy(command, robot):
@@ -159,27 +155,21 @@ def speed(command):
     return command[:, :2].norm(dim=1) + command[:, 2].abs()
 
 
-def pose(command, position):
-    leg = torch.cat((position[:, :5], position[:, 9:]), dim=1)
-    std = torch.where(
-        (speed(command) < 0.01)[:, None],
-        leg.new_tensor([0.1, 0.05, 0.15, 0.15, 0.1] * 2),
-        leg.new_tensor([0.3, 0.05, 0.4, 0.4, 0.25] * 2),
+def pose_scales(ctx):
+    ctx.cache["std"] = torch.tensor(
+        [[0.3, 0.05, 0.4, 0.4, 0.25] * 2, [0.1, 0.05, 0.15, 0.15, 0.1] * 2], device=ctx.scene_data.scene.device
     )
+
+
+def pose(command, position, cache):
+    leg = torch.cat((position[:, :5], position[:, 9:]), dim=1)
+    std = cache["std"][(speed(command) < 0.01).long()]
     return torch.exp(-(leg / std).square().mean(1)).nan_to_num()
 
 
 def head_bias(error, ema):
     ema.lerp_(error.nan_to_num(), 0.02)
     return ema.abs().mean(1).nan_to_num()
-
-
-def swing(height, contact, peak, moving):
-    peak.copy_(torch.where(contact == 0, torch.maximum(peak, height), peak))
-    landed = (contact > 0) & (contact <= 0.020001)
-    cost = ((peak / 0.0425 - 1).square() * landed).sum(1)
-    peak.masked_fill_(landed, 0.0)
-    return cost * moving
 
 
 def feet(ctx, **params):
@@ -222,7 +212,8 @@ def moving(command):
 
 
 def action_penalty(steps):
-    return schedule(steps, 0.1, ((3000, 0.2), (4000, 0.4), (5000, 0.6), (6000, 0.8), (7000, 1.0)))
+    iteration = steps / MICRODUCK_STEPS_PER_ITERATION
+    return 0.1 + 0.9 * ((iteration - 1500) / 2000).clamp(0, 1)
 
 
 def bias_penalty(steps):
@@ -255,25 +246,6 @@ def upright(robot):
 
 def body_ang_vel(robot):
     return robot.data.root_ang_vel_b.torch[:, :2].square().sum(1).nan_to_num()
-
-
-def angular_momentum(cache):
-    asset = cache["scene"].scene["robot"]
-    mass = asset.data.body_mass.torch
-    pos_w = asset.data.body_com_pos_w.torch
-    lin_vel_w = asset.data.body_com_lin_vel_w.torch
-    ang_vel_w = asset.data.body_com_ang_vel_w.torch
-    quat_w = asset.data.body_com_quat_w.torch
-    inertia_b = asset.data.body_inertia.torch.view(*mass.shape, 3, 3)
-    total_mass = mass.sum(dim=1, keepdim=True).unsqueeze(-1)
-    com_pos_w = (mass.unsqueeze(-1) * pos_w).sum(dim=1, keepdim=True) / total_mass
-    com_lin_vel_w = (mass.unsqueeze(-1) * lin_vel_w).sum(dim=1, keepdim=True) / total_mass
-    rot = math_utils.matrix_from_quat(quat_w)
-    inertia_w = torch.matmul(rot, torch.matmul(inertia_b, rot.transpose(-2, -1)))
-    spin = torch.matmul(inertia_w, ang_vel_w.unsqueeze(-1)).squeeze(-1)
-    orbit = mass.unsqueeze(-1) * torch.cross(pos_w - com_pos_w, lin_vel_w - com_lin_vel_w, dim=-1)
-    momentum = (spin + orbit).sum(dim=1)
-    return momentum.square().sum(dim=1).nan_to_num(posinf=0.0)
 
 
 def dof_pos_limits(cache):

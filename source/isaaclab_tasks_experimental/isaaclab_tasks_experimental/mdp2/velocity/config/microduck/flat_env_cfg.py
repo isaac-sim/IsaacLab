@@ -53,12 +53,14 @@ def _com(body_ids, max_offset=0.01):
 
 COMMANDS = {
     "base_velocity": mdp2.Command(
-        _vector(servo.sample_velocity, 3, capturable=False), inputs=command_inputs, resampling_time_range=(3.0, 8.0)
+        _vector(servo.sample_velocity, 3, random=True), inputs=command_inputs, resampling_time_range=(3.0, 8.0)
     ),
     "head_pose": mdp2.Command(
-        _vector(servo.sample_head, 4, capturable=False), inputs=command_inputs, resampling_time_range=(2.0, 5.0)
+        _vector(servo.sample_head, 4, servo.head_bounds, random=True),
+        inputs=command_inputs,
+        resampling_time_range=(2.0, 5.0),
     ),
-    "body_pose": mdp2.Command(_vector(servo.sample_body, 6, capturable=False), resampling_time_range=(2.0, 5.0)),
+    "body_pose": mdp2.Command(_vector(servo.sample_body, 6, random=True), resampling_time_range=(2.0, 5.0)),
 }
 QUANTITIES = {
     "position": mdp2.Quantity(_vector(servo.encoders, 14, servo.servos), inputs={"robot": robot}),
@@ -87,7 +89,6 @@ IMU = _vector(
         "phase": mdp2.State(("worlds", 2)),
         "previous": mdp2.State(("worlds", 2, 3)),
     },
-    capturable=False,
 )
 ACTIONS = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action})
 POSE = {
@@ -138,10 +139,9 @@ REWARDS = {
     ),
     "upright": mdp2.Reward(mdp2.Term(torch=servo.upright), inputs={"robot": robot}, weight=2.0),
     "pose": mdp2.Reward(
-        mdp2.Term(torch=servo.pose, capturable=False), inputs={"command": velocity, "position": q.position}
+        mdp2.Term(torch=servo.pose, init=servo.pose_scales), inputs={"command": velocity, "position": q.position}
     ),
     "body_ang_vel": mdp2.Reward(mdp2.Term(torch=servo.body_ang_vel), inputs={"robot": robot}, weight=-0.05),
-    "angular_momentum": mdp2.Reward(mdp2.Term(torch=servo.angular_momentum, init=servo.bind), weight=-0.02),
     "dof_pos_limits": mdp2.Reward(mdp2.Term(torch=servo.dof_pos_limits, init=servo.bind), weight=-1.0),
     "action_rate_l2": mdp2.Reward(
         mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, weight=-1.0, scale=q.action_penalty
@@ -151,11 +151,6 @@ REWARDS = {
         mdp2.Term(torch=servo.foot_clearance),
         inputs={"height": q.height, "speed": q.speed, "moving": q.moving},
         weight=-2.0,
-    ),
-    "foot_swing_height": mdp2.Reward(
-        mdp2.Term(torch=servo.swing, state={"peak": mdp2.State(("worlds", 2))}),
-        inputs={"contact": q.contact, "height": q.height, "moving": q.moving},
-        weight=-1.12890625,
     ),
     "foot_slip": mdp2.Reward(
         mdp2.Term(torch=servo.foot_slip),
@@ -200,7 +195,7 @@ EVENTS = {
     "reset_robot_joints": replace(base["reset_robot_joints"], params={"offset": ((0.0, 0.0), (0.0, 0.0))}),
     "randomize_com": _com(trunk, max_offset=0.015),
     "randomize_head_com": _com(robot.bodies("neck", "neck_pitch(_[0-9]+)?", "yaw_roll_motion", "jaw_soft")),
-    "randomize_joint_friction": mdp2.Event(mdp2.Term(torch=servo.friction, init=servo.bind, capturable=False)),
+    "randomize_joint_friction": mdp2.Event(mdp2.Term(torch=servo.friction, random=True), inputs={"robot": robot}),
     "randomize_armature": mdp2.Event(
         mdp.randomize_joint_parameters,
         inputs={"asset": robot, "joint_ids": robot.joints(".*")},
