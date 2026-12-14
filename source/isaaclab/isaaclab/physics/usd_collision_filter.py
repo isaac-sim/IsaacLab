@@ -11,7 +11,10 @@ collider to only the first group that contains it and invert ``physics:filteredG
 whole scene instead of per group, so independently authored groups cannot be layered with
 environment isolation without changing their meaning. The compiler therefore partitions colliders
 into exclusive effective profiles and lowers the resulting allow graph to one group per profile,
-with ``physics:filteredGroups`` read as an allow-list.
+with ``physics:filteredGroups`` read as an allow-list. A pair is enabled when either of its groups
+names the other, so each pair is named once: groups that every world shares name only shared groups,
+and each world's groups name the shared ones. Shared relationships then stay independent of the number
+of worlds.
 
 Backends name the physics-scene attribute that enables that allow-list reading for every group,
 for example ``physxScene:invertCollisionGroupFilter`` for PhysX.
@@ -108,7 +111,6 @@ def author_environment_isolation(stage: Usd.Stage, physics_scene_path: str, plan
             env_filtered.targetPathList.Append(env_path)
             if shared_group is not None:
                 env_filtered.targetPathList.Append(shared_group[0])
-                shared_group[1].targetPathList.Append(env_path)
 
 
 def author_collider_groups(
@@ -171,11 +173,7 @@ def author_collider_groups(
     with Sdf.ChangeBlock():
         for i, profile in enumerate(profile_list):
             _, filtered = _define_group(scope, paths[i].name, profiles[profile], Usd.Tokens.explicitOnly)
-            candidates = (
-                range(len(profile_list))
-                if profile.world is None
-                else (*by_world.get(None, ()), *by_world[profile.world])
-            )
+            candidates = (*by_world.get(None, ()), *(by_world[profile.world] if profile.world is not None else ()))
             for j in candidates:
                 other = profile_list[j]
                 if not filters_collision(policy or {}, profile.scene_groups, other.scene_groups) and rules.collide(
