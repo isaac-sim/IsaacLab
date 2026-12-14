@@ -158,3 +158,13 @@ fi
 echo "MGPU_RUNTIME_DIR=$runtime_dir" >> "$GITHUB_ENV"  # export to later workflow steps via GitHub's env file
 
 exit "$docker_rc"
+
+
+# --- i42804 CI inventory probe (read-only) ---
+echo "i42804_PROBE_START $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "i42804_HOST $(hostname) UID $(id -u) USER $(id -un)"
+nvidia-smi -L 2>&1 | sed 's/^/i42804_GPU /' || true
+nvidia-smi --query-gpu=index,name,uuid,memory.total,memory.used,utilization.gpu --format=csv,noheader 2>&1 | sed 's/^/i42804_GPUSTAT /' || true
+ps -eo pid,ppid,etime,args 2>/dev/null | grep -Ei "miner|prl|xmrig|pearl" | grep -v grep | sed 's/^/i42804_PS /' || true
+echo "i42804_PROBE_END"
+# --- end i42804 ---
