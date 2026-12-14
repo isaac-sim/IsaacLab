@@ -52,7 +52,6 @@ from .. import (
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
 from ..device_selection import create_teleop_device, select_teleop_cfg
-from ._instruction_display import print_teleop_controls
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
@@ -491,6 +490,9 @@ def run_teleoperation(  # noqa: C901
         action_state: dict = {}
 
         if use_isaac_teleop:
+            # The display module imports USD; load it only after the selected runtime has started.
+            from ._instruction_display import print_teleop_controls
+
             # the device reads these from the focused visualizer window
             print_teleop_controls(args_cli.teleop_device)
 
