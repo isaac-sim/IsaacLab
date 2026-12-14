@@ -178,6 +178,29 @@ def test_torchrl_actor_uses_unbatched_action_bounds() -> None:
     assert actor(batch)["action"].shape == (6, 1)
 
 
+def test_rl_games_obs_groups_default_missing_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Explicit RL-Games observation groups take the defaults for the keys they omit."""
+    from types import SimpleNamespace
+
+    import gymnasium
+
+    pytest.importorskip("rl_games")
+    from isaaclab_rl.rl_games import rl_games as rl_games_wrapper
+
+    monkeypatch.setattr(rl_games_wrapper, "check_env_type", lambda *args, **kwargs: None)
+    box = gymnasium.spaces.Box(-1.0, 1.0, (2,))
+    space = gymnasium.spaces.Dict({"policy": box, "camera": box, "critic": box})
+    env = SimpleNamespace(unwrapped=SimpleNamespace(single_observation_space=space, device="cpu"))
+
+    def wrap(obs_groups: dict[str, list[str]]) -> dict[str, list[str]]:
+        return rl_games_wrapper.RlGamesVecEnvWrapper(env, "cpu", 10.0, 1.0, obs_groups)._obs_groups
+
+    assert wrap({"obs": ["policy", "camera"]}) == {"obs": ["policy", "camera"], "states": ["critic"]}
+    assert wrap({"states": []}) == {"obs": ["policy"], "states": []}
+    with pytest.raises(ValueError, match="state"):
+        wrap({"obs": ["policy"], "state": ["camera"]})
+
+
 def _assert_observation_buffer(env: Any) -> None:
     observations = env.get_observations()
     assert isinstance(observations, TensorDict)
