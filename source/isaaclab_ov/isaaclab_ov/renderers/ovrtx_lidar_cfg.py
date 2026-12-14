@@ -59,6 +59,13 @@ class OVRTXLidarCfg(LidarCfg):
     """USD ``scanType`` token. Defaults to ``rotary``.
 
     ``solidState`` fires the pattern once per scan. ``rotary`` repeats it at each azimuth step.
+
+    On OVRTX 0.7, a solid-state pattern fires all its rays at one time. The spawner writes an evenly timed sweep as one
+    pattern per firing group instead, so each group sees the scene at its firing time. An evenly timed sweep has 2 to
+    256 groups of equally many rays, and group ``k`` of ``n`` fires ``k / n`` of the scan period after the first. It
+    needs ``instant_lidar`` false and ``tiled_subsampling`` at most 1. Its renderer enables the motion BVH, which moves
+    the scene between physics steps. When the groups do not fall evenly into the physics steps of a scan, each group
+    also fires guard rays, which the sensor drops.
     """
 
     rot_pattern_firing_res_deg: float = 0.1

@@ -86,6 +86,16 @@ class BaseFrameView(abc.ABC):
         """Device where arrays are allocated (``"cpu"`` or ``"cuda:0"``)."""
         ...
 
+    @property
+    def world_pose_version(self) -> int | None:
+        """Version of the world poses, or ``None`` when they can change without a write through this view.
+
+        A backend whose poses change only through this view's writes returns a version that changes with each write.
+        A caller that keeps the poses it read at one version does not need to read them again until it changes. The
+        default is ``None``, because physics can move the prims of a view at any time.
+        """
+        return None
+
     def close(self) -> None:
         """Release backend state authored by this view. The view must not be used afterwards.
 

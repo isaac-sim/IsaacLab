@@ -387,8 +387,8 @@ The renderer system consists of:
 3. **Concrete implementations** — Backend-specific renderers in extension packages
 4. **SimulationContext** — Owns renderer instances in its backend registry and shares them across equal configurations
    of the same concrete type through ``get_or_create_backend(renderer_cfg)``.
-5. **RenderContext** — Coordinates initialization, stage preparation, scene updates, and material writers using
-   a filtered view of the simulation registry. It does not construct, cache, or close renderer instances.
+5. **RenderContext** — Coordinates initialization, stage preparation, simulated time, scene updates, and material
+   writers using a filtered view of the simulation registry. It does not construct, cache, or close renderer instances.
 
 .. code-block:: python
 
@@ -423,6 +423,17 @@ rendering, then read each camera's output. An empty sequence performs no renderi
 :meth:`~isaaclab.renderers.BaseRenderer.render` accepts a single capture path.
 The default ``render_batch()`` implementation calls ``render()`` for each entry. OVRTX steps all
 registered render products together and publishes the requested cameras' observations.
+
+After each physics step, :meth:`~isaaclab.sim.SimulationContext.step` passes the physics step count
+to every renderer through :meth:`~isaaclab.renderers.RenderContext.advance`, which does not render.
+Cameras and lidars on one OVRTX engine share its clock: the first capture after a physics step
+steps the engine to that step once for all of them, and later captures at the same step add no time.
+That step renders each camera at the pose of its next capture. A camera that the step did not capture
+takes that image at its first capture at the same step, motion vectors included. Other captures at the
+same step render again with no elapsed time, as do captures after a scene write, a camera pose write
+or a reset, and captures of camera subclasses that compute their own poses. Scene writes are those
+made through Isaac Lab, such as asset poses, materials and markers. After a direct write to the OVRTX
+scene or its USD stage, the first capture can return the image from before that write.
 
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera

@@ -41,7 +41,10 @@ sensor three meters above each environment origin and fires two rays per scan.
 Each index in the four firing-pattern lists describes one ray. Supply equally long,
 nonempty lists of azimuths, elevations, firing times within the tick, and channel IDs.
 A solid-state scan fires the pattern once. The default rotary scan repeats it across the
-azimuth window in steps of ``rot_pattern_firing_res_deg``. Use ``cfg.num_rays()`` to get the
+azimuth window in steps of ``rot_pattern_firing_res_deg``. On OVRTX 0.7, a solid-state scan
+fires every ray at its firing time only when the rays form an evenly timed sweep, as
+:attr:`~isaaclab_ov.renderers.OVRTXLidarCfg.scan_type` describes. Other solid-state patterns
+fire all their rays at one time. Use ``cfg.num_rays()`` to get the
 number of output slots per environment, including multiple returns and any tiled subsampling.
 
 The default renderer configuration sets ``motion_bvh="auto"``. If you supply an explicit
@@ -80,7 +83,9 @@ The scene key selects the sensor and the first tensor index selects the environm
 front and rear sensors on one robot, declare two fields with distinct prim paths and read
 ``scene["front_lidar"].data`` and ``scene["rear_lidar"].data`` independently.
 Calling ``scene["front_lidar"].reset(env_ids=[0])`` clears that sensor's returns for
-environment zero and preserves the other environments' returns.
+environment zero and preserves the other environments' returns. Environment zero stays empty until
+a scan from after the reset completes. Without ``instant_lidar``, that is the first scan that starts
+after the sensor step following the reset, so no scan mixes rays from before and after the reset.
 
 .. _lidar-sampling:
 

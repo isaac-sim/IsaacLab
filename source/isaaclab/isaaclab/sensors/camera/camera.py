@@ -10,6 +10,7 @@ import sys
 import uuid
 import warnings
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
@@ -171,6 +172,90 @@ def _camera_update_state_kernel(
         pose_pending[dst_id] = True
 
 
+@wp.kernel
+def _camera_capture_pose_kernel(
+    view_pos: wp.array(dtype=wp.vec3f),
+    view_quat: wp.array(dtype=wp.quatf),
+    pos_w: wp.array(dtype=wp.vec3f),
+    quat_w_world: wp.array(dtype=wp.quatf),
+    pose_pending: wp.array(dtype=wp.bool),
+    due: wp.array(dtype=wp.bool),
+    track_parent: bool,
+    out_pos: wp.array(dtype=wp.vec3f),
+    out_quat_world: wp.array(dtype=wp.quatf),
+):
+    """Take the view pose where the next capture reads it, as :func:`_camera_update_state_kernel` stores it.
+
+    A capture that tracks the parent reads the view pose of its due environments. Otherwise it reads the view pose of
+    its environments with a pending pose. Every other environment keeps the pose stored in the camera data.
+    """
+    env_id = wp.tid()
+    if (track_parent and due[env_id]) or (not track_parent and pose_pending[env_id]):
+        out_pos[env_id] = view_pos[env_id]
+        out_quat_world[env_id] = view_quat[env_id] * wp.quatf(-0.5, 0.5, 0.5, 0.5)
+    else:
+        out_pos[env_id] = pos_w[env_id]
+        out_quat_world[env_id] = quat_w_world[env_id]
+
+
+@dataclass
+class CameraPose:
+    """The world poses that a camera's next capture renders, for a renderer that reads them before it renders.
+
+    A renderer whose cameras share one render step reads this for every camera in the step, also for cameras that are
+    not captured then. It holds the camera's view and buffers, never the camera. It follows
+    :attr:`~isaaclab.sensors.camera.CameraCfg.update_latest_camera_pose`: a camera that tracks its parent takes the
+    view pose in its due environments, a camera that does not takes it in environments whose pose a reset left pending,
+    and the other environments keep the pose in the camera data.
+    """
+
+    view: FrameView
+    """View of the camera prims."""
+    track_parent: bool
+    """Whether each capture reads the view pose of its due environments."""
+    pose_pending: wp.array
+    """Per environment, whether a reset left the pose to read from the view. Used when not tracking the parent."""
+    due: wp.array
+    """Per environment, whether the next capture is due."""
+    data: CameraData | None = None
+    """Camera data that holds the stored poses. Set once the camera allocates it."""
+    has_pending: bool = False
+    """Whether any environment has a pending pose, so that :meth:`world_poses` must read the view."""
+    version: int = 0
+    """Incremented when poses change outside a capture, by a pose write or a reset. A renderer then writes the poses
+    again, and does not reuse an image that it rendered before."""
+    _pos_w: wp.array | None = field(default=None, repr=False)
+    _quat_w_world: wp.array | None = field(default=None, repr=False)
+
+    def world_poses(self) -> tuple[wp.array, wp.array]:
+        """Return the positions [m] and world-convention orientations (x, y, z, w) of the next capture.
+
+        The view is read only when a capture takes poses from it.
+        """
+        if not (self.track_parent or self.has_pending):
+            return self.data.pos_w.warp, self.data.quat_w_world.warp
+        view_pos, view_quat = self.view.get_world_poses()
+        if self._pos_w is None:
+            self._pos_w = wp.empty_like(self.data.pos_w.warp)
+            self._quat_w_world = wp.empty_like(self.data.quat_w_world.warp)
+        wp.launch(
+            _camera_capture_pose_kernel,
+            dim=self._pos_w.shape[0],
+            inputs=[
+                view_pos.warp.view(wp.vec3f),
+                view_quat.warp.view(wp.quatf),
+                self.data.pos_w.warp,
+                self.data.quat_w_world.warp,
+                self.pose_pending,
+                self.due,
+                self.track_parent,
+            ],
+            outputs=[self._pos_w, self._quat_w_world],
+            device=self._pos_w.device,
+        )
+        return self._pos_w, self._quat_w_world
+
+
 class Camera(SensorBase):
     r"""The camera sensor for acquiring visual data.
 
@@ -224,6 +309,10 @@ class Camera(SensorBase):
         "bounding_box_3d_fast",
     }
     """The set of sensor types that are not supported by the camera class."""
+
+    _pose: CameraPose | None = None
+    """Poses that the renderer reads before it renders. None when the camera's pose hooks are overridden, so only the
+    camera computes its poses and writes them with :meth:`~isaaclab.renderers.BaseRenderer.update_camera`."""
 
     def __init__(self, cfg: CameraCfg, sim: SimulationContext):
         """Initializes the camera sensor.
@@ -598,6 +687,7 @@ class Camera(SensorBase):
         # write through to the data buffers so explicitly set poses are never stale,
         # regardless of :attr:`CameraCfg.update_latest_camera_pose`
         self._update_poses(env_ids=idx_wp, frame_op=0)
+        self._pose_moved()
         wp.indexedarray(self._is_outdated, idx_wp).fill_(True)
         self._data_dirty = True
 
@@ -660,6 +750,7 @@ class Camera(SensorBase):
         # write through to the data buffers so explicitly set poses are never stale,
         # regardless of :attr:`CameraCfg.update_latest_camera_pose`
         self._update_poses(env_ids=idx_wp, frame_op=0)
+        self._pose_moved()
         wp.indexedarray(self._is_outdated, idx_wp).fill_(True)
         self._data_dirty = True
 
@@ -673,20 +764,23 @@ class Camera(SensorBase):
         # World cameras have no per-environment rows; any scene reset refreshes the whole camera.
         if self._is_global:
             env_ids = env_mask = None
-        # The hook takes plain id sequences, so a slice resolves to its range. A mask-only call
-        # passes None, which means all environments: the hook permits resetting more than asked.
+        # The hook takes plain id sequences, so a slice resolves to its range.
         if isinstance(env_ids, slice):
             env_ids = range(*env_ids.indices(self._num_envs))
-        self._renderer.reset(self._render_data, env_ids)
+        reset_mask = self._resolve_indices_and_mask(env_ids, env_mask)
+        # A mask takes priority over ids, so ids reach the renderer only when the caller gave no mask.
+        self._renderer.reset_mask(self._render_data, reset_mask, env_ids=env_ids if env_mask is None else None)
         for processor in self._tensor_processors:
             processor.reset(env_ids=env_ids, env_mask=env_mask)
         # reset the timestamps
-        reset_mask = self._resolve_indices_and_mask(env_ids, env_mask)
         super().reset(env_mask=reset_mask)
         self._invalidate_buffers(reset_mask)
         # Reset events can move cameras after sensors reset. Read poses at the next capture.
         self._update_camera_state(env_mask=reset_mask, frame_op=2)
         self._has_pending_poses = True
+        if self._pose is not None:
+            self._pose.has_pending = True
+        self._pose_moved()
 
     """
     Implementation.
@@ -714,13 +808,6 @@ class Camera(SensorBase):
         cam_paths = tuple(str(p.GetPath()) for p in sim_utils.find_matching_prims(self.cfg.prim_path, self.stage))
         # The renderer produces processor inputs instead of processor outputs.
         render_cfg = replace(self.cfg, data_types=self._render_data_types) if self.cfg.tensor_processors else self.cfg
-        render_spec = CameraRenderSpec(
-            cfg=render_cfg,
-            device=str(self._device),
-            num_instances=self._num_envs,
-            camera_prim_paths=cam_paths,
-            view_count=self._num_envs,
-        )
 
         # Stage preprocessing must happen before creating the view because the view keeps
         # references to prims located in the stage.
@@ -757,6 +844,22 @@ class Camera(SensorBase):
             # Add to list
             self._sensor_prims.append(UsdGeom.Camera(cam_prim))
 
+        # A subclass that changes how poses are computed keeps writing them itself.
+        self._pose = None
+        if type(self)._update_poses is Camera._update_poses and (
+            type(self)._update_camera_state is Camera._update_camera_state
+        ):
+            self._pose = CameraPose(
+                self._view, self.cfg.update_latest_camera_pose, self._pose_pending, self._is_outdated
+            )
+        render_spec = CameraRenderSpec(
+            cfg=render_cfg,
+            device=str(self._device),
+            num_instances=self._num_envs,
+            camera_prim_paths=cam_paths,
+            view_count=self._num_envs,
+            pose=self._pose,
+        )
         data_path = f"/CameraSensor/rp_{uuid.uuid4().hex}"
         self._renderer.create_render_data(render_spec, data_path=data_path)
         self._render_data = data_path
@@ -774,6 +877,8 @@ class Camera(SensorBase):
                 self._update_poses(env_mask=self._pose_pending)
             self._update_camera_state(env_mask=env_mask, frame_op=1)
         self._has_pending_poses = False
+        if self._pose is not None:
+            self._pose.has_pending = False
         self._renderer.prepare_capture(self._render_data, self._data, self._frame)
 
     def _update_buffers_impl(self, env_mask: wp.array):
@@ -921,6 +1026,8 @@ class Camera(SensorBase):
         # Camera-frame state (pose / intrinsics) is owned by the camera, not
         # the renderer: allocate warp buffers and populate them.
         self._data.create_buffers(self._view.count, str(self._device))
+        if self._pose is not None:
+            self._pose.data = self._data
         self._initialize_intrinsics()
         self._update_poses()
         # A processor may publish an output under the name of a render output that it reads.
@@ -1074,6 +1181,14 @@ class Camera(SensorBase):
             ],
             device=self._device,
         )
+
+    def _pose_moved(self) -> None:
+        """Tell a renderer that reads :attr:`_pose` that poses changed outside a capture, by a pose write or a reset.
+
+        The renderer writes the poses at its next step, and does not reuse an image that it rendered before.
+        """
+        if self._pose is not None:
+            self._pose.version += 1
 
     def _as_device_tensor(self, value: np.ndarray | torch.Tensor | Sequence, num_cols: int) -> torch.Tensor:
         """Convert array-like input to a float32 tensor of shape (N, ``num_cols``) on the camera device."""

@@ -91,7 +91,9 @@ class OVRTXRendererCfg(RendererCfg):
     and the first capture after reset wait for a fresh image. Live pose and calibration fields
     stay current. ``camera.data.info[output_name]["capture"]`` carries the image's matching
     ``pos_w``, ``quat_w_world``, ``intrinsic_matrices``, and per-environment ``frame`` indices.
-    The ovstage path does not support pipelining and renders synchronously.
+    The ovstage path does not support pipelining and renders synchronously. A lidar on the same
+    engine needs its scan from every timed step, so that step waits and the cameras keep the latency
+    without the pipelining gain.
     """
 
     temp_usd_dir: str | None = None

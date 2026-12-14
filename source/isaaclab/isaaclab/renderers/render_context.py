@@ -312,6 +312,18 @@ class RenderContext:
         if self._prepared_num_envs is None:
             self._prepared_num_envs = num_envs
 
+    def advance(self, physics_step_count: int) -> None:
+        """Record the simulated time that the next capture renders, without rendering.
+
+        :class:`~isaaclab.sim.SimulationContext` calls this after each physics step. A renderer
+        whose sensors share one clock steps it to this time on the first capture.
+
+        Args:
+            physics_step_count: Physics steps integrated since the simulation was created.
+        """
+        for _cfg, renderer in self._renderer_entries:
+            renderer.advance(physics_step_count)
+
     def update_scene_state(self, physics_step_count: int) -> None:
         """Publish physics state and refresh renderers through SDP's producer versions.
 

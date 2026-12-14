@@ -243,3 +243,34 @@ def create_lidar_transforms_kernel(
 ):
     i = wp.tid()
     transforms[i] = wp.mat44d(wp.transpose(wp.transform_to_matrix(wp.transformf(positions[i], orientations[i]))))
+
+
+@wp.kernel(enable_backward=False)
+def clear_reset_motion_vectors_kernel(
+    motion_vectors: wp.array4d(dtype=wp.float32),
+    reset_envs: wp.array(dtype=wp.bool),
+):
+    """Zero the motion vectors of reset environments, whose image has no earlier image of their episode."""
+    env, y, x = wp.tid()
+    if reset_envs[env]:
+        motion_vectors[env, y, x, 0] = 0.0
+        motion_vectors[env, y, x, 1] = 0.0
+
+
+@wp.kernel(enable_backward=False)
+def start_reset_sweeps_kernel(sweep_starts: wp.array(dtype=wp.float64), end_time: wp.float64):
+    """Set the reset environments' earliest sweep start, which is infinite until this step, to its end time [s]."""
+    env = wp.tid()
+    sweep_starts[env] = wp.min(sweep_starts[env], end_time)
+
+
+@wp.kernel(enable_backward=False)
+def select_sweep_envs_kernel(
+    sweep_starts: wp.array(dtype=wp.float64),
+    frame_start: wp.float64,
+    env_mask: wp.array(dtype=wp.bool),
+    selected: wp.array(dtype=wp.bool),
+):
+    """Select the environments of ``env_mask`` whose scans may take a sweep that started at ``frame_start`` [s]."""
+    env = wp.tid()
+    selected[env] = env_mask[env] and sweep_starts[env] <= frame_start
