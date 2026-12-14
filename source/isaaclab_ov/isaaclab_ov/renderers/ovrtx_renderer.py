@@ -208,7 +208,7 @@ def _max_envs_per_render_product() -> int | Literal["auto", "all"]:
     The environment variable :data:`_MAX_ENVS_PER_RENDER_PRODUCT_ENV` sets it. The renderer reads it once when it is
     constructed. A lidar sensor ignores it.
 
-    - Unset, empty or ``auto``: One render product, and smaller groups of environments after a failed first frame.
+    - Unset, empty or ``auto``: The renderer's initial layout, and smaller groups after a failed first frame.
     - ``all``: Always one render product.
     - An integer of at least 1: At most this many environments in one render product.
 
@@ -450,6 +450,8 @@ class OVRTXCameraRenderData:
         render_scope_name: str,
         camera_paths: list[str],
         max_envs_per_render_product: int | Literal["auto", "all"],
+        *,
+        initial_max_envs_per_render_product: int | None = None,
     ):
         """Create render data for a camera in its assigned render scope.
 
@@ -459,6 +461,7 @@ class OVRTXCameraRenderData:
             camera_paths: Concrete camera paths in sensor row order.
             max_envs_per_render_product: Maximum number of environments in one render product, see
                 :func:`_max_envs_per_render_product`.
+            initial_max_envs_per_render_product: Initial limit in automatic mode when each environment has a camera.
         """
         self.spec = spec
         self.camera_paths = camera_paths
@@ -483,8 +486,10 @@ class OVRTXCameraRenderData:
             )
         # Error that ended the split search before the first frame of this sensor. Later renders raise it as the cause.
         self.first_frame_error: Exception | None = None
-        # "auto" and "all" both start with one render product for all environments.
+        if self.searches_split and initial_max_envs_per_render_product is not None:
+            max_envs = initial_max_envs_per_render_product
         self._set_layout(render_scope_name, max_envs if isinstance(max_envs, int) else self.num_envs)
+        self.initial_num_envs_per_render_product = self.num_envs_per_render_product
         self.warp_buffers: dict[str, wp.array] = {}
         self.intrinsic_bindings: list[AttributeBinding] = []
         self.camera_writes = _AsyncWriteBuffers[wp.array]()
@@ -542,7 +547,7 @@ class OVRTXCameraRenderData:
             start, end = k * envs_per_product, min((k + 1) * envs_per_product, self.num_envs)
             envs = end - start
             cols = _tile_columns(envs)
-            # One render product keeps the plain name, so "auto", "all" and a large limit author the same layer.
+            # One render product keeps the plain name across layout settings.
             name = "RenderProduct" if count == 1 else f"RenderProduct_{k}"
             self.products.append(
                 OVRTXRenderProduct(
@@ -591,6 +596,9 @@ class OVRTXRenderer(BaseRenderer):
 
     def __init__(self, cfg: OVRTXRendererCfg, *, sim: SimulationContext):
         super().__init__(cfg, sim=sim)
+        limit = cfg.initial_max_envs_per_render_product
+        if limit is not None and (type(limit) is not int or limit < 1):
+            raise ValueError("initial_max_envs_per_render_product must be a positive integer or None.")
         # A wrong value of the variable fails here, before the scene is built, and not at the first camera sensor.
         self._max_envs_per_render_product = _max_envs_per_render_product()
         self._warp_device = wp.get_device(self._sim.device)
@@ -1239,7 +1247,11 @@ class OVRTXRenderer(BaseRenderer):
                 for path in camera_paths
             ]
         render_data = OVRTXCameraRenderData(
-            spec, f"RenderCamera_{self.scene.next_camera_id}", camera_paths, self._max_envs_per_render_product
+            spec,
+            f"RenderCamera_{self.scene.next_camera_id}",
+            camera_paths,
+            self._max_envs_per_render_product,
+            initial_max_envs_per_render_product=self.cfg.initial_max_envs_per_render_product,
         )
         try:
             self._add_render_products(render_data, spec)
@@ -2080,7 +2092,7 @@ class OVRTXRenderer(BaseRenderer):
                         halved.num_envs_per_render_product,
                     )
         for data in self.backend.unrendered:
-            if data.searches_split and len(data.products) > 1:
+            if data.searches_split and data.num_envs_per_render_product < data.initial_num_envs_per_render_product:
                 logger.warning(
                     # The warning after each failed try already explains the failure.
                     "Camera %s now renders with %d render products of at most %d environments each."
