@@ -11,7 +11,7 @@ fovi's poolers are tested in fovi; these tests cover what the camera builds on t
 import pytest
 import torch
 from fovi.sensing.projection import CameraModel
-from isaaclab_fovi.sensors import FoveatedCameraCfg, pooling
+from isaaclab_fovi.sensors import FoveatedCameraCfg
 from isaaclab_fovi.sensors.pooling import (
     build_pooler,
     build_retinal_coords,
@@ -59,10 +59,39 @@ def test_camera_pools_its_buffers_by_its_config() -> None:
     actual = pool_hwc_buffer(pooler, rendered)
     assert actual.dtype == rendered.dtype
     torch.testing.assert_close(actual, constants[:, None, None, :].expand(2, len(lowres), 1, 3))
+    # Float64 pools in float64: a constant float32 cannot hold survives.
+    fine = rendered.double() + 1e-12
+    assert torch.equal(pool_hwc_buffer(pooler, fine), fine[:, : len(lowres)])
     # Without pooling there is no photoreceptor grid.
     cfg = pooling_cfg(pool_enabled=False)
     _, highres = build_retinal_coords(cfg, CAMERA_MODEL, "cpu")
     assert highres is None
+
+
+@pytest.mark.parametrize("mode", ["avg", "max"])
+def test_grid_pooling_keeps_the_buffers_dtype_and_pools_each_visible_window(mode: str) -> None:
+    cfg = pooling_cfg(foveated_style="warped_cartesian_as_grid", pool_k=4, pool_mode=mode)
+    lowres, highres = build_retinal_coords(cfg, CAMERA_MODEL, DEVICE)
+    pooler, _ = build_pooler(cfg, lowres, highres, DEVICE)
+    generator = torch.Generator().manual_seed(2)
+    rgba = torch.randint(0, 256, (2, len(highres), 1, 4), generator=generator, dtype=torch.uint8).to(DEVICE)
+    visible = (torch.rand(2, len(highres), generator=generator) < 0.8).to(DEVICE)
+    pooled = pool_hwc_buffer(pooler, rgba, visible)
+    assert pooled.dtype == torch.uint8 and pooled.shape == (2, len(lowres), 1, 4)
+
+    # Reduce each window's visible samples directly: the mean rounded half to even, or the max, and zero where the
+    # window sees none. Index len(highres) marks padding and masked samples, which never count.
+    table = segmentation_neighbor_indices(pooler)  # (k, N_lo)
+    values = torch.cat([rgba[:, :, 0].double(), torch.zeros(2, 1, 4, device=DEVICE, dtype=torch.float64)], dim=1)
+    seen = torch.cat([visible, torch.zeros(2, 1, dtype=torch.bool, device=DEVICE)], dim=1)[:, table, None]
+    window = values[:, table]  # (B, k, N_lo, C)
+    count = seen.sum(1)
+    if mode == "avg":
+        reduced = (torch.where(seen, window, 0).sum(1) / count.clamp_min(1)).round()
+    else:
+        reduced = torch.where(seen, window, -torch.inf).max(1).values
+    expected = torch.where(count > 0, reduced, 0).to(torch.uint8)
+    assert torch.equal(pooled[:, :, 0], expected)
 
 
 # Three output samples over five input samples; 5 marks an excluded neighbour. Columns are outputs, rows are
@@ -83,7 +112,7 @@ def reference_modal_pool(table: torch.Tensor, values: torch.Tensor) -> torch.Ten
     return out
 
 
-def test_modal_pooling_keeps_the_majority_label_over_the_poolers_neighbourhoods(monkeypatch) -> None:
+def test_modal_pooling_keeps_the_majority_label_over_the_poolers_neighbourhoods() -> None:
     # Output 0 sees [0,0,0,255] twice and [0,0,1,255] once; a per-channel max would give [0,0,1,255].
     # Output 1 sees one vote each for two colors (its third slot is excluded): the nearest neighbour wins.
     # Output 2 has no valid neighbour and is zero.
@@ -111,8 +140,7 @@ def test_modal_pooling_keeps_the_majority_label_over_the_poolers_neighbourhoods(
         padded = torch.cat([values[0, :, 0, 0], torch.zeros(1)])
         torch.testing.assert_close(padded[table].max(dim=0).values, pool_hwc_buffer(pooler, values)[0, :, 0, 0])
 
-        # Few labels so neighbourhoods hold repeats and ties; tiny chunks exercise the batched loop.
-        monkeypatch.setattr(pooling, "_MODAL_CHUNK_ELEMENTS", 1)
+        # Few labels so neighbourhoods hold repeats and ties.
         labels = torch.randint(0, 3, (3, len(highres), 1, 2), generator=torch.Generator().manual_seed(1)).to(
             torch.uint8
         )
