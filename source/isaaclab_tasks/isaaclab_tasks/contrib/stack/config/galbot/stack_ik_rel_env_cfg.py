@@ -51,7 +51,12 @@ def _use_left_arm_ik(cfg: GalbotLeftArmCubeStackEnvCfg) -> None:
         body_name="left_gripper_tcp_link",
         # Bound the translation per control step for teleoperation and replay alike.
         clip={"pos_.*": (-0.018, 0.018)},
-        controller=DifferentialIKControllerCfg(command_type="pose", use_relative_mode=True, ik_method="dls"),
+        # Leave room for drive tracking error when the requested pose is outside the arm's reach.
+        joint_limit_margin=0.01,
+        # Steer away early so the arm can reach around a stop instead of holding a clipped pose.
+        controller=DifferentialIKControllerCfg(
+            command_type="pose", use_relative_mode=True, ik_method="dls", joint_limit_avoidance_gain=0.01
+        ),
     )
     # Relative commands come from the keyboard or SpaceMouse instead of the XR pipeline.
     cfg.isaac_teleop = None
