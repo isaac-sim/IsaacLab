@@ -25,7 +25,8 @@ def _author_robot(
     """Author a robot at ``path`` with a base and a link hinged to it, attached to the world by ``root_joint``.
 
     Args:
-        root_joint: ``"fixed"``, ``"prismatic"``, ``"locked_d6"``, ``"free_d6"``, or None for no root joint.
+        root_joint: ``"fixed"``, ``"prismatic"``, ``"d6_no_dof"`` (a generic joint whose one limit, on rotZ, has low >
+            high), ``"d6_one_dof"`` (that limit with low < high), or None for no root joint.
         api: Where the articulation-root schema goes: ``"body"`` (the base), ``"joint"`` or ``"ancestor"``.
         stage: The stage to author on. Defaults to a new in-memory stage.
         path: The robot's prim path.
@@ -48,8 +49,8 @@ def _author_robot(
         else:
             joint = UsdPhysics.Joint.Define(stage, joint_path)
             limit = UsdPhysics.LimitAPI.Apply(joint.GetPrim(), "rotZ")
-            # a lower bound above the upper bound locks the axis
-            limit.CreateLowAttr(-1.0 if root_joint == "free_d6" else 1.0)
+            # Newton frees only an axis whose limit has low < high; any other axis, one without a limit too, is locked
+            limit.CreateLowAttr(-1.0 if root_joint == "d6_one_dof" else 1.0)
             limit.CreateHighAttr(0.0)
         # body0 names the asset prim, which is not a rigid body, so the joint attaches the base to the world
         joint.CreateBody0Rel().SetTargets([path])
@@ -66,14 +67,14 @@ def _check(stage: Usd.Stage) -> None:
 
 @pytest.mark.parametrize(
     ("root_joint", "api"),
-    [(None, "body"), ("fixed", "joint"), ("locked_d6", "ancestor")],
+    [(None, "body"), ("fixed", "joint"), ("d6_no_dof", "ancestor")],
 )
 def test_physx_check_accepts_roots_physx_loads_as_defined(root_joint: str | None, api: str):
-    """A floating base, or a fixed root joint with the schema on the joint or above the bodies, passes."""
+    """A floating base, or a root joint without DoFs with the schema on the joint or above the bodies, passes."""
     _check(_author_robot(root_joint, api))
 
 
-@pytest.mark.parametrize("root_joint", ["prismatic", "free_d6"])
+@pytest.mark.parametrize("root_joint", ["prismatic", "d6_one_dof"])
 def test_physx_check_rejects_a_root_joint_with_dofs(root_joint: str):
     """PhysX cannot keep a root joint's DoFs in an articulation, so one with DoFs is rejected."""
     with pytest.raises(ValueError, match="'/World/Robot/root_joint' has degrees of freedom"):
