@@ -209,6 +209,10 @@ window.
    * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel``
      - Keyboard, SpaceMouse
      - Same controls with the four visuomotor cameras.
+   * - ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel``
+     - Keyboard, SpaceMouse
+     - **Arm:** relative IK end-effector control on Newton.
+       **Suction:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel``
      - Keyboard, SpaceMouse
      - **Arm:** relative IK end-effector control.

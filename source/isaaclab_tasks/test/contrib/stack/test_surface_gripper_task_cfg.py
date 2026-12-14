@@ -26,3 +26,21 @@ def test_ur10_suction_tasks_select_newton_and_accept_gpu(task_name: str) -> None
     assert env_cfg.scene.surface_gripper.target_prim_path == "{ENV_REGEX_NS}/Cube_.*"
     env_cfg.sim.device = "cuda:0"
     validate(env_cfg)
+
+
+def test_galbot_suction_controls_use_the_right_arm_and_cup_frame() -> None:
+    """The IK command, suction and end-effector observations must use the same arm."""
+    cfg = load_cfg_from_registry("IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel", "env_cfg_entry_point")
+    assert isinstance(cfg.sim.physics, NewtonCfg)
+    assert cfg.scene.robot.body_ordering is None
+    assert cfg.scene.surface_gripper.target_prim_path == "{ENV_REGEX_NS}/Cube_.*"
+    cfg.sim.device = "cuda:0"
+    validate(cfg)
+    arm = cfg.actions.arm_action
+    assert arm.joint_names == ["right_arm_joint.*"]
+    assert arm.body_name == "right_suction_cup_tcp_link"
+    assert arm.controller.use_relative_mode
+    assert arm.joint_limit_margin > 0
+    assert cfg.scene.ee_frame.target_frames[0].prim_path.endswith("/" + arm.body_name)
+    assert cfg.scene.surface_gripper.prim_path.endswith(f"/{arm.body_name}/SurfaceGripper")
+    assert set(cfg.teleop_devices.devices) == {"keyboard", "spacemouse"}
