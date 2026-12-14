@@ -521,6 +521,14 @@ the Newton visualizer. Omit ``--viz newton`` to convert without opening a previe
 * Set ``--collision-approximation none`` to omit collider properties. The default is
   ``convexDecomposition``, so omitting this flag still creates collision geometry.
 
+.. figure:: ../_static/tutorials/tutorial_convert_mesh.jpg
+    :align: center
+    :figwidth: 100%
+    :alt: A white cube in the Newton GL visualizer
+
+    The Newton GL visualizer shows the cube in white. The converted USD retains all six
+    face colors from ``cube_multicolor.mtl`` as separate materials.
+
 
 .. _instanceable: https://openusd.org/dev/api/_usd__page__scenegraph_instancing.html
 .. _documentation: https://docs.isaacsim.omniverse.nvidia.com/latest/isaac_lab_tutorials/tutorial_instanceable_assets.html
