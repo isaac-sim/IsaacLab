@@ -4,13 +4,16 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 
-"""Flat-ground MicroDuck velocity tracking with BAM servos and delayed encoder readings."""
+"""Flat-ground MicroDuck velocity tracking with Newton BAM servos or OVPhysX position drives."""
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
+from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
+from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.sim.spawners.materials import RigidBodyMaterialBaseCfg
@@ -246,37 +249,82 @@ class MicroDuckSceneCfg(FlatVelocitySceneCfg):
 
 
 @configclass
-class MicroDuckPhysicsCfg(PresetCfg):
-    newton_mjwarp: NewtonCfg = NewtonCfg(
-        solver_cfg=MJWarpSolverCfg(
-            njmax=96,
-            nconmax=16,
-            # microduck_rl's 10 iterations stop some contact solves short; MJWarp exits once every world converges.
-            iterations=100,
-            # The original 20-step budget exhausts line search with the current MJWarp solver.
-            ls_iterations=50,
-            cone="pyramidal",
-            impratio=1.0,
-            integrator="implicitfast",
-            use_mujoco_contacts=False,
+class SceneCfg(PresetCfg):
+    default = MicroDuckSceneCfg(num_envs=4096, env_spacing=2.0)
+    ovphysx = replace(
+        default,
+        robot=replace(
+            default.robot,
+            spawn=replace(default.robot.spawn, articulation_props=PhysxArticulationCfg(enabled_self_collisions=True)),
+            actuators={
+                "servos": ImplicitActuatorCfg(
+                    joint_names_expr=[".*"],
+                    stiffness=0.8,
+                    damping=0.06,
+                    joint_effort_limit=0.64,
+                    joint_velocity_limit=20.0,
+                )
+            },
         ),
-        collision_cfg=NewtonCollisionPipelineCfg(max_triangle_pairs=2500000),
-        default_shape_cfg=NewtonShapeCfg(margin=0.0),
-        num_substeps=1,
+        contact_forces=replace(
+            default.contact_forces, prim_path="{ENV_REGEX_NS}/Robot/Geometry/trunk_base/.*/(ankle_left|ankle_right)"
+        ),
     )
-    default: NewtonCfg = newton_mjwarp
+
+
+@configclass
+class TaskCfg(PresetCfg):
+    default = TASK
+    # OVPhysX has no BAM drive and can only randomize materials for the entire articulation.
+    ovphysx = replace(
+        TASK,
+        events={
+            name: event for name, event in EVENTS.items() if name not in ("randomize_joint_friction", "foot_friction")
+        },
+    )
+
+
+@configclass
+class MicroDuckPhysicsCfg(PresetCfg):
+    newton_mjwarp = SimulationCfg(
+        dt=0.005,
+        render_interval=4,
+        use_newton_actuators=True,
+        physics=NewtonCfg(
+            solver_cfg=MJWarpSolverCfg(
+                njmax=96,
+                nconmax=16,
+                # microduck_rl's 10 iterations stop some contact solves short; MJWarp exits once every world converges.
+                iterations=100,
+                # The original 20-step budget exhausts line search with the current MJWarp solver.
+                ls_iterations=50,
+                cone="pyramidal",
+                impratio=1.0,
+                integrator="implicitfast",
+                use_mujoco_contacts=False,
+            ),
+            collision_cfg=NewtonCollisionPipelineCfg(max_triangle_pairs=2500000),
+            default_shape_cfg=NewtonShapeCfg(margin=0.0),
+            num_substeps=1,
+        ),
+        physics_material=RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0),
+    )
+    default = newton_mjwarp
+    ovphysx = replace(default, physics=OvPhysxCfg(), use_newton_actuators=False)
+
+
+@configclass
+class CaptureCfg(PresetCfg):
+    # OVPhysX link velocity reads synchronize with the host inside the reward and termination terms.
+    default = True
+    ovphysx = False
 
 
 @configclass
 class MicroDuckVelocityFlatEnvCfg(MDP2RLEnvCfg):
-    sim: SimulationCfg = SimulationCfg(
-        dt=0.005,
-        render_interval=4,
-        use_newton_actuators=True,
-        physics=MicroDuckPhysicsCfg(),
-        physics_material=RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0),
-    )
-    scene: MicroDuckSceneCfg = MicroDuckSceneCfg(num_envs=4096, env_spacing=2.0)
+    sim: SimulationCfg = MicroDuckPhysicsCfg()
+    scene: MicroDuckSceneCfg = SceneCfg()
     decimation: int = 4
-    task: mdp2.TaskCfg = TASK
+    task: mdp2.TaskCfg = TaskCfg()
     backend: mdp2.Backend = mdp2.Backend.TORCH
+    capture: bool = CaptureCfg()
