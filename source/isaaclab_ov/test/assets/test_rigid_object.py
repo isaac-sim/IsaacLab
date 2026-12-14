@@ -424,7 +424,7 @@ def test_rigid_object_real_ovphysx_seams(scene: _RigidScene) -> None:
 
 
 @pytest.mark.parametrize("scene", test_devices(), indirect=True)
-def test_initialization_with_kinematic_enabled(scene: _RigidScene) -> None:
+def test_initialization_with_kinematic_enabled(scene: _RigidScene, capfd: pytest.CaptureFixture[str]) -> None:
     """Test that kinematic bodies publish transforms and hold their pose under gravity."""
     cube_object, sim = scene.kinematic, scene.sim
 
@@ -446,11 +446,22 @@ def test_initialization_with_kinematic_enabled(scene: _RigidScene) -> None:
     default_root_pose = cube_object.data.default_root_pose.torch.clone()
     default_root_pose[:, :3] += torch.tensor([[0.0, 2.0, 0.0], [2.0, 2.0, 0.0]], device=scene.device)
     default_root_vel = cube_object.data.default_root_vel.torch.clone()
+    # Reset submits velocities for every rigid object. PhysX reports invalid
+    # assignments to kinematic actors through its native error callback.
+    capfd.readouterr()
+    cube_object.write_root_velocity_to_sim_index(root_velocity=torch.ones_like(default_root_vel[:1]), env_ids=[0])
+    torch.testing.assert_close(cube_object.data.root_com_vel_w.torch, default_root_vel)
+    cube_object.write_root_link_velocity_to_sim_mask(
+        root_velocity=torch.ones_like(default_root_vel), env_mask=torch.tensor([False, True], device=scene.device)
+    )
+    torch.testing.assert_close(cube_object.data.root_link_vel_w.torch, default_root_vel)
     for _ in range(2):
         sim.step()
         cube_object.update(sim.cfg.dt)
         torch.testing.assert_close(cube_object.data.root_link_pose_w.torch, default_root_pose)
         torch.testing.assert_close(cube_object.data.root_com_vel_w.torch, default_root_vel)
+    out, err = capfd.readouterr()
+    assert "Body must be non-kinematic" not in out + err
 
 
 @pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)

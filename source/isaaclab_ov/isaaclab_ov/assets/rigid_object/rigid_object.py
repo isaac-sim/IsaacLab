@@ -532,6 +532,8 @@ class RigidObject(BaseRigidObject):
         """
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
+        if self._is_kinematic:
+            return
         sim_env_ids = self._sim_env_ids_view(env_ids.shape[0])
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_index_kernel(env_ids),
@@ -577,6 +579,8 @@ class RigidObject(BaseRigidObject):
         """
         env_mask_wp = self._resolve_env_mask(env_mask)
         self.assert_shape_and_dtype(root_velocity, (self._num_instances,), wp.spatial_vectorf, "root_velocity")
+        if self._is_kinematic:
+            return
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_mask,
             dim=self._num_instances,
@@ -620,6 +624,8 @@ class RigidObject(BaseRigidObject):
         """
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
+        if self._is_kinematic:
+            return
         sim_env_ids = self._sim_env_ids_view(env_ids.shape[0])
         wp.launch(
             shared_kernels.set_root_link_velocity_to_sim_index_kernel(env_ids),
@@ -675,6 +681,8 @@ class RigidObject(BaseRigidObject):
         """
         env_mask_wp = self._resolve_env_mask(env_mask)
         self.assert_shape_and_dtype(root_velocity, (self._num_instances,), wp.spatial_vectorf, "root_velocity")
+        if self._is_kinematic:
+            return
         wp.launch(
             shared_kernels.set_root_link_velocity_to_sim_mask,
             dim=self._num_instances,
@@ -959,7 +967,10 @@ class RigidObject(BaseRigidObject):
             return bool(prim.HasAPI(UsdPhysics.RigidBodyAPI))
 
         resolve_kwargs = {"predicate": has_rigid_body_api, "expected_num_matches": 1}
-        _, root_prim_path_expr = resolve_matching_prims_from_source(self.cfg.prim_path, **resolve_kwargs)[0]
+        root_prim, root_prim_path_expr = resolve_matching_prims_from_source(self.cfg.prim_path, **resolve_kwargs)[0]
+        # Scene resets submit poses and velocities for every rigid object. PhysX
+        # derives kinematic velocities from motion and rejects direct assignments.
+        self._is_kinematic = bool(UsdPhysics.RigidBodyAPI(root_prim).GetKinematicEnabledAttr().Get())
 
         # IsaacLab paths may use ``.*`` regex or ``{ENV_REGEX_NS}`` placeholder; ovphysx
         # ``create_tensor_binding`` expects fnmatch globs.
