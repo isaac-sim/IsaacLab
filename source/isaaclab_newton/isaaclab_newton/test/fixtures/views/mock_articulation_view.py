@@ -209,8 +209,8 @@ class MockNewtonArticulationView:
     rigid object testing since Newton has no separate rigid body view.
 
     Data Shapes (structured Warp types with ``(N, 1, ...)`` convention):
-        - root_transforms: ``(N, 1)`` dtype=wp.transformf for floating base,
-          ``(N, 1, 1)`` for fixed base
+        - root_transforms: ``(N, 1)`` dtype=wp.transformf: the root link of a floating base, the root
+          joint's world mount otherwise
         - root_velocities: ``(N, 1)`` dtype=wp.spatial_vectorf (None for fixed base)
         - link_transforms: ``(N, 1, L)`` dtype=wp.transformf
         - link_velocities: ``(N, 1, L)`` dtype=wp.spatial_vectorf (None for fixed base)
@@ -397,10 +397,7 @@ class MockNewtonArticulationView:
     def _ensure_root_transforms(self) -> wp.array:
         """Lazily create root transforms with identity quaternions."""
         if self._root_transforms is None:
-            if self._is_fixed_base:
-                self._root_transforms = wp.zeros((self._count, 1, 1), dtype=wp.transformf, device=self._device)
-            else:
-                self._root_transforms = wp.zeros((self._count, 1), dtype=wp.transformf, device=self._device)
+            self._root_transforms = wp.zeros((self._count, 1), dtype=wp.transformf, device=self._device)
         return self._root_transforms
 
     def _ensure_root_velocities(self) -> wp.array | None:
@@ -498,8 +495,8 @@ class MockNewtonArticulationView:
             state: Newton state object (unused in mock).
 
         Returns:
-            Warp array with dtype=wp.transformf. Shape ``(N, 1)`` for floating base,
-            ``(N, 1, 1)`` for fixed base.
+            Warp array of shape ``(N, 1)`` with dtype=wp.transformf: the root link of a floating base,
+            the root joint's world mount otherwise, as Newton reads it from ``joint_X_p``.
         """
         return self._ensure_root_transforms()
 
@@ -725,15 +722,10 @@ class MockNewtonArticulationView:
         dev = self._device
 
         # Root transforms
-        if self._is_fixed_base:
-            root_tf_np = np.random.randn(N, 1, 1, 7).astype(np.float32)
-            root_tf_np[..., 3:7] /= np.linalg.norm(root_tf_np[..., 3:7], axis=-1, keepdims=True)
-            self._root_transforms = wp.array(root_tf_np, dtype=wp.transformf, device=dev)
-        else:
-            root_tf_np = np.random.randn(N, 1, 7).astype(np.float32)
-            root_tf_np[..., 3:7] /= np.linalg.norm(root_tf_np[..., 3:7], axis=-1, keepdims=True)
-            self._root_transforms = wp.array(root_tf_np, dtype=wp.transformf, device=dev)
-
+        root_tf_np = np.random.randn(N, 1, 7).astype(np.float32)
+        root_tf_np[..., 3:7] /= np.linalg.norm(root_tf_np[..., 3:7], axis=-1, keepdims=True)
+        self._root_transforms = wp.array(root_tf_np, dtype=wp.transformf, device=dev)
+        if not self._is_fixed_base:
             # Root velocities (floating base only)
             root_vel_np = np.random.randn(N, 1, 6).astype(np.float32)
             self._root_velocities = wp.array(root_vel_np, dtype=wp.spatial_vectorf, device=dev)

@@ -102,81 +102,65 @@ and instancing layout. ``fix_root_link`` is consumed on this path regardless of 
 
 .. _further-notes:
 
-.. dropdown:: PhysX articulation-root placement details
+.. dropdown:: Articulation-root placement details
 
-   The following parser details explain the PhysX-specific root-placement adjustment. Newton
-   imports the resulting USD joint topology; do not apply PhysX parser heuristics as Newton
-   configuration rules.
+   Isaac Lab defines an articulation's root by its root joint, as Newton does. The base is the first body, which the
+   root joint attaches to the world, and the root is the point the base hangs from: the base itself for a floating
+   base (a free root joint, or none), the root joint's world mount for any other root joint (see
+   :class:`~isaaclab.assets.BaseArticulation`).
 
-   Given the flexibility of USD asset designing the following possible scenarios are usually encountered:
+   USD assets place the articulation root schema in one of the layouts below, where ``Robot`` is the asset prim and
+   ``Body`` the link the articulation is meant to be rooted at. Newton finds the root link from the joint directions,
+   as the body that is no joint's ``body1``, and reads the schema only to group the bodies into an articulation. The
+   PhysX parser roots the articulation at the body or world joint that carries the schema, else at the link jointed
+   to the world, else at the center of the joint graph.
 
-   1. **Articulation root schema on the rigid body prim without a fixed joint**:
+   .. list-table::
+      :header-rows: 1
+      :widths: 35 15 50
 
-      This is the most common and recommended scenario for floating-base articulations. The root prim
-      has both the rigid body and the articulation root properties. In this case, the articulation root
-      is parsed as a floating-base with the root prim of the articulation ``Link0Xform``.
+      * - Layout
+        - Base
+        - Result
+      * - 1. Schema on ``Body``, no world joint
+        - Floating
+        - Both backends root the articulation at ``Body`` when ``Body`` is the ``body0`` of its joints. Recommended
+          for floating bases.
+      * - 2. Schema on ``Robot``, a fixed joint from the world to ``Body``
+        - Fixed
+        - Both backends root the articulation at the fixed joint. Recommended for fixed bases.
+      * - 3. Schema on ``Robot``, no world joint
+        - Floating
+        - The backends can pick different root links, see below.
+      * - 4. Schema on ``Body``, a fixed joint from the world to ``Body``
+        - Fixed
+        - The PhysX parser would keep the base floating and simulate the fixed joint outside the articulation, so
+          PhysX and OVPhysX move the schema onto the joint when they create the articulation (layout 5), and fix
+          the base as Newton does.
+      * - 5. Schema on the fixed joint from the world to ``Body``
+        - Fixed
+        - Both backends root the articulation at the joint.
+      * - 6. A revolute, prismatic or other joint with DoFs from the world to ``Body``
+        - Neither
+        - Newton simulates the root joint as a regular joint. A PhysX articulation cannot keep its DoFs, so PhysX and
+          OVPhysX raise an error. Fix a base body to the world and connect ``Body`` to it through that joint, as Isaac
+          Lab's cartpole does with its rail.
 
-      .. code-block:: text
+   In layouts 2 and 5, the fixed joint's frame on the ``Body`` side must be the identity; PhysX and OVPhysX raise an
+   error otherwise. Move the offset into the joint's world-side frame. In layout 5, setting
+   :attr:`~isaaclab.sim.spawners.from_files.UsdFileCfg.fix_root_link` to False is not supported: it logs a warning
+   and leaves the joint enabled. To obtain a floating base, author the asset without the world joint, or convert it
+   with ``fix_base=False``.
 
-          ArticulationXform
-              └── Link0Xform  (RigidBody and ArticulationRoot schema)
+   A root joint whose world side is a disabled or kinematic rigid body raises an error on PhysX and OVPhysX: the
+   PhysX parser treats that body as the world, while Newton keeps it in the articulation. Attach the joint to the
+   world itself.
 
-   2. **Articulation root schema on the parent prim with a fixed joint**:
-
-      This is the expected arrangement for fixed-base articulations. The root prim has only the rigid body
-      properties and the articulation root properties are applied to its parent prim. In this case, the
-      articulation root is parsed as a fixed-base with the root prim of the articulation ``Link0Xform``.
-
-      .. code-block:: text
-
-          ArticulationXform (ArticulationRoot schema)
-              └── Link0Xform  (RigidBody schema)
-              └── FixedJoint (connecting the world frame and Link0Xform)
-
-   3. **Articulation root schema on the parent prim without a fixed joint**:
-
-      This is a scenario where the root prim has only the rigid body properties and the articulation root properties
-      are applied to its parent prim. However, the fixed joint is not created between the world frame and the root link.
-      In this case, the articulation is parsed as a floating-base system. However, the PhysX parser uses its own
-      heuristic (such as alphabetical order) to determine the root prim of the articulation. It may select the root prim
-      at ``Link0Xform`` or choose another prim as the root prim.
-
-      .. code-block:: text
-
-          ArticulationXform (ArticulationRoot schema)
-              └── Link0Xform  (RigidBody schema)
-
-   4. **Articulation root schema on the rigid body prim with a fixed joint**:
-
-      While this is a valid scenario, it is not recommended as it may lead to unexpected behavior. In this case,
-      the articulation is still parsed as a floating-base system. However, the fixed joint, created between the
-      world frame and the root link, is considered as a part of the maximal coordinate tree. This is different from
-      PhysX considering the articulation as a fixed-base system. Hence, the simulation may not behave as expected.
-
-      .. code-block:: text
-
-          ArticulationXform
-              └── Link0Xform  (RigidBody and ArticulationRoot schema)
-              └── FixedJoint (connecting the world frame and Link0Xform)
-
-   5. **Articulation root schema on the fixed joint**:
-
-      UsdPhysics also allows the articulation root properties on the fixed joint that connects the root link to the
-      world. The articulation is parsed as a fixed-base system rooted at that joint. Setting
-      :attr:`~isaaclab.sim.spawners.from_files.UsdFileCfg.fix_root_link` to True enables the joint. Setting it to False
-      is not supported for such an articulation: it logs a warning and leaves the joint enabled. To obtain a floating
-      base, author the asset without the world joint, or convert it with ``fix_base=False``.
-
-      .. code-block:: text
-
-          ArticulationXform
-              └── Link0Xform  (RigidBody schema)
-              └── FixedJoint (ArticulationRoot schema, connecting the world frame and Link0Xform)
-
-   For floating base articulations, the root prim usually has both the rigid body and the articulation
-   root properties. However, directly connecting this prim to the world frame will cause the simulation
-   to consider the fixed joint as a part of the maximal coordinate tree. This is different from PhysX
-   considering the articulation as a fixed-base system.
+   In layout 3, Newton roots the articulation at the body that is no joint's ``body1``, while the PhysX parser picks
+   the link whose longest joint path to the other links is shortest, and on a tie the one with more joints. The two
+   can differ: the Humanoid-28 asset is rooted at ``pelvis`` on Newton and at ``torso`` on PhysX, 0.236 m apart, so
+   the same root pose places the robot differently. To root a floating base at the same link on every backend, put
+   the schema on that link and make it the ``body0`` of its joints (layout 1).
 
    Internally, when the parameter :attr:`~isaaclab.sim.spawners.from_files.UsdFileCfg.fix_root_link` is set to True
    and the articulation is detected as a floating-base system, the fixed joint is created between the world frame

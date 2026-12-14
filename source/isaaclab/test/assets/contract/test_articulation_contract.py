@@ -497,6 +497,29 @@ _NEWTON_TENDON_WRITERS = {"set_fixed_tendon_stiffness", "set_fixed_tendon_dampin
 
 
 @pytest.mark.parametrize("selection", ["index", "mask"])
+def test_fixed_root_is_a_static_mount(monkeypatch, backend, selection):
+    """A fixed root has no mass and does not move: its center-of-mass pose is its pose; velocity writes are ignored."""
+    art, _ = _articulation(backend, "cpu", monkeypatch, is_fixed_base=True)
+    art.data.update(dt=0.01)
+    assert not art.is_floating_base
+    assert art.num_base_dofs == 0
+    if selection == "index":
+        selector = {"env_ids": torch.arange(N, dtype=torch.int32)}
+    else:
+        selector = {"env_mask": _mask(N, range(N), "cpu")}
+
+    pose = _payload((N,), 7, wp.transformf, "cpu")
+    getattr(art, f"write_root_com_pose_to_sim_{selection}")(root_pose=pose, **selector)
+    _assert_reads_back(art.data.root_link_pose_w, pose, "root_link_pose_w")
+    _assert_reads_back(art.data.root_com_pose_w, pose, "root_com_pose_w")
+
+    velocity = art.data.root_com_vel_w.torch.clone()
+    for writer in ("write_root_velocity_to_sim", "write_root_com_velocity_to_sim", "write_root_link_velocity_to_sim"):
+        getattr(art, f"{writer}_{selection}")(root_velocity=torch.ones((N, 6)), **selector)
+    _assert_reads_back(art.data.root_com_vel_w, velocity, "root_com_vel_w")
+
+
+@pytest.mark.parametrize("selection", ["index", "mask"])
 @pytest.mark.parametrize("writer, kwarg, axis, trailing, dtype, getter", _WRITERS, ids=[w[0] for w in _WRITERS])
 def test_writer(monkeypatch, backend, device, selection, writer, kwarg, axis, trailing, dtype, getter):
     """Writers accept warp and torch data, write only the selected entries, and reject mismatched shapes."""

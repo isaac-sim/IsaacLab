@@ -637,8 +637,8 @@ class ArticulationData(BaseArticulationData):
         """Root link pose ``[pos, quat]`` in simulation world frame.
         Shape is (num_instances,), dtype = wp.transformf. In torch this resolves to (num_instances, 7).
 
-        This quantity is the pose of the articulation root's actor frame relative to the world.
-        The orientation is provided in (x, y, z, w) format.
+        This quantity is the pose of the articulation root relative to the world: the root link's of a floating
+        base, the root joint's world mount of a fixed one. The orientation is provided in (x, y, z, w) format.
         """
         if self._root_link_pose_w.timestamp < self._sim_timestamp:
             # set the buffer data and timestamp
@@ -687,6 +687,8 @@ class ArticulationData(BaseArticulationData):
         This quantity is the pose of the articulation root's center of mass frame relative to the world.
         The orientation is provided in (x, y, z, w) format.
         """
+        if not self._is_floating_base:
+            return self.root_link_pose_w
         if self._root_com_pose_w.timestamp < self._sim_timestamp:
             body_com_pose_b = self._backend_body_com_pose_b
             self._read_launch_cache.launch(
@@ -1708,8 +1710,10 @@ class ArticulationData(BaseArticulationData):
         # -- dynamics quantities for task-space controllers
         # Borrow native views; allocate only requested reordering and COM-to-link outputs.
         is_fixed_base = self._root_view.shared_metatype.fixed_base
+        # PhysX has no root joint with DoFs (rejected on creation), so a base that is not fixed is floating.
+        self._is_floating_base = not is_fixed_base
         self._jacobian_link_offset = 1 if is_fixed_base else 0
-        self._num_base_dofs = 0 if is_fixed_base else 6
+        self._num_base_dofs = 6 if self._is_floating_base else 0
         self._jacobian_body_user_to_backend: wp.array | None = None
         self._body_com_jacobian_w = TimestampedBuffer()
         self._mass_matrix = TimestampedBuffer()

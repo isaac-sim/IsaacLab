@@ -23,6 +23,7 @@ from pxr import UsdPhysics
 from isaaclab.actuators import ActuatorCollection
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
+from isaaclab.sim.schemas.articulation_roots import normalize_spawned_articulation_roots
 from isaaclab.sim.utils.queries import path_expr_to_glob, resolve_matching_prims_from_source
 from isaaclab.utils.buffers import reset_timestamps
 from isaaclab.utils.string import resolve_matching_names, resolve_matching_names_values
@@ -58,10 +59,9 @@ class Articulation(BaseArticulation):
     An articulation is a collection of rigid bodies connected by joints. The joints can be either
     fixed or actuated. The joints can be of different types, such as revolute, prismatic, D-6, etc.
     However, the articulation class has currently been tested with revolute and prismatic joints.
-    The class supports both floating-base and fixed-base articulations. The type of articulation
-    is determined based on the root joint of the articulation. If the root joint is fixed, then
-    the articulation is considered a fixed-base system. Otherwise, it is considered a floating-base
-    system. This can be checked using the :attr:`Articulation.is_fixed_base` attribute.
+    PhysX keeps only a fixed root joint. On creation, a fixed root joint's body that carries the articulation root
+    schema has the schema moved onto the joint, and an asset whose root joint PhysX would still load differently is
+    rejected (:func:`~isaaclab.sim.schemas.articulation_roots.normalize_physx_articulation_roots`).
 
     For an asset to be considered an articulation, the root prim of the asset must have the
     `USD ArticulationRootAPI`_. This API is used to define the sub-tree of the articulation using
@@ -125,6 +125,7 @@ class Articulation(BaseArticulation):
             sim: The simulation the asset belongs to.
         """
         super().__init__(cfg, sim)
+        normalize_spawned_articulation_roots(self.cfg, self.prim, self.stage)
 
     """
     Properties
@@ -140,8 +141,17 @@ class Articulation(BaseArticulation):
 
     @property
     def is_fixed_base(self) -> bool:
-        """Whether the articulation is a fixed-base or floating-base system."""
+        """Whether the root joint attaches the articulation to the world without DoFs."""
         return self.root_view.shared_metatype.fixed_base
+
+    @property
+    def is_floating_base(self) -> bool:
+        """Whether the root joint is free or absent.
+
+        PhysX keeps only a free or a fixed base, and a root joint with DoFs is rejected on creation, so a base that
+        is not fixed is floating.
+        """
+        return not self.is_fixed_base
 
     @property
     def num_joints(self) -> int:
@@ -626,6 +636,11 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
+        if not self.is_floating_base:
+            self.write_root_link_pose_to_sim_index(
+                root_pose=root_pose, env_ids=env_ids, full_data=full_data, skip_forward=skip_forward
+            )
+            return
         # resolve all indices
         env_ids = self._resolve_env_ids(env_ids)
         if full_data:
@@ -796,6 +811,8 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
+        if not self.is_floating_base:
+            return
         # resolve all indices
         env_ids = self._resolve_env_ids(env_ids)
         if full_data:
@@ -902,6 +919,8 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
+        if not self.is_floating_base:
+            return
         # resolve all indices
         env_ids = self._resolve_env_ids(env_ids)
         if full_data:

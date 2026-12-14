@@ -321,23 +321,25 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         articulation_prim: Any,
         companion_schema: str,
         companion_namespace: str,
+        new_root: Any | None = None,
     ) -> Any:
-        """Move root-bearing schemas and authored properties to the root link's parent.
+        """Move root-bearing schemas and authored properties to another prim, by default the root link's parent.
 
         Args:
             articulation_prim: The root link whose articulation schemas must move.
             companion_schema: The backend's articulation-root schema.
             companion_namespace: The attribute namespace owned by that schema.
+            new_root: The prim to move them to. Defaults to the root link's parent.
 
         Returns:
-            The parent prim carrying the relocated root schemas and properties.
+            The prim carrying the relocated root schemas and properties.
         """
         # Keep pxr local: this module is imported while environment configs load (via the manager
         # classes), and config loading must not pull USD/omni modules before the simulation app
         # starts.
         from pxr import Usd, UsdPhysics  # noqa: PLC0415
 
-        new_root = articulation_prim.GetParent()
+        new_root = articulation_prim.GetParent() if new_root is None else new_root
         if new_root.HasAPI(UsdPhysics.ArticulationRootAPI):
             raise RuntimeError(
                 f"Cannot relocate '{articulation_prim.GetPath()}' to existing articulation root '{new_root.GetPath()}'."

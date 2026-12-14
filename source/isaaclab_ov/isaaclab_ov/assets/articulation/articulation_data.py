@@ -727,8 +727,8 @@ class ArticulationData(BaseArticulationData):
         Shape is (num_instances,), dtype = wp.transformf.
         In torch this resolves to (num_instances, 7).
 
-        This quantity is the pose of the articulation root's actor frame relative to the world.
-        The orientation is provided in (x, y, z, w) format.
+        This quantity is the pose of the articulation root relative to the world: the root link's of a floating
+        base, the root joint's world mount of a fixed one. The orientation is provided in (x, y, z, w) format.
         """
         self._read_transform_binding(TT.ROOT_POSE, self._root_link_pose_w)
         if self._root_link_pose_w_ta is None:
@@ -780,6 +780,8 @@ class ArticulationData(BaseArticulationData):
         This quantity is the pose of the articulation root's center of mass frame relative to the world.
         The orientation is provided in (x, y, z, w) format.
         """
+        if not self._is_floating_base:
+            return self.root_link_pose_w
         if self._root_com_pose_w.timestamp < self._sim_timestamp:
             self._read_launch_cache.launch(
                 "root_com_pose_w",
@@ -1730,8 +1732,10 @@ class ArticulationData(BaseArticulationData):
         self._previous_joint_vel = wp.zeros(joint_shape, dtype=wp.float32, device=device)
 
         # -- Dynamics quantities for task-space controllers
+        # PhysX has no root joint with DoFs (rejected on creation), so a base that is not fixed is floating.
+        self._is_floating_base = not self._view.is_fixed_base
         self._jacobian_link_offset = 1 if self._view.is_fixed_base else 0
-        self._num_base_dofs = 0 if self._view.is_fixed_base else 6
+        self._num_base_dofs = 6 if self._is_floating_base else 0
         self._jacobian_body_user_to_backend: wp.array | None = None
         self._body_com_jacobian_w = TimestampedBuffer()
         self._body_com_jacobian_w_backend: wp.array | None = None

@@ -50,7 +50,7 @@ def set_reset_state(env, states: Tensor, env_ids: Tensor, reset_assets: Sequence
                 root_state = root_state.clone()
                 root_state[:, :3] += env.scene.env_origins[env_ids]
             articulation.write_root_link_pose_to_sim_index(root_pose=root_state[:, :7], env_ids=env_ids)
-            if not articulation.is_fixed_base:
+            if articulation.is_floating_base:
                 articulation.write_root_com_velocity_to_sim_index(root_velocity=root_state[:, 7:], env_ids=env_ids)
             articulation.write_joint_position_to_sim_index(position=state[:, 13 : 13 + n_joints], env_ids=env_ids)
             articulation.write_joint_velocity_to_sim_index(

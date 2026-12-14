@@ -929,10 +929,11 @@ class BaseArticulationData(ABC):
             J[:, jacobi_body_idx, 3:6, :] @ v == body_link_ang_vel_w[:, body_idx]
 
         Conventions:
-            * Body axis: ``jacobi_body_idx == body_idx - 1`` for fixed-base (fixed-root
-              row excluded); ``jacobi_body_idx == body_idx`` for floating-base.
-              With custom body ordering, fixed-base Jacobian rows follow user body
-              order with the fixed root omitted.
+            * Body axis: ``jacobi_body_idx == body_idx - 1`` when
+              :attr:`~isaaclab.assets.BaseArticulation.is_fixed_base` (the first body cannot
+              move and has no row); otherwise ``jacobi_body_idx == body_idx``, including
+              the moving first body of a root joint with DoFs. With custom body ordering,
+              fixed-base Jacobian rows follow user body order with the first body omitted.
             * DoF axis: leading
               :attr:`~isaaclab.assets.BaseArticulation.num_base_dofs` floating-base
               columns (world-frame ``[lin_x, lin_y, lin_z, ang_x, ang_y, ang_z]``),

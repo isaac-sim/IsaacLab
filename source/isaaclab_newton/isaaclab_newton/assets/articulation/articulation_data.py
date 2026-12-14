@@ -622,8 +622,6 @@ class ArticulationData(BaseArticulationData):
         This quantity is the pose of the articulation root's actor frame relative to the world.
         The orientation is provided in (x, y, z, w) format.
         """
-        if not self._root_view.is_floating_base:
-            self._backend_manager.forward()
         return self._root_link_pose_w_ta
 
     @property
@@ -659,6 +657,8 @@ class ArticulationData(BaseArticulationData):
         This quantity is the pose of the articulation root's center of mass frame relative to the world.
         The orientation is provided in (x, y, z, w) format.
         """
+        if not self._is_floating_base:
+            return self.root_link_pose_w
         if self._root_com_pose_w.data is None:
             self._root_com_pose_w.data = ProxyArray(wp.empty(self._num_instances, wp.transformf, self.device))
         if self._root_com_pose_w.timestamp < self._timestamp:
@@ -683,8 +683,6 @@ class ArticulationData(BaseArticulationData):
         This quantity contains the linear and angular velocities of the articulation root's center of mass frame
         relative to the world.
         """
-        if not self._root_view.is_floating_base:
-            self._backend_manager.forward()
         return self._root_com_vel_w_ta
 
     """
@@ -1574,17 +1572,18 @@ class ArticulationData(BaseArticulationData):
 
         backend = self._backend_manager.backend
         model, state, control = backend.model, backend.state_0, backend.control
-        # -- body and root properties
+        # -- root properties: a non-floating root is its static world mount, so it has no velocities
+        self._sim_bind_root_link_pose_w = self._root_view.get_root_transforms(state)[:, 0]
+        root_vel_w = self._root_view.get_root_velocities(state)
+        self._sim_bind_root_com_vel_w = (
+            wp.zeros(self._num_instances, dtype=wp.spatial_vectorf, device=self.device)
+            if root_vel_w is None
+            else root_vel_w[:, 0]
+        )
+        # -- body properties
         self._sim_bind_body_com_pos_b = self._root_view.get_attribute("body_com", model)[:, 0]
         self._sim_bind_body_link_pose_w = self._root_view.get_link_transforms(state)[:, 0]
         self._sim_bind_body_com_vel_w = self._root_view.get_link_velocities(state)[:, 0]
-        # A free root joint holds the root state; any other root follows its joints, so the root link holds it.
-        if self._root_view.is_floating_base:
-            self._sim_bind_root_link_pose_w = self._root_view.get_root_transforms(state)[:, 0]
-            self._sim_bind_root_com_vel_w = self._root_view.get_root_velocities(state)[:, 0]
-        else:
-            self._sim_bind_root_link_pose_w = self._sim_bind_body_link_pose_w[:, 0]
-            self._sim_bind_root_com_vel_w = self._sim_bind_body_com_vel_w[:, 0]
         self._sim_bind_body_mass = self._root_view.get_attribute("body_mass", model)[:, 0]
         self._sim_bind_body_inv_mass = self._root_view.get_attribute("body_inv_mass", model)[:, 0]
         self._sim_bind_body_inv_inertia = self._root_view.get_attribute("body_inv_inertia", model)[:, 0]
@@ -1801,6 +1800,7 @@ class ArticulationData(BaseArticulationData):
         self._joint_effort_limits_user: wp.array | None = None
         # -- optional task-space quantities: retain ordering metadata, but defer large
         # model-wide scratch until the corresponding accessor is actually used.
+        self._is_floating_base = self._root_view.is_floating_base
         self._jacobian_link_offset = 1 if self._root_view.is_fixed_base else 0
         # only a free root joint's DoFs are excluded from the view's joints (``exclude_joint_types``)
         self._num_base_dofs = 6 if self._root_view.root_joint_type == JointType.FREE else 0

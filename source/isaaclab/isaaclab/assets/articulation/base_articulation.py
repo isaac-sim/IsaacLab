@@ -53,10 +53,15 @@ class BaseArticulation(AssetBase):
     An articulation is a collection of rigid bodies connected by joints. The joints can be either
     fixed or actuated. The joints can be of different types, such as revolute, prismatic, D-6, etc.
     However, the articulation class has currently been tested with revolute and prismatic joints.
-    The type of articulation is determined by its root joint. A fixed root joint makes a fixed-base
-    system, which :attr:`Articulation.is_fixed_base` reports, and a free root joint makes a floating-base
-    system. Some backends, such as Newton, also allow a root link jointed to the world by another joint,
-    such as the slider of a cart; such a root is neither. In every case, the root state reports the root link.
+    The base is the first body, the child of the root joint that attaches the articulation to the world. The root is
+    the point the base hangs from:
+
+    - A free root joint, or none, makes a floating base (:attr:`is_floating_base`). It hangs from nothing, so the root
+      is the base itself.
+    - Any other root joint makes the root its world mount, the joint's world-side frame. The mount has no mass and
+      no velocity: velocity writes are ignored, and a pose write moves the mount, not the joint coordinates. The
+      root joint welds the base to the mount (:attr:`is_fixed_base`) or, on Newton only, moves it through one to
+      five DoFs, which are regular joints.
 
     For an asset to be considered an articulation, the root prim of the asset must have the
     `USD ArticulationRootAPI`_. This API is used to define the sub-tree of the articulation using
@@ -164,7 +169,19 @@ class BaseArticulation(AssetBase):
     @property
     @abstractmethod
     def is_fixed_base(self) -> bool:
-        """Whether the articulation is a fixed-base or floating-base system."""
+        """Whether the root joint has no DoFs, so the base cannot move and has no Jacobian row.
+
+        ``not is_floating_base`` does not imply this: a root joint with one to five DoFs (Newton only, such as a
+        slider) is neither floating nor fixed. Its base moves and keeps its Jacobian row, and its DoFs are
+        regular joints.
+        """
+        raise NotImplementedError()
+
+    @property
+    @abstractmethod
+    def is_floating_base(self) -> bool:
+        """Whether the root joint is free or absent: the root is the base itself, and the base adds
+        :attr:`num_base_dofs` columns ahead of the joints."""
         raise NotImplementedError()
 
     @property
@@ -448,16 +465,13 @@ class BaseArticulation(AssetBase):
     def num_base_dofs(self) -> int:
         """Number of free DoFs of the floating base.
 
-        A floating-base articulation can translate and rotate freely in space, so
-        its base contributes 6 DoFs (3 linear, 3 angular). A fixed-base articulation
-        is bolted to the world and contributes 0. A backend may also report 0 for a base
-        that is not fixed: Newton does for a root link jointed to the world by a non-free
-        joint (for example, a revolute joint), whose DoFs are regular joints.
+        6 for a floating base, else 0. Base DoFs are the free root joint's, which are not in :attr:`joint_names`;
+        the DoFs of a non-free root joint are regular joints.
 
         Use this to map an actuated-joint index ``j`` to its column in the Jacobian
         / mass matrix / gravity vector: ``column = j + num_base_dofs``.
         """
-        return 0 if self.is_fixed_base else 6
+        return 6 if self.is_floating_base else 0
 
     @property
     @abstractmethod

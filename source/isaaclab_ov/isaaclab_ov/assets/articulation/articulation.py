@@ -26,6 +26,7 @@ from isaaclab.actuators import ActuatorCollection
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.articulation_cfg import ArticulationCfg
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
+from isaaclab.sim.schemas.articulation_roots import normalize_spawned_articulation_roots
 from isaaclab.utils.buffers import TimestampedBuffer, reset_timestamps
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.warp import ProxyArray, memory
@@ -63,10 +64,9 @@ class Articulation(BaseArticulation):
     An articulation is a collection of rigid bodies connected by joints. The joints can be either
     fixed or actuated. The joints can be of different types, such as revolute, prismatic, D-6, etc.
     However, the articulation class has currently been tested with revolute and prismatic joints.
-    The class supports both floating-base and fixed-base articulations. The type of articulation
-    is determined based on the root joint of the articulation. If the root joint is fixed, then
-    the articulation is considered a fixed-base system. Otherwise, it is considered a floating-base
-    system. This can be checked using the :attr:`Articulation.is_fixed_base` attribute.
+    OVPhysX keeps only a fixed root joint. On creation, a fixed root joint's body that carries the articulation root
+    schema has the schema moved onto the joint, and an asset whose root joint OVPhysX would still load differently is
+    rejected (:func:`~isaaclab.sim.schemas.articulation_roots.normalize_physx_articulation_roots`).
 
     For an asset to be considered an articulation, the root prim of the asset must have the
     `USD ArticulationRootAPI`_. This API is used to define the sub-tree of the articulation using
@@ -100,6 +100,7 @@ class Articulation(BaseArticulation):
             sim: The simulation the asset belongs to.
         """
         super().__init__(cfg, sim)
+        normalize_spawned_articulation_roots(self.cfg, self.prim, self.stage)
         # the binding manager is created in ``_initialize_impl``; it owns all
         # TensorBinding creation, caching, and the CPU/GPU device policy.
         self._root_view: OvPhysxView | None = None
@@ -118,8 +119,17 @@ class Articulation(BaseArticulation):
 
     @property
     def is_fixed_base(self) -> bool:
-        """Whether the articulation is a fixed-base or floating-base system."""
+        """Whether the root joint attaches the articulation to the world without DoFs."""
         return self._is_fixed_base
+
+    @property
+    def is_floating_base(self) -> bool:
+        """Whether the root joint is free or absent.
+
+        OVPhysX keeps only a free or a fixed base, and a root joint with DoFs is rejected on creation, so a base that
+        is not fixed is floating.
+        """
+        return not self._is_fixed_base
 
     @property
     def num_joints(self) -> int:
@@ -601,6 +611,9 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
+        if not self.is_floating_base:
+            self.write_root_link_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids, skip_forward=skip_forward)
+            return
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_pose, (env_ids.shape[0],), wp.transformf, "root_pose")
         sim_env_ids = self._sim_env_ids_view(env_ids.shape[0])
@@ -642,6 +655,9 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
+        if not self.is_floating_base:
+            self.write_root_link_pose_to_sim_mask(root_pose=root_pose, env_mask=env_mask, skip_forward=skip_forward)
+            return
         env_mask_wp = self._resolve_env_mask(env_mask)
         self.assert_shape_and_dtype(root_pose, (self._num_instances,), wp.transformf, "root_pose")
         wp.launch(
@@ -745,6 +761,8 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
+        if not self.is_floating_base:
+            return
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
         sim_env_ids = self._sim_env_ids_view(env_ids.shape[0])
@@ -790,6 +808,8 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
+        if not self.is_floating_base:
+            return
         env_mask_wp = self._resolve_env_mask(env_mask)
         self.assert_shape_and_dtype(root_velocity, (self._num_instances,), wp.spatial_vectorf, "root_velocity")
         wp.launch(
@@ -834,6 +854,8 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
+        if not self.is_floating_base:
+            return
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
         sim_env_ids = self._sim_env_ids_view(env_ids.shape[0])
@@ -890,6 +912,8 @@ class Articulation(BaseArticulation):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
+        if not self.is_floating_base:
+            return
         env_mask_wp = self._resolve_env_mask(env_mask)
         self.assert_shape_and_dtype(root_velocity, (self._num_instances,), wp.spatial_vectorf, "root_velocity")
         wp.launch(

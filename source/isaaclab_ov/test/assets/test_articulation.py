@@ -814,6 +814,69 @@ def test_setting_invalid_articulation_root_prim_path(device: str) -> None:
         assert not articulation.is_initialized
 
 
+def _author_world_jointed_robot(usd_path: str) -> None:
+    """Author a base and a hinged link, the base fixed to the world and carrying the articulation root schema."""
+    stage = Usd.Stage.CreateNew(usd_path)
+    stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/Robot").GetPrim())
+    for name in ("base", "link"):
+        body = UsdGeom.Xform.Define(stage, f"/Robot/{name}").GetPrim()
+        UsdPhysics.RigidBodyAPI.Apply(body)
+        mass = UsdPhysics.MassAPI.Apply(body)
+        mass.CreateMassAttr(1.0)
+        mass.CreateDiagonalInertiaAttr(Gf.Vec3f(0.01))
+        # the base's center of mass sits off its frame, so its center-of-mass pose differs from its link pose
+        mass.CreateCenterOfMassAttr(Gf.Vec3f(0.0, 0.0, 0.05 if name == "base" else 0.0))
+    joint = UsdPhysics.FixedJoint.Define(stage, "/Robot/root_joint")
+    # body0 names the asset prim, which is not a rigid body, so the joint attaches the base to the world
+    joint.CreateBody0Rel().SetTargets(["/Robot"])
+    joint.CreateBody1Rel().SetTargets(["/Robot/base"])
+    UsdPhysics.ArticulationRootAPI.Apply(stage.GetPrimAtPath("/Robot/base"))
+    hinge = UsdPhysics.RevoluteJoint.Define(stage, "/Robot/hinge")
+    hinge.CreateBody0Rel().SetTargets(["/Robot/base"])
+    hinge.CreateBody1Rel().SetTargets(["/Robot/link"])
+    stage.Save()
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
+def test_fixed_root_is_the_root_joint_mount(device: str, tmp_path: Path) -> None:
+    """A fixed root reads and writes its root joint's world mount, also as its center of mass, and ignores velocity.
+
+    The root schema on the base moves onto the joint on creation, so OVPhysX fixes the base as Newton does.
+    """
+    usd_path = str(tmp_path / "world_jointed.usda")
+    _author_world_jointed_robot(usd_path)
+    sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device)
+    with build_simulation_context(device=device, sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
+        robot = Articulation(
+            ArticulationCfg(
+                prim_path="/World/Robot", spawn=sim_utils.UsdFileCfg(usd_path=usd_path), actuators=_implicit()
+            ),
+            sim,
+        )
+        sim.reset()
+        assert robot.is_fixed_base and not robot.is_floating_base and robot.num_base_dofs == 0
+        base = robot.body_names.index("base")
+        data = robot.data
+        mount = data.body_link_pose_w.torch[:, base].clone()
+        torch.testing.assert_close(data.root_link_pose_w.torch, mount)
+        torch.testing.assert_close(data.root_com_pose_w.torch, mount)
+
+        robot.write_root_com_velocity_to_sim_index(root_velocity=torch.ones((1, 6), device=device))
+        robot.write_root_link_velocity_to_sim_mask(root_velocity=torch.ones((1, 6), device=device))
+        torch.testing.assert_close(data.root_com_vel_w.torch, torch.zeros((1, 6), device=device))
+
+        # a center-of-mass pose write places the mount, half a turn about z away
+        target = mount.clone()
+        target[:, :3] += torch.tensor([0.7, 0.1, 0.2], device=device)
+        target[:, 3:] = torch.tensor([0.0, 0.0, 1.0, 0.0], device=device)
+        robot.write_root_com_pose_to_sim_index(root_pose=target)
+        robot.write_data_to_sim()
+        sim.step()
+        robot.update(sim.cfg.dt)
+        torch.testing.assert_close(data.root_link_pose_w.torch, target, atol=1e-5, rtol=0.0)
+        torch.testing.assert_close(data.body_link_pose_w.torch[:, base], target, atol=1e-5, rtol=0.0)
+
+
 @pytest.mark.parametrize("scene", _ALL_DEVICES, indirect=True)
 def test_articulation_initialization_and_partial_state(scene: _ArticulationScene) -> None:
     """Prove ordering and indexed state writes against the real OVPhysX view."""
