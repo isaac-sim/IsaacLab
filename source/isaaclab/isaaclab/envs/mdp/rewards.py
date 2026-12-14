@@ -279,11 +279,12 @@ def joint_pos_target_l1(env: ManagerBasedRLEnv, target: float, asset_cfg: SceneE
 def joint_pos_target_l2(env: ManagerBasedRLEnv, target: float, asset_cfg: SceneEntityCfg) -> torch.Tensor:
     """Penalize joint positions that deviate from a target value using an L2 squared kernel.
 
-    The joint positions are wrapped to ``[-pi, pi]`` before the deviation is computed.
+    Each deviation from ``target`` is wrapped to ``[-pi, pi]``, so that a joint that turned a full revolution, or
+    crossed pi next to a target near pi, is penalized by its angular distance to the target.
     """
     asset: Articulation = env.scene[asset_cfg.name]
-    joint_pos = wrap_to_pi(asset.data.joint_pos.torch[:, asset_cfg.joint_ids])
-    return torch.sum(torch.square(joint_pos - target), dim=1)
+    deviation = wrap_to_pi(asset.data.joint_pos.torch[:, asset_cfg.joint_ids] - target)
+    return torch.sum(torch.square(deviation), dim=1)
 
 
 def joint_pos_limits(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
