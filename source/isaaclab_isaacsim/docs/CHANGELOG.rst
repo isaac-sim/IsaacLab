@@ -3,6 +3,26 @@ Changelog
 
 .. towncrier release notes start
 
+15.2.1 (2026-12-14)
+~~~~~~~~~~~~~~~~~~~
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated :class:`~isaaclab_isaacsim.sim.schemas.PhysxFixedTendonPropertiesCfg` and its ``FixedTendonPropertiesCfg``
+  alias in favor of :class:`~isaaclab_isaacsim.sim.schemas.PhysxTendonAxisRootCfg` in the spawner's
+  ``fixed_tendons_props`` slot. They will be removed in 3.2.
+* Deprecated :class:`~isaaclab_isaacsim.sim.schemas.PhysxSpatialTendonPropertiesCfg` and its
+  ``SpatialTendonPropertiesCfg`` alias in favor of :class:`~isaaclab_isaacsim.sim.schemas.PhysxTendonAttachmentRootCfg`
+  in the spawner's ``spatial_tendons_props`` slot. They will be removed in 3.2.
+
+Fixed
+^^^^^
+
+* Fixed the docstring of the deprecated ``max_velocity`` alias on :class:`~isaaclab_isaacsim.sim.schemas.PhysxJointCfg`,
+  which named 3.2 as its removal release. The alias is removed in 4.0, as its deprecation warning states.
+
+
 15.2.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 

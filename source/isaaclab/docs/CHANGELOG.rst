@@ -3,6 +3,19 @@ Changelog
 
 .. towncrier release notes start
 
+52.1.1 (2026-12-14)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed default scene resets for articulations whose root pose depends on their joint coordinates.
+* Fixed the docstring of the deprecated ``max_effort`` alias on :class:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg`,
+  which named 3.2 as its removal release. The alias is removed in 4.0, as its deprecation warning states.
+* Fixed the ``arl-robot-1`` example showing an empty Newton viewer by declaring its assets through an
+  :class:`~isaaclab.scene.InteractiveSceneCfg`, whose clone plan the viewer model is built from.
+
+
 52.1.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 
