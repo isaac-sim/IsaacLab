@@ -45,9 +45,7 @@ def test_base_experiences_enable_native_storage(source_checkout_root: Path, expe
     "experience, base",
     [
         ("isaaclab.python.rendering.kit", "isaaclab.python"),
-        ("isaaclab.python.xr.openxr.kit", "isaaclab.python"),
         ("isaaclab.python.headless.rendering.kit", "isaaclab.python.headless"),
-        ("isaaclab.python.xr.openxr.headless.kit", "isaaclab.python.xr.openxr"),
     ],
 )
 def test_derived_experiences_inherit_native_storage(source_checkout_root: Path, experience: str, base: str):

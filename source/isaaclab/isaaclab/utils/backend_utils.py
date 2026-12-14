@@ -15,35 +15,15 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_BACKEND_PACKAGES = {"ovphysx": "isaaclab_ov", "physx": "isaaclab_isaacsim"}
+"""Packages hosting backends whose name is not ``isaaclab_<backend>``."""
+
 
 def get_default_renderer_cfg() -> RendererCfg:
-    """Return the default :class:`~isaaclab.renderers.renderer_cfg.RendererCfg` for cameras.
+    """Return the default camera renderer configuration: Newton Warp."""
+    from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
-    Lazily imports :mod:`isaaclab_physx.renderers` and returns a new
-    :class:`~isaaclab_physx.renderers.IsaacRtxRendererCfg` instance.
-
-    Returns:
-        A new default Isaac RTX renderer configuration.
-
-    Raises:
-        ImportError: If :mod:`isaaclab_physx.renderers` cannot be imported or does not
-            expose ``IsaacRtxRendererCfg``.
-    """
-    try:
-        renderers_mod = importlib.import_module("isaaclab_physx.renderers")
-    except ImportError as e:
-        raise ImportError(
-            "The default camera renderer configuration requires the optional 'isaaclab_physx' "
-            "package (import 'isaaclab_physx.renderers'). Install isaaclab_physx or set "
-            "CameraCfg.renderer_cfg explicitly."
-        ) from e
-    try:
-        default_cls = renderers_mod.IsaacRtxRendererCfg
-    except AttributeError as e:
-        raise ImportError(
-            "Module 'isaaclab_physx.renderers' is available but does not define 'IsaacRtxRendererCfg'."
-        ) from e
-    return default_cls()
+    return NewtonWarpRendererCfg()
 
 
 class FactoryBase:
@@ -70,14 +50,17 @@ class FactoryBase:
 
     @classmethod
     def _get_backend(cls, *args, sim: SimulationContext | None = None, **kwargs) -> str:
-        """Return active backend name for this factory.
+        """Return the backend of the simulation passed to the constructor.
 
-        Falls back to ``"newton"`` when no simulation context is initialized yet.
+        Entities receive their simulation as an argument, by keyword or position. Factories built without one use
+        the active simulation, and fall back to ``"newton"`` when no simulation context is initialized yet.
         """
         # Import lazily to avoid import cycles at module load time.
         from ..sim.simulation_context import SimulationContext
 
-        sim_context = sim if sim is not None else SimulationContext.instance()
+        sim_context = sim if sim is not None else next((a for a in args if isinstance(a, SimulationContext)), None)
+        if sim_context is None:
+            sim_context = SimulationContext.instance()
         if sim_context is None:
             return "newton"
 
@@ -86,7 +69,7 @@ class FactoryBase:
     @classmethod
     def _get_package_name(cls, backend: str) -> str:
         """Return the package that hosts a given backend key."""
-        return "isaaclab_ov" if backend == "ovphysx" else f"isaaclab_{backend}"
+        return _BACKEND_PACKAGES.get(backend, f"isaaclab_{backend}")
 
     @classmethod
     def _get_module_name(cls, backend: str) -> str:

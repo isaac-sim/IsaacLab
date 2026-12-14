@@ -11,6 +11,7 @@ external environment configurations.
 
 import warnings
 from copy import deepcopy
+from dataclasses import dataclass
 
 import pytest
 
@@ -375,7 +376,6 @@ def test_legacy_kamino_attribute_alias_warns():
     "legacy_name,canonical_name",
     [
         ("ovrtx_renderer", "ovrtx"),
-        ("isaacsim_rtx_renderer", "isaacsim_rtx"),
     ],
 )
 def test_legacy_renderer_suffix_attribute_alias_warns(legacy_name, canonical_name):
@@ -385,7 +385,6 @@ def test_legacy_renderer_suffix_attribute_alias_warns(legacy_name, canonical_nam
     class _RendererPresetsCfg(PresetCfg):
         default: PhysxCfg = PhysxCfg()
         ovrtx: PhysxCfg = PhysxCfg()
-        isaacsim_rtx: PhysxCfg = PhysxCfg()
 
     cfg = _RendererPresetsCfg()
     with pytest.warns(FutureWarning, match=f"Preset '{legacy_name}' is deprecated"):
@@ -666,7 +665,7 @@ class RendererBCfg:
 @configclass
 class RendererPresetCfg(PresetCfg):
     default: RendererACfg = RendererACfg()
-    newton_renderer: RendererBCfg = RendererBCfg()
+    newton_warp: RendererBCfg = RendererBCfg()
 
 
 @configclass
@@ -704,7 +703,7 @@ def test_root_presetcfg_with_nested_preset_collect():
     assert "sensor" in presets
     assert set(presets["sensor"].keys()) == {"default", "depth"}
     assert "sensor.renderer" in presets
-    assert set(presets["sensor.renderer"].keys()) == {"default", "newton_renderer"}
+    assert set(presets["sensor.renderer"].keys()) == {"default", "newton_warp"}
 
 
 def test_root_presetcfg_resolve_defaults():
@@ -817,6 +816,18 @@ def test_resolve_presets_traverses_dict_values():
     resolved = resolve_presets(cfg)
     assert resolved.robot.actuators["legs"].armature == 0.0
     assert not isinstance(resolved.robot.actuators["legs"].armature, PresetCfg)
+
+
+def test_resolve_presets_keeps_unchanged_tuples_of_frozen_dataclasses():
+    """resolve_presets does not reassign a frozen dataclass field whose tuple holds no preset."""
+
+    @dataclass(frozen=True)
+    class FrozenTermCfg:
+        joint_ids: tuple = (0, 1)
+
+    term = FrozenTermCfg()
+    resolved = resolve_presets({"term": term})
+    assert resolved["term"] is term
 
 
 def test_dict_preset_global_newton_mjwarp():
@@ -1391,9 +1402,9 @@ def test_register_task_explains_unavailable_typed_selectors(monkeypatch):
 
     monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: Cfg())
     with pytest.raises(ValueError, match="registered default configuration") as error:
-        hydra_mod.register_task("test", "", overrides=["physics=isaacsim_physx", "renderer=isaacsim_rtx"])
-    assert "physics=isaacsim_physx" in str(error.value)
-    assert "renderer=isaacsim_rtx" in str(error.value)
+        hydra_mod.register_task("test", "", overrides=["physics=ovphysx", "renderer=ovrtx"])
+    assert "physics=ovphysx" in str(error.value)
+    assert "renderer=ovrtx" in str(error.value)
 
 
 # =============================================================================

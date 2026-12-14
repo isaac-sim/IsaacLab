@@ -10,52 +10,33 @@
 
 """Module for handling instruction displays in Isaac Lab environments."""
 
+import logging
 from typing import Any
-
-from pxr import Gf
 
 from isaaclab.envs.mimic_env_cfg import MimicEnvCfg
 
+logger = logging.getLogger(__name__)
+
 
 class InstructionDisplay:
-    """Handles instruction display for different teleop devices."""
+    """Logs subtask and demo instructions when their text changes."""
 
-    def __init__(self, xr: bool):
-        self.xr = xr
+    def __init__(self) -> None:
+        self._logged_text = {}
 
-        if self.xr:
-            from isaaclab.ui.xr_widgets import show_instruction
-
-            self._display_subtask = lambda text: show_instruction(
-                text, "/_xr/stage/xrCamera", Gf.Vec3f(1.25, 0.3, -2), target_prim_path="/subtask_instruction"
-            )
-            self._display_demo = lambda text: show_instruction(
-                text, "/_xr/stage/xrCamera", Gf.Vec3f(-1.25, 0.3, -2), target_prim_path="/demo_complete"
-            )
-        else:
-            # without labels (no Kit window) the messages are not shown
-            self.subtask_label = None
-            self.demo_label = None
-            self._display_subtask = lambda text: self._set_text(self.subtask_label, text)
-            self._display_demo = lambda text: self._set_text(self.demo_label, text)
-
-    @staticmethod
-    def _set_text(label, text: str) -> None:
-        if label is not None:
-            label.text = text
-
-    def set_labels(self, subtask_label, demo_label):
-        """Set the instruction labels for non-handtracking displays."""
-        self.subtask_label = subtask_label
-        self.demo_label = demo_label
+    def _set_text(self, slot: str, text: str) -> None:
+        if self._logged_text.get(slot) != text:
+            # Subtask instructions repeat every step; log each message once when it changes.
+            self._logged_text[slot] = text
+            logger.info(text)
 
     def show_subtask(self, text):
         """Display subtask instruction."""
-        self._display_subtask(text)
+        self._set_text("subtask", text)
 
     def show_demo(self, text):
         """Display demo completion message."""
-        self._display_demo(text)
+        self._set_text("demo", text)
 
 
 def show_subtask_instructions(

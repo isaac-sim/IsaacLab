@@ -19,6 +19,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
+  actions: read
   contents: read
   pull-requests: read
 
@@ -189,7 +190,7 @@ jobs:
           (startsWith(github.ref, 'refs/heads/release/') ||
            startsWith(github.base_ref, 'release/'))
         run: >-
-          uv run --no-project --with packaging python tools/wheel_builder/validate_pypi_metadata.py
+          python3 tools/wheel_builder/validate_pypi_metadata.py
           tools/wheel_builder/build/dist/isaaclab-*.whl
 
       - name: Upload wheel artifact
@@ -203,10 +204,23 @@ jobs:
 
       - name: Download wheel artifact for install test
         if: steps.changes.outputs.run_build == 'true'
-        uses: actions/download-artifact@v7
-        with:
-          name: ${{ steps.meta.outputs.artifact_name }}
-          path: /tmp/isaaclab-wheel-artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WHEEL_ARTIFACT: ${{ steps.meta.outputs.artifact_name }}
+        run: |
+          set -euo pipefail
+          # Newly finalized artifacts can be listed before their download is available.
+          for attempt in {1..6}; do
+            if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+              --name "$WHEEL_ARTIFACT" --dir /tmp/isaaclab-wheel-artifact; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 6 ]; then
+              sleep 10
+            fi
+          done
+          echo "Unable to download the wheel artifact after six attempts" >&2
+          exit 1
 
       - name: Test wheel extras resolution
         if: steps.changes.outputs.run_build == 'true'
@@ -240,7 +254,7 @@ jobs:
             --overrides "$overrides" \
             --extra-index-url https://pypi.nvidia.com \
             --index-strategy unsafe-best-match \
-            "${wheel}[isaacsim]"
+            "${wheel}[all]"
 
           # Ubuntu 22.04's glibc 2.35 also supports warp-lang's aarch64 wheels (>= 2.34).
           bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" uv pip install \
@@ -251,7 +265,7 @@ jobs:
             --extra-index-url https://pypi.nvidia.com \
             --torch-backend cu130 \
             --index-strategy unsafe-best-match \
-            "${wheel}[isaacsim]"
+            "${wheel}[all]"
 
           bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" uv pip install \
             --dry-run \
@@ -265,7 +279,7 @@ jobs:
             --extra-index-url https://pypi.nvidia.com \
             --torch-backend cu130 \
             --index-strategy unsafe-best-match \
-            "${wheel}[isaacsim]"
+            "${wheel}[all]"
 
       - name: Test installed base wheel
         if: steps.changes.outputs.run_build == 'true'
@@ -278,4 +292,4 @@ jobs:
           fi
           export ISAACLAB_WHEEL="${wheels[0]}"
           uv run --no-project --python 3.12 --with pytest python -m pytest -v \
-            'source/isaaclab/test/install_ci/test_wheel.py::test_installed_wheel[base]'
+            'source/isaaclab/test/install_ci/test_wheel.py::test_installed_wheel'

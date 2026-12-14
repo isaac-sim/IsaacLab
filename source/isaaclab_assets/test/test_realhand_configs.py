@@ -22,7 +22,7 @@ from isaaclab_assets import (
     P7_O6_CFG,
 )
 
-pytestmark = pytest.mark.kitless
+pytestmark = pytest.mark.unit
 
 
 @pytest.mark.parametrize(

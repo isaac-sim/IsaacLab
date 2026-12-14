@@ -16,14 +16,13 @@ from isaaclab_newton.physics import (
     NewtonBackendCfg,
     NewtonBuilderCfg,
     NewtonCfg,
-    NewtonManager,
     NewtonSoftContactCfg,
 )
 from isaaclab_newton.physics.newton_solver import solver_kwargs
 from newton import ModelBuilder
 from newton.solvers import SolverVBD
 
-from isaaclab.sim import BackendCfg, SimulationContext
+from isaaclab.sim import SimulationContext
 from isaaclab.utils import replace
 
 NOT_GUARANTEED = wp.DeterministicMode.NOT_GUARANTEED
@@ -65,16 +64,12 @@ def test_soft_contact_cfg_updates_finalized_model(monkeypatch, soft_contact_cfg,
     monkeypatch.setattr(ModelBuilder, "finalize", lambda self, device: model)
     physics_cfg = NewtonCfg(soft_contact_cfg=soft_contact_cfg) if simulation else object()
     builder_cfg = NewtonBuilderCfg(physics_cfg=physics_cfg)
-    assert not isinstance(builder_cfg, BackendCfg)
-    assert not hasattr(builder_cfg, "close")
     cfg = NewtonBackendCfg(physics_cfg=physics_cfg, device="cpu")
     sim = object.__new__(SimulationContext)
     sim._backend_registry = []
     monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
     builder = sim.get_or_create_backend(builder_cfg)
     backend = sim.get_or_create_backend(cfg, dt=0.01)
-    assert not {"_builder", "set_builder", "_model", "_state_0", "_state_1"}.intersection(vars(NewtonManager))
-    assert not {"sync_transforms_to_fabric", "sync_transforms_to_usd"}.intersection(vars(NewtonManager))
     assert cfg.physics_cfg is physics_cfg
     assert backend is sim.get_or_create_backend(replace(cfg))
     assert builder is sim.get_or_create_backend(builder_cfg)
@@ -117,14 +112,12 @@ def test_vbd_solver_force_input_capability():
     """
     physics = importlib.import_module("isaaclab_newton.physics")
     solver_cfg = physics.VBDSolverCfg(integrate_with_external_rigid_solver=True)
-    solver = physics.VBDSolver.build(solver_cfg, ModelBuilder().finalize(device="cpu"), NOT_GUARANTEED)
+    solver = physics.VBDSolver(solver_cfg, ModelBuilder().finalize(device="cpu"), NOT_GUARANTEED)
 
-    assert physics.VBDSolver.applies_body_forces(solver_cfg, solver) is False
+    assert solver.applies_body_forces() is False
 
 
-@pytest.mark.parametrize(
-    "overrides", [{}, {"rigid_compliant_alm": False, "friction_epsilon": 1.0e-3}], ids=["defaults", "legacy"]
-)
+@pytest.mark.parametrize("overrides", [{}, {"friction_epsilon": 1.0e-3}], ids=["defaults", "explicit"])
 def test_vbd_rigid_solver_controls(overrides):
     """VBD configuration preserves native defaults and forwards explicit controls."""
     physics = importlib.import_module("isaaclab_newton.physics")
@@ -132,9 +125,8 @@ def test_vbd_rigid_solver_controls(overrides):
     assert kwargs["rigid_body_contact_buffer_size"] == 64
     model = ModelBuilder().finalize(device="cpu")
     native_solver = SolverVBD(model, **overrides)
-    configured_solver = physics.VBDSolver.build(physics.VBDSolverCfg(**overrides), model, NOT_GUARANTEED)
+    configured_solver = physics.VBDSolver(physics.VBDSolverCfg(**overrides), model, NOT_GUARANTEED).native
     for name in (
-        "rigid_compliant_alm",
         "rigid_joint_linear_ke",
         "rigid_joint_angular_ke",
         "friction_epsilon",
@@ -162,9 +154,8 @@ def test_vbd_compliant_alm_cable_stiffness():
     builder.add_articulation([joint])
     builder.color()
     model = builder.finalize(device="cpu")
-    solver_cfg = physics.VBDSolverCfg(rigid_compliant_alm=True, rigid_body_contact_buffer_size=256)
-    solver = physics.VBDSolver.build(solver_cfg, model, NOT_GUARANTEED)
-    assert solver.rigid_compliant_alm is True
+    solver_cfg = physics.VBDSolverCfg(rigid_body_contact_buffer_size=256)
+    solver = physics.VBDSolver(solver_cfg, model, NOT_GUARANTEED).native
     assert solver.body_body_contact_indices.size == model.body_count * 256
 
     state_0, state_1 = model.state(), model.state()
@@ -195,11 +186,11 @@ def test_vbd_structural_joint_stiffness_under_load():
     model = builder.finalize(device="cpu")
     linear_ke, angular_ke = 1.0e3, 1.0e2
     solver_cfg = replace(
-        physics.VBDSolverCfg(rigid_compliant_alm=True, iterations=15),
+        physics.VBDSolverCfg(iterations=15),
         rigid_joint_linear_ke=linear_ke,
         rigid_joint_angular_ke=angular_ke,
     )
-    solver = physics.VBDSolver.build(solver_cfg, model, NOT_GUARANTEED)
+    solver = physics.VBDSolver(solver_cfg, model, NOT_GUARANTEED).native
     state_0, state_1, control = model.state(), model.state(), model.control()
     for _ in range(480):
         state_0.clear_forces()

@@ -12,7 +12,7 @@ straight. The two renders must therefore differ meaningfully. The reconstructed 
 are also checked end-to-end against the authored, non-square, off-center calibration.
 
 Notes:
-  * Runs **kit-less**: this test does not call :class:`~isaaclab_physx.app.KitLauncher`. ``ovrtx`` and Isaac
+  * Runs **kit-less**: this test does not call :class:`~isaaclab_isaacsim.app.KitLauncher`. ``ovrtx`` and Isaac
     Sim Kit ship conflicting RTX hydra libraries that cannot co-load; see
     :func:`isaaclab.app.sim_launcher.launch_simulation`.
   * Uses Newton physics because ``ovrtx`` is incompatible with Kit/Isaac Sim.
@@ -122,7 +122,7 @@ def _render_grid(distortion: OpenCvDistortionCfg, device: str) -> tuple[np.ndarr
     sim = sim_utils.SimulationContext(
         SimulationCfg(dt=SIM_DT, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1), device=device)
     )
-    scene = InteractiveScene(_DistortionSceneCfg(num_envs=1, env_spacing=20.0))
+    scene = InteractiveScene(_DistortionSceneCfg(num_envs=1, env_spacing=20.0), sim)
 
     rot = tuple(
         quat_from_matrix(
@@ -139,7 +139,8 @@ def _render_grid(distortion: OpenCvDistortionCfg, device: str) -> tuple[np.ndarr
             offset=CameraCfg.OffsetCfg(pos=_CAM_EYE, rot=rot, convention="opengl"),
             spawn=PinholeCameraCfg(focal_length=13.6, clipping_range=(0.001, 20.0), distortion=distortion),
             renderer_cfg=OVRTXRendererCfg(),
-        )
+        ),
+        sim,
     )
     try:
         sim.reset()

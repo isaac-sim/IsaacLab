@@ -8,21 +8,12 @@ import logging
 
 import torch
 
+from isaaclab.sim.utils import enable_extension
+
 from .occupancy_map_utils import OccupancyMap
 from .scene_utils import HasPose2d
 
 logger = logging.getLogger(__name__)
-
-
-def _get_mobility_path_planner():
-    """Return MobilityGen path-planning helpers after enabling their extension."""
-    from isaaclab.sim.utils import enable_extension
-
-    enable_extension("isaacsim.replicator.experimental.mobility_gen")
-
-    from isaacsim.replicator.experimental.mobility_gen.impl.path_planner import compress_path, generate_paths
-
-    return compress_path, generate_paths
 
 
 def nearest_point_on_segment(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -32,9 +23,9 @@ def nearest_point_on_segment(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor) 
     to a given point C, along with the distance from A to that point along the segment.
 
     Args:
-        a (torch.Tensor): Start point of the line segment.
-        b (torch.Tensor): End point of the line segment.
-        c (torch.Tensor): Query point to find the nearest point to.
+        a (torch.Tensor): Start points of shape (..., 2).
+        b (torch.Tensor): End points of shape (..., 2).
+        c (torch.Tensor): Query points broadcastable to the segment endpoints.
 
     Returns:
         Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
@@ -42,16 +33,10 @@ def nearest_point_on_segment(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor) 
             - The distance along the segment from A to the nearest point
     """
     a2b = b - a
-    a2c = c - a
-    a2b_mag = torch.sqrt(torch.sum(a2b**2))
-    a2b_norm = a2b / (a2b_mag + 1e-6)
-    dist = torch.dot(a2c, a2b_norm)
-    if dist < 0:
-        return a, dist
-    elif dist > a2b_mag:
-        return b, dist
-    else:
-        return a + a2b_norm * dist, dist
+    length_squared = a2b.square().sum(dim=-1)
+    # A zero-length segment has fraction zero and returns its only point.
+    fraction = (((c - a) * a2b).sum(dim=-1) / torch.where(length_squared > 0, length_squared, 1)).clamp(0, 1)
+    return a + fraction[..., None] * a2b, fraction * length_squared.sqrt()
 
 
 class ParameterizedPath:
@@ -64,19 +49,8 @@ class ParameterizedPath:
             points (torch.Tensor): Sequential waypoints of shape (N, 2).
         """
         self.points = points
-        self._init_point_distances()
-
-    def _init_point_distances(self) -> None:
-        """Initialize arc length parameterization."""
-        self._point_distances = torch.zeros(len(self.points))
-        length = 0.0
-        for i in range(0, len(self.points) - 1):
-            self._point_distances[i] = length
-            a = self.points[i]
-            b = self.points[i + 1]
-            dist = torch.sqrt(torch.sum((a - b) ** 2))
-            length += dist
-        self._point_distances[-1] = length
+        lengths = (points[1:] - points[:-1]).square().sum(dim=-1).sqrt()
+        self._point_distances = torch.cat((lengths.new_zeros(1), lengths.cumsum(dim=0)))
 
     def point_distances(self) -> torch.Tensor:
         """Get arc length parameters for each waypoint.
@@ -92,13 +66,7 @@ class ParameterizedPath:
         Returns:
             float: Total euclidean distance from start to end.
         """
-        length = 0.0
-        for i in range(1, len(self.points)):
-            a = self.points[i - 1]
-            b = self.points[i]
-            dist = torch.sqrt(torch.sum((a - b) ** 2))
-            length += dist
-        return length
+        return self._point_distances[-1]
 
     def points_x(self) -> torch.Tensor:
         """Get x-coordinates of all path points.
@@ -125,13 +93,7 @@ class ParameterizedPath:
         Returns:
             Tuple[int, int]: Indices of segment endpoints.
         """
-        for i in range(0, len(self.points) - 1):
-            d_b = self._point_distances[i + 1]
-
-            if distance < d_b:
-                return (i, i + 1)
-
-        i = len(self.points) - 2
+        i = int(torch.searchsorted(self._point_distances[1:], distance, right=True).clamp(max=len(self.points) - 2))
         return (i, i + 1)
 
     def get_point_by_distance(self, distance: float) -> torch.Tensor:
@@ -146,7 +108,8 @@ class ParameterizedPath:
         a_idx, b_idx = self.get_segment_by_distance(distance)
         a, b = self.points[a_idx], self.points[b_idx]
         a_dist, b_dist = self._point_distances[a_idx], self._point_distances[b_idx]
-        u = (distance - a_dist) / ((b_dist - a_dist) + 1e-6)
+        segment_length = b_dist - a_dist
+        u = (distance - a_dist) / torch.where(segment_length > 0, segment_length, 1)
         u = torch.clip(u, 0.0, 1.0)
         return a + u * (b - a)
 
@@ -163,25 +126,10 @@ class ParameterizedPath:
             - Tuple[int, int]: Indices of the segment containing the nearest point
             - float: Euclidean distance from the query point to the nearest point on path
         """
-        min_pt_dist_to_seg = 1e9
-        min_pt_seg = None
-        min_pt = None
-        min_pt_dist_along_path = None
-
-        for a_idx in range(0, len(self.points) - 1):
-            b_idx = a_idx + 1
-            a = self.points[a_idx]
-            b = self.points[b_idx]
-            nearest_pt, dist_along_seg = nearest_point_on_segment(a, b, point)
-            dist_to_seg = torch.sqrt(torch.sum((point - nearest_pt) ** 2))
-
-            if dist_to_seg < min_pt_dist_to_seg:
-                min_pt_seg = (a_idx, b_idx)
-                min_pt_dist_to_seg = dist_to_seg
-                min_pt = nearest_pt
-                min_pt_dist_along_path = self._point_distances[a_idx] + dist_along_seg
-
-        return min_pt, min_pt_dist_along_path, min_pt_seg, min_pt_dist_to_seg
+        nearest, distances = nearest_point_on_segment(self.points[:-1], self.points[1:], point)
+        squared_distances = (point - nearest).square().sum(dim=-1)
+        i = int(squared_distances.argmin())
+        return nearest[i], self._point_distances[i] + distances[i], (i, i + 1), squared_distances[i].sqrt()
 
 
 def plan_path(start: HasPose2d, end: HasPose2d, occupancy_map: OccupancyMap) -> torch.Tensor | None:
@@ -197,22 +145,14 @@ def plan_path(start: HasPose2d, end: HasPose2d, occupancy_map: OccupancyMap) -> 
                      sequence of 2D waypoints from start to end.
     """
 
-    # Extract 2D positions from poses
-    start_world_pos = start.get_pose_2d()[:, :2].numpy()
-    end_world_pos = end.get_pose_2d()[:, :2].numpy()
+    # The planner consumes integer cells in (y, x) order.
+    start_yx_pixels = occupancy_map.world_to_pixel_indices(start.get_pose_2d()[:, :2].numpy())[0, ::-1]
+    end_yx_pixels = occupancy_map.world_to_pixel_indices(end.get_pose_2d()[:, :2].numpy())[0, ::-1]
 
-    # Convert world coordinates to pixel coordinates
-    start_xy_pixels = occupancy_map.world_to_pixel_numpy(start_world_pos)
-    end_xy_pixels = occupancy_map.world_to_pixel_numpy(end_world_pos)
-
-    # Convert from (x, y) to (y, x) format required by path planner
-    start_yx_pixels = start_xy_pixels[..., 0, ::-1]
-    end_yx_pixels = end_xy_pixels[..., 0, ::-1]
-
-    # Check if end_yx_pixels are inside the occupancy map bounds
-    map_height, map_width = occupancy_map.freespace_mask().shape
-    start_y, start_x = int(start_yx_pixels[0]), int(start_yx_pixels[1])
-    end_y, end_x = int(end_yx_pixels[0]), int(end_yx_pixels[1])
+    # Reject invalid endpoints before initializing the planner.
+    map_height, map_width = occupancy_map.height_pixels(), occupancy_map.width_pixels()
+    start_y, start_x = start_yx_pixels
+    end_y, end_x = end_yx_pixels
 
     if not occupancy_map.check_pixel_in_bounds(start_x, start_y):
         logger.warning(
@@ -227,7 +167,9 @@ def plan_path(start: HasPose2d, end: HasPose2d, occupancy_map: OccupancyMap) -> 
         )
         return None
 
-    compress_path, generate_paths = _get_mobility_path_planner()
+    enable_extension("isaacsim.replicator.experimental.mobility_gen")
+
+    from isaacsim.replicator.experimental.mobility_gen.impl.path_planner import compress_path, generate_paths
 
     # Generate path using the mobility path planner
     path_planner_output = generate_paths(start=start_yx_pixels, freespace=occupancy_map.freespace_mask())
@@ -236,13 +178,4 @@ def plan_path(start: HasPose2d, end: HasPose2d, occupancy_map: OccupancyMap) -> 
     path_yx_pixels = path_planner_output.unroll_path(end_yx_pixels)
     path_yx_pixels, _ = compress_path(path_yx_pixels)
 
-    # Convert back from (y, x) to (x, y) format
-    path_xy_pixels = path_yx_pixels[:, ::-1]
-
-    # Convert pixel coordinates back to world coordinates
-    path_world = occupancy_map.pixel_to_world_numpy(path_xy_pixels)
-
-    # Convert to torch tensor and return
-    path_tensor = torch.from_numpy(path_world)
-
-    return path_tensor
+    return torch.from_numpy(occupancy_map.pixel_to_world_numpy(path_yx_pixels[:, ::-1]))

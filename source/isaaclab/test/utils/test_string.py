@@ -3,8 +3,10 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import math
 import random
+import subprocess
+import sys
+from collections import Counter
 
 import pytest
 
@@ -14,34 +16,46 @@ from isaaclab.utils.string import _resolve_matching_names_impl
 pytestmark = pytest.mark.unit
 
 
-def test_resolvable_string_metadata_is_non_eager():
-    """Test metadata access on ResolvableString without triggering import/resolve."""
-    ref = string_utils.ResolvableString("package.subpkg.module:Outer.InnerCallable")
-    assert ref.__module__ == "package.subpkg.module"
-    assert ref.__qualname__ == "Outer.InnerCallable"
-    assert ref.__name__ == "InnerCallable"
+def _make_exported_local_callable():
+    def exported_local_callable():
+        return "ok"
+
+    return exported_local_callable
 
 
-def test_resolvable_string_metadata_stable_after_resolution():
-    """Test metadata before/after resolution remains consistent."""
-    ref = string_utils.ResolvableString("math:sin")
-    assert ref.__module__ == "math"
-    assert ref.__qualname__ == "sin"
-    assert ref.__name__ == "sin"
-    # Force resolution.
-    assert pytest.approx(ref(0.0), rel=0.0, abs=1e-9) == 0.0
-    # Metadata should remain identical after resolution cache is populated.
-    assert ref.__module__ == "math"
-    assert ref.__qualname__ == "sin"
-    assert ref.__name__ == "sin"
+exported_local_callable = _make_exported_local_callable()
 
 
-def test_resolvable_string_dunder_introspection_stays_lazy():
-    """Test dunder probing doesn't force resolution for invalid references."""
-    ref = string_utils.ResolvableString("not_a_real_module.path:Nope")
-    # dunder attribute probe should not attempt import/resolve
+def _function_with_lambda_in_name(x):
+    return x**2
+
+
+class _Base:
+    @classmethod
+    def create(cls):
+        return cls()
+
+
+class _Derived(_Base):
+    pass
+
+
+# lambdas whose source is a multi-line mapping entry, or shares a line with other lambdas
+_LAMBDA_MAPPING = {
+    "pair": lambda x: (
+        x,
+        x + 1,  # comments are dropped
+    ),
+}
+_SAME_LINE_LAMBDAS = (lambda x: x + 1, lambda x: 1 if False else 2, lambda x: lambda: x)
+
+
+def test_resolvable_string_is_lazy():
+    """Metadata, dunder probes, and serialization never import the reference; only calling it resolves."""
+    ref = string_utils.ResolvableString("not_a_real_module.path:Outer.Nope")
+    assert (ref.__module__, ref.__qualname__, ref.__name__) == ("not_a_real_module.path", "Outer.Nope", "Nope")
     assert hasattr(ref, "__dataclass_fields__") is False
-    # runtime use should still attempt resolve and fail
+    assert string_utils.callable_to_string(ref, separator="|") == "not_a_real_module.path|Outer.Nope"
     with pytest.raises(ModuleNotFoundError) as error:
         ref()
     assert error.value.name == "not_a_real_module"
@@ -59,13 +73,63 @@ def test_case_conversion():
     assert string_utils.to_camel_case("snake_case_string", to="cC") == "snakeCaseString"
 
 
+def test_string_to_slice_round_trip():
+    """Python's slice representation parses; trailing text does not."""
+    value = slice(None, -3, None)
+    assert string_utils.string_to_slice(repr(value)) == value
+    with pytest.raises(ValueError, match="Invalid slice string format"):
+        string_utils.string_to_slice("slice(0,2,1)garbage")
+
+
+@pytest.mark.parametrize(
+    ("func", "expected"),
+    [
+        (_LAMBDA_MAPPING["pair"], "lambda x: (x, x + 1)"),
+        (_SAME_LINE_LAMBDAS[1], "lambda x: 1 if False else 2"),
+        (_SAME_LINE_LAMBDAS[2], "lambda x: lambda: x"),
+    ],
+)
+def test_lambda_serialization(func, expected):
+    """Lambdas serialize to their full expression on one line, even when the source line holds other lambdas."""
+    assert string_utils.callable_to_string(func) == expected
+
+
+def test_lambda_serialization_without_column_positions(tmp_path):
+    """Without column positions a lone lambda still serializes, and one sharing its line is rejected, not guessed."""
+    script = tmp_path / "lambdas.py"
+    script.write_text(
+        "from isaaclab.utils.string import callable_to_string\n"
+        "single = lambda x: x + 1\n"
+        "pair = (lambda x: x + 1, lambda x: x + 2)\n"
+        "print(callable_to_string(single))\n"
+        "callable_to_string(pair[0])\n"
+    )
+    result = subprocess.run([sys.executable, "-X", "no_debug_ranges", script], capture_output=True, text=True)
+    assert result.stdout == "lambda x: x + 1\n"
+    assert "recorded no column positions" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("value", "reference"),
+    [
+        (_function_with_lambda_in_name, f"{__name__}:_function_with_lambda_in_name"),
+        (Counter.update, "collections:Counter.update"),
+        (_Derived.create, f"{__name__}:_Derived.create"),
+        (exported_local_callable, f"{__name__}:exported_local_callable"),
+    ],
+    ids=["function", "method", "inherited-classmethod", "exported-local"],
+)
+def test_callable_reference_round_trip(value, reference):
+    """Callables serialize to a reference that loads back the same callable, through dotted paths if nested."""
+    assert string_utils.callable_to_string(value) == reference
+    assert string_utils.string_to_callable(reference) == value
+
+
 def test_string_to_callable_allows_safe_lambdas():
-    """Test that simple lambda expressions and module references resolve to callables."""
+    """Lambdas built from operators, subscripts, and conditionals pass the safety check."""
     assert string_utils.string_to_callable("lambda x: x + 1")(5) == 6
-    assert string_utils.string_to_callable("lambda x: x**2")(3) == 9
     assert string_utils.string_to_callable("lambda x: x[0] if x else 0")([7, 8]) == 7
     assert string_utils.string_to_callable("lambda x: x > 0 and x < 10")(5) is True
-    assert string_utils.string_to_callable("math:sqrt") is math.sqrt
 
 
 @pytest.mark.parametrize(
@@ -87,6 +151,9 @@ def test_string_to_callable_blocks_unsafe_lambdas(payload):
 
 def test_resolve_matching_names_with_basic_strings():
     """Test resolving matching names with a basic expression."""
+    assert string_utils.resolve_matching_names("", [""]) == ([0], [""])
+    with pytest.raises(ValueError, match="Multiple matches"):
+        string_utils.resolve_matching_names(["", ".*"], [""])
     # list of strings
     target_names = ["a", "b", "c", "d", "e"]
     # test matching names
@@ -121,10 +188,6 @@ def test_resolve_matching_names_with_joint_name_strings():
     assert index_list == list(range(len(robot_joint_names)))
     assert names_list == robot_joint_names
     # test matching names with regex
-    index_list, names_list = string_utils.resolve_matching_names(".*_joint", robot_joint_names)
-    assert index_list == list(range(len(robot_joint_names)))
-    assert names_list == robot_joint_names
-    # test matching names with regex
     index_list, names_list = string_utils.resolve_matching_names(["FL.*", "FR.*"], robot_joint_names)
     ground_truth_index_list = [0, 1, 4, 5, 8, 9]
     assert index_list == ground_truth_index_list
@@ -138,13 +201,7 @@ def test_resolve_matching_names_with_joint_name_strings():
         "FL_calf_joint",
         "FR_calf_joint",
     ]
-    index_list, names_list = string_utils.resolve_matching_names(query_list, robot_joint_names)
-    ground_truth_index_list = [0, 1, 4, 5, 8, 9]
-    assert names_list != query_list
-    assert index_list == ground_truth_index_list
-    assert names_list == [robot_joint_names[i] for i in ground_truth_index_list]
-    # test matching names with regex but shuffled
-    # randomize order of previous query list
+    # results follow the target order, whatever the query order
     rng = random.Random(0)
     rng.shuffle(query_list)
     index_list, names_list = string_utils.resolve_matching_names(query_list, robot_joint_names)
@@ -237,9 +294,8 @@ def test_resolve_matching_names_values_with_strict_false():
     assert values_list == [1, 2, 1]
 
     # test failure case: multiple matches for a string (should still raise ValueError even with strict=False)
-    data = {"a|c": 1, "a": 2, "b": 3}
-    with pytest.raises(ValueError, match="Multiple matches for 'a':"):
-        _ = string_utils.resolve_matching_names_values(data, target_names, strict=False)
+    with pytest.raises(ValueError, match="Multiple matches"):
+        string_utils.resolve_matching_names_values({"": 1, ".*": 2}, [""], strict=False)
 
     # test failure case: invalid input type (should still raise TypeError even with strict=False)
     with pytest.raises(TypeError, match="Input argument `data` should be a dictionary"):
@@ -293,3 +349,17 @@ def test_clear_resolve_matching_names_cache():
     idx, names = string_utils.resolve_matching_names("a", target_names)
     assert idx == [0]
     assert names == ["a"]
+
+
+@pytest.mark.parametrize(
+    ("component", "expected"),
+    [
+        (r"env_\d", ("/World/envs", 3)),
+        ("env_.", ("/World/envs", 3)),
+        ("env_0+", ("/World/envs", 3)),
+        ("env_0", (None, None)),
+    ],
+)
+def test_find_root_prim_path_from_regex(component, expected):
+    """Any regex metacharacter marks the root, while literal paths have none."""
+    assert string_utils.find_root_prim_path_from_regex(f"/World/envs/{component}/Robot") == expected

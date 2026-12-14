@@ -19,13 +19,11 @@ from typing import TYPE_CHECKING
 from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="Showcase several robot families in one scene.")
-parser.add_argument(
-    "--physics", default="newton_mjwarp", choices=["isaacsim_physx", "newton_mjwarp"], help="Physics backend."
-)
+parser.add_argument("--physics", default="newton_mjwarp", choices=["newton_mjwarp"], help="Physics backend.")
 parser.add_argument("--num_envs", type=int, default=1, help="Number of zoo environments to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_gl"])
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")
@@ -41,11 +39,9 @@ from isaaclab.utils import configclass, instantiate, replace
 
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg  # isort: skip
 from isaaclab_assets.robots.anymal import ANYDRIVE_3_SIMPLE_ACTUATOR_CFG, ANYMAL_D_CFG  # isort: skip
-from isaaclab_assets.robots.quadcopter import CRAZYFLIE_CFG  # isort: skip
 from isaaclab_assets.robots.shadow_hand import (  # isort: skip
     JOINT_NAMES as SHADOW_HAND_JOINT_NAMES,
     SHADOW_HAND_NEWTON_CFG,
-    SHADOW_HAND_PHYSX_CFG,
 )
 from isaaclab_assets.robots.unitree import G1_CFG  # isort: skip
 from isaaclab_assets.robots.universal_robots import UR10e_CFG  # isort: skip
@@ -60,7 +56,7 @@ _RIGID_PROPS = {
     "mass_props": sim_utils.MassCfg(mass=0.5),
     "collision_props": sim_utils.UsdPhysicsCollisionCfg(),
 }
-_HAND_CFG = SHADOW_HAND_NEWTON_CFG if args_cli.physics == "newton_mjwarp" else SHADOW_HAND_PHYSX_CFG
+_HAND_CFG = SHADOW_HAND_NEWTON_CFG
 
 
 @configclass
@@ -83,8 +79,6 @@ class ZooSceneCfg(InteractiveSceneCfg):
     quadruped.init_state.pos = (2.2, 1.4, 0.6)
     hand: ArticulationCfg = replace(_HAND_CFG, prim_path="{ENV_REGEX_NS}/Hand")
     hand.init_state.pos = (-1.4, -1.3, 0.5)
-    drone: ArticulationCfg = replace(CRAZYFLIE_CFG, prim_path="{ENV_REGEX_NS}/Drone")
-    drone.init_state.pos = (1.5, -1.4, 1.3)
 
     props: RigidObjectCollectionCfg = RigidObjectCollectionCfg(
         rigid_objects={
@@ -159,12 +153,6 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene) -> 
     biped: Articulation = scene["biped"]
     quadruped: Articulation = scene["quadruped"]
     hand: Articulation = scene["hand"]
-    drone: Articulation = scene["drone"]
-    prop_body_ids = drone.find_bodies("m.*_prop")[0]
-    drone_mass = drone.data.body_mass.torch[0].sum()
-    gravity = torch.tensor(sim.cfg.gravity, device=sim.device).norm()
-    forces = torch.zeros(drone.num_instances, len(prop_body_ids), 3, device=sim.device)
-    torques = torch.zeros_like(forces)
     motions = [
         (arm, list(range(arm.num_joints)), 0.16, 0.8),
         (biped, biped.find_joints(".*_(shoulder|elbow)_.*")[0], 0.18, 1.0),
@@ -187,12 +175,6 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene) -> 
         for (robot, joint_ids, amplitude, frequency), phase in zip(motions, phases):
             _set_joint_targets(robot, joint_ids, phase, sim_time, amplitude, frequency)
 
-        forces[..., 2] = drone_mass * gravity * (1.0 + 0.03 * math.sin(1.5 * sim_time)) / len(prop_body_ids)
-        drone.permanent_wrench_composer.set_forces_and_torques_index(
-            forces=forces,
-            torques=torques,
-            body_ids=prop_body_ids,
-        )
         scene.write_data_to_sim()
         sim.step()
         scene.update(sim_dt)
@@ -203,7 +185,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene) -> 
 def main() -> None:
     """Launch the robot zoo showcase."""
     torch.manual_seed(42)
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005)
     with launch_simulation(sim_cfg, args_cli) as physics_cfg:
         if isinstance(physics_cfg, NewtonCfg) and isinstance(physics_cfg.solver_cfg, MJWarpSolverCfg):
             physics_cfg.solver_cfg.integrator = "implicitfast"
@@ -212,8 +194,6 @@ def main() -> None:
             physics_cfg.solver_cfg.ls_iterations = 40
             physics_cfg.solver_cfg.cone = "elliptic"
             physics_cfg.solver_cfg.impratio = 10.0
-            physics_cfg.solver_cfg.ls_parallel = False
-            physics_cfg.solver_cfg.update_data_interval = 2
             physics_cfg.solver_cfg.ccd_iterations = 50
             physics_cfg.num_substeps = 2
             physics_cfg.debug_mode = False
@@ -222,7 +202,7 @@ def main() -> None:
         camera_scale = math.ceil(math.sqrt(args_cli.num_envs))
         sim.set_camera_view(eye=(6.0 * camera_scale, -7.5 * camera_scale, 4.5 * camera_scale), target=(0.0, 0.0, 0.7))
         scene_cfg = ZooSceneCfg(num_envs=args_cli.num_envs, env_spacing=6.0)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         print("[INFO]: Robot zoo ready.")
         run_simulator(sim, scene)

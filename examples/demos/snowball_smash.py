@@ -64,7 +64,7 @@ parser.add_argument("--mpm_iterations", type=int, default=100, help="Maximum MPM
 parser.add_argument("--rigid_substeps", type=int, default=4, help="MuJoCo-Warp substeps per coupled step.")
 parser.add_argument("--disable_cuda_graph", action="store_true", help="Disable CUDA graph capture for debugging.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_gl"])
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 
 
@@ -125,12 +125,11 @@ def create_snowball_points(radius: float, seed: int) -> np.ndarray:
 def create_sim_cfg():
     """Create the proxy-coupled Newton simulation configuration."""
     from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg
+    from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
 
     import isaaclab.sim as sim_utils
 
-    from isaaclab_contrib.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
-
-    if not str(args_cli.device).startswith("cuda"):
+    if args_cli.device == "cpu":
         raise RuntimeError("The graph-captured implicit-MPM coupling demo requires a CUDA device.")
 
     is_sparse_grid = GRID_TYPE == "sparse"
@@ -190,7 +189,6 @@ def create_sim_cfg():
 
     return sim_utils.SimulationCfg(
         dt=1.0 / FPS,
-        device=args_cli.device,
         gravity=(0.0, 0.0, -9.81),
         visualizer_cfgs=VisualizerCfg(
             backend=MultiBackendVisualizerCfg(newton_gl=NewtonGLBackendCfg(particle_color=SNOW_COLOR)),
@@ -346,7 +344,7 @@ def main() -> None:
         from isaaclab.scene import InteractiveScene
 
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = InteractiveScene(create_scene_cfg())
+        scene = InteractiveScene(create_scene_cfg(), sim)
         sim.reset()
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
 

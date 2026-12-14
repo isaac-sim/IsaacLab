@@ -12,8 +12,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import warp as wp
 from isaaclab_newton.physics import HydroelasticSDFCfg, NewtonCfg, NewtonCollisionPipelineCfg
-
-from isaaclab_contrib.coupling import CouplerProxyCfg, CouplerProxyMappingCfg
+from isaaclab_newton.physics.coupling import CouplerProxyCfg, CouplerProxyMappingCfg
 
 if TYPE_CHECKING:
     import newton
@@ -53,11 +52,7 @@ def configure_hydroelastic_physics(physics: NewtonCfg) -> None:
         ],
     )
     physics.collision_cfg = NewtonCollisionPipelineCfg(
-        sdf_hydroelastic_config=HydroelasticSDFCfg(
-            output_contact_surface=True,
-            # A 1 mm² speculative patch; penetrating contacts retain their SDF area.
-            margin_contact_area=1.0e-6,
-        )
+        sdf_hydroelastic_config=HydroelasticSDFCfg(output_contact_surface=True)
     )
     physics.collision_decimation = 1
 

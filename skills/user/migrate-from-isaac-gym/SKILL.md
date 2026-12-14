@@ -19,7 +19,7 @@ Port Isaac Gym code directly to the current Isaac Lab APIs; do not introduce an 
 ## Workflow
 
 1. Identify the Isaac Gym task structure: assets, environment state tensors, observations, rewards, resets, and training runner.
-2. If the user needs a new full-feature Isaac Sim setup, point them to the automatic uv installation guide first. If the user expects PhysX or Kit execution, run a runtime preflight from the Isaac Lab checkout before a long port: verify `uv run --extra isaacsim python` uses the intended Python environment and checkout, imports `isaacsim` and `omni`, and provides the requested RL library.
+2. If the user needs a new full-feature Isaac Sim setup, point them to the automatic uv installation guide first. If the user expects PhysX or Kit execution, run a runtime preflight from the Isaac Lab checkout before a long port: verify `uv run python` uses the intended Python environment and checkout, imports `isaacsim` and `omni`, and provides the requested RL library.
 3. Read the IsaacGymEnvs migration guide and direct workflow docs before proposing edits. Treat the guide as a direct mapping to the current Isaac Lab APIs, including physics presets, `ProxyArray` access, XYZW quaternions, and explicit indexed or masked write methods.
 4. For a new scratch or external migration project, follow the [template scaffolding workflow](../create-environments/SKILL.md#scaffold-a-new-task). Use `uv run isaaclab --new`, choose External, a parent path outside Isaac Lab, project/task-family/robot names, direct single-agent for ordinary Isaac Gym tasks, and the needed RL library. Preserve existing project layouts when migrating into an established package.
 5. Migrate to a direct workflow first by default. This preserves the single-class structure that most Isaac Gym tasks already use.
@@ -42,14 +42,14 @@ Use this feedback loop:
 uv run --with pytest python -m pytest PATH_TO_MIGRATION_TEST
 ```
 
-For manual smoke testing, run the smallest random-action entry point before training. For generated external projects, run `uv sync` from the project root and use the generated `isaaclab.tasks` entry point for CLI discovery; see [External Template Projects](reference.md#external-template-projects). Standalone validation scripts must import the task registration module before Gym lookup. When matching Isaac Gym PhysX behavior, retain `--extra isaacsim` and the `physics=isaacsim_physx` preset on simulation commands.
+For manual smoke testing, run the smallest random-action entry point before training. For generated external projects, run `uv sync` from the project root and use the generated `isaaclab.tasks` entry point for CLI discovery; see [External Template Projects](reference.md#external-template-projects). Standalone validation scripts must import the task registration module before Gym lookup. When matching Isaac Gym PhysX behavior, retain `--extra ovphysx` and the `physics=ovphysx` preset on simulation commands.
 
 For policy validation, follow the policy-success loop in [Reference](reference.md#policy-success-validation-loop). The loop must import/register the migrated task, smoke-test reset and random steps, train to a useful budget, parse TensorBoard or equivalent scalars, evaluate the saved checkpoint in a bounded rollout, then adjust the migration and rerun the shortest affected gate until the policy succeeds or a concrete blocker is identified.
 
 Runtime preflight for execution/training requests:
 
 ```bash
-uv run --extra isaacsim python -c "import importlib.util, sys; print(sys.executable); print(sys.version); print(importlib.util.find_spec('isaacsim')); print(importlib.util.find_spec('omni'))"
+uv run python -c "import importlib.util, sys; print(sys.executable); print(sys.version); print(importlib.util.find_spec('isaacsim')); print(importlib.util.find_spec('omni'))"
 ```
 
 For skill changes, run:

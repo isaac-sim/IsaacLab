@@ -31,8 +31,8 @@ solver differs. Write a new one when:
 
 Do not write one when an existing solver can advance the whole model, or when
 the scene can be partitioned into named solver entries. Partitioning is already
-covered by :class:`~isaaclab_contrib.coupling.CouplerProxyCfg` and
-:class:`~isaaclab_contrib.coupling.CouplerAdmmCfg`, which resolve into entry views over a
+covered by :class:`~isaaclab_newton.physics.coupling.CouplerProxyCfg` and
+:class:`~isaaclab_newton.physics.coupling.CouplerAdmmCfg`, which resolve into entry views over a
 shared model. Prefer that path for mixed rigid and deformable scenes. Write a
 custom coupled solver only when contact detection is shared but each solver
 consumes the contacts differently, or when the exchange between solvers is a
@@ -45,11 +45,11 @@ Responsibilities and Boundaries
 :class:`~isaaclab_newton.physics.NewtonBackend` holds everything bound to one finalized model and initializes, steps
 and queries it (``init_solver``, ``step``, ``forward``, ``invalidate_fk``, ...), so backends with different solvers can
 be built and stepped side by side. The :class:`~isaaclab_newton.physics.NewtonManager` runs one backend through the
-Isaac Lab lifecycle. The backend's solver
-(:attr:`NewtonBackend.solver <isaaclab_newton.physics.NewtonBackend>`) is Newton's solver, built with
-``solver_cfg.class_type.build(solver_cfg, model, mode)``. The Isaac Lab solver is never instantiated and holds no state:
-each method is a class method that takes the configuration and Newton's solver. A coupled solver builds each entry's
-Newton solver through the entry's own Isaac Lab solver.
+Isaac Lab lifecycle. The backend's Isaac Lab solver (``NewtonBackend.solver_ops``) is built with
+``instantiate(solver_cfg, model, mode, env_template, collision_args)`` and holds the configuration as ``cfg``, the
+:class:`~newton.CollisionPipeline` arguments of :attr:`~isaaclab_newton.physics.NewtonCfg.collision_cfg` as
+``collision_args``, and Newton's solver as ``native``. The backend's solver (:attr:`NewtonBackend.solver <isaaclab_newton.physics.NewtonBackend>`) is that Newton
+solver. A coupled solver holds one Isaac Lab solver per entry, built from the entry's configuration.
 
 .. list-table::
    :header-rows: 1
@@ -126,11 +126,19 @@ The Step
 --------
 
 Each :meth:`~isaaclab_newton.physics.NewtonManager.step` covers the whole decimation loop when the manager handles
-decimation (:meth:`~isaaclab_newton.physics.NewtonManager.handles_decimation`: an articulation runs its Newton
-actuators in the step), and one physics step otherwise. Every physics step runs ``collide -> pre-actuator callbacks
--> Newton actuators -> post-actuator callbacks -> substeps``, and post-step callbacks and sensors run once at the end.
-Every substep runs ``staged body forces -> state-force callbacks -> step``, and ``pre_step`` and ``post_step`` run
+decimation (:meth:`~isaaclab_newton.physics.NewtonManager.handles_decimation`: the step handles the environment's
+actions, or an articulation runs its Newton actuators in the step), and one physics step otherwise. Every physics step
+runs ``collide -> pre-actuator callbacks -> Newton actuators -> post-actuator callbacks -> substeps``, and post-step
+callbacks and sensors run once at the end.
+Every substep runs ``staged body forces -> state-force callbacks -> step -> post-solver-substep callbacks -> force
+clearing``, and ``pre_step`` and ``post_step`` run
 around each physics step's substeps.
+
+:meth:`~isaaclab_newton.physics.NewtonManager.handle_actions` makes the action manager's ``apply_action`` and the
+scene's ``write_data_to_sim`` pre-actuator callbacks, so they run before every physics step as in the environment's
+own loop, and the step stages the body forces they write. Post-step callbacks still run once at the end of the step,
+so articulations republish the reordered state they read before writing. It does so only when both report
+``is_graphable``. The first wrench written to an asset captures the step again with the wrench work.
 
 Every physics step ends in ``state_0``, so ``manager.backend.state_0`` is always the same object. The captured step
 records the callbacks, so they must be graph-safe. Consumers register them with
@@ -187,10 +195,14 @@ else:
 
        iterations: int = 16
 
-``MySolver.build(cfg, model, mode, env_template)`` returns Newton's solver. Every method is a class method:
-methods called before the model exists take the configuration, and the rest also take Newton's solver, e.g.
-``MySolver.reset(cfg, solver, state, world_mask)``. State a solver needs between steps belongs on Newton's
-solver. Override only what differs:
+``MySolver(cfg, model, mode, env_template, collision_args)`` calls ``build`` to construct Newton's solver; a subclass
+that overrides ``__init__`` must accept and forward all five arguments. A solver that owns its collision pipeline, like
+Kamino with the ``"moreau"`` integrator, builds it in ``build`` from ``self.collision_args`` and passes it to Newton's
+solver; the backend then reads the solver's own contacts and steps it with ``contacts=None``. Methods called before the
+model exists (``solver_classes``, ``prepare_builder``, ``applied_deterministic_mode``,
+``coupling_error``) and ``fixed_tendon_control`` are class methods that take the configuration. The rest are instance
+methods that read ``self.cfg`` and ``self.native``, e.g. ``reset(self, state, world_mask)``. Override only what
+differs:
 
 .. list-table::
    :header-rows: 1
@@ -213,8 +225,6 @@ solver. Override only what differs:
    * - ``applied_deterministic_mode``, ``coupling_error``
      - The determinism mode the solver runs with for a request, and why the solver cannot run as a coupled-solver
        entry.
-   * - ``shares_materials``
-     - Whether contacts read one material table shared by all environments, e.g. Kamino's own collision detector.
    * - ``build``
      - Construct Newton's solver for a model, given the determinism mode and the clone plan's environment template.
    * - ``init_state``
@@ -233,7 +243,8 @@ solver. Override only what differs:
      - Clear solver-owned history for masked worlds without touching authored joint state; solver-specific forward
        kinematics.
    * - ``check_step``
-     - Raise asynchronous failures and log diagnostics after a step launch.
+     - Raise mandatory asynchronous failures after completed work, once state and simulation time are
+       published. Called after eager steps and outer graph replays, never during graph recording.
    * - ``fixed_tendon_control``
      - Build a fixed-tendon command adapter (MJWarp only).
 
@@ -243,6 +254,15 @@ overrides ``build`` around ``isaaclab_newton.physics.mpm_solver.mpm_solver_confi
 configuration resolution. Subclass a Newton solver only to change the physics; integration behavior belongs in the
 Isaac Lab solver. Raise from a method on an unsupported configuration rather than silently degrading.
 
+``check_step(self)`` raises mandatory failures, such as an unusable MPM sparse grid. Optional diagnostics are
+:attr:`~isaaclab_newton.physics.NewtonCfg.monitors`: a :class:`~isaaclab_newton.physics.monitors.NewtonMonitor`
+subclass names its ``observable_kinds`` and Warp ``accumulate`` builtin, binds its source array in its constructor,
+and describes a failed batch in ``message(values)``. Extensions that used ``diagnostic_kinds``, ``init_diagnostics``
+or ``check_step(self, debug)`` move that reporting into a monitor.
+
+``NewtonBackend.step()`` returns ``None``. Graph recording returns zero completed steps from ``NewtonManager.step()``
+and does not advance simulation time. Outer graph callers invoke ``SimulationContext.after_replay(num_steps)`` after
+every replay, including the first, which runs ``check_step`` and due monitor reports.
 
 Coupling Paths
 --------------
@@ -258,29 +278,23 @@ The four architectures differ in what drives the substep loop:
    * - Standalone solver
      - One manager, one solver, one model. The captured step owns the substep loop.
    * - Proxy coupling
-     - :class:`~isaaclab_contrib.coupling.CouplerProxyCfg` partitions the model
+     - :class:`~isaaclab_newton.physics.coupling.CouplerProxyCfg` partitions the model
        into named entries and builds a Newton coupled solver that exposes source
        bodies to the destination solver as proxies and returns lagged feedback.
        Each entry's Newton solver is built through the entry's own
        configuration. No new manager is required.
    * - ADMM coupling
-     - :class:`~isaaclab_contrib.coupling.CouplerAdmmCfg` uses the same manager
+     - :class:`~isaaclab_newton.physics.coupling.CouplerAdmmCfg` uses the same manager
        and entry model, but Newton creates symmetric interface constraints and
        iterates the sub-solvers. No new manager is required.
    * - Custom shared-model solver
      - ``build`` returns a :class:`newton.solvers.SolverBase` subclass
        that holds several sub-solvers, built from their own configurations,
        and fixes the substep order in its ``step()``.
-       :class:`~isaaclab_contrib.custom_coupling.CoupledMJWarpVBDSolver`
-       is the in-tree example. Its Newton solver clears force accumulators, detects
-       contacts once, injects soft-to-rigid reactions into ``body_f`` when
-       ``coupling_mode="two_way"``, then advances MJWarp on its own internal
-       contacts and VBD on the detected ones.
 
 A custom shared-model solver bypasses entry ownership resolution, so it cannot
 reuse the coupler's selectors or validation. For the proxy and ADMM trade-offs,
 see :ref:`newton-coupled-solvers`.
-
 
 .. _related-documentation:
 

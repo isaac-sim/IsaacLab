@@ -36,3 +36,23 @@ prepared environments, so keep the suite out of the general test orchestrator.
 When retiring the workflow, remove `Installation Tests (x86)`,
 `Installation Tests (ARM)`, and `Installation Tests (Windows)` from any required
 status-check rules that reference them.
+
+## Kit-based test removal on `main`
+
+Omniverse Kit-only tests, orphan fixtures, Kit golden assets, Isaac Sim-only workflows, and Kit shader-cache plumbing have been removed on `main`:
+
+- Standalone Newton and OvPhysX/OVRTX suites run directly without runtime AST classification (`requires_kit_runtime` / `TEST_SKIP_KIT`). `ISAACSIM_CI_SHORT` / `pytest.mark.isaacsim_ci` remains in `tools/conftest.py` for Isaac Sim's external CI pipeline.
+- `Build cuRobo Docker Image` and `test-curobo` run the Newton-backed cuRobo motion-planning suite (`test_curobo_planner_franka.py`).
+- `test-contrib-environments` (`continue-on-error: true`) runs contributed-environment smoke coverage (`test_contrib_environments_kitless.py`) and Newton video-output coverage (`test_video_recording.py`), `warm-warp-cache` includes `test_environment_determinism.py`, and `isaaclab_visualizers` runs rendering-architecture and golden-image helper tests alongside the standalone visualizer suite.
+- Windows CI syncs standalone `importers`, `ov`, and `newton-neural` and runs the standalone Cartpole smoke pairings.
+- The `*_kitless*` test files and internal `kitless` job, container, test-subset, and cache names remain until follow-up cleanup changes.
+- Linux package jobs in `.github/workflows/build.yaml` and every job in `.github/workflows/test-multi-gpu-pytest.yaml` run in the kit-less image, the default of the Docker CI actions, which `Build Base Docker Image` builds under the name repository ruleset `16056339` still requires. The cuRobo image, ARM CI, and the Docker license check stay on Isaac Sim; the license check, as the only x86 build of `Dockerfile.base`, also runs its image invariants. The default branch publishes only the `kitless` image; release branches publish both. Retiring public `base` / `kitless` image and Compose-profile naming is tracked as a separate follow-up change.
+
+Temporary minimal `if: false` stubs remain only for retired checks still listed in repository ruleset `16056339`:
+
+- `standalone demos (headless, Kit)` (`test-standalone-demos-kit` in `.github/workflows/build.yaml`)
+- `isaaclab_physx` (`test-isaaclab-isaacsim` in `.github/workflows/build.yaml`)
+- `rendering-correctness` (`test-rendering-correctness` in `.github/workflows/build.yaml`)
+- `Multi-GPU training smoke (Kit)` (`test-multi-gpu-smoke-kit` in `.github/workflows/test-multi-gpu-pytest.yaml`)
+
+Delete those stubs once their check names are removed from repository ruleset `16056339`.

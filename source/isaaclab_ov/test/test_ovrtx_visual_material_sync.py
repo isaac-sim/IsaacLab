@@ -21,12 +21,15 @@ pytestmark = [
     pytest.mark.ov,
 ]
 
+_HAS_LEGACY_BINDINGS = False
 if not _MISSING_MODULES:
+    from isaaclab_ov.renderers.ovrtx_compat import requires_ovstage
     from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer
     from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXRendererCfg
-    from ovrtx import DataAccess
 
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
+
+    _HAS_LEGACY_BINDINGS = not requires_ovstage()
 
 
 class _Completion:
@@ -122,15 +125,17 @@ class _PathRecorder:
 def _renderer(*, use_ovstage: bool = False):
     events: list[str] = []
     renderer = OVRTXRenderer.__new__(OVRTXRenderer)
-    renderer.backend = SimpleNamespace(render_products=set())
+    renderer.backend = SimpleNamespace(
+        render_products=set(), unrendered={}, cfg=SimpleNamespace(use_ovstage=use_ovstage)
+    )
     renderer.scene = renderer.backend
     renderer._initialized_scene = True
     renderer._needs_transform_initialization = False
-    renderer._use_ovstage = use_ovstage
     renderer.backend.renderer = _NativeRecorder(events)
     renderer._visual_material_writer_ref = None
     renderer.cfg = OVRTXRendererCfg()
-    renderer._camera_render_data = []
+    renderer._sim = SimpleNamespace(get_rendering_dt=lambda: 1.0 / 60.0)
+    renderer._camera_render_data = {}
     if use_ovstage:
         from isaaclab_ov.stage import OvstageBackend
 
@@ -153,7 +158,10 @@ def _batch(channel: str, input_names: tuple[str, ...], values: torch.Tensor) -> 
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+@pytest.mark.skipif(not _HAS_LEGACY_BINDINGS, reason="requires renderer-owned OVRTX bindings")
 def test_legacy_compiles_typed_bindings_and_publishes_selected_channels_zero_copy():
+    from ovrtx import DataAccess
+
     renderer, _events = _renderer()
     colors = torch.tensor([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]], device="cuda")
     roughness = torch.tensor([0.1, 0.9], device="cuda")
@@ -221,12 +229,12 @@ def test_ovstage_compiles_queries_and_publishes_selected_channel_zero_copy():
 )
 def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovstage, expected_events):
     renderer, events = _renderer(use_ovstage=use_ovstage)
-    renderer._camera_render_data = [
-        SimpleNamespace(render_product_path=path, ppisp_pipeline=None, warp_buffers={})
-        for path in ("/Render/Product0", "/Render/Product1")
-    ]
-    renderer.backend.render_products = {camera.render_product_path for camera in renderer._camera_render_data}
-    renderer._process_render_frame = lambda *args: None
+    paths = ("/Render/Product0", "/Render/Product1")
+    renderer._camera_render_data = {
+        path: SimpleNamespace(render_product_paths=(path,), warp_buffers={}, first_frame_error=None) for path in paths
+    }
+    renderer.backend.render_products = set(paths)
+    renderer._process_render_frames = lambda *args: None
 
     class Writer:
         def publish(self):
@@ -237,7 +245,7 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
 
     writer = Writer()
     renderer._visual_material_writer_ref = lambda: writer
-    renderer.render_batch(renderer._camera_render_data)
+    renderer.render_batch(paths)
 
     assert events == expected_events
 
@@ -248,7 +256,8 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
 )
 def test_ovstage_drain_does_not_mask_publish_or_floor_failure(failure, expected_events):
     renderer, events = _renderer(use_ovstage=True)
-    renderer._camera_render_data = [SimpleNamespace(render_product_path="/RenderCamera_0/Product", ppisp_pipeline=None)]
+    path = "/RenderCamera_0/Product"
+    renderer._camera_render_data = {path: SimpleNamespace(render_product_paths=(path,), first_frame_error=None)}
 
     class Writer:
         def publish(self):
@@ -269,13 +278,19 @@ def test_ovstage_drain_does_not_mask_publish_or_floor_failure(failure, expected_
 
     renderer.scene.stage.advance_write_floor = advance_write_floor
     with pytest.raises(ValueError, match=failure):
-        renderer.render(renderer._camera_render_data[0])
+        renderer.render(path)
 
     assert events == expected_events
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
-@pytest.mark.parametrize("use_ovstage", [False, True])
+@pytest.mark.parametrize(
+    "use_ovstage",
+    [
+        pytest.param(False, marks=pytest.mark.skipif(not _HAS_LEGACY_BINDINGS, reason="requires legacy bindings")),
+        True,
+    ],
+)
 def test_writer_close_drains_and_releases_compiled_addresses(use_ovstage):
     renderer, _events = _renderer(use_ovstage=use_ovstage)
     writer = renderer.visual_material_writer((_batch("roughness", ("roughness",), torch.zeros(1, device="cuda")),))

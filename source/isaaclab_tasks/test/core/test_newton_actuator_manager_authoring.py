@@ -11,18 +11,9 @@ authoring path we override the scene's robot actuators with a single
 explicit ``DCMotorCfg`` group covering all joints.
 """
 
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+
 from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg  # noqa: E402
-
-from isaaclab.actuators import DCMotorCfg  # noqa: E402
-from isaaclab.envs import ManagerBasedRLEnv  # noqa: E402
-from isaaclab.sim import SimulationCfg  # noqa: E402
-
-import isaaclab_tasks  # noqa: F401, E402
-from isaaclab_tasks.core.velocity.config.g1.flat_env_cfg import G1FlatEnvCfg  # noqa: E402
 
 _NEWTON_CFG = NewtonCfg(
     solver_cfg=MJWarpSolverCfg(
@@ -35,6 +26,15 @@ _NEWTON_CFG = NewtonCfg(
     num_substeps=1,
     debug_mode=False,
 )
+
+launch_test_simulation(cfg=_NEWTON_CFG)
+
+from isaaclab.actuators import DCMotorCfg  # noqa: E402
+from isaaclab.envs import ManagerBasedRLEnv  # noqa: E402
+from isaaclab.sim import SimulationCfg  # noqa: E402
+
+import isaaclab_tasks  # noqa: F401, E402
+from isaaclab_tasks.core.velocity.config.g1.flat_env_cfg import G1FlatEnvCfg  # noqa: E402
 
 
 def test_newton_actuators_present_for_g1_manager_env():

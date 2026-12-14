@@ -8,7 +8,7 @@
   .. autosummary::
 
     mdp
-    ui
+    reset
 
   .. rubric:: Classes
 

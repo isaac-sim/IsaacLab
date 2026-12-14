@@ -14,6 +14,7 @@ from isaaclab_newton.controllers.ik.newton_ik_objectives_cfg import (
 from isaaclab_newton.controllers.ik.newton_ik_solver_cfg import NewtonIKSolverCfg
 from isaaclab_newton.envs.mdp.actions.newton_ik_actions_cfg import NewtonInverseKinematicsActionCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonShapeCfg, VBDSolverCfg
+from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg
 from isaaclab_newton.sim.schemas import NewtonCollisionCfg
 
 import isaaclab.envs.mdp as base_mdp
@@ -25,8 +26,6 @@ from isaaclab.managers import EventTermCfg, ObservationGroupCfg, ObservationTerm
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.utils import configclass
 from isaaclab.visualizers import VisualizerCfg
-
-from isaaclab_contrib.coupling import CouplerEntryCfg, CouplerProxyCfg
 
 from . import mdp
 from .assets import (
@@ -193,7 +192,6 @@ class GB300SharpaInsertionEnvCfg(ManagerBasedEnvCfg):
                             ls_iterations=50,
                             integrator="implicitfast",
                             use_mujoco_contacts=False,
-                            update_data_interval=4,
                             nconmax=2048,
                             njmax=2048,
                         ),
@@ -205,7 +203,6 @@ class GB300SharpaInsertionEnvCfg(ManagerBasedEnvCfg):
                         include_static_shapes=True,
                         solver_cfg=VBDSolverCfg(
                             iterations=4,
-                            rigid_compliant_alm=True,
                             rigid_joint_angular_ke=10.0,
                             rigid_body_contact_buffer_size=1024,
                         ),

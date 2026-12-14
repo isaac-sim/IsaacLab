@@ -17,11 +17,6 @@ items from ``TODO_ray_caster_kernel_tests.md``:
 - Depth clipping ordering for ``MultiMeshRayCasterCamera``
 """
 
-from isaaclab.assets import AssetBaseCfg
-from isaaclab.test.utils import launch_test_simulation, resolve_test_sim_device
-
-launch_test_simulation(enable_cameras=True)
-
 import copy
 import math
 from typing import Any, cast
@@ -35,7 +30,7 @@ from pxr import UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
-from isaaclab.assets import Articulation, ArticulationCfg
+from isaaclab.assets import Articulation, ArticulationCfg, AssetBaseCfg
 from isaaclab.cloner import CloneCfg, ClonePlan, InclusionSet, PrototypeWorldTopology
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors.ray_caster import (
@@ -49,10 +44,14 @@ from isaaclab.sensors.ray_caster import (
 )
 from isaaclab.terrains.trimesh.utils import make_plane
 from isaaclab.terrains.utils import create_prim_from_mesh
+from isaaclab.test.utils import resolve_test_sim_device
 from isaaclab.utils import instantiate
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 _GROUND_PATH = "/World/Ground"
 _DT = 0.01
@@ -66,7 +65,9 @@ _DT = 0.01
 def _make_sim_and_ground():
     """Create a blank stage with a flat ground plane at z=0."""
     sim_utils.create_new_stage()
-    sim = sim_utils.SimulationContext(sim_utils.SimulationCfg(dt=_DT, device=resolve_test_sim_device()))
+    sim = sim_utils.SimulationContext(
+        sim_utils.SimulationCfg(dt=_DT, device=resolve_test_sim_device(), physics=OvPhysxCfg())
+    )
     mesh = make_plane(size=(100, 100), height=0.0, center_zero=True)
     create_prim_from_mesh(_GROUND_PATH, mesh)
     return sim
@@ -128,7 +129,7 @@ def test_rigid_body_view_path(sim_ground):
     cube_geom.CreateSizeAttr().Set(0.1)
     UsdPhysics.CollisionAPI.Apply(stage.GetPrimAtPath(cube_path))
 
-    sensor = RayCaster(_single_downward_ray_cfg(prim_path))
+    sensor = RayCaster(_single_downward_ray_cfg(prim_path), sim)
     sim.reset()
     sensor.update(_DT)
 
@@ -172,7 +173,8 @@ def test_polygon_mesh_hits_outer_surface(sim_ground):
             pattern_cfg=patterns.GridPatternCfg(resolution=1.0, size=(1.0, 3.0)),
             ray_alignment="world",
             max_distance=2.5,
-        )
+        ),
+        sim_ground,
     )
     sim_ground.reset()
     sensor.update(_DT)
@@ -234,7 +236,7 @@ def test_multi_mesh_camera_set_intrinsic_matrices(sim_ground_camera):
     """
     sim, camera_cfg = sim_ground_camera
 
-    camera = MultiMeshRayCasterCamera(cfg=camera_cfg)
+    camera = MultiMeshRayCasterCamera(cfg=camera_cfg, sim=sim)
     sim.reset()
 
     # Capture output with default intrinsics
@@ -284,7 +286,7 @@ def test_multi_mesh_camera_d2ip_and_d2c_independent(sim_ground_camera):
     joint_cfg.max_distance = 4.5  # camera is 5 m up, so some rays should be clipped
     joint_cfg.depth_clipping_behavior = "max"
     sim_utils.create_prim("/World/CameraJoint", "Xform")
-    cam_joint = MultiMeshRayCasterCamera(joint_cfg)
+    cam_joint = MultiMeshRayCasterCamera(joint_cfg, sim)
 
     d2ip_cfg = copy.deepcopy(base_cfg)
     d2ip_cfg.prim_path = "/World/CameraD2IP"
@@ -292,7 +294,7 @@ def test_multi_mesh_camera_d2ip_and_d2c_independent(sim_ground_camera):
     d2ip_cfg.max_distance = 4.5
     d2ip_cfg.depth_clipping_behavior = "max"
     sim_utils.create_prim("/World/CameraD2IP", "Xform")
-    cam_d2ip = MultiMeshRayCasterCamera(d2ip_cfg)
+    cam_d2ip = MultiMeshRayCasterCamera(d2ip_cfg, sim)
 
     d2c_cfg = copy.deepcopy(base_cfg)
     d2c_cfg.prim_path = "/World/CameraD2C"
@@ -300,7 +302,7 @@ def test_multi_mesh_camera_d2ip_and_d2c_independent(sim_ground_camera):
     d2c_cfg.max_distance = 4.5
     d2c_cfg.depth_clipping_behavior = "max"
     sim_utils.create_prim("/World/CameraD2C", "Xform")
-    cam_d2c = MultiMeshRayCasterCamera(d2c_cfg)
+    cam_d2c = MultiMeshRayCasterCamera(d2c_cfg, sim)
 
     sim.reset()
 
@@ -385,7 +387,7 @@ def test_multi_mesh_tracks_heterogeneous_links_from_clone_sources(sim_ground):
         pattern_cfg=patterns.GridPatternCfg(resolution=0.5, size=(0.5, 0.0), direction=(0.0, 0.0, -1.0)),
         ray_alignment="world",
     )
-    sensor = MultiMeshRayCaster(cfg)
+    sensor = MultiMeshRayCaster(cfg, sim)
     sim.reset()
     sensor.update(_DT, force_recompute=True)
 
@@ -404,24 +406,20 @@ def test_ray_caster_rejects_mounts_missing_from_environments(sim_ground, rigid_m
     scene_cfg = InteractiveSceneCfg(
         num_envs=4,
         env_spacing=2.0,
-        clone_cfg=CloneCfg(clone_combinations=[InclusionSet(assets=["frame_a", "frame_b"]), InclusionSet(assets=[])]),
+        clone_cfg=CloneCfg(clone_combinations=[InclusionSet(assets=["frame_a"]), InclusionSet(assets=[])]),
     )
-    for name in ("a", "b"):
-        setattr(
-            scene_cfg,
-            f"frame_{name}",
-            AssetBaseCfg(
-                prim_path=f"{{ENV_REGEX_NS}}/Frame{name.upper()}",
-                spawn=sim_utils.CuboidCfg(
-                    size=(0.1, 0.1, 0.1),
-                    rigid_props=sim_utils.UsdPhysicsRigidBodyCfg() if rigid_mount else None,
-                    mass_props=sim_utils.MassCfg(mass=1.0) if rigid_mount else None,
-                    collision_props=sim_utils.UsdPhysicsCollisionCfg() if rigid_mount else None,
-                ),
-            ),
-        )
-    scene_cfg.scanner = _single_downward_ray_cfg("{ENV_REGEX_NS}/Frame[AB]")
-    scene = instantiate(scene_cfg)
+    scene_cfg.frame_a = AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/FrameA",
+        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",) if not rigid_mount else None,
+        spawn=sim_utils.CuboidCfg(
+            size=(0.1, 0.1, 0.1),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg() if rigid_mount else None,
+            mass_props=sim_utils.MassCfg(mass=1.0) if rigid_mount else None,
+            collision_props=sim_utils.UsdPhysicsCollisionCfg() if rigid_mount else None,
+        ),
+    )
+    scene_cfg.scanner = _single_downward_ray_cfg("{ENV_REGEX_NS}/FrameA")
+    scene = instantiate(scene_cfg, sim_ground)
     with pytest.raises(RuntimeError, match="found 2 instances in 4 environments"):
         sim_ground.reset()
     assert not scene["scanner"].is_initialized
@@ -449,7 +447,7 @@ def test_multi_mesh_env_mask_preserves_masked_buffers(sim_ground):
         pattern_cfg=patterns.GridPatternCfg(resolution=1.0, size=(0.0, 0.0), direction=(0.0, 0.0, -1.0)),
         ray_alignment="world",
     )
-    sensor = MultiMeshRayCaster(cfg)
+    sensor = MultiMeshRayCaster(cfg, sim)
     sim.reset()
 
     # First update: populate buffers with real values
@@ -540,7 +538,7 @@ def test_update_mesh_transforms_non_identity_offset(sim_ground):
         pattern_cfg=patterns.GridPatternCfg(resolution=1.0, size=(0.0, 0.0), direction=(0.0, 0.0, -1.0)),
         ray_alignment="world",
     )
-    sensor = MultiMeshRayCaster(cfg)
+    sensor = MultiMeshRayCaster(cfg, sim)
     sim.reset()
     sensor.update(_DT, force_recompute=True)
 
@@ -582,17 +580,19 @@ def test_ray_casters_read_link_pose_after_joint_write(sim_ground):
             ),
             init_state=ArticulationCfg.InitialStateCfg(pos=(0.0, 0.0, 1.0)),
             actuators={"joint": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=0.0, damping=0.0)},
-        )
+        ),
+        sim,
     )
     # The standard and the multi-mesh ray casters read their mount pose through separate paths.
-    ray_caster = RayCaster(_single_downward_ray_cfg("/World/Robot/Arm"))
+    ray_caster = RayCaster(_single_downward_ray_cfg("/World/Robot/Arm"), sim)
     multi_mesh_ray_caster = MultiMeshRayCaster(
         MultiMeshRayCasterCfg(
             prim_path="/World/Robot/Arm",
             mesh_prim_paths=[_GROUND_PATH],
             pattern_cfg=patterns.GridPatternCfg(resolution=1.0, size=(0.0, 0.0), direction=(0.0, 0.0, -1.0)),
             ray_alignment="world",
-        )
+        ),
+        sim,
     )
     # A static scanner tracks the arm mesh with downward rays at x = -1 m and x = 1 m.
     sim_utils.create_prim("/World/Scanner", "Xform", translation=(0.0, 0.0, 3.0))
@@ -604,7 +604,8 @@ def test_ray_casters_read_link_pose_after_joint_write(sim_ground):
             ],
             pattern_cfg=patterns.GridPatternCfg(resolution=2.0, size=(2.0, 0.0), direction=(0.0, 0.0, -1.0)),
             ray_alignment="world",
-        )
+        ),
+        sim,
     )
     sim.reset()
     arm = robot.find_bodies("Arm")[0][0]

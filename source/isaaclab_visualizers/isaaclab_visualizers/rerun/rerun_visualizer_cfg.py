@@ -18,7 +18,12 @@ if TYPE_CHECKING:
 
 @configclass
 class RerunBackendCfg(VisualizerBackendCfg):
-    """Configuration for Rerun visualizer (web-based visualization)."""
+    """Configuration for Rerun visualizer (web-based visualization).
+
+    .. deprecated:: 3.1.0
+        The Rerun visualizer will be removed in Isaac Lab 3.2. Use
+        :class:`~isaaclab_visualizers.viser.ViserBackendCfg` instead.
+    """
 
     class_type: type[RerunVisualizer] | str = "{DIR}.rerun_visualizer:RerunVisualizer"
     """Visualizer implementation class."""
@@ -60,8 +65,8 @@ class RerunBackendCfg(VisualizerBackendCfg):
 
     When :attr:`~isaaclab.visualizers.VisualizerCfg.enable_live_plots` is ``True`` (the default),
     this is automatically forced to ``True`` so that scalar values accumulate as a time series in
-    the Rerun viewer.  Set to ``False`` explicitly to reduce memory usage when scalar history is
-    not needed, but note this will disable live plot curves.
+    the Rerun viewer.  To keep constant memory, also set :attr:`~isaaclab.visualizers.VisualizerCfg.enable_live_plots`
+    to ``False``, which disables live plot curves.
     """
 
     show_particles: bool = True
@@ -77,6 +82,8 @@ class RerunBackendCfg(VisualizerBackendCfg):
 @configclass
 class RerunVisualizerCfg(RerunBackendCfg, VisualizerCfg):
     """Deprecated combined configuration; use ``VisualizerCfg(backend=RerunBackendCfg())``.
+
+    Deprecated with the Rerun visualizer in 3.1 and removed with it in 3.2.
 
     Simulation launch translates this declaration before constructing visualizers.
     """

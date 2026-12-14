@@ -112,7 +112,7 @@ def test_wheel_builder_omits_integrations_without_published_wheels(
     assert any(dep.startswith("rl-games @ git+") for dep in source_project["optional-dependencies"]["rl-games"])
     assert any(dep.startswith("robomimic @ git+") for dep in source_project["optional-dependencies"]["mimic"])
 
-    # The published wheel cannot expose the RL-Games extra or reference either Git-only distribution.
+    # The published wheel cannot expose the Git-only extras or reference a Git-only distribution.
     assert "rl-games" not in generated_project["optional-dependencies"]
     generated_requirements = generated_project["dependencies"] + [
         dep for requirements in generated_project["optional-dependencies"].values() for dep in requirements
@@ -122,15 +122,15 @@ def test_wheel_builder_omits_integrations_without_published_wheels(
 
 
 def test_wheel_builder_keeps_explicit_extras_opt_in(source_checkout_root: Path, generated_wheel_project: dict):
-    """Isaac Sim, standalone importers, and PyTetWild ship only through their explicit root extras."""
+    """Optional importer and modeling dependencies require their explicit extras."""
     with (source_checkout_root / "pyproject.toml").open("rb") as f:
         root_optional = tomllib.load(f)["project"]["optional-dependencies"]
     generated_optional = generated_wheel_project["optional-dependencies"]
 
-    for extra in ("isaacsim", "importers", "tetrahedralization"):
+    for extra in ("importers", "tetrahedralization", "newton-neural"):
         assert generated_optional[extra] == root_optional[extra]
     dependency_names = {_requirement_name(dep) for dep in generated_wheel_project["dependencies"]}
-    assert not dependency_names & {"isaacsim", "isaacsim-asset-isolated", "tinyobjloader", "pytetwild"}
+    assert not dependency_names & {"isaacsim", "isaacsim-asset-isolated", "tinyobjloader", "pytetwild", "newton-neural"}
 
 
 def test_wheel_builder_expands_all_extra_into_concrete_requirements(generated_wheel_project: dict):
@@ -149,6 +149,7 @@ def test_wheel_builder_expands_all_extra_into_concrete_requirements(generated_wh
         "robomimic",
         "isaacteleop",
         "pytetwild",
+        "newton-neural",
         "moviepy",
         "leapp",
         "pytest",
@@ -160,7 +161,7 @@ def test_wheel_builder_core_pins_match_root_pyproject(source_checkout_root: Path
     """The bundled wheel must preserve the source checkout's physics and training dependencies."""
     with (source_checkout_root / "pyproject.toml").open("rb") as f:
         source_dependencies = tomllib.load(f)["project"]["dependencies"]
-    for package in ("newton", "rsl-rl-lib"):
+    for package in ("newton", "rsl-rl-lib-extras"):
         expected = [dep for dep in source_dependencies if _requirement_name(dep) == package]
         actual = [dep for dep in generated_wheel_project["dependencies"] if _requirement_name(dep) == package]
         assert len(expected) == 1
@@ -168,7 +169,7 @@ def test_wheel_builder_core_pins_match_root_pyproject(source_checkout_root: Path
 
     # RSL-RL is also exposed through its own ``rsl-rl`` extra.
     assert generated_wheel_project["optional-dependencies"]["rsl-rl"] == [
-        dep for dep in source_dependencies if _requirement_name(dep) == "rsl-rl-lib"
+        dep for dep in source_dependencies if _requirement_name(dep) == "rsl-rl-lib-extras"
     ]
 
 
@@ -193,7 +194,9 @@ def test_wheel_builder_preserves_registry_compatible_torch_requirements(
     ("requirement", "accepted"),
     [
         ("torch==2.11.0", True),
+        ("torch==2.11.0 ; sys_platform == 'linux'", True),
         ("torch @ https://download.pytorch.org/whl/cu130/torch.whl", False),
+        ("torch[cuda] @ https://download.pytorch.org/whl/cu130/torch.whl ; sys_platform == 'linux'", False),
     ],
 )
 def test_pypi_metadata_validator_rejects_direct_urls(

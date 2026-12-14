@@ -4,14 +4,14 @@ Non-RL manager-based environment with a Rizon 4s / Sharpa hand, two sockets,
 a spring-clip connector and a VBD cable. One end is fixed; the loose end starts
 physically grasped. The example inserts, releases, regrasps, presses the clip and
 extracts in one continuous simulation.
-NewtonGL shows one full-detail GB300 rack. Kit and Newton RTX compose the full
+NewtonGL shows one full-detail GB300 rack. Newton RTX composes the full
 data-center USD and eight foreground racks through USD-only scene cloning;
 this scenery adds no physics bodies or colliders. Cinematic overlays remain local.
 
 ```bash
 uv run isaaclab example sharpa-rj45
-uv run --extra ovrtx isaaclab example sharpa-rj45 --viz newton_rtx
-uv run --extra isaacsim --extra video isaaclab example sharpa-rj45 --viz kit --video
+uv run --extra ovrtx isaaclab example sharpa-rj45 --viz newton
+uv run --extra video isaaclab example sharpa-rj45 --video
 ```
 
 The example supplies absolute palm/finger targets through Isaac Lab's Newton IK

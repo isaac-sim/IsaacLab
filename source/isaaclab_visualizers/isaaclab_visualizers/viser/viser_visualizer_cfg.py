@@ -46,7 +46,8 @@ class ViserBackendCfg(VisualizerBackendCfg):
     open_browser: bool = False
     """Whether to attempt opening the viser web viewer URL in a browser.
 
-    The viewer URL is always logged during initialization. Set this to ``True`` to auto-launch it.
+    The viewer URL is logged during initialization when :attr:`verbose` is ``True``. Set this to ``True`` to
+    auto-launch it.
     """
 
     verbose: bool = True
@@ -64,6 +65,13 @@ class ViserBackendCfg(VisualizerBackendCfg):
     Defaults to ``True`` so particle simulations (granular, cloth, soft-body) are
     visible on startup.  Can also be toggled at runtime via the Visualization Markers
     panel in the Viser sidebar.
+    """
+
+    show_lidar_hits: bool = False
+    """Copy lidar hits to the viewer and draw them.
+
+    Off by default. A dense scan is expensive to move to the host and upload every visualizer step.
+    Viser exposes a runtime checkbox.
     """
 
 

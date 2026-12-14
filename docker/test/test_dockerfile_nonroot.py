@@ -57,10 +57,13 @@ def test_curobo_compiler_matches_torch_without_replacing_runtime_libraries():
     with (REPO_ROOT / "uv.lock").open("rb") as file:
         torch_versions = {package["version"] for package in tomllib.load(file)["package"] if package["name"] == "torch"}
 
-    toolkit = re.search(r"\bcuda-toolkit-(\d+)-(\d+)\b", text)
+    toolkit = re.search(
+        r"^FROM nvidia/cuda:(\d+)\.(\d+)\.\d+-devel-\S+@sha256:[0-9a-f]{64} AS cuda$", text, re.MULTILINE
+    )
     assert toolkit is not None
     major, minor = toolkit.groups()
     assert {version.partition("+cu")[2] for version in torch_versions} == {f"{major}{minor}"}
+    assert f"COPY --from=cuda /usr/local/cuda-{major}.{minor}/ /usr/local/cuda-{major}.{minor}/" in text
     assert f"ENV CUDA_HOME=/usr/local/cuda-{major}.{minor}" in text
     assert "ENV PATH=${CUDA_HOME}/bin:${PATH}" in text
     # System CUDA libraries must not replace Kit's libraries or shadow the locked wheels.
@@ -101,15 +104,6 @@ def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_
         assert f"COPY {required} {required}" in dockerfile_text or "COPY . ." in dockerfile_text, (
             f"{required} must be copied into the kit-less image"
         )
-
-
-def test_container_test_runner_only_links_an_actual_isaac_sim_runtime():
-    """Cache mount points under /isaac-sim must not masquerade as an Isaac Sim installation."""
-    runner_text = (REPO_ROOT / ".github/actions/run-tests/run_tests.sh").read_text(encoding="utf-8")
-    guarded_link = re.compile(r"if \[ -x /isaac-sim/python\.sh \]; then\s+ln -s /isaac-sim _isaac_sim;?\s+fi")
-
-    assert guarded_link.search(runner_text)
-    assert runner_text.count("ln -s /isaac-sim _isaac_sim") == 1
 
 
 NONROOT_VOLUME_DOCKERFILES = {

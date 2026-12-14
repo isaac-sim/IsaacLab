@@ -16,10 +16,9 @@
 # 1-docker N-shard rationale: ONE container hosts all shards (each pinned to its
 # own non-default cuda:N via ISAACLAB_TEST_DEVICES, pulling from the shared
 # queue). Collapsing the previous N-container layout into one
-# removes cross-container races on the workspace mount (``_isaac_sim`` symlink,
-# ``/mgpu`` queue, ``/dev/dri`` cap-add) and ~30s of docker init per shard, at
-# the cost of sharing /isaac-sim writable subtrees; per-shard HOME (under /tmp,
-# set in the shard runner) keeps user-level caches isolated.
+# removes cross-container races on the workspace mount (``/mgpu`` queue,
+# ``/dev/dri`` cap-add) and ~30s of docker init per shard; per-shard HOME (under
+# /tmp, set in the shard runner) keeps user-level caches isolated.
 #
 # Scaling: shard count is derived inside the container from ``nvidia-smi -L``
 # (truth — torch.cuda.device_count() under-counts MIG slices on the same parent
@@ -31,13 +30,6 @@ set +e  # keep going on errors so the reconciler below always runs and reports
 host_uid="$(id -u)"
 host_gid="$(id -g)"
 host_user="$(id -un)"
-# ``/isaac-sim`` is the Kit install root inside the container; pytest
-# project-environment invocations resolve the bundled Python as
-# ``./_isaac_sim/python.sh``. Mounting the workspace at ``/workspace/isaaclab``
-# brings the host's CWD into the container, so we plant a host-side symlink
-# whose target resolves only inside the container. Single creator (this step)
-# — no concurrent creators.
-rm -f _isaac_sim && ln -s /isaac-sim _isaac_sim
 
 # unique per-run temp dir (RUNNER_TEMP if set, else /tmp; XXXXXX -> random suffix)
 runtime_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mgpu-runtime.XXXXXX")"
@@ -100,6 +92,7 @@ fi
 docker run --rm --gpus all --network=host \
   --entrypoint bash \
   --user "${host_uid}:${host_gid}" \
+  --group-add 1000 \
   --name "isaac-lab-mgpu-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
   -v "$PWD:/workspace/isaaclab:rw" \
   --tmpfs /workspace/isaaclab/.git \
@@ -107,17 +100,11 @@ docker run --rm --gpus all --network=host \
   -v "$logs_dir:/shard-logs:rw" \
   -e USER="${host_user}" \
   -e LOGNAME="${host_user}" \
-  -e OMNI_KIT_ACCEPT_EULA=yes \
-  -e ACCEPT_EULA=Y \
-  -e OMNI_KIT_DISABLE_CUP=1 \
-  -e ISAAC_SIM_HEADLESS=1 \
-  -e ISAAC_SIM_LOW_MEMORY=1 \
   -e PYTHONUNBUFFERED=1 \
   -e PYTHONIOENCODING=utf-8 \
   -e ISAACLAB_TEST_QUEUE=/mgpu \
   -e TEST_INCLUDE_FILES="$INCLUDE_FILES" \
   -e TEST_JOBS="${TEST_JOBS:-}" \
-  -e ISAACLAB_FABRIC_USE_GPU_INTEROP=0 \
   -e HOME=/tmp/mgpu-base-home \
   -e PYTHONUSERBASE=/tmp/mgpu-pyuserbase \
   "${cvd_args[@]}" \

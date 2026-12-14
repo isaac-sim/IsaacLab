@@ -31,6 +31,7 @@ from .contact_sensor_kernels import (
 
 if TYPE_CHECKING:
     from isaaclab.sensors.contact_sensor.contact_sensor_cfg import ContactSensorCfg as BaseContactSensorCfg
+    from isaaclab.sim import SimulationContext
 
     from .contact_sensor_cfg import ContactSensorCfg
 
@@ -57,11 +58,12 @@ class ContactSensor(BaseContactSensor):
     cfg: ContactSensorCfg
     """The configuration parameters."""
 
-    def __init__(self, cfg: BaseContactSensorCfg | ContactSensorCfg):
+    def __init__(self, cfg: BaseContactSensorCfg | ContactSensorCfg, sim: SimulationContext):
         """Initializes the contact sensor object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
         from isaaclab.sensors.contact_sensor.contact_sensor_cfg import ContactSensorCfg as BaseContactSensorCfg
 
@@ -74,7 +76,7 @@ class ContactSensor(BaseContactSensor):
         else:
             raise TypeError(f"Invalid config: {cfg}")
 
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         # Create empty variables for storing output data
         self._data: ContactSensorData = ContactSensorData()
@@ -343,14 +345,12 @@ class ContactSensor(BaseContactSensor):
 
         # Assume homogeneous envs, i.e. all envs have the same number of sensors
         # Only get the names for the first env. Expected structure: /World/envs/env_.*/...
-        body_labels = self._get_model_labels("body")
-        shape_labels = self._get_model_labels("shape")
-
+        model = self._backend_manager.backend.model
         s_kind = self.contact_view.sensing_type
         if s_kind == "body":
-            s_labels = body_labels
+            s_labels = model.body_label
         elif s_kind == "shape":
-            s_labels = shape_labels
+            s_labels = model.shape_label
         else:
             raise RuntimeError(f"Unexpected Newton sensing_type {s_kind!r}; expected 'body' or 'shape'.")
         self._sensor_names = [s_labels[i].split("/")[-1] for i in self.contact_view.sensing_indices]
@@ -365,9 +365,9 @@ class ContactSensor(BaseContactSensor):
             self._filter_object_names = []
         else:
             if c_kind == "body":
-                c_labels = body_labels
+                c_labels = model.body_label
             elif c_kind == "shape":
-                c_labels = shape_labels
+                c_labels = model.shape_label
             else:
                 raise RuntimeError(f"Unexpected Newton counterpart_type {c_kind!r}; expected 'body' or 'shape'.")
             # Envs are homogeneous: every sensor row sees the same counterpart list. Take row 0.
@@ -441,6 +441,7 @@ class ContactSensor(BaseContactSensor):
             f" track_contact_points: {self._track_contact_points}, track_air_time: {self.cfg.track_air_time},"
             f" track_pose: {self.cfg.track_pose}, device: {self._device}"
         )
+        self._data._body_names = self.sensor_names
         self._data.create_buffers(
             self._num_envs,
             self._num_sensors,
@@ -453,18 +454,6 @@ class ContactSensor(BaseContactSensor):
             track_contact_points=self._track_contact_points,
             track_friction_forces=self.cfg.track_friction_forces,
         )
-
-    def _get_model_labels(self, kind: str) -> list[str]:
-        """Return Newton model labels in a version-compatible way."""
-        model = self._backend_manager.backend.model
-        primary = f"{kind}_label"
-        fallback = f"{kind}_key"
-        labels = getattr(model, primary, None)
-        if labels is None:
-            labels = getattr(model, fallback, None)
-        if labels is None:
-            raise RuntimeError(f"Newton model does not expose '{primary}' or '{fallback}'.")
-        return list(labels)
 
     def _update_buffers_impl(self, env_mask: wp.array):
         """Fills the buffers of the sensor data.
@@ -501,7 +490,7 @@ class ContactSensor(BaseContactSensor):
         # Update history and air/contact time tracking
         wp.launch(
             update_contact_sensor_kernel,
-            dim=(self._num_envs, self._num_sensors),
+            dim=(self._num_envs, self._num_sensors, max(self._num_filter_objects, 1)),
             inputs=[
                 self._history_length,
                 self._num_filter_objects,
@@ -527,14 +516,6 @@ class ContactSensor(BaseContactSensor):
             ],
             device=self._device,
         )
-
-        # FIXME: Re-enable this when we have a non-physx rigid body view?
-        # (tracked in https://github.com/newton-physics/newton/issues/1489)
-        # obtain the pose of the sensor origin
-        # if self.cfg.track_pose:
-        #    pose = self.body_physx_view.get_transforms().view(-1, self._num_sensors, 7)[env_ids]
-        #    pose[..., 3:] = convert_quat(pose[..., 3:], to="wxyz")
-        #    self._data.pos_w[env_ids], self._data.quat_w[env_ids] = pose.split([3, 4], dim=-1)
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         if debug_vis:

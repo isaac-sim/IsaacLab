@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Script to replay demonstrations with Isaac Lab environments."""
+"""Script to roll out a GR00T policy in the locomanipulation SDG environment."""
 
 from __future__ import annotations
 
@@ -413,7 +413,6 @@ if __name__ == "__main__":
             from policy import Policy
 
             policy = Policy(model_path=args_cli.model_path, embodiment_tag=args_cli.embodiment_tag)
-        env_cfg.sim.device = args_cli.device
         # Drop the SDG output-data recorder term: it pulls env._locomanipulation_sdg_output_data,
         # which is only populated by the data-generation state machine, not during policy rollout.
         env_cfg.recorders = ActionStateRecorderManagerCfg()

@@ -15,15 +15,16 @@ __all__ = [
     "HapticFeedbackReceiver",
     "IsaacTeleopCfg",
     "IsaacTeleopDevice",
+    "OvLibrariesXrCameraFeedCfg",
+    "OvLibrariesXrCfg",
+    "OvLibrariesXrDesktopMirrorCfg",
     "SupportsControlEvents",
     "SystemCheckItem",
     "SystemCheckResult",
     "TELEOP_CONTROL_CHANNEL_UUID",
     "XrCameraFeedCfg",
     "XrCameraFeedLayoutCfg",
-    "XrCameraFeedSession",
     "XrAnchorRotationMode",
-    "XrAnchorSynchronizer",
     "XrCfg",
     "create_haptic_feedback_driver",
     "check_system_requirements",
@@ -39,11 +40,14 @@ __all__ = [
     "se3_spacemouse_teleop_cfg",
 ]
 
-from .camera_feed import XrCameraFeedSession
 from .control_events import TELEOP_CONTROL_CHANNEL_UUID, ControlEvents, SupportsControlEvents, poll_control_events
 from .device_pipelines import (
-    se2_gamepad_teleop_cfg, se2_keyboard_teleop_cfg, se2_spacemouse_teleop_cfg,
-    se3_gamepad_teleop_cfg, se3_keyboard_teleop_cfg, se3_spacemouse_teleop_cfg,
+    se2_gamepad_teleop_cfg,
+    se2_keyboard_teleop_cfg,
+    se2_spacemouse_teleop_cfg,
+    se3_gamepad_teleop_cfg,
+    se3_keyboard_teleop_cfg,
+    se3_spacemouse_teleop_cfg,
 )
 from .haptic_feedback import (
     ControllerHapticFeedbackCfg,
@@ -62,7 +66,10 @@ from .isaac_teleop_cfg import (
     XrCameraFeedLayoutCfg,
 )
 from .isaac_teleop_device import IsaacTeleopDevice, create_isaac_teleop_device
+
+from .ov_libraries_xr import OvLibrariesXrSession  # noqa: F401
+from .ovxr_cfg import OvLibrariesXrCameraFeedCfg, OvLibrariesXrCfg, OvLibrariesXrDesktopMirrorCfg
+from .ovxr_renderer import OvxrRendererCfg  # noqa: F401
 from .session_lifecycle import cloudxr_eula_accepted
 from .system_check import SystemCheckItem, SystemCheckResult, check_system_requirements
-from .xr_anchor_utils import XrAnchorSynchronizer
 from .xr_cfg import XrAnchorRotationMode, XrCfg, remove_camera_configs

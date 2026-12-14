@@ -8,6 +8,7 @@
 import json
 import os
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -170,6 +171,14 @@ def test_benchmark_collects_metadata_measurements_and_writes_json(tmp_path):
         output_path=str(output_path),
         use_recorders=False,
         output_prefix="test",
+        workflow_metadata={
+            "metadata": [
+                {
+                    "name": "camera_resolutions",
+                    "data": {"env.scene.tiled_camera": {"width": 64, "height": 48}},
+                }
+            ]
+        },
     )
 
     benchmark.add_measurement(
@@ -189,9 +198,142 @@ def test_benchmark_collects_metadata_measurements_and_writes_json(tmp_path):
     assert benchmark.benchmark_name == "my_workflow"
     assert data["benchmark_info"]["workflow_name"] == "my_workflow"
     assert "timestamp" in data["benchmark_info"]
+    assert data["benchmark_info"]["camera_resolutions"] == {"env.scene.tiled_camera": {"width": 64, "height": 48}}
     assert data["runtime"]["metric1"] == 10.0
     assert data["runtime"]["metric2"] == 20.0
     assert data["runtime"]["custom"] == "value"
+
+
+@pytest.mark.parametrize(
+    "case, expected_error",
+    [
+        ("matching", None),
+        ("mismatched_depth", "configured 64x48, actual 48x64"),
+        ("missing_output", "configured image output is missing"),
+        ("empty_outputs", "no image output buffers"),
+        ("malformed", "expected a nonempty NHWC image buffer"),
+        ("missing_camera", "expected one live camera, found 0"),
+        ("uninitialized", "camera is not initialized"),
+        ("direct", None),
+        ("shared_mount", None),
+        ("nested_camera", None),
+    ],
+)
+def test_camera_output_validation_writes_actual_sizes_before_failing(tmp_path, case, expected_error):
+    """KPI files must retain measured buffer sizes even when validation rejects a run."""
+    import torch
+
+    from isaaclab.benchmark.schema import CameraResolution
+    from isaaclab.cloner.cloner_cfg import expand_env_regex_ns
+    from isaaclab.sensors import CameraCfg
+
+    class CachedCamera(SimpleNamespace):
+        @property
+        def data(self):
+            pytest.fail("Camera validation must not trigger lazy sensor updates")
+
+    camera_cfg = CameraCfg(
+        prim_path="{ENV_REGEX_NS}/Camera",
+        spawn=None,
+        width=64,
+        height=48,
+        data_types=["rgb", "distance_to_image_plane"],
+    )
+    # Only shape metadata matters. The cached buffers deliberately disagree with
+    # cfg/image_shape in the mismatch case, so echoing configuration cannot pass.
+    rgb = torch.empty((2, 48, 64, 4), dtype=torch.uint8)[..., :3]
+    depth = torch.empty((2, 48, 64, 1))
+    sensor = CachedCamera()
+    sensor.cfg = camera_cfg.copy()
+    sensor.cfg.prim_path = expand_env_regex_ns(camera_cfg.prim_path)
+    sensor.is_initialized = case != "uninitialized"
+    sensor._data = SimpleNamespace(image_shape=(48, 64), output={"rgb": rgb, "distance_to_image_plane": depth})
+    if case == "matching":
+        import warp as wp
+
+        from isaaclab.utils.warp import ProxyArray
+
+        sensor._data.output["distance_to_image_plane"] = ProxyArray(wp.empty((2, 48, 64, 1), device="cpu"))
+    elif case == "mismatched_depth":
+        sensor._data.output["distance_to_image_plane"] = torch.empty((2, 64, 48, 1))
+    elif case == "missing_output":
+        del sensor._data.output["distance_to_image_plane"]
+    elif case == "empty_outputs":
+        sensor._data.output.clear()
+    elif case == "malformed":
+        sensor._data.output["distance_to_image_plane"] = torch.empty((2, 48, 64))
+
+    # Direct workflows may use a different private attribute name; identify the
+    # camera by its prim path, not a guessed attribute name.
+    direct = case == "direct"
+    path = "env.camera" if direct else "env.scene.camera"
+    env_cfg = (
+        SimpleNamespace(camera=camera_cfg) if direct else SimpleNamespace(scene=SimpleNamespace(camera=camera_cfg))
+    )
+    env = SimpleNamespace(cfg=env_cfg, scene=SimpleNamespace(sensors={}))
+    if case == "nested_camera":
+        path = "env.scene.tactile.camera_cfg"
+        env_cfg.scene = SimpleNamespace(tactile=SimpleNamespace(camera_cfg=camera_cfg))
+        env.scene.sensors["tactile"] = SimpleNamespace(cfg=env_cfg.scene.tactile, _camera_sensor=sensor)
+    elif direct:
+        env._camera = sensor
+    elif case != "missing_camera":
+        env.scene.sensors["camera"] = sensor
+        env._camera_alias = sensor
+        if case == "shared_mount":
+            env.scene.sensors["other"] = CachedCamera(cfg=sensor.cfg.copy(), is_initialized=False)
+    wrapped_env = SimpleNamespace(unwrapped=env)
+    bundle = _minimal_runtime_bundle()
+    bundle = replace(
+        bundle,
+        run=replace(
+            bundle.run,
+            config=replace(
+                bundle.run.config,
+                camera_resolutions={path: CameraResolution(width=64, height=48)},
+            ),
+        ),
+    )
+    benchmark = BaseIsaacLabBenchmark(
+        benchmark_name="camera_validation",
+        formatter_type="schema,omniperf",
+        output_path=str(tmp_path),
+        use_recorders=False,
+        output_prefix="camera",
+    )
+    bundle = benchmark.attach_bundle(bundle, camera_env=wrapped_env)
+    if expected_error is None:
+        benchmark.finalize()
+    else:
+        with pytest.raises(ValueError, match=expected_error):
+            benchmark.finalize()
+
+    schema = json.loads(next(tmp_path.glob("*_schema.json")).read_text())
+    kpi = json.loads(next(tmp_path.glob("*_omniperf.json")).read_text())
+    validation = schema["camera_resolution_validation"]
+    assert schema["run"]["config"]["camera_resolutions"][path] == {"width": 64, "height": 48}
+    assert schema["run"]["status"] == ("completed" if expected_error is None else "crashed")
+    assert kpi["benchmark_info"]["camera_resolution_validation"]["passed"] == (expected_error is None)
+    assert kpi["benchmark_info"]["camera_output_resolutions"] == validation["outputs"]
+    assert kpi["benchmark_info"]["camera_resolution_validation"]["errors"] == validation["errors"]
+    if case not in ("missing_camera", "uninitialized", "empty_outputs"):
+        assert validation["outputs"][path]["rgb"] == {"width": 64, "height": 48}
+    if case == "mismatched_depth":
+        assert validation["outputs"][path]["distance_to_image_plane"] == {"width": 48, "height": 64}
+
+
+def test_camera_output_validation_without_cameras(tmp_path):
+    """Camera-free tasks need neither sensor imports nor a live camera scene."""
+    benchmark = BaseIsaacLabBenchmark(
+        benchmark_name="no_cameras",
+        formatter_type="schema",
+        output_path=str(tmp_path),
+        use_recorders=False,
+    )
+    bundle = benchmark.attach_bundle(_minimal_runtime_bundle(), camera_env=SimpleNamespace())
+    benchmark.finalize()
+    assert bundle.camera_resolution_validation.outputs == {}
+    assert bundle.camera_resolution_validation.errors == []
 
 
 def test_benchmark_updates_recorders_and_cleans_up(tmp_path):

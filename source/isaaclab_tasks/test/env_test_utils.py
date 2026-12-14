@@ -13,12 +13,12 @@ import pytest
 import torch
 
 import isaaclab.sim as sim_utils
+from isaaclab.app import validate_launch
 from isaaclab.app.settings_manager import get_settings_manager
 from isaaclab.envs.mdp.actions.actions_cfg import OperationalSpaceControllerActionCfg
 from isaaclab.envs.utils.spaces import sample_space
 from isaaclab.physics import PhysicsCfg
 from isaaclab.sim import SimulationContext
-from isaaclab.utils.version import get_isaac_sim_version
 
 from isaaclab_tasks.utils.hydra import collect_presets, resolve_presets
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry, parse_env_cfg
@@ -251,10 +251,6 @@ def _run_environments(
             If None, uses the environment's default physics.
     """
 
-    # skip test if stage in memory is not supported
-    if create_stage_in_memory and get_isaac_sim_version().major < 5:
-        pytest.skip("Stage in memory is not supported in this version of Isaac Sim")
-
     # skip these environments as they cannot be run with 32 environments within reasonable VRAM
     if num_envs == 32 and task_name in [
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Blueprint",
@@ -320,7 +316,15 @@ def _check_random_actions(
             env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs)
         reset_event = getattr(env_cfg.events, "reset_strategies", None)
         if reset_event is not None and "state_table_size" in reset_event.params:
-            reset_event.params["state_table_size"] = min(32, reset_event.params["state_table_size"])
+            table_size = min(32, reset_event.params["state_table_size"])
+            if "variant_context" in reset_event.params:
+                variants = getattr(env_cfg.events, reset_event.params["variant_context"]).params["variant_names"]
+                choice = reset_event.params["reset_term"].params["terms"][reset_event.params["state_tag_term"]]
+                table_size = max(table_size, len(variants) * len(choice.params["terms"]))
+            reset_event.params["state_table_size"] = table_size
+            if task_name == "IsaacContrib-NIST-Franka":
+                # Exercise every label/variant reset path; small runs have too few settled poses to screen them all.
+                reset_event.params["acceptance_conditions"] = {}
         # set config args
         env_cfg.sim.create_stage_in_memory = create_stage_in_memory
 
@@ -339,6 +343,8 @@ def _check_random_actions(
         # ValueError. Consider filtering invalid combinations in setup_environment() rather than
         # forgiving them at runtime. See PR #5097 commit fb2c74a3862 for a workaround that caught
         # the error and called pytest.skip().
+        # Direct construction needs the same runtime resolution as the normal launcher before scene cloning.
+        validate_launch(env_cfg, {"visualizer": []})
         env = gym.make(task_name, cfg=env_cfg)
 
         # disable control on stop

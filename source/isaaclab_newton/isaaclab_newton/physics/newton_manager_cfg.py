@@ -8,12 +8,15 @@
 from __future__ import annotations
 
 import logging
+import warnings
 from typing import TYPE_CHECKING, Literal
 
 from isaaclab.physics import PhysicsCfg
 from isaaclab.utils import configclass
 
 from isaaclab_newton.physics.newton_collision_cfg import NewtonCollisionPipelineCfg
+
+from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg
 
 if TYPE_CHECKING:
     from isaaclab_newton.physics import NewtonManager, NewtonSolver
@@ -33,7 +36,7 @@ class NewtonSolverCfg:
     """
 
     class_type: type[NewtonSolver] | str = "{DIR}.newton_solver:NewtonSolver"
-    """Solver class whose class methods build and drive Newton's solver, e.g. ``class_type.build(cfg, model, mode)``."""
+    """Solver class that builds and drives Newton's solver, e.g. ``instantiate(cfg, model, mode).step(...)``."""
 
     solver_type: str = "None"
     """Solver type metadata (deprecated).
@@ -124,21 +127,36 @@ class NewtonCfg(PhysicsCfg):
     class_type: type[NewtonManager] | str = "{DIR}.newton_manager:NewtonManager"
     """Manager class, constructed by SimulationContext as ``instantiate(cfg)``."""
 
+    mesh_variant_source_root: str = "/World/IsaacLabPrototypes"
+
     num_substeps: int = 1
     """Number of substeps to use for the solver."""
 
     collision_decimation: int = 0
     """Re-collide every N solver substeps within a physics tick (``0`` = once per tick)."""
 
+    monitors: list[NewtonMonitorCfg] = []
+    """Solver measurements, constructed before capture and recreated on a hard reset."""
+
     debug_mode: bool = False
-    """Whether to enable debug mode for the solver."""
+    """Deprecated. Validation translates ``True`` into a warning MJWarp overflow monitor when :attr:`monitors` is
+    empty and the solver is MJWarp on the GPU; other solvers get no monitors."""
 
     use_cuda_graph: bool = True
-    """Whether to use CUDA graphing when simulating.
+    """Whether to replay the physics step from a captured Warp graph.
 
     Graphs are captured immediately after the first eager physics step, after reset and decimation
-    setup. Capture does not advance physics. Kit/RTX uses a nonblocking stream with relaxed
-    capture mode; kitless simulation uses Warp's standard capture mode.
+    setup. Capture does not advance physics. CUDA capture uses a nonblocking stream and
+    thread-local capture mode.
+
+    On the CPU, Warp's CPU graph capture records the step and removes Python launch overhead. A solver
+    whose :meth:`~isaaclab_newton.physics.NewtonSolver.supports_capture` returns False steps eagerly.
+
+    Step callbacks registered on the manager are recorded into the captured step, so they must be
+    graph-safe: fixed array shapes and no host branching on device data. On the CPU they must also
+    issue only Warp work on contiguous arrays: Warp's CPU capture does not record torch operations,
+    host reads or :meth:`warp.Mesh.refit`, which then run once at capture time instead of on every
+    step. Set this to False to step such callbacks eagerly.
 
     If set to False, the simulation performance will be severely degraded.
     """
@@ -157,10 +175,10 @@ class NewtonCfg(PhysicsCfg):
        overhead therefore grow with contact capacity. Enable this mode only
        when its reproducibility guarantee is required.
 
-    MJWarp on the GPU (built with its sensor stage disabled), XPBD, and
-    Featherstone support this setting. Newton raises an error during solver
-    initialization for unsupported solvers rather than silently running them
-    without the requested guarantee.
+    XPBD and Featherstone support both guarantees; MJWarp on the GPU (built with
+    its sensor stage disabled) and Steel support only ``"run_to_run"``. Newton
+    raises an error during solver initialization when the solver cannot honor
+    the requested mode rather than silently running it without the guarantee.
     """
 
     solver_cfg: NewtonSolverCfg | None = None
@@ -179,10 +197,10 @@ class NewtonCfg(PhysicsCfg):
     The pipeline is active when the solver delegates collision detection to Newton:
 
     - :class:`MJWarpSolverCfg` with ``use_mujoco_contacts=False``,
-    - :class:`KaminoPADMMSolverCfg` or :class:`KaminoDVISolverCfg` with
-      ``use_collision_detector=False``,
+    - :class:`KaminoPADMMSolverCfg` or :class:`KaminoSCCSolverCfg` (always),
     - :class:`XPBDSolverCfg` (always),
     - :class:`VBDSolverCfg` (always),
+    - :class:`SteelSolverCfg` (always),
     - :class:`FeatherstoneSolverCfg` (always).
 
     :class:`~isaaclab_newton.physics.MPMSolverCfg` does not use this pipeline;
@@ -193,9 +211,8 @@ class NewtonCfg(PhysicsCfg):
     parameters such as broad phase algorithm, contact limits, or hydroelastic mode.
 
     .. note::
-        Setting this while ``MJWarpSolverCfg.use_mujoco_contacts=True`` raises
-        :class:`ValueError`.  When a Kamino solver config has ``use_collision_detector=True``,
-        the field is ignored because Kamino's internal detector handles contacts.
+        Setting this while ``MJWarpSolverCfg.use_mujoco_contacts=True`` raises :class:`ValueError`
+        because MuJoCo's internal detector handles contacts.
     """
 
     default_shape_cfg: NewtonShapeCfg = NewtonShapeCfg()
@@ -213,6 +230,15 @@ class NewtonCfg(PhysicsCfg):
     camera sensor is active, so headless training does not pay the USD parse time and
     memory for shapes nothing draws. Set to ``True`` to always import it, which is
     needed when a ray-cast sensor must hit geometry that carries no collider.
+    """
+
+    sdf_mesh_reduction: float | None = None
+    """Target fraction of triangles removed from SDF collision meshes during source import.
+
+    ``None`` preserves authored collision geometry. A value in ``[0, 1)`` enables Newton's quadratic
+    mesh reduction before replication and SDF generation. Only colliding meshes with authored SDF
+    resolution or voxel-size settings are affected; visual geometry, other colliders and body inertia
+    are preserved. Each imported source is cooked once and its instances share the result.
     """
 
     bvh_constructor_geometry: Literal["lbvh", "sah", "cubql"] = "cubql"
@@ -248,6 +274,8 @@ class NewtonCfg(PhysicsCfg):
     """
 
     def __post_init__(self):
+        if self.sdf_mesh_reduction is not None and not 0 <= self.sdf_mesh_reduction < 1:
+            raise ValueError("NewtonCfg.sdf_mesh_reduction must be in [0, 1), or None.")
         if self.class_type is None:
             raise ValueError("NewtonCfg.class_type must select a NewtonManager class; omit it for the default.")
         if self.deterministic_mode not in ("not_guaranteed", "run_to_run", "gpu_to_gpu"):
@@ -268,3 +296,17 @@ class NewtonCfg(PhysicsCfg):
                 self.collision_decimation,
                 self.num_substeps,
             )
+
+    def validate_config(self) -> None:
+        """Translate the deprecated :attr:`debug_mode` and check that the solver produces each monitor's data."""
+        from .mjwarp_solver_cfg import MJWarpSolverCfg
+
+        mjwarp_gpu = isinstance(self.solver_cfg, MJWarpSolverCfg) and not self.solver_cfg.use_mujoco_cpu
+        if self.debug_mode:
+            warnings.warn(
+                "NewtonCfg.debug_mode is deprecated; configure NewtonCfg.monitors instead.", FutureWarning, stacklevel=2
+            )
+            if mjwarp_gpu and not self.monitors:
+                self.monitors = [MJWarpOverflowMonitorCfg()]
+        if not mjwarp_gpu and any(isinstance(cfg, MJWarpOverflowMonitorCfg) for cfg in self.monitors):
+            raise ValueError("MJWarp monitors require MJWarpSolverCfg with use_mujoco_cpu=False.")

@@ -14,7 +14,7 @@ display-only: they carry no physics and do not affect the simulation.
 For plain points, lines, and splines, Isaac Sim's own :mod:`isaacsim.util.debug_draw` extension
 is lighter-weight. Use ``VisualizationMarkers`` when you need more complex shapes.
 
-Markers are supported on Kit, Newton GL, Rerun, and Viser, but not yet on Newton RTX. See
+Markers are supported on Newton (OpenGL and RTX), Rerun, and Viser. See
 :doc:`/source/concepts/visualization` for how to enable them on a given visualizer.
 
 
@@ -29,10 +29,10 @@ Run the packaged ``markers`` example:
 
       .. code-block:: bash
 
-          uv run --extra isaacsim isaaclab example markers
+          uv run --extra ov isaaclab example markers
 
-Pass ``--visualizer newton_gl`` (or another supported backend) to switch visualizers; defaults
-to ``kit``.
+The example opens the Newton visualizer with the RTX rendering toggle. To open it without the RTX toggle,
+pass ``--viz newton``.
 
 .. figure:: ../_static/demos/markers.jpg
    :width: 100%
