@@ -461,9 +461,9 @@ class randomize_rigid_body_inertia(ManagerTermBase):
         # index rows and columns jointly only when both are tensors; with a slice the result is already 2D
         env_rows = env_ids[:, None] if not isinstance(env_ids, slice) and not isinstance(body_ids, slice) else env_ids
 
-        # get default inertias for affected envs/bodies (advanced indexing creates a copy)
+        # get default inertias for affected envs/bodies, cloned since slice indexing returns a view
         # shape: (len(env_ids), len(body_ids), 9)
-        inertias = self.default_inertia[env_rows, body_ids]
+        inertias = self.default_inertia[env_rows, body_ids].clone()
 
         # resolve the distribution function
         if distribution == "uniform":
