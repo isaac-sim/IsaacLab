@@ -322,7 +322,7 @@ class CableCycleStateMachine:
         return held
 
     def _transport_target(self, tcp: np.ndarray, head: np.ndarray, held: np.ndarray | None = None) -> float:
-        """Steer the hand to move the ``held`` plug pose to the carry target; the depth guard reads the measured head."""
+        """Steer the ``held`` plug pose to the carry target; the depth guard reads the measured ``head``."""
         held = head if held is None else held
         inverse = Rotation.from_quat(tcp[3:]).inv()
         rotation = Rotation.from_quat(self.carry_target[3:]) * (inverse * Rotation.from_quat(held[3:])).inv()
