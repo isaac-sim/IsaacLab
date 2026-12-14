@@ -5,12 +5,15 @@
 
 """Tests for an Isaac Capture device as the input of an MDP2 task, on Cartpole with a stand-in device."""
 
+from typing import Any
+
 import gymnasium as gym
 import isaaclab_tasks_experimental  # noqa: F401
 import isaaclab_teleop.teleop_input
 import pytest
 import torch
 from isaaclab_experimental import mdp2
+from isaaclab_experimental.envs import MDP2RLEnv
 from isaaclab_teleop import ControlEvents, teleop_action
 
 from isaaclab.utils import replace
@@ -53,8 +56,11 @@ class Device:
         return action
 
 
-def make_env(monkeypatch, device: Device, **kwargs):
-    """Return Cartpole with ``device`` giving its cart action, and the options the device was created with."""
+def make_env(
+    monkeypatch: pytest.MonkeyPatch, device: Device, teleop: mdp2.Action | None = None, **kwargs: Any
+) -> tuple[MDP2RLEnv, dict[str, Any]]:
+    """Return Cartpole with ``device`` giving its cart action through ``teleop``, or through a new action built
+    with ``kwargs``, and the options the device was created with."""
     options = {}
     monkeypatch.setattr(
         isaaclab_teleop.teleop_input, "create_isaac_teleop_device", lambda cfg, **given: options.update(given) or device
@@ -62,20 +68,23 @@ def make_env(monkeypatch, device: Device, **kwargs):
     env_cfg, _ = resolve_task_config(TASK, None, overrides=["physics=newton_mjwarp"])
     env_cfg.sim.device = "cuda:0"
     env_cfg.scene.num_envs = NUM_ENVS
-    teleop = teleop_action(object(), {"cart": mdp2.actions.joint_effort}, **kwargs)
+    teleop = teleop or teleop_action(object(), {"cart": mdp2.actions.joint_effort}, **kwargs)
     env_cfg.task = replace(env_cfg.task, actions={**env_cfg.task.actions, "teleop": teleop})
     return gym.make(TASK, cfg=env_cfg).unwrapped, options
 
 
 def frame(*values: float) -> torch.Tensor:
+    """Return a device action of these values."""
     return torch.tensor(values, device="cuda:0")
 
 
 def test_operator_gives_the_action_that_the_task_scales(monkeypatch):
-    """The step waits while the device has no frame; the task's action then scales the operator's as it does a
-    policy's. The device runs on the simulation's device and visualizers, and closes with the environment."""
-    device = Device([(None, RUNNING), (None, RUNNING), (frame(0.5), RUNNING)])
-    env, options = make_env(monkeypatch, device)
+    """The step waits while the device has no frame or the operator has paused; the task's action then scales the
+    operator's as it does a policy's. The device runs on the simulation's device and visualizers, closes with the
+    environment, and starts anew for a second environment of the same action."""
+    teleop = teleop_action(object(), {"cart": mdp2.actions.joint_effort})
+    device = Device([(None, RUNNING), (frame(0.25), PAUSED), (frame(0.5), ControlEvents(is_active=True))])
+    env, options = make_env(monkeypatch, device, teleop)
     try:
         env.reset()
         env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
@@ -88,15 +97,13 @@ def test_operator_gives_the_action_that_the_task_scales(monkeypatch):
         env.close()
     assert device.calls[-1] == "exit"
 
-
-def test_step_waits_while_the_operator_pauses(monkeypatch):
-    """A paused operator's frames are not applied: the step waits until the operator resumes."""
-    device = Device([(frame(0.25), PAUSED), (frame(0.25), PAUSED), (frame(0.5), ControlEvents(is_active=True))])
-    env, _ = make_env(monkeypatch, device)
+    again = Device([(frame(0.25), RUNNING)])
+    env, _ = make_env(monkeypatch, again, teleop)
     try:
         env.reset()
         env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
-        assert device.polls == 3 and (env.state.actions.torch == 0.5).all()
+        assert (env.state.actions.torch == 0.25).all()
+        assert again.calls == ["enter", "start", "notify_reset"]
     finally:
         env.close()
 

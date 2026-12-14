@@ -10,7 +10,7 @@ zero-action agent steps it; the keyboard needs a visualizer window:
 
 .. code-block:: bash
 
-    uv run --extra teleop scripts/environments/teleoperation/teleop_franka_reach_mdp2.py --viz newton
+    uv run --extra teleop python scripts/environments/teleoperation/teleop_franka_reach_mdp2.py --viz newton
 """
 
 # Warp captures ``enable_backward`` when a module is created, which happens at import
@@ -42,22 +42,28 @@ TASK_ID = "Isaac-Reach-Franka-Keyboard-MDP2"
 DAMPING = 0.05  # Of the least-squares step, which keeps the joints slow near a singular pose
 
 
-def arm_action(delta: torch.Tensor, robot: Articulation, episode_length: torch.Tensor) -> torch.Tensor:
+def arm_action(
+    delta: torch.Tensor,
+    robot: Articulation,
+    joint_ids: torch.Tensor,
+    body_ids: torch.Tensor,
+    episode_length: torch.Tensor,
+) -> torch.Tensor:
     """Return the task's arm action that moves the hand by the keyboard's pose change.
 
     The task's action is a joint position, so the change of the hand's pose [m, rad], in the world frame, becomes a
     change of the joint targets by damped least squares. The targets start from the measured joints in an episode's
     first step and from the last targets after it, so that the arm holds its pose while no key is held.
     """
-    data = robot.data
-    arm, _ = robot.find_joints("panda_joint.*")
-    hand = robot.find_bodies("panda_hand")[0][0] - 1  # The Jacobian has no row for the fixed base
-    jacobian = data.body_link_jacobian_w.torch[:, hand][:, :, arm]
+    hand = body_ids[0] - 1  # The Jacobian has no row for the fixed base
+    jacobian = robot.data.body_link_jacobian_w.torch[:, hand][:, :, joint_ids]
     gram = jacobian @ jacobian.mT + DAMPING**2 * torch.eye(6, device=delta.device)
     step = (jacobian.mT @ torch.linalg.solve(gram, delta.expand(len(gram), 6).unsqueeze(-1))).squeeze(-1)
-    last = torch.where(episode_length[:, None] == 0, data.joint_pos.torch[:, arm], data.joint_pos_target.torch[:, arm])
-    arm_cfg = TASK.actions["arm_action"]
-    return (last + step - data.default_joint_pos.torch[:, arm]) / arm_cfg.scale
+    started = episode_length[:, None] == 0
+    last = torch.where(
+        started, robot.data.joint_pos.torch[:, joint_ids], robot.data.joint_pos_target.torch[:, joint_ids]
+    )
+    return (last + step - robot.data.default_joint_pos.torch[:, joint_ids]) / TASK.actions["arm_action"].scale
 
 
 @configclass
@@ -71,7 +77,12 @@ class FrankaReachKeyboardEnvCfg(FrankaReachEnvCfg):
             "teleop": teleop_action(
                 se3_keyboard_teleop_cfg(pos_sensitivity=0.005, rot_sensitivity=0.02, gripper_term=False),
                 {"arm": mdp2.actions.arm_action},
-                inputs={"robot": robot, "episode_length": mdp2.episode_length},
+                inputs={
+                    "robot": robot,
+                    "joint_ids": robot.joints("panda_joint.*"),
+                    "body_ids": robot.bodies("panda_hand"),
+                    "episode_length": mdp2.episode_length,
+                },
                 retarget=arm_action,
             ),
         },

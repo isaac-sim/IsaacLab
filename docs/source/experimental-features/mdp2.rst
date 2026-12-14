@@ -358,8 +358,8 @@ worker and stops the worker when it closes.
        ),
    }
 
-For an Isaac Capture device, :func:`~isaaclab_teleop.teleop_action` returns this action, and
-:func:`~isaaclab_teleop.agent_action` one that an agent in another process gives; see :ref:`isaac-teleop-mdp2`.
+The ``isaaclab_teleop`` package has such actions ready: :func:`isaaclab_teleop.teleop_action` for an Isaac Capture
+device, and :func:`isaaclab_teleop.agent_action` for an agent in another process; see :ref:`isaac-teleop-mdp2`.
 
 - **Waiting or holding.** With ``on_missing=OnMissing.WAIT``, the default, the step blocks until the result of its own
   request arrives: the physics does not advance and the viewer keeps rendering. ``timeout`` bounds the wait. With
