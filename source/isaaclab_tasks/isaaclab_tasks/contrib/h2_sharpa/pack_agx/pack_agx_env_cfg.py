@@ -8,7 +8,7 @@
 import math
 import os
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.envs.mdp as mdp
 import isaaclab.sim as sim_utils
@@ -25,14 +25,11 @@ from isaaclab.utils.tensor_processors import TensorProcessorCfg
 
 from isaaclab_tasks.contrib.h2_sharpa.mdp import apply_camera_response, phase_reward
 from isaaclab_tasks.contrib.h2_sharpa.tabletop_env_cfg import (
-    LEFT_WRIST_CAMERA_CFG,
-    RIGHT_WRIST_CAMERA_CFG,
     ActionsCfg,
     H2TabletopSceneCfg,
     PolicyStateCfg,
+    spawn_kinematic_table,
 )
-
-from isaaclab_assets.sensors import H2_HEAD_CAMERA_CFG
 
 from .mdp import task_success
 
@@ -57,6 +54,7 @@ class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
         prim_path="{ENV_REGEX_NS}/Table",
         spawn=sim_utils.UsdFileCfg(
             usd_path=TABLE_USD,
+            func=spawn_kinematic_table,
             scale=(1.07, 0.92, 1.12),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
             visual_material=sim_utils.PreviewSurfaceCfg(
@@ -113,6 +111,7 @@ class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
     )
 
     overhead_strip = AssetBaseCfg(
+        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",),
         prim_path="{ENV_REGEX_NS}/overhead_strip",
         spawn=sim_utils.CylinderLightCfg(
             color=(1.0, 0.96, 0.90),
@@ -128,6 +127,7 @@ class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
     )
 
     table_bounce = AssetBaseCfg(
+        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",),
         prim_path="{ENV_REGEX_NS}/table_bounce",
         spawn=sim_utils.DiskLightCfg(
             color=(1.0, 0.96, 0.92),
@@ -139,10 +139,6 @@ class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
             rot=(0.0, 1.0, 0.0, 0.0),
         ),
     )
-
-    front_camera = H2_HEAD_CAMERA_CFG.replace(height=240, width=320)
-    left_wrist_camera = LEFT_WRIST_CAMERA_CFG.replace(height=240, width=320)
-    right_wrist_camera = RIGHT_WRIST_CAMERA_CFG.replace(height=240, width=320)
 
 
 @configclass
@@ -258,7 +254,6 @@ class PackAgxOrinEnvCfg(ManagerBasedRLEnvCfg):
     scene: PackAgxOrinSceneCfg = PackAgxOrinSceneCfg(
         num_envs=1,
         env_spacing=10.0,
-        replicate_physics=False,
     )
     viewer: ViewerCfg = ViewerCfg(
         eye=(0.2, -0.2, 2.2),
@@ -273,7 +268,7 @@ class PackAgxOrinEnvCfg(ManagerBasedRLEnvCfg):
     commands = None
     curriculum = None
 
-    sim = sim_utils.SimulationCfg(dt=1 / 120, render_interval=4, physics=PhysxCfg(gpu_max_num_partitions=32))
+    sim = sim_utils.SimulationCfg(dt=1 / 120, render_interval=4, physics=OvPhysxCfg(gpu_max_num_partitions=32))
     decimation = 4
     episode_length_s = 15.0
     # Return camera observations from the reset episode, not the previous one.
