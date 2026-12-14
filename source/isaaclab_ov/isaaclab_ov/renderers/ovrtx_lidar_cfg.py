@@ -29,7 +29,10 @@ class OVRTXLidarSpawnerCfg(SpawnerCfg):
 
 @configclass
 class OVRTXLidarCfg(LidarCfg):
-    """Configuration for a tiled OvRTX OmniLidar sensor."""
+    """Configuration for a tiled OvRTX OmniLidar sensor.
+
+    See :ref:`concepts_sensors_lidar` for how to configure a scan and read the point cloud.
+    """
 
     class_type: type[OVRTXLidar] | str = "{DIR}.ovrtx_lidar_sensor:OVRTXLidar"
 
