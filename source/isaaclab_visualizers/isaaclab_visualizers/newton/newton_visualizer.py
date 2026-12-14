@@ -173,33 +173,6 @@ def _imgui_optional_checkbox(imgui, label: str, value: bool, available: bool, ti
 # ---------------------------------------------------------------------------
 
 
-class _TimelineImGui:
-    """Adapt the timeline's positional rectangle thickness to the locked ImGui binding."""
-
-    def __init__(self, wrapped) -> None:
-        self._wrapped = wrapped
-
-    def __getattr__(self, name):
-        return getattr(self._wrapped, name)
-
-    def get_window_draw_list(self):
-        return _TimelineImGui(self._wrapped.get_window_draw_list())
-
-    def add_rect(self, p_min, p_max, col, rounding, thickness):
-        return self._wrapped.add_rect(p_min, p_max, col, rounding=rounding, thickness=thickness)
-
-
-def _bind_timeline_imgui(workspace) -> None:
-    timeline = workspace._active_timeline
-    if timeline is None or "_draw_activity_track" in vars(timeline):
-        return
-    # ImGui 1.92.8 reordered the arguments. Remove once Newton uses keywords.
-    draw = type(timeline)._draw_activity_track
-    timeline._draw_activity_track = lambda imgui, viewer: draw(
-        viewer.gui.workspace._active_timeline, _TimelineImGui(imgui), viewer
-    )
-
-
 class NewtonViewerGL(ViewerGL):
     """Newton GL window with Isaac Lab controls and device-image presentation."""
 
@@ -703,7 +676,6 @@ class NewtonViewerGL(ViewerGL):
         if self._workspace_enabled:
             workspace = self.gui.workspace
             workspace.bind()
-            _bind_timeline_imgui(workspace)
             if self._history is not None and self._history.replaying and not self.is_paused():
                 self.should_step()
         super().begin_frame(time)

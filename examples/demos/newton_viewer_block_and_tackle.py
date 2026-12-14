@@ -231,8 +231,22 @@ def _build_system(builder: newton.ModelBuilder) -> None:
         builder.add_articulation([joint])
 
     route, segment_length = _cable_route(moving_centers, fixed_centers, lead_center)
+    segment_count = len(route) - 1
+    straight_rod = newton.Rod.create_straight(
+        start=route[0],
+        direction=wp.vec3(1.0, 0.0, 0.0),
+        length=segment_count * segment_length,
+        segment_count=segment_count,
+    )
+    # The cable starts wrapped around the pulleys but has straight structural rest geometry.
+    rod = newton.Rod(
+        route,
+        rest_points=straight_rod.points,
+        rest_quaternions=straight_rod.quaternions,
+        radius=CABLE_RADIUS,
+    )
     cable_bodies, cable_joints = builder.add_rod(
-        rod=newton.Rod(route, radius=CABLE_RADIUS, rest_straight=True),
+        rod=rod,
         cfg=newton.ModelBuilder.ShapeConfig(density=10.0, ke=1.0e5, kd=0.0, mu=0.1, gap=CABLE_GAP),
         wrap_in_articulation=False,
         color=(0.82, 0.72, 0.46),
@@ -269,8 +283,6 @@ def run_simulator(sim: sim_utils.SimulationContext) -> None:
     """Run until the viewer closes or the optional step limit is reached."""
     step_count = 0
     while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
-        if sim.consume_reset_request():
-            sim.reset()
         sim.step()
         step_count += 1
 

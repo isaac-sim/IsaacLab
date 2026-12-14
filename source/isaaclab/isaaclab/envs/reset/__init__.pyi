@@ -4,6 +4,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
+    "BalancedStrataScore",
+    "BalancedStrataScoreCfg",
     "BetaSamplingScore",
     "BetaSamplingScoreCfg",
     "ResetStateBuffer",
@@ -18,5 +20,5 @@ __all__ = [
 from .reset_state_buffer import ResetStateBuffer
 from .reset_state_sampler import ResetStateSampler, sample_cdf
 from .reset_state_sampler_cfg import ResetStateSamplerCfg
-from .sampling_scores import BetaSamplingScore, SamplingScore, beta_sampling_score
-from .sampling_scores_cfg import BetaSamplingScoreCfg, SamplingScoreCfg
+from .sampling_scores import BalancedStrataScore, BetaSamplingScore, SamplingScore, beta_sampling_score
+from .sampling_scores_cfg import BalancedStrataScoreCfg, BetaSamplingScoreCfg, SamplingScoreCfg

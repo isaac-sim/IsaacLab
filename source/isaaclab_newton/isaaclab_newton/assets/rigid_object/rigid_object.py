@@ -770,6 +770,19 @@ class RigidObject(BaseRigidObject):
             self.data._reset_velocity()
             self._backend_manager.invalidate_fk(articulation_ids=self.root_view.articulation_ids, env_mask=env_mask)
 
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate the cached data derived from the root state of the masked worlds, and schedule their forward
+        kinematics.
+
+        Args:
+            env_mask: Environment mask. If None, then all the instances are invalidated. Shape is (num_instances,).
+        """
+        if env_mask is None:
+            env_mask = self._ALL_ENV_MASK
+        self.data._reset_pose()
+        self.data._reset_velocity()
+        self._backend_manager.invalidate_fk(articulation_ids=self.root_view.articulation_ids, env_mask=env_mask)
+
     """
     Operations - Setters.
     """
