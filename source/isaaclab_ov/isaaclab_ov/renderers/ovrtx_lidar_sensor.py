@@ -16,7 +16,6 @@ A renderer that implements lidar capture reads those attributes.
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import torch
@@ -27,14 +26,12 @@ from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 from isaaclab.sensors import LidarData, SensorBase
 from isaaclab.sim.utils.prims import clone, get_current_stage
 from isaaclab.sim.views import FrameView
-from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
 
 from .ovrtx_compat import uses_ovrtx_08
 
 if TYPE_CHECKING:
     from isaaclab.sim import SimulationContext
-    from isaaclab.sim.views.base_frame_view import BaseFrameView
 
     from .ovrtx_lidar_cfg import OVRTXLidarCfg
     from .ovrtx_renderer import OVRTXLidarRenderData
@@ -155,29 +152,6 @@ def _clear_lidar_returns_kernel(
     points[env_id, ray_id] = wp.vec3f(wp.inf, wp.inf, wp.inf)
     intensity[env_id, ray_id] = 0.0
     valid[env_id, ray_id] = False
-
-
-@dataclass
-class OVRTXLidarPose:
-    """Parent poses and local mounts in tile order, with reusable world-pose buffers."""
-
-    parent: BaseFrameView | tuple[torch.Tensor, torch.Tensor]
-    local_pos: torch.Tensor
-    local_quat: torch.Tensor
-    pos_w: ProxyArray
-    quat_w: ProxyArray
-
-    def world_poses(self) -> tuple[ProxyArray, ProxyArray]:
-        """Compose the current parent poses with the local mounts on the simulation device."""
-        if isinstance(self.parent, tuple):
-            parent_pos, parent_quat = self.parent
-        else:
-            pos, quat = self.parent.get_world_poses()
-            parent_pos, parent_quat = pos.torch, quat.torch
-        pos_w, quat_w = math_utils.combine_frame_transforms(parent_pos, parent_quat, self.local_pos, self.local_quat)
-        self.pos_w.torch.copy_(pos_w)
-        self.quat_w.torch.copy_(quat_w)
-        return self.pos_w, self.quat_w
 
 
 class OVRTXLidar(SensorBase):
@@ -303,7 +277,7 @@ class OVRTXLidar(SensorBase):
 
         render_data = self._renderer.create_lidar_render_data(self.cfg, lidar_paths, self._num_envs)
         try:
-            render_data.pose = self._bind_pose(render_data, lidar_paths)
+            self._bind_pose(render_data, lidar_paths)
         except Exception:
             self._renderer.cleanup_lidar(render_data)
             raise
@@ -370,7 +344,7 @@ class OVRTXLidar(SensorBase):
             rotations.append(rot)
         return positions, rotations
 
-    def _bind_pose(self, render_data: OVRTXLidarRenderData, authored_paths: list[str]) -> OVRTXLidarPose:
+    def _bind_pose(self, render_data: OVRTXLidarRenderData, authored_paths: list[str]) -> None:
         """Bind the mount and parent poses for the lifetime of the tiled product."""
         from isaaclab import sim as sim_utils
 
@@ -392,13 +366,15 @@ class OVRTXLidar(SensorBase):
         else:
             parent = self._fallback_parent_poses()
 
-        return OVRTXLidarPose(
-            parent=parent,
-            local_pos=torch.tensor(positions, dtype=torch.float32, device=self._device).expand(self._num_envs, -1),
-            local_quat=torch.tensor(rotations, dtype=torch.float32, device=self._device).expand(self._num_envs, -1),
-            pos_w=ProxyArray(wp.empty(self._num_envs, dtype=wp.vec3f, device=self._device)),
-            quat_w=ProxyArray(wp.empty(self._num_envs, dtype=wp.quatf, device=self._device)),
+        render_data.parent = parent
+        render_data.local_pos = torch.tensor(positions, dtype=torch.float32, device=self._device).expand(
+            self._num_envs, -1
         )
+        render_data.local_quat = torch.tensor(rotations, dtype=torch.float32, device=self._device).expand(
+            self._num_envs, -1
+        )
+        render_data.pos_w = ProxyArray(wp.empty(self._num_envs, dtype=wp.vec3f, device=self._device))
+        render_data.quat_w = ProxyArray(wp.empty(self._num_envs, dtype=wp.quatf, device=self._device))
 
     def _fallback_parent_poses(self) -> tuple[torch.Tensor, torch.Tensor]:
         """Use clone-plan origins for tiled lidars and the stage origin for a global lidar."""

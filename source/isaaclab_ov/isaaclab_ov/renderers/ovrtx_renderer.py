@@ -66,6 +66,7 @@ from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors.camera.camera_data import CameraData
 from isaaclab.sensors.lidar.lidar_data import LidarData
 from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, create_new_stage, use_stage
+from isaaclab.utils import math as math_utils
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp import ProxyArray
 from isaaclab.utils.warp.memory import make_masked_copy
@@ -119,9 +120,9 @@ if TYPE_CHECKING:
     from ovrtx import AttributeBinding, FrameOutput, Operation, PendingFetch, RenderVarOutput
 
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
+    from isaaclab.sim.views.base_frame_view import BaseFrameView
 
     from isaaclab_ov.renderers.ovrtx_lidar_cfg import OVRTXLidarCfg
-    from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidarPose
     from isaaclab_ov.stage import OvstageBackend
 
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
@@ -585,7 +586,11 @@ class OVRTXLidarRenderData:
     """Native resources and newest scan of one tiled lidar."""
 
     def __init__(self, scope: str, lidar_paths: list[str], scan: LidarData):
-        self.pose: OVRTXLidarPose | None = None
+        self.parent: BaseFrameView | tuple[torch.Tensor, torch.Tensor] | None = None
+        self.local_pos: torch.Tensor | None = None
+        self.local_quat: torch.Tensor | None = None
+        self.pos_w: ProxyArray | None = None
+        self.quat_w: ProxyArray | None = None
         self.lidar_paths = lidar_paths
         self.render_product_path = f"/{scope}/RenderProduct"
         self.point_cloud_path = f"/{scope}/Vars/PointCloud"
@@ -597,12 +602,26 @@ class OVRTXLidarRenderData:
         waits here until this lidar publishes it."""
         self.all_envs = wp.ones(len(lidar_paths), dtype=wp.bool, device=scan.points.warp.device)
 
+    def world_poses(self) -> tuple[ProxyArray, ProxyArray]:
+        """Compose the current parent poses with the local mounts on the simulation device."""
+        if isinstance(self.parent, tuple):
+            parent_pos, parent_quat = self.parent
+        else:
+            pos, quat = self.parent.get_world_poses()
+            parent_pos, parent_quat = pos.torch, quat.torch
+        pos_w, quat_w = math_utils.combine_frame_transforms(parent_pos, parent_quat, self.local_pos, self.local_quat)
+        self.pos_w.torch.copy_(pos_w)
+        self.quat_w.torch.copy_(quat_w)
+        return self.pos_w, self.quat_w
+
     def cleanup(self) -> None:
         """Release the pose writes before releasing the binding."""
         with self.resources:
             self.pose_writes.close()
         self.xform_binding = None
-        self.pose = None
+        self.parent = None
+        self.local_pos = self.local_quat = None
+        self.pos_w = self.quat_w = None
 
 
 class OVRTXRenderer(BaseRenderer):
@@ -2239,8 +2258,8 @@ class OVRTXRenderer(BaseRenderer):
                 self.backend.renderer.step(render_products=products, delta_time=0.0)
                 self._needs_transform_initialization = False
             for data, renderer in lidars:
-                if data.pose is not None:
-                    renderer.update_lidar(data, *data.pose.world_poses())
+                if data.parent is not None:
+                    renderer.update_lidar(data, *data.world_poses())
             if self.backend.cfg.use_ovstage:
                 ordinal = self.scene.commit()
             elif self.cfg.async_rendering:

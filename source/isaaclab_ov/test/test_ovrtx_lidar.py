@@ -17,7 +17,6 @@ import torch
 import warp as wp
 from isaaclab_ov.renderers import OVRTXLidarCfg
 from isaaclab_ov.renderers.ovrtx_compat import requires_ovstage, uses_ovrtx_08
-from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidarPose
 
 from isaaclab.utils import validate
 from isaaclab.utils.warp import ProxyArray
@@ -94,23 +93,28 @@ def test_lidar_scan_slot_count(overrides, expected):
     assert _lidar_cfg(**overrides).num_rays() == expected
 
 
+@pytest.mark.ov
 def test_lidar_world_pose_composes_a_rotated_parent():
     """A parent yaw moves the offset off the world X axis."""
+    pytest.importorskip("ovrtx")
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXLidarRenderData
+
+    from isaaclab.sensors import LidarData
+
     half = math.sqrt(0.5)
     parent_pos = torch.tensor([[2.0, 3.0, 4.0]])
     parent_quat = torch.tensor([[0.0, 0.0, half, half]])
     parent = SimpleNamespace(
         get_world_poses=lambda: (SimpleNamespace(torch=parent_pos), SimpleNamespace(torch=parent_quat))
     )
-    pose = OVRTXLidarPose(
-        parent=parent,
-        local_pos=torch.tensor([[1.0, 0.0, 0.0]]),
-        local_quat=torch.tensor([[0.0, 0.0, 0.0, 1.0]]),
-        pos_w=ProxyArray(wp.empty(1, dtype=wp.vec3f, device="cpu")),
-        quat_w=ProxyArray(wp.empty(1, dtype=wp.quatf, device="cpu")),
-    )
+    data = OVRTXLidarRenderData("Lidar", ["/Lidar"], LidarData(1, 1, "cpu"))
+    data.parent = parent
+    data.local_pos = torch.tensor([[1.0, 0.0, 0.0]])
+    data.local_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]])
+    data.pos_w = ProxyArray(wp.empty(1, dtype=wp.vec3f, device="cpu"))
+    data.quat_w = ProxyArray(wp.empty(1, dtype=wp.quatf, device="cpu"))
 
-    position, orientation = pose.world_poses()
+    position, orientation = data.world_poses()
     torch.testing.assert_close(position.torch, torch.tensor([[2.0, 4.0, 4.0]]))
     torch.testing.assert_close(orientation.torch, parent_quat)
 
