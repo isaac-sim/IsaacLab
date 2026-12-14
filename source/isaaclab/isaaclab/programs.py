@@ -68,7 +68,7 @@ def _run_script(path: Path) -> None:
 _RESET_CALLBACK_NAME = "isaaclab.programs"
 """Name of the simulation reset callback installed while a program runs."""
 
-_ISAACSIM = {"extras": ("isaacsim",), "required_modules": ("isaacsim",)}
+_ISAACSIM = {"required_modules": ("isaacsim",)}
 _OV = {"extras": ("ov",)}
 _TETRAHEDRALIZATION = {"extras": ("tetrahedralization",), "required_modules": ("pytetwild",)}
 _TELEOP = {"extras": ("teleop",), "required_modules": ("isaaclab_teleop", "websockets")}
@@ -88,7 +88,6 @@ DEMOS = (
         "sonic",
         "examples/demos/sonic.py",
         "Run SONIC walking over gravel and sand with Newton MPM or PhysX PBD.",
-        extras=("isaacsim",),
         required_modules=("huggingface_hub", "onnxruntime"),
         newton_gl_args=None,
     ),
@@ -102,7 +101,7 @@ DEMOS = (
         "pick-and-place",
         "examples/demos/pick_and_place.py",
         "Interactively pick and place a cube.",
-        extras=("isaacsim", "teleop"),
+        extras=("teleop",),
         required_modules=_ISAACSIM["required_modules"],
         newton_gl_args=None,
     ),
@@ -196,7 +195,7 @@ EXAMPLES = (
         "mpm-g1-coupling",
         "examples/mpm/g1_coupling.py",
         "Compare one-way and two-way G1 coupling across particle materials.",
-        extras=("isaacsim", "rsl-rl"),
+        extras=("rsl-rl",),
         required_modules=("rsl_rl",),
     ),
     ProgramSpec(

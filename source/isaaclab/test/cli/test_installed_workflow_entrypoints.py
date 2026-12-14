@@ -153,7 +153,7 @@ def test_example_catalog_lists_packaged_examples(capsys):
     assert "newton-dominoes" in output
     assert "mpm-two-way-coupling" in output
     lines = dict(line.split(maxsplit=1) for line in output.splitlines())
-    assert lines["mpm-g1-coupling"].endswith("[extras: isaacsim, rsl-rl]")
+    assert lines["mpm-g1-coupling"].endswith("[extras: rsl-rl]")
     assert lines["camera"].endswith("[extras: ov]")
     assert "teapot-fill" not in output
 
@@ -301,7 +301,7 @@ def test_program_command_reports_missing_optional_dependencies(capsys):
     with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
         cli.demo(["pick-and-place"])
 
-    assert "Install the extras: isaacsim, teleop." in capsys.readouterr().err
+    assert "Install the extras: teleop." in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("command_name", "args"), [("demo", ["zoo", "--headless"]), ("example", ["cables"])])

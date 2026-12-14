@@ -83,7 +83,6 @@ def test_env_reset_clears_selected_mjwarp_solver_internals(device):
         ),
     )
     with build_simulation_context(sim_cfg=sim_cfg, device=device) as sim:
-        sim._app_control_on_stop_handle = None
         articulation = _generate_single_joint_articulations(sim, num_articulations=2, device=device)
         sim.reset()
 

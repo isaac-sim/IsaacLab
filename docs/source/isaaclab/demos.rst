@@ -85,7 +85,7 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="NIST" data-demo-id="nist"
-               data-demo-physics="newton_mjwarp" data-demo-fixed-physics="true"
+               data-demo-physics="newton_mjwarp,newton_steel"
                data-demo-visualizers="newton"
                data-demo-extras="ovrtx"
                data-demo-description="Assemble ten randomized NIST parts using an automatically downloaded TorchScript policy.">
@@ -95,7 +95,7 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Pick and Place" data-demo-id="pick-and-place"
                data-demo-physics="" data-demo-fixed-physics="true" data-demo-visualizers="newton"
-               data-demo-extras="isaacsim,teleop"
+               data-demo-extras="teleop"
                data-demo-description="Interactively pick up a cube with a parallel robot and place it on a target.">
          <img src="../../_static/demos/pick_and_place.jpg" alt="Interactive pick and place demo" loading="lazy">
          <span>Pick and Place</span>

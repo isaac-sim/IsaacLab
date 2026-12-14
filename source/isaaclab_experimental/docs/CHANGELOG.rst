@@ -3,6 +3,138 @@ Changelog
 
 .. towncrier release notes start
 
+5.1.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added OvPhysX support to :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_material`, for all the bodies
+  of an asset, and a writable ``gravity_w`` scene field on OvPhysX, whose commits set the scene-wide gravity to that
+  of the first committed world.
+* Added :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs`, the mean of the logs over the steps since the last
+  read. The environment reduces and sums its logs inside the step's CUDA graph, so logging does not sync the host.
+* Added :attr:`~isaaclab_experimental.envs.MDP2RLEnvCfg.images` and
+  :attr:`~isaaclab_experimental.envs.MDP2RLEnvCfg.image_interval`, camera images tiled by an
+  :class:`~isaaclab.visualizers.ImageViewCfg`, which :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_images` renders
+  on demand, at most once per interval.
+* Added :attr:`~isaaclab_experimental.envs.MDP2EnvCfg.video_recorders`, which record videos of MDP2 environments as
+  MDP1's do.
+* Added the :mod:`~isaaclab_experimental.mdp2.mdp.metrics` terms, MDP1's command metrics and success rates:
+  :data:`~isaaclab_experimental.mdp2.mdp.episode_mean`, :data:`~isaaclab_experimental.mdp2.mdp.reached`,
+  :data:`~isaaclab_experimental.mdp2.mdp.below`, :data:`~isaaclab_experimental.mdp2.mdp.lin_vel_xy_command_error`, and
+  :data:`~isaaclab_experimental.mdp2.mdp.ang_vel_z_command_error`.
+* Added a build error for recorded quantities that log under one tag.
+* Added a writable ``mesh_variant_ids`` field of rigid objects spawned with mesh variants on Newton, whose commit
+  selects the variants of the masked worlds inside CUDA graphs, and the ``force_matrix_w`` field of contact sensors
+  with filter objects, the total force against each filter object.
+* Added :attr:`~isaaclab_experimental.mdp2.MDP.final_reset_writes`, the scene fields that the reset events write
+  after their last inferred commit.
+* Added the ``strata`` param of :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states`, outputs that sort shared
+  reset states into strata, whose categories the sampler draws equally often, and
+  :attr:`~isaaclab_experimental.mdp2.mdp.ResetStates.stratum_probabilities`.
+* Added ``strata`` and ``max_attempts_per_stratum`` to :class:`~isaaclab_experimental.mdp2.mdp.FromTask`, which
+  share the generated states evenly over the strata of outputs, such as a reset strategy and an object's mesh variant,
+  and :class:`~isaaclab_experimental.mdp2.mdp.FromSources`, which concatenates the shared states of several sources,
+  such as one generator task per reset strategy.
+* Added ``steps`` to :class:`~isaaclab_experimental.mdp2.mdp.FromTask`, control steps that its generator task
+  simulates after each reset, with zero actions, such as to let an object settle or a gripper close: a termination
+  at any step rejects the state.
+* Added :meth:`~isaaclab_experimental.envs.InteractiveSceneData.simulate`, which advances the simulation by one
+  control step, :meth:`~isaaclab_experimental.envs.InteractiveSceneData.update`, and
+  :meth:`~isaaclab_experimental.envs.InteractiveSceneData.reset`, which resets the assets and sensors of the masked
+  worlds, which the environment and reset state generators share.
+* Added :attr:`~isaaclab_experimental.mdp2.Term.init_after_startup`, which runs a term's ``init`` hook after the
+  startup events and their commit, and the ``commit`` argument of :func:`~isaaclab_experimental.mdp2.startup`, which
+  commits the startup events' writes between them.
+* Added :meth:`~isaaclab_experimental.envs.InteractiveSceneData.capture`, which captures runs of capturable work as
+  CUDA graphs, and the scene data's ``writes_capturable``, ``reset_capturable`` and ``physics_capturable``, which say
+  what a graph can capture on its scene. The environment and reset state generators share them.
+* Added :class:`~isaaclab_experimental.mdp2.ExternalTerm`, a term whose calculation runs off the step, such as a world
+  model, a teleoperation device, or a language model: the step waits for its result or holds the last one. As an
+  action it stands in for the policy: it gives the columns of the actions that its outputs name, such as
+  ``mdp2.actions.arm``, which the task's actions then apply as they do a policy's, and it may read cameras, of which
+  it sees the frames that the last step rendered.
+* Added :meth:`~isaaclab_experimental.envs.MDP2Env.post`, which runs a function where the next step starts, from any
+  thread.
+* Added :class:`~isaaclab_experimental.envs.MDP2SplitEnv`, which runs the subtasks of an
+  :func:`~isaaclab_experimental.mdp2.split` in simulations of their own, so that a step can step some groups of
+  worlds while the others stay as they are.
+* Added :meth:`~isaaclab_experimental.envs.MDP2RLEnv.episode_log`, which returns the logs of the worlds' last
+  finished episodes.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Removed ``MDP2RLEnv.episode_log``: a group of an :class:`~isaaclab_experimental.envs.MDP2SplitEnv` logs
+  as any environment does, read with :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs`.
+* Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_material` to draw one value per world and
+  shape, as MDP1 does, optionally from ``num_buckets`` evenly spaced values of each range, so that PhysX, which holds
+  at most 64000 materials, can create them all. It writes Newton's shape materials on the device, inside CUDA graphs,
+  and the PhysX material view of the reset worlds only. The friction sets both the static and the dynamic friction.
+* Changed the MDP builder to run hooks that take scene entities between the CUDA graphs on scenes whose commit cannot
+  be captured, such as OvPhysX's, whose asset writes synchronize with the host.
+* Changed :class:`~isaaclab_experimental.envs.InteractiveSceneData` to commit the joint and root state on every
+  backend through the assets' ``write_*_to_sim_mask`` methods, instead of writing Newton's solver state itself.
+* Changed :meth:`~isaaclab_experimental.envs.InteractiveSceneData.commit` to write each field with
+  ``skip_forward`` and invalidate each written asset once, through ``invalidate_state_mask``.
+* Changed :meth:`~isaaclab_experimental.envs.InteractiveSceneData.refresh` to read only the asset fields that terms
+  bind, on backends that read asset data from the simulation when it is read, such as OvPhysX.
+* Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_actuator_gains` to randomize the gains of explicit and
+  Newton-executed actuator groups too, writing each group's gains where it keeps them: the solver's for implicit
+  groups, the model's tensors for explicit ones, and the drive's ``kp`` and ``kd`` for Newton-executed ones, inside
+  CUDA graphs on Newton, also as a reset event.
+* Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_mass`,
+  :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_inertia` and
+  :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_com` to write through the assets' masked setters, so
+  that they run inside CUDA graphs on Newton, also as reset events.
+* **Breaking:** :attr:`~isaaclab_experimental.mdp2.Quantity.record` also takes the tag to log the quantity under, such
+  as ``"Curriculum/adr"``; ``True`` logs it under ``Metrics/<name>`` as before. ``Op.record`` holds the tag, or ``None``.
+* **Breaking:** Moved ``video_recorders`` from :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg`, where it did nothing,
+  to :class:`~isaaclab_experimental.envs.MDP2EnvCfg`.
+* **Breaking:** The ``commit`` callback of :func:`~isaaclab_experimental.mdp2.reset` takes the scene fields to commit,
+  those written since the last commit, and environments commit only
+  :attr:`~isaaclab_experimental.mdp2.MDP.final_reset_writes` after a reset.
+* Changed :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states` to build its states after the startup events and
+  their commit, as MDP1 resets do, so that generated states see the scene that the startup events randomized.
+* Changed action terms to accept an ``init`` hook, such as to allocate the buffers that their hooks launch into at
+  startup rather than in a CUDA graph. Action terms still cannot be random: a value drawn per episode is a command.
+* Changed :class:`~isaaclab_experimental.mdp2.Reward` so that a world whose ``scale`` is 0 gets nothing from the term,
+  even where its value is not finite, so that a scale can gate out worlds whose state broke, such as after a solver
+  failure. Elsewhere the scale still multiplies the reward.
+* Changed :class:`~isaaclab_experimental.mdp2.mdp.StateGenerator`, and so
+  :class:`~isaaclab_experimental.mdp2.mdp.FromTask`, to replay its rolls as CUDA graphs from the second roll on, on
+  scene data that captures, such as an environment's: one of the proposal and one of a control step, which each step
+  replays. Its rejections stay on the device until the roll ends. Generator tasks must be safe to capture, as an
+  environment's are; ``capture=False`` rolls them eagerly.
+* Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_actuator_gains` to resolve the actuator groups and their
+  gains through :func:`~isaaclab.envs.mdp.events.actuator_gain_groups` and
+  :func:`~isaaclab.envs.mdp.events.actuator_group_gains`, as MDP1 does, and so to leave the joints of groups without
+  PD gains, such as actuator networks, unchanged instead of raising.
+* Changed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_material` to write through the physics
+  backend's ``RigidBodyMaterialWriter``, which it selects with :func:`~isaaclab.envs.mdp.events.get_backend_events`
+  as MDP1 does, and to take the simulation from the new ``sim`` of :class:`~isaaclab_experimental.mdp2.SceneData`
+  instead of the simulation singleton.
+
+Fixed
+^^^^^
+
+* Fixed :data:`~isaaclab_experimental.mdp2.mdp.randomize_rigid_body_com` on OvPhysX, which takes center of mass
+  poses, by storing and writing the poses of the centers of mass instead of their positions.
+* Fixed the first reset on OvPhysX after startup events that change centers of mass or masses, which left the
+  views of the root state stale: the environment now refreshes the scene data after its startup events.
+* Fixed the commit after the reset events, which committed every field that the reset events write again, so that
+  it undid model changes of events after an inferred commit, such as masses that an event randomizes after
+  another selects mesh variants.
+* Fixed :class:`~isaaclab_experimental.envs.MDP2Env` capturing the physics with action terms that cannot be captured,
+  which apply before every physics step: their host work then ran only at capture. The physics now runs between the
+  graphs with such actions, as :func:`~isaaclab_experimental.mdp2.actions_capturable` tells.
+* Fixed action terms of no columns whose hooks launch kernels in the Warp backend, which failed to slice their empty
+  range of the actions: they now get an empty action of their own.
+* Fixed ``randomize_rigid_body_material`` and ``prototype_groups`` of MDP2 reading the current simulation instead of
+  the one of their scene.
+
+
 5.0.0 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~
 

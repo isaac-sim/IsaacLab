@@ -183,6 +183,7 @@ Guidelines for modifications:
 * Nicola Loi
 * Nicholas Blauch
 * Nicolas Moenne-Loccoz
+* Nikhil Konduru
 * Norbert Cygiert
 * Nuoyan Chen (Alvin)
 * Nuralem Abizov
@@ -193,6 +194,7 @@ Guidelines for modifications:
 * Patrick Yin
 * Patrick-SCH03
 * Paul Reeves
+* Pengyu Zha
 * Peter Du
 * Peter Verswyvelen
 * Philipp Reist
