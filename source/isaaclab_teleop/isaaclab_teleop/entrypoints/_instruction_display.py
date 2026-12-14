@@ -18,6 +18,25 @@ from isaaclab.envs.mimic_env_cfg import MimicEnvCfg
 logger = logging.getLogger(__name__)
 
 
+def print_teleop_controls(device_name: str | None) -> None:
+    """Print session hotkeys and the standard SE(3) controls for an explicitly selected device.
+
+    Custom or task-selected pipelines use their own bindings; direct their operators to the
+    device documentation instead of inferring controls from the pipeline's application name.
+    """
+    print("Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset and pause (B resumes)")
+    print("Focus the visualizer window for keyboard input.")
+    if device_name is not None and device_name.lower() == "keyboard":
+        print("Keyboard translation: X W/S, Y A/D, Z Q/E")
+        print("Keyboard rotation: X Z/X, Y T/G, Z C/V")
+        print("[K] toggle gripper/suction (when enabled by the task)")
+    elif device_name is not None and device_name.lower() == "spacemouse":
+        print("SpaceMouse: push/pull the knob to translate; tilt/twist to rotate")
+        print("Left button: toggle gripper/suction (when enabled by the task)")
+        print("Right button: reset and pause; press B in the visualizer window to resume")
+    print("Device controls: https://isaac-sim.github.io/IsaacLab/main/source/how-to/keyboard_teleoperation.html")
+
+
 class InstructionDisplay:
     """Logs subtask and demo instructions when their text changes."""
 
