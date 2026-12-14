@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from .camera_render_spec import CameraRenderSpec
 from .output_contract import RenderBufferKind, RenderBufferSpec
@@ -39,6 +39,11 @@ class VisualMaterialBatch:
 
 class BaseRenderer(ABC):
     """Abstract base class for renderer implementations."""
+
+    is_graphable: ClassVar[bool] = False
+    """Whether :meth:`render` runs on the device without host work, so that a CUDA graph can record it."""
+    is_reset_graphable: ClassVar[bool] = False
+    """Whether :meth:`reset` runs on the device without host work, so that a CUDA graph can record it."""
 
     def __init__(self, cfg: RendererCfg, *, sim: SimulationContext) -> None:
         """Bind this renderer to its owning simulation.

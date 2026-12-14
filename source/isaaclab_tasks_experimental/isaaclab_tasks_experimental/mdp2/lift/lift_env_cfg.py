@@ -3,16 +3,18 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Lift: grasp an object from a table and carry it to a commanded position.
+"""Lift: grasp a cube from a table and carry it to a commanded position.
 
-The robots share :data:`LIFT_TASK`, :data:`RESET_STATE_GENERATOR`, and :class:`LiftEnvCfg`, as the manager lift
-tasks share their base config.
+The robots share :data:`LIFT_TASK` and :class:`LiftEnvCfg`, as the manager lift tasks share their base config. Each
+draws its start states from a bank that :func:`reset_bank` fills once, from a generator task of its own: a reset then
+copies a state instead of posing the robot and placing the object, which reads the posed hand.
 """
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import MISSING, mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
+from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
@@ -20,20 +22,24 @@ from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
 from isaaclab.envs.reset import BetaSamplingScoreCfg, ResetStateSamplerCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
-from isaaclab.sim import MeshCapsuleCfg, MeshConeCfg, MeshCuboidCfg, MeshSphereCfg, RigidBodyMaterialBaseCfg
+from isaaclab.sim import RigidBodyMaterialBaseCfg
 from isaaclab.utils import configclass, replace
 
 from isaaclab_tasks.utils import PresetCfg
 
 from . import mdp as lift
-from .clearance import mesh_clearance
 
 SIM_DT = 1 / 120
 DECIMATION = 4
-OBJECT_PHYSICS = {
-    "physics_material": RigidBodyMaterialBaseCfg(),
-    "collision_props": [PhysxCollisionCfg(contact_offset=0.002)],
-}
+CUBE = sim_utils.CuboidCfg(
+    size=(0.05, 0.05, 0.05),
+    physics_material=RigidBodyMaterialBaseCfg(),
+    rigid_props=PhysxRigidBodyCfg(
+        solver_position_iteration_count=16, solver_velocity_iteration_count=0, disable_gravity=False
+    ),
+    collision_props=[sim_utils.UsdPhysicsCollisionCfg(), PhysxCollisionCfg(contact_offset=0.002)],
+    mass_props=sim_utils.MassCfg(mass=0.2),
+)
 
 robot = mdp2.Entity("robot")
 target = mdp2.Entity("object")
@@ -43,6 +49,7 @@ joints = robot.joints(".*")
 fingertips = fingertip_contacts.bodies(".*")
 
 progress = mdp2.term_state("events.adr", "progress")
+fraction = mdp2.term_state("events.adr", "fraction")
 
 
 @configclass
@@ -50,35 +57,8 @@ class LiftSceneCfg(InteractiveSceneCfg):
     robot: ArticulationCfg = MISSING
     object: RigidObjectCfg = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Object",
-        spawn=sim_utils.MultiAssetSpawnerCfg(
-            assets_cfg=[
-                MeshCuboidCfg(size=(0.05, 0.1, 0.1), **OBJECT_PHYSICS),
-                MeshCuboidCfg(size=(0.05, 0.05, 0.1), **OBJECT_PHYSICS),
-                MeshCuboidCfg(size=(0.025, 0.1, 0.1), **OBJECT_PHYSICS),
-                MeshCuboidCfg(size=(0.025, 0.05, 0.1), **OBJECT_PHYSICS),
-                MeshCuboidCfg(size=(0.025, 0.025, 0.1), **OBJECT_PHYSICS),
-                MeshCuboidCfg(size=(0.01, 0.1, 0.1), **OBJECT_PHYSICS),
-                MeshSphereCfg(radius=0.05, **OBJECT_PHYSICS),
-                MeshSphereCfg(radius=0.025, **OBJECT_PHYSICS),
-                MeshCapsuleCfg(radius=0.04, height=0.025, **OBJECT_PHYSICS),
-                MeshCapsuleCfg(radius=0.04, height=0.01, **OBJECT_PHYSICS),
-                MeshCapsuleCfg(radius=0.04, height=0.1, **OBJECT_PHYSICS),
-                MeshCapsuleCfg(radius=0.025, height=0.1, **OBJECT_PHYSICS),
-                MeshCapsuleCfg(radius=0.025, height=0.2, **OBJECT_PHYSICS),
-                MeshCapsuleCfg(radius=0.01, height=0.2, **OBJECT_PHYSICS),
-                MeshConeCfg(radius=0.05, height=0.1, **OBJECT_PHYSICS),
-                MeshConeCfg(radius=0.025, height=0.1, **OBJECT_PHYSICS),
-            ],
-            rigid_props=PhysxRigidBodyCfg(
-                solver_position_iteration_count=16, solver_velocity_iteration_count=0, disable_gravity=False
-            ),
-            collision_props=[
-                sim_utils.UsdPhysicsCollisionCfg(),
-                sim_utils.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="convexHull"),
-            ],
-            mass_props=sim_utils.MassCfg(mass=0.2),
-        ),
-        init_state=RigidObjectCfg.InitialStateCfg(pos=(-0.55, 0.1, 0.35)),
+        spawn=CUBE,
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(-0.55, 0.1, 0.282)),
     )
     table: RigidObjectCfg = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/table",
@@ -97,6 +77,8 @@ class LiftSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class LiftPhysicsCfg(PresetCfg):
+    ovphysx: OvPhysxCfg = OvPhysxCfg(gpu_max_rigid_patch_count=4 * 5 * 2**15, gpu_found_lost_pairs_capacity=2**26)
+
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             integrator="implicitfast",
@@ -113,41 +95,6 @@ def noise(bound: float) -> mdp2.UniformNoise:
     return mdp2.UniformNoise(-bound, bound, scale=progress)
 
 
-RESET_STATE_GENERATOR = mdp2.TaskCfg(
-    terminations={
-        "object_robot_clearance": mdp2.Termination(
-            mesh_clearance,
-            inputs={
-                "robot": robot,
-                "target": target,
-                "body_link_pose_w": robot.body_link_pose_w,
-                "body_ids": robot.bodies(".*"),
-                "object_pose_w": target.root_link_pose_w,
-            },
-            params={"min_clearance": 0.0},
-        ),
-        "robot_table_clearance": MISSING,
-    },
-    events={
-        "reset_robot_joints": MISSING,
-        "reset_robot_wrist_joint": MISSING,
-        "reset_object": mdp2.Event(
-            mdp.reset_root_state_uniform,
-            inputs={
-                "default_root_pose": target.default_root_pose,
-                "default_root_vel": target.default_root_vel,
-                "env_origins": scene.env_origins,
-            },
-            outputs={"root_link_pose_w": target.root_link_pose_w, "root_com_vel_w": target.root_com_vel_w},
-            params={
-                "pose_range": ((-0.2, 0.2), (-0.2, 0.2), (0.0, 0.4), (-3.14, 3.14), (-3.14, 3.14), (-3.14, 3.14)),
-                "velocity_range": ((0.0, 0.0),) * 6,
-            },
-        ),
-        "reset_object_to_target": MISSING,
-    },
-)
-
 LIFT_TASK = mdp2.TaskCfg(
     actions={
         "action": mdp2.DirectAction(robot.joint_pos_target, scale=0.1, offset=robot.joint_pos),
@@ -163,6 +110,7 @@ LIFT_TASK = mdp2.TaskCfg(
                 "root_link_pose_w": robot.root_link_pose_w,
                 "object_pose_w": target.root_link_pose_w,
             },
+            record="Metrics/object_pose/position_error",
         ),
         "success": mdp2.Quantity(
             lift.succeeded,
@@ -172,17 +120,17 @@ LIFT_TASK = mdp2.TaskCfg(
                 "finger_force": mdp2.quantities.finger_force,
             },
             params={"distance": 0.05, "contact_threshold": 0.01},
-            record=True,
+            record="Metrics/success_rate",
         ),
         "abnormal_robot": MISSING,
-        "adr_progress": mdp2.Quantity(mdp.value, inputs={"value": progress}, record=True),
+        "adr_fraction": mdp2.Quantity(mdp.value, inputs={"value": fraction}, record="Curriculum/adr"),
     },
     observations={
         "policy": {
-            "object_quat_b": mdp2.Observation(
-                lift.object_quat_b,
+            "object_pose_b": mdp2.Observation(
+                lift.object_pose_b,
                 inputs={"root_link_pose_w": robot.root_link_pose_w, "object_pose_w": target.root_link_pose_w},
-                noise=noise(0.03),
+                noise=noise(0.01),
                 history_length=5,
             ),
             "target_object_pose_b": mdp2.Observation(
@@ -212,16 +160,6 @@ LIFT_TASK = mdp2.TaskCfg(
                     "body_ids": fingertips,
                 },
                 clip=(-20.0, 20.0),
-                history_length=5,
-            ),
-        },
-        "perception": {
-            "object_point_cloud": mdp2.Observation(
-                lift.object_point_cloud_b,
-                inputs={"root_link_pose_w": robot.root_link_pose_w, "object_pose_w": target.root_link_pose_w},
-                params={"num_points": 64},
-                noise=noise(0.01),
-                clip=(-2.0, 2.0),
                 history_length=5,
             ),
         },
@@ -274,8 +212,8 @@ LIFT_TASK = mdp2.TaskCfg(
                 "progress": progress,
             },
             params={
-                "in_bound_range": ((-1.5, 0.5), (-2.0, 2.0), (0.3, 2.0)),
-                "final_in_bound_range": ((-1.5, 0.5), (-2.0, 2.0), (0.0, 2.0)),
+                "in_bound_range": ((-1.5, 0.5), (-2.0, 2.0), (0.2, 2.0)),
+                "final_in_bound_range": ((-1.5, 0.5), (-2.0, 2.0), (0.2, 2.0)),
             },
         ),
         "abnormal_robot": mdp2.Termination(mdp.is_positive, inputs={"value": mdp2.quantities.abnormal_robot}),
@@ -285,19 +223,19 @@ LIFT_TASK = mdp2.TaskCfg(
             mdp.randomize_rigid_body_material,
             mode=mdp2.EventMode.STARTUP,
             inputs={"asset": robot, "body_ids": robot.bodies(".*")},
-            params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0)},
+            params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0), "num_buckets": 250},
         ),
         "object_physics_material": mdp2.Event(
             mdp.randomize_rigid_body_material,
             mode=mdp2.EventMode.STARTUP,
             inputs={"asset": target, "body_ids": target.bodies(".*")},
-            params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0)},
+            params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0), "num_buckets": 250},
         ),
         "object_physics_inertia": mdp2.Event(
             mdp.randomize_rigid_body_inertia,
             mode=mdp2.EventMode.STARTUP,
             inputs={"asset": target, "body_ids": target.bodies(".*")},
-            params={"inertia_distribution_params": (0.01, 0.01), "operation": "add", "diagonal_only": True},
+            params={"inertia_distribution_params": (0.8, 1.2), "operation": "scale", "diagonal_only": True},
         ),
         "joint_stiffness_and_damping": mdp2.Event(
             mdp.randomize_actuator_gains,
@@ -333,38 +271,51 @@ LIFT_TASK = mdp2.TaskCfg(
             outputs={"gravity_w": scene.gravity_w},
             params={"initial_gravity": (0.0, 0.0, 0.0), "final_gravity": (0.0, 0.0, -9.81)},
         ),
-        "reset": mdp2.Event(
-            mdp.reset_to_states,
-            inputs={
-                "succeeded": mdp2.quantities.success,
-                "terminated": mdp2.terminated,
-                "time_out": mdp2.time_out,
-                "env_origins": scene.env_origins,
-            },
-            outputs={
-                "joint_pos": robot.joint_pos,
-                "joint_vel": robot.joint_vel,
-                "object_pose_w": target.root_link_pose_w,
-                "object_vel_w": target.root_com_vel_w,
-            },
-            params={
-                "source": mdp.FromTask(RESET_STATE_GENERATOR, num_states=1024, max_rolls=20000),
-                "groups": mdp.prototype_groups,
-                "sampler": ResetStateSamplerCfg(
-                    history_length=10,
-                    scores=[BetaSamplingScoreCfg(kappa=1.0, weight=0.5)],
-                    uniform_weight=1e-2,
-                ),
-            },
-        ),
+        "reset": MISSING,
     },
 )
 
+RESET_OBJECT = mdp2.Event(
+    mdp.reset_root_state_uniform,
+    inputs={
+        "default_root_pose": target.default_root_pose,
+        "default_root_vel": target.default_root_vel,
+        "env_origins": scene.env_origins,
+    },
+    outputs={"root_link_pose_w": target.root_link_pose_w, "root_com_vel_w": target.root_com_vel_w},
+    params={
+        "pose_range": ((-0.1, 0.1), (-0.1, 0.1), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-0.785, 0.785)),
+        "velocity_range": ((0.0, 0.0),) * 6,
+    },
+)
+"""Place the object on the table, about its default position."""
 
-def with_reset_states(task: mdp2.TaskCfg, generator: mdp2.TaskCfg) -> dict[str, mdp2.Event | None]:
-    reset = task.events["reset"]
-    source = replace(reset.params["source"], task=generator)
-    return {**task.events, "reset": replace(reset, params={**reset.params, "source": source})}
+
+def reset_bank(generator: mdp2.TaskCfg) -> mdp2.Event:
+    """Return the reset event that draws start states from a bank of the ``generator`` task's starts, favoring the
+    states of failed episodes."""
+    return mdp2.Event(
+        mdp.reset_to_states,
+        inputs={
+            "succeeded": mdp2.quantities.success,
+            "terminated": mdp2.terminated,
+            "time_out": mdp2.time_out,
+            "env_origins": scene.env_origins,
+        },
+        outputs={
+            "joint_pos": robot.joint_pos,
+            "joint_vel": robot.joint_vel,
+            "object_pose_w": target.root_link_pose_w,
+            "object_vel_w": target.root_com_vel_w,
+        },
+        params={
+            "source": mdp.FromTask(generator, num_states=1024, max_rolls=20000),
+            "groups": mdp.prototype_groups,
+            "sampler": ResetStateSamplerCfg(
+                history_length=10, scores=[BetaSamplingScoreCfg(kappa=1.0, weight=0.5)], uniform_weight=1e-2
+            ),
+        },
+    )
 
 
 @configclass
@@ -379,9 +330,10 @@ class LiftEnvCfg(MDP2RLEnvCfg):
         self.scene.num_envs = 16
         adr = self.task.events["adr"]
         params = {**adr.params, "init_difficulty": adr.params["max_difficulty"], "promotion_only": True}
-        events = {"adr": replace(adr, params=params)}
         reset = self.task.events["reset"]
-        if isinstance(reset.params["source"], mdp.FromTask):
-            source = replace(reset.params["source"], num_states=32, oversample_factor=1.0)
-            events["reset"] = replace(reset, params={**reset.params, "source": source})
+        source = replace(reset.params["source"], num_states=32, oversample_factor=1.0)
+        events = {
+            "adr": replace(adr, params=params),
+            "reset": replace(reset, params={**reset.params, "source": source}),
+        }
         self.task = replace(self.task, events={**self.task.events, **events})

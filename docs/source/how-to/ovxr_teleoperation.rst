@@ -47,7 +47,7 @@ Install OVXR
 
 The ``ovxr`` extra adds the OVXR session, camera panels, and desktop mirror to the Isaac Capture
 release pinned by the ``teleop`` extra, plus compatible OVRTX, OVStage, and OVPhysX packages. It
-includes the ``teleop`` and ``ov`` extras and can be installed alongside ``isaacsim`` and ``viser``.
+includes the ``teleop`` and ``ov`` extras and can be installed alongside ``viser``.
 
 From the Isaac Lab repository root:
 
@@ -323,8 +323,8 @@ Migrate from Kit XR
 -------------------
 
 Kit XR (``--xr`` with Isaac Sim) was removed. Most of the teleoperation and
-imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra instead of
-``isaacsim`` (add ``mimic`` for the imitation-learning scripts), then:
+imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra (add ``mimic`` for
+the imitation-learning scripts), then:
 
 .. list-table::
    :header-rows: 1

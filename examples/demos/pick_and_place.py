@@ -323,21 +323,22 @@ def main() -> None:
         pick_and_place.reset()
         actions = torch.zeros((pick_and_place.num_envs, 4), device=pick_and_place.device)
         teleop = None
-        if pick_and_place.sim.has_gui:
+        visualizers = pick_and_place.sim.visualizers
+        if any(visualizer.key_event_source is not None for visualizer in visualizers):
             from isaaclab_teleop import CLOUDXR_STANDALONE_ENV, create_isaac_teleop_device, se3_keyboard_teleop_cfg
 
             teleop_cfg = se3_keyboard_teleop_cfg(pos_sensitivity=10.0, sim_device=pick_and_place.device)
             teleop = cleanup.enter_context(
                 create_isaac_teleop_device(
                     teleop_cfg,
-                    visualizers=pick_and_place.sim.visualizers,
+                    visualizers=visualizers,
                     cloudxr_env_file=CLOUDXR_STANDALONE_ENV,
                 )
             )
             teleop.request_start()
             cleanup.callback(
                 add_key_callbacks(
-                    pick_and_place.sim.visualizers,
+                    visualizers,
                     {"N": lambda: pick_and_place.auto_aim(cube=True), "M": lambda: pick_and_place.auto_aim(cube=False)},
                 )
             )

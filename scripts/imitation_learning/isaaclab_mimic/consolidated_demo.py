@@ -316,11 +316,6 @@ def env_loop(env, env_action_queue, shared_datagen_info_pool, asyncio_event_loop
 def main():
     num_envs = args_cli.num_envs
 
-    # create output directory for recorded episodes if it does not exist
-    recorded_output_dir = os.path.dirname(args_cli.output_file)
-    if not os.path.exists(recorded_output_dir):
-        os.makedirs(recorded_output_dir)
-
     # check if the given input dataset file exists
     if args_cli.input_file and not os.path.exists(args_cli.input_file):
         raise FileNotFoundError(f"The dataset file {args_cli.input_file} does not exist.")
@@ -357,10 +352,7 @@ def main():
 
     env_cfg.recorders.dataset_export_mode = DatasetExportMode.EXPORT_NONE
     if args_cli.generated_output_file:
-        # create output directory for generated episodes if it does not exist
         generated_output_dir = os.path.dirname(args_cli.generated_output_file)
-        if not os.path.exists(generated_output_dir):
-            os.makedirs(generated_output_dir)
         generated_output_file_name = os.path.splitext(os.path.basename(args_cli.generated_output_file))[0]
         env_cfg.recorders.dataset_export_dir_path = generated_output_dir
         env_cfg.recorders.dataset_filename = generated_output_file_name

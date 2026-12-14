@@ -1340,7 +1340,7 @@ def test_marker_batches_preserve_selected_instances(device, marker_registry, mon
         },
     )
     marker = newton_markers.NewtonVisualizationMarkers(cfg)
-    viewer = SimpleNamespace(device=device, world_offsets=None, log_mesh=Mock(), log_instances=Mock())
+    viewer = SimpleNamespace(device=device, model=Mock(), world_offsets=None, log_mesh=Mock(), log_instances=Mock())
     stream = torch.cuda.Stream(device=device) if torch.device(device).type == "cuda" else None
     with torch.cuda.stream(stream) if stream is not None else nullcontext():
         positions = torch.tensor([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]], dtype=torch.float32, device=device)
@@ -1359,7 +1359,7 @@ def test_marker_batches_preserve_selected_instances(device, marker_registry, mon
         )
     assert viewer.log_mesh.call_count == 2
     assert all(call.kwargs["normals"] is None and call.kwargs["uvs"] is None for call in viewer.log_mesh.call_args_list)
-    viewer = SimpleNamespace(device=device, world_offsets=None, log_mesh=Mock(), log_instances=Mock())
+    viewer = SimpleNamespace(device=device, model=Mock(), world_offsets=None, log_mesh=Mock(), log_instances=Mock())
     marker.render(viewer, None, 2)
     assert viewer.log_mesh.call_count == 2
     marker.set_visibility(False)
@@ -1374,7 +1374,7 @@ def test_marker_batches_preserve_selected_instances(device, marker_registry, mon
 
     # Exercise Rerun's batch-wide appearance contract with shared geometry and an inactive first slot.
     rerun = Mock(spec=newton_markers.ViewerRerun)
-    rerun.device, rerun.world_offsets = device, None
+    rerun.device, rerun.model, rerun.world_offsets = device, Mock(), None
     marker.visualize(positions, None, None, torch.tensor([1, 0, 3, 0], device=device))
     marker.render(rerun, None, 2)
     assert rerun.log_mesh.call_count == 2

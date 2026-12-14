@@ -43,9 +43,7 @@ kit-less Isaac Lab visualizer:
    uv run --extra importers isaaclab -p scripts/tools/convert_mjcf.py \
      path/to/model.xml path/to/output.usd --merge_mesh
 
-Run these commands in an environment with the ``importers`` extra and without the full
-``isaacsim`` runtime. The full runtime shadows the standalone importer's Python namespace;
-use separate uv environments when maintaining a legacy Kit installation.
+Run these commands in an environment with the ``importers`` extra.
 
 
 .. _import-new-asset-multi-backend:
@@ -501,7 +499,7 @@ the steps to clone the repository and run the converter:
          # go to top of the Isaac Lab repository
          cd IsaacLab
          # run the converter
-         uv run --extra isaacsim isaaclab -p scripts/tools/convert_mesh.py \
+         uv run isaaclab -p scripts/tools/convert_mesh.py \
            ../IsaacGymEnvs/assets/trifinger/objects/meshes/cube_multicolor.obj \
            source/isaaclab_assets/data/Props/CubeMultiColor/cube_multicolor.usd \
            --make-instanceable \
@@ -520,7 +518,7 @@ the steps to clone the repository and run the converter:
          :: go to top of the Isaac Lab repository
          cd IsaacLab
          :: run the converter
-         uv run --extra isaacsim isaaclab -p scripts\tools\convert_mesh.py ^
+         uv run isaaclab -p scripts\tools\convert_mesh.py ^
            ..\IsaacGymEnvs\assets\trifinger\objects\meshes\cube_multicolor.obj ^
            source\isaaclab_assets\data\Props\CubeMultiColor\cube_multicolor.usd ^
            --make-instanceable ^
