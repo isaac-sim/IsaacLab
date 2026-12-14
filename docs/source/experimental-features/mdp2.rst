@@ -605,8 +605,32 @@ episodes. This allows a new action width and starts fresh episodes. Keep the wor
 disable video recorders for scene changes. Build errors reach the caller of ``step`` or ``reset``.
 Warmup and graph capture follow the same sequence as on a new environment.
 
+To keep stepping during a build, prepare one edit on a worker. On the simulation thread, after
+the current step has been captured, submit the replacement and poll the returned future.
+
+.. code-block:: python
+
+   edit = env.prepare(scene=scene, task=task)
+   while not edit.done():
+       env.step(actions)
+   env.apply(edit, at="step")
+   env.step(actions)  # The replacement takes this action.
+
+The worker compiles a task against the existing schema or creates a separate Newton simulation and
+builds the task on it. The original environment keeps stepping. At activation a step edit migrates
+the latest live state, including changes made during preparation. Use ``env.apply(edit)`` to wait for
+the next explicit reset instead. Warmup and CUDA graph capture still run on the simulation thread.
+Background work shares CPU and GPU resources with the active simulation and can slow its steps.
+
+Keep the configs immutable. Background scene preparation requires standalone Newton without cameras,
+viewers or recording. Startup hooks and simulation reset callbacks must be safe to run on the worker.
+Only one edit can be pending per environment. Call ``env.apply(edit)`` when ready to surface build errors
+or ``env.discard(edit)`` to withdraw the edit, including after it was queued for activation. Discard and
+close wait for outstanding preparation to finish. Use synchronous ``recompose`` for thread-affine hooks.
+
+
 Run ``uv run python scripts/environments/live_mdp2.py`` for a scripted Franka inspection.
-On Linux, another process can send named edits through a local socket. Run the first command in
+On Linux, socket commands trigger background preparation. Run the first command in
 one terminal and send the remaining commands from another terminal in the same directory.
 
 .. code-block:: bash

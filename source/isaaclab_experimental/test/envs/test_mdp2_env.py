@@ -1681,3 +1681,88 @@ def test_recompose_scene_and_task_at_step_and_reset():
         assert "Episode_Reward/alive" not in env.extras["log"]
     finally:
         env.close()
+
+
+def test_prepare_while_replaying():
+    """A background build has its own current simulation and inherits state at activation, not submission."""
+    cfg = cartpole_cfg()
+    cfg.sim.visualizer_cfgs = []
+    env = MDP2RLEnv(cfg)
+    entered, release = threading.Event(), threading.Event()
+
+    def hold_build(sim):
+        assert SimulationContext.instance() is sim
+        entered.set()
+        assert release.wait(30)
+
+    try:
+        env.reset()
+        actions = torch.zeros(NUM_ENVS, 1, device=env.device)
+        for _ in range(3):
+            env.step(actions)
+        original = env.sim
+        SimulationContext.add_reset_callback("hold_build", hold_build)
+        edit = env.prepare(scene=cfg.scene)
+        assert entered.wait(30)
+        assert SimulationContext.instance() is original
+        with pytest.raises(RuntimeError, match="still running"):
+            env.apply(edit)
+        for _ in range(3):
+            env.step(actions)
+        assert env.is_captured and (env.episode_length_buf == 6).all()
+        release.set()
+        edit.result(timeout=30)
+        env.step(actions)
+        env.apply(edit, at="step")
+        env.step(actions)
+        assert env.sim is not original and SimulationContext.instance() is env.sim
+        assert (env.episode_length_buf == 8).all()
+        env.step(actions)
+        assert env.num_graphs == 1
+        # Prepared tasks can wait for explicit reset while the old reward keeps running.
+        task = mdp2.compose(cfg.task, mdp2.TaskCfg(rewards={"alive": None}))
+        edit = env.prepare(task=task)
+        edit.result(timeout=30)
+        env.apply(edit)
+        env.step(actions)
+        assert "Episode_Reward/alive" in env.extras["log"]
+        env.reset()
+        env.step(actions)
+        assert "Episode_Reward/alive" not in env.extras["log"]
+    finally:
+        release.set()
+        SimulationContext.remove_reset_callback("hold_build")
+        env.close()
+
+
+def test_failed_and_discarded_preparations_leave_the_active_graph_running():
+    """Neither a failed build nor an edit withdrawn before its boundary replaces the live simulation."""
+    cfg = cartpole_cfg()
+    cfg.sim.visualizer_cfgs = []
+    env = MDP2RLEnv(cfg)
+
+    def fail_build(sim):
+        raise ValueError("candidate failed during reset")
+
+    try:
+        env.reset()
+        actions = torch.zeros(NUM_ENVS, 1, device=env.device)
+        for _ in range(2):
+            env.step(actions)
+        original = env.sim
+        SimulationContext.add_reset_callback("fail_build", fail_build)
+        edit = env.prepare(scene=cfg.scene)
+        assert isinstance(edit.exception(timeout=30), ValueError)
+        with pytest.raises(ValueError, match="candidate failed during reset"):
+            env.apply(edit)
+        SimulationContext.remove_reset_callback("fail_build")
+        edit = env.prepare(scene=cfg.scene)
+        edit.result(timeout=30)
+        env.apply(edit, at="step")
+        env.discard(edit)
+        env.step(actions)
+        assert env.sim is original and SimulationContext.instance() is original
+        assert env.is_captured and (env.episode_length_buf == 3).all()
+    finally:
+        SimulationContext.remove_reset_callback("fail_build")
+        env.close()

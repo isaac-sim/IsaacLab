@@ -114,11 +114,18 @@ def run(channel: socket.socket | None, trace: Path | None) -> None:
         reach = torch.tensor([[0.6, 0.1, 0, -2.2, 0, 2.3, 0.78]], device=env.device)
         frame = 0
         progress = 0.0
+        pending = None
         print("Ready", flush=True)
         while True:
             start = time.monotonic()
             if channel is None:
                 command = sequence.get(frame)
+            elif pending is not None or not env.is_captured:
+                # Keep stepping while the worker builds. Later commands wait in the socket.
+                command = None
+                if pending is not None and pending.done():
+                    env.apply(pending, at="step")
+                    pending = None
             else:
                 try:
                     command = channel.recv(32).decode("ascii", errors="replace")
@@ -126,12 +133,18 @@ def run(channel: socket.socket | None, trace: Path | None) -> None:
                     command = None
             if command == "stop":
                 break
+            changes = {}
             if command == "add" and "target" not in env.scene.rigid_objects:
-                env.recompose(scene=scene, at="step")
+                changes = {"scene": scene}
             elif command == "score" and "target" in env.scene.rigid_objects:
-                env.recompose(task=task, at="step")
+                changes = {"task": task}
             elif command == "clear":
-                env.recompose(scene=cfg.scene, task=cfg.task, at="step")
+                changes = {"scene": cfg.scene, "task": cfg.task}
+            if changes:
+                if channel is None:
+                    env.recompose(**changes, at="step")
+                else:
+                    pending = env.prepare(**changes)
             # Follow a smooth scripted trajectory. The reward measures alignment, it does not control the arm.
             direction = 1 if "inspect" in env.cfg.task.rewards else -1
             progress = min(1.0, max(0.0, progress + direction / 100))
