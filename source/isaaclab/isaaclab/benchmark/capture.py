@@ -24,6 +24,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .schema import (
+    CameraResolution,
+    CameraResolutionValidation,
     GpuDeviceInfo,
     GpuResources,
     Hardware,
@@ -256,6 +258,153 @@ def _iter_config_nodes(root: object) -> Iterator[object]:
         )
 
 
+def _camera_resolution(cfg: object) -> CameraResolution | None:
+    """Ray-cast cameras store their image dimensions on the projection pattern."""
+    source = getattr(cfg, "pattern_cfg", cfg)
+    width = getattr(source, "width", None)
+    height = getattr(source, "height", None)
+    if all(isinstance(dim, int) and not isinstance(dim, bool) and dim > 0 for dim in (width, height)):
+        return CameraResolution(width=width, height=height)
+    return None
+
+
+def _is_camera_cfg(node: object) -> bool:
+    """Identify camera configs without importing optional sensor or simulator dependencies."""
+    return any(
+        f"{cls.__module__}.{cls.__name__}"
+        in (
+            "isaaclab.sensors.camera.camera_cfg.CameraCfg",
+            "isaaclab.sensors.ray_caster.ray_caster_camera_cfg.RayCasterCameraCfg",
+        )
+        for cls in type(node).__mro__
+    )
+
+
+def _camera_configs_from_env_cfg(env_cfg: object) -> dict[str, object]:
+    """Collect camera configurations by path without following configuration cycles."""
+    cameras: dict[str, object] = {}
+    stack: list[tuple[str, object, frozenset[int]]] = [("env", env_cfg, frozenset())]
+
+    while stack:
+        path, node, ancestors = stack.pop()
+        if node is None or isinstance(node, (str, bytes, int, float, bool, type)):
+            continue
+
+        if _is_camera_cfg(node):
+            cameras[path] = node
+            continue
+
+        if id(node) in ancestors:
+            continue
+        child_ancestors = ancestors | {id(node)}
+
+        if isinstance(node, dict):
+            children = [(f"{path}.{key}", value) for key, value in node.items()]
+        elif isinstance(node, (list, tuple)):
+            children = [(f"{path}[{index}]", value) for index, value in enumerate(node)]
+        else:
+            try:
+                children = [(f"{path}.{name}", value) for name, value in vars(node).items() if not name.startswith("_")]
+            except TypeError:
+                continue
+        stack.extend((child_path, child, child_ancestors) for child_path, child in reversed(children))
+
+    return dict(sorted(cameras.items()))
+
+
+def camera_resolutions_from_env_cfg(env_cfg: object) -> dict[str, CameraResolution]:
+    """Read configured camera widths and heights after task overrides are applied.
+
+    Args:
+        env_cfg: Concrete environment configuration.
+
+    Returns:
+        Dimensions keyed by camera config path, rooted at ``env``. These values
+        describe configuration, not observed image output sizes.
+    """
+    return {
+        path: size
+        for path, cfg in _camera_configs_from_env_cfg(env_cfg).items()
+        if (size := _camera_resolution(cfg)) is not None
+    }
+
+
+def validate_camera_outputs(env: Any, expected: dict[str, CameraResolution]) -> CameraResolutionValidation:
+    """Compare cached output buffer shapes with configured camera dimensions.
+
+    Called once after the timed workload, while the environment is still alive.
+    Reads shape metadata only: no image copies, device synchronization, rendering,
+    or access to the lazy ``sensor.data`` property. Camera output buffers follow
+    the public ``(N, H, W, C)`` layout for both RTX and ray-cast sensors.
+
+    Args:
+        env: Gym environment, possibly wrapped.
+        expected: Configured image dimensions captured before the workload.
+
+    Returns:
+        Measured dimensions for every output plus validation errors. Missing
+        sensors or outputs cannot count as a successful validation.
+    """
+    if not expected:
+        return CameraResolutionValidation(outputs={})
+
+    from ..cloner.cloner_cfg import expand_env_regex_ns
+
+    env = env.unwrapped
+    configs = _camera_configs_from_env_cfg(env.cfg)
+    # Multiple ray cameras can share a mount. Prefer the scene key over the prim path.
+    scene_cameras = {}
+    for name, sensor in env.scene.sensors.items():
+        if _is_camera_cfg(getattr(sensor, "cfg", None)):
+            scene_cameras[f"env.scene.{name}"] = sensor
+        elif (camera := getattr(sensor, "_camera_sensor", None)) is not None:
+            # VisuoTactileSensor owns the camera configured under camera_cfg.
+            scene_cameras[f"env.scene.{name}.camera_cfg"] = camera
+
+    # Direct tasks can keep the same camera under several environment attributes.
+    sensors = {
+        id(sensor): sensor
+        for sensor in (*scene_cameras.values(), *vars(env).values())
+        if _is_camera_cfg(getattr(sensor, "cfg", None))
+    }
+    outputs: dict[str, dict[str, CameraResolution]] = {}
+    errors: list[str] = []
+    for path, size in expected.items():
+        cfg = configs.get(path)
+        prim_path = expand_env_regex_ns(cfg.prim_path) if cfg is not None else None
+        candidates = [scene_cameras[path]] if path in scene_cameras else sensors.values()
+        matches = [sensor for sensor in candidates if sensor.cfg.prim_path == prim_path]
+        if len(matches) != 1:
+            errors.append(f"{path}: expected one live camera, found {len(matches)}")
+            continue
+        sensor = matches[0]
+        outputs[path] = {}
+        if not sensor.is_initialized:
+            errors.append(f"{path}: camera is not initialized")
+            continue
+        # sensor.data can update stale sensors. Inspect the cached buffers so
+        # validation neither generates a frame nor changes the measured work.
+        buffers = sensor._data.output
+        if not buffers:
+            errors.append(f"{path}: no image output buffers")
+            continue
+        for name in sensor.cfg.data_types:
+            if name not in buffers:
+                errors.append(f"{path}.{name}: configured image output is missing")
+        for name, image in buffers.items():
+            shape = getattr(image, "shape", ())
+            if len(shape) != 4 or any(dim <= 0 for dim in shape):
+                errors.append(f"{path}.{name}: expected a nonempty NHWC image buffer, got shape {tuple(shape)}")
+                continue
+            actual = CameraResolution(width=int(shape[2]), height=int(shape[1]))
+            outputs[path][str(name)] = actual
+            if actual != size:
+                errors.append(
+                    f"{path}.{name}: configured {size.width}x{size.height}, actual {actual.width}x{actual.height}"
+                )
+    return CameraResolutionValidation(outputs=outputs, errors=errors)
+
+
 def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
     """Build a :class:`~isaaclab.benchmark.RunConfig` from a concrete task config.
 
@@ -335,6 +484,7 @@ def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
         rendering_backend=rendering or "none",
         physics_solvers=sorted(solvers),
         physics_coupling=coupling,
+        camera_resolutions=camera_resolutions_from_env_cfg(env_cfg),
     )
 
 

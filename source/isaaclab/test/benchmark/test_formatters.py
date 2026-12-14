@@ -16,6 +16,7 @@ import pytest
 from isaaclab.benchmark import formatters
 from isaaclab.benchmark.measurements import SingleMeasurement, StringMetadata, TestPhase, TestPhaseEncoder
 from isaaclab.benchmark.schema import (
+    SCHEMA_VERSION,
     GpuDeviceInfo,
     Hardware,
     MeanStd,
@@ -138,7 +139,7 @@ def test_schema_bundle_file_serializes_bundle_and_rejects_missing_bundle(tmp_pat
     assert data["extra"] == profile_metrics
     assert "scope_timings" not in data["runtime"]
     assert data["resources"]["gpu_mem_gb"]["peak"] == pytest.approx(12.0)
-    assert data["schema_version"] == "1.5"
+    assert data["schema_version"] == SCHEMA_VERSION
     assert "Test FPS" not in json.dumps(data)
 
     with pytest.raises(RuntimeError, match="requires a benchmark bundle"):
