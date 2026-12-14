@@ -258,24 +258,14 @@ def _iter_config_nodes(root: object) -> Iterator[object]:
         )
 
 
-def _camera_resolution(node: object) -> tuple[int, int] | None:
-    """Return the resolved ``(width, height)`` for one camera configuration."""
-    width = getattr(node, "width", None)
-    height = getattr(node, "height", None)
-    if not isinstance(width, int) or isinstance(width, bool) or not isinstance(height, int) or isinstance(height, bool):
-        pattern_cfg = getattr(node, "pattern_cfg", None)
-        width = getattr(pattern_cfg, "width", None)
-        height = getattr(pattern_cfg, "height", None)
-    if (
-        not isinstance(width, int)
-        or isinstance(width, bool)
-        or width <= 0
-        or not isinstance(height, int)
-        or isinstance(height, bool)
-        or height <= 0
-    ):
-        return None
-    return width, height
+def _camera_resolution(cfg: object) -> CameraResolution | None:
+    """Ray-cast cameras store their image dimensions on the projection pattern."""
+    source = getattr(cfg, "pattern_cfg", cfg)
+    width = getattr(source, "width", None)
+    height = getattr(source, "height", None)
+    if all(isinstance(dim, int) and not isinstance(dim, bool) and dim > 0 for dim in (width, height)):
+        return CameraResolution(width=width, height=height)
+    return None
 
 
 def _is_camera_cfg(node: object) -> bool:
@@ -322,7 +312,7 @@ def _camera_configs_from_env_cfg(env_cfg: object) -> dict[str, object]:
     return dict(sorted(cameras.items()))
 
 
-def camera_resolutions_from_env_cfg(env_cfg: object) -> dict[str, dict[str, int]]:
+def camera_resolutions_from_env_cfg(env_cfg: object) -> dict[str, CameraResolution]:
     """Read configured camera widths and heights after task overrides are applied.
 
     Args:
@@ -333,7 +323,7 @@ def camera_resolutions_from_env_cfg(env_cfg: object) -> dict[str, dict[str, int]
         describe configuration, not observed image output sizes.
     """
     return {
-        path: {"width": size[0], "height": size[1]}
+        path: size
         for path, cfg in _camera_configs_from_env_cfg(env_cfg).items()
         if (size := _camera_resolution(cfg)) is not None
     }
@@ -362,22 +352,28 @@ def validate_camera_outputs(env: Any, expected: dict[str, CameraResolution]) -> 
 
     env = env.unwrapped
     configs = _camera_configs_from_env_cfg(env.cfg)
-    # Scene cameras cover manager and current direct workflows. Older direct
-    # tasks also keep camera instances in environment attributes.
+    # Multiple ray cameras can share a mount. Prefer the scene key over the prim path.
+    scene_cameras = {}
+    for name, sensor in env.scene.sensors.items():
+        if _is_camera_cfg(getattr(sensor, "cfg", None)):
+            scene_cameras[f"env.scene.{name}"] = sensor
+        elif (camera := getattr(sensor, "_camera_sensor", None)) is not None:
+            # VisuoTactileSensor owns the camera configured under camera_cfg.
+            scene_cameras[f"env.scene.{name}.camera_cfg"] = camera
+
+    # Direct tasks can keep the same camera under several environment attributes.
     sensors = {
         id(sensor): sensor
-        for sensor in (*env.scene.sensors.values(), *vars(env).values())
+        for sensor in (*scene_cameras.values(), *vars(env).values())
         if _is_camera_cfg(getattr(sensor, "cfg", None))
     }
     outputs: dict[str, dict[str, CameraResolution]] = {}
     errors: list[str] = []
     for path, size in expected.items():
         cfg = configs.get(path)
-        matches = [
-            sensor
-            for sensor in sensors.values()
-            if cfg is not None and sensor.cfg.prim_path == expand_env_regex_ns(cfg.prim_path)
-        ]
+        prim_path = expand_env_regex_ns(cfg.prim_path) if cfg is not None else None
+        candidates = [scene_cameras[path]] if path in scene_cameras else sensors.values()
+        matches = [sensor for sensor in candidates if sensor.cfg.prim_path == prim_path]
         if len(matches) != 1:
             errors.append(f"{path}: expected one live camera, found {len(matches)}")
             continue
@@ -488,10 +484,7 @@ def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
         rendering_backend=rendering or "none",
         physics_solvers=sorted(solvers),
         physics_coupling=coupling,
-        camera_resolutions={
-            path: CameraResolution(width=dimensions["width"], height=dimensions["height"])
-            for path, dimensions in camera_resolutions_from_env_cfg(env_cfg).items()
-        },
+        camera_resolutions=camera_resolutions_from_env_cfg(env_cfg),
     )
 
 

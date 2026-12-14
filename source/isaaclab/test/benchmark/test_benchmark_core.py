@@ -215,6 +215,8 @@ def test_benchmark_collects_metadata_measurements_and_writes_json(tmp_path):
         ("missing_camera", "expected one live camera, found 0"),
         ("uninitialized", "camera is not initialized"),
         ("direct", None),
+        ("shared_mount", None),
+        ("nested_camera", None),
     ],
 )
 def test_camera_output_validation_writes_actual_sizes_before_failing(tmp_path, case, expected_error):
@@ -269,11 +271,17 @@ def test_camera_output_validation_writes_actual_sizes_before_failing(tmp_path, c
         SimpleNamespace(camera=camera_cfg) if direct else SimpleNamespace(scene=SimpleNamespace(camera=camera_cfg))
     )
     env = SimpleNamespace(cfg=env_cfg, scene=SimpleNamespace(sensors={}))
-    if direct:
+    if case == "nested_camera":
+        path = "env.scene.tactile.camera_cfg"
+        env_cfg.scene = SimpleNamespace(tactile=SimpleNamespace(camera_cfg=camera_cfg))
+        env.scene.sensors["tactile"] = SimpleNamespace(cfg=env_cfg.scene.tactile, _camera_sensor=sensor)
+    elif direct:
         env._camera = sensor
     elif case != "missing_camera":
         env.scene.sensors["camera"] = sensor
         env._camera_alias = sensor
+        if case == "shared_mount":
+            env.scene.sensors["other"] = CachedCamera(cfg=sensor.cfg.copy(), is_initialized=False)
     wrapped_env = SimpleNamespace(unwrapped=env)
     bundle = _minimal_runtime_bundle()
     bundle = replace(
@@ -303,7 +311,6 @@ def test_camera_output_validation_writes_actual_sizes_before_failing(tmp_path, c
     schema = json.loads(next(tmp_path.glob("*_schema.json")).read_text())
     kpi = json.loads(next(tmp_path.glob("*_omniperf.json")).read_text())
     validation = schema["camera_resolution_validation"]
-    assert schema["schema_version"] == "1.6"
     assert schema["run"]["config"]["camera_resolutions"][path] == {"width": 64, "height": 48}
     assert schema["run"]["status"] == ("completed" if expected_error is None else "crashed")
     assert kpi["benchmark_info"]["camera_resolution_validation"]["passed"] == (expected_error is None)

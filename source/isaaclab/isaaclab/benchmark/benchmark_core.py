@@ -432,9 +432,11 @@ class BaseIsaacLabBenchmark:
             from .capture import validate_camera_outputs
 
             validation = validate_camera_outputs(camera_env, bundle.run.config.camera_resolutions)
-            bundle = replace(bundle, camera_resolution_validation=validation)
-            if validation.errors:
-                bundle = replace(bundle, run=replace(bundle.run, status="crashed"))
+            bundle = replace(
+                bundle,
+                camera_resolution_validation=validation,
+                run=replace(bundle.run, status="crashed") if validation.errors else bundle.run,
+            )
             self.add_measurement(
                 "benchmark_info",
                 metadata=[

@@ -328,12 +328,6 @@ def test_camera_resolutions_report_distinct_cameras_sorted_by_path():
         a_ray_camera=_ray_caster_camera_cfg(),
     )
 
-    expected = {
-        "env.a_ray_camera": {"width": 32, "height": 24},
-        "env.z_camera": {"width": 64, "height": 48},
-    }
-    assert camera_resolutions_from_env_cfg(env_cfg) == expected
-
     env_cfg.sim = SimpleNamespace(physics=None)
     assert run_config_from_env_cfg(env_cfg).camera_resolutions == {
         "env.a_ray_camera": CameraResolution(width=32, height=24),
@@ -346,8 +340,8 @@ def test_camera_resolutions_preserve_aliased_camera_paths():
     env_cfg = SimpleNamespace(scene=SimpleNamespace(tiled_camera=shared_camera, duplicate=shared_camera))
 
     assert camera_resolutions_from_env_cfg(env_cfg) == {
-        "env.scene.duplicate": {"width": 64, "height": 48},
-        "env.scene.tiled_camera": {"width": 64, "height": 48},
+        "env.scene.duplicate": CameraResolution(width=64, height=48),
+        "env.scene.tiled_camera": CameraResolution(width=64, height=48),
     }
 
 
@@ -356,8 +350,8 @@ def test_camera_resolutions_preserve_paths_through_aliased_containers():
     env_cfg = SimpleNamespace(left=shared_container, right=shared_container)
 
     assert camera_resolutions_from_env_cfg(env_cfg) == {
-        "env.left.camera": {"width": 64, "height": 48},
-        "env.right.camera": {"width": 64, "height": 48},
+        "env.left.camera": CameraResolution(width=64, height=48),
+        "env.right.camera": CameraResolution(width=64, height=48),
     }
 
 
