@@ -829,6 +829,104 @@ def _assert_lidar_product_layout(renderer, lidar, paths: list[str], group_sizes:
         offset += product.num_envs
 
 
+def _mapped_cartesian_lidar_cloud(tile_markers: list[float], num_rays: int):
+    """Return a dense Cartesian cloud with one identifiable tile per marker.
+
+    Tile ``i`` stores ``tile_markers[i]`` in X and in intensity. Y is the ray index, so a one-ray shift
+    cannot alias a whole tile.
+
+    Args:
+        tile_markers: Value of each tile, in tile order.
+        num_rays: Point slots in every tile.
+    """
+    num_tiles = len(tile_markers)
+    count = num_tiles * num_rays
+
+    coordinates = np.zeros((count, 3), dtype=np.float32)
+    coordinates[:, 0] = np.repeat(np.asarray(tile_markers, dtype=np.float32), num_rays)
+    coordinates[:, 1] = np.tile(np.arange(num_rays, dtype=np.float32), num_tiles)
+
+    class MappedCloud(dict):
+        def __init__(self):
+            super().__init__(
+                Coordinates=coordinates,
+                Flags=np.full(count, 0x40, dtype=np.int32),
+                Intensity=coordinates[:, 0].copy(),
+            )
+            self.params = {
+                "coordsType": np.array([0], dtype=np.int32),
+                "tileStridePoints": np.array([num_rays], dtype=np.int32),
+                "tileCount": np.array([num_tiles], dtype=np.int32),
+            }
+
+    return MappedCloud()
+
+
+def _assert_repeated_source_tile_is_dropped(renderer, lidar_render_data) -> None:
+    """Later products publish each environment's returns and omit the prepended source tile.
+
+    The first product's tiles are its environments. Each later product starts with a source tile whose
+    marker is not an environment return. Dropping a different tile of the same length would move every
+    environment in that product onto the previous tile.
+
+    Args:
+        renderer: Renderer that publishes ``lidar``.
+        lidar_render_data: Split lidar whose camera lists already include the repeated source tile.
+    """
+    from isaaclab.sensors import LidarData
+
+    num_rays = 2
+    source_marker = -1.0
+    num_envs = sum(product.num_envs for product in lidar_render_data.products)
+
+    def cloud_for(product):
+        # camera_targets prepends the source lidar on every product after the first.
+        leading = len(lidar_render_data.camera_targets(product)) - product.num_envs
+        markers = [source_marker] * leading
+        markers.extend(float(index) for index in range(product.env_offset, product.env_offset + product.num_envs))
+        return _mapped_cartesian_lidar_cloud(markers, num_rays)
+
+    products = {
+        product.path: types.SimpleNamespace(
+            frames=[
+                types.SimpleNamespace(
+                    end_time=1.0,
+                    render_vars={lidar_render_data.point_cloud_path: cloud_for(product)},
+                )
+            ]
+        )
+        for product in lidar_render_data.products
+    }
+
+    @contextlib.contextmanager
+    def open_cloud(point_cloud, _device):
+        yield point_cloud
+
+    lidar_data = LidarData(num_envs, num_rays, "cpu")
+    env_mask = wp.ones(num_envs, dtype=wp.bool, device="cpu")
+    original_map = renderer._map_lidar_point_cloud
+    renderer._map_lidar_point_cloud = open_cloud
+    try:
+        renderer._publish_lidar_output(lidar_render_data, products, lidar_data, env_mask=env_mask)
+    finally:
+        renderer._map_lidar_point_cloud = original_map
+
+    # Environment i must keep marker i. A same-length slice that drops another tile writes the
+    # source marker or the previous environment into these rows.
+    points = lidar_data.points.torch
+    intensity = lidar_data.intensity.torch
+    ray_index = torch.arange(num_rays, dtype=points.dtype)
+    for env_index in range(num_envs):
+        expected = torch.zeros((num_rays, 3), dtype=points.dtype)
+        expected[:, 0] = float(env_index)
+        expected[:, 1] = ray_index
+
+        torch.testing.assert_close(points[env_index], expected)
+        torch.testing.assert_close(intensity[env_index], expected[:, 0])
+
+    assert lidar_data.valid.torch.all()
+
+
 def _install_lidar_step(renderer, fail: Callable[[set[str], float], bool], message: str):
     """Record each lidar step and fail when ``fail`` says so."""
     submissions = []
@@ -890,7 +988,7 @@ def _author_lidar_scan(
 
 @pytest.mark.parametrize("return_processing_mode", ["directDetector", "directMaterial"])
 def test_ovrtx_lidar_direct_return_modes(monkeypatch, caplog, return_processing_mode):
-    """Direct return modes split on an 80-byte record, and a later product keeps the source lidar."""
+    """Direct return modes split on an 80-byte record, and a later product drops the repeated source tile."""
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     renderer._needs_transform_initialization = False
 
@@ -922,10 +1020,11 @@ def test_ovrtx_lidar_direct_return_modes(monkeypatch, caplog, return_processing_
     )
 
     _assert_lidar_product_layout(renderer, lidar_render_data, paths, [3, 2, 2, 1], max_tiles=3)
+    _assert_repeated_source_tile_is_dropped(renderer, lidar_render_data)
 
 
 def test_ovrtx_lidar_waveform_return_mode(monkeypatch, caplog):
-    """The default budget authors groups that fit, and a failed frame does not choose another layout."""
+    """The default budget drops the repeated source tile, and a failed frame keeps that layout."""
     from isaaclab.sensors import LidarData
 
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
@@ -962,6 +1061,7 @@ def test_ovrtx_lidar_waveform_return_mode(monkeypatch, caplog):
     )
 
     _assert_lidar_product_layout(renderer, lidar_render_data, paths, [3, 2, 2, 1], max_tiles=3)
+    _assert_repeated_source_tile_is_dropped(renderer, lidar_render_data)
 
     lidar_layout = lidar_render_data.render_product_paths
 
