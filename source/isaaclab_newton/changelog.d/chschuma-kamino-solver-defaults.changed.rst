@@ -5,5 +5,5 @@
 * Changed the default :attr:`~isaaclab_newton.physics.KaminoPADMMCfg.use_graph_conditionals` to ``True``, matching
   Newton's default. P-ADMM now stops once every world has converged instead of replaying all iterations, which
   shortened mean Cartpole and Four-bar Pole steps by about 20 %. On the Ant, AnymalD, G1 and DR Legs tasks, which
-  have contacts, the median step grew by at most 3 % and the mean by at most 6 %.
+  have contacts, the median step grew by at most 3 %; six repeated DR Legs runs showed no change in the mean.
 * Set ``bilateral_solver_type="LLTB"`` or ``use_graph_conditionals=False`` to keep the previous behavior.
