@@ -20,20 +20,17 @@ parser = argparse.ArgumentParser(description="Keyboard control for Isaac Lab Pic
 parser.add_argument("--num_envs", type=int, default=32, help="Number of environments to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-# surface grippers only run on CPU, and the launcher applies --device to the environment
-parser.set_defaults(visualizer=["newton"], device="cpu")
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
-from isaaclab_isaacsim.assets import SurfaceGripperCfg
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
+from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg, SurfaceGripperCfg
 from isaaclab.envs import DirectRLEnv, DirectRLEnvCfg
 from isaaclab.markers import SPHERE_MARKER_CFG
 from isaaclab.scene import InteractiveSceneCfg
@@ -51,11 +48,12 @@ class PickAndPlaceSceneCfg(InteractiveSceneCfg):
 
     robot: ArticulationCfg = replace(PICK_AND_PLACE_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     cube: RigidObjectCfg = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/Cube",
+        prim_path="{ENV_REGEX_NS}/Cube",
         spawn=sim_utils.CuboidCfg(
             size=(0.4, 0.4, 0.4),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
-            mass_props=sim_utils.MassCfg(mass=1.0),
+            # Newton suction cups hold parcels of a few hundred grams
+            mass_props=sim_utils.MassCfg(mass=0.2),
             collision_props=sim_utils.UsdPhysicsCollisionCfg(),
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.8, 0.0, 0.8)),
         ),
@@ -63,13 +61,7 @@ class PickAndPlaceSceneCfg(InteractiveSceneCfg):
     )
 
     # Surface Gripper, the prim_expr need to point to a unique surface gripper per environment.
-    gripper = SurfaceGripperCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/picker_head/SurfaceGripper",
-        max_grip_distance=0.1,
-        shear_force_limit=500.0,
-        coaxial_force_limit=500.0,
-        retry_interval=0.2,
-    )
+    gripper = SurfaceGripperCfg(prim_path="{ENV_REGEX_NS}/Robot/picker_head/SurfaceGripper")
     ground: AssetBaseCfg = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     light: AssetBaseCfg = AssetBaseCfg(
         prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=2000.0, color=(0.75, 0.75, 0.75))
@@ -92,15 +84,10 @@ class PickAndPlaceEnvCfg(DirectRLEnvCfg):
     observation_space = 9
     state_space = 0
 
-    # Simulation cfg. Surface grippers are currently only supported on CPU.
-    # Surface grippers also require scene query support to function.
+    # simulation
     sim: SimulationCfg = SimulationCfg(
         dt=1 / 60,
-        device="cpu",
-        physics=PhysxCfg(),
         render_interval=decimation,
-        use_fabric=True,
-        enable_scene_query_support=True,
         visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg()),
     )
     debug_vis = True
@@ -357,9 +344,10 @@ def main() -> None:
                     pick_and_place.sim.render()
                     continue
                 actions[:, :2] = cmd[:2]
-                # Latch the gantry height effort; the z joint moves up for negative effort
+                # Latch the gantry height effort. Lifting barely outweighs the 6 kg head: a faster head
+                # slams into its top limit and throws the cube off the suction cups.
                 if cmd[2] != 0:
-                    actions[:, 2] = -200.0 if cmd[2] > 0 else 100.0
+                    actions[:, 2] = 80.0 if cmd[2] > 0 else -40.0
                 # Capture reports +1 for open, the surface gripper uses -1 for open.
                 actions[:, 3] = -cmd[6]
             with torch.inference_mode():

@@ -321,6 +321,7 @@ OVERRIDES = {
         args=("--flat_ground",),
         startup_timeout=600.0,
     ),
+    "examples/sensors/multi_mesh_raycaster_camera.py": ScriptOverride(fixed_physics_backend="ovphysx"),
     "examples/sensors/newton_raycast.py": ScriptOverride(
         fixed_physics_backend="newton_mjwarp",
         visualizers=(None, "newton", "rerun", "viser"),
@@ -329,8 +330,9 @@ OVERRIDES = {
     "examples/sensors/foveated_camera.py": ScriptOverride(
         fixed_physics_backend="newton_xpbd", visualizers=(None, "newton")
     ),
-    "examples/demos/pick_and_place.py": ScriptOverride(visualizers=("newton",)),
+    "examples/demos/pick_and_place.py": ScriptOverride(fixed_physics_backend="newton_mjwarp", visualizers=("newton",)),
     "examples/sensors/ppisp_camera.py": ScriptOverride(
+        fixed_physics_backend="newton_mjwarp",
         args=("--max_steps", "3", "--warmup_steps", "1", "--image_width", "64", "--image_height", "64"),
         startup_timeout=600.0,
         visualizers=(None,),
@@ -362,7 +364,7 @@ OVERRIDES = {
         fixed_physics_backend="ovphysx", visualizers=(None, "newton")
     ),
     "scripts/tutorials/01_assets/run_surface_gripper.py": ScriptOverride(
-        args=("--device", "cpu"), visualizers=(None, "newton")
+        fixed_physics_backend="newton_mjwarp", visualizers=(None, "newton")
     ),
     "scripts/tutorials/03_envs/create_cartpole_base_env.py": ScriptOverride(
         readiness_pattern=r"Resetting environment", fixed_physics_backend="ovphysx", visualizers=(None, "newton")

@@ -23,7 +23,7 @@ import warnings
 from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, retrieve_file_path
 
 DEFAULT_INPUT_SCENE = f"{ISAAC_NUCLEUS_DIR}/Samples/Scene_ParticleField/valiant_auto.usdz"
 
@@ -95,13 +95,12 @@ args_cli = parser.parse_args()
 if args_cli.renderer == "newton_renderer":
     warnings.warn("--renderer newton_renderer is deprecated. Use --renderer newton_warp instead.", FutureWarning)
     args_cli.renderer = "newton_warp"
-# the Gaussian particle-field scene (and remote scene URLs) need Kit's USD plugins and asset resolver,
-# even with the Newton renderer, so always start Kit
-args_cli.require_kit = True
 if "://" not in args_cli.input_scene:
     args_cli.input_scene = os.path.abspath(os.path.expanduser(args_cli.input_scene))
     if not os.path.exists(args_cli.input_scene):
         parser.error(f"--input_scene does not exist: {args_cli.input_scene}")
+# USD opens only local files without Kit's asset resolver, so mirror a remote scene first
+args_cli.input_scene = retrieve_file_path(args_cli.input_scene)
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")
 if args_cli.image_width < 1:
@@ -167,7 +166,7 @@ def make_sim_cfg() -> sim_utils.SimulationCfg:
 
     return sim_utils.SimulationCfg(
         dt=0.005,
-        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1),
+        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1, load_visual_shapes=True),
         use_fabric=not args_cli.disable_fabric,
     )
 
@@ -263,8 +262,8 @@ def bake_source_camera_pose_to_envs(source_stage: Usd.Stage, source_camera_prim_
     target_cache = UsdGeom.XformCache(Usd.TimeCode.Default())
     camera_rel_path = source_camera_path_to_default_rel_path(source_stage, source_camera_prim_path)
     authored_count = 0
-    for env_id in range(args_cli.num_envs):
-        scene_path = f"/World/envs/env_{env_id}/Scene"
+    # Kitless cloning authors only the source env on the stage; the other envs reuse its camera.
+    for scene_path in sim_utils.find_matching_prim_paths("/World/envs/env_.*/Scene"):
         target_camera_path = f"{scene_path}/{camera_rel_path}"
         scene_prim = stage.GetPrimAtPath(scene_path)
         target_camera_prim = stage.GetPrimAtPath(target_camera_path)
@@ -516,7 +515,6 @@ def main() -> None:
     """Main function."""
     sim_cfg = make_sim_cfg()
     with launch_simulation(sim_cfg, args_cli):
-        # USD must load after Kit starts
         from isaaclab_ppisp._demo_utils import find_ppisp_camera_bindings
 
         from pxr import Usd
