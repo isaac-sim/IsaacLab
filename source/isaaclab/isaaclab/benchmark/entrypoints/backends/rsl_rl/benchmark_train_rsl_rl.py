@@ -177,7 +177,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                     cuda_matmul_allow_tf32=True,
                     cudnn_allow_tf32=True,
                     cudnn_deterministic=False,
-                    cudnn_benchmark=False,
+                    cudnn_benchmark=not args_cli.deterministic,
                 )
             )
             app_t1 = time.perf_counter_ns()

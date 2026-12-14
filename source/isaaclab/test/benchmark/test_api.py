@@ -341,6 +341,36 @@ def test_backend_entrypoints_close_environment_when_wrapping_fails(
     assert created[0].closed
 
 
+@pytest.mark.parametrize("deterministic", [False, True])
+def test_rsl_training_benchmark_scopes_cudnn_autotuning(deterministic: bool, monkeypatch, tmp_path) -> None:
+    """The RSL-RL benchmark scopes autotuning according to the determinism request."""
+    import torch
+
+    import isaaclab.app as app
+
+    class EnvironmentCreationStopped(Exception):
+        pass
+
+    def create_environment(*args, **kwargs):
+        assert torch.backends.cudnn.benchmark is (not deterministic)
+        raise EnvironmentCreationStopped
+
+    entrypoint = importlib.import_module(dispatch._workflow_module("training", "rsl_rl"))
+    monkeypatch.setattr(app, "launch_simulation", lambda *args: contextlib.nullcontext())
+    monkeypatch.setattr(entrypoint.common, "create_isaaclab_env", create_environment)
+    monkeypatch.setattr(torch.backends.cudnn, "benchmark", deterministic)
+    monkeypatch.setattr(sys, "argv", ["benchmark"])
+    monkeypatch.chdir(tmp_path)
+
+    argv = ["--task", "Isaac-Cartpole-Direct", "--output_path", str(tmp_path)]
+    if deterministic:
+        argv.append("--deterministic")
+    with pytest.raises(EnvironmentCreationStopped):
+        entrypoint.run(argv)
+
+    assert torch.backends.cudnn.benchmark is deterministic
+
+
 def test_invalid_rsl_request_preserves_torch_backend_state() -> None:
     """A rejected in-process request does not mutate its caller's Torch configuration."""
     import torch
