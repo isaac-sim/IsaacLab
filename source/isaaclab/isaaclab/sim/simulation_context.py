@@ -599,7 +599,6 @@ class SimulationContext:
         self._wait_while_paused()
         self._physics_step_count += self.backend_manager.step()
         self.backend_manager.check_step()
-        self._render_context.advance(self._physics_step_count)
         if render and self.is_rendering:
             self.render()
 
@@ -629,7 +628,6 @@ class SimulationContext:
         self._wait_while_paused()
         self._physics_step_count += self.backend_manager.after_replay(num_steps)
         self.backend_manager.check_step()
-        self._render_context.advance(self._physics_step_count)
 
     def render(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
         """Update visualizers and render the scene.

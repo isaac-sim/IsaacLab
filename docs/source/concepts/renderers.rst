@@ -424,10 +424,13 @@ rendering, then read each camera's output. An empty sequence performs no renderi
 The default ``render_batch()`` implementation calls ``render()`` for each entry. OVRTX steps all
 registered render products together and publishes the requested cameras' observations.
 
-After each physics step, :meth:`~isaaclab.sim.SimulationContext.step` passes the physics step count
-to every renderer through :meth:`~isaaclab.renderers.RenderContext.advance`, which does not render.
-Cameras and lidars on one OVRTX engine share its clock: the first capture after a physics step
-steps the engine to that step once for all of them, and later captures at the same step add no time.
+Cameras and lidars on one OVRTX engine share its clock. At capture, OVRTX reads
+:meth:`~isaaclab.sim.SimulationContext.get_physics_step_count` from its owning simulation and steps
+the engine by the physics time since its last accepted submission, for every camera and lidar product.
+Later captures at the same step add no time. Physics steps taken without a capture do no rendering;
+the next capture includes their elapsed time, including steps counted by
+:meth:`~isaaclab.sim.SimulationContext.after_replay`. An engine starts counting time when its first
+sensor registers, excluding earlier steps when it had no sensors.
 
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera

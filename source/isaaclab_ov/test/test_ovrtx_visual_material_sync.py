@@ -135,7 +135,6 @@ def _renderer(*, use_ovstage: bool = False):
     renderer.backend.render_products = set()
     renderer.backend.unrendered = {}
     renderer.backend.rendered_step = 0
-    renderer.backend.target_step = 1
     renderer.backend.lidars = {}
     renderer.scene = renderer.backend
     renderer._initialized_scene = True
@@ -143,7 +142,7 @@ def _renderer(*, use_ovstage: bool = False):
     renderer.backend.renderer = _NativeRecorder(events)
     renderer._visual_material_writer_ref = None
     renderer.cfg = OVRTXRendererCfg()
-    renderer._sim = SimpleNamespace(get_physics_dt=lambda: 1.0 / 60.0)
+    renderer._sim = SimpleNamespace(get_physics_dt=lambda: 1.0 / 60.0, get_physics_step_count=lambda: 1)
     renderer._camera_render_data = {}
     if use_ovstage:
         from isaaclab_ov.stage import OvstageBackend

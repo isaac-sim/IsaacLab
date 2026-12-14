@@ -152,7 +152,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.backend.attached = False
     renderer.backend.render_products = set()
     renderer.backend.unrendered = {}
-    renderer.backend.target_step = renderer.backend.rendered_step = 0
+    renderer.backend.rendered_step = 0
     renderer.backend.lidars = {}
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
@@ -190,23 +190,6 @@ def _make_mocked_scene_renderer(monkeypatch, use_ovstage: bool, clone_env_paths:
     return renderer
 
 
-class _Simulation(types.SimpleNamespace):
-    """Fake simulation. Setting its physics step count advances the renderers, as ``SimulationContext.step`` does."""
-
-    @property
-    def physics_step_count(self) -> int:
-        return self._physics_step_count
-
-    @physics_step_count.setter
-    def physics_step_count(self, value: int) -> None:
-        self._physics_step_count = value
-        self._render_context.advance(value)
-        # Some tests build a renderer outside the registry, so advance the registered engines directly too.
-        for _cfg, resource in self._backend_registry:
-            if isinstance(resource, OVRTXBackend):
-                resource.advance(value)
-
-
 @pytest.fixture(autouse=True)
 def _simulation_registry(monkeypatch):
     from pxr import Usd
@@ -220,8 +203,9 @@ def _simulation_registry(monkeypatch):
     ):
         monkeypatch.delenv(name, raising=False)
     registry = []
-    sim = _Simulation(
+    sim = types.SimpleNamespace(
         device="cpu",
+        _physics_step_count=0,
         cfg=types.SimpleNamespace(physics=types.SimpleNamespace(mesh_variant_source_root=None)),
         _backend_registry=registry,
         _render_context=RenderContext(registry),
@@ -233,8 +217,7 @@ def _simulation_registry(monkeypatch):
         plan=None,
     )
     sim.render_context = sim._render_context
-    sim.physics_step_count = 0
-    sim.get_physics_step_count = lambda: sim.physics_step_count
+    sim.get_physics_step_count = SimulationContext.get_physics_step_count.__get__(sim)
     sim.get_physics_dt = lambda: _PHYSICS_DT
     sim.get_clone_plan = lambda: sim.plan
     sim.get_scene_data_provider = lambda: types.SimpleNamespace(
@@ -361,20 +344,8 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     sim.render_context.ensure_initialize()
     # Adding a consumer must retain the route and startup modes selected before native construction.
     monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", str(int(not shared_physics)))
-    sim.physics_step_count = 3
     other = sim.get_or_create_backend(replace(cfg, enable_shadows=True))
     assert other.backend is not None
-    # An engine without sensors keeps its clock at the current physics step, whether it is new or already existed.
-    assert other.backend.rendered_step == 3
-    assert renderer.backend.rendered_step == 3
-    # An engine with sensors keeps its clock when a renderer attaches.
-    attached, other.backend = other.backend, None
-    attached.render_products.add("/Render/Product")
-    sim.physics_step_count = 5
-    OvrtxReplicateContext.prepare(sim, {OvrtxReplicateContext: set()})
-    attached.render_products.discard("/Render/Product")
-    assert other.backend is attached
-    assert other.backend.rendered_step == 3
     assert other.backend.cfg._minimal_only is minimal_only
     assert (other.backend is renderer.backend) is shared_physics
     assert (other.scene is renderer.scene) is shared_physics
@@ -549,7 +520,7 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
     renderer.backend.renderer = types.SimpleNamespace(step_async=lambda **kwargs: _finished(step(**kwargs)))
     renderer.scene.stage = types.SimpleNamespace(advance_write_floor=advance_write_floor)
     monkeypatch.setattr(renderer, "_process_render_frames", lambda *args: processed.append(args))
-    SimulationContext.instance().physics_step_count = 1
+    SimulationContext.instance()._physics_step_count = 1
 
     render = renderer.render_batch if batch else renderer.render
     request = paths if batch else paths[0]
@@ -582,7 +553,8 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
 
 
 def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
-    """Each physics step gets one timed step with every product; the other reads in that step reuse its scans."""
+    """Captures read physics time, including replayed steps, without clock notifications. Other reads at that time
+    reuse the lidar scans."""
     from isaaclab_ov.renderers import OVRTXLidarCfg
 
     from isaaclab.sensors import LidarData
@@ -623,7 +595,7 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     sim = SimulationContext.instance()
 
     # A camera read takes the timed step for every product.
-    sim.physics_step_count = 2
+    sim._physics_step_count = 2
     renderer.render(path)
     _assert_stepped(native, products, 2 * _PHYSICS_DT)
     assert native.step_async.call_count == 1
@@ -633,7 +605,7 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     assert native.step_async.call_count == 1
 
     # A lidar read takes the next timed step; the camera read after it in the same physics step steps by zero.
-    sim.physics_step_count = 3
+    sim._physics_step_count = 3
     other.render_lidar(lidars[1], outputs[1], env_mask=env_mask)
     _assert_stepped(native, products, _PHYSICS_DT)
     assert (outputs[1].intensity.torch == 3).all()
@@ -642,6 +614,19 @@ def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
     renderer.render_lidar(lidars[0], outputs[0], env_mask=env_mask)
     assert (outputs[0].intensity.torch == 3).all()
     assert native.step_async.call_count == 3
+
+    # Graph replay changes the simulation's counter without rendering. The next capture includes every replayed step.
+    sim._wait_while_paused = lambda: None
+    sim.backend_manager.after_replay = lambda count: count * 4
+    sim.backend_manager.check_step = lambda: None
+    SimulationContext.after_replay(sim, 2)
+    assert native.step_async.call_count == 3
+    other.render_lidar(lidars[1], outputs[1], env_mask=env_mask)
+    _assert_stepped(native, products, 8 * _PHYSICS_DT)
+    assert (outputs[1].intensity.torch == 11).all()
+    renderer.render_lidar(lidars[0], outputs[0], env_mask=env_mask)
+    assert (outputs[0].intensity.torch == 11).all()
+    assert native.step_async.call_count == 4
     # Cleanup removes the lidar from the engine, so later steps leave its product out.
     renderer.cleanup_lidar(lidars[0])
     assert lidars[0] not in renderer.backend.lidars
@@ -674,7 +659,7 @@ def test_async_camera_keeps_current_lidar_scan_and_publishes_previous_frame(monk
     monkeypatch.setattr(renderer, "_copy_mapped_lidar_point_cloud", read_points)
     sim = SimulationContext.instance()
     for step, published in ((1, 1), (2, 1), (3, 2)):
-        sim.physics_step_count = step
+        sim._physics_step_count = step
         frame = types.SimpleNamespace(end_time=step, render_vars={lidar.point_cloud_path: step})
         products = {
             product: types.SimpleNamespace(frames=[frame])
@@ -702,7 +687,7 @@ def test_first_sensor_after_idle_starts_at_registration_step(monkeypatch, first_
     renderer.create_render_data(spec, data_path="/Render/OldCamera")
     renderer.cleanup("/Render/OldCamera")
     sim = SimulationContext.instance()
-    sim.physics_step_count = 5
+    sim._physics_step_count = 5
     native = renderer.backend.renderer
     if first_sensor == "camera":
         path = "/Render/NewCamera"
@@ -724,12 +709,28 @@ def test_first_sensor_after_idle_starts_at_registration_step(monkeypatch, first_
         native.step_async.assert_not_called()
 
     assert renderer.backend.rendered_step == 5
-    sim.physics_step_count += 1
+    # Registering another sensor later must preserve the existing sensor's unspent physics time.
+    submissions = native.step_async.call_count
+    sim._physics_step_count += 3
+    if first_sensor == "camera":
+        path_other = "/Render/OtherCamera"
+        renderer.create_render_data(spec, data_path=path_other)
+        other_product = _single_render_product(renderer._camera_render_data[path_other]).path
+    else:
+        other_lidar = renderer.create_lidar_render_data(replace(cfg, prim_path="/OtherLidar"), ["/OtherLidar"], 1)
+        other_product = other_lidar.render_product_path
+    native.step_async.return_value = _finished(
+        {
+            product: types.SimpleNamespace(frames=[object()] if first_sensor == "camera" else []),
+            other_product: types.SimpleNamespace(frames=[]),
+        }
+    )
+    assert native.step_async.call_count == submissions
     if first_sensor == "camera":
         renderer.render(path)
     else:
         renderer.render_lidar(lidar, output, env_mask=lidar.all_envs)
-    _assert_stepped(native, {product}, _PHYSICS_DT)
+    _assert_stepped(native, {product, other_product}, 3 * _PHYSICS_DT)
 
 
 def test_step_claims_elapsed_time_once_submitted(monkeypatch):
@@ -748,11 +749,11 @@ def test_step_claims_elapsed_time_once_submitted(monkeypatch):
     native.step_async.side_effect = [RuntimeError("rejected"), rendered, failed, rendered]
     sim = SimulationContext.instance()
 
-    sim.physics_step_count = 3
+    sim._physics_step_count = 3
     with pytest.raises(RuntimeError, match="rejected"):
         renderer.render(path)
     renderer.render(path)
-    sim.physics_step_count = 4
+    sim._physics_step_count = 4
     with pytest.raises(RuntimeError, match="failed while rendering"):
         renderer.render(path)
     renderer.render(path)
@@ -1097,7 +1098,7 @@ def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame
 
     native = renderer.backend.renderer
     native.step_async = MagicMock(wraps=native.step_async)
-    SimulationContext.instance().physics_step_count = 3
+    SimulationContext.instance()._physics_step_count = 3
     with caplog.at_level(logging.WARNING):
         renderer.render_batch([path])
     intervals = [call.kwargs["delta_time"] for call in native.step_async.call_args_list]
@@ -2449,7 +2450,7 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
     def capture(value, indices):
         nonlocal ordinal
         ordinal = value
-        SimulationContext.instance().physics_step_count = value
+        SimulationContext.instance()._physics_step_count = value
         frame.warp.fill_(value)
         for index in indices:
             data = camera_data[index]

@@ -327,9 +327,7 @@ class OVRTXBackend:
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
-        # The engine has one clock, so every renderer on it shares these physics steps: the step that the next timed
-        # step renders, recorded by advance(), and the step reached by accepted steps.
-        self.target_step = 0
+        # Every renderer on this engine shares the physics step reached by the last accepted submission.
         self.rendered_step = 0
         # Lidars of every renderer on this engine, and their renderers. Every timed step scans all of them.
         self.lidars: dict[OVRTXLidarRenderData, OVRTXRenderer] = {}
@@ -378,22 +376,10 @@ class OVRTXBackend:
         self.renderer = Renderer(native_cfg)
         _started_native_cfg = native_cfg
 
-    def advance(self, step: int) -> None:
-        """Record the physics step that the next timed step renders.
-
-        An engine without sensors keeps its clock at this step, so its first sensor spends only the time since it
-        registered.
-        """
-        self.target_step = step
-        if not self.render_products and not self.lidars:
-            self.rendered_step = step
-
-    def pending_steps(self) -> int:
-        """Return the physics steps from the last accepted step to the recorded step."""
-        return max(self.target_step - self.rendered_step, 0)
-
-    def submit(self, products: set[str], dt: float, *, ordinal: int | None = None) -> Operation:
-        """Submit one step of ``products`` to the recorded step, and mark that step reached once OVRTX accepts it.
+    def submit(
+        self, products: set[str], dt: float, *, physics_step_count: int, ordinal: int | None = None
+    ) -> Operation:
+        """Submit one step of ``products``, and record its physics step once OVRTX accepts it.
 
         A rejected submission leaves the interval for a retry. A failure while waiting or reading results has already
         spent it.
@@ -401,11 +387,12 @@ class OVRTXBackend:
         Args:
             products: Render product paths to step.
             dt: Simulated time [s] since the last accepted step.
+            physics_step_count: Physics step sampled for this capture, before submission.
             ordinal: Stage ordinal to render, for the ovstage path.
         """
         kwargs = {} if ordinal is None else {"ordinal": ordinal}
         operation = self.renderer.step_async(render_products=products, delta_time=dt, **kwargs)
-        self.rendered_step = max(self.rendered_step, self.target_step)
+        self.rendered_step = max(self.rendered_step, physics_step_count)
         return operation
 
     def detach(self) -> None:
@@ -720,8 +707,6 @@ class OVRTXRenderer(BaseRenderer):
                 )
             )
         self.backend = self._sim.get_or_create_backend(backend_cfg)
-        # Record the current physics step, so the engine's first step does not count steps taken before it existed.
-        self.backend.advance(self._sim.get_physics_step_count())
         self.scene = scene if use_ovstage else self.backend
         if self.cfg.async_rendering and use_ovstage:
             logger.warning("Asynchronous OVRTX rendering is unsupported with ovstage; rendering synchronously.")
@@ -1046,6 +1031,9 @@ class OVRTXRenderer(BaseRenderer):
 
         self.scene.next_camera_id += 1
         self._lidars.append(render_data)
+        if not self.backend.render_products and not self.backend.lidars:
+            # An idle engine starts counting time when its first sensor registers.
+            self.backend.rendered_step = self._sim.get_physics_step_count()
         self.backend.lidars[render_data] = self
         render_data.resources.callback(self.backend.lidars.pop, render_data, None)
         return render_data
@@ -1094,7 +1082,7 @@ class OVRTXRenderer(BaseRenderer):
         if render_data not in self._lidars:
             raise RuntimeError(f"OvRTX lidar product {render_data.render_product_path!r} is not registered.")
 
-        if self.backend.pending_steps():
+        if self._sim.get_physics_step_count() > self.backend.rendered_step:
             self._render_with_retry(())
         for name in ("points", "intensity", "valid"):
             source, target = getattr(render_data.scan, name).warp, getattr(lidar_data, name).warp
@@ -1264,6 +1252,9 @@ class OVRTXRenderer(BaseRenderer):
         render_data = OVRTXCameraRenderData(
             spec, f"RenderCamera_{self.scene.next_camera_id}", camera_paths, self._max_envs_per_render_product
         )
+        if not self.backend.render_products and not self.backend.lidars:
+            # Start the idle clock at sensor registration; layout retries reuse this time.
+            self.backend.rendered_step = self._sim.get_physics_step_count()
         try:
             self._add_render_products(render_data, spec)
             if self.backend.cfg.use_ovstage:
@@ -1883,14 +1874,6 @@ class OVRTXRenderer(BaseRenderer):
         )
         return hidden
 
-    def advance(self, physics_step_count: int) -> None:
-        """Record the step that the engine's next timed step renders.
-
-        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.advance`.
-        """
-        if self.backend is not None:
-            self.backend.advance(physics_step_count)
-
     def update_transforms(self) -> None:
         """Write changed SDP transforms to OVRTX."""
         binding = self._object_xform_binding
@@ -2234,15 +2217,16 @@ class OVRTXRenderer(BaseRenderer):
     def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
         """Render one step with every registered render product, and read back the images of ``render_data``.
 
-        The engine has one clock, so it steps from its last accepted step to the step recorded by :meth:`advance`,
-        whichever renderer took that step. A later step at the same simulated time steps by zero and still renders the
-        cameras. A timed step scans every lidar on the engine and keeps each scan in its render data. Every lidar
+        The engine has one clock: every renderer steps from its last accepted step to the physics step read from the
+        owning simulation. Later steps at the same physics time use zero elapsed time and still render the cameras.
+        A timed step scans every lidar on the engine and keeps each scan in its render data. Every lidar
         product is submitted on every step, because a product left out of a timed step loses that time. The timed step
         samples each lidar's current parent pose immediately before submission.
         """
         products = self.backend.render_products.copy()
         products.update(data.render_product_path for data in self.backend.lidars)
-        delta_time = self.backend.pending_steps() * self._sim.get_physics_dt()
+        physics_step_count = self._sim.get_physics_step_count()
+        delta_time = max(physics_step_count - self.backend.rendered_step, 0) * self._sim.get_physics_dt()
         lidars = tuple(self.backend.lidars.items()) if delta_time else ()
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
@@ -2261,7 +2245,7 @@ class OVRTXRenderer(BaseRenderer):
                 ordinal = self.scene.commit()
             elif self.cfg.async_rendering:
                 unread = {data.ready[0] for data in render_data if data.ready is not None}
-                operation = self.backend.submit(products, delta_time)
+                operation = self.backend.submit(products, delta_time, physics_step_count=physics_step_count)
                 if self.backend.unrendered or lidars:
                     # While a sensor has no rendered frame, the step waits for its frame, so a failed frame raises
                     # where the search can act. The next step replaces the lidar outputs, so keep the scans now.
@@ -2276,7 +2260,7 @@ class OVRTXRenderer(BaseRenderer):
                 for previous in unread:
                     previous.wait().fetch()
             else:
-                result = self.backend.submit(products, delta_time).wait().fetch()
+                result = self.backend.submit(products, delta_time, physics_step_count=physics_step_count).wait().fetch()
                 self._keep_lidar_scans(result, lidars)
                 self._process_render_products(render_data, result)
         finally:
@@ -2294,7 +2278,11 @@ class OVRTXRenderer(BaseRenderer):
         if self.backend.cfg.use_ovstage:
             # Stage writes and material reads finish before rendering. Consume only after advancing
             # the ordinal so a failed readback cannot leave later writes at the sealed floor.
-            result = self.backend.submit(products, delta_time, ordinal=ordinal).wait().fetch()
+            result = (
+                self.backend.submit(products, delta_time, physics_step_count=physics_step_count, ordinal=ordinal)
+                .wait()
+                .fetch()
+            )
             self._keep_lidar_scans(result, lidars)
             self._process_render_products(render_data, result)
 
