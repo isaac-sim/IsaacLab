@@ -211,6 +211,40 @@ Without these entries, the language key remains ``annotation.human.action.task_d
 and actions retain the model's dictionary order. When set, ``keys`` must list every action part
 to emit, in environment order. Use ``uv run --no-sync`` to preserve the pins.
 
+H2 + Sharpa checkpoints and assets
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The H2 examples use N1.7. The Apple and Pack AGX checkpoint repositories are private.
+Use a Hugging Face account with access to the selected checkpoint and the gated Cosmos backbone.
+Sign in with ``uv run --no-sync hf auth login`` before downloading the models.
+An HTTP 401 response can indicate missing repository access even after you sign in.
+
+Download the checkpoint for either task and the shared Cosmos backbone:
+
+.. code-block:: bash
+
+   uv run --no-sync hf download nvidia/GR00T-N1.7-3B_Pick_Place_Apple \
+       --local-dir .pretrained_checkpoints/rlinf/GR00T-N1.7-3B_Pick_Place_Apple
+   uv run --no-sync hf download nvidia/GR00T-N1.7-3B_Pack_AGX \
+       --local-dir .pretrained_checkpoints/rlinf/GR00T-N1.7-3B_Pack_AGX
+   uv run --no-sync hf download nvidia/Cosmos-Reason2-2B --local-dir .pretrained_checkpoints/rlinf/Cosmos-Reason2-2B
+
+The H2 + Sharpa robot, Apple NuRec capture, and scene objects are hosted on the official Isaac asset server
+under :attr:`~isaaclab.utils.assets.ISAACLAB_NUCLEUS_DIR`. To use a local mirror, configure the shared
+Isaac asset root before launching:
+
+.. code-block:: bash
+
+   export ISAACSIM_ASSET_ROOT=/path/to/mirror
+
+The mirror must retain the ``Isaac/IsaacLab`` subtree, including ``Robots/Unitree/H2``,
+``Environments/Grid`` (the default ground plane) and ``Objects``. Apple also uses ``Environments/NuRec``.
+Pack AGX uses the replicated room and lights without the NuRec capture because OVRTX renders
+bright tiles in the first environment when the capture is enabled.
+For example, the robot USD must be located at
+``/path/to/mirror/Isaac/IsaacLab/Robots/Unitree/H2/H2_with_sharpa_flat.usd``.
+
+
 .. _rlinf-decord-aarch64:
 
 OpenMP preload on aarch64
@@ -354,7 +388,34 @@ YAML, then select its directory:
        --config_name isaaclab_ppo_gr00t_assemble_trocar \
        --model_path /absolute/path/to/Assemble_Trocar
 
-Changing ``--num_envs`` alone can break RLinf's batch arithmetic:
+Each H2 task registers its environment from ``<task>_env_cfg.py`` and keeps its RLinf recipe in ``agents/``.
+The recipe names include the task so that RLinf can find each one by name.
+Use ``rlinf_gr00t_pick_and_place_apple_ppo_cfg`` for Apple or ``rlinf_gr00t_pack_agx_ppo_cfg`` for AGX.
+Both recipes use the model download locations above.
+
+.. code-block:: bash
+
+   uv run --no-sync isaaclab train --rl_library rlinf --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg
+   uv run --no-sync isaaclab play --rl_library rlinf --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg --video
+
+For single-GPU playback of the H2 checkpoints, copy the two YAML files from
+``source/isaaclab_tasks/isaaclab_tasks/contrib/h2_sharpa/*/agents/`` to a separate
+directory. Keep the original recipes for PPO training. In each playback copy, set
+``actor,env,rollout`` under ``cluster.component_placement`` to ``"0"`` and change these two values:
+
+* Set ``actor.model.num_action_chunks`` to ``32`` to execute 32 actions per model query.
+* Set ``actor.model.rl_head_config.padding_value`` to ``0`` to use the natural token length.
+
+Run one evaluation batch for each checkpoint with the copied recipes:
+
+.. code-block:: bash
+
+   uv run --no-sync isaaclab play --rl_library rlinf --config_path /absolute/path/to/h2-play \
+       --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg --num_envs 1 --num_episodes 1 --video
+   uv run --no-sync isaaclab play --rl_library rlinf --config_path /absolute/path/to/h2-play \
+       --config_name rlinf_gr00t_pack_agx_ppo_cfg --num_envs 4 --num_episodes 1 --video
+
+For PPO training, changing ``--num_envs`` alone can break RLinf's batch arithmetic:
 ``total_num_envs * max_steps_per_rollout_epoch / num_action_chunks`` must remain a multiple of
 ``actor.global_batch_size``. For a smaller smoke run, copy the YAML, reduce its batch sizes too,
 and select its containing directory with ``--config_path`` as shown above.
@@ -438,6 +499,10 @@ the documented recipes are:
 
    # Assemble Trocar (save_interval: 2)
    logs/rlinf/<timestamp>-IsaacContrib-Assemble-Trocar-G129-Dex3/test_gr00t/checkpoints/global_step_<N>/
+   # H2 + Sharpa: Pick and Place Apple (save_interval: 3)
+   logs/rlinf/<timestamp>-IsaacContrib-Pick-And-Place-Apple-H2-Sharpa/gr00t_pnp_apple_n17/checkpoints/global_step_<N>/
+   # H2 + Sharpa: Pack AGX (save_interval: 20)
+   logs/rlinf/<timestamp>-IsaacContrib-Pack-AGX-Orin-H2-Sharpa/gr00t_pack_agx_orin_n17/checkpoints/global_step_<N>/
 
 The run directory is printed at startup as ``[INFO] Logging to: ...``. To resume
 training, pass a ``global_step_<N>`` directory via ``--checkpoint``.
