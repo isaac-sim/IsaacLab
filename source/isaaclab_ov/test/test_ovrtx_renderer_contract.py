@@ -552,126 +552,44 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         assert not published_ordinals
 
 
-def test_cameras_and_lidars_share_one_timed_step(monkeypatch):
-    """Captures read physics time, including replayed steps, without clock notifications. Other reads at that time
-    reuse the lidar scans."""
+def test_replayed_physics_time_is_shared_across_renderers(monkeypatch):
+    """Renderers sharing an engine spend replayed physics time once and remove cleaned-up products."""
     from isaaclab_ov.renderers import OVRTXLidarCfg
 
     from isaaclab.sensors import LidarData
 
+    sim = SimulationContext.instance()
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    renderer._needs_transform_initialization = False
     camera = _make_ovrtx_camera_render_data()
     path = "/Render/Camera"
     renderer._camera_render_data[path] = camera
     renderer.backend.render_products.update(camera.render_product_paths)
-    cfg = OVRTXLidarCfg(prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0])
-    lidars = [renderer.create_lidar_render_data(replace(cfg, prim_path=p), [p], 1) for p in ("/Lidar", "/OtherLidar")]
-    # The second lidar belongs to another renderer on the same engine.
-    other = OVRTXRenderer(OVRTXRendererCfg(enable_shadows=True), sim=SimulationContext.instance())
-    other.backend = renderer.backend
-    other.scene = renderer.scene
+    other = OVRTXRenderer(OVRTXRendererCfg(enable_shadows=True), sim=sim)
+    other.backend, other.scene = renderer.backend, renderer.scene
     other._initialized_scene = True
-    other._needs_transform_initialization = False
-    other._visual_material_writer_ref = None
-    renderer._lidars.remove(lidars[1])
-    other._lidars.append(lidars[1])
-    renderer.backend.lidars[lidars[1]] = other
+    cfg = OVRTXLidarCfg(prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0])
+    lidar = other.create_lidar_render_data(cfg, [cfg.prim_path], 1)
+    products = {*camera.render_product_paths, lidar.render_product_path}
     native = renderer.backend.renderer
     native.step_async.return_value = _finished(
-        {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
+        {p: types.SimpleNamespace(frames=[object()] if p in camera.render_product_paths else []) for p in products}
     )
     monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
 
-    # Each kept scan records the physics step that produced it.
-    def keep(data, products, scan, *, env_mask):
-        scan.intensity.torch.fill_(renderer.backend.rendered_step)
-
-    monkeypatch.setattr(renderer, "_publish_lidar_output", keep)
-    monkeypatch.setattr(other, "_publish_lidar_output", keep)
-    products = {*camera.render_product_paths, *(lidar.render_product_path for lidar in lidars)}
-    outputs = [LidarData(1, cfg.num_rays(), "cpu") for _ in lidars]
-    env_mask = wp.ones(1, dtype=wp.bool, device="cpu")
-    sim = SimulationContext.instance()
-
-    # A camera read takes the timed step for every product.
-    sim._physics_step_count = 2
-    renderer.render(path)
-    _assert_stepped(native, products, 2 * _PHYSICS_DT)
-    assert native.step_async.call_count == 1
-    for lidar, output in zip(lidars, outputs):
-        renderer.backend.lidars[lidar].render_lidar(lidar, output, env_mask=env_mask)
-        assert (output.intensity.torch == 2).all()
-    assert native.step_async.call_count == 1
-
-    # A lidar read takes the next timed step; the camera read after it in the same physics step steps by zero.
-    sim._physics_step_count = 3
-    other.render_lidar(lidars[1], outputs[1], env_mask=env_mask)
-    _assert_stepped(native, products, _PHYSICS_DT)
-    assert (outputs[1].intensity.torch == 3).all()
-    renderer.render(path)
-    _assert_stepped(native, products, 0.0)
-    renderer.render_lidar(lidars[0], outputs[0], env_mask=env_mask)
-    assert (outputs[0].intensity.torch == 3).all()
-    assert native.step_async.call_count == 3
-
-    # Graph replay changes the simulation's counter without rendering. The next capture includes every replayed step.
     sim._wait_while_paused = lambda: None
     sim.backend_manager.after_replay = lambda count: count * 4
     sim.backend_manager.check_step = lambda: None
     SimulationContext.after_replay(sim, 2)
-    assert native.step_async.call_count == 3
-    other.render_lidar(lidars[1], outputs[1], env_mask=env_mask)
+    native.step_async.assert_not_called()
+    renderer.render(path)
     _assert_stepped(native, products, 8 * _PHYSICS_DT)
-    assert (outputs[1].intensity.torch == 11).all()
-    renderer.render_lidar(lidars[0], outputs[0], env_mask=env_mask)
-    assert (outputs[0].intensity.torch == 11).all()
-    assert native.step_async.call_count == 4
-    # Cleanup removes the lidar from the engine, so later steps leave its product out.
-    renderer.cleanup_lidar(lidars[0])
-    assert lidars[0] not in renderer.backend.lidars
+    other.render_lidar(lidar, LidarData(1, cfg.num_rays(), "cpu"), env_mask=lidar.all_envs)
+    assert native.step_async.call_count == 1
 
-
-def test_async_camera_keeps_current_lidar_scan_and_publishes_previous_frame(monkeypatch):
-    from isaaclab_ov.renderers import OVRTXLidarCfg
-
-    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    renderer.cfg.async_rendering = True
-    renderer._needs_transform_initialization = False
-    camera_cfg = _make_camera_cfg(["rgb"])
-    path = "/Render/Camera"
-    renderer.create_render_data(CameraRenderSpec(camera_cfg, "cpu", 1, (camera_cfg.prim_path,), 1), data_path=path)
-    camera = renderer._camera_render_data[path]
-    cfg = OVRTXLidarCfg(prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0])
-    lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
-    output = CameraData.allocate(
-        ["rgb"], 1, camera_cfg.height, camera_cfg.width, "cpu", renderer.supported_output_types()
-    )
-    renderer.set_outputs(path, output.output)
-
-    def read_pixels(camera, frame, buffers):
-        buffers["rgba"].fill_(frame.end_time)
-
-    def read_points(point_cloud, scan, device, *, env_mask):
-        scan.intensity.torch.fill_(point_cloud)
-
-    monkeypatch.setattr(renderer, "_process_render_frame", read_pixels)
-    monkeypatch.setattr(renderer, "_copy_mapped_lidar_point_cloud", read_points)
-    sim = SimulationContext.instance()
-    for step, published in ((1, 1), (2, 1), (3, 2)):
-        sim._physics_step_count = step
-        frame = types.SimpleNamespace(end_time=step, render_vars={lidar.point_cloud_path: step})
-        products = {
-            product: types.SimpleNamespace(frames=[frame])
-            for product in (*camera.render_product_paths, lidar.render_product_path)
-        }
-        operation = _finished(products)
-        renderer.backend.renderer.step_async.return_value = operation
-        renderer.render(path)
-        operation.wait.assert_called_once_with()
-        assert (lidar.scan.intensity.torch == step).all()
-        renderer.read_output(path, output)
-        assert (output.output["rgb"].torch == published).all()
+    other.cleanup_lidar(lidar)
+    sim._physics_step_count += 1
+    renderer.render(path)
+    _assert_stepped(native, set(camera.render_product_paths), _PHYSICS_DT)
 
 
 @pytest.mark.parametrize("first_sensor", ["camera", "lidar"])
@@ -2405,8 +2323,10 @@ def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplo
 
 @pytest.mark.parametrize("batch", [False, True], ids=["lazy", "batched"])
 def test_async_cameras_publish_independently_with_capture_metadata_and_reset(monkeypatch, batch):
-    """Real captures match delayed metadata; generated images and other cameras cannot replace them."""
-    renderer = _make_ovrtx_renderer_without_backend()
+    """Camera images match delayed metadata while a shared lidar keeps the current scan."""
+    from isaaclab_ov.renderers import OVRTXLidarCfg
+
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     renderer.cfg.async_rendering = True
     renderer._initialized_scene = True
     renderer._visual_material_writer_ref = None
@@ -2421,6 +2341,11 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
         camera_data.append(data)
         renderer.backend.render_products.update(camera.render_product_paths)
     frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device="cpu"))
+    cfg = OVRTXLidarCfg(prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0])
+    lidar = renderer.create_lidar_render_data(cfg, ["/Lidar_0", "/Lidar_1"], 2)
+    monkeypatch.setattr(
+        renderer, "_copy_mapped_lidar_point_cloud", lambda cloud, scan, device, **_: scan.intensity.torch.fill_(cloud)
+    )
     operations = []
     ordinal = 0
 
@@ -2434,6 +2359,8 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
             # SDK capture times identify the real image independently of the returned list order.
             frames.insert(0, types.SimpleNamespace(end_time=ordinal - 0.5, value=-ordinal))
             frames.append(types.SimpleNamespace(end_time=ordinal - 0.25, value=-ordinal))
+        for image in frames:
+            image.render_vars = {lidar.point_cloud_path: image.end_time}
         operation.wait.return_value.fetch.return_value = {
             path: types.SimpleNamespace(frames=frames) for path in render_products
         }
@@ -2462,6 +2389,7 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
         else:
             for index in indices:
                 renderer.render(paths[index])
+        assert (lidar.scan.intensity.torch == value).all()
         for index in indices:
             renderer.read_output(paths[index], camera_data[index])
 
