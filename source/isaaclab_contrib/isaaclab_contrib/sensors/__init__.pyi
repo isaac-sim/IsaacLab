@@ -5,11 +5,19 @@
 
 __all__ = [
     "GelSightRenderCfg",
+    "SpatialRTCamera",
+    "SpatialRTCameraCfg",
+    "SpatialRTCameraData",
     "VisuoTactileSensor",
     "VisuoTactileSensorCfg",
     "VisuoTactileSensorData",
 ]
 
+from .spatialrt_camera import (
+    SpatialRTCamera,
+    SpatialRTCameraCfg,
+    SpatialRTCameraData,
+)
 from .tacsl_sensor import (
     GelSightRenderCfg,
     VisuoTactileSensor,
