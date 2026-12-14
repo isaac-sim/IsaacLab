@@ -10,11 +10,10 @@ import numpy as np
 import torch
 import warp as wp
 
+from pxr import Usd, UsdPhysics
+
 import isaaclab.sim as sim_utils
-from isaaclab import cloner
-from isaaclab.assets import Articulation
 from isaaclab.envs import DirectRLEnv
-from isaaclab.sim.spawners.from_files import GroundPlaneCfg, spawn_ground_plane
 from isaaclab.utils.math import quat_apply
 
 from .humanoid_amp_env_cfg import HumanoidAmpEnvCfg
@@ -26,6 +25,8 @@ class HumanoidAmpEnv(DirectRLEnv):
 
     def __init__(self, cfg: HumanoidAmpEnvCfg, render_mode: str | None = None, **kwargs):
         super().__init__(cfg, render_mode, **kwargs)
+
+        self.robot = self.scene["robot"]
 
         # action offset and scale
         soft_joint_pos_limits = self.robot.data.soft_joint_pos_limits.torch
@@ -41,7 +42,7 @@ class HumanoidAmpEnv(DirectRLEnv):
         key_body_names = ["right_hand", "left_hand", "right_foot", "left_foot"]
         self.ref_body_index = self.robot.data.body_names.index(self.cfg.reference_body)
         self.key_body_indexes = [self.robot.data.body_names.index(name) for name in key_body_names]
-        self.motion_dof_indexes = self._motion_loader.get_dof_index(self.robot.data.joint_names)
+        self.motion_dof_indexes = self._motion_loader.get_dof_index(self._motion_dof_names())
         self.motion_ref_body_index = self._motion_loader.get_body_index([self.cfg.reference_body])[0]
         self.motion_key_body_indexes = self._motion_loader.get_body_index(key_body_names)
 
@@ -52,33 +53,23 @@ class HumanoidAmpEnv(DirectRLEnv):
             (self.num_envs, self.cfg.num_amp_observations, self.cfg.amp_observation_space), device=self.device
         )
 
-    def _setup_scene(self):
-        self.robot = Articulation(self.cfg.robot)
-        # add ground plane
-        spawn_ground_plane(
-            prim_path="/World/ground",
-            cfg=GroundPlaneCfg(
-                physics_material=sim_utils.RigidBodyMaterialCfg(
-                    static_friction=1.0,
-                    dynamic_friction=1.0,
-                    restitution=0.0,
-                ),
-            ),
-        )
-        src, dest = "/World/envs/env_0", "/World/envs/env_{}"
-        pos = cloner.grid_transforms(self.scene.num_envs, self.scene.cfg.env_spacing)[0]
-        global_paths = ("/World/ground",)
-        plan = cloner.clone_plan_from_env_0(src, dest, self.scene.num_envs, pos, global_paths=global_paths)
-        cloner.replicate(plan)
-        # PhysX replication requires explicit collision filtering between environments.
-        if "physx" in self.scene.physics_backend:
-            self.scene.filter_collisions(global_prim_paths=["/World/ground"])
+    def _motion_dof_names(self) -> list[str]:
+        """Return the motion-file name of each robot DOF.
 
-        # add articulation to scene
-        self.scene.articulations["robot"] = self.robot
-        # add lights
-        light_cfg = sim_utils.DomeLightCfg(intensity=2000.0, color=(0.75, 0.75, 0.75))
-        light_cfg.func("/World/Light", light_cfg)
+        OVPhysX names the DOFs of a multi-axis joint ``<joint>:<n>``, with ``n`` indexing its ``rotX``, ``rotY`` and
+        ``rotZ`` axes. The asset stores the motion name of each axis as ``mjcf:<axis>:name`` on the joint.
+        """
+        robot_prim = sim_utils.find_first_matching_prim(self.robot.cfg.prim_path, self.sim.stage)
+        # bodies share names with joints, so keep only the joint prims
+        joints = {prim.GetName(): prim for prim in Usd.PrimRange(robot_prim) if prim.IsA(UsdPhysics.Joint)}
+        names = []
+        for name in self.robot.data.joint_names:
+            joint, _, axis_index = name.rpartition(":")
+            if joint:
+                axis = ("rotX", "rotY", "rotZ")[int(axis_index)]
+                name = joints[joint].GetAttribute(f"mjcf:{axis}:name").Get()
+            names.append(name)
+        return names
 
     def _pre_physics_step(self, actions: torch.Tensor):
         self.actions = actions.clone()
@@ -104,7 +95,8 @@ class HumanoidAmpEnv(DirectRLEnv):
             self.amp_observation_buffer[:, i + 1] = self.amp_observation_buffer[:, i]
         # build AMP observation
         self.amp_observation_buffer[:, 0] = obs.clone()
-        self.extras = {"amp_obs": self.amp_observation_buffer.view(-1, self.amp_observation_size)}
+        # keep the other extras of this step, e.g. time-outs, episode logs and terminal observations
+        self.extras["amp_obs"] = self.amp_observation_buffer.view(-1, self.amp_observation_size)
 
         return {"policy": obs}
 

@@ -8,9 +8,9 @@ import os
 import subprocess
 import sys
 
-from isaaclab.benchmark.interfaces import MeasurementData, MeasurementDataRecorder
-from isaaclab.benchmark.measurements import DictMetadata, StringMetadata
-from isaaclab.paths import ISAACLAB_ROOT
+from ...paths import ISAACLAB_ROOT
+from ..interfaces import MeasurementData, MeasurementDataRecorder
+from ..measurements import DictMetadata, StringMetadata
 
 # Path to the source checkout or installed wheel resources.
 _REPO_ROOT = str(ISAACLAB_ROOT)
@@ -91,7 +91,6 @@ class VersionInfoRecorder(MeasurementDataRecorder):
             self._version_info[key] = version
 
     def _get_version_info(self) -> None:
-        # isaaclab
         self._record("isaaclab", self._get_version("isaaclab"))
 
         # warp - try config.version first, then __version__
@@ -103,15 +102,12 @@ class VersionInfoRecorder(MeasurementDataRecorder):
         self._record("kit", version, nullable=True)
         self._record("isaacsim", self._get_isaacsim_version() if version else None, nullable=True)
 
-        # torch
         self._record("torch", self._get_version("torch"))
-
-        # numpy
         self._record("numpy", self._get_version("numpy"))
 
         # IsaacLab sub-packages
         self._record("isaaclab_newton", self._get_pkg_version("isaaclab_newton"))
-        self._record("isaaclab_physx", self._get_pkg_version("isaaclab_physx"))
+        self._record("isaaclab_isaacsim", self._get_pkg_version("isaaclab_isaacsim"))
         self._record("isaaclab_ov", self._get_pkg_version("isaaclab_ov"))
         self._record("isaaclab_tasks", self._get_pkg_version("isaaclab_tasks"))
         self._record("isaaclab_rl", self._get_pkg_version("isaaclab_rl"))
@@ -120,12 +116,13 @@ class VersionInfoRecorder(MeasurementDataRecorder):
         self._record("ovrtx", self._get_pkg_version("ovrtx"), nullable=True)
         self._record("ovphysx", self._get_pkg_version("ovphysx"), nullable=True)
         self._record("newton", self._get_pkg_version("newton"))
-        self._record("mujoco", self._get_pkg_version("mujoco"))
+        # MuJoCo 4.1 ships as mujoco-core; an environment synced from an older lock may still hold mujoco.
+        self._record("mujoco", self._get_pkg_version("mujoco-core") or self._get_pkg_version("mujoco"))
         self._record("mujoco_warp", self._get_pkg_version("mujoco-warp"))
 
         # RL frameworks
         self._record("rl_games", self._get_pkg_version("rl_games"))
-        self._record("rsl_rl", self._get_pkg_version("rsl-rl-lib"))
+        self._record("rsl_rl", self._get_pkg_version("rsl-rl-lib-extras"))
         self._record("stable_baselines3", self._get_pkg_version("stable_baselines3"))
         self._record("skrl", self._get_pkg_version("skrl"))
 
@@ -183,7 +180,6 @@ class VersionInfoRecorder(MeasurementDataRecorder):
             )
             if result.returncode == 0:
                 self._dev_info["commit_date"] = result.stdout.strip()
-
             # Check if working directory is dirty
             result = subprocess.run(
                 ["git", "status", "--porcelain"],

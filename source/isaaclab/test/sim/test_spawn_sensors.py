@@ -3,38 +3,24 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Launch Isaac Sim Simulator first."""
-
-from isaaclab.app import AppLauncher
-
-# launch omniverse app
-simulation_app = AppLauncher(headless=True).app
-
-"""Rest everything follows."""
-
+from types import SimpleNamespace
 
 import pytest
 
 from pxr import Usd
 
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.sim.spawners.sensors.sensors import CUSTOM_FISHEYE_CAMERA_ATTRIBUTES, CUSTOM_PINHOLE_CAMERA_ATTRIBUTES
 from isaaclab.utils.string import to_camel_case
 
-pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
+pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
 def sim():
-    """Create a simulation context."""
-    sim_utils.create_new_stage()
-    dt = 0.1
-    sim = SimulationContext(SimulationCfg(dt=dt))
-    sim_utils.update_stage()
-    yield sim
-    sim.stop()
-    sim.clear_instance()
+    """Create a fresh USD stage."""
+    stage = sim_utils.create_new_stage()
+    yield SimpleNamespace(stage=stage)
 
 
 """
@@ -42,8 +28,8 @@ Basic spawning.
 """
 
 
-def test_spawn_pinhole_camera(sim):
-    """Test spawning a pinhole camera."""
+def test_spawn_cameras(sim):
+    """Test spawning a pinhole and a fisheye camera."""
     cfg = sim_utils.PinholeCameraCfg(
         focal_length=5.0, f_stop=10.0, clipping_range=(0.1, 1000.0), horizontal_aperture=10.0
     )
@@ -55,9 +41,7 @@ def test_spawn_pinhole_camera(sim):
     # Check properties
     _validate_properties_on_prim(prim, cfg, CUSTOM_PINHOLE_CAMERA_ATTRIBUTES)
 
-
-def test_spawn_fisheye_camera(sim):
-    """Test spawning a fisheye camera."""
+    # spawn a fisheye camera on the same stage
     cfg = sim_utils.FisheyeCameraCfg(
         projection_type="fisheyePolynomial",
         focal_length=5.0,

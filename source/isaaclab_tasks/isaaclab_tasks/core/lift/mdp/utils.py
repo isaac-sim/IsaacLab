@@ -3,6 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+"""Geometry and reset-state helpers for the lift environments."""
+
 from __future__ import annotations
 
 import hashlib
@@ -21,45 +23,56 @@ if TYPE_CHECKING:
 
     from isaaclab.envs import ManagerBasedEnv
 
-# ---- module-scope caches ----
-_PRIM_SAMPLE_CACHE: dict[tuple[str, int], np.ndarray] = {}  # (prim_hash, num_points) -> (N,3) in root frame
-_FINAL_SAMPLE_CACHE: dict[str, np.ndarray] = {}  # env_hash -> (num_points,3) in root frame
+_PRIM_SAMPLE_CACHE: dict[tuple[str, int], np.ndarray] = {}
+"""Per-prim surface samples in the object root frame, keyed by ``(prim_hash, num_points)``."""
+
+_FINAL_SAMPLE_CACHE: dict[str, np.ndarray] = {}
+"""Downsampled per-object samples in the object root frame, keyed by the object's geometry hash."""
 
 
-def clear_pointcloud_caches():
+def clear_pointcloud_caches() -> None:
+    """Clear the in-memory point-cloud sampling caches."""
     _PRIM_SAMPLE_CACHE.clear()
     _FINAL_SAMPLE_CACHE.clear()
 
 
 def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, device: str = "cpu") -> torch.Tensor:
-    """
-    Samples point clouds for each environment instance by collecting points
-    from all matching USD prims under `prim_path`, then downsamples to
-    exactly `num_points` per env using farthest-point sampling.
+    """Sample a surface point cloud per environment from the USD prims matching ``prim_path``.
 
-    Caching is in-memory within this module:
-      - per-prim raw samples:   _PRIM_SAMPLE_CACHE[(prim_hash, num_points)]
-      - final downsampled env:  _FINAL_SAMPLE_CACHE[env_hash]
+    Points are gathered from every mesh or primitive-shape prim under each source prim of the clone
+    plan and downsampled to exactly ``num_points`` with farthest-point sampling. Samples are cached
+    in memory per prim geometry and per object geometry, so repeated calls for the same object
+    (across terms or environments) reuse them.
+
+    Args:
+        num_envs: Number of environments.
+        num_points: Number of surface points per environment.
+        prim_path: Regex prim path of the object, e.g. ``"{ENV_REGEX_NS}/Object"``.
+        device: Device of the returned tensor.
 
     Returns:
-        torch.Tensor: Shape (num_envs, num_points, 3) on `device`.
+        Surface points [m] in the object root frame, shape ``(num_envs, num_points, 3)``.
     """
+    # USD and trimesh are runtime dependencies that must not load at config-import time
     import trimesh
     from trimesh.sample import sample_surface
 
     from pxr import UsdGeom
+
+    from isaaclab.utils.mesh import create_trimesh_from_geom_mesh, create_trimesh_from_geom_shape
 
     points = torch.zeros((num_envs, num_points, 3), dtype=torch.float32, device=device)
     xform_cache = UsdGeom.XformCache()
     # Obtain stage handle
     stage = sim_utils.get_current_stage()
 
-    sample_targets: list[tuple[str, tuple[int, ...]]] = []
-    clone_plan = sim_utils.SimulationContext.instance().get_clone_plan()
-    for _, _, source_path, env_ids in cloner.query.iter_sources(clone_plan, prim_path):
-        sample_targets.append((source_path, env_ids))
-
-    for obj_path, env_ids in sample_targets:
+    plan = sim_utils.SimulationContext.instance().get_clone_plan()
+    source_paths = cloner.path.get_asset_prototype_paths(plan)
+    for index in cloner.path.get_asset_prototypes(plan, prim_path):
+        env_ids, _ = cloner.query.get_asset_prototype_unique_world_index(plan.topology, index)
+        if not len(env_ids):
+            continue
+        obj_path = source_paths[index]
         # Gather prims
         prims = sim_utils.get_all_matching_child_prims(
             obj_path, predicate=lambda p: p.GetTypeName() in ("Mesh", "Cube", "Sphere", "Cylinder", "Capsule", "Cone")
@@ -70,40 +83,20 @@ def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, de
         object_prim = stage.GetPrimAtPath(obj_path)
         world_root = xform_cache.GetLocalToWorldTransform(object_prim)
 
-        # hash each child prim by its rel transform + geometry
-        prim_hashes = []
+        # Cache the geometry we sample, including its topology and transform into the object frame.
+        meshes, transforms, prim_hashes = [], [], []
         for prim in prims:
-            prim_type = prim.GetTypeName()
+            mesh = (
+                create_trimesh_from_geom_mesh(prim)
+                if prim.GetTypeName() == "Mesh"
+                else create_trimesh_from_geom_shape(prim)
+            )
+            transform = np.asarray(xform_cache.GetLocalToWorldTransform(prim) * world_root.GetInverse()).T
             hasher = hashlib.sha256()
-
-            rel = world_root.GetInverse() * xform_cache.GetLocalToWorldTransform(prim)  # prim -> root
-            mat_np = np.array([[rel[r][c] for c in range(4)] for r in range(4)], dtype=np.float32)
-            hasher.update(mat_np.tobytes())
-
-            if prim_type == "Mesh":
-                mesh = UsdGeom.Mesh(prim)
-                verts = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float32)
-                hasher.update(verts.tobytes())
-            else:
-                if prim_type == "Cube":
-                    size = UsdGeom.Cube(prim).GetSizeAttr().Get()
-                    hasher.update(np.float32(size).tobytes())
-                elif prim_type == "Sphere":
-                    r = UsdGeom.Sphere(prim).GetRadiusAttr().Get()
-                    hasher.update(np.float32(r).tobytes())
-                elif prim_type == "Cylinder":
-                    c = UsdGeom.Cylinder(prim)
-                    hasher.update(np.float32(c.GetRadiusAttr().Get()).tobytes())
-                    hasher.update(np.float32(c.GetHeightAttr().Get()).tobytes())
-                elif prim_type == "Capsule":
-                    c = UsdGeom.Capsule(prim)
-                    hasher.update(np.float32(c.GetRadiusAttr().Get()).tobytes())
-                    hasher.update(np.float32(c.GetHeightAttr().Get()).tobytes())
-                elif prim_type == "Cone":
-                    c = UsdGeom.Cone(prim)
-                    hasher.update(np.float32(c.GetRadiusAttr().Get()).tobytes())
-                    hasher.update(np.float32(c.GetHeightAttr().Get()).tobytes())
-
+            for data in (mesh.vertices, mesh.faces, transform):
+                hasher.update(data.tobytes())
+            meshes.append(mesh)
+            transforms.append(transform)
             prim_hashes.append(hasher.hexdigest())
 
         # scale on root (default to 1 if missing)
@@ -128,40 +121,17 @@ def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, de
 
         # otherwise build per-prim samples (with per-prim cache)
         all_samples_np: list[np.ndarray] = []
-        for prim, ph in zip(prims, prim_hashes):
+        for mesh, transform, ph in zip(meshes, transforms, prim_hashes):
             key = (ph, num_points)
             if key in _PRIM_SAMPLE_CACHE:
                 samples = _PRIM_SAMPLE_CACHE[key]
             else:
-                prim_type = prim.GetTypeName()
-                if prim_type == "Mesh":
-                    mesh = UsdGeom.Mesh(prim)
-                    verts = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float32)
-                    faces = _triangulate_faces(prim)
-                    mesh_tm = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
-                else:
-                    mesh_tm = create_primitive_mesh(prim)
-
-                face_weights = mesh_tm.area_faces
-                samples_np, _ = sample_surface(mesh_tm, num_points * 2, face_weight=face_weights)
+                samples_np, _ = sample_surface(mesh, num_points * 2)
 
                 # FPS to num_points on chosen device
                 tensor_pts = torch.from_numpy(samples_np.astype(np.float32)).to(device)
                 prim_idxs = farthest_point_sampling(tensor_pts, num_points)
-                local_pts = tensor_pts[prim_idxs]
-
-                # prim -> root transform
-                rel = xform_cache.GetLocalToWorldTransform(prim) * world_root.GetInverse()
-                mat_np = np.array([[rel[r][c] for c in range(4)] for r in range(4)], dtype=np.float32)
-                mat_t = torch.from_numpy(mat_np).to(device)
-
-                ones = torch.ones((num_points, 1), device=device)
-                pts_h = torch.cat([local_pts, ones], dim=1)
-                root_h = pts_h @ mat_t
-                samples = root_h[:, :3].detach().cpu().numpy()
-
-                if prim_type == "Cone":
-                    samples[:, 2] -= UsdGeom.Cone(prim).GetHeightAttr().Get() / 2
+                samples = trimesh.transform_points(samples_np[prim_idxs.cpu().numpy()], transform).astype(np.float32)
 
                 _PRIM_SAMPLE_CACHE[key] = samples  # cache in root frame @ num_points
 
@@ -184,48 +154,6 @@ def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, de
             points[env_id] = scaled_samples
 
     return points
-
-
-def _triangulate_faces(prim) -> np.ndarray:
-    """Convert a USD Mesh prim into triangulated face indices (N, 3)."""
-    from pxr import UsdGeom
-
-    mesh = UsdGeom.Mesh(prim)
-    counts = mesh.GetFaceVertexCountsAttr().Get()
-    indices = mesh.GetFaceVertexIndicesAttr().Get()
-    faces = []
-    it = iter(indices)
-    for cnt in counts:
-        poly = [next(it) for _ in range(cnt)]
-        for k in range(1, cnt - 1):
-            faces.append([poly[0], poly[k], poly[k + 1]])
-    return np.asarray(faces, dtype=np.int64)
-
-
-def create_primitive_mesh(prim):
-    """Create a trimesh mesh from a USD primitive (Cube, Sphere, Cylinder, etc.)."""
-    import trimesh
-
-    from pxr import UsdGeom
-
-    prim_type = prim.GetTypeName()
-    if prim_type == "Cube":
-        size = UsdGeom.Cube(prim).GetSizeAttr().Get()
-        return trimesh.creation.box(extents=(size, size, size))
-    elif prim_type == "Sphere":
-        r = UsdGeom.Sphere(prim).GetRadiusAttr().Get()
-        return trimesh.creation.icosphere(subdivisions=3, radius=r)
-    elif prim_type == "Cylinder":
-        c = UsdGeom.Cylinder(prim)
-        return trimesh.creation.cylinder(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
-    elif prim_type == "Capsule":
-        c = UsdGeom.Capsule(prim)
-        return trimesh.creation.capsule(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
-    elif prim_type == "Cone":  # Cone
-        c = UsdGeom.Cone(prim)
-        return trimesh.creation.cone(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
-    else:
-        raise KeyError(f"{prim_type} is not a valid primitive mesh type")
 
 
 def farthest_point_sampling(
@@ -277,17 +205,36 @@ def farthest_point_sampling(
 
 
 def collect_collision_meshes(root_prim, owner_frame_fn: Callable) -> dict[int, trimesh.Trimesh]:
-    """Collect collision meshes under ``root_prim``, grouped in caller-selected frames."""
+    """Collect enabled collision meshes under ``root_prim``, grouped in caller-selected frames.
+
+    Disabled colliders and visual-only geometry are excluded from reset clearance checks.
+
+    Args:
+        root_prim: Prim whose subtree is searched for collision meshes.
+        owner_frame_fn: Maps a collision prim to ``(owner_key, frame_prim)``, or ``None`` to skip it. The
+            mesh is expressed in ``frame_prim``'s frame and merged with other meshes of the same owner.
+
+    Returns:
+        One merged mesh per owner key.
+    """
     import trimesh
 
     from pxr import UsdPhysics
 
-    from isaaclab.utils.mesh import PRIMITIVE_MESH_TYPES, create_trimesh_from_geom_mesh, create_trimesh_from_geom_shape
+    from isaaclab.utils.mesh import (
+        PRIMITIVE_MESH_TYPES,
+        create_trimesh_from_geom_mesh,
+        create_trimesh_from_geom_shape,
+    )
 
     mesh_types = PRIMITIVE_MESH_TYPES + ["Mesh"]
     mesh_prims = sim_utils.get_all_matching_child_prims(
         root_prim.GetPath(),
-        lambda prim: prim.GetTypeName() in mesh_types and prim.HasAPI(UsdPhysics.CollisionAPI),
+        lambda prim: (
+            prim.GetTypeName() in mesh_types
+            and prim.HasAPI(UsdPhysics.CollisionAPI)
+            and UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get()
+        ),
     )
 
     meshes_by_owner: dict[int, list[trimesh.Trimesh]] = {}
@@ -401,10 +348,11 @@ def set_reset_state(
         if name in reset_assets:
             write_root(articulation)
             num_joints = articulation.num_joints
-            articulation.write_joint_state_to_sim_index(
-                position=states[:, offset : offset + num_joints].contiguous(),
-                velocity=states[:, offset + num_joints : offset + 2 * num_joints].contiguous(),
-                env_ids=env_ids,
+            articulation.write_joint_position_to_sim_index(
+                position=states[:, offset : offset + num_joints].contiguous(), env_ids=env_ids
+            )
+            articulation.write_joint_velocity_to_sim_index(
+                velocity=states[:, offset + num_joints : offset + 2 * num_joints].contiguous(), env_ids=env_ids
             )
             offset += 2 * num_joints
     for name, rigid_object in env.scene.rigid_objects.items():

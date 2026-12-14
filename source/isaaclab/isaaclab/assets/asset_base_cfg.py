@@ -5,18 +5,24 @@
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import MISSING
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any
 
-from isaaclab.sim import SpawnerCfg
-from isaaclab.utils.configclass import configclass
+from ..sim import SpawnerCfg
+from ..utils import configclass
+
+if TYPE_CHECKING:
+    from ..cloner import ReplicateContext
+    from .asset import Asset
 
 
 @configclass
 class AssetBaseCfg:
     """The base configuration class for an asset's parameters.
 
-    Please see the :class:`AssetBase` class for more information on the asset class.
+    See :class:`~isaaclab.assets.Asset` and :class:`~isaaclab.assets.AssetBase` for authoring-only and
+    runtime-view assets.
     """
 
     @configclass
@@ -39,14 +45,14 @@ class AssetBaseCfg:
         Defaults to (0.0, 0.0, 0.0, 1.0).
         """
 
-    class_type: type | str | None = None
-    """The associated asset class. Defaults to None, which means that the asset will be spawned
-    but cannot be interacted with via the asset class.
+    class_type: type[Asset] | str = "{DIR}.asset:Asset"
+    """The associated asset class. Defaults to :class:`~isaaclab.assets.Asset`, which authors the asset
+    without creating a runtime simulation view.
 
-    The class should inherit from :class:`isaaclab.assets.asset_base.AssetBase`.
+    Physics-backed asset classes should inherit from :class:`~isaaclab.assets.AssetBase`.
     """
 
-    cloning_contexts: tuple[str | type, ...] | None = None
+    cloning_contexts: tuple[type[ReplicateContext] | str, ...] | None = None
     """Cloning contexts for this asset. Defaults to None.
 
     Entries are ``"module:ContextClass"`` references (or classes). If None, planning
@@ -76,11 +82,11 @@ class AssetBaseCfg:
     init_state: InitialStateCfg = InitialStateCfg()
     """Initial state of the rigid object. Defaults to identity pose."""
 
-    collision_group: Literal[0, -1] = 0
-    """Collision group of the asset. Defaults to ``0``.
+    collision_group: int | None = None
+    """Deprecated and ignored. Defaults to ``None``.
 
-    * ``-1``: global collision group (collides with all assets in the scene).
-    * ``0``: local collision group (collides with other assets in the same environment).
+    Cloned worlds are always isolated, and assets outside the environment namespace collide with every world.
+    Declare other collider relationships with :attr:`~isaaclab.scene.InteractiveSceneCfg.collision_filter`.
     """
 
     debug_vis: bool = False
@@ -99,9 +105,18 @@ class AssetBaseCfg:
     flag — enabled in normal mode, disabled with ``python -O``.
     """
 
+    def validate_config(self) -> None:
+        """Report the deprecated :attr:`collision_group`."""
+        if self.collision_group is not None:
+            warnings.warn(
+                f"{type(self).__name__}.collision_group is deprecated and ignored; see"
+                " InteractiveSceneCfg.collision_filter.",
+                FutureWarning,
+                stacklevel=2,
+            )
+
     def _post_spawn(self, stage: Any) -> None:
-        """Hook invoked by :class:`~isaaclab.assets.AssetBase` after the asset's prims are
-        spawned and verified to exist on the stage.
+        """Hook invoked by :class:`~isaaclab.assets.Asset` after its spawner returns a valid prim.
 
         The default implementation is a no-op. Subclasses that need to author additional
         USD schemas tied to this asset (for example, :class:`~isaaclab.assets.ArticulationCfg`

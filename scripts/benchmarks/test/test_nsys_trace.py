@@ -14,12 +14,6 @@ source by dotted paths. These tests catch two kinds of drift:
   signals that new coverage may need to be added)
 """
 
-from isaaclab.app import AppLauncher
-
-simulation_app = AppLauncher(headless=True).app
-
-"""Rest everything follows."""
-
 import importlib
 import inspect
 import json

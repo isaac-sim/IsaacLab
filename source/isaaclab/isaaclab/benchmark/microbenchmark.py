@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from isaaclab.cli.utils import run_python_command
-from isaaclab.paths import ISAACLAB_ROOT
+from ..cli.utils import run_python_command
+from ..paths import ISAACLAB_ROOT
 
 
 @dataclass(frozen=True)
@@ -47,7 +47,7 @@ class MicrobenchmarkFactory:
 
     _PHYSICS = MappingProxyType(
         {
-            "physx": _PhysicsDescriptor("isaaclab_physx", "physx"),
+            "physx": _PhysicsDescriptor("isaaclab_isaacsim", "physx"),
             "ovphysx": _PhysicsDescriptor("isaaclab_ov", "ovphysx"),
             "newton_mjwarp": _PhysicsDescriptor("isaaclab_newton", "newton_mjwarp"),
             "newton_kamino": _PhysicsDescriptor("isaaclab_newton", "newton_kamino"),

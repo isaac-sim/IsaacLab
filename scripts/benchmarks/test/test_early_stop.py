@@ -40,8 +40,19 @@ class _FakeLogger:
 class _FakeRunner:
     def __init__(self, has_writer: bool = True):
         self.logger = _FakeLogger(has_writer=has_writer)
+        self.device = "cpu"
         self.current_learning_iteration = 7
+        self.iteration_callbacks: list = []
         self.saved: list[str] = []
+
+    def learn(self, env, iterations: int, steps_per_iteration: int = 2):
+        """Mimic ``OnPolicyRunner.learn``: roll out, then call the iteration callbacks."""
+        for it in range(iterations):
+            for _ in range(steps_per_iteration):
+                env.step(None)
+            self.current_learning_iteration = it
+            for callback in self.iteration_callbacks:
+                callback(self, it, {}, {})
 
     def save(self, path: str):
         self.saved.append(path)
@@ -96,6 +107,7 @@ class _FakeAlgo:
     def __init__(self, horizon_length: int | None = None, config_horizon: int | None = 16, epoch_num: int = 0):
         self.max_epochs = 999
         self.epoch_num = epoch_num
+        self.ppo_device = "cpu"
         if horizon_length is not None:
             self.horizon_length = horizon_length
         self.config = {"horizon_length": config_horizon} if config_horizon is not None else {}
@@ -221,20 +233,17 @@ class TestRslRlEarlyStopWrapper:
         env.step(None)
         assert ctx.tracker._iter_sum == pytest.approx(0.9)
         assert env.step_calls == 2
+        assert runner.iteration_callbacks == []
 
-    def test_raises_and_cleans_up_on_convergence_by_default(self):
+    def test_raises_after_converged_iteration_and_cleans_up(self):
         env = _FakeEnv([{"log": {DEFAULT_SUCCESS_TAG: 0.9}}] * 100)
         runner = _FakeRunner()
         with RslRlEarlyStopWrapper(env, runner, 0.5, 2, num_steps_per_env=2) as ctx:
-            for _ in range(10):
-                env.step(None)
-        assert ctx.tracker.converged is True
+            runner.learn(env, 5)
+        assert ctx.tracker.history == [pytest.approx(0.9)] * 2
         assert env.step_calls == 4
-        assert len(runner.saved) == 1
+        assert runner.saved == ["/tmp/fake_log_dir/model_1.pt"]
         assert runner.logger.stopped is True
-        tracked_iterations = ctx.tracker.current_iteration
-        env.step(None)
-        assert ctx.tracker.current_iteration == tracked_iterations
 
     def test_does_not_raise_when_stop_on_convergence_false(self):
         env = _FakeEnv([{"log": {DEFAULT_SUCCESS_TAG: 0.9}}] * 100)
@@ -247,8 +256,7 @@ class TestRslRlEarlyStopWrapper:
             num_steps_per_env=2,
             stop_on_convergence=False,
         ) as ctx:
-            for _ in range(10):
-                env.step(None)
+            runner.learn(env, 5)
         assert env.step_calls == 10
         assert ctx.tracker.converged is True
         assert runner.saved == []
@@ -265,13 +273,13 @@ class TestRslRlEarlyStopWrapper:
         assert wrapper.tracker._step_count == 0
         assert runner.saved == []
         assert runner.logger.stopped is False
+        assert runner.iteration_callbacks == []
 
     def test_cleanup_skipped_when_runner_has_no_writer(self):
         env = _FakeEnv([{"log": {DEFAULT_SUCCESS_TAG: 0.9}}] * 100)
         runner = _FakeRunner(has_writer=False)
         with RslRlEarlyStopWrapper(env, runner, 0.5, 2, num_steps_per_env=2):
-            for _ in range(10):
-                env.step(None)
+            runner.learn(env, 5)
         assert runner.saved == []
         assert runner.logger.stopped is False
 
@@ -281,6 +289,17 @@ class TestRslRlEarlyStopWrapper:
         runner.current_learning_iteration = 42
         wrapper = RslRlEarlyStopWrapper(env, runner, 0.5, 3, num_steps_per_env=2)
         assert wrapper.framework_iteration_count == 43
+
+    def test_before_first_iteration(self):
+        """RSL-RL leaves the iteration unset until the first update; count is 0 and no checkpoint is saved."""
+        env = _FakeEnv([{"log": {}}])
+        runner = _FakeRunner()
+        runner.current_learning_iteration = None
+        wrapper = RslRlEarlyStopWrapper(env, runner, 0.5, 1, num_steps_per_env=2)
+        assert wrapper.framework_iteration_count == 0
+        wrapper._runner_cleanup()
+        assert runner.saved == []
+        assert runner.logger.stopped is True
 
 
 class TestRlGamesEarlyStopObserver:

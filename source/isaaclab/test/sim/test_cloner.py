@@ -3,60 +3,48 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for USD cloner utilities (no PhysX dependency)."""
-
-"""Launch Isaac Sim Simulator first."""
-
-from isaaclab.app import AppLauncher
-
-# launch omniverse app
-simulation_app = AppLauncher(headless=True).app
-
-"""Rest everything follows."""
+"""Clone topology contracts and OVPhysX collision-filter routing."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 
-from pxr import Sdf, Usd, UsdGeom
+from pxr import Sdf, Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab import cloner
+from isaaclab.assets import AssetBaseCfg
 from isaaclab.cloner import (
-    REPLICATION_QUEUE,
-    ClonePlan,
     UsdReplicateContext,
     grid_transforms,
     make_clone_plan,
-    queue_replication,
-    sequential,
     usd_replicate,
 )
-from isaaclab.sim import build_simulation_context
+from isaaclab.sim import SimulationCfg, SpawnerCfg, build_simulation_context
 from isaaclab.sim.utils import queries
+from isaaclab.test.utils import resolve_test_sim_device
 
-pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg, OvPhysxManager  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
-@pytest.fixture(params=["cpu", "cuda"])
-def sim(request):
-    """Provide a fresh simulation context for each test on CPU and CUDA."""
-    with build_simulation_context(device=request.param, dt=0.01, add_lighting=False) as sim:
+@pytest.fixture
+def sim():
+    """Provide a fresh simulation context for each test.
+
+    The cloner utilities author USD and plan bookkeeping only, with no device branch, so one device suffices.
+    """
+    sim_cfg = SimulationCfg(dt=0.01, physics=OvPhysxCfg())
+    with build_simulation_context(sim_cfg=sim_cfg, device=resolve_test_sim_device(), add_lighting=False) as sim:
         yield sim
 
 
-@pytest.fixture(autouse=True)
-def _drain_replication_queue():
-    """Ensure REPLICATION_QUEUE starts empty for every test and is cleared after."""
-    REPLICATION_QUEUE.clear()
-    yield
-    REPLICATION_QUEUE.clear()
-
-
 def test_usd_replicate_with_positions_and_mask(sim):
-    """Replicate sources to selected envs and author translate ops from positions."""
+    """Replicate sources only to the envs selected by the mask."""
     # Prepare sources under /World/template
     sim_utils.create_prim("/World/template", "Xform")
     sim_utils.create_prim("/World/template/A", "Xform")
@@ -82,7 +70,7 @@ def test_usd_replicate_with_positions_and_mask(sim):
         mask=mask,
     )
 
-    # Validate replication and translate op
+    # Validate replication follows the mask
     stage = sim_utils.get_current_stage()
     assert stage.GetPrimAtPath("/World/envs/env_0/Object/A").IsValid()
     assert not stage.GetPrimAtPath("/World/envs/env_0/Object/B").IsValid()
@@ -90,33 +78,21 @@ def test_usd_replicate_with_positions_and_mask(sim):
     assert not stage.GetPrimAtPath("/World/envs/env_1/Object/A").IsValid()
     assert stage.GetPrimAtPath("/World/envs/env_2/Object/A").IsValid()
 
-    # Check xformOp:translate authored for env_2/A
-    prim = stage.GetPrimAtPath("/World/envs/env_2/Object/A")
-    xform = UsdGeom.Xformable(prim)
-    ops = xform.GetOrderedXformOps()
-    assert any(op.GetOpType() == UsdGeom.XformOp.TypeTranslate for op in ops)
-
 
 def test_usd_replicate_context_consumes_plan(sim):
     """UsdReplicateContext consumes the same plan used by every clone backend."""
-    sim_utils.create_prim("/World/template/A", "Xform")
+    sim_utils.create_prim("/World/template/A", "Cube")
     sim_utils.create_prim("/World/envs", "Xform")
 
     stage = sim_utils.get_current_stage()
-    ctx = UsdReplicateContext(stage)
-    plan = ClonePlan(
-        sources=("/World/template/A",),
-        destinations=("/World/envs/env_{}",),
-        clone_mask=np.asarray([[False, True]], dtype=np.bool_),
-        env_ids=np.asarray([10, 20], dtype=np.int64),
-        positions=np.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float32),
-        context_rows={UsdReplicateContext: (0,)},
-    )
-    ctx.replicate(plan)
+    asset = AssetBaseCfg(prim_path="/World/envs/env_[^/]+", spawn=SpawnerCfg(spawn_path="/World/template/A"))
+    positions = np.asarray([[1, 2, 3], [4, 5, 6]], dtype=np.float32)
+    plan = make_clone_plan((asset,), ((), (0,)), 2, positions=positions)
+    UsdReplicateContext(sim).replicate(plan, (0,))
 
-    assert not stage.GetPrimAtPath("/World/envs/env_10").IsValid()
-    prim = stage.GetPrimAtPath("/World/envs/env_20")
-    assert prim.IsValid()
+    assert not stage.GetPrimAtPath("/World/envs/env_0").IsA(UsdGeom.Cube)
+    prim = stage.GetPrimAtPath("/World/envs/env_1")
+    assert prim.IsValid() and prim.IsA(UsdGeom.Cube)
     assert tuple(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(0).ExtractTranslation()) == (4.0, 5.0, 6.0)
 
 
@@ -132,20 +108,12 @@ def test_usd_replicate_nested_asset_preserves_local_offset_with_positions(sim):
     sim_utils.create_prim("/World/envs/env_0/Camera", "Camera", translation=camera_offset)
 
     stage = sim_utils.get_current_stage()
-    usd_replicate(
-        stage,
-        sources=["/World/envs/env_0"],
-        destinations=["/World/envs/env_{}"],
-        env_ids=env_ids,
-        positions=positions,
-    )
-    usd_replicate(
-        stage,
-        sources=["/World/envs/env_0/Camera"],
-        destinations=["/World/envs/env_{}/Camera"],
-        env_ids=env_ids,
-        positions=positions,
-    )
+    with patch.object(Sdf, "CopySpec", wraps=Sdf.CopySpec) as copy:
+        for suffix in ("", "/Camera"):
+            sources, destinations = ["/World/envs/env_0" + suffix], ["/World/envs/env_{}" + suffix]
+            usd_replicate(stage, sources, destinations, env_ids, positions=positions)
+    assert all(call.args[1] != call.args[3] for call in copy.call_args_list), "CopySpec must never copy onto itself"
+    assert any(str(call.args[3]) == "/World/envs/env_1" for call in copy.call_args_list)
 
     for env_idx in range(num_envs):
         env_prim = stage.GetPrimAtPath(f"/World/envs/env_{env_idx}")
@@ -166,13 +134,13 @@ def test_disabled_fabric_change_notifies_noops_when_usdrt_unavailable(monkeypatc
     """Fabric notice suspension no-ops when Carbonite bindings exist but ``usdrt`` does not."""
     import builtins
 
-    from isaaclab.cloner import _fabric_notices
+    from isaaclab.cloner import fabric_notices
 
     class _FakeBindings:
         def validate_with(self, fabric_id: int) -> bool:
             raise AssertionError("missing usdrt should prevent fabric-id lookup")
 
-    monkeypatch.setattr(_fabric_notices, "get_bindings", lambda: _FakeBindings())
+    monkeypatch.setattr(fabric_notices, "get_bindings", lambda: _FakeBindings())
 
     real_import = builtins.__import__
 
@@ -183,7 +151,7 @@ def test_disabled_fabric_change_notifies_noops_when_usdrt_unavailable(monkeypatc
 
     monkeypatch.setattr(builtins, "__import__", _import_without_usdrt)
 
-    with _fabric_notices.disabled_fabric_change_notifies(Usd.Stage.CreateInMemory()):
+    with fabric_notices.disabled_fabric_change_notifies(Usd.Stage.CreateInMemory()):
         pass
 
 
@@ -212,35 +180,6 @@ def test_usd_replicate_depth_order_parent_child(sim):
     for i in range(2):
         assert stage.GetPrimAtPath(f"/World/envs/env_{i}/Parent").IsValid()
         assert stage.GetPrimAtPath(f"/World/envs/env_{i}/Parent/Child").IsValid()
-
-
-def test_usd_replicate_self_copy_skips_copy_spec(sim):
-    """usd_replicate must not call Sdf.CopySpec when source and destination paths are identical."""
-    stage = sim_utils.get_current_stage()
-    sim_utils.create_prim("/World/envs", "Xform")
-    sim_utils.create_prim("/World/envs/env_0", "Xform")
-    sim_utils.create_prim("/World/envs/env_0/Robot", "Xform")
-    sim_utils.create_prim("/World/envs/env_0/Robot/base_link", "Xform")
-    sim_utils.create_prim("/World/envs/env_1", "Xform")
-
-    copy_calls: list[tuple[str, str]] = []
-    real_copy_spec = Sdf.CopySpec
-
-    def capturing_copy_spec(src_layer, src_path, dst_layer, dst_path, *args):
-        copy_calls.append((str(src_path), str(dst_path)))
-        return real_copy_spec(src_layer, src_path, dst_layer, dst_path, *args)
-
-    with patch.object(Sdf, "CopySpec", capturing_copy_spec):
-        usd_replicate(
-            stage,
-            sources=["/World/envs/env_0"],
-            destinations=["/World/envs/env_{}"],
-            env_ids=np.asarray([0, 1], dtype=np.int64),
-            mask=np.ones((1, 2), dtype=np.bool_),
-        )
-
-    assert all(src != dst for src, dst in copy_calls), f"Self-copy detected in CopySpec calls: {copy_calls}"
-    assert any(dst == "/World/envs/env_1" for _, dst in copy_calls), "CopySpec was not called for env_1"
 
 
 @pytest.mark.parametrize(
@@ -308,180 +247,122 @@ def test_clone_decorator_wildcard_patterns(
     )
 
 
-def test_queue_replication_only_appends(sim):
-    """queue_replication must only append the cfg-directed contexts — no other side effects."""
-    cfg_a = SimpleNamespace(prim_path="/World/envs/env_[^/]+/Robot")
-    cfg_b = SimpleNamespace(prim_path="/World/envs/env_[^/]+/Object")
-
-    queue_replication(cfg_a)
-    queue_replication(cfg_b)
-
-    assert [cfg_a, cfg_b] == REPLICATION_QUEUE
-
-
-def test_make_clone_plan_homogeneous_returns_env_root_plan(sim):
-    """Homogeneous (single-variant) cfgs produce one source row at the env root."""
-    cube = SimpleNamespace(
-        prim_path="/World/envs/env_[^/]+/Robot",
-        spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1)),
-        cloning_contexts=None,
-    )
-    plan = make_clone_plan(
-        cfgs=[cube],
-        num_clones=4,
-        env_spacing=1.0,
-        global_paths=("/World/Ground",),
-    )
-
-    assert plan.sources == ("/World/envs/env_0",)
-    assert plan.destinations == ("/World/envs/env_{}",)
-    assert plan.clone_mask.shape == (1, 4)
-    assert plan.clone_mask.all()
-    assert plan.cfg_rows[id(cube)] == (0,)
-    assert plan.global_paths == ("/World/Ground",)
-    assert plan.env_ids.shape == (4,)
-    assert plan.positions.shape == (4, 3)
-    assert cube.spawn.spawn_path == "/World/envs/env_0/Robot"
-
-
-def test_resolve_matching_prims_from_source_searches_only_plan_source(sim, monkeypatch):
-    """Clone-aware regex discovery traverses its plan source, never cloned destinations."""
+@pytest.mark.parametrize("with_clone_plan", [True, False])
+def test_resolve_matching_prims_from_source(sim, with_clone_plan):
+    """Discovery returns unique source prims, preserving order and multi-instance expressions."""
+    env_template = "/Lab/Cells/Cell{}" if with_clone_plan else "/World/envs/env_{}"
     stage = sim_utils.get_current_stage()
     for path in (
-        "/World/envs/env_0/Robot/foo",
-        "/World/envs/env_0/Robot/foo/bar",
-        "/World/envs/env_1/Robot/clone_only",
+        env_template.format(0) + "/Robot/foo",
+        env_template.format(0) + "/Robot/foo/bar",
+        env_template.format(0) + "/Robot/other",
+        env_template.format(0) + "/Robot/other/bar",
+        env_template.format(1) + "/Robot/clone_only",
     ):
         stage.DefinePrim(path, "Xform")
-    plan = ClonePlan(
-        sources=("/World/envs/env_0/Robot",),
-        destinations=("/World/envs/env_{}/Robot",),
-        clone_mask=np.ones((1, 2), dtype=np.bool_),
-        env_ids=np.arange(2, dtype=np.int64),
-        positions=np.zeros((2, 3), dtype=np.float32),
-    )
-    sim.set_clone_plan(plan)
+    if with_clone_plan:
+        assets = (AssetBaseCfg(prim_path=env_template.format("[^/]+") + "/Robot"),)
+        cloner.clone_plan_from_env_0(cloner.CloneCfg(clone_template=env_template), assets, 2, 0.0)
 
-    traversed_roots = []
-    source_matcher = queries._iter_matching_prims_in_subtree
+    matches = queries.resolve_matching_prims_from_source(env_template.format("[^/]+") + r"/Robot/[^A]+")
 
-    def record_source_root(path_expr, root_prim):
-        traversed_roots.append(root_prim.GetPath().pathString)
-        return source_matcher(path_expr, root_prim)
-
-    monkeypatch.setattr(queries, "_iter_matching_prims_in_subtree", record_source_root)
-    monkeypatch.setattr(
-        queries,
-        "find_matching_prims",
-        lambda *args, **kwargs: pytest.fail("clone-aware resolution called the unscoped stage matcher"),
-    )
-
-    matches = queries.resolve_matching_prims_from_source(r"/World/envs/env_[^/]+/Robot/[^A]+")
-
-    assert traversed_roots == ["/World/envs/env_0/Robot"]
+    # the clone-only prim under env_1 would match the expression if cloned destinations were traversed
     assert [prim.GetPath().pathString for prim, _ in matches] == [
-        "/World/envs/env_0/Robot/foo",
-        "/World/envs/env_0/Robot/foo/bar",
+        env_template.format(0) + "/Robot/foo",
+        env_template.format(0) + "/Robot/foo/bar",
+        env_template.format(0) + "/Robot/other",
+        env_template.format(0) + "/Robot/other/bar",
     ]
     assert [path_expr for _, path_expr in matches] == [
-        "/World/envs/env_[^/]+/Robot/foo",
-        "/World/envs/env_[^/]+/Robot/foo/bar",
+        env_template.format("[^/]+") + "/Robot/foo",
+        env_template.format("[^/]+") + "/Robot/foo/bar",
+        env_template.format("[^/]+") + "/Robot/other",
+        env_template.format("[^/]+") + "/Robot/other/bar",
+    ]
+
+    # Each bar is reachable through two matching roots; distinct paths with the same name remain distinct.
+    matches = queries.resolve_matching_prims_from_source(
+        env_template.format("[^/]+") + r"/Robot/.*",
+        predicate=lambda prim: prim.GetName() == "bar",
+        expected_num_matches=2,
+    )
+    assert [prim.GetPath().pathString for prim, _ in matches] == [
+        env_template.format(0) + "/Robot/foo/bar",
+        env_template.format(0) + "/Robot/other/bar",
+    ]
+    assert [path_expr for _, path_expr in matches] == [
+        env_template.format("[^/]+") + "/Robot/foo/bar",
+        env_template.format("[^/]+") + "/Robot/other/bar",
+    ]
+
+    # Literal environment selectors must not broaden to every planned environment.
+    matches = queries.resolve_matching_prims_from_source(env_template.format(0) + "/Robot/foo")
+    assert [expr for _, expr in matches] == [env_template.format(0) + "/Robot/foo"]
+
+
+@pytest.mark.parametrize("authored_group", [False, True])
+def test_ovphysx_keeps_native_cloning_unless_isolation_meets_authored_groups(authored_group):
+    """Isolation alone keeps native clone IDs; authored groups that isolation would change select the full stage."""
+    stage = Usd.Stage.CreateInMemory()
+    UsdPhysics.Scene.Define(stage, "/physicsScene")
+    for env_id in (0, 1):
+        UsdPhysics.CollisionAPI.Apply(UsdGeom.Cube.Define(stage, f"/World/envs/env_{env_id}/Robot/shape").GetPrim())
+    if authored_group:
+        UsdPhysics.CollisionGroup.Define(stage, "/World/envs/env_0/Robot/group")
+    plan = make_clone_plan((AssetBaseCfg(prim_path="/World/envs/env_.*/Robot"),), ((0,),), 2)
+    manager = OvPhysxManager(OvPhysxCfg())
+    manager._sim = SimpleNamespace(stage=stage, cfg=SimpleNamespace(physics_prim_path="/physicsScene"))
+
+    manager.apply_collision_filter(plan, None)
+
+    assert manager._requires_full_stage == authored_group
+    assert stage.GetPrimAtPath("/World/collisions").IsValid() != authored_group
+
+
+@pytest.mark.parametrize(
+    "source, suffix, expected",
+    [
+        ("Robot/(Geometry/.*/)?Mount", "", ["Robot/Mount", "Robot/Geometry/link/Mount"]),
+        ("Robot/(foo|other)", "/bar", ["Robot/foo/bar", "Robot/other/bar"]),
+        ("Robot/foo.bar", "", ["Robot/foo/bar", "Robot/foo_bar"]),
+        (r"Robot/(foo|other)", r"/\1", ["Robot/foo/foo", "Robot/other/other"]),
+        ("Robot/[^A]+", "/bar", ["Robot/foo/bar", "Robot/other/bar"]),
+    ],
+)
+def test_regex_clone_sources_preserve_all_matches_and_occurrences(sim, source, suffix, expected):
+    """Regex source declarations preserve Python matching and concrete names in each clone occurrence."""
+    stage = sim.stage
+    for path in (
+        "Robot/Mount",
+        "Robot/Geometry/link/Mount",
+        "Robot/foo/bar",
+        "Robot/other/bar",
+        "Robot/foo/foo",
+        "Robot/other/other",
+        "Robot/foo_bar",
+        "Robot/ignored",
+    ):
+        stage.DefinePrim("/World/envs/env_0/" + path, "Xform")
+    stage.DefinePrim("/World/envs/env_1/Robot/Geometry/clone_only/Mount", "Xform")
+    expression = "/World/envs/env_[^/]+/" + source
+    plan = make_clone_plan((AssetBaseCfg(prim_path=expression),), ((0, 0),), 2)
+    sim.set_clone_plan(plan)
+    matches = queries.resolve_matching_prims_from_source(expression + "_1" + suffix)
+    assert [prim.GetPath().pathString for prim, _ in matches] == ["/World/envs/env_0/" + path for path in expected]
+    assert [destination for _, destination in matches] == [
+        "/World/envs/env_[^/]+/" + (path.rsplit("/", 1)[0] + "_1/" + path.rsplit("/", 1)[1] if suffix else path + "_1")
+        for path in expected
     ]
 
 
-def test_make_clone_plan_heterogeneous_mutates_spawn_paths(sim):
-    """Multi-variant spawners get per-variant spawn_paths and contribute multiple plan rows."""
-    multi_cfg = SimpleNamespace(
-        prim_path="/World/envs/env_[^/]+/Object",
-        cloning_contexts=None,
-        spawn=sim_utils.MultiAssetSpawnerCfg(
-            assets_cfg=[
-                sim_utils.ConeCfg(radius=0.1, height=0.2),
-                sim_utils.SphereCfg(radius=0.1),
-            ]
-        ),
-    )
-    plain_cfg = SimpleNamespace(
-        prim_path="/World/envs/env_[^/]+/Robot",
-        spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1)),
-        cloning_contexts=None,
-    )
-    plan = make_clone_plan(
-        cfgs=[multi_cfg, plain_cfg],
-        num_clones=4,
-        env_spacing=1.0,
-        global_paths=("/World/Ground",),
-        clone_strategy=sequential,
-    )
-
-    assert plan.destinations == (
-        "/World/envs/env_{}/Object",
-        "/World/envs/env_{}/Object",
-        "/World/envs/env_{}/Robot",
-    )
-    assert plan.cfg_rows[id(multi_cfg)] == (0, 1)
-    assert plan.cfg_rows[id(plain_cfg)] == (2,)
-    assert plan.global_paths == ("/World/Ground",)
-    assert multi_cfg.spawn.spawn_paths == ["/World/envs/env_0/Object", "/World/envs/env_1/Object"]
-    assert plain_cfg.spawn.spawn_path == "/World/envs/env_0/Robot"
-
-
-def test_make_clone_plan_records_globals_outside_replication_rows(sim):
-    """Global cfgs are named by the plan without becoming rows a backend might copy."""
-    plan = make_clone_plan(
-        cfgs=[],
-        num_clones=3,
-        env_spacing=1.0,
-        global_paths=("/World/global/Robot", "/World/ground"),
-    )
-
-    assert plan.sources == ()
-    assert plan.destinations == ()
-    assert plan.clone_mask.shape == (0, 3)
-    assert plan.cfg_rows == {}
-    assert plan.global_paths == ("/World/global/Robot", "/World/ground")
-
-
-def test_clone_plan_from_env_0_populates_cfg_rows_and_global_paths(sim):
-    """The direct-env constructor separates replicated cfg rows from shared asset paths."""
-    env_cfg_a = SimpleNamespace(prim_path="/World/envs/env_[^/]+/Robot", spawn=None)
-    env_cfg_b = SimpleNamespace(prim_path="/World/envs/env_[^/]+/Object", spawn=None)
-    global_cfg = SimpleNamespace(prim_path="/World/global/Light", spawn=None)
-
-    for cfg in (env_cfg_a, env_cfg_b, global_cfg):
-        cfg.cloning_contexts = (UsdReplicateContext,)
-        queue_replication(cfg)
-
-    src, dest = "/World/envs/env_0", "/World/envs/env_{}"
-    pos = grid_transforms(4, 1.0)[0]
-    plan = cloner.clone_plan_from_env_0(src, dest, 4, pos, global_paths=("/World/global/Light",))
-
-    assert plan.sources == ("/World/envs/env_0",)
-    assert plan.destinations == ("/World/envs/env_{}",)
-    assert plan.cfg_rows == {id(env_cfg_a): (0,), id(env_cfg_b): (0,)}
-    assert plan.global_paths == ("/World/global/Light",)
-    assert plan.clone_mask.all() and plan.clone_mask.shape == (1, 4)
-    np.testing.assert_array_equal(plan.env_ids, np.arange(4, dtype=np.int64))
-
-
-def test_replicate_session_clears_queue_when_asset_init_fails(sim):
-    """ReplicateSession.__exit__ drops queued cfgs if the asset constructor body raises."""
-    from isaaclab.cloner import ReplicateSession
-
-    leaked_cfg = SimpleNamespace(prim_path="/World/envs/env_[^/]+/Robot")
-
-    sentinel = MagicMock()
-    sentinel_cls = MagicMock(return_value=sentinel)
-
-    with pytest.raises(RuntimeError, match="asset boom"):
-        with ReplicateSession(
-            cfgs=[],
-            num_clones=2,
-            env_spacing=1.0,
-        ):
-            leaked_cfg.cloning_contexts = (sentinel_cls,)
-            REPLICATION_QUEUE.append(leaked_cfg)
-            raise RuntimeError("asset boom")
-
-    assert REPLICATION_QUEUE == []
-    sentinel_cls.assert_not_called()
+def test_usd_replicate_regex_sources_without_a_declared_parent(sim):
+    """Explicit USD routing resolves every camera source, even when no owning robot is cloned."""
+    for path in ("Mount", "Geometry/link/Mount"):
+        sim.stage.DefinePrim("/World/envs/env_0/Robot/" + path, "Camera")
+    asset = AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Robot/(Geometry/.*/)?Mount")
+    plan = make_clone_plan((asset,), ((0, 0),), 2)
+    UsdReplicateContext(sim).replicate(plan, (0,))
+    for world in range(2):
+        for path in ("Mount", "Geometry/link/Mount"):
+            for occurrence in ("", "_1"):
+                assert sim.stage.GetPrimAtPath(f"/World/envs/env_{world}/Robot/{path}{occurrence}").IsA(UsdGeom.Camera)

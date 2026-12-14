@@ -8,23 +8,18 @@ import importlib
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from typing import get_type_hints
 
 import pytest
 
 import isaaclab
-import isaaclab.benchmark as benchmark
 from isaaclab.benchmark import (
     BenchmarkLauncherConfig,
     BenchmarkOutputConfig,
     BenchmarkPlayRequest,
     BenchmarkResult,
     BenchmarkRuntimeRequest,
+    BenchmarkStartupRequest,
     BenchmarkTrainingRequest,
-    PlayBundle,
-    RuntimeBundle,
-    StartupBundle,
-    TrainingBundle,
     dispatch,
 )
 from isaaclab.benchmark.entrypoints import startup
@@ -50,16 +45,13 @@ def test_training_request_builds_complete_cli() -> None:
         success_threshold=0.8,
         success_window=5,
         measure_synchronized_step_breakdown=True,
-        presets=("newton_mjwarp", "newton_renderer"),
+        presets=("newton_mjwarp", "newton_warp"),
         backend_args=("--resume",),
         hydra_args=("env.scene.num_envs=32",),
         output=BenchmarkOutputConfig(path=Path("/tmp/results"), formatters=("schema", "summary")),
         launcher=BenchmarkLauncherConfig(
             device="cuda:1",
             visualizers=(),
-            animation_recording=True,
-            animation_recording_start_time=1.5,
-            animation_recording_stop_time=3.0,
             kit_args="--ext-folder=/tmp/extensions",
         ),
     )
@@ -99,16 +91,9 @@ def test_training_request_builds_complete_cli() -> None:
         "schema,summary",
         "--device",
         "cuda:1",
-        "--visualizer",
-        "none",
-        "--anim_recording_enabled",
-        "--anim_recording_start_time",
-        "1.5",
-        "--anim_recording_stop_time",
-        "3.0",
         "--kit_args=--ext-folder=/tmp/extensions",
         "--resume",
-        "presets=newton_mjwarp,newton_renderer",
+        "presets=newton_mjwarp,newton_warp",
         "env.scene.num_envs=32",
     ]
 
@@ -149,9 +134,9 @@ def test_play_request_uses_backend_arguments(backend: str, monkeypatch) -> None:
     assert args.num_steps == 7
     assert argv[argv.index("--warmup_steps") + 1] == "12"
     assert args.warmup_steps == 12
-    assert args.video is True
+    assert args.video == "viz"
     assert args.video_length == 37
-    assert args.enable_cameras is True
+    assert args.frontend == "torch"
     assert remaining_args == []
 
 
@@ -163,23 +148,22 @@ def test_play_backend_configures_video_before_environment_creation(
         pass
 
     entrypoint = importlib.import_module(dispatch._workflow_module("play", "rsl_rl"))
-    monkeypatch.setattr(entrypoint._common, "resolve_play_checkpoint", lambda *args: "/tmp/checkpoint")
-
-    import gymnasium as gym
+    monkeypatch.setattr(entrypoint.common, "resolve_play_checkpoint", lambda *args: "/tmp/checkpoint")
+    monkeypatch.setattr(entrypoint.common, "check_video_extra_installed", lambda: None)  # moviepy is optional
+    monkeypatch.setattr(entrypoint.common, "check_video_extra_installed", lambda: None)  # moviepy is optional
 
     import isaaclab.app as app
 
     @contextlib.contextmanager
     def launch_simulation(env_cfg, args):
-        assert env_cfg.video_recorders == []
-        assert any(cfg.visualizer_type == "kit" for cfg in env_cfg.sim.visualizer_cfgs)
+        # the launch resolves the recorder source against the visualizer selection
+        assert [recorder.source for recorder in env_cfg.video_recorders] == ["viz"]
         if configured_output_dir is not None:
-            from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
-
-            env_cfg.video_recorders = [VideoRecorderCfg(output_dir=configured_output_dir)]
+            env_cfg.video_recorders[0].output_dir = configured_output_dir
         yield
 
-    def make_environment(task, *, cfg):
+    def create_environment(task, cfg, args, *, convert_marl_to_single_agent):
+        assert convert_marl_to_single_agent is True
         recorder = cfg.video_recorders[0]
         expected_output_dir = configured_output_dir or str(tmp_path / "videos" / "play")
         assert recorder.output_dir == expected_output_dir
@@ -187,7 +171,7 @@ def test_play_backend_configures_video_before_environment_creation(
         raise VideoConfigured
 
     monkeypatch.setattr(app, "launch_simulation", launch_simulation)
-    monkeypatch.setattr(gym, "make", make_environment)
+    monkeypatch.setattr(entrypoint.common, "create_isaaclab_env", create_environment)
 
     with pytest.raises(VideoConfigured):
         entrypoint.run(
@@ -258,23 +242,6 @@ def test_success_check_rejects_unsupported_backend() -> None:
         dispatch._request_argv(request)
 
 
-def test_request_translates_parser_exit_to_value_error(monkeypatch) -> None:
-    request = BenchmarkRuntimeRequest(task="Isaac-Cartpole-Direct")
-    module = SimpleNamespace(run=lambda argv: (_ for _ in ()).throw(SystemExit(2)))
-    monkeypatch.setattr(dispatch.importlib, "import_module", lambda module_name: module)
-
-    with pytest.raises(ValueError, match="rejected the benchmark request"):
-        dispatch.run_benchmark_request(request)
-
-
-def test_kit_args_fuses_option_like_value() -> None:
-    assert dispatch._fuse_kit_args(["--kit_args", "--ext-folder=/tmp/extensions", "--device", "cpu"]) == [
-        "--kit_args=--ext-folder=/tmp/extensions",
-        "--device",
-        "cpu",
-    ]
-
-
 def test_startup_source_prefixes_include_installed_package_root() -> None:
     package_root = Path(isaaclab.__file__).resolve().parent
 
@@ -322,36 +289,19 @@ def test_cli_dispatch_fuses_option_like_kit_args(monkeypatch) -> None:
     module = SimpleNamespace(run=lambda argv: received.extend(argv))
     monkeypatch.setattr(dispatch.importlib, "import_module", lambda module_name: module)
 
-    assert dispatch.run_benchmark_cli(["runtime", "--kit_args", "--ext-folder=/tmp/extensions"]) == 0
-    assert received == ["--kit_args=--ext-folder=/tmp/extensions"]
+    assert dispatch.run_benchmark_cli(["runtime", "--kit_args", "--ext-folder=/tmp/extensions", "--device", "cpu"]) == 0
+    assert received == ["--kit_args=--ext-folder=/tmp/extensions", "--device", "cpu"]
 
 
-def test_backend_entrypoints_register_environment_cleanup_before_wrapping() -> None:
-    """All RL backend entrypoints compile and register cleanup before wrapping."""
-    backends_root = Path(__file__).parents[2] / "isaaclab" / "benchmark" / "entrypoints" / "backends"
-    entrypoints = [
-        backends_root / backend / f"benchmark_{mode}_{backend}.py"
-        for backend in ("rl_games", "rsl_rl", "sb3", "skrl")
-        for mode in ("train", "play")
-    ]
+@pytest.mark.parametrize("workflow", ["training", "play"])
+@pytest.mark.parametrize("backend", ["rl_games", "rsl_rl", "sb3", "skrl"])
+def test_backend_entrypoints_close_environment_when_wrapping_fails(
+    workflow: str, backend: str, monkeypatch, tmp_path
+) -> None:
+    """Every RL backend entrypoint closes the created environment when a later setup step fails."""
 
-    for entrypoint in entrypoints:
-        source = entrypoint.read_text()
-        compile(source, str(entrypoint), "exec")
-        creation_index = max(source.find("gym.make("), source.find("_common.create_isaaclab_env("))
-        cleanup_index = source.find("cleanup.callback(lambda: env.close())", creation_index)
-        wrapper_indices = [
-            source.find(wrapper, creation_index) for wrapper in ("_common.wrap_record_video(env", "VecEnvWrapper(env")
-        ]
-        first_wrapper_index = min(index for index in wrapper_indices if index >= 0)
-
-        assert creation_index >= 0, entrypoint
-        assert cleanup_index > creation_index, entrypoint
-        assert first_wrapper_index > cleanup_index, entrypoint
-
-
-def test_late_bound_environment_cleanup_closes_base_when_wrapping_fails() -> None:
-    """The cleanup callback retains the base environment when assignment fails."""
+    class WrappingFailed(Exception):
+        pass
 
     class _Environment:
         closed = False
@@ -359,72 +309,36 @@ def test_late_bound_environment_cleanup_closes_base_when_wrapping_fails() -> Non
         def close(self) -> None:
             self.closed = True
 
-    def fail_to_wrap(environment: _Environment) -> _Environment:
-        raise RuntimeError("wrapper construction failed")
+        def __getattr__(self, name: str):
+            raise WrappingFailed(name)
 
-    base_environment = _Environment()
-    with pytest.raises(RuntimeError, match="wrapper construction failed"):
-        with contextlib.ExitStack() as cleanup:
-            env = base_environment
-            cleanup.callback(lambda: env.close())
-            env = fail_to_wrap(env)
+    entrypoint = importlib.import_module(dispatch._workflow_module(workflow, backend))
+    monkeypatch.setattr(entrypoint.common, "resolve_play_checkpoint", lambda *args: "/tmp/checkpoint")
 
-    assert base_environment.closed
+    import isaaclab.app as app
 
+    @contextlib.contextmanager
+    def launch_simulation(env_cfg, args):
+        yield
 
-@pytest.mark.parametrize(
-    ("helper", "bundle_type"),
-    [
-        (benchmark.run_runtime_benchmark, RuntimeBundle),
-        (benchmark.run_startup_benchmark, StartupBundle),
-        (benchmark.run_training_benchmark, TrainingBundle),
-        (benchmark.run_play_benchmark, PlayBundle),
-    ],
-)
-def test_workflow_helpers_return_bundle_specific_results(helper, bundle_type) -> None:
-    """Workflow helpers expose their concrete bundle type to static type checkers."""
-    assert get_type_hints(helper)["return"] == BenchmarkResult[bundle_type]
+    created: list[_Environment] = []
 
+    def create_environment(*args, **kwargs):
+        created.append(_Environment())
+        return created[-1]
 
-def test_scoped_backend_state_restores_values_after_exception() -> None:
-    """Backend-global settings are restored when an in-process benchmark fails."""
-    import torch
+    monkeypatch.setattr(app, "launch_simulation", launch_simulation)
+    monkeypatch.setattr(entrypoint.common, "create_isaaclab_env", create_environment)
+    monkeypatch.chdir(tmp_path)
 
-    from isaaclab_rl.entrypoints.common import preserve_attribute, scoped_torch_backend_flags
+    argv = ["--task", "Isaac-Cartpole-Direct", "--output_path", str(tmp_path)]
+    if workflow == "play":
+        argv += ["--checkpoint", "/tmp/checkpoint"]
+    with pytest.raises(WrappingFailed):
+        entrypoint.run(argv)
 
-    original = (
-        torch.backends.cuda.matmul.allow_tf32,
-        torch.backends.cudnn.allow_tf32,
-        torch.backends.cudnn.deterministic,
-        torch.backends.cudnn.benchmark,
-    )
-    holder = SimpleNamespace(value="original")
-
-    with pytest.raises(RuntimeError, match="failed"):
-        with (
-            scoped_torch_backend_flags(
-                cuda_matmul_allow_tf32=True,
-                cudnn_allow_tf32=True,
-                cudnn_deterministic=False,
-                cudnn_benchmark=False,
-            ),
-            preserve_attribute(holder, "value"),
-        ):
-            holder.value = "temporary"
-            assert torch.backends.cuda.matmul.allow_tf32 is True
-            assert torch.backends.cudnn.allow_tf32 is True
-            assert torch.backends.cudnn.deterministic is False
-            assert torch.backends.cudnn.benchmark is False
-            assert holder.value == "temporary"
-            raise RuntimeError("failed")
-
-    assert (
-        torch.backends.cuda.matmul.allow_tf32,
-        torch.backends.cudnn.allow_tf32,
-        torch.backends.cudnn.deterministic,
-        torch.backends.cudnn.benchmark,
-    ) == original
-    assert holder.value == "original"
+    assert len(created) == 1
+    assert created[0].closed
 
 
 def test_invalid_rsl_request_preserves_torch_backend_state() -> None:
@@ -459,3 +373,74 @@ def test_invalid_rsl_request_preserves_torch_backend_state() -> None:
         torch.backends.cudnn.allow_tf32 = original[1]
         torch.backends.cudnn.deterministic = original[2]
         torch.backends.cudnn.benchmark = original[3]
+
+
+@pytest.mark.parametrize("entry", ["request", "cli"])
+def test_deterministic_training_run_restores_caller_determinism(entry: str, monkeypatch) -> None:
+    """An in-process training benchmark that enables PyTorch determinism leaves the caller's settings on return."""
+    import torch
+
+    from isaaclab.utils.seed import configure_seed
+
+    def run(argv: list[str]) -> BenchmarkResult:
+        configure_seed(0, torch_deterministic=True)
+        return BenchmarkResult(bundle=object(), output_paths=())
+
+    monkeypatch.setitem(sys.modules, dispatch._workflow_module("training", "rsl_rl"), SimpleNamespace(run=run))
+    monkeypatch.setattr(torch.backends.cudnn, "benchmark", True)
+    monkeypatch.setattr(torch.backends.cudnn, "deterministic", False)
+    monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
+    monkeypatch.delenv("PYTHONHASHSEED", raising=False)
+    deterministic = torch.are_deterministic_algorithms_enabled()
+    try:
+        if entry == "request":
+            dispatch.run_benchmark_request(BenchmarkTrainingRequest(backend="rsl_rl", task="Isaac-Cartpole"))
+        else:
+            assert dispatch.run_training_cli(["--rl_library", "rsl_rl"]) == 0
+        assert torch.are_deterministic_algorithms_enabled() == deterministic
+        assert torch.backends.cudnn.benchmark
+        assert not torch.backends.cudnn.deterministic
+    finally:
+        torch.use_deterministic_algorithms(deterministic)
+
+
+@pytest.mark.parametrize("workflow", ["runtime", "startup"])
+def test_non_rl_request_does_not_import_seed_utilities(workflow: str, monkeypatch) -> None:
+    """Non-RL workflows run without importing torch-backed seed utilities, so their import timing stays honest."""
+    expected = BenchmarkResult(bundle=object(), output_paths=())
+    monkeypatch.setitem(
+        sys.modules, dispatch._workflow_module(workflow, None), SimpleNamespace(run=lambda argv: expected)
+    )
+    # a ``None`` entry makes any import of the module raise ImportError
+    monkeypatch.setitem(sys.modules, "isaaclab.utils.seed", None)
+    request = (
+        BenchmarkStartupRequest(task="Isaac-Cartpole-Direct")
+        if workflow == "startup"
+        else BenchmarkRuntimeRequest(task="Isaac-Cartpole-Direct")
+    )
+
+    assert dispatch.run_benchmark_request(request) is expected
+
+
+def test_rl_request_scopes_torch_determinism(monkeypatch) -> None:
+    """Training requests still enter the determinism-restoring scope."""
+    import contextlib
+
+    import isaaclab.utils.seed as seed
+
+    entered: list[bool] = []
+
+    @contextlib.contextmanager
+    def scope():
+        entered.append(True)
+        yield
+
+    monkeypatch.setattr(seed, "preserve_torch_determinism", scope)
+    expected = BenchmarkResult(bundle=object(), output_paths=())
+    monkeypatch.setitem(
+        sys.modules, dispatch._workflow_module("training", "rsl_rl"), SimpleNamespace(run=lambda argv: expected)
+    )
+
+    dispatch.run_benchmark_request(BenchmarkTrainingRequest(backend="rsl_rl", task="Isaac-Cartpole"))
+
+    assert entered == [True]

@@ -3,6 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+"""Observation terms for the cube-stacking environments."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
@@ -43,25 +45,10 @@ def instance_randomize_cube_positions_in_world_frame(
     cube_3_cfg: SceneEntityCfg = SceneEntityCfg("cube_3"),
 ) -> torch.Tensor:
     """The position of the cubes in the world frame."""
-    if not hasattr(env, "rigid_objects_in_focus"):
-        return torch.full((env.num_envs, 9), fill_value=-1)
-
-    cube_1: RigidObjectCollection = env.scene[cube_1_cfg.name]
-    cube_2: RigidObjectCollection = env.scene[cube_2_cfg.name]
-    cube_3: RigidObjectCollection = env.scene[cube_3_cfg.name]
-
-    cube_1_pos_w = []
-    cube_2_pos_w = []
-    cube_3_pos_w = []
-    for env_id in range(env.num_envs):
-        cube_1_pos_w.append(cube_1.data.body_link_pos_w.torch[env_id, env.rigid_objects_in_focus[env_id][0], :3])
-        cube_2_pos_w.append(cube_2.data.body_link_pos_w.torch[env_id, env.rigid_objects_in_focus[env_id][1], :3])
-        cube_3_pos_w.append(cube_3.data.body_link_pos_w.torch[env_id, env.rigid_objects_in_focus[env_id][2], :3])
-    cube_1_pos_w = torch.stack(cube_1_pos_w)
-    cube_2_pos_w = torch.stack(cube_2_pos_w)
-    cube_3_pos_w = torch.stack(cube_3_pos_w)
-
-    return torch.cat((cube_1_pos_w, cube_2_pos_w, cube_3_pos_w), dim=1)
+    envs = torch.arange(env.num_envs, device=env.device)
+    cubes: list[RigidObjectCollection] = [env.scene[cfg.name] for cfg in (cube_1_cfg, cube_2_cfg, cube_3_cfg)]
+    focus = env.rigid_objects_in_focus
+    return torch.cat([cube.data.body_link_pos_w.torch[envs, focus[:, i]] for i, cube in enumerate(cubes)], dim=1)
 
 
 def cube_orientations_in_world_frame(
@@ -92,25 +79,10 @@ def instance_randomize_cube_orientations_in_world_frame(
     cube_3_cfg: SceneEntityCfg = SceneEntityCfg("cube_3"),
 ) -> torch.Tensor:
     """The orientation of the cubes in the world frame."""
-    if not hasattr(env, "rigid_objects_in_focus"):
-        return torch.full((env.num_envs, 9), fill_value=-1)
-
-    cube_1: RigidObjectCollection = env.scene[cube_1_cfg.name]
-    cube_2: RigidObjectCollection = env.scene[cube_2_cfg.name]
-    cube_3: RigidObjectCollection = env.scene[cube_3_cfg.name]
-
-    cube_1_quat_w = []
-    cube_2_quat_w = []
-    cube_3_quat_w = []
-    for env_id in range(env.num_envs):
-        cube_1_quat_w.append(cube_1.data.body_link_quat_w.torch[env_id, env.rigid_objects_in_focus[env_id][0], :4])
-        cube_2_quat_w.append(cube_2.data.body_link_quat_w.torch[env_id, env.rigid_objects_in_focus[env_id][1], :4])
-        cube_3_quat_w.append(cube_3.data.body_link_quat_w.torch[env_id, env.rigid_objects_in_focus[env_id][2], :4])
-    cube_1_quat_w = torch.stack(cube_1_quat_w)
-    cube_2_quat_w = torch.stack(cube_2_quat_w)
-    cube_3_quat_w = torch.stack(cube_3_quat_w)
-
-    return torch.cat((cube_1_quat_w, cube_2_quat_w, cube_3_quat_w), dim=1)
+    envs = torch.arange(env.num_envs, device=env.device)
+    cubes: list[RigidObjectCollection] = [env.scene[cfg.name] for cfg in (cube_1_cfg, cube_2_cfg, cube_3_cfg)]
+    focus = env.rigid_objects_in_focus
+    return torch.cat([cube.data.body_link_quat_w.torch[envs, focus[:, i]] for i, cube in enumerate(cubes)], dim=1)
 
 
 def object_obs(
@@ -199,33 +171,17 @@ def instance_randomize_object_obs(
         cube_2 to cube_3,
         cube_1 to cube_3,
     """
-    if not hasattr(env, "rigid_objects_in_focus"):
-        return torch.full((env.num_envs, 9), fill_value=-1)
-
-    cube_1: RigidObjectCollection = env.scene[cube_1_cfg.name]
-    cube_2: RigidObjectCollection = env.scene[cube_2_cfg.name]
-    cube_3: RigidObjectCollection = env.scene[cube_3_cfg.name]
+    envs = torch.arange(env.num_envs, device=env.device)
+    cubes: list[RigidObjectCollection] = [env.scene[cfg.name] for cfg in (cube_1_cfg, cube_2_cfg, cube_3_cfg)]
+    focus = env.rigid_objects_in_focus
     ee_frame: FrameTransformer = env.scene[ee_frame_cfg.name]
 
-    cube_1_pos_w = []
-    cube_2_pos_w = []
-    cube_3_pos_w = []
-    cube_1_quat_w = []
-    cube_2_quat_w = []
-    cube_3_quat_w = []
-    for env_id in range(env.num_envs):
-        cube_1_pos_w.append(cube_1.data.body_link_pos_w.torch[env_id, env.rigid_objects_in_focus[env_id][0], :3])
-        cube_2_pos_w.append(cube_2.data.body_link_pos_w.torch[env_id, env.rigid_objects_in_focus[env_id][1], :3])
-        cube_3_pos_w.append(cube_3.data.body_link_pos_w.torch[env_id, env.rigid_objects_in_focus[env_id][2], :3])
-        cube_1_quat_w.append(cube_1.data.body_link_quat_w.torch[env_id, env.rigid_objects_in_focus[env_id][0], :4])
-        cube_2_quat_w.append(cube_2.data.body_link_quat_w.torch[env_id, env.rigid_objects_in_focus[env_id][1], :4])
-        cube_3_quat_w.append(cube_3.data.body_link_quat_w.torch[env_id, env.rigid_objects_in_focus[env_id][2], :4])
-    cube_1_pos_w = torch.stack(cube_1_pos_w)
-    cube_2_pos_w = torch.stack(cube_2_pos_w)
-    cube_3_pos_w = torch.stack(cube_3_pos_w)
-    cube_1_quat_w = torch.stack(cube_1_quat_w)
-    cube_2_quat_w = torch.stack(cube_2_quat_w)
-    cube_3_quat_w = torch.stack(cube_3_quat_w)
+    cube_1_pos_w, cube_2_pos_w, cube_3_pos_w = (
+        cube.data.body_link_pos_w.torch[envs, focus[:, i]] for i, cube in enumerate(cubes)
+    )
+    cube_1_quat_w, cube_2_quat_w, cube_3_quat_w = (
+        cube.data.body_link_quat_w.torch[envs, focus[:, i]] for i, cube in enumerate(cubes)
+    )
 
     ee_pos_w = ee_frame.data.target_pos_w.torch[:, 0, :]
     gripper_to_cube_1 = cube_1_pos_w - ee_pos_w
@@ -324,7 +280,7 @@ def object_grasped(
 
     if hasattr(env.scene, "surface_grippers") and len(env.scene.surface_grippers) > 0:
         surface_gripper = env.scene.surface_grippers["surface_gripper"]
-        suction_cup_status = wp.to_torch(surface_gripper.state).view(-1, 1)  # 1: closed, 0: closing, -1: open
+        suction_cup_status = wp.to_torch(surface_gripper.state).view(-1)  # 1: closed, 0: closing, -1: open
         suction_cup_is_closed = (suction_cup_status == 1).to(torch.float32)
         grasped = torch.logical_and(suction_cup_is_closed, pose_diff < diff_threshold)
 
@@ -369,7 +325,7 @@ def object_stacked(
 
     if hasattr(env.scene, "surface_grippers") and len(env.scene.surface_grippers) > 0:
         surface_gripper = env.scene.surface_grippers["surface_gripper"]
-        suction_cup_status = wp.to_torch(surface_gripper.state).view(-1, 1)  # 1: closed, 0: closing, -1: open
+        suction_cup_status = wp.to_torch(surface_gripper.state).view(-1)  # 1: closed, 0: closing, -1: open
         suction_cup_is_open = (suction_cup_status == -1).to(torch.float32)
         stacked = torch.logical_and(suction_cup_is_open, stacked)
 
@@ -450,17 +406,19 @@ def object_abs_obs_in_base_frame(
     ee_frame_cfg: SceneEntityCfg = SceneEntityCfg("ee_frame"),
     robot_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ):
-    """
-    Object Abs observations (in base frame): remove the relative observations,
-    and add abs gripper pos and quat in robot base frame
-        cube_1 pos,
-        cube_1 quat,
-        cube_2 pos,
-        cube_2 quat,
-        cube_3 pos,
-        cube_3 quat,
-        gripper pos,
-        gripper quat,
+    """Absolute object and gripper poses in the robot base frame.
+
+    The observation concatenates the following components in order. Positions are in [m],
+    and orientations are xyzw quaternions:
+
+    - cube_1 position
+    - cube_1 quaternion
+    - cube_2 position
+    - cube_2 quaternion
+    - cube_3 position
+    - cube_3 quaternion
+    - gripper position
+    - gripper quaternion
     """
     cube_1: RigidObject = env.scene[cube_1_cfg.name]
     cube_2: RigidObject = env.scene[cube_2_cfg.name]

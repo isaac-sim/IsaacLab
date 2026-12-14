@@ -11,10 +11,7 @@ import numpy as np
 import pytest
 import warp as wp
 
-from isaaclab.scene_data.deformable_vis_remap import (
-    build_volume_vis_barycentric_remap,
-    launch_volume_vis_remap,
-)
+from isaaclab.scene_data.deformable_vis_remap import build_volume_vis_barycentric_remap
 
 pytestmark = pytest.mark.usefixtures("wp_init")
 
@@ -44,7 +41,7 @@ def test_build_volume_vis_barycentric_remap_embeds_vis_vertex_in_tet():
     np.testing.assert_allclose(remap.bary_weights.numpy()[0], [0.25, 0.25, 0.25, 0.25], atol=1e-4)
 
 
-def test_build_volume_vis_barycentric_remap_clamps_outside_hull_vertex(caplog):
+def test_build_volume_vis_barycentric_remap_warns_far_outside_hull_vertex(caplog):
     sim_vertices = np.array(
         [
             [0.0, 0.0, 0.0],
@@ -55,76 +52,37 @@ def test_build_volume_vis_barycentric_remap_clamps_outside_hull_vertex(caplog):
         dtype=np.float32,
     )
     tet_indices = np.array([0, 1, 2, 3], dtype=np.int32)
-    vis_vertices = np.array([[2.0, 2.0, 2.0]], dtype=np.float32)
-
     with caplog.at_level("WARNING", logger="isaaclab.scene_data.deformable_vis_remap"):
-        remap = build_volume_vis_barycentric_remap(sim_vertices, tet_indices, vis_vertices)
+        # Marginally outside (min weight -0.2): embedded without a warning.
+        marginal = np.array([[0.4, 0.4, 0.4]], dtype=np.float32)
+        assert build_volume_vis_barycentric_remap(sim_vertices, tet_indices, marginal) is not None
+        assert not caplog.records
+        far = np.array([[2.0, 2.0, 2.0]], dtype=np.float32)
+        assert build_volume_vis_barycentric_remap(sim_vertices, tet_indices, far) is not None
+
+    assert any("extrapolated" in record.message for record in caplog.records)
+
+
+def test_build_volume_vis_barycentric_remap_embeds_submillimeter_tet():
+    """A 0.1 mm tet is not rejected as degenerate."""
+    scale = 1.0e-5
+    sim_vertices = scale * np.array(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32
+    )
+    tet_indices = np.array([0, 1, 2, 3], dtype=np.int32)
+    vis_vertices = np.array([[0.25 * scale] * 3], dtype=np.float32)
+
+    remap = build_volume_vis_barycentric_remap(sim_vertices, tet_indices, vis_vertices)
 
     assert remap is not None
-    assert any("clamped" in record.message for record in caplog.records)
+    np.testing.assert_allclose(remap.bary_weights.numpy()[0], [0.25, 0.25, 0.25, 0.25], atol=1e-4)
 
 
-def test_launch_volume_vis_remap_interpolates_sim_into_render_buffer():
-    remap = build_volume_vis_barycentric_remap(
-        np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32),
-        np.array([0, 1, 2, 3], dtype=np.int32),
-        np.array([[0.25, 0.25, 0.25]], dtype=np.float32),
-    )
-    assert remap is not None
+def test_build_volume_vis_barycentric_remap_assigns_far_vertex_with_spatial_filter():
+    """A vertex beyond the spatial filter's margin is still embedded in a large remap."""
+    sim_vertices = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32)
+    tet_indices = np.array([0, 1, 2, 3], dtype=np.int32)
+    vis_vertices = np.full((10_001, 3), 0.25, dtype=np.float32)
+    vis_vertices[-1] = 3.0
 
-    sim_q = wp.array(
-        [
-            wp.vec3(0.0, 0.0, 0.0),
-            wp.vec3(1.0, 0.0, 0.0),
-            wp.vec3(0.0, 1.0, 0.0),
-            wp.vec3(0.0, 0.0, 1.0),
-        ],
-        dtype=wp.vec3f,
-        device="cpu",
-    )
-    render_q = wp.zeros(1, dtype=wp.vec3f, device="cpu")
-    launch_volume_vis_remap(sim_q, render_q, 0, 0, remap)
-    result = render_q.numpy()[0]
-    np.testing.assert_allclose(result, [0.25, 0.25, 0.25], atol=1e-4)
-
-
-def test_launch_volume_vis_remap_reuses_device_arrays():
-    remap = build_volume_vis_barycentric_remap(
-        np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32),
-        np.array([0, 1, 2, 3], dtype=np.int32),
-        np.array([[0.25, 0.25, 0.25]], dtype=np.float32),
-    )
-    assert remap is not None
-
-    tet_ptr = remap.tet_vertex_indices.ptr
-    bary_ptr = remap.bary_weights.ptr
-
-    sim_q = wp.array(
-        [
-            wp.vec3(0.0, 0.0, 0.0),
-            wp.vec3(1.0, 0.0, 0.0),
-            wp.vec3(0.0, 1.0, 0.0),
-            wp.vec3(0.0, 0.0, 1.0),
-        ],
-        dtype=wp.vec3f,
-        device="cpu",
-    )
-    render_q = wp.zeros(1, dtype=wp.vec3f, device="cpu")
-
-    launch_volume_vis_remap(sim_q, render_q, 0, 0, remap)
-
-    sim_q = wp.array(
-        [
-            wp.vec3(1.0, 0.0, 0.0),
-            wp.vec3(2.0, 0.0, 0.0),
-            wp.vec3(1.0, 1.0, 0.0),
-            wp.vec3(1.0, 0.0, 1.0),
-        ],
-        dtype=wp.vec3f,
-        device="cpu",
-    )
-    launch_volume_vis_remap(sim_q, render_q, 0, 0, remap)
-
-    assert remap.tet_vertex_indices.ptr == tet_ptr
-    assert remap.bary_weights.ptr == bary_ptr
-    np.testing.assert_allclose(render_q.numpy()[0], [1.25, 0.25, 0.25], atol=1e-4)
+    assert build_volume_vis_barycentric_remap(sim_vertices, tet_indices, vis_vertices) is not None

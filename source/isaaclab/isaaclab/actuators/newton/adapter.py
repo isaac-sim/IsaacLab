@@ -12,32 +12,51 @@ and the per-step ``step`` / ``reset`` / ``finalize`` calls. The
 ``model.actuators`` itself.
 
 DR gain updates bypass the adapter — the articulation writes straight
-to controller arrays.
+to drive arrays.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import contextlib
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeAlias
 
 import numpy as np
 import torch
 import warp as wp
-from newton import Model
-from newton._src.utils.selection import FrequencyLayout
-from newton.actuators import Actuator, Clamping, Delay
-from newton.selection import ArticulationView
+from newton.actuators import Actuator, ClampingBase, CommandInterfaceDelay, parse_actuator_prim
 
 from .kernels import (
     build_implicit_dof_mask,
     build_per_dof_env_mask_kernel,
+    scatter_driven_kernel,
     set_mask_kernel,
     zero_at_indices_kernel,
 )
 
 if TYPE_CHECKING:
-    from isaaclab.actuators import ActuatorCollection
+    from .. import ActuatorCollection
+
+
+@contextlib.contextmanager
+def without_mathdx_gemm() -> Iterator[None]:
+    """Compile the Warp modules first loaded in the context without libmathdx (cuBLASDx) tile GEMMs.
+
+    Native neural actuators run their network once while they are constructed, which compiles its Warp-NN kernels.
+    Warp-NN adapts those kernels' tiles to the actuator count, so each new environment count can compile new ones.
+    libmathdx's link-time compilation adds seconds to each of them, while these small networks run about as fast with
+    Warp's built-in GEMM. Warp reads the option when a module first loads, so modules loaded earlier are unaffected.
+    """
+    # TODO: Remove once Warp-NN compiles its tile GEMMs without libmathdx by default (NVIDIA/warp-nn#19).
+    enabled = wp.config.enable_mathdx_gemm
+    wp.config.enable_mathdx_gemm = False
+    try:
+        yield
+    finally:
+        wp.config.enable_mathdx_gemm = enabled
+
 
 # ---------------------------------------------------------------------------
 # Abstract base — backend-independent logic
@@ -103,9 +122,14 @@ class NewtonActuatorAdapter:
 
         self._states_a = [act.state() for act in actuators]
         self._states_b = [act.state() for act in actuators]
+        # per-DOF reset masks of the stateful actuators, rewritten by every partial reset so a reset does not allocate
+        self._reset_dof_masks = [
+            None if state is None else wp.zeros(act.indices.shape[0], dtype=wp.bool, device=device)
+            for act, state in zip(actuators, self._states_a)
+        ]
 
         # Pre-clamp computed effort buffer. Each Newton actuator scatter-adds
-        # its raw controller output to ``sim_control.joint_computed_f`` when
+        # its raw drive output to ``sim_control.joint_computed_f`` when
         # ``control_computed_output_attr`` is set; we route that to this
         # buffer so the post-actuator telemetry kernel can report the actual
         # computed (pre-clamp) effort instead of mirroring ``joint_f``. The
@@ -131,8 +155,8 @@ class NewtonActuatorAdapter:
         """
         sim_control.joint_computed_f = self._computed_effort
 
-    def step(self, sim_state: Any, sim_control: Any, dt: float) -> None:
-        """Zero actuated DOFs, step all actuators, and swap state buffers.
+    def step(self, sim_state: Any, sim_control: Any, dt: float, *, swap_state: bool = True) -> None:
+        """Zero actuated DOFs, step all actuators, and advance state buffers.
 
         Args:
             sim_state: Object with ``joint_q``, ``joint_qd``, etc.
@@ -144,6 +168,9 @@ class NewtonActuatorAdapter:
                 :class:`~isaaclab.actuators.newton.physx_wrapper.PhysxActuatorWrapper`
                 on the PhysX backend.
             dt: Physics timestep [s].
+            swap_state: Swap state buffers after stepping. Set to ``False`` on the last step
+                of an odd-length graph to copy the output back into the input buffers instead,
+                keeping their addresses stable across replays.
         """
         # Zero before scatter-add (actuators accumulate into this buffer).
         self._computed_effort.zero_()
@@ -155,13 +182,20 @@ class NewtonActuatorAdapter:
             )
         for act, sa, sb in zip(self.actuators, self._states_a, self._states_b):
             act.step(sim_state, sim_control, sa, sb, dt=dt)
-        self._swap_state_buffers()
+        if swap_state:
+            self._swap_state_buffers()
+        else:
+            for sa, sb in zip(self._states_a, self._states_b):
+                if sa is not None:
+                    sa.assign(sb)
 
     def _swap_state_buffers(self) -> None:
         """Advance the actuator state ping-pong after an eager step or graph replay."""
         self._states_a, self._states_b = self._states_b, self._states_a
 
-    def reset(self, env_ids: Sequence[int] | torch.Tensor | None = None) -> None:
+    def reset(
+        self, env_ids: Sequence[int] | torch.Tensor | slice | None = None, env_mask: wp.array | None = None
+    ) -> None:
         """Reset actuator states for the given environments.
 
         Args:
@@ -169,14 +203,19 @@ class NewtonActuatorAdapter:
                 ``slice(None)``, which IsaacLab callers sometimes pass)
                 resets all environments. Otherwise expects a torch tensor
                 or sequence of int indices.
+            env_mask: Boolean environment mask. Shape is (num_envs,). Takes
+                precedence over ``env_ids`` and does not synchronize the device.
 
         Newton's :meth:`Actuator.State.reset` expects a per-DOF boolean
         mask of length ``num_actuators`` (= ``num_envs * dofs_per_actuator``),
         not a per-env mask — each entry gates the corresponding column of
-        the actuator's state buffers (delay queue, controller integral,
+        the actuator's state buffers (delay queue, drive integral,
         etc.). We therefore build a per-actuator per-DOF mask from the
         env mask before delegating to each state.
         """
+        if env_mask is not None:
+            self._reset_states(env_mask)
+            return
         if env_ids is None or env_ids == slice(None):
             for sa, sb in zip(self._states_a, self._states_b):
                 if sa is not None:
@@ -185,29 +224,21 @@ class NewtonActuatorAdapter:
                     sb.reset(None)
             return
 
-        if isinstance(env_ids, torch.Tensor):
-            if env_ids.numel() == 0:
-                return
-            idx = wp.from_torch(env_ids.to(device=self._device).contiguous().to(torch.int32), dtype=wp.int32)
-        else:
-            if len(env_ids) == 0:
-                return
-            idx = wp.array(list(env_ids), dtype=wp.int32, device=self._device)
+        num_envs = len(range(self._num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
+        if num_envs == 0:
+            return
         env_mask = wp.zeros(self._num_envs, dtype=wp.bool, device=self._device)
-        wp.launch(set_mask_kernel, dim=idx.shape[0], inputs=[env_mask, idx], device=self._device)
-
-        for act, sa, sb in zip(self.actuators, self._states_a, self._states_b):
-            per_dof_mask = wp.zeros(act.indices.shape[0], dtype=wp.bool, device=self._device)
-            wp.launch(
-                build_per_dof_env_mask_kernel,
-                dim=act.indices.shape[0],
-                inputs=[act.indices, env_mask, self._dof_offset, self.num_joints, per_dof_mask],
-                device=self._device,
+        if isinstance(env_ids, slice):
+            wp.to_torch(env_mask)[env_ids] = True
+        else:
+            # Torch indexed scalar assignment uploads True and synchronizes on CUDA.
+            indices = (
+                wp.from_torch(env_ids)
+                if isinstance(env_ids, torch.Tensor)
+                else wp.array(env_ids, dtype=wp.int32, device=self._device)
             )
-            if sa is not None:
-                sa.reset(per_dof_mask)
-            if sb is not None:
-                sb.reset(per_dof_mask)
+            wp.launch(set_mask_kernel, dim=num_envs, inputs=[env_mask, indices], device=self._device)
+        self._reset_states(env_mask)
 
     def bind_articulation(
         self,
@@ -252,7 +283,7 @@ class NewtonActuatorAdapter:
 
     @property
     def is_stateful(self) -> bool:
-        """``True`` when any actuator maintains delay or controller state."""
+        """``True`` when any actuator maintains delay or drive state."""
         return any(a.is_stateful() for a in self.actuators)
 
     @classmethod
@@ -303,42 +334,55 @@ class NewtonActuatorAdapter:
         )
         return cls(actuators, num_envs, num_joints, dof_offset=0, device=device)
 
+    def _reset_states(self, env_mask: wp.array) -> None:
+        """Reset the actuator states of the environments selected by a boolean mask of shape (num_envs,)."""
+        for act, sa, sb, per_dof_mask in zip(self.actuators, self._states_a, self._states_b, self._reset_dof_masks):
+            if per_dof_mask is None:
+                continue
+            wp.launch(
+                build_per_dof_env_mask_kernel,
+                dim=act.indices.shape[0],
+                inputs=[act.indices, env_mask, self._dof_offset, self.num_joints, per_dof_mask],
+                device=self._device,
+            )
+            sa.reset(per_dof_mask)
+            sb.reset(per_dof_mask)
+
 
 # ---------------------------------------------------------------------------
-# Component-addressed parameter access via Newton's selection API.
+# Component-addressed parameter access into the actuator-owned storage.
 # ---------------------------------------------------------------------------
 
 
 def read_group_parameter(collection: ActuatorCollection, name: str, component: str, attr: str) -> torch.Tensor:
     """Read one live Newton actuator parameter for a native group.
 
-    Group-scoped, user-ordered reads of the controller-owned storage. For raw
+    Group-scoped, user-ordered reads of the drive-owned storage. For raw
     component access, use the group's Newton actuator object (the collection
     mapping entry) directly.
 
     Args:
         collection: The articulation's actuator collection.
         name: Actuator group name.
-        component: Component kind: ``"controller"``, ``"delay"``, or ``"clamping"``.
+        component: Component kind: ``"drive"``, ``"delay"``, or ``"clamping"``.
         attr: Parameter name on that component (e.g. ``"kp"``, ``"max_effort"``).
 
     Returns:
-        Live values in the group's joint order, shape
+        Copy of the live values in the group's joint order, shape
         ``(num_instances, group_num_joints)``, in the parameter's dtype.
+        Joints whose actuator does not expose the parameter read as zero.
         Units follow the addressed parameter.
 
     Raises:
         ValueError: If the group is not executed by Newton actuators, the
-            component name is unknown, or no actuator exposes the parameter.
+            component name is unknown, no actuator exposes the parameter, or
+            the parameter is shared instead of stored per actuator DOF.
     """
-    owners = _group_parameter_owners(collection, name, component, attr)
-    view = collection._newton_selection.view
-    values: torch.Tensor | None = None
-    for actuator, owner in owners:
-        # Non-driven DOFs read as zeros, and groups are disjoint, so overlaying is a sum.
-        projected = wp.to_torch(view.get_actuator_parameter(actuator, owner, attr))
-        values = projected if values is None else values + projected
-    return values[:, collection._newton_group_columns(name)]
+    # Owners drive disjoint joints, and fixed-shape gathers keep the read free of host syncs.
+    return sum(
+        torch.where(entries >= 0, wp.to_torch(parameter, requires_grad=False)[entries.clamp(min=0)], 0)
+        for parameter, entries in _group_parameter_owners(collection, name, component, attr)
+    )
 
 
 def write_group_parameter(
@@ -347,22 +391,23 @@ def write_group_parameter(
     component: str,
     attr: str,
     values: torch.Tensor,
-    env_ids: torch.Tensor | None = None,
+    env_ids: torch.Tensor | slice | None = None,
     joint_ids: torch.Tensor | None = None,
 ) -> None:
     """Write one Newton actuator parameter for a native group.
 
-    Group-scoped, user-ordered writes that reach the controller-owned storage
-    through Newton's selection API. For raw component access, use the group's
-    Newton actuator object (the collection mapping entry) directly.
+    Group-scoped, user-ordered writes straight into the drive-owned storage;
+    only the addressed environments and joints are touched. For raw component
+    access, use the group's Newton actuator object (the collection mapping
+    entry) directly.
 
     Args:
         collection: The articulation's actuator collection.
         name: Actuator group name.
-        component: Component kind: ``"controller"``, ``"delay"``, or ``"clamping"``.
+        component: Component kind: ``"drive"``, ``"delay"``, or ``"clamping"``.
         attr: Parameter name on that component (e.g. ``"kp"``, ``"max_effort"``).
-        values: New values, shape ``(len(env_ids), len(joint_ids))``. Units
-            follow the addressed parameter.
+        values: New values, shape ``(num_selected_envs, num_selected_joints)``
+            or broadcastable to it. Units follow the addressed parameter.
         env_ids: Environment indices to update. Defaults to all environments.
         joint_ids: Group-local joint indices to update. Defaults to all of
             the group's joints.
@@ -370,46 +415,53 @@ def write_group_parameter(
     Raises:
         ValueError: Same conditions as :func:`read_group_parameter`.
     """
-    owners = _group_parameter_owners(collection, name, component, attr)
-    view = collection._newton_selection.view
     device = collection.device
-    columns = collection._newton_group_columns(name)
+    if isinstance(env_ids, torch.Tensor):
+        env_ids = env_ids.to(device)
     if joint_ids is not None:
-        columns = columns[joint_ids.to(device, dtype=torch.long)]
-    mask = None
-    env_rows: torch.Tensor | None = None
-    if env_ids is not None:
-        env_rows = env_ids.to(device, dtype=torch.long).unsqueeze(1)
-        mask_torch = torch.zeros(collection.num_instances, dtype=torch.bool, device=device)
-        mask_torch[env_rows] = True
-        mask = wp.from_torch(mask_torch, dtype=wp.bool)
-    values = values.to(device)
-    for actuator, owner in owners:
-        current = view.get_actuator_parameter(actuator, owner, attr)
-        current_torch = wp.to_torch(current)
-        if env_rows is None:
-            current_torch[:, columns] = values.to(dtype=current_torch.dtype)
-        else:
-            current_torch[env_rows, columns.unsqueeze(0)] = values.to(dtype=current_torch.dtype)
-        view.set_actuator_parameter(actuator=actuator, component=owner, name=attr, values=current, mask=mask)
+        joint_ids = joint_ids.to(device, dtype=torch.long)
+    for parameter, entries in _group_parameter_owners(collection, name, component, attr):
+        if env_ids is not None:
+            entries = entries[env_ids]
+        if joint_ids is not None:
+            entries = entries[:, joint_ids]
+        owner_values = values.to(device, dtype=wp.dtype_to_torch(parameter.dtype)).broadcast_to(entries.shape)
+        wp.launch(
+            scatter_driven_kernel,
+            dim=entries.shape,
+            inputs=[wp.from_torch(entries), wp.from_torch(owner_values)],
+            outputs=[parameter],
+            device=parameter.device,
+        )
 
 
 def _group_parameter_owners(
     collection: ActuatorCollection, name: str, component: str, attr: str
-) -> list[tuple[Actuator, Any]]:
-    """Resolve the component instances exposing ``attr`` for one native group."""
+) -> list[tuple[wp.array, torch.Tensor]]:
+    """Resolve the live storage exposing ``attr`` for one native group.
+
+    Returns, per owning actuator, the parameter storage and the entry of
+    each environment and group joint along its leading axis (-1 where the actuator
+    does not drive that joint).
+    """
     if name not in collection._groups:
         raise KeyError(name)
-    if collection._newton_selection is None or name not in collection._native_group_names:
+    if name not in collection._native_group_names:
         raise ValueError(f"Actuator group '{name}' is not executed by Newton actuators.")
-    group_actuators = collection._groups[name]
-    if not isinstance(group_actuators, tuple):
-        group_actuators = (group_actuators,)
-    owners = [
-        (actuator, owner)
-        for actuator in group_actuators
-        if (owner := resolve_actuator_component(actuator, component, attr)) is not None
-    ]
+    owners = []
+    for actuator, entries in collection._newton_group_entries[name]:
+        owner = resolve_actuator_component(actuator, component, attr)
+        if owner is None:
+            continue
+        parameter = getattr(owner, attr)
+        # Shared parameters (e.g. lookup tables) hold no entry per actuator, even when their length matches.
+        if (
+            attr in owner.SHARED_PARAMS
+            or not isinstance(parameter, wp.array)
+            or parameter.shape != (actuator.num_actuators,)
+        ):
+            raise ValueError(f"Parameter '{attr}' of {type(owner).__name__} is not stored per actuator DOF.")
+        owners.append((parameter, entries))
     if not owners:
         raise ValueError(f"No Newton actuator exposes parameter ('{component}', '{attr}').")
     return owners
@@ -418,81 +470,27 @@ def _group_parameter_owners(
 def resolve_actuator_component(actuator: Actuator, component: str, attr: str) -> Any | None:
     """Return the component instance that exposes ``attr`` on the addressed component kind.
 
-    ``component`` selects the actuator's ``"controller"``, ``"delay"``, or
-    ``"clamping"`` entry; the returned object is what Newton's
-    :meth:`~newton.selection.ArticulationView.get_actuator_parameter` and
-    :meth:`~newton.selection.ArticulationView.set_actuator_parameter` take as
-    their ``component`` argument. Returns ``None`` when the component is absent
+    ``component`` selects the actuator's ``"drive"``, ``"delay"``, or
+    ``"clamping"`` entry; the returned object owns the parameter array named
+    ``attr``. Returns ``None`` when the component is absent
     on this actuator or does not expose ``attr``. Raises ``ValueError`` on
     unknown component names or ambiguous clamping matches.
     """
-    if component == "controller":
-        owner = actuator.controller
+    if component == "drive":
+        owner = actuator.control
     elif component == "delay":
-        owner = getattr(actuator, "delay", None)
+        owner = actuator.command_interface
     elif component == "clamping":
-        matches = [entry for entry in (getattr(actuator, "clamping", None) or []) if hasattr(entry, attr)]
+        matches = [entry for entry in actuator.clamping if hasattr(entry, attr)]
         if len(matches) > 1:
             names = ", ".join(type(entry).__name__ for entry in matches)
             raise ValueError(f"Ambiguous clamping parameter '{attr}': exposed by {names}.")
         owner = matches[0] if matches else None
     else:
-        raise ValueError(f"Unknown actuator component '{component}'. Expected 'controller', 'delay', or 'clamping'.")
+        raise ValueError(f"Unknown actuator component '{component}'. Expected 'drive', 'delay', or 'clamping'.")
     if owner is None or not hasattr(owner, attr):
         return None
     return owner
-
-
-class LightArticulationView:
-    """Newton's actuator-parameter selection over bare actuators, without a Model.
-
-    The PhysX-family backends build Newton actuators from USD without a Newton
-    :class:`~newton.Model`, so they cannot construct a real
-    :class:`~newton.selection.ArticulationView`. The view's actuator-parameter
-    section only consumes the placement attributes below, so this stand-in
-    provides them for the PhysX flat layout (one articulation per world,
-    identity joint order, per-world DOF stride equal to the joint count) and
-    borrows the real implementations unchanged.
-    """
-
-    def __init__(self, num_envs: int, num_joints: int, device: str):
-        self.world_count = num_envs
-        self.count_per_world = 1
-        self.device = device
-        self.full_mask = wp.ones(num_envs, dtype=wp.bool, device=device)
-        self.frequency_layouts = {
-            Model.AttributeFrequency.JOINT_DOF: FrequencyLayout(
-                offset=0,
-                stride_between_worlds=num_joints,
-                stride_within_worlds=num_joints,
-                value_count=num_joints,
-                indices=list(range(num_joints)),
-                device=device,
-            )
-        }
-
-    # The real implementations, unchanged: they only read the attributes above.
-    get_actuator_parameter = ArticulationView.get_actuator_parameter
-    set_actuator_parameter = ArticulationView.set_actuator_parameter
-    _get_actuator_dof_mapping = ArticulationView._get_actuator_dof_mapping
-
-    def _resolve_world_mask(self, mask: Sequence[bool] | wp.array | None) -> wp.array:
-        """Normalize a world mask independently of the installed Newton version."""
-        if mask is None:
-            return self.full_mask
-        if isinstance(mask, wp.array):
-            if mask.dtype is not wp.bool:
-                raise ValueError(f"Expected Boolean mask, got dtype {mask.dtype}")
-            if mask.shape != (self.world_count,):
-                raise ValueError(f"Expected mask shape ({self.world_count},), got {mask.shape}")
-            if mask.device != self.device:
-                raise ValueError(f"Expected mask on device {self.device}, got {mask.device}")
-            return mask
-
-        try:
-            return wp.array(mask, dtype=wp.bool, shape=(self.world_count,), device=self.device, copy=False)
-        except Exception as error:
-            raise ValueError(f"Expected Boolean mask with shape ({self.world_count},)") from error
 
 
 @dataclass(frozen=True)
@@ -501,19 +499,18 @@ class NewtonActuatorSelection:
 
     Pure data returned by
     :meth:`~isaaclab.actuators.ActuatorControl.finalize_native_actuators` and
-    consumed by the group-scoped parameter access functions
-    (:func:`read_group_parameter` / :func:`write_group_parameter`) and by the
-    collection when it maps native groups to their Newton actuator objects.
+    consumed by the collection when it maps native groups to their Newton
+    actuator objects and parameter entries.
     """
 
-    view: Any
-    """Newton :class:`~newton.selection.ArticulationView` or :class:`LightArticulationView` over the articulation."""
-
     actuators: list[Actuator]
-    """Newton actuators visible to the view."""
+    """Newton actuators that may drive the articulation's joints."""
 
-    joint_user_to_backend_indices: tuple[int, ...] | None = None
-    """Optional public-to-backend joint permutation for the view's DOF columns."""
+    joint_dof_indices: torch.Tensor
+    """DOF of every joint, in the index space of :attr:`~newton.actuators.Actuator.indices`.
+
+    Shape is ``(num_instances, num_joints)`` in public joint order.
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -525,8 +522,8 @@ _ResolvedActuatorSpec: TypeAlias = tuple[int, type, dict[str, Any], list[_Resolv
 
 
 def _actuator_signature(
-    controller_class: type,
-    controller_arguments: dict[str, Any],
+    drive_class: type,
+    drive_arguments: dict[str, Any],
     component_arguments: list[_ResolvedComponent],
 ) -> tuple:
     """Build Newton's structural grouping key for a parsed actuator spec."""
@@ -543,29 +540,20 @@ def _actuator_signature(
     clamping_key: list[tuple] = []
     has_delay = False
     for comp_cls, resolved in component_arguments:
-        if issubclass(comp_cls, Delay):
+        if issubclass(comp_cls, CommandInterfaceDelay):
             has_delay = True
-        elif issubclass(comp_cls, Clamping):
+        elif issubclass(comp_cls, ClampingBase):
             clamping_key.append((comp_cls, shared_key(comp_cls, resolved)))
 
-    return (controller_class, has_delay, tuple(clamping_key), shared_key(controller_class, controller_arguments))
+    return (drive_class, has_delay, tuple(clamping_key), shared_key(drive_class, drive_arguments))
 
 
-def _tile_per_dof_arguments(
-    arguments: list[dict[str, Any]],
-    num_envs: int,
-    dtype: type,
-    device: wp.Device,
-) -> dict[str, wp.array]:
+def _tile_per_dof_arguments(arguments: list[dict[str, Any]], num_envs: int, device: wp.Device) -> dict[str, wp.array]:
     """Pack per-joint scalar arguments in environment-major order."""
-    if not arguments:
-        return {}
-
-    numpy_dtype = np.int32 if dtype == wp.int32 else np.float32
     return {
         name: wp.array(
-            np.tile(np.asarray([per_joint[name] for per_joint in arguments], dtype=numpy_dtype), num_envs),
-            dtype=dtype,
+            np.tile(np.asarray([per_joint[name] for per_joint in arguments], dtype=np.float32), num_envs),
+            dtype=wp.float32,
             device=device,
         )
         for name in arguments[0]
@@ -592,17 +580,13 @@ def _create_actuators_from_usd(
     ``indices`` array is therefore sufficient for all index roles
     (``indices``, ``pos_indices``, ``target_pos_indices``).
 
-    Joints with the same controller and clamping structure are merged into
+    Joints with the same drive and clamping structure are merged into
     one :class:`Actuator`. Scalar parameters (``kp``, ``kd``,
     ``saturation_effort``, delay, etc.) are packed per DOF. Parameters marked
     as ``SHARED_PARAMS`` (e.g. ``model_path``, ``lookup_positions``) remain
     part of the grouping key and are passed through directly.
     """
-    from collections import defaultdict  # noqa: PLC0415
-
-    from newton.actuators import parse_actuator_prim  # noqa: PLC0415
-
-    from pxr import Usd  # noqa: PLC0415
+    from pxr import Sdf, Usd  # noqa: PLC0415
 
     wp_device = wp.get_device(device)
 
@@ -615,7 +599,17 @@ def _create_actuators_from_usd(
 
     parsed_per_joint: dict[int, Any] = {}
     for prim in Usd.PrimRange(root_prim):
-        parsed = parse_actuator_prim(prim)
+        allow_unsafe_torch_checkpoint = False
+        if prim.GetTypeName() == "NewtonActuator":
+            # Newton 1.9 gates legacy Torch checkpoint imports; opt in only for authored Torch model paths.
+            model_path_attr = prim.GetAttribute("newton:modelPath")
+            model_path = model_path_attr.Get() if model_path_attr else None
+            if isinstance(model_path, Sdf.AssetPath):
+                model_path = model_path.path
+            allow_unsafe_torch_checkpoint = isinstance(model_path, str) and model_path.lower().endswith(
+                (".pt", ".pth", ".pt2")
+            )
+        parsed = parse_actuator_prim(prim, allow_unsafe_torch_checkpoints=allow_unsafe_torch_checkpoint)
         if parsed is None:
             continue
         target_name = parsed.target_path.rsplit("/", 1)[-1]
@@ -627,18 +621,18 @@ def _create_actuators_from_usd(
 
     groups: dict[tuple, list[_ResolvedActuatorSpec]] = defaultdict(list)
     for local_idx, parsed in sorted(parsed_per_joint.items()):
-        controller_arguments = parsed.controller_class.resolve_arguments(dict(parsed.controller_kwargs))
+        drive_arguments = parsed.control_class.resolve_arguments(dict(parsed.control_kwargs))
         component_arguments = [
             (comp_cls, comp_cls.resolve_arguments(comp_kwargs)) for comp_cls, comp_kwargs in parsed.component_specs
         ]
-        sig = _actuator_signature(parsed.controller_class, controller_arguments, component_arguments)
-        groups[sig].append((local_idx, parsed.controller_class, controller_arguments, component_arguments))
+        sig = _actuator_signature(parsed.control_class, drive_arguments, component_arguments)
+        groups[sig].append((local_idx, parsed.control_class, drive_arguments, component_arguments))
 
     actuators = []
     for grouped_specs in groups.values():
         local_indices = [spec[0] for spec in grouped_specs]
-        controller_class = grouped_specs[0][1]
-        resolved_controllers = [spec[2] for spec in grouped_specs]
+        drive_class = grouped_specs[0][1]
+        resolved_drives = [spec[2] for spec in grouped_specs]
         resolved_components = [spec[3] for spec in grouped_specs]
 
         flat_indices = np.array(
@@ -647,38 +641,39 @@ def _create_actuators_from_usd(
         )
         indices = wp.array(flat_indices, device=wp_device)
 
-        # Controller
-        shared_ctrl = getattr(controller_class, "SHARED_PARAMS", set())
-        ctrl_arguments = [
-            {key: value for key, value in resolved.items() if key not in shared_ctrl}
-            for resolved in resolved_controllers
+        # Drive
+        shared_drive = getattr(drive_class, "SHARED_PARAMS", set())
+        drive_arguments = [
+            {key: value for key, value in resolved.items() if key not in shared_drive} for resolved in resolved_drives
         ]
-        ctrl_shared = {key: value for key, value in resolved_controllers[0].items() if key in shared_ctrl}
-        controller = controller_class(
-            **_tile_per_dof_arguments(ctrl_arguments, num_envs, wp.float32, wp_device),
-            **ctrl_shared,
+        drive_shared = {key: value for key, value in resolved_drives[0].items() if key in shared_drive}
+        drive = drive_class(
+            **_tile_per_dof_arguments(drive_arguments, num_envs, wp_device),
+            **drive_shared,
         )
 
         # Components (delay + clampings)
         clamping_components = [
-            [(comp_cls, resolved) for comp_cls, resolved in components if issubclass(comp_cls, Clamping)]
+            [(comp_cls, resolved) for comp_cls, resolved in components if issubclass(comp_cls, ClampingBase)]
             for components in resolved_components
         ]
         delay_arguments = [
             resolved
             for components in resolved_components
             for comp_cls, resolved in components
-            if issubclass(comp_cls, Delay)
+            if issubclass(comp_cls, CommandInterfaceDelay)
         ]
 
         delay = None
         if delay_arguments:
-            max_delay = max(int(arguments["delay_steps"]) for arguments in delay_arguments)
-            if max_delay > 0:
-                delay = Delay(
-                    **_tile_per_dof_arguments(delay_arguments, num_envs, wp.int32, wp_device),
-                    max_delay=max_delay,
-                )
+            delay = CommandInterfaceDelay(
+                delay_steps=wp.array(
+                    np.tile([arguments["delay_steps"] for arguments in delay_arguments], num_envs),
+                    dtype=wp.int32,
+                    device=wp_device,
+                ),
+                max_delay=max(arguments["max_delay"] for arguments in delay_arguments),
+            )
 
         clampings = []
         for component_index, (comp_cls, _) in enumerate(clamping_components[0]):
@@ -691,19 +686,20 @@ def _create_actuators_from_usd(
             clamp_shared = {key: value for key, value in resolved_clampings[0].items() if key in shared_clamp}
             clampings.append(
                 comp_cls(
-                    **_tile_per_dof_arguments(clamp_arguments, num_envs, wp.float32, wp_device),
+                    **_tile_per_dof_arguments(clamp_arguments, num_envs, wp_device),
                     **clamp_shared,
                 )
             )
 
-        actuator = Actuator(
-            indices=indices,
-            controller=controller,
-            delay=delay,
-            clamping=clampings if clampings else None,
-            control_target_pos_attr="joint_target_pos",
-            control_target_vel_attr="joint_target_vel",
-        )
+        with without_mathdx_gemm():
+            actuator = Actuator(
+                indices=indices,
+                control=drive,
+                command_interface=delay,
+                clamping=clampings,
+                control_target_pos_attr="joint_target_pos",
+                control_target_vel_attr="joint_target_vel",
+            )
         actuators.append(actuator)
 
     return actuators

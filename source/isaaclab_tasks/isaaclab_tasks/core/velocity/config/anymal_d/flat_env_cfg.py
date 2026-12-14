@@ -3,13 +3,17 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.utils.configclass import configclass
+"""Configuration for the ANYmal-D velocity-tracking environment on flat terrain."""
+
+from isaaclab.utils import configclass
 
 from .rough_env_cfg import AnymalDRoughEnvCfg
 
 
 @configclass
 class AnymalDFlatEnvCfg(AnymalDRoughEnvCfg):
+    """Configuration for the ANYmal-D velocity-tracking environment on flat terrain."""
+
     def __post_init__(self):
         super().__post_init__()
 
@@ -20,6 +24,7 @@ class AnymalDFlatEnvCfg(AnymalDRoughEnvCfg):
         newton_mjwarp.solver_cfg.cone = "elliptic"
         newton_mjwarp.solver_cfg.impratio = 100.0
         self.sim.physics.default = newton_mjwarp
+        self.sim.physics.newton_steel.solver_cfg.iterations = 8
         # scene
         self.scene.terrain.terrain_type = "plane"
         self.scene.terrain.terrain_generator = None

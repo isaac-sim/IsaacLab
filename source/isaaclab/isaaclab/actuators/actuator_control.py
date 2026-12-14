@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
@@ -14,8 +15,7 @@ from typing import TYPE_CHECKING
 import torch
 import warp as wp
 
-from isaaclab.utils.warp import ProxyArray
-
+from ..utils.warp import ProxyArray
 from .actuator_base_cfg import ActuatorBaseCfg
 
 if TYPE_CHECKING:
@@ -42,9 +42,8 @@ Each key maps to a group-shaped ``torch.Tensor``:
 - ``friction``: backend-specific joint friction; see
   :attr:`isaaclab.assets.ArticulationData.joint_friction_coeff` for the active
   backend's convention.
-- ``dynamic_friction``: backend-specific dynamic friction. PhysX interprets these as
-  dynamic friction efforts [N or N·m, depending on joint type], OVPhysX as
-  dimensionless Coulomb friction coefficients; Newton has no separate
+- ``dynamic_friction``: dynamic friction efforts [N or N·m, depending on joint type]
+  on PhysX and OVPhysX; Newton has no separate
   dynamic-friction property, so its control adapter supplies zeros.
 - ``viscous_friction``: passive joint damping [N·s/m or N·m·s/rad, depending on joint type].
 - ``joint_effort_limit``: joint effort limits [N or N·m, depending on joint type].
@@ -282,7 +281,7 @@ class ActuatorControl(ABC):
 
         Returns:
             The Newton actuator selection produced by the backend's execution
-            setup (view, actuators, and joint ordering), or ``None`` when no
+            setup (actuators and the DOF of every joint), or ``None`` when no
             Newton actuators are active. The collection's parameter door
             consumes this; controls perform no parameter access themselves.
         """
@@ -309,11 +308,13 @@ class ActuatorControl(ABC):
         """
         raise NotImplementedError
 
-    def reset_native_actuators(self, env_ids: Sequence[int] | slice) -> None:
+    def reset_native_actuators(self, env_ids: Sequence[int] | slice, env_mask: wp.array | None = None) -> None:
         """Reset backend-native actuator state.
 
         Args:
             env_ids: Environments to reset.
+            env_mask: Boolean mask of the environments to reset. Shape is (num_instances,). Takes precedence over
+                ``env_ids``. Defaults to None.
         """
 
 
@@ -326,11 +327,12 @@ class ArticulationActuatorControl(ActuatorControl):
     APIs differ.
 
     Args:
-        articulation: Articulation object that owns backend simulation handles.
+        articulation: Articulation object that owns backend simulation handles. The articulation owns its control,
+            so the control holds it weakly and the pair forms no reference cycle.
     """
 
     def __init__(self, articulation):
-        self._articulation = articulation
+        self._articulation = weakref.proxy(articulation)
         self._native_actuator_path_active = False
 
     @property

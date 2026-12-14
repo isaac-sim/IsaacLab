@@ -13,15 +13,16 @@ Ask which install path the user is following before prescribing commands. For a 
 
 | User context | First reference |
 | --- | --- |
-| Source checkout | `docs/source/setup/installation/index.rst` |
-| uv-managed environment | `docs/source/setup/quickstart.rst` and `docs/source/setup/installation/index.rst` |
-| Pip package | `docs/source/setup/installation/index.rst` |
-| Isaac Lab pip package | `docs/source/setup/installation/index.rst` |
-| Binary package | `docs/source/setup/installation/index.rst` |
-| Cloud setup | `docs/source/features/docker_cloud.rst` |
-| Legacy installer or setup without Isaac Sim | `docs/source/setup/installation/index.rst` |
-| Newton setup | `docs/source/overview/core-concepts/physical-backends/newton/installation.rst` |
-| PhysX setup | `docs/source/overview/core-concepts/physical-backends/physx/installation.rst` |
+| Source checkout | `docs/source/isaaclab/installation.rst` |
+| uv-managed environment | `docs/source/isaaclab/quickstart.rst` and `docs/source/isaaclab/installation.rst` |
+| Pip package | `docs/source/isaaclab/installation.rst` |
+| Isaac Lab pip package | `docs/source/isaaclab/installation.rst` |
+| Binary package | `docs/source/isaaclab/installation.rst` |
+| Cloud setup | `docs/source/features/cloud_deployment.rst` |
+| Legacy installer or setup without Isaac Sim | `docs/source/isaaclab/installation.rst` |
+| Newton setup | `docs/source/isaaclab/installation.rst` and `docs/source/concepts/physics_backends.rst` |
+| PhysX setup | `docs/source/isaaclab/installation.rst` and `docs/source/concepts/physics_backends.rst` |
+| OvPhysX setup | `docs/source/isaaclab/installation.rst` and `docs/source/concepts/physics_backends.rst` |
 
 ## Minimal Verification
 
@@ -54,6 +55,7 @@ uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --max_iterations
 | Backend preset fails | `uv run python scripts/environments/list_envs.py --show_presets` |
 | Camera or renderer fails | Renderer selection and sensor docs |
 | Training starts but shapes fail | Environment reset/step smoke test before runner |
+| Simulation or training throughput is poor | Performance troubleshooting, then Nsight Systems profiling |
 
 ## Escalation Checklist
 

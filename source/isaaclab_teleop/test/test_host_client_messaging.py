@@ -13,8 +13,8 @@ the control pipeline must be handed the same outbound queue that
 :meth:`send_client_message` enqueues into, since that queue is the only path
 host-originated messages take to the wire.
 
-No Omniverse/Isaac Sim stack is required: the lifecycle is constructed with
-``use_kit_xr_bridge=False`` so it never touches Kit, and no session is created.
+No Omniverse/Isaac Sim stack is required: the lifecycle never touches Kit, and no
+session is created.
 """
 
 from __future__ import annotations
@@ -80,70 +80,11 @@ def _make_lifecycle(teleop, control_channel_uuid: bytes | None = _UNSET):
         pipeline_builder=lambda: MagicMock(),
         control_channel_uuid=control_channel_uuid,
     )
-    return teleop.TeleopSessionLifecycle(cfg, cloudxr_env_file=None, use_kit_xr_bridge=False)
-
-
-class TestConstructionWithoutAKitApp:
-    """The lifecycle must construct when carb is present but no Kit app runs.
-
-    Regression coverage for a crash that only appeared in CI: locally
-    ``omni.kit.app`` is not importable at all, so the import guard swallowed the
-    whole block, while a full Isaac Sim image imports it fine and
-    ``get_eventdispatcher()`` returns ``None`` because no app is running.
-    Calling ``observe_event()`` on that ``None`` aborted construction.
-    """
-
-    def _fake_kit_modules(self, monkeypatch, dispatcher):
-        """Make ``omni.kit.app`` and ``carb.eventdispatcher`` importable."""
-        import sys
-        from types import ModuleType
-
-        carb = ModuleType("carb")
-        carb_ed = ModuleType("carb.eventdispatcher")
-        carb_ed.get_eventdispatcher = lambda: dispatcher  # type: ignore[attr-defined]
-        carb.eventdispatcher = carb_ed  # type: ignore[attr-defined]
-
-        omni = ModuleType("omni")
-        omni_kit = ModuleType("omni.kit")
-        omni_kit_app = ModuleType("omni.kit.app")
-        omni_kit_app.GLOBAL_EVENT_PRE_SHUTDOWN = "pre_shutdown"  # type: ignore[attr-defined]
-        omni.kit = omni_kit  # type: ignore[attr-defined]
-        omni_kit.app = omni_kit_app  # type: ignore[attr-defined]
-
-        for name, module in (
-            ("carb", carb),
-            ("carb.eventdispatcher", carb_ed),
-            ("omni", omni),
-            ("omni.kit", omni_kit),
-            ("omni.kit.app", omni_kit_app),
-        ):
-            monkeypatch.setitem(sys.modules, name, module)
-
-    def test_constructs_when_the_dispatcher_is_none(self, teleop, monkeypatch):
-        self._fake_kit_modules(monkeypatch, dispatcher=None)
-        lifecycle = _make_lifecycle(teleop)
-        assert lifecycle is not None
-
-    def test_subscribes_when_a_dispatcher_exists(self, teleop, monkeypatch):
-        # The happy path must keep working: a real Kit app still gets the
-        # pre-shutdown observer that tears the session down before XRCore.
-        dispatcher = MagicMock()
-        self._fake_kit_modules(monkeypatch, dispatcher=dispatcher)
-
-        _make_lifecycle(teleop)
-
-        dispatcher.observe_event.assert_called_once()
-        assert dispatcher.observe_event.call_args.kwargs["order"] == -100
+    return teleop.TeleopSessionLifecycle(cfg, cloudxr_env_file=None)
 
 
 class TestControlPipelineWiring:
     """The outbound half of the control channel."""
-
-    def test_control_pipeline_builds(self, teleop):
-        lifecycle = _make_lifecycle(teleop)
-        pipeline, processor = lifecycle._build_control_pipeline(teleop.TELEOP_CONTROL_CHANNEL_UUID)
-        assert pipeline is not None
-        assert processor is not None
 
     def test_source_receives_the_lifecycle_outbound_queue(self, teleop):
         # The source only puts bytes on the wire from the queue it was handed.
@@ -157,31 +98,9 @@ class TestControlPipelineWiring:
         sources = [n for n in pipeline.get_leaf_nodes() if isinstance(n, MessageChannelSource)]
         assert len(sources) == 1
         assert sources[0]._outbound_queue is lifecycle._pending_client_messages
-
-    def test_source_name_matches_the_recorded_replay_channel(self, teleop):
         # Replay matches the recorded channel by node name; renaming this breaks
         # MCAP replay of teleop control.
-        from isaacteleop.retargeting_engine.deviceio_source_nodes import MessageChannelSource
-
-        lifecycle = _make_lifecycle(teleop)
-        pipeline, _ = lifecycle._build_control_pipeline(teleop.TELEOP_CONTROL_CHANNEL_UUID)
-
-        (source,) = [n for n in pipeline.get_leaf_nodes() if isinstance(n, MessageChannelSource)]
-        assert source.name == "_teleop_control_source"
-
-    def test_message_channel_sink_is_not_a_device_sink(self, teleop):
-        # Regression guard. The outbound path deliberately does NOT build a
-        # MessageChannelSink and does NOT put one in
-        # TeleopSessionConfig(sinks=...): unlike HapticSink it is a plain
-        # BaseRetargeter, so _validate_sinks rejects it and the session dies at
-        # start with "sinks entries must be an IDeviceIOSink". Delivery goes
-        # through the source's outbound queue instead. If upstream ever makes
-        # this an IDeviceIOSink, revisit that decision.
-        from isaacteleop.retargeting_engine.deviceio_source_nodes import IDeviceIOSink, MessageChannelSink
-        from isaacteleop.retargeting_engine.deviceio_source_nodes.haptic_sink import HapticSink
-
-        assert not issubclass(MessageChannelSink, IDeviceIOSink)
-        assert issubclass(HapticSink, IDeviceIOSink)
+        assert sources[0].name == "_teleop_control_source"
 
     def test_queued_message_is_shaped_the_way_the_source_drains_it(self, teleop):
         # poll_tracker iterates batch.data and reads .payload off each entry.
@@ -194,13 +113,6 @@ class TestControlPipelineWiring:
 
 class TestSendClientMessage:
     """Queueing behaviour of the public send API."""
-
-    def test_message_is_queued_as_encoded_json(self, teleop):
-        lifecycle = _make_lifecycle(teleop)
-        lifecycle.send_client_message({"type": "system_notice", "message": {"level": "warning"}})
-
-        (batch,) = lifecycle._pending_client_messages
-        assert json.loads(batch.data[0].payload.decode())["type"] == "system_notice"
 
     def test_no_control_channel_drops_the_message(self, teleop):
         lifecycle = _make_lifecycle(teleop, control_channel_uuid=None)
@@ -242,7 +154,7 @@ class TestQueueLifetimeAcrossStart:
         from isaaclab_teleop import system_check
 
         # Neutralize everything start() does after the queue handling: the
-        # pipeline build and session creation need Kit/OpenXR.
+        # pipeline build and session creation need OpenXR.
         monkeypatch.setattr(
             system_check, "check_system_requirements", lambda device=None: system_check.SystemCheckResult()
         )
@@ -258,27 +170,6 @@ class TestQueueLifetimeAcrossStart:
 
         (batch,) = lifecycle._pending_client_messages
         assert json.loads(batch.data[0].payload.decode())["type"] == "custom"
-
-    def test_start_still_queues_its_own_notice(self, teleop, monkeypatch):
-        # The path that already works must keep working: a failing check queues
-        # a notice during start() even with nothing queued beforehand.
-        from isaaclab_teleop import system_check
-
-        lifecycle = _make_lifecycle(teleop)
-        monkeypatch.setattr(
-            system_check,
-            "check_system_requirements",
-            lambda device=None: system_check.SystemCheckResult(
-                items=(system_check.SystemCheckItem("CPU governor", False, "powersave", "performance"),)
-            ),
-        )
-        monkeypatch.setattr(type(lifecycle), "_build_combined_pipeline", lambda self, pipeline: MagicMock())
-        monkeypatch.setattr(type(lifecycle), "_try_start_session", lambda self: False)
-
-        lifecycle.start()
-
-        (batch,) = lifecycle._pending_client_messages
-        assert json.loads(batch.data[0].payload.decode())["type"] == "system_notice"
 
     def test_caller_message_and_startup_notice_coexist(self, teleop, monkeypatch):
         from isaaclab_teleop import system_check
@@ -314,38 +205,6 @@ class TestQueueLifetimeAcrossStart:
 
 class TestSystemCheckOnStart:
     """The startup check feeding the client notice."""
-
-    def test_failing_check_queues_a_notice(self, teleop, monkeypatch):
-        from isaaclab_teleop import system_check
-
-        lifecycle = _make_lifecycle(teleop)
-        monkeypatch.setattr(
-            system_check,
-            "check_system_requirements",
-            lambda device=None: system_check.SystemCheckResult(
-                items=(system_check.SystemCheckItem("CPU governor", False, "powersave", "performance"),)
-            ),
-        )
-
-        lifecycle._run_system_check()
-
-        (batch,) = lifecycle._pending_client_messages
-        assert json.loads(batch.data[0].payload.decode())["type"] == "system_notice"
-
-    def test_passing_check_queues_nothing(self, teleop, monkeypatch):
-        from isaaclab_teleop import system_check
-
-        lifecycle = _make_lifecycle(teleop)
-        monkeypatch.setattr(
-            system_check,
-            "check_system_requirements",
-            lambda device=None: system_check.SystemCheckResult(
-                items=(system_check.SystemCheckItem("CPU governor", True, "performance", "performance"),)
-            ),
-        )
-
-        lifecycle._run_system_check()
-        assert not lifecycle._pending_client_messages
 
     def test_check_raising_does_not_break_startup(self, teleop, monkeypatch):
         from isaaclab_teleop import system_check

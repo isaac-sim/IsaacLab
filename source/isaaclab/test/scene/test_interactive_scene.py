@@ -3,32 +3,41 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Launch Isaac Sim Simulator first."""
-
-from isaaclab.app import AppLauncher
-
-# launch omniverse app
-simulation_app = AppLauncher(headless=True).app
-
-"""Rest everything follows."""
-
-from dataclasses import replace
+import dataclasses
+import functools
+from dataclasses import MISSING
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import torch
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
+from isaaclab import cloner
 from isaaclab.actuators import ImplicitActuatorCfg
-from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg, RigidObjectCollectionCfg
+from isaaclab.assets import ArticulationCfg, Asset, AssetBaseCfg, RigidObjectCfg, RigidObjectCollectionCfg
 from isaaclab.cloner import CloneCfg
-from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
+from isaaclab.markers import SPHERE_MARKER_CFG, VisualizationMarkers
+from isaaclab.scene import CollisionGroupCfg, InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
-from isaaclab.sim import build_simulation_context
+from isaaclab.sim import SimulationCfg, build_simulation_context
+from isaaclab.utils import configclass, instantiate, replace, validate
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
-from isaaclab.utils.configclass import configclass
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
+
+
+@pytest.fixture(autouse=True)
+def _default_ovphysx_cfg(monkeypatch):
+    """Default freshly constructed SimulationCfg instances inside build_simulation_context to OvPhysxCfg."""
+    monkeypatch.setattr(
+        "isaaclab.sim.simulation_context.SimulationCfg",
+        functools.partial(SimulationCfg, physics=OvPhysxCfg()),
+    )
 
 
 @configclass
@@ -50,14 +59,32 @@ class MySceneCfg(InteractiveSceneCfg):
         prim_path="{ENV_REGEX_NS}/RigidObj",
         spawn=sim_utils.CuboidCfg(
             size=(0.5, 0.5, 0.5),
-            rigid_props=sim_utils.RigidBodyPropertiesCfg(
-                disable_gravity=False,
-            ),
-            collision_props=sim_utils.CollisionPropertiesCfg(
-                collision_enabled=True,
-            ),
+            rigid_props=PhysxRigidBodyCfg(disable_gravity=False),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(collision_enabled=True),
         ),
     )
+
+
+@configclass
+class StaticSceneCfg(InteractiveSceneCfg):
+    """Scene with one authoring-only asset."""
+
+    light = AssetBaseCfg(prim_path="/World/Light", spawn=sim_utils.DistantLightCfg())
+
+
+@configclass
+class DeferredMarkerAssetCfg(AssetBaseCfg):
+    """Authoring-only asset whose optional visualization starts disabled."""
+
+    visualizer_cfg = replace(SPHERE_MARKER_CFG, prim_path="/Visuals/Deferred")
+
+
+@configclass
+class MarkerSceneCfg(InteractiveSceneCfg):
+    """Scene with one global visualization marker and one marker whose debug owner starts disabled."""
+
+    goal = replace(SPHERE_MARKER_CFG, prim_path="/Visuals/Goal")
+    prop = DeferredMarkerAssetCfg(prim_path="/World/Prop", spawn=sim_utils.DistantLightCfg(), debug_vis=False)
 
 
 @pytest.fixture
@@ -75,11 +102,11 @@ def setup_scene(request):
     # Note: cleanup is handled by build_simulation_context's finally block
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
+@pytest.mark.parametrize("device", ["cuda:0"])
 def test_relative_flag(device, setup_scene):
     make_scene, sim = setup_scene
     scene_cfg = make_scene(num_envs=4)
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     sim.reset()
 
     # test relative == False produces different result than relative == True
@@ -106,6 +133,16 @@ def test_relative_flag(device, setup_scene):
     assert_state_different(prev_state, next_state)
     scene.reset_to(prev_state, is_relative=True)
     assert_state_equal(prev_state, scene.get_state(is_relative=True))
+
+    # test env_ids = None and env_ids = int32 torch tensor
+    prev_state = scene.get_state()
+    for env_ids in (None, torch.arange(scene.num_envs, device=scene.device, dtype=torch.int32)):
+        joint_pos = torch.rand_like(scene["robot"].data.joint_pos.torch)
+        joint_vel = torch.rand_like(scene["robot"].data.joint_pos.torch)
+        scene["robot"].write_joint_position_to_sim_index(position=joint_pos)
+        scene["robot"].write_joint_velocity_to_sim_index(velocity=joint_vel)
+        scene.reset_to(prev_state, env_ids=env_ids)
+        assert_state_equal(prev_state, scene.get_state())
 
 
 def test_relative_deformable_state():
@@ -158,153 +195,136 @@ def test_relative_deformable_state():
     torch.testing.assert_close(written_state["env_ids"], env_ids)
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-def test_reset_to_env_ids_input_types(device, setup_scene):
-    make_scene, sim = setup_scene
-    scene_cfg = make_scene(num_envs=4)
-    scene = InteractiveScene(scene_cfg)
-    sim.reset()
-
-    # test env_ids = None
-    prev_state = scene.get_state()
-    joint_pos = torch.rand_like(scene["robot"].data.joint_pos.torch)
-    joint_vel = torch.rand_like(scene["robot"].data.joint_pos.torch)
-    scene["robot"].write_joint_position_to_sim_index(position=joint_pos)
-    scene["robot"].write_joint_velocity_to_sim_index(velocity=joint_vel)
-    scene.reset_to(prev_state, env_ids=None)
-    assert_state_equal(prev_state, scene.get_state())
-
-    # test env_ids = torch tensor
-    joint_pos = torch.rand_like(scene["robot"].data.joint_pos.torch)
-    joint_vel = torch.rand_like(scene["robot"].data.joint_pos.torch)
-    scene["robot"].write_joint_position_to_sim_index(position=joint_pos)
-    scene["robot"].write_joint_velocity_to_sim_index(velocity=joint_vel)
-    scene.reset_to(prev_state, env_ids=torch.arange(scene.num_envs, device=scene.device, dtype=torch.int32))
-    assert_state_equal(prev_state, scene.get_state())
-
-
-def test_scene_publishes_plan_via_replicate(monkeypatch: pytest.MonkeyPatch):
-    """A cfg-driven scene forwards its plan and tracks the latest published layout.
-
-    Uses a test-seam fake to isolate this unit test from real backend dispatch; queue
-    lifecycle is owned by :func:`replicate` itself (snapshot-and-clear) and does not
-    need any cleanup hook here.
-    """
+def test_scene_publishes_plan_before_replicate(monkeypatch: pytest.MonkeyPatch):
+    """A cfg-driven scene publishes the exact plan it forwards to replication."""
     import isaaclab.cloner.replicate_session as replicate_session_module
 
     captured: list = []
 
-    def fake_replicate(plan, *, replicate_physics=True):
-        captured.append((plan, replicate_physics))
+    def fake_replicate(plan, **_):
+        sim = sim_utils.SimulationContext.instance()
+        captured.append((plan, sim.get_clone_plan()))
+        root = sim.stage.GetPrimAtPath(plan.env_template.format(0))
+        assert not root.GetAttribute("xformOpOrder")
+        assert all(not sim.stage.GetPrimAtPath(plan.env_template.format(i)) for i in range(1, 4))
 
     monkeypatch.setattr(replicate_session_module, "replicate", fake_replicate)
 
     with build_simulation_context(device="cpu", auto_add_lighting=False, add_ground_plane=False) as sim:
         sim._app_control_on_stop_handle = None
-        scene = InteractiveScene(MySceneCfg(num_envs=4, env_spacing=1.0))
-        replacement = replace(captured[0][0], positions=captured[0][0].positions + 1.0)
-        sim.set_clone_plan(replacement)
-        torch.testing.assert_close(scene.env_origins, torch.from_numpy(replacement.positions))
+        InteractiveScene(MySceneCfg(num_envs=4, env_spacing=1.0), sim)
 
     assert len(captured) == 1
-    plan, replicate_physics = captured[0]
-    assert plan.sources == ("/World/envs/env_0",)
-    assert plan.destinations == ("/World/envs/env_{}",)
-    assert plan.clone_mask.shape == (1, 4)
-    assert replicate_physics is True
+    plan, published = captured[0]
+    assert published is plan
+    sources = cloner.path.get_asset_prototype_paths(plan)
+    templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
+        plan, include_world_indices=True
+    )
+    assert tuple(sources[index] for index in plan.topology.world_prototypes[starts[1] :]) == (
+        "/World/envs/env_0/Robot",
+        "/World/envs/env_0/RigidObj",
+    )
+    assert templates[starts[1] :] == ("/World/envs/env_{}/Robot", "/World/envs/env_{}/RigidObj")
+    np.testing.assert_array_equal(worlds[world_starts[1] : world_starts[2]], np.arange(4))
 
 
-@pytest.mark.parametrize("device", ["cuda:0"])
-@pytest.mark.parametrize("replicate_physics", [True, False])
-def test_replicate_physics_flag_controls_physx_replicator(device, replicate_physics, setup_scene, monkeypatch):
-    """replicate_physics=False must not register the PhysX replicator while envs still simulate.
+def test_scene_constructs_authoring_only_assets():
+    """Bare AssetBaseCfg entries follow the same class_type construction contract as runtime assets."""
+    with build_simulation_context(device="cpu", auto_add_lighting=False, add_ground_plane=False) as sim:
+        scene = InteractiveScene(StaticSceneCfg(num_envs=1, env_spacing=1.0), sim)
 
-    The True case asserts the spy actually intercepts registration, so the False case
-    cannot pass vacuously.
+        assert isinstance(scene["light"], Asset)
+        assert scene["light"].cfg.prim_path == "/World/Light"
+        assert scene["light"].prim == scene.stage.GetPrimAtPath("/World/Light")
+
+
+def test_scene_constructs_plan_owned_markers():
+    """Scene markers are constructed while their global root belongs to the clone plan.
+
+    A marker declared on a disabled debug owner still belongs to the immutable plan.
     """
-    physx_replicate_module = pytest.importorskip("isaaclab_physx.cloner.replicate")
+    with build_simulation_context(device="cpu", auto_add_lighting=False, add_ground_plane=False) as sim:
+        scene = InteractiveScene(MarkerSceneCfg(num_envs=1, env_spacing=1.0), sim)
 
-    register_calls: list = []
-    real_get_iface = physx_replicate_module.get_physx_replicator_interface
-
-    class SpyInterface:
-        def __init__(self, real):
-            self._real = real
-
-        def register_replicator(self, *args, **kwargs):
-            register_calls.append(args)
-            return self._real.register_replicator(*args, **kwargs)
-
-        def __getattr__(self, name):
-            return getattr(self._real, name)
-
-    monkeypatch.setattr(
-        physx_replicate_module, "get_physx_replicator_interface", lambda: SpyInterface(real_get_iface())
-    )
-
-    make_scene, sim = setup_scene
-    scene_cfg = make_scene(num_envs=3)
-    scene_cfg.replicate_physics = replicate_physics
-    scene = InteractiveScene(scene_cfg)
-    if not scene.physics_backend.startswith("physx"):
-        pytest.skip("PhysX replicator flag is only meaningful on a PhysX backend.")
-    sim.reset()
-
-    if replicate_physics:
-        assert len(register_calls) > 0
-    else:
-        assert register_calls == []
-    # all environments exist and simulate on both paths
-    assert scene["rigid_obj"].data.root_pos_w.torch.shape[0] == 3
-    assert scene["robot"].data.joint_pos.torch.shape[0] == 3
-    for _ in range(2):
-        sim.step()
-        scene.update(sim.get_physics_dt())
-    assert torch.isfinite(scene["rigid_obj"].data.root_pos_w.torch).all()
-    assert torch.isfinite(scene["robot"].data.joint_pos.torch).all()
+        assert isinstance(scene["goal"], VisualizationMarkers)
+        plan = sim.get_clone_plan()
+        shared = plan.topology.world_prototypes[: plan.topology.world_prototype_starts[1]]
+        assert tuple(plan.asset_cfgs[index].prim_path for index in shared) == (
+            "/Visuals/Goal",
+            "/World/Prop",
+            "/Visuals/Deferred",
+        )
+        np.testing.assert_array_equal(cloner.path.get_world_prototypes(plan, "/Visuals/Goal"), [-1])
 
 
-def test_collect_asset_cfgs_resolves_env_regex_macros_and_declares_globals():
-    """The composition root separates cloneable configs from shared prim roots."""
+def test_empty_scene_leaves_clone_lifecycle_to_caller():
+    """An empty scene authors one prototype and leaves its replication to the direct task."""
+    with build_simulation_context(device="cpu", auto_add_lighting=False, add_ground_plane=False) as sim:
+        sim._app_control_on_stop_handle = None
+        scene = InteractiveScene(InteractiveSceneCfg(num_envs=4, env_spacing=1.0), sim)
+
+        assert sim.get_clone_plan() is None
+        env_template = scene.cfg.clone_cfg.clone_template
+        grid_positions = cloner.grid_transforms(4, 1.0)[0]
+        torch.testing.assert_close(scene.env_origins, torch.from_numpy(grid_positions))
+        env_0 = scene.stage.GetPrimAtPath(env_template.format(0))
+        assert env_0 and not env_0.GetAttribute("xformOpOrder").Get()
+        assert all(not scene.stage.GetPrimAtPath(env_template.format(i)).IsValid() for i in range(1, 4))
+
+        # Direct tasks place the prototype before spawning assets with world-space joint anchors.
+        positions = grid_positions + np.asarray((0.25, 0.5, 0.75), dtype=np.float32)
+        assert sim_utils.standardize_xform_ops(env_0, translation=tuple(map(float, positions[0])))
+        np.testing.assert_allclose(sim_utils.resolve_prim_pose(env_0)[0], positions[0])
+
+        cube_cfg = RigidObjectCfg(
+            prim_path=f"{env_template.format('[^/]+')}/Cube",
+            spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1)),
+            cloning_contexts=(cloner.UsdReplicateContext,),
+        )
+        plan = cloner.clone_plan_from_env_0(scene.cfg.clone_cfg, (cube_cfg,), 4, 1.0, positions=positions)
+        instantiate(cube_cfg, sim)
+        cloner.replicate(plan)
+
+        assert sim.get_clone_plan() is plan
+        assert all(scene.stage.GetPrimAtPath(f"{env_template.format(i)}/Cube").IsValid() for i in range(4))
+        torch.testing.assert_close(scene.env_origins, torch.from_numpy(positions))
+        for env_id, position in enumerate(positions):
+            np.testing.assert_allclose(
+                sim_utils.resolve_prim_pose(scene.stage.GetPrimAtPath(env_template.format(env_id)))[0], position
+            )
+
+
+def test_collect_asset_cfgs_preserves_declarations_and_resolves_namespaces():
+    """Collections, shared assets, and non-spawning sensors feed one plan without parallel manifests."""
     scene = object.__new__(InteractiveScene)
-    cube_cfg = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/Cube",
-        spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1)),
-    )
+    cube_cfg = RigidObjectCfg(prim_path="{ENV_REGEX_NS}/Cube", spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1)))
+    variants = [sim_utils.ConeCfg(radius=0.1, height=0.2), sim_utils.SphereCfg(radius=0.1)]
     shape_cfg = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/Shape",
-        spawn=sim_utils.MultiAssetSpawnerCfg(
-            assets_cfg=[sim_utils.ConeCfg(radius=0.1, height=0.2), sim_utils.SphereCfg(radius=0.1)]
-        ),
+        prim_path="{ENV_REGEX_NS}/Shape", spawn=sim_utils.MultiAssetSpawnerCfg(assets_cfg=variants)
     )
     scene.cfg = SimpleNamespace(
         num_envs=2,
         objects=RigidObjectCollectionCfg(rigid_objects={"cube": cube_cfg, "shape": shape_cfg}),
         ground=AssetBaseCfg(prim_path="/World/Ground", spawn=sim_utils.GroundPlaneCfg()),
+        sensor=ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Cube"),
     )
     scene.cloner_cfg = CloneCfg()
     scene._env_fmt = scene.cloner_cfg.clone_template
 
-    cfgs, global_paths = scene._collect_asset_cfgs()
+    cfgs, world_prototypes, weights = scene._collect_asset_cfgs()
+    sensor = scene.cfg.sensor
+    cube_cfg, shape_cfg = scene.cfg.objects.rigid_objects.values()
+    markers = (sensor.visualizer_cfg, sensor.normal_force_visualizer_cfg, sensor.friction_force_visualizer_cfg)
+    assert cfgs == [cube_cfg, shape_cfg, scene.cfg.ground, *markers, sensor]
+    assert cube_cfg.prim_path == "/World/envs/env_[^/]+/Cube"
+    assert shape_cfg.prim_path == "/World/envs/env_[^/]+/Shape"
+    assert world_prototypes is weights is None
 
-    prim_paths = sorted(c.prim_path for c in cfgs)
-    assert prim_paths == ["/World/envs/env_[^/]+/Cube", "/World/envs/env_[^/]+/Shape"]
-    assert global_paths == ("/World/Ground",)
-
-
-def test_collect_asset_cfgs_excludes_entities_without_spawners():
-    """Only configs that can author clone sources reach make_clone_plan."""
-
-    scene = object.__new__(InteractiveScene)
-    sensor = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot")
-    scene.cfg = SimpleNamespace(num_envs=1, sensor=sensor)
-    scene.cloner_cfg = CloneCfg()
-    scene._env_fmt = scene.cloner_cfg.clone_template
-
-    cfgs, global_paths = scene._collect_asset_cfgs()
-
-    assert cfgs == []
-    assert global_paths == ()
+    scene.cloner_cfg.clone_combinations = [cloner.InclusionSet(assets=["objects"])]
+    _, world_prototypes, weights = scene._collect_asset_cfgs()
+    assert world_prototypes == ((0, 1), (0, 2))
+    np.testing.assert_array_equal(weights, [0.5, 0.5])
 
 
 def assert_state_equal(s1: dict, s2: dict, path=""):
@@ -349,3 +369,101 @@ def assert_state_different(s1: dict, s2: dict, path=""):
             if not torch.equal(v1, v2):
                 return  # found a difference → success
     pytest.fail(f"No differing tensor found in nested state at {path}")
+
+
+def _write_two_collider_body(path) -> str:
+    """Write a rigid body with a lower ``foot`` and an upper ``body`` collider, each a 0.2 m cube."""
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    stage = Usd.Stage.CreateNew(str(path))
+    root = UsdGeom.Xform.Define(stage, "/Tool").GetPrim()
+    stage.SetDefaultPrim(root)
+    UsdPhysics.RigidBodyAPI.Apply(root)
+    UsdPhysics.MassAPI.Apply(root).CreateMassAttr(1.0)
+    for name, height in (("foot", -0.2), ("body", 0.0)):
+        cube = UsdGeom.Cube.Define(stage, f"/Tool/{name}")
+        cube.CreateSizeAttr(0.2)
+        cube.AddTranslateOp().Set((0.0, 0.0, height))
+        UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
+    stage.Save()
+    return str(path)
+
+
+def _falling_cube(name: str, x: float, z: float) -> RigidObjectCfg:
+    return RigidObjectCfg(
+        prim_path=f"{{ENV_REGEX_NS}}/{name}",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.2, 0.2, 0.2),
+            rigid_props=sim_utils.RigidBodyPropertiesCfg(),
+            mass_props=sim_utils.MassPropertiesCfg(mass=1.0),
+            collision_props=sim_utils.CollisionPropertiesCfg(),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(x, 0.0, z)),
+    )
+
+
+@configclass
+class CollisionFilterSceneCfg(InteractiveSceneCfg):
+    """A static support (top at z=0.1) under a stack of two cubes, a lone cube, and a two-collider body."""
+
+    support = AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/Support",
+        spawn=sim_utils.CuboidCfg(size=(2.0, 1.0, 0.2), collision_props=sim_utils.CollisionPropertiesCfg()),
+    )
+    lower = _falling_cube("Lower", -0.6, 0.4)
+    upper = _falling_cube("Upper", -0.6, 0.7)
+    sinker = _falling_cube("Sinker", 0.0, 0.4)
+    tool = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Tool",
+        spawn=sim_utils.UsdFileCfg(usd_path=MISSING),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.6, 0.0, 0.7)),
+    )
+
+
+@pytest.mark.parametrize("physics", ["ovphysx", "newton"])
+def test_collision_filter_changes_contacts(tmp_path, physics):
+    """Scene collision groups remove exactly the filtered contacts on each physics backend."""
+    if physics == "newton":
+        physics_cfg = pytest.importorskip("isaaclab_newton.physics").NewtonCfg()
+    else:
+        physics_cfg = OvPhysxCfg()
+    # Selectors are environment-independent, as Newton's default MuJoCo contacts require.
+    groups = {
+        # the stack filters itself: the upper cube falls into the lower one
+        "stack": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/(Lower|Upper)/.*",), filtered_groups=("stack",)),
+        # a group filters another mesh: the lone cube falls through the support
+        "sinker": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Sinker/.*",), filtered_groups=("support",)),
+        # one collider of a body filters the support: the body rests on its other collider
+        "foot": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Tool/foot",), filtered_groups=("support",)),
+        "support": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Support/.*",)),
+    }
+    sim_cfg = SimulationCfg(physics=physics_cfg, device="cuda:0", dt=1.0 / 120.0)
+    with build_simulation_context(device="cuda:0", sim_cfg=sim_cfg, add_ground_plane=False) as sim:
+        sim._app_control_on_stop_handle = None
+        cfg = CollisionFilterSceneCfg(num_envs=2, env_spacing=3.0, collision_filter=groups)
+        cfg.tool.spawn.usd_path = _write_two_collider_body(tmp_path / "tool.usda")
+        scene = InteractiveScene(cfg, sim)
+        sim.reset()
+        for _ in range(120):
+            sim.step()
+            scene.update(sim.get_physics_dt())
+        lower, upper, sinker, tool = (
+            scene[name].data.root_pos_w.torch[:, 2] for name in ("lower", "upper", "sinker", "tool")
+        )
+
+    # unfiltered contacts with the support hold the stack and the body's upper collider
+    for height in (lower, upper, tool):
+        torch.testing.assert_close(height, torch.full_like(height, 0.2), atol=0.03, rtol=0.0)
+    assert (sinker < -0.5).all()
+
+
+def test_deprecated_collision_settings_warn_and_keep_field_positions():
+    """Removed collision switches stay accepted, warn, and keep positional construction of asset configs."""
+    with pytest.warns(FutureWarning, match="filter_collisions is deprecated"):
+        validate(InteractiveSceneCfg(num_envs=1, env_spacing=1.0, filter_collisions=True))
+    with pytest.warns(FutureWarning, match="collision_group is deprecated"):
+        validate(AssetBaseCfg(prim_path="/World/Asset", collision_group=-1))
+    with pytest.warns(DeprecationWarning, match="filter_collisions\\(\\) is deprecated"):
+        cloner.filter_collisions(None, "/physicsScene", "/World/collisions", [])
+    names = [field.name for field in dataclasses.fields(AssetBaseCfg)]
+    assert names[names.index("init_state") + 1] == "collision_group"

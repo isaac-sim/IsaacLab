@@ -19,11 +19,13 @@ are never imported here.
 from __future__ import annotations
 
 import socket
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import Any
 
-from isaaclab.benchmark.schema import (
+from .schema import (
     CameraResolution,
+    CameraResolutionValidation,
     GpuDeviceInfo,
     GpuResources,
     Hardware,
@@ -160,7 +162,8 @@ def capture_versions(bm: Any) -> Versions:
         git_dirty=dev.get("dirty", False),
         numpy=md.get("numpy_version"),
         isaaclab_newton=md.get("isaaclab_newton_version"),
-        isaaclab_physx=md.get("isaaclab_physx_version"),
+        # The record field keeps its name; the package that fills it was renamed from isaaclab_physx.
+        isaaclab_physx=md.get("isaaclab_isaacsim_version") or md.get("isaaclab_physx_version"),
         isaaclab_ov=md.get("isaaclab_ov_version"),
         isaaclab_tasks=md.get("isaaclab_tasks_version"),
         isaaclab_rl=md.get("isaaclab_rl_version"),
@@ -229,39 +232,16 @@ def capture_hardware(bm: Any) -> Hardware:
     )
 
 
-def _backends_from_env_cfg(env_cfg: object) -> tuple[str | None, str | None]:
-    """Return active backend names from a concrete environment configuration."""
-    physics_cfg = getattr(getattr(env_cfg, "sim", None), "physics", None)
-    physics_type = type(physics_cfg)
-    physics_descriptor = (
-        "physx"
-        if physics_cfg is None
-        else f"{physics_type.__module__}.{physics_type.__name__} {getattr(physics_cfg, 'class_type', '')}".lower()
-    )
-    physics = next(
-        (
-            name
-            for marker, name in (
-                ("ovphysx", "ovphysx"),
-                ("kamino", "newton_kamino"),
-                ("mjwarp", "newton_mjwarp"),
-                ("physx", "physx"),
-            )
-            if marker in physics_descriptor
-        ),
-        None,
-    )
-
-    renderer_names = {"isaac_rtx": "isaacsim_rtx", "ovrtx": "ovrtx", "newton_warp": "newton"}
-    rendering = None
-    stack = [env_cfg]
+def _iter_config_nodes(root: object) -> Iterator[object]:
+    """Yield non-scalar nodes from a concrete configuration tree."""
+    stack = [root]
     visited: set[int] = set()
-    while stack and rendering is None:
+    while stack:
         node = stack.pop()
         if id(node) in visited:
             continue
         visited.add(id(node))
-        rendering = renderer_names.get(getattr(node, "renderer_type", None))
+        yield node
         if isinstance(node, dict):
             children = node.values()
         elif isinstance(node, (list, tuple)):
@@ -276,7 +256,6 @@ def _backends_from_env_cfg(env_cfg: object) -> tuple[str | None, str | None]:
             for child in children
             if child is not None and not isinstance(child, (str, bytes, int, float, bool, type))
         )
-    return physics, rendering
 
 
 def _camera_resolution(node: object) -> tuple[int, int] | None:
@@ -299,24 +278,21 @@ def _camera_resolution(node: object) -> tuple[int, int] | None:
     return width, height
 
 
-def camera_resolutions_from_env_cfg(env_cfg: object) -> dict[str, dict[str, int]]:
-    """Collect resolved image dimensions from camera configurations in an environment config.
+def _is_camera_cfg(node: object) -> bool:
+    """Identify camera configs without importing optional sensor or simulator dependencies."""
+    return any(
+        f"{cls.__module__}.{cls.__name__}"
+        in (
+            "isaaclab.sensors.camera.camera_cfg.CameraCfg",
+            "isaaclab.sensors.ray_caster.ray_caster_camera_cfg.RayCasterCameraCfg",
+        )
+        for cls in type(node).__mro__
+    )
 
-    The returned keys are config paths rooted at ``env`` so benchmark results identify the
-    exact camera field that was resolved by Hydra. RTX camera configurations expose dimensions
-    directly, while ray-cast cameras expose them through their pattern configuration.
 
-    Args:
-        env_cfg: Concrete task environment configuration after command-line overrides are applied.
-
-    Returns:
-        Camera config paths mapped to their resolved image width and height in pixels.
-    """
-    # Keep these imports local so importing benchmark capture does not eagerly load sensor dependencies.
-    from isaaclab.sensors import CameraCfg, RayCasterCameraCfg
-
-    camera_cfg_types = (CameraCfg, RayCasterCameraCfg)
-    resolutions: dict[str, dict[str, int]] = {}
+def _camera_configs_from_env_cfg(env_cfg: object) -> dict[str, object]:
+    """Collect camera configurations by path without following configuration cycles."""
+    cameras: dict[str, object] = {}
     stack: list[tuple[str, object, frozenset[int]]] = [("env", env_cfg, frozenset())]
 
     while stack:
@@ -324,11 +300,8 @@ def camera_resolutions_from_env_cfg(env_cfg: object) -> dict[str, dict[str, int]
         if node is None or isinstance(node, (str, bytes, int, float, bool, type)):
             continue
 
-        if isinstance(node, camera_cfg_types):
-            resolution = _camera_resolution(node)
-            if resolution is not None:
-                width, height = resolution
-                resolutions[path] = {"width": width, "height": height}
+        if _is_camera_cfg(node):
+            cameras[path] = node
             continue
 
         if id(node) in ancestors:
@@ -346,21 +319,94 @@ def camera_resolutions_from_env_cfg(env_cfg: object) -> dict[str, dict[str, int]
                 continue
         stack.extend((child_path, child, child_ancestors) for child_path, child in reversed(children))
 
-    return dict(sorted(resolutions.items()))
+    return dict(sorted(cameras.items()))
 
 
-def camera_resolution_metadata_from_env_cfg(env_cfg: object) -> list[dict[str, object]]:
-    """Build workflow metadata containing resolved camera resolutions, when present.
+def camera_resolutions_from_env_cfg(env_cfg: object) -> dict[str, dict[str, int]]:
+    """Read configured camera widths and heights after task overrides are applied.
 
     Args:
-        env_cfg: Concrete task environment configuration after command-line overrides are applied.
+        env_cfg: Concrete environment configuration.
 
     Returns:
-        A workflow metadata entry for ``camera_resolutions``, or an empty list when the task has no
-        configured cameras with concrete image dimensions.
+        Dimensions keyed by camera config path, rooted at ``env``. These values
+        describe configuration, not observed image output sizes.
     """
-    resolutions = camera_resolutions_from_env_cfg(env_cfg)
-    return [{"name": "camera_resolutions", "data": resolutions}] if resolutions else []
+    return {
+        path: {"width": size[0], "height": size[1]}
+        for path, cfg in _camera_configs_from_env_cfg(env_cfg).items()
+        if (size := _camera_resolution(cfg)) is not None
+    }
+
+
+def validate_camera_outputs(env: Any, expected: dict[str, CameraResolution]) -> CameraResolutionValidation:
+    """Compare cached output buffer shapes with configured camera dimensions.
+
+    Called once after the timed workload, while the environment is still alive.
+    Reads shape metadata only: no image copies, device synchronization, rendering,
+    or access to the lazy ``sensor.data`` property. Camera output buffers follow
+    the public ``(N, H, W, C)`` layout for both RTX and ray-cast sensors.
+
+    Args:
+        env: Gym environment, possibly wrapped.
+        expected: Configured image dimensions captured before the workload.
+
+    Returns:
+        Measured dimensions for every output plus validation errors. Missing
+        sensors or outputs cannot count as a successful validation.
+    """
+    if not expected:
+        return CameraResolutionValidation(outputs={})
+
+    from ..cloner.cloner_cfg import expand_env_regex_ns
+
+    env = env.unwrapped
+    configs = _camera_configs_from_env_cfg(env.cfg)
+    # Scene cameras cover manager and current direct workflows. Older direct
+    # tasks also keep camera instances in environment attributes.
+    sensors = {
+        id(sensor): sensor
+        for sensor in (*env.scene.sensors.values(), *vars(env).values())
+        if _is_camera_cfg(getattr(sensor, "cfg", None))
+    }
+    outputs: dict[str, dict[str, CameraResolution]] = {}
+    errors: list[str] = []
+    for path, size in expected.items():
+        cfg = configs.get(path)
+        matches = [
+            sensor
+            for sensor in sensors.values()
+            if cfg is not None and sensor.cfg.prim_path == expand_env_regex_ns(cfg.prim_path)
+        ]
+        if len(matches) != 1:
+            errors.append(f"{path}: expected one live camera, found {len(matches)}")
+            continue
+        sensor = matches[0]
+        outputs[path] = {}
+        if not sensor.is_initialized:
+            errors.append(f"{path}: camera is not initialized")
+            continue
+        # sensor.data can update stale sensors. Inspect the cached buffers so
+        # validation neither generates a frame nor changes the measured work.
+        buffers = sensor._data.output
+        if not buffers:
+            errors.append(f"{path}: no image output buffers")
+            continue
+        for name in sensor.cfg.data_types:
+            if name not in buffers:
+                errors.append(f"{path}.{name}: configured image output is missing")
+        for name, image in buffers.items():
+            shape = getattr(image, "shape", ())
+            if len(shape) != 4 or any(dim <= 0 for dim in shape):
+                errors.append(f"{path}.{name}: expected a nonempty NHWC image buffer, got shape {tuple(shape)}")
+                continue
+            actual = CameraResolution(width=int(shape[2]), height=int(shape[1]))
+            outputs[path][str(name)] = actual
+            if actual != size:
+                errors.append(
+                    f"{path}.{name}: configured {size.width}x{size.height}, actual {actual.width}x{actual.height}"
+                )
+    return CameraResolutionValidation(outputs=outputs, errors=errors)
 
 
 def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
@@ -375,14 +421,73 @@ def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
     Raises:
         ValueError: If the config does not contain a supported concrete physics backend.
     """
-    physics, rendering = _backends_from_env_cfg(env_cfg)
-    if physics is None:
-        physics_cfg = getattr(getattr(env_cfg, "sim", None), "physics", None)
+    # Config identities keep this lookup independent of optional simulator imports.
+    # Ordering preserves the existing Kamino-before-MJWarp primary backend label.
+    physics_names = {
+        "isaaclab_newton.physics.kamino_solver_cfg._KaminoSolverCfgBase": "newton_kamino",
+        "isaaclab_newton.physics.mjwarp_solver_cfg.MJWarpSolverCfg": "newton_mjwarp",
+        "isaaclab_isaacsim.physics.physx_manager_cfg.PhysxCfg": "physx",
+        "isaaclab_ov.physics.ovphysx_manager_cfg.OvPhysxCfg": "ovphysx",
+        "isaaclab_newton.physics.featherstone_solver_cfg.FeatherstoneSolverCfg": "newton_featherstone",
+        "isaaclab_newton.physics.steel_solver_cfg.SteelSolverCfg": "newton_steel",
+        "isaaclab_newton.physics.xpbd_solver_cfg.XPBDSolverCfg": "newton_xpbd",
+        "isaaclab_newton.physics.vbd_solver_cfg.VBDSolverCfg": "newton_vbd",
+        "isaaclab_newton.physics.mpm_solver_cfg.MPMSolverCfg": "newton_mpm",
+        "isaaclab_newton.physics.newton_manager_cfg.NewtonCfg": "newton",
+        "isaaclab_newton.physics.coupling.coupler_cfg.CouplerProxyCfg": "proxy",
+        "isaaclab_newton.physics.coupling.coupler_cfg.CouplerAdmmCfg": "admm",
+    }
+    physics_cfg = getattr(getattr(env_cfg, "sim", None), "physics", None)
+    solvers = set()
+    coupling = None
+    stack = [physics_cfg]
+    visited = set()
+    while stack:
+        node = stack.pop()
+        if node is None and physics_cfg is None:
+            # Match SimulationContext's existing default without importing PhysX.
+            solvers.add("physx")
+            continue
+        if id(node) in visited:
+            continue
+        visited.add(id(node))
+        name = next(
+            (
+                physics_names[key]
+                for cls in type(node).__mro__
+                if (key := f"{cls.__module__}.{cls.__name__}") in physics_names
+            ),
+            None,
+        )
+        if name == "newton":
+            stack.append(node.solver_cfg)
+        elif name in ("proxy", "admm"):
+            coupling = name
+            stack.extend(entry.solver_cfg for entry in node.entries)
+        elif name is not None:
+            solvers.add(name)
+        else:
+            kind = "concrete physics" if node is physics_cfg else "Newton solver"
+            raise ValueError(f"Unsupported {kind} config: {type(node).__name__}.")
+    if not solvers:
         raise ValueError(f"Unsupported concrete physics config: {type(physics_cfg).__name__}.")
+    physics = next(name for name in physics_names.values() if name in solvers)
 
+    renderer_names = {
+        "ovrtx": "ovrtx",
+        "newton_warp": "newton",
+        "newton_optix": "newton_optix",
+    }
+    rendering = None
+    for node in _iter_config_nodes(env_cfg):
+        rendering = renderer_names.get(getattr(node, "renderer_type", None))
+        if rendering is not None:
+            break
     return RunConfig(
         physics_backend=physics,
         rendering_backend=rendering or "none",
+        physics_solvers=sorted(solvers),
+        physics_coupling=coupling,
         camera_resolutions={
             path: CameraResolution(width=dimensions["width"], height=dimensions["height"])
             for path, dimensions in camera_resolutions_from_env_cfg(env_cfg).items()

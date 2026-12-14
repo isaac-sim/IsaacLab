@@ -5,14 +5,6 @@
 
 """Scene-level regression test for cloned visual materials and bindings."""
 
-"""Launch Isaac Sim Simulator first."""
-
-from isaaclab.app import AppLauncher
-
-simulation_app = AppLauncher(headless=True).app
-
-"""Everything else follows."""
-
 import pytest
 import torch
 
@@ -21,10 +13,13 @@ from pxr import Sdf, UsdShade
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, VisualMaterial, VisualMaterialCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
-from isaaclab.sim import build_simulation_context
-from isaaclab.utils.configclass import configclass
+from isaaclab.sim import SimulationCfg, build_simulation_context
+from isaaclab.utils import configclass
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @configclass
@@ -68,7 +63,7 @@ class _VisualMaterialSceneCfg(InteractiveSceneCfg):
     )
 
 
-def test_nested_materials_clone_with_parent_rows_and_write_selected_gpu_rows(tmp_path) -> None:
+def test_nested_materials_clone_with_parent_assets_and_write_selected_gpu_rows(tmp_path) -> None:
     asset_path = tmp_path / "visual_material_robot.usda"
     asset_path.write_text(
         """#usda 1.0
@@ -88,28 +83,26 @@ def Xform "Robot"
 """
     )
 
+    sim_cfg = SimulationCfg(physics=OvPhysxCfg(), gravity=(0.0, 0.0, 0.0))
     with build_simulation_context(
-        device="cuda:0", gravity_enabled=False, add_ground_plane=False, auto_add_lighting=False
+        device="cuda:0", sim_cfg=sim_cfg, add_ground_plane=False, auto_add_lighting=False
     ) as sim:
-        cfg = _VisualMaterialSceneCfg(num_envs=12, env_spacing=1.0, replicate_physics=False, filter_collisions=False)
+        cfg = _VisualMaterialSceneCfg(num_envs=12, env_spacing=1.0)
         for variant in cfg.robot.spawn.assets_cfg:
             variant.usd_path = str(asset_path)
 
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         sim.reset()
 
         assert scene.num_envs == 12
-        assert len(scene.clone_plan.sources) == 3
-        assert scene.clone_plan.destinations == ("/World/envs/env_{}/Robot",) * 3
-        assert scene.clone_plan.cfg_rows[id(cfg.robot)] == (0, 1, 2)
-        assert id(cfg.warm) not in scene.clone_plan.cfg_rows
-        assert id(cfg.cool) not in scene.clone_plan.cfg_rows
+        assert all(source is not cfg.warm and source is not cfg.cool for source in scene.clone_plan.asset_cfgs)
+        assert len(cfg.robot.spawn.spawn_paths) == 3
         assert scene["warm"].num_instances == scene["cool"].num_instances == 12
         assert scene["shared"].num_instances == 1
         for env_id in range(scene.num_envs):
             for cloned_material in ("warm", "cool"):
                 assert scene.stage.GetPrimAtPath(f"/World/envs/env_{env_id}/Robot/{cloned_material}").IsValid()
-            material_name = ("warm", "cool", None)[env_id % 3]
+            material_name = ("warm", "cool", None)[env_id // 4]
             material_path = (
                 "/World/shared" if material_name is None else f"/World/envs/env_{env_id}/Robot/{material_name}"
             )
@@ -120,6 +113,8 @@ def Xform "Robot"
 
         material = scene["warm"]
         before = material.data["color"].clone()
+        # The initial value is read from the preview surface's diffuseColor input.
+        torch.testing.assert_close(before[0], torch.tensor([0.8, 0.1, 0.1], device=scene.device))
         env_ids = torch.tensor([8, 2], dtype=torch.int32, device=scene.device)
         colors = torch.tensor([[[0.2, 0.7, 0.3], [0.9, 0.4, 0.1]]], device=scene.device)
         VisualMaterial.write_channels([material], {"color": colors}, env_ids)

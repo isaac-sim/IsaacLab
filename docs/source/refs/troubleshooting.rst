@@ -1,19 +1,16 @@
 Tricks and Troubleshooting
 ==========================
 
-.. seealso::
+.. Maintenance notes
 
    This page is the source of truth for the ``isaaclab-setup-troubleshooting`` agent skill
    (`skills/user/setup-troubleshooting/ <../../../skills/user/setup-troubleshooting/SKILL.md>`__).
    When you change this page, update the skill so agent guidance stays in sync. See
-   :doc:`/source/overview/developer-guide/agent_skills`.
+   :doc:`/source/developer-tools/agent_skills`.
 
-.. note::
-
-    The following lists some of the common tricks and troubleshooting methods that we use in our common workflows.
-    Please also check the `troubleshooting page on Omniverse
-    <https://docs.omniverse.nvidia.com/kit/docs/kit-manual/latest/guide/linux_troubleshooting.html>`__ for more
-    assistance.
+Find fixes for installation, launch, simulation, and training problems below.
+For Kit-specific issues, see the `Omniverse troubleshooting guide
+<https://docs.omniverse.nvidia.com/kit/docs/kit-manual/latest/guide/linux_troubleshooting.html>`__.
 
 .. contents::
    :local:
@@ -36,22 +33,26 @@ install time. Most packages cannot be deselected at all.
 
    * - Missing module
      - What it means
-   * - ``isaaclab``, ``isaaclab_assets``, ``isaaclab_tasks``, ``isaaclab_physx``,
-       ``isaaclab_ov``, ``isaaclab_newton``, ``isaaclab_rl``, ``isaaclab_visualizers``,
-       ``isaaclab_contrib``, ``isaaclab_experimental``, ``isaaclab_ppisp``,
+   * - ``isaaclab``, ``isaaclab_assets``, ``isaaclab_tasks``, ``isaaclab_isaacsim``,
+       ``isaaclab_ov``, ``isaaclab_newton``, ``isaaclab_neural``, ``isaaclab_rl``,
+       ``isaaclab_visualizers``, ``isaaclab_contrib``, ``isaaclab_experimental``, ``isaaclab_ppisp``,
        ``isaaclab_tasks_experimental``
-     - Core packages. Every ``isaaclab install`` run installs them as editable packages and
-       there is no way to opt out, so the error points at the environment rather than at the
-       install command.
+     - Core packages installed by ``uv sync``. Check that your command uses the
+       checkout's uv environment.
    * - ``isaaclab_mimic``, ``isaaclab_teleop``
-     - Optional packages. ``isaaclab install`` (equivalently ``isaaclab install all``)
-       includes them; ``isaaclab install core`` does not.
+     - Optional integrations. Select the ``mimic`` or ``teleop`` extra for your workflow.
+   * - ``isaaclab_fovi``, ``fovi``
+     - The optional, experimental foveated camera. Select the ``fovi`` extra, for example
+       ``uv run --extra fovi isaaclab example foveated-camera``. Without it, the
+       ``IsaacContrib-Cartpole-Camera-Fovi`` task is not registered.
    * - ``rsl_rl``, ``rl_games``, ``skrl``, ``stable_baselines3``
-     - Reinforcement learning frameworks, installed by the ``rl`` feature. They are part of
-       the default install; ``isaaclab install 'rl[rsl-rl]'`` installs a single framework.
-   * - ``isaacsim``
-     - Isaac Sim itself, which is never installed implicitly. See
-       :ref:`troubleshooting-isaacsim-missing`.
+     - ``rsl_rl`` is installed by default. Select ``rl-games``, ``skrl``, or ``sb3``
+       for the other frameworks, for example ``uv run --extra skrl isaaclab train ...``.
+   * - ``newton_neural``
+     - Optional library of neural robot dynamics models, which the ``newton_nerd`` and
+       ``newton_mjwarp_nerd`` physics presets and the scripts under ``scripts/neural`` run.
+       Select the ``newton-neural`` extra, for example
+       ``uv run --extra newton-neural isaaclab train ...``. See :ref:`newton-neural-robot-dynamics`.
 
 First check whether the package resolves in the uv-managed environment, from the
 repository root:
@@ -72,30 +73,14 @@ environment for your workflow.
 
 .. note::
 
-   The ``ov``, ``contrib`` and ``tetrahedralization`` features are deliberately excluded
-   from the default install and must be requested explicitly, for example
-   ``isaaclab install 'ov[ovrtx]'``.
+   Optional dependencies such as ``ovrtx`` and ``tetrahedralization`` require
+   an explicit extra, for example ``uv run --extra ovrtx isaaclab train ...``.
 
-.. _troubleshooting-isaacsim-missing:
-
-Isaac Sim is not installed
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-``ModuleNotFoundError: No module named 'isaacsim'`` means a script that requires Isaac Sim
-was launched without it. Either install Isaac Sim:
-
-.. code-block:: bash
-
-   ./isaaclab.sh -i isaacsim
-
-or run a Newton-based task, which does not need Kit:
-
-.. code-block:: bash
-
-   uv run isaaclab train --task Isaac-Cartpole physics=newton_mjwarp --visualizer newton
-
-See :doc:`/source/setup/quickstart` for the full list of ``physics=`` and ``renderer=``
-selectors and the extras each one requires.
+   RLinf also requires model-specific dependency pins. Follow :ref:`rlinf-post-training`
+   to install them, then launch with ``uv run --no-sync isaaclab train --rl_library rlinf ...``.
+   Using plain ``uv run`` or ``uv run --extra rlinf`` synchronizes against ``uv.lock``
+   and can replace the GR00T-compatible versions. Use ``uv run --no-sync hf download ...``
+   for model downloads in that environment as well.
 
 Dependency version conflicts during installation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -126,7 +111,7 @@ method for Isaac Sim instead.
 PhysX backends
 --------------
 
-These entries apply to the ``physics=isaacsim_physx`` and ``physics=ovphysx`` backends.
+These entries apply to the Isaac Sim PhysX and ``physics=ovphysx`` backends.
 
 Simulation instability with newly imported robots
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -156,14 +141,8 @@ prompt when launching an Isaac Lab process:
 
       .. code:: bash
 
-          uv run --extra isaacsim python scripts/demos/bipeds.py --kit_args "--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/ --/physics/omniPvdOutputEnabled=true"
+          uv run --extra teleop isaaclab demo pick-and-place --kit_args "--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/ --/physics/omniPvdOutputEnabled=true"
 
-
-   .. tab-item:: isaaclab.sh / isaaclab.bat
-
-      .. code:: bash
-
-          ./isaaclab.sh -p scripts/demos/bipeds.py --kit_args "--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/ --/physics/omniPvdOutputEnabled=true"
 
 GPU buffer capacity errors
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -180,13 +159,13 @@ simulation fails with an error such as:
 
 Raise the matching field on the physics configuration for the backend you are running. The
 field is named after the PhysX parameter — for the error above it is
-:attr:`~isaaclab_physx.physics.PhysxCfg.gpu_found_lost_pairs_capacity`:
+:attr:`~isaaclab_isaacsim.physics.PhysxCfg.gpu_found_lost_pairs_capacity`:
 
 .. code:: python
 
     import isaaclab.sim as sim_utils
     from isaaclab.sim import SimulationContext
-    from isaaclab_physx.physics import PhysxCfg
+    from isaaclab_isaacsim.physics import PhysxCfg
 
     sim_cfg = sim_utils.SimulationCfg(physics=PhysxCfg(gpu_found_lost_pairs_capacity=2**22))
     sim = SimulationContext(sim_cfg)
@@ -197,17 +176,16 @@ sync:
 
 .. code:: python
 
-    from isaaclab.physics import PhysxAutoCfg
-    from isaaclab.utils.configclass import configclass
+    from isaaclab.utils import configclass
     from isaaclab_ov.physics import OvPhysxCfg
-    from isaaclab_physx.physics import PhysxCfg
+    from isaaclab_isaacsim.physics import PhysxCfg
     from isaaclab_tasks.utils import PresetCfg
 
     @configclass
     class MyPhysicsCfg(PresetCfg):
-        isaacsim_physx = PhysxCfg(gpu_found_lost_pairs_capacity=2**22)
         ovphysx = OvPhysxCfg(gpu_found_lost_pairs_capacity=2**22)
-        physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+        physx = ovphysx
+        default = PhysxCfg(gpu_found_lost_pairs_capacity=2**22)
 
 The defaults are already large, so only raise a capacity when PhysX explicitly asks for it.
 Please see :class:`~isaaclab.sim.SimulationCfg` for the other parameters that configure the
@@ -218,6 +196,38 @@ Newton backends
 ---------------
 
 These entries apply to the ``physics=newton_mjwarp`` and ``physics=newton_kamino`` backends.
+
+.. _simulation-performance-troubleshooting:
+
+Simulation or training runs slower than expected
+------------------------------------------------
+
+Start with a representative profile before changing physics or rendering settings. The
+:doc:`Nsight Systems profiling guide <../how-to/profile_with_nsys>` can help distinguish time spent
+in physics, rendering, environment code, and policy inference.
+
+For PhysX workloads, check the following common causes:
+
+* **Unneeded visualization:** Commands that do not select a visualizer with ``--viz`` launch without a
+  viewer, even if a configuration lists visualizers in ``SimulationCfg.visualizer_cfgs``. Drop ``--viz``.
+* **Excessive collision work:** Avoid duplicated or overlapping collision geometry and use the
+  simplest collider that provides the required fidelity.
+* **GPU collider fallbacks:** A warning that a convex mesh failed to cook as GPU-compatible means
+  its collision handling falls back to the CPU. Replace the collider with a primitive or bounding
+  box approximation when possible. A static triangle mesh is another option only when the geometry
+  is not part of a dynamic rigid body.
+
+For broader tuning guidance, including CPU/GPU selection, solver settings, rendering, sensors, and
+CPU configuration, consult the maintained upstream guides:
+
+* `Isaac Sim Performance Optimization Handbook
+  <https://docs.isaacsim.omniverse.nvidia.com/latest/reference_material/sim_performance_optimization_handbook.html>`_
+* `Omni Physics Simulation Performance Guide
+  <https://docs.omniverse.nvidia.com/kit/docs/omni_physics/latest/dev_guide/guides/physics-performance.html>`_
+
+For Newton-specific performance and solver parameters, see the
+:ref:`Newton physics documentation <physics-backends-newton>`.
+
 
 Joints actuate in PhysX but not in a Newton-based backend
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -232,7 +242,7 @@ mode because Isaac Lab computes their effort directly.
 
 Joints not covered by an Isaac Lab actuator configuration retain their imported
 USD target modes. Thus, zero-gain USD drives no longer require
-:attr:`~isaaclab.sim.schemas.JointDrivePropertiesCfg.ensure_drives_exist` solely
+:attr:`~isaaclab.sim.spawners.from_files.UsdFileCfg.ensure_drives_exist` solely
 to make a configured joint actuate in Newton. The option remains available for
 workflows that need to author placeholder drives independently of an Isaac Lab
 actuator configuration. See :ref:`import-new-asset-ensure-drives-exist` for
@@ -249,7 +259,7 @@ If you see a crash involving ``libusd_tf-*.so`` and conflicting USD versions
 (e.g. ``pxrInternal_v0_25_5`` vs ``pxrInternal_v0_25_11``):
 
 1. Ensure ``LD_PRELOAD`` is set to ovrtx's ``libcarb.so`` and install the OVRTX
-   runtime with ``./isaaclab.sh -i 'ov[ovrtx]'`` (see :ref:`modularized installation <installation-selective-install>`)
+   runtime with ``uv sync --extra ovrtx`` (see :ref:`modularized installation <installation-optional-extras>`)
 2. Ensure ``isaacsim`` / ``omniverse-kit`` is **not** installed in the same
    environment — their bundled USD libraries conflict with ovrtx's
 
@@ -270,7 +280,7 @@ The viser visualizer serves a web UI instead of opening a window
 
 ``--visualizer viser`` does not open a native window. Check the terminal for the served
 URL; the default port is ``8080``, configurable through
-:attr:`~isaaclab_visualizers.ViserVisualizerCfg.port`. The ``viser`` package ships in the
+``ViserBackendCfg.port``. The ``viser`` package ships in the
 ``viser`` extra.
 
 
@@ -329,13 +339,6 @@ For instance, to run a standalone script with verbose logging, you can use the f
 
           # Run the standalone script with info logging
           uv run python scripts/tutorials/00_sim/create_empty.py --info
-
-   .. tab-item:: isaaclab.sh / isaaclab.bat
-
-      .. code-block:: bash
-
-          # Run the standalone script with info logging
-          ./isaaclab.sh -p scripts/tutorials/00_sim/create_empty.py --info
 
 For more fine-grained control, you can modify the logging channels through the ``logger`` module.
 For more information, please refer to its `documentation <https://docs.python.org/3/library/logging.html>`__.

@@ -5,12 +5,12 @@
 
 """Benchmark the OVPhysX JointWrench sensor update path.
 
-Mirrors ``isaaclab_physx/benchmark/sensors/benchmark_joint_wrench.py`` but runs
+Mirrors ``isaaclab_isaacsim/benchmark/sensors/benchmark_joint_wrench.py`` but runs
 kitless against the OVPhysX backend. Also times the blocking native
 ``LINK_INCOMING_JOINT_FORCE`` read in isolation.
 
 Usage:
-    ./isaaclab.sh -p source/isaaclab_ov/benchmark/sensors/benchmark_joint_wrench.py --num_envs 4096
+    uv run python source/isaaclab_ov/benchmark/sensors/benchmark_joint_wrench.py --num_envs 4096
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from isaaclab.benchmark.sensor_suites import add_sensor_latency_measurements, co
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import JointWrenchSensorCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
-from isaaclab.utils.configclass import configclass
+from isaaclab.utils import configclass, replace
 
 from isaaclab_assets import CARTPOLE_CFG
 
@@ -51,21 +51,21 @@ wp.init()
 class JointWrenchBenchmarkSceneCfg(InteractiveSceneCfg):
     """One cartpole articulation and JointWrench sensor per environment."""
 
-    robot = CARTPOLE_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+    robot = replace(CARTPOLE_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     joint_wrench = JointWrenchSensorCfg(prim_path="{ENV_REGEX_NS}/Robot")
 
 
 def main() -> None:
     """Run the benchmark and print latency and output sanity statistics."""
     sim_dt = 1.0 / 120.0
-    sim_cfg = SimulationCfg(dt=sim_dt, device=args_cli.device, physics=OvPhysxCfg(), gravity=(0.0, 0.0, -9.81))
+    sim_cfg = SimulationCfg(dt=sim_dt, physics=OvPhysxCfg(), gravity=(0.0, 0.0, -9.81))
     with build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = JointWrenchBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
             env_spacing=4.0,
             lazy_sensor_update=True,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

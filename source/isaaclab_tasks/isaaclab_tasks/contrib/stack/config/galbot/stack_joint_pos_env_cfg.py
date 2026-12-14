@@ -4,34 +4,28 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 
-from isaaclab_physx.assets import SurfaceGripperCfg
-from isaaclab_teleop import IsaacTeleopCfg
+from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 
 from isaaclab.assets import RigidObjectCfg
-from isaaclab.envs.mdp.actions.actions_cfg import SurfaceGripperBinaryActionCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
-from isaaclab.sim.schemas.schemas_cfg import CollisionPropertiesCfg, RigidBodyPropertiesCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
+from isaaclab.utils import clone, configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
-from isaaclab.utils.configclass import configclass
 from isaaclab.visualizers import VisualizerCfg
 
+from isaaclab_tasks.contrib import ISAACLAB_TELEOP_AVAILABLE
 from isaaclab_tasks.contrib.stack import mdp
 from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
 from isaaclab_tasks.contrib.stack.stack_env_cfg import (
     ObservationsCfg,
     StackEnvCfg,
-    raise_if_surface_gripper_on_newton,
 )
-
-# Marker consumed by ``env_test_utils._is_teleop_env`` to bucket teleop
-# environments in the test suite.
-_TELEOP_AVAILABLE = True
+from isaaclab_tasks.utils import preset
 
 ##
 # Pre-defined configs
@@ -41,7 +35,7 @@ from isaaclab_assets.robots.galbot import GALBOT_ONE_CHARLIE_CFG  # isort: skip
 
 
 def _build_se3_abs_gripper_pipeline(hand_side="left"):
-    """Build an IsaacTeleop Se3Abs + Gripper pipeline for single-arm manipulator teleoperation.
+    """Build an Isaac Capture Se3Abs + Gripper pipeline for single-arm manipulator teleoperation.
 
     Creates a Se3AbsRetargeter for end-effector absolute pose tracking and
     a GripperRetargeter for pinch-based gripper control from hand tracking data.
@@ -223,12 +217,8 @@ class ObservationGalbotLeftArmGripperCfg:
     class RGBCameraPolicyCfg(ObsGroup):
         """Observations for policy group with RGB images."""
 
-        table_cam = ObsTerm(
-            func=mdp.image, params={"sensor_cfg": SceneEntityCfg("table_cam"), "data_type": "rgb", "normalize": False}
-        )
-        wrist_cam = ObsTerm(
-            func=mdp.image, params={"sensor_cfg": SceneEntityCfg("wrist_cam"), "data_type": "rgb", "normalize": False}
-        )
+        table_cam = ObsTerm(func=mdp.image_rgb, params={"sensor_cfg": SceneEntityCfg("table_cam"), "normalize": False})
+        wrist_cam = ObsTerm(func=mdp.image_rgb, params={"sensor_cfg": SceneEntityCfg("wrist_cam"), "normalize": False})
 
         def __post_init__(self):
             self.enable_corruption = False
@@ -247,7 +237,7 @@ class GalbotLeftArmCubeStackEnvCfg(StackEnvCfg):
         # MDP settings
 
         # visualizer camera settings
-        self.sim.default_visualizer_cfg = VisualizerCfg(eye=(1.8, 0.0, 1.8), lookat=(0.3, 0.0, 0.8))
+        self.sim.visualizer_cfgs = VisualizerCfg(eye=(1.8, 0.0, 1.8), lookat=(0.3, 0.0, 0.8))
 
         # Set events
         self.events = EventCfg()
@@ -255,7 +245,75 @@ class GalbotLeftArmCubeStackEnvCfg(StackEnvCfg):
         self.observations.subtask_terms = ObservationGalbotLeftArmGripperCfg().SubtaskCfg()
 
         # Set galbot as robot
-        self.scene.robot = GALBOT_ONE_CHARLIE_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+        self.scene.robot = replace(
+            GALBOT_ONE_CHARLIE_CFG,
+            prim_path="{ENV_REGEX_NS}/Robot",
+            body_ordering=preset(
+                default=(
+                    "base_link",
+                    "omni_chassis_base_link",
+                    "omni_chassis_leg_mount_link",
+                    "omni_chassis_lidar_sim_view_frame",
+                    "omni_chassis_ultrasonic_sim_view_frame1",
+                    "omni_chassis_ultrasonic_sim_view_frame2",
+                    "omni_chassis_ultrasonic_sim_view_frame3",
+                    "omni_chassis_ultrasonic_sim_view_frame4",
+                    "omni_chassis_ultrasonic_sim_view_frame5",
+                    "omni_chassis_ultrasonic_sim_view_frame6",
+                    "omni_chassis_ultrasonic_sim_view_frame7",
+                    "omni_chassis_ultrasonic_sim_view_frame8",
+                    "leg_base_link",
+                    "leg_link1",
+                    "leg_link2",
+                    "leg_link3",
+                    "leg_link4",
+                    "leg_end_effector_mount_link",
+                    "torso_base_link",
+                    "torso_back_left_camera_sim_view_frame",
+                    "torso_back_right_camera_sim_view_frame",
+                    "torso_front_left_camera_sim_view_frame",
+                    "torso_front_right_camera_sim_view_frame",
+                    "torso_head_mount_link",
+                    "torso_left_arm_mount_link",
+                    "torso_right_arm_mount_link",
+                    "head_base_link",
+                    "left_arm_base_link",
+                    "right_arm_base_link",
+                    "head_link1",
+                    "left_arm_link1",
+                    "right_arm_link1",
+                    "head_link2",
+                    "left_arm_link2",
+                    "right_arm_link2",
+                    "head_end_effector_mount_link",
+                    "left_arm_link3",
+                    "right_arm_link3",
+                    "head_camera_sim_view_frame",
+                    "left_arm_link4",
+                    "right_arm_link4",
+                    "left_arm_link5",
+                    "right_arm_link5",
+                    "left_arm_link6",
+                    "right_arm_link6",
+                    "left_arm_link7",
+                    "right_arm_link7",
+                    "left_arm_end_effector_mount_link",
+                    "right_arm_end_effector_mount_link",
+                    "left_arm_camera_sim_view_frame",
+                    "left_arm_force_sensor_sim_view_frame",
+                    "left_gripper_base_link",
+                    "right_arm_camera_sim_view_frame",
+                    "right_arm_force_sensor_sim_view_frame",
+                    "right_suction_cup_base_link",
+                    "left_gripper_left_link",
+                    "left_gripper_right_link",
+                    "left_gripper_tcp_link",
+                    "right_suction_cup_link1",
+                    "right_suction_cup_tcp_link",
+                ),
+                newton_mjwarp=None,
+            ),
+        )
 
         # Set actions for the specific robot type (galbot)
         self.actions.arm_action = mdp.JointPositionActionCfg(
@@ -273,15 +331,17 @@ class GalbotLeftArmCubeStackEnvCfg(StackEnvCfg):
         self.gripper_threshold = 0.010
 
         # Rigid body properties of each cube
-        cube_properties = RigidBodyPropertiesCfg(
-            solver_position_iteration_count=16,
-            solver_velocity_iteration_count=1,
-            max_angular_velocity=1000.0,
-            max_linear_velocity=1000.0,
-            max_depenetration_velocity=5.0,
-            disable_gravity=False,
-        )
-        cube_collision_properties = CollisionPropertiesCfg(contact_offset=0.005, rest_offset=0.0)
+        cube_properties = [
+            PhysxRigidBodyCfg(
+                solver_position_iteration_count=16,
+                solver_velocity_iteration_count=1,
+                max_angular_velocity=1000.0,
+                max_linear_velocity=1000.0,
+                max_depenetration_velocity=5.0,
+                disable_gravity=False,
+            )
+        ]
+        cube_collision_properties = [PhysxCollisionCfg(contact_offset=0.005, rest_offset=0.0)]
 
         # Set each stacking cube deterministically
         self.scene.cube_1 = RigidObjectCfg(
@@ -316,7 +376,7 @@ class GalbotLeftArmCubeStackEnvCfg(StackEnvCfg):
         )
 
         # Listens to the required transforms
-        self.marker_cfg = FRAME_MARKER_CFG.copy()
+        self.marker_cfg = clone(FRAME_MARKER_CFG)
         self.marker_cfg.markers["frame"].scale = (0.1, 0.1, 0.1)
         self.marker_cfg.prim_path = "/Visuals/FrameTransformer"
 
@@ -335,54 +395,12 @@ class GalbotLeftArmCubeStackEnvCfg(StackEnvCfg):
             ],
         )
 
-        # IsaacTeleop-based teleoperation pipeline (left hand)
-        self.isaac_teleop = IsaacTeleopCfg(
-            pipeline_builder=lambda: _build_se3_abs_gripper_pipeline(hand_side="left"),
-            sim_device=self.sim.device,
-            xr_cfg=self.xr,
-        )
+        # Isaac Capture-based teleoperation pipeline (left hand)
+        if ISAACLAB_TELEOP_AVAILABLE:
+            from isaaclab_teleop import IsaacTeleopCfg
 
-
-@configclass
-class GalbotRightArmCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
-    def validate_config(self):
-        # The right-arm suction cup uses a PhysX-only surface gripper.
-        raise_if_surface_gripper_on_newton(self)
-
-    def __post_init__(self):
-        # post init of parent
-        super().__post_init__()
-
-        # Move to area below right hand (invert y-axis)
-        left, right = self.events.randomize_cube_positions.params["pose_range"]["y"]
-        self.events.randomize_cube_positions.params["pose_range"]["y"] = (-right, -left)
-
-        # Set actions for the specific robot type (galbot)
-        self.actions.arm_action = mdp.JointPositionActionCfg(
-            asset_name="robot", joint_names=["right_arm_joint.*"], scale=0.5, use_default_offset=True
-        )
-
-        # Set surface gripper: Ensure the SurfaceGripper prim has the required attributes
-        self.scene.surface_gripper = SurfaceGripperCfg(
-            prim_path="{ENV_REGEX_NS}/Robot/right_suction_cup_tcp_link/SurfaceGripper",
-            max_grip_distance=0.0075,
-            shear_force_limit=5000.0,
-            coaxial_force_limit=5000.0,
-            retry_interval=0.05,
-        )
-
-        # Set surface gripper action
-        self.actions.gripper_action = SurfaceGripperBinaryActionCfg(
-            asset_name="surface_gripper",
-            open_command=-1.0,
-            close_command=1.0,
-        )
-
-        self.scene.ee_frame.target_frames[0].prim_path = "{ENV_REGEX_NS}/Robot/right_suction_cup_tcp_link"
-
-        # IsaacTeleop-based teleoperation pipeline (right hand)
-        self.isaac_teleop = IsaacTeleopCfg(
-            pipeline_builder=lambda: _build_se3_abs_gripper_pipeline(hand_side="right"),
-            sim_device=self.sim.device,
-            xr_cfg=self.xr,
-        )
+            self.isaac_teleop = IsaacTeleopCfg(
+                pipeline_builder=lambda: _build_se3_abs_gripper_pipeline(hand_side="left"),
+                sim_device=self.sim.device,
+                **({"xr_cfg": self.xr} if self.xr is not None else {}),
+            )

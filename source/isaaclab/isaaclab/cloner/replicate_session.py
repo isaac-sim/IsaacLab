@@ -3,88 +3,154 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Post-construction clone-plan dispatch and :class:`ReplicateSession` sugar."""
+"""Author declared prototypes and dispatch their topology to clone backends."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING, Any
+import copy
+import itertools
+import warnings
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any
 
 import numpy as np
 
-from isaaclab.sim import SimulationContext
-
-from .clone_plan import make_clone_plan
-from .cloner_cfg import DEFAULT_ENV_TEMPLATE
+from .. import sim as sim_utils
+from ..physics.collision_filter import CollisionGroupCfg, compile_collision_filter
+from ..sensors.camera.camera_cfg import CameraCfg
+from ..sensors.lidar.lidar_cfg import LidarCfg
+from ..sensors.sensor_base_cfg import SensorBaseCfg
+from ..utils.string import string_to_callable
+from ..utils.version import has_kit
+from .clone_plan import ClonePlan, grid_transforms, make_clone_plan
+from .clone_plan import path as cloner_path
+from .cloner_cfg import DEFAULT_ENV_TEMPLATE, CloneCfg, expand_env_regex_ns
 from .cloner_strategies import sequential
+from .replicate_context import ReplicateContext
 from .usd import UsdReplicateContext
 
-if TYPE_CHECKING:
-    from .clone_plan import ClonePlan
+
+def num_spawn_variants(spawn_cfg: Any) -> int:
+    """Return the number of concrete prototypes declared by a spawner configuration."""
+    if isinstance(spawn_cfg, sim_utils.MultiAssetSpawnerCfg):
+        return len(spawn_cfg.assets_cfg)
+    if isinstance(spawn_cfg, sim_utils.MultiUsdFileCfg):
+        return 1 if isinstance(spawn_cfg.usd_path, str) else len(spawn_cfg.usd_path)
+    return 1
 
 
-REPLICATION_QUEUE: list[Any] = []
-"""Constructed cfgs consumed by post-construction :func:`clone_plan_from_env_0` workflows.
+def replicate(
+    plan: ClonePlan,
+    *,
+    collision_filter: dict[str, CollisionGroupCfg] | None = None,
+    replicate_physics: bool | None = None,
+) -> None:
+    """Execute one topology through its declared clone contexts.
 
-Cfg-first :class:`ReplicateSession` planning does not read the queue. Dispatch clears it
-without deriving any backend mapping from it.
-"""
-
-
-def queue_replication(cfg: Any) -> None:
-    """Register a constructed cfg for post-construction clone planning.
-
-    Args:
-        cfg: Asset cfg with resolved ``prim_path``.
-    """
-    REPLICATION_QUEUE.append(cfg)
-
-
-def replicate(plan: ClonePlan, *, replicate_physics: bool = True) -> None:
-    """Dispatch a fully routed clone plan and publish it after replication.
-
-    Planning derives routing from the input cfgs; dispatch does not rediscover or reshape that mapping.
-    Every context is owned by the active :class:`~isaaclab.sim.SimulationContext` and receives
-    only ``plan``. The queue is cleared up front, so a backend failure cannot leak stale entries
-    into the next lifecycle.
+    Each context implements ``prepare(sim, routing)`` to resolve shared representations and
+    acquire their simulation-owned resources before any context is constructed or dispatched.
 
     Args:
-        plan: Replication layout to dispatch.
-        replicate_physics: Whether physics replication clones each environment. If False,
-            cloning is USD-only; an asset whose contexts are all physics-based is not cloned.
+        plan: The active simulation's topology.
+        collision_filter: Collision groups to apply during assembly, keyed by name.
+        replicate_physics: Deprecated and ignored; clone contexts are selected per asset.
     """
-    REPLICATION_QUEUE.clear()
-    sim = SimulationContext.instance()
-    if sim is None:
-        raise RuntimeError("Clone-plan replication requires an active SimulationContext.")
-    context_types = tuple(
-        context_type for context_type in plan.context_rows if replicate_physics or context_type is UsdReplicateContext
+    if replicate_physics is not None:
+        warnings.warn("replicate_physics is deprecated and ignored.", DeprecationWarning, stacklevel=2)
+    sim = sim_utils.SimulationContext.instance()
+    if sim.get_clone_plan() is not plan:
+        raise ValueError("replicate() requires the active SimulationContext's ClonePlan.")
+    physics_context = sim.backend_manager.clone_context_type
+    render_contexts = {
+        string_to_callable(context) if isinstance(context, str) else context
+        for context in sim.render_context.clone_contexts
+    }
+    # Spawners need rendering representations, but physics participation remains an asset choice.
+    spawn_contexts = render_contexts - {physics_context}
+    if has_kit():
+        spawn_contexts.add(UsdReplicateContext)
+
+    # Include shared world -1 and sampled compositions, not unused prototype definitions.
+    topology = plan.topology
+    shared = set(topology.world_prototypes[: topology.world_prototype_starts[1]])
+    active = shared.copy()
+    for prototype in np.unique(topology.world_prototype_layout):
+        start, end = topology.world_prototype_starts[prototype + 1 : prototype + 3]
+        active.update(topology.world_prototypes[start:end])
+    # Render contexts must also build valid empty scenes when no assets are routed to them.
+    routing = {context: set() for context in render_contexts}
+    for index in sorted(active):
+        cfg = plan.asset_cfgs[index]
+        references = vars(cfg).get("cloning_contexts", None if index in shared else ())
+        # None inherits active physics; an explicit tuple replaces that default.
+        if references is None:
+            references = () if physics_context is None else (physics_context,)
+        contexts = tuple(string_to_callable(value) if isinstance(value, str) else value for value in references)
+        if isinstance(vars(cfg).get("spawn"), sim_utils.SpawnerCfg):
+            contexts += tuple(spawn_contexts)
+        # Shared assets belong to every rendering representation without overriding their physics policy.
+        if index in shared:
+            contexts += tuple(render_contexts - {physics_context})
+        for context in contexts:
+            routing.setdefault(context, set()).add(index)
+
+    for context in tuple(routing):
+        if not isinstance(context, type) or not issubclass(context, ReplicateContext):
+            raise TypeError("cloning_contexts must contain ReplicateContext subclasses.")
+        if context in routing:
+            context.prepare(sim, routing)
+    for context in routing:
+        if context not in sim.clone_contexts:
+            sim.clone_contexts[context] = context(sim)
+    contexts = sorted(routing, key=lambda context: context.replicate_priority)
+    # collision filtering reads the stage that USD contexts assembled, before native contexts build from it
+    split = sum(context.replicate_priority < 0 for context in contexts)
+    for context in contexts[:split]:
+        sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
+    policy = compile_collision_filter(collision_filter, plan.env_template) if collision_filter else None
+    sim.backend_manager.apply_collision_filter(plan, policy)
+    for context in contexts[split:]:
+        sim.clone_contexts[context].replicate(plan, tuple(sorted(routing[context])))
+    root = sim.cfg.physics.mesh_variant_source_root
+    if root and sim.stage.GetPrimAtPath(root):
+        from pxr import UsdGeom  # noqa: PLC0415
+
+        UsdGeom.Xform.Define(sim.stage, root).MakeInvisible()
+
+
+def clone_plan_from_env_0(
+    clone_cfg: CloneCfg,
+    asset_cfgs: Iterable[Any],
+    num_envs: int,
+    env_spacing: float,
+    *,
+    positions: np.ndarray | None = None,
+) -> ClonePlan:
+    """Prepare one homogeneous topology, placement, and its USD authoring inputs.
+
+    The plan retains numeric topology, host declarations, naming, and environment origins.
+    Repeated instances inherit their source configuration's pose.
+
+    Args:
+        clone_cfg: Clone policy and USD environment namespace.
+        asset_cfgs: Flat asset and sensor declarations, including shared assets.
+        num_envs: Number of destination worlds.
+        env_spacing: Grid spacing between world origins [m].
+        positions: Optional world origins [m], shape [num_envs, 3].
+
+    Returns:
+        The simulation's published plan, ready for asset construction and replication.
+    """
+    asset_cfgs = tuple(asset_cfgs)
+    if clone_cfg.clone_combinations or any(num_spawn_variants(getattr(cfg, "spawn", None)) != 1 for cfg in asset_cfgs):
+        raise ValueError("clone_plan_from_env_0 requires homogeneous, single-variant declarations.")
+    return _prepare_cloning(
+        asset_cfgs, num_envs, env_spacing, env_template=clone_cfg.clone_template, positions=positions
     )
-    missing = [context_type for context_type in context_types if context_type not in sim._backend_registry]
-    if missing:
-        names = ", ".join(f"{context_type.__module__}.{context_type.__qualname__}" for context_type in missing)
-        raise RuntimeError(f"Clone contexts must be registered before plan dispatch: {names}.")
-
-    contexts = [sim._backend_registry[context_type] for context_type in context_types]
-    for context in sorted(contexts, key=lambda item: item.replicate_priority):
-        context.replicate(plan)
-    sim.set_clone_plan(plan)
 
 
 class ReplicateSession:
-    """Folds :func:`make_clone_plan` and :func:`replicate` into a ``with`` block.
-
-    ``__enter__`` builds the complete plan and mutates each cfg's ``spawn_path``;
-    ``__exit__`` clears constructor registrations and dispatches that same plan.
-
-    Example:
-
-        .. code-block:: python
-
-            with cloner.ReplicateSession(cfgs, num_clones=128, env_spacing=2.0):
-                for cfg in cfgs:
-                    cfg.class_type(cfg)
-    """
+    """Author prototypes before dispatching one shared world topology."""
 
     def __init__(
         self,
@@ -92,53 +158,107 @@ class ReplicateSession:
         num_clones: int,
         env_spacing: float,
         *,
-        global_paths: tuple[str, ...] = (),
         clone_strategy: Callable[[np.ndarray, int], np.ndarray] = sequential,
-        valid_set: np.ndarray | None = None,
-        replicate_physics: bool = True,
+        world_prototypes: Sequence[Sequence[int | Sequence[int]]] | None = None,
+        weights: Sequence[float] | None = None,
+        replicate_physics: bool | None = None,
         env_template: str = DEFAULT_ENV_TEMPLATE,
+        collision_filter: dict[str, CollisionGroupCfg] | None = None,
     ):
-        """Capture arguments for :func:`make_clone_plan` and :func:`replicate`.
-
-        Args:
-            cfgs: Asset cfgs with resolved ``prim_path``.
-            num_clones: Number of target envs.
-            env_spacing: Grid spacing between env origins [m].
-            global_paths: Complete shared-asset roots declared by the composition root. Defaults to none.
-            clone_strategy: Prototype-to-env assignment function.
-            valid_set: Optional ``[num_combos, num_groups]`` integer array of valid
-                prototype combinations; ``None`` uses the full cartesian product.
-            replicate_physics: Whether physics replication clones each environment;
-                forwarded to :func:`replicate`.
-            env_template: Path template for a replicated env prim, ``{}`` marking the env index.
-        """
-        self._cfgs = cfgs
-        self._replicate_physics = replicate_physics
-        self._kwargs = dict(
-            num_clones=num_clones,
-            env_spacing=env_spacing,
-            global_paths=global_paths,
-            clone_strategy=clone_strategy,
-            valid_set=valid_set,
-            env_template=env_template,
-        )
-        self._plan: ClonePlan | None = None
+        """Capture prototype declarations, composition choices, and USD authoring inputs."""
+        if replicate_physics is not None:
+            warnings.warn("replicate_physics is deprecated and ignored.", DeprecationWarning, stacklevel=2)
+        self._collision_filter = collision_filter
+        self._args = cfgs, num_clones, env_spacing
+        self._kwargs = dict(env_template=env_template, clone_strategy=clone_strategy)
+        self._kwargs.update(world_prototypes=world_prototypes, weights=weights)
+        self.plan: ClonePlan | None = None
 
     def __enter__(self) -> ReplicateSession:
-        self._plan = make_clone_plan(self._cfgs, **self._kwargs)
+        self.plan = _prepare_cloning(*self._args, **self._kwargs)
         return self
 
     def __exit__(self, exc_type, exc_value, traceback) -> None:
         if exc_type is None:
-            assert self._plan is not None
-            replicate(self._plan, replicate_physics=self._replicate_physics)
+            replicate(self.plan, collision_filter=self._collision_filter)
         else:
-            # Drop cfgs registered before the failure so the next session is clean.
-            REPLICATION_QUEUE.clear()
+            sim_utils.SimulationContext.instance().set_clone_plan(None)
 
-    @property
-    def plan(self) -> ClonePlan:
-        """The :class:`~isaaclab.cloner.ClonePlan` produced in :meth:`__enter__`."""
-        if self._plan is None:
-            raise RuntimeError("ReplicateSession.plan is only available inside the with block.")
-        return self._plan
+
+def _prepare_cloning(
+    cfgs: Iterable[Any],
+    num_clones: int,
+    env_spacing: float,
+    *,
+    clone_strategy: Callable[[np.ndarray, int], np.ndarray] = sequential,
+    world_prototypes: Sequence[Sequence[int | Sequence[int]]] | None = None,
+    weights: Sequence[float] | None = None,
+    env_template: str = DEFAULT_ENV_TEMPLATE,
+    positions: np.ndarray | None = None,
+) -> ClonePlan:
+    """Resolve concrete source definitions and prepare their USD authoring context."""
+    sim = sim_utils.SimulationContext.instance()
+    if sim is None or sim.get_clone_plan() is not None:
+        raise RuntimeError("Clone preparation requires a simulation without an existing clone plan.")
+    cfgs = tuple(cfgs)
+    for cfg in cfgs:
+        cfg.prim_path = expand_env_regex_ns(cfg.prim_path, env_template)
+    spawned = [cfg for cfg in cfgs if getattr(cfg, "spawn", None) is not None]
+    # Expand spawner variants into asset prototypes; per-asset choices form the default world compositions.
+    asset_prototypes, groups, shared, declarations = [], [], [], []
+    for cfg in cfgs:
+        if isinstance(cfg, (CameraCfg, LidarCfg)):
+            sim.get_or_create_backend(cfg.renderer_cfg)
+        spawn = getattr(cfg, "spawn", None)
+        if spawn is not None:
+            # These paths are planning outputs, including on reused configurations.
+            spawn.spawn_path = None
+        count = num_spawn_variants(spawn)
+        indices = tuple(range(len(asset_prototypes), len(asset_prototypes) + count))
+        declarations.append((cfg, indices))
+        for variant in range(count):
+            prototype = cfg
+            if count > 1:
+                prototype = copy.copy(cfg)
+                prototype.spawn = copy.copy(spawn)
+                if isinstance(spawn, sim_utils.MultiAssetSpawnerCfg):
+                    prototype.spawn.assets_cfg = [spawn.assets_cfg[variant]]
+                else:
+                    prototype.spawn.usd_path = spawn.usd_path[variant]
+            asset_prototypes.append(prototype)
+        if spawn is None:
+            # Views of an authored subtree inherit its copies; different context overrides stay explicit.
+            contexts = getattr(cfg, "cloning_contexts", ())
+            covered = any(
+                cfg.prim_path.startswith(parent.prim_path + "/") and getattr(parent, "cloning_contexts", ()) == contexts
+                for parent in spawned
+            )
+            if isinstance(cfg, SensorBaseCfg) or covered:
+                continue
+        if cloner_path.match(cfg.prim_path, env_template) is None:
+            shared.extend(indices)
+        else:
+            groups.append(indices)
+    worlds = tuple(itertools.product(*groups)) if world_prototypes is None else world_prototypes
+    positions = grid_transforms(num_clones, env_spacing)[0] if positions is None else positions
+    options = dict(weights=weights, shared_assets=shared, clone_strategy=clone_strategy, env_template=env_template)
+    plan = make_clone_plan(asset_prototypes, worlds, num_clones, positions=positions, **options)
+    source_paths = cloner_path.get_asset_prototype_paths(plan)
+    prototype_root = sim.cfg.physics.mesh_variant_source_root
+    for cfg, indices in declarations:
+        spawn = getattr(cfg, "spawn", None)
+        if spawn is None:
+            continue
+        if isinstance(spawn, (sim_utils.MultiAssetSpawnerCfg, sim_utils.MultiUsdFileCfg)):
+            spawn.spawn_paths = [
+                f"{prototype_root}/asset_{index}" if not spawn.static and prototype_root else source_paths[index]
+                for index in indices
+            ]
+            for index, path in zip(indices, spawn.spawn_paths, strict=True):
+                plan.asset_cfgs[index].spawn.spawn_paths = [path]
+                if not spawn.static and prototype_root:
+                    plan.asset_cfgs[index].spawn.spawn_path = path
+        else:
+            spawn.spawn_path = source_paths[indices[0]]
+    sim.set_clone_plan(plan)
+    return plan

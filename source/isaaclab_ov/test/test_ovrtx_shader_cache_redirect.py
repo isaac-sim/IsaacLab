@@ -37,18 +37,6 @@ class _RecordingApplier:
         return self._reject is None or self._reject not in setting
 
 
-def test_apply_settings_redirects_both_driver_caches():
-    """Both driver cache settings must be pointed at the requested directory."""
-    applier = _RecordingApplier()
-
-    apply_shader_cache_settings(applier, _CACHE_PATH)
-
-    assert applier.applied == [
-        f"--/rtx/shaderDb/driverShaderCachePath={_CACHE_PATH}",
-        f"--/rtx/shaderDb/driverAppShaderCachePath={_CACHE_PATH}",
-    ]
-
-
 @pytest.mark.parametrize("rejected", ["driverShaderCachePath", "driverAppShaderCachePath"])
 def test_apply_settings_raises_when_a_setting_is_rejected(rejected, caplog):
     """A rejected setting must fail loudly, and must not be reported as a working redirect."""
@@ -66,7 +54,7 @@ def test_redirect_is_skipped_when_env_var_is_unset(monkeypatch):
     monkeypatch.delenv(SHADER_CACHE_PATH_ENV, raising=False)
     monkeypatch.setattr(
         ovrtx_shader_cache,
-        "_acquire_settings_applier",
+        "acquire_settings_applier",
         lambda config: pytest.fail("settings must not be queried when the env var is unset"),
     )
 
@@ -85,14 +73,17 @@ def test_redirect_applies_settings_with_the_renderer_config(monkeypatch):
     monkeypatch.setenv(SHADER_CACHE_PATH_ENV, _CACHE_PATH)
     monkeypatch.setattr(
         ovrtx_shader_cache,
-        "_acquire_settings_applier",
+        "acquire_settings_applier",
         lambda config: seen.append(config) or applier,
     )
 
     redirect_shader_cache(_CONFIG)
 
     assert seen == [_CONFIG]
-    assert [setting.split("=", 1)[1] for setting in applier.applied] == [_CACHE_PATH, _CACHE_PATH]
+    assert applier.applied == [
+        f"--/rtx/shaderDb/driverShaderCachePath={_CACHE_PATH}",
+        f"--/rtx/shaderDb/driverAppShaderCachePath={_CACHE_PATH}",
+    ]
 
 
 def test_redirect_raises_when_settings_extension_is_unavailable(monkeypatch):
@@ -102,7 +93,7 @@ def test_redirect_raises_when_settings_extension_is_unavailable(monkeypatch):
     restore as a hit even though nothing was redirected.
     """
     monkeypatch.setenv(SHADER_CACHE_PATH_ENV, _CACHE_PATH)
-    monkeypatch.setattr(ovrtx_shader_cache, "_acquire_settings_applier", lambda config: None)
+    monkeypatch.setattr(ovrtx_shader_cache, "acquire_settings_applier", lambda config: None)
 
     with pytest.raises(RuntimeError, match=SHADER_CACHE_PATH_ENV):
         redirect_shader_cache(_CONFIG)

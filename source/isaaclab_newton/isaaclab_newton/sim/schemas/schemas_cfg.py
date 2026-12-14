@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import ClassVar, Literal
 
@@ -21,11 +22,13 @@ from isaaclab.sim.schemas.schemas_cfg import (
     MeshCollisionFragment,
     RigidBodyBaseCfg,
     RigidBodyFragment,
+    deprecated_schema_cfg,
 )
 from isaaclab.sim.spawners.materials.physics_materials_cfg import RigidBodyMaterialBaseCfg
-from isaaclab.utils.configclass import configclass
+from isaaclab.utils import configclass
 
 
+@deprecated_schema_cfg("[UsdPhysicsRigidBodyCfg(...), PhysxRigidBodyCfg(...)]")
 @configclass
 class NewtonRigidBodyPropertiesCfg(RigidBodyBaseCfg):
     """Newton-targeted rigid body properties.
@@ -40,13 +43,24 @@ class NewtonRigidBodyPropertiesCfg(RigidBodyBaseCfg):
     rigid-body fields can be added without an API change.
 
     See :meth:`~isaaclab.sim.schemas.modify_rigid_body_properties` for more information.
+
+    .. deprecated:: 3.1
+        Use rigid-body fragments in the spawner's ``rigid_props`` slot instead:
+        :class:`~isaaclab.sim.schemas.UsdPhysicsRigidBodyCfg` for the ``physics:*`` fields and
+        :class:`~isaaclab_ov.sim.schemas.PhysxRigidBodyCfg` for the inherited
+        ``disable_gravity``, whose only USD home is ``physxRigidBody:disableGravity`` (Newton's
+        importer reads it). This class carries no ``mjc:*`` field; add
+        :class:`MujocoRigidBodyCfg` only for ``gravcomp``. This class will be removed in 3.2.
     """
 
     _usd_namespace: ClassVar[str | None] = "newton"
     _usd_applied_schema: ClassVar[str | None] = None
-    _usd_field_exceptions: ClassVar[dict] = {}
 
 
+@deprecated_schema_cfg(
+    "an empty deformable slot on the spawner (surface_deformable_props=[] if its physics_material is a"
+    " surface deformable material, else volume_deformable_props=[]); the class carries no fields"
+)
 @configclass
 class NewtonDeformableBodyPropertiesCfg(DeformableBodyPropertiesBaseCfg):
     """Newton-specific properties to apply to a deformable body.
@@ -58,6 +72,14 @@ class NewtonDeformableBodyPropertiesCfg(DeformableBodyPropertiesBaseCfg):
     deformable-body fields can be added without an API change.
 
     See :meth:`~isaaclab.sim.schemas.modify_deformable_body_properties` for more information.
+
+    .. deprecated:: 3.1
+        This class carries no fields, so it has no replacement fragment. Set the spawner's
+        ``surface_deformable_props`` slot to an empty list when the spawner's ``physics_material``
+        is a surface deformable material and ``volume_deformable_props`` otherwise, which is the
+        type the legacy ``deformable_props`` field derived. An empty slot still creates the
+        deformable body. The active physics backend now selects the deformable schemas; this
+        class used to select Newton's schemas itself. This class will be removed in 3.2.
     """
 
     _usd_namespace: ClassVar[str | None] = "newton"
@@ -65,6 +87,7 @@ class NewtonDeformableBodyPropertiesCfg(DeformableBodyPropertiesBaseCfg):
     _usd_field_exceptions: ClassVar[dict] = {}
 
 
+@deprecated_schema_cfg("[UsdPhysicsRigidBodyCfg(...), PhysxRigidBodyCfg(...), MujocoRigidBodyCfg(...)]")
 @configclass
 class MujocoRigidBodyPropertiesCfg(NewtonRigidBodyPropertiesCfg):
     """MuJoCo-solver-specific rigid body properties.
@@ -76,11 +99,20 @@ class MujocoRigidBodyPropertiesCfg(NewtonRigidBodyPropertiesCfg):
 
     .. note::
         If the values are None, they are not modified.
+
+    .. deprecated:: 3.1
+        Pass ``[UsdPhysicsRigidBodyCfg(...), PhysxRigidBodyCfg(...), MujocoRigidBodyCfg(...)]`` in
+        the spawner's ``rigid_props`` slot instead:
+        :class:`~isaaclab.sim.schemas.UsdPhysicsRigidBodyCfg` carries the inherited
+        ``rigid_body_enabled`` / ``kinematic_enabled``,
+        :class:`~isaaclab_ov.sim.schemas.PhysxRigidBodyCfg` the inherited ``disable_gravity``,
+        and :class:`MujocoRigidBodyCfg` the ``mjc:gravcomp`` field defined here. Naming only
+        :class:`MujocoRigidBodyCfg` would silently drop the inherited fields. This class will be
+        removed in 3.2.
     """
 
     _usd_namespace: ClassVar[str | None] = "mjc"
     _usd_applied_schema: ClassVar[str | None] = None
-    _usd_field_exceptions: ClassVar[dict] = {}
 
     gravcomp: float | None = None
     """Gravity compensation scale for the body [dimensionless].
@@ -146,6 +178,36 @@ class MujocoJointCfg(JointDriveFragment):
 
 
 @configclass
+class NewtonJointCfg(JointDriveFragment):
+    """``newton:*`` joint attributes for Newton from ``NewtonJointAPI``.
+
+    A single-namespace fragment (see :class:`~isaaclab.sim.schemas.SchemaFragment`) carrying the
+    joint-limit spring. Applied alongside :class:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg` via
+    :func:`~isaaclab.sim.schemas.apply_joint_drive_properties`. A limit without these attributes uses
+    Newton's default spring.
+
+    .. note::
+        If the values are None, they are not modified.
+    """
+
+    _usd_namespace: ClassVar[str | None] = "newton"
+    _usd_applied_schema: ClassVar[str | None] = "NewtonJointAPI"
+
+    limit_stiffness: float | None = None
+    """Stiffness of the joint-limit spring [N/m or N·m/deg].
+
+    ``inf`` requests a hard limit where the solver supports one. Written to ``newton:limitStiffness``.
+    """
+
+    limit_damping: float | None = None
+    """Damping of the joint-limit spring [N·s/m or N·m·s/deg].
+
+    Written to ``newton:limitDamping``.
+    """
+
+
+@deprecated_schema_cfg("[UsdPhysicsDriveCfg(...), PhysxJointCfg(...)] (and set ensure_drives_exist on the spawner cfg)")
+@configclass
 class NewtonJointDrivePropertiesCfg(JointDriveBaseCfg):
     """Newton-targeted joint drive properties.
 
@@ -159,13 +221,25 @@ class NewtonJointDrivePropertiesCfg(JointDriveBaseCfg):
     joint-drive fields can be added without an API change.
 
     See :meth:`~isaaclab.sim.schemas.modify_joint_drive_properties` for more information.
+
+    .. deprecated:: 3.1
+        Use joint-drive fragments in the spawner's ``joint_drive_props`` slot instead:
+        :class:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg` for the ``UsdPhysics.DriveAPI`` fields
+        (``drive_type``, ``stiffness``, ``damping``, ``max_force``) and
+        :class:`~isaaclab_ov.sim.schemas.PhysxJointCfg` for ``max_joint_velocity``, whose only
+        USD home is ``physxJoint:maxJointVelocity``. This class carries no ``mjc:*`` field; add
+        :class:`MujocoJointCfg` only for ``actuatorgravcomp``. ``ensure_drives_exist`` has no
+        fragment: it is a field on the spawner cfg. This class will be removed in 3.2.
     """
 
     _usd_namespace: ClassVar[str | None] = "newton"
     _usd_applied_schema: ClassVar[str | None] = None
-    _usd_field_exceptions: ClassVar[dict] = {}
 
 
+@deprecated_schema_cfg(
+    "[UsdPhysicsDriveCfg(...), PhysxJointCfg(...), MujocoJointCfg(...)] (and set ensure_drives_exist on"
+    " the spawner cfg)"
+)
 @configclass
 class MujocoJointDrivePropertiesCfg(NewtonJointDrivePropertiesCfg):
     """MuJoCo-solver-specific joint drive properties.
@@ -177,11 +251,19 @@ class MujocoJointDrivePropertiesCfg(NewtonJointDrivePropertiesCfg):
 
     .. note::
         If the values are None, they are not modified.
+
+    .. deprecated:: 3.1
+        Pass ``[UsdPhysicsDriveCfg(...), PhysxJointCfg(...), MujocoJointCfg(...)]`` in the
+        spawner's ``joint_drive_props`` slot instead:
+        :class:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg` carries the inherited
+        ``UsdPhysics.DriveAPI`` fields, :class:`~isaaclab_ov.sim.schemas.PhysxJointCfg` the
+        inherited ``max_joint_velocity``, and :class:`MujocoJointCfg` the ``mjc:actuatorgravcomp``
+        field defined here. ``ensure_drives_exist`` has no fragment: it is a field on the spawner
+        cfg. This class will be removed in 3.2.
     """
 
     _usd_namespace: ClassVar[str | None] = "mjc"
     _usd_applied_schema: ClassVar[str | None] = "MjcJointAPI"
-    _usd_field_exceptions: ClassVar[dict] = {}
 
     actuatorgravcomp: bool | None = None
     """Route gravity compensation forces through the actuator channel.
@@ -244,14 +326,6 @@ class MujocoCollisionCfg(CollisionFragment):
     ``(0.9, 0.95, 0.001, 0.5, 2.0)`` when the attribute is not authored.
     """
 
-    solmix: float | None = None
-    """Contact-parameter mixing weight [dimensionless].
-
-    Written to ``mjc:solmix``. MuJoCo uses this weight to combine compatible contact parameters
-    when the colliders have equal :attr:`priority`. Values must be non-negative. Defaults to
-    ``1.0`` in Newton when the attribute is not authored.
-    """
-
     solref: tuple[float, float] | None = None
     """Contact reference parameters.
 
@@ -271,7 +345,7 @@ class NewtonCollisionCfg(CollisionFragment):
     :func:`~isaaclab.sim.schemas.apply_collision_properties`.
 
     .. note::
-        The contact / rest offsets live on :class:`~isaaclab_physx.sim.schemas.PhysxCollisionCfg`
+        The contact / rest offsets live on :class:`~isaaclab_ov.sim.schemas.PhysxCollisionCfg`
         as ``physxCollision:*`` fields; Newton reads them via its PhysX-bridge resolver, so they
         are not duplicated here.
     """
@@ -297,6 +371,56 @@ class NewtonCollisionCfg(CollisionFragment):
 
 
 @configclass
+class MPMCollisionCfg(CollisionFragment):
+    """Per-shape MPM collider properties, authored before Newton imports and replicates the colliders.
+
+    Newton reads these attributes when it builds the model; values authored afterwards are ignored by the running
+    solver.
+
+    Each field is written to ``newton:mpm:collider_<field>`` and only affects MPM particles; rigid-body contacts
+    are unchanged. Every value must be finite and non-negative.
+
+    ``None`` writes nothing, like every other schema fragment, so an asset's authored value or Newton's own default
+    applies; each field documents that default. Newton marks "inherit" with a negative sentinel, which is not a
+    meaningful value to author, and zero is an explicit value, so ``None`` is the only default that changes nothing.
+
+    Compose with :class:`NewtonCollisionCfg` in a spawner's ``collision_props`` slot, or target existing
+    colliders with :func:`~isaaclab.sim.schemas.apply_collision_properties`. The builder carries these
+    attributes through cloning and finalization; solvers only consume them.
+    """
+
+    _usd_namespace: ClassVar[str | None] = "newton:mpm"
+    _usd_attribute_format: ClassVar[str | None] = "collider_{}"
+
+    margin: float | None = None
+    """Outward collision margin [m]. Unset, Newton uses the shape's rigid contact margin."""
+
+    friction: float | None = None
+    """Coulomb friction coefficient. Unset, Newton uses the shape's friction and friction mode."""
+
+    adhesion: float | None = None
+    """Adhesion [Pa]. Unset, Newton uses no adhesion."""
+
+    projection_threshold: float | None = None
+    """Penetration [m] allowed before particles are projected out. Unset, Newton scales it with the voxel size."""
+
+    def validate_config(self) -> None:
+        values = {
+            "margin": self.margin,
+            "friction": self.friction,
+            "adhesion": self.adhesion,
+            "projection_threshold": self.projection_threshold,
+        }
+        for name, value in values.items():
+            if value is not None and (not math.isfinite(value) or value < 0):
+                raise ValueError(f"MPMCollisionCfg.{name} must be finite and non-negative.")
+
+
+@deprecated_schema_cfg(
+    "[UsdPhysicsCollisionCfg(...), PhysxCollisionCfg(...), NewtonCollisionCfg(...)] (and move"
+    " mesh_collision_property to the spawner's mesh_collision_props slot)"
+)
+@configclass
 class NewtonCollisionPropertiesCfg(CollisionBaseCfg):
     """Newton-specific collision properties.
 
@@ -307,11 +431,19 @@ class NewtonCollisionPropertiesCfg(CollisionBaseCfg):
 
     .. note::
         If the values are None, they are not modified.
+
+    .. deprecated:: 3.1
+        Pass ``[UsdPhysicsCollisionCfg(...), PhysxCollisionCfg(...), NewtonCollisionCfg(...)]`` in
+        the spawner's ``collision_props`` slot instead:
+        :class:`~isaaclab.sim.schemas.UsdPhysicsCollisionCfg` carries ``collision_enabled``,
+        :class:`~isaaclab_ov.sim.schemas.PhysxCollisionCfg` the inherited ``contact_offset`` /
+        ``rest_offset``, and :class:`NewtonCollisionCfg` the ``newton:*`` fields defined here. The
+        nested ``mesh_collision_property`` has no fragment: pass the mesh-collision fragments in
+        the spawner's ``mesh_collision_props`` slot instead. This class will be removed in 3.2.
     """
 
     _usd_namespace: ClassVar[str | None] = "newton"
     _usd_applied_schema: ClassVar[str | None] = "NewtonCollisionAPI"
-    _usd_field_exceptions: ClassVar[dict] = {}
 
     contact_margin: float | None = None
     """Outward inflation of the collision surface [m].
@@ -331,6 +463,11 @@ class NewtonCollisionPropertiesCfg(CollisionBaseCfg):
     """
 
 
+@deprecated_schema_cfg(
+    "[UsdPhysicsCollisionCfg(...), PhysxCollisionCfg(...), NewtonCollisionCfg(...)] in the spawner's"
+    " collision_props slot and [UsdPhysicsMeshCollisionCfg(...), NewtonMeshCollisionCfg(...)] (plus any"
+    " mesh_collision_property) in its mesh_collision_props slot"
+)
 @configclass
 class NewtonMeshCollisionPropertiesCfg(NewtonCollisionPropertiesCfg, MeshCollisionBaseCfg):
     """Newton-specific mesh collision properties.
@@ -341,11 +478,18 @@ class NewtonMeshCollisionPropertiesCfg(NewtonCollisionPropertiesCfg, MeshCollisi
 
     .. note::
         If the values are None, they are not modified.
+
+    .. deprecated:: 3.1
+        Pass :class:`NewtonMeshCollisionCfg` together with
+        :class:`~isaaclab.sim.schemas.UsdPhysicsMeshCollisionCfg` (for ``mesh_approximation_name``)
+        in the spawner's ``mesh_collision_props`` slot, and the inherited collision fields as
+        ``[UsdPhysicsCollisionCfg(...), PhysxCollisionCfg(...), NewtonCollisionCfg(...)]`` in the
+        ``collision_props`` slot. Naming only :class:`NewtonMeshCollisionCfg` would silently drop
+        the inherited fields. This class will be removed in 3.2.
     """
 
     _usd_namespace: ClassVar[str | None] = "newton"
     _usd_applied_schema: ClassVar[str | None] = "NewtonMeshCollisionAPI"
-    _usd_field_exceptions: ClassVar[dict] = {}
 
     max_hull_vertices: int | None = None
     """Maximum vertices in the convex hull approximation [dimensionless].
@@ -356,6 +500,11 @@ class NewtonMeshCollisionPropertiesCfg(NewtonCollisionPropertiesCfg, MeshCollisi
     """
 
 
+@deprecated_schema_cfg(
+    "[UsdPhysicsCollisionCfg(...), PhysxCollisionCfg(...), NewtonCollisionCfg(...)] in the spawner's"
+    " collision_props slot and NewtonSDFCollisionCfg(...) (plus any mesh_collision_property) in its"
+    " mesh_collision_props slot"
+)
 @configclass
 class NewtonSDFCollisionPropertiesCfg(NewtonCollisionPropertiesCfg):
     """Newton-specific SDF and hydroelastic collision properties.
@@ -367,11 +516,20 @@ class NewtonSDFCollisionPropertiesCfg(NewtonCollisionPropertiesCfg):
 
     .. note::
         If the values are None, they are not modified.
+
+    .. deprecated:: 3.1
+        Pass :class:`NewtonSDFCollisionCfg` in the spawner's ``mesh_collision_props`` slot, and the
+        inherited collision fields as
+        ``[UsdPhysicsCollisionCfg(...), PhysxCollisionCfg(...), NewtonCollisionCfg(...)]`` in the
+        ``collision_props`` slot. Naming only :class:`NewtonSDFCollisionCfg` would silently drop the
+        inherited fields. Like this class, :class:`NewtonSDFCollisionCfg` authors no
+        ``physics:approximation`` token: Newton's USD importer enables SDF generation from
+        ``NewtonSDFCollisionAPI`` itself and ignores the token on such a collider, so an asset's
+        authored token is left as is. This class will be removed in 3.2.
     """
 
     _usd_namespace: ClassVar[str | None] = "newton"
     _usd_applied_schema: ClassVar[str | None] = "NewtonSDFCollisionAPI"
-    _usd_field_exceptions: ClassVar[dict] = {}
 
     sdf_max_resolution: int | None = None
     """Maximum SDF grid dimension.
@@ -470,21 +628,14 @@ class NewtonSDFCollisionCfg(MeshCollisionFragment):
     :class:`NewtonSDFCollisionPropertiesCfg`. Dispatched alongside the USD/PhysX mesh-collision
     fragments via :func:`~isaaclab.sim.schemas.apply_mesh_collision_properties`.
 
-    .. note::
-        These ``newton:sdf*`` / ``newton:hydroelastic*`` attributes are read by Newton's USD
-        importer starting in Newton 1.3.0 (which also detects the unregistered
-        ``NewtonSDFCollisionAPI`` token via the raw ``apiSchemas`` list-op). On older Newton builds
-        they are authored but inert.
+    The fragment authors no ``physics:approximation`` token: Newton's USD importer enables SDF
+    generation from ``NewtonSDFCollisionAPI`` itself and ignores the token on such a collider.
 
     .. note::
         If the values are None, they are not modified.
     """
 
     _usd_namespace: ClassVar[str | None] = "newton"
-    # ``NewtonSDFCollisionAPI`` is authored into the prim's ``apiSchemas`` listOp (matching the
-    # legacy ``NewtonSDFCollisionPropertiesCfg``). It is not a *registered* applied API schema in
-    # the current Newton build, so it does not appear in the composed ``GetAppliedSchemas()`` until
-    # the schema ships -- but it is authored, and Newton's importer reads the ``newton:*`` attrs.
     _usd_applied_schema: ClassVar[str | None] = "NewtonSDFCollisionAPI"
 
     sdf_max_resolution: int | None = None
@@ -605,12 +756,12 @@ class NewtonMaterialPropertiesCfg(RigidBodyMaterialBaseCfg):
 class MujocoFixedTendonCfg(FixedTendonFragment):
     """``mjc:*`` fixed-tendon attributes for a ``MjcTendon`` prim.
 
-    The Mujoco fixed-tendon fragment. Newton has no tendon solver; this models only the ``mjc:*``
-    tune path the Newton/Mujoco importer reads from a ``MjcTendon`` prim, carrying only the fields
-    that path maps. Overrides :attr:`func` with a custom applier
+    Newton's MuJoCo solver supports fixed tendons. This fragment tunes the spring stiffness and
+    damping read from a ``MjcTendon`` prim; limit response is configured separately in MuJoCo.
+    Overrides :attr:`func` with a custom applier
     (:func:`~isaaclab_newton.sim.schemas.apply_mujoco_fixed_tendon`) that gates on the ``MjcTendon``
     prim type. Can be combined with
-    :class:`~isaaclab_physx.sim.schemas.PhysxTendonAxisRootCfg` in the same fragment list passed to
+    :class:`~isaaclab_ov.sim.schemas.PhysxTendonAxisRootCfg` in the same fragment list passed to
     :func:`~isaaclab.sim.schemas.apply_fixed_tendon_properties`, which dispatches each fragment to
     its own applier independently.
     """
@@ -630,6 +781,9 @@ class MujocoFixedTendonCfg(FixedTendonFragment):
     """Damping term acting on the tendon length [N·s/m]."""
 
 
+@deprecated_schema_cfg(
+    "[PhysxArticulationCfg(...), NewtonArticulationCfg(...)] (and set fix_root_link on the spawner cfg)"
+)
 @configclass
 class NewtonArticulationRootPropertiesCfg(ArticulationRootBaseCfg):
     """Newton-specific articulation root properties.
@@ -641,6 +795,17 @@ class NewtonArticulationRootPropertiesCfg(ArticulationRootBaseCfg):
 
     .. note::
         If the values are None, they are not modified.
+
+    .. deprecated:: 3.1
+        Pass ``[PhysxArticulationCfg(...), NewtonArticulationCfg(...)]`` in the spawner's
+        ``articulation_props`` slot instead:
+        :class:`~isaaclab_ov.sim.schemas.PhysxArticulationCfg` carries the inherited
+        ``articulation_enabled``, whose only USD home is
+        ``physxArticulation:articulationEnabled``, and :class:`NewtonArticulationCfg` the
+        ``newton:selfCollisionEnabled`` field defined here. The non-USD ``fix_root_link`` flag has
+        no fragment: it is a field on the spawner cfg and the ``fix_root_link`` argument of
+        :func:`~isaaclab.sim.schemas.apply_articulation_root_properties`. This class will be
+        removed in 3.2.
     """
 
     _usd_namespace: ClassVar[str | None] = "newton"
@@ -661,7 +826,7 @@ class NewtonArticulationCfg(ArticulationRootFragment):
 
     A single-namespace fragment (see :class:`~isaaclab.sim.schemas.SchemaFragment`) carrying
     Newton-native self-collision control. It owns the ``NewtonArticulationRootAPI`` applied
-    schema. Composes with :class:`~isaaclab_physx.sim.schemas.PhysxArticulationCfg` in an
+    schema. Composes with :class:`~isaaclab_ov.sim.schemas.PhysxArticulationCfg` in an
     ``articulation_props`` fragment list; the ``UsdPhysics.ArticulationRootAPI`` anchor is
     applied by :func:`~isaaclab.sim.schemas.apply_articulation_root_properties`.
 
@@ -677,5 +842,5 @@ class NewtonArticulationCfg(ArticulationRootFragment):
 
     Written to ``newton:selfCollisionEnabled`` via ``NewtonArticulationRootAPI``. Newton's
     resolver checks this native attribute first before falling back to the PhysX namespace
-    (:attr:`~isaaclab_physx.sim.schemas.PhysxArticulationCfg.enabled_self_collisions`).
+    (:attr:`~isaaclab_ov.sim.schemas.PhysxArticulationCfg.enabled_self_collisions`).
     """

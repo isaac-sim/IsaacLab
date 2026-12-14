@@ -7,8 +7,8 @@ isaaclab.sim.schemas
 
   These base classes carry the universal-physics fields that every backend honors.
   They live in core ``isaaclab`` and have no backend dependency. For backend-specific
-  knobs, use the matching subclass in :mod:`isaaclab_physx.sim.schemas` or
-  :mod:`isaaclab_newton.sim.schemas`. See :doc:`/source/overview/core-concepts/schema_cfgs`
+  knobs, use the matching subclass in :mod:`isaaclab_ov.sim.schemas` or
+  :mod:`isaaclab_newton.sim.schemas`. See :doc:`/source/concepts/schema_cfgs`
   for the full design.
 
   .. autosummary::
@@ -35,7 +35,7 @@ isaaclab.sim.schemas
   A fragment mirrors exactly one USD applied schema and writes into a single attribute
   namespace. The family writers below dispatch lists of fragments to the prims matched by
   a target expression. See :ref:`schema-fragments` for the concept and the spawner-level
-  usage. Backend fragments live in :mod:`isaaclab_physx.sim.schemas` and
+  usage. Backend fragments live in :mod:`isaaclab_ov.sim.schemas` and
   :mod:`isaaclab_newton.sim.schemas`.
 
   .. autosummary::
@@ -54,6 +54,8 @@ isaaclab.sim.schemas
     UsdPhysicsDriveCfg
     UsdPhysicsMeshCollisionCfg
     MassCfg
+    DeformableBodyFragment
+    OmniPhysicsDeformableBodyCfg
 
   .. rubric:: Fragment writers
 
@@ -70,6 +72,8 @@ isaaclab.sim.schemas
     apply_namespaced
     apply_drive
     apply_mesh_collision
+    apply_volume_deformable_properties
+    apply_surface_deformable_properties
 
   .. rubric:: Functions
 
@@ -164,6 +168,16 @@ Schema Fragments
     :show-inheritance:
     :exclude-members: __init__
 
+.. autoclass:: DeformableBodyFragment
+    :members:
+    :show-inheritance:
+    :exclude-members: __init__
+
+.. autoclass:: OmniPhysicsDeformableBodyCfg
+    :members:
+    :show-inheritance:
+    :exclude-members: __init__
+
 .. autofunction:: apply_rigid_body_properties
 .. autofunction:: apply_collision_properties
 .. autofunction:: apply_mass_properties
@@ -175,6 +189,8 @@ Schema Fragments
 .. autofunction:: apply_namespaced
 .. autofunction:: apply_drive
 .. autofunction:: apply_mesh_collision
+.. autofunction:: apply_volume_deformable_properties
+.. autofunction:: apply_surface_deformable_properties
 
 Articulation Root
 -----------------
@@ -188,7 +204,7 @@ Articulation Root
 
 For PhysX-specific articulation properties (self-collisions, TGS solver iterations,
 sleep/stabilization thresholds), see
-:class:`~isaaclab_physx.sim.schemas.PhysxArticulationRootPropertiesCfg`. For
+:class:`~isaaclab_ov.sim.schemas.PhysxArticulationRootPropertiesCfg`. For
 Newton-native self-collisions, see
 :class:`~isaaclab_newton.sim.schemas.NewtonArticulationRootPropertiesCfg`.
 
@@ -204,7 +220,7 @@ Rigid Body
 .. autofunction:: activate_contact_sensors
 
 For PhysX-specific rigid body properties (damping, max velocities, solver iterations,
-sleep/stabilization), see :class:`~isaaclab_physx.sim.schemas.PhysxRigidBodyPropertiesCfg`.
+sleep/stabilization), see :class:`~isaaclab_ov.sim.schemas.PhysxRigidBodyPropertiesCfg`.
 For MuJoCo-specific gravity compensation, see
 :class:`~isaaclab_newton.sim.schemas.MujocoRigidBodyPropertiesCfg`.
 
@@ -219,7 +235,7 @@ Collision
 .. autofunction:: modify_collision_properties
 
 For PhysX torsional patch friction, see
-:class:`~isaaclab_physx.sim.schemas.PhysxCollisionPropertiesCfg`. For Newton-native
+:class:`~isaaclab_ov.sim.schemas.PhysxCollisionPropertiesCfg`. For Newton-native
 contact margin/gap, see
 :class:`~isaaclab_newton.sim.schemas.NewtonCollisionPropertiesCfg`. For Newton SDF
 and hydroelastic collision configuration, see
@@ -245,7 +261,7 @@ Joint Drive
 .. autofunction:: modify_joint_drive_properties
 
 For PhysX-specific drive properties, see
-:class:`~isaaclab_physx.sim.schemas.PhysxJointDrivePropertiesCfg`. For MuJoCo
+:class:`~isaaclab_ov.sim.schemas.PhysxJointDrivePropertiesCfg`. For MuJoCo
 actuator gravity compensation, see
 :class:`~isaaclab_newton.sim.schemas.MujocoJointDrivePropertiesCfg`.
 
@@ -270,7 +286,7 @@ Mesh Collision
 .. autofunction:: modify_mesh_collision_properties
 
 For PhysX cooking schemas (convex hull / decomposition / triangle mesh / SDF),
-see the ``Physx*PropertiesCfg`` family in :mod:`isaaclab_physx.sim.schemas`.
+see the ``Physx*PropertiesCfg`` family in :mod:`isaaclab_ov.sim.schemas`.
 For Newton hull-vertex limit, see
 :class:`~isaaclab_newton.sim.schemas.NewtonMeshCollisionPropertiesCfg`.
 
@@ -280,10 +296,19 @@ Tendon
 .. autofunction:: modify_fixed_tendon_properties
 .. autofunction:: modify_spatial_tendon_properties
 
-Tendon cfg classes are PhysX-only and live in
-:mod:`isaaclab_physx.sim.schemas`
-(:class:`~isaaclab_physx.sim.schemas.PhysxFixedTendonPropertiesCfg`,
-:class:`~isaaclab_physx.sim.schemas.PhysxSpatialTendonPropertiesCfg`).
+PhysX tendon schemas are configured through :mod:`isaaclab_ov.sim.schemas`.
+Newton's MuJoCo solver also supports tendons;
+:class:`~isaaclab_newton.sim.schemas.MujocoFixedTendonCfg` tunes fixed-tendon spring stiffness and damping.
+
+Position limits specify a range of the accumulated tendon coordinate on both backends. Their force response
+uses different parameters: PhysX uses force stiffness and shares tendon damping with the limit, while
+MuJoCo uses separate ``solreflimit`` and ``solimplimit`` parameters. Newton already
+`converts force gains for joint limits
+<https://github.com/newton-physics/newton/blob/v1.6.0/newton/_src/solvers/mujoco/kernels.py#L2622-L2732>`_
+using inverse inertia and impedance. The corresponding tendon conversion is not implemented, so Isaac Lab's
+shared tendon limit-stiffness API still raises :class:`NotImplementedError`. This is an implementation gap;
+MuJoCo supports stiffness/damping through its
+`solver parameters <https://mujoco.readthedocs.io/en/stable/modeling.html#reference>`_.
 
 Deformable Body
 ---------------

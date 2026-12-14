@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.utils.configclass import configclass
+from isaaclab.utils import configclass
 
 from .rough_env_cfg import AnymalBRoughEnvCfg
 
@@ -19,7 +19,7 @@ class AnymalBFlatEnvCfg(AnymalBRoughEnvCfg):
         newton_mjwarp.solver_cfg.nconmax = 15
         newton_mjwarp.solver_cfg.cone = "elliptic"
         newton_mjwarp.solver_cfg.impratio = 100.0
-        self.sim.physics.default = self.sim.physics.isaacsim_physx
+        self.sim.physics.default = self.sim.physics.ovphysx
         # scene
         self.scene.terrain.terrain_type = "plane"
         self.scene.terrain.terrain_generator = None

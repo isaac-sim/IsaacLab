@@ -21,8 +21,6 @@ from isaaclab.sensors.contact_sensor.base_contact_sensor import BaseContactSenso
 from isaaclab.sensors.contact_sensor.contact_force_marker import ContactForceVisualizer
 from isaaclab.utils.warp import ProxyArray
 
-from isaaclab_newton.physics import NewtonManager
-
 from .contact_sensor_data import ContactSensorData
 from .contact_sensor_kernels import (
     compute_first_transition_kernel,
@@ -33,6 +31,7 @@ from .contact_sensor_kernels import (
 
 if TYPE_CHECKING:
     from isaaclab.sensors.contact_sensor.contact_sensor_cfg import ContactSensorCfg as BaseContactSensorCfg
+    from isaaclab.sim import SimulationContext
 
     from .contact_sensor_cfg import ContactSensorCfg
 
@@ -59,11 +58,12 @@ class ContactSensor(BaseContactSensor):
     cfg: ContactSensorCfg
     """The configuration parameters."""
 
-    def __init__(self, cfg: BaseContactSensorCfg | ContactSensorCfg):
+    def __init__(self, cfg: BaseContactSensorCfg | ContactSensorCfg, sim: SimulationContext):
         """Initializes the contact sensor object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
         from isaaclab.sensors.contact_sensor.contact_sensor_cfg import ContactSensorCfg as BaseContactSensorCfg
 
@@ -76,7 +76,7 @@ class ContactSensor(BaseContactSensor):
         else:
             raise TypeError(f"Invalid config: {cfg}")
 
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         # Create empty variables for storing output data
         self._data: ContactSensorData = ContactSensorData()
@@ -134,7 +134,7 @@ class ContactSensor(BaseContactSensor):
     @property
     def contact_view(self) -> NewtonContactSensor:
         """View for the contact forces captured (Newton)."""
-        return NewtonManager._newton_contact_sensors[self._sensor_key]
+        return self._contact_view
 
     """
     Operations
@@ -200,12 +200,13 @@ class ContactSensor(BaseContactSensor):
             )
         return string_utils.resolve_matching_names(name_keys, sensor_names, preserve_order)
 
-    def compute_first_contact(self, dt: float, abs_tol: float = 1.0e-8) -> ProxyArray:
+    def compute_first_contact(self, dt: float, abs_tol: float | None = None) -> ProxyArray:
         """Checks if sensors that have established contact within the last :attr:`dt` seconds.
 
         This function checks if the sensors have established contact within the last :attr:`dt` seconds
         by comparing the current contact time with the given time period. If the contact time is less
-        than the given time period, then the sensors are considered to be in contact.
+        than the given time period, then the sensors are considered to be in contact. Outdated sensor
+        buffers are refreshed before the comparison.
 
         Note:
             The function assumes that :attr:`dt` is a factor of the sensor update time-step. In other
@@ -215,7 +216,8 @@ class ContactSensor(BaseContactSensor):
 
         Args:
             dt: The time period since the contact was established.
-            abs_tol: The absolute tolerance for the comparison.
+            abs_tol: The absolute tolerance for the comparison [s]. Defaults to None, in which case
+                half the sensor update interval is used.
 
         Returns:
             A float array (1.0/0.0) indicating the sensors that have established contact within the
@@ -232,21 +234,25 @@ class ContactSensor(BaseContactSensor):
                 "The contact sensor is not configured to track contact time."
                 "Please enable the 'track_air_time' in the sensor configuration."
             )
+        tol = self._resolve_first_transition_tolerance(abs_tol)
+        # refresh lazily updated buffers so the timers reflect the current physics step
+        self._update_outdated_buffers()
         wp.launch(
             compute_first_transition_kernel,
             dim=(self._num_envs, self._num_sensors),
-            inputs=[float(dt + abs_tol), self._data._current_contact_time],
+            inputs=[float(dt + tol), self._data._current_contact_time],
             outputs=[self._data._first_transition],
             device=self._device,
         )
         return self._data._first_transition_ta
 
-    def compute_first_air(self, dt: float, abs_tol: float = 1.0e-8) -> ProxyArray:
+    def compute_first_air(self, dt: float, abs_tol: float | None = None) -> ProxyArray:
         """Checks if sensors that have broken contact within the last :attr:`dt` seconds.
 
         This function checks if the sensors have broken contact within the last :attr:`dt` seconds
         by comparing the current air time with the given time period. If the air time is less
-        than the given time period, then the sensors are considered to not be in contact.
+        than the given time period, then the sensors are considered to not be in contact. Outdated sensor
+        buffers are refreshed before the comparison.
 
         Note:
             It assumes that :attr:`dt` is a factor of the sensor update time-step. In other words,
@@ -256,7 +262,8 @@ class ContactSensor(BaseContactSensor):
 
         Args:
             dt: The time period since the contract is broken.
-            abs_tol: The absolute tolerance for the comparison.
+            abs_tol: The absolute tolerance for the comparison [s]. Defaults to None, in which case
+                half the sensor update interval is used.
 
         Returns:
             A float array (1.0/0.0) indicating the sensors that have broken contact within the last
@@ -274,10 +281,13 @@ class ContactSensor(BaseContactSensor):
                 "Please enable the 'track_air_time' in the sensor configuration."
             )
 
+        tol = self._resolve_first_transition_tolerance(abs_tol)
+        # refresh lazily updated buffers so the timers reflect the current physics step
+        self._update_outdated_buffers()
         wp.launch(
             compute_first_transition_kernel,
             dim=(self._num_envs, self._num_sensors),
-            inputs=[float(dt + abs_tol), self._data._current_air_time],
+            inputs=[float(dt + tol), self._data._current_air_time],
             outputs=[self._data._first_transition],
             device=self._device,
         )
@@ -297,7 +307,7 @@ class ContactSensor(BaseContactSensor):
         self._generate_force_matrix = bool(self.cfg.filter_prim_paths_expr or self.cfg.filter_shape_prim_expr)
 
         try:
-            self._sensor_key = NewtonManager.add_contact_sensor(
+            self._contact_view = self._backend_manager.add_contact_sensor(
                 body_names_expr=self.cfg.prim_path if not self.cfg.sensor_shape_prim_expr else None,
                 shape_names_expr=self.cfg.sensor_shape_prim_expr or None,
                 contact_partners_body_expr=self.cfg.filter_prim_paths_expr or None,
@@ -335,14 +345,12 @@ class ContactSensor(BaseContactSensor):
 
         # Assume homogeneous envs, i.e. all envs have the same number of sensors
         # Only get the names for the first env. Expected structure: /World/envs/env_.*/...
-        body_labels = self._get_model_labels("body")
-        shape_labels = self._get_model_labels("shape")
-
+        model = self._backend_manager.backend.model
         s_kind = self.contact_view.sensing_type
         if s_kind == "body":
-            s_labels = body_labels
+            s_labels = model.body_label
         elif s_kind == "shape":
-            s_labels = shape_labels
+            s_labels = model.shape_label
         else:
             raise RuntimeError(f"Unexpected Newton sensing_type {s_kind!r}; expected 'body' or 'shape'.")
         self._sensor_names = [s_labels[i].split("/")[-1] for i in self.contact_view.sensing_indices]
@@ -357,9 +365,9 @@ class ContactSensor(BaseContactSensor):
             self._filter_object_names = []
         else:
             if c_kind == "body":
-                c_labels = body_labels
+                c_labels = model.body_label
             elif c_kind == "shape":
-                c_labels = shape_labels
+                c_labels = model.shape_label
             else:
                 raise RuntimeError(f"Unexpected Newton counterpart_type {c_kind!r}; expected 'body' or 'shape'.")
             # Envs are homogeneous: every sensor row sees the same counterpart list. Take row 0.
@@ -433,6 +441,7 @@ class ContactSensor(BaseContactSensor):
             f" track_contact_points: {self._track_contact_points}, track_air_time: {self.cfg.track_air_time},"
             f" track_pose: {self.cfg.track_pose}, device: {self._device}"
         )
+        self._data._body_names = self.sensor_names
         self._data.create_buffers(
             self._num_envs,
             self._num_sensors,
@@ -445,18 +454,6 @@ class ContactSensor(BaseContactSensor):
             track_contact_points=self._track_contact_points,
             track_friction_forces=self.cfg.track_friction_forces,
         )
-
-    def _get_model_labels(self, kind: str) -> list[str]:
-        """Return Newton model labels in a version-compatible way."""
-        model = NewtonManager._model
-        primary = f"{kind}_label"
-        fallback = f"{kind}_key"
-        labels = getattr(model, primary, None)
-        if labels is None:
-            labels = getattr(model, fallback, None)
-        if labels is None:
-            raise RuntimeError(f"Newton model does not expose '{primary}' or '{fallback}'.")
-        return list(labels)
 
     def _update_buffers_impl(self, env_mask: wp.array):
         """Fills the buffers of the sensor data.
@@ -477,7 +474,6 @@ class ContactSensor(BaseContactSensor):
                 self._newton_force_matrix_view,
                 self._newton_force_matrix_friction_view,
                 self._newton_position_matrix_view,
-                self._timestamp,
             ],
             outputs=[
                 self._data._net_forces_w,
@@ -494,7 +490,7 @@ class ContactSensor(BaseContactSensor):
         # Update history and air/contact time tracking
         wp.launch(
             update_contact_sensor_kernel,
-            dim=(self._num_envs, self._num_sensors),
+            dim=(self._num_envs, self._num_sensors, max(self._num_filter_objects, 1)),
             inputs=[
                 self._history_length,
                 self._num_filter_objects,
@@ -506,8 +502,7 @@ class ContactSensor(BaseContactSensor):
                 self._data._normal_force_matrix_w,
                 self._data._net_friction_forces_w,
                 self._data._friction_force_matrix_w,
-                self._timestamp,
-                self._timestamp_last_update,
+                self._elapsed_since_update,
                 self._data._net_forces_w_history,
                 self._data._force_matrix_w_history,
                 self._data._net_normal_forces_w_history,
@@ -521,14 +516,6 @@ class ContactSensor(BaseContactSensor):
             ],
             device=self._device,
         )
-
-        # FIXME: Re-enable this when we have a non-physx rigid body view?
-        # (tracked in https://github.com/newton-physics/newton/issues/1489)
-        # obtain the pose of the sensor origin
-        # if self.cfg.track_pose:
-        #    pose = self.body_physx_view.get_transforms().view(-1, self._num_sensors, 7)[env_ids]
-        #    pose[..., 3:] = convert_quat(pose[..., 3:], to="wxyz")
-        #    self._data.pos_w[env_ids], self._data.quat_w[env_ids] = pose.split([3, 4], dim=-1)
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         if debug_vis:
@@ -550,8 +537,9 @@ class ContactSensor(BaseContactSensor):
     def _debug_vis_callback(self, event):
         if not self._is_initialized:
             return
+        self._update_outdated_buffers()
 
-        sensing_transforms = wp.to_torch(self.contact_view.sensing_obj_transforms)
+        sensing_transforms = wp.to_torch(self.contact_view.sensing_transforms)
         positions = sensing_transforms.reshape(self._num_envs, self._num_sensors, 7)[..., :3]
         normal_forces = self._data.net_normal_forces_w.torch
         friction_forces = self._data.net_friction_forces_w
@@ -567,11 +555,9 @@ class ContactSensor(BaseContactSensor):
     """
 
     def _invalidate_initialize_callback(self, event):
-        """Invalidates the scene elements."""
-        # call parent
+        """Release the Newton sensor; the backend that owned it is closed."""
         super()._invalidate_initialize_callback(event)
-        # set all existing views to None to invalidate them
-        # TODO: invalidate NewtonManager if necessary
+        self._contact_view = None
 
     """
     Renamed

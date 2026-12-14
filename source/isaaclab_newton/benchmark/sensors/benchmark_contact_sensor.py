@@ -12,11 +12,11 @@ updates.
 
 Usage:
     # Lazy update once per environment step
-    ./isaaclab.sh -p source/isaaclab_newton/benchmark/sensors/benchmark_contact_sensor.py
+    uv run python source/isaaclab_newton/benchmark/sensors/benchmark_contact_sensor.py
         --num_envs 4096 --history_length 0
 
     # History update at each of four physics steps
-    ./isaaclab.sh -p source/isaaclab_newton/benchmark/sensors/benchmark_contact_sensor.py
+    uv run python source/isaaclab_newton/benchmark/sensors/benchmark_contact_sensor.py
         --num_envs 4096 --history_length 3 --decimation 4
 """
 
@@ -25,7 +25,7 @@ from __future__ import annotations
 import argparse
 from functools import partial
 
-from isaaclab.benchmark._cli import parse_non_negative_int, parse_positive_int
+from isaaclab.benchmark.cli import parse_non_negative_int, parse_positive_int
 from isaaclab.benchmark.sensor_suites import (
     add_sensor_benchmark_args,
     create_contact_sensor_scene_cfg,
@@ -54,15 +54,13 @@ from isaaclab.scene import InteractiveScene
 
 def main():
     sim_dt = 1.0 / 120.0
-    sim_cfg = sim_utils.SimulationCfg(
-        dt=sim_dt, device=args_cli.device, physics=create_microbenchmark_physics_cfg(args_cli.physics_variant)
-    )
-    with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
+    sim_cfg = sim_utils.SimulationCfg(dt=sim_dt, physics=create_microbenchmark_physics_cfg(args_cli.physics_variant))
+    with sim_utils.build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = create_contact_sensor_scene_cfg(
             history_length=args_cli.history_length,
             num_envs=args_cli.num_envs,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

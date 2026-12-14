@@ -15,9 +15,11 @@ import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import torch
+import torch.distributed as dist
 from tensorboard.backend.event_processing import event_accumulator
 
-from isaaclab.benchmark.schema import Framework, MeanStd
+from .schema import Framework, MeanStd
 
 SUCCESS_RATE_LOG_TAGS = ("Metrics/success_rate", "Episode/Metrics/success_rate")
 
@@ -43,8 +45,8 @@ RL_LIBRARY_DESCRIPTORS: dict[Framework, RLLibraryDescriptor] = {
     "rsl_rl": RLLibraryDescriptor(
         framework="rsl_rl",
         tfevents_pattern="events*",
-        reward_tag="Train/mean_reward",
-        ep_length_tag="Train/mean_episode_length",
+        reward_tag="Training/mean_reward",
+        ep_length_tag="Training/mean_episode_length",
     ),
     "rl_games": RLLibraryDescriptor(
         framework="rl_games",
@@ -191,6 +193,24 @@ class SuccessRateTracker:
             self._iter_count += 1
         self._step_count += 1
 
+    def all_reduce_iteration(self, device: str) -> None:
+        """Sum the current iteration's success samples across distributed ranks.
+
+        Every rank must call this at the same iteration boundary, before :meth:`end_iteration`, so
+        all ranks record the same global history and reach the same convergence decision. Does
+        nothing when no :mod:`torch.distributed` process group is initialized.
+
+        Args:
+            device: Device of the tensor exchanged by the collective, which must match the
+                process-group backend (a CUDA device for NCCL).
+        """
+        if not (dist.is_available() and dist.is_initialized()):
+            return
+        stats = torch.tensor([self._iter_sum, float(self._iter_count)], dtype=torch.float64, device=device)
+        dist.all_reduce(stats, op=dist.ReduceOp.SUM)
+        self._iter_sum = stats[0].item()
+        self._iter_count = int(stats[1].item())
+
     def end_iteration(self) -> float | None:
         """Finalize the current iteration. Returns mean metric, or ``None`` if no data."""
         if self._iter_count == 0:
@@ -206,9 +226,9 @@ class SuccessRateTracker:
         """Whether the tracker has seen exactly a full iteration's worth of steps.
 
         Assumes :meth:`record_step` is called exactly once per env step. This property is
-        used only by the rsl_rl wrapper (whose patched ``env.step`` calls
-        :meth:`record_step` once per env step); the rl_games observer ends iterations
-        directly via ``after_steps`` and does not use this property.
+        used only by the raw Gymnasium wrapper (whose patched ``env.step`` calls
+        :meth:`record_step` once per env step); the rsl_rl wrapper and rl_games observer
+        end iterations from their runner's own iteration hooks.
         Integrations that call :meth:`record_step` more or fewer times per env step will
         break iteration accounting.
         """

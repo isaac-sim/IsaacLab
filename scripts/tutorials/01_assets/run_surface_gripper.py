@@ -14,30 +14,28 @@ When running this script make sure the --device flag is set to cpu. This is beca
 currently only supported on the CPU.
 """
 
-"""Launch Isaac Sim Simulator first."""
+"""Parse the command-line arguments first."""
 
 import argparse
 
-from isaaclab.app import AppLauncher
+from isaaclab.app import add_launcher_args, launch_simulation
+from isaaclab.utils import clone
 
 # add argparse arguments
 parser = argparse.ArgumentParser(description="Tutorial on spawning and interacting with a Surface Gripper.")
-# append AppLauncher cli args
-AppLauncher.add_app_launcher_args(parser)
-# tutorials should open Kit visualizer by default
-parser.set_defaults(visualizer=["kit"])
+# append simulation launcher cli args
+add_launcher_args(parser)
+# tutorials should open the Newton visualizer by default
+parser.set_defaults(visualizer=["newton"])
 # parse the arguments
 args_cli = parser.parse_args()
-
-# launch omniverse app
-app_launcher = AppLauncher(args_cli)
-simulation_app = app_launcher.app
 
 """Rest everything follows."""
 
 import torch
 import warp as wp
-from isaaclab_physx.assets import SurfaceGripper, SurfaceGripperCfg
+from isaaclab_isaacsim.assets import SurfaceGripper, SurfaceGripperCfg
+from isaaclab_isaacsim.physics import PhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import Articulation
@@ -49,7 +47,7 @@ from isaaclab.sim import SimulationContext
 from isaaclab_assets import PICK_AND_PLACE_CFG  # isort:skip
 
 
-def design_scene():
+def design_scene(sim: SimulationContext):
     """Designs the scene."""
     # Ground-plane
     cfg = sim_utils.GroundPlaneCfg()
@@ -67,9 +65,9 @@ def design_scene():
     sim_utils.create_prim("/World/Origin2", "Xform", translation=origins[1])
 
     # Articulation: First we define the robot config
-    pick_and_place_robot_cfg = PICK_AND_PLACE_CFG.copy()
+    pick_and_place_robot_cfg = clone(PICK_AND_PLACE_CFG)
     pick_and_place_robot_cfg.prim_path = "/World/Origin.*/Robot"
-    pick_and_place_robot = Articulation(cfg=pick_and_place_robot_cfg)
+    pick_and_place_robot = Articulation(cfg=pick_and_place_robot_cfg, sim=sim)
 
     # Surface Gripper: Next we define the surface gripper config
     surface_gripper_cfg = SurfaceGripperCfg()
@@ -82,7 +80,7 @@ def design_scene():
     surface_gripper_cfg.coaxial_force_limit = 500.0  # [N] (Force limit in the direction of the gripper's axis)
     surface_gripper_cfg.retry_interval = 0.1  # seconds (Time the gripper will stay in a grasping state)
     # We can now spawn the surface gripper
-    surface_gripper = SurfaceGripper(cfg=surface_gripper_cfg)
+    surface_gripper = SurfaceGripper(cfg=surface_gripper_cfg, sim=sim)
 
     # return the scene information
     scene_entities = {"pick_and_place_robot": pick_and_place_robot, "surface_gripper": surface_gripper}
@@ -101,7 +99,7 @@ def run_simulator(
     sim_dt = sim.get_physics_dt()
     count = 0
     # Simulation loop
-    while simulation_app.is_running():
+    while sim.is_running():
         # Reset
         if count % 500 == 0:
             # reset counter
@@ -168,24 +166,25 @@ def run_simulator(
 
 def main():
     """Main function."""
-    # Load kit helper
-    sim_cfg = sim_utils.SimulationCfg(device=args_cli.device)
-    sim = SimulationContext(sim_cfg)
-    # Set main camera
-    sim.set_camera_view([2.75, 7.5, 10.0], [2.75, 0.0, 0.0])
-    # Design scene
-    scene_entities, scene_origins = design_scene()
-    scene_origins = torch.tensor(scene_origins, device=sim.device)
-    # Play the simulator
-    sim.reset()
-    # Now we are ready!
-    print("[INFO]: Setup complete...")
-    # Run the simulator
-    run_simulator(sim, scene_entities, scene_origins)
+    # Configure the simulation
+    sim_cfg = sim_utils.SimulationCfg(physics=PhysxCfg())
+    # Launch the simulator runtime that the configuration needs
+    with launch_simulation(sim_cfg, args_cli):
+        # Initialize the simulation context
+        sim = SimulationContext(sim_cfg)
+        # Set main camera
+        sim.set_camera_view([2.75, 7.5, 10.0], [2.75, 0.0, 0.0])
+        # Design scene
+        scene_entities, scene_origins = design_scene(sim)
+        scene_origins = torch.tensor(scene_origins, device=sim.device)
+        # Play the simulator
+        sim.reset()
+        # Now we are ready!
+        print("[INFO]: Setup complete...")
+        # Run the simulator
+        run_simulator(sim, scene_entities, scene_origins)
 
 
 if __name__ == "__main__":
     # run the main function
     main()
-    # close sim app
-    simulation_app.close()

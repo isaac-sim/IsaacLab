@@ -6,9 +6,9 @@
 """Benchmark the Newton IMU and PVA sensor update paths.
 
 Usage:
-    ./isaaclab.sh -p source/isaaclab_newton/benchmark/sensors/benchmark_imu_pva.py \
+    uv run python source/isaaclab_newton/benchmark/sensors/benchmark_imu_pva.py \
         --sensor imu --num_envs 4096
-    ./isaaclab.sh -p source/isaaclab_newton/benchmark/sensors/benchmark_imu_pva.py \
+    uv run python source/isaaclab_newton/benchmark/sensors/benchmark_imu_pva.py \
         --sensor pva --num_envs 4096
 """
 
@@ -32,6 +32,7 @@ args_cli = parser.parse_args()
 import torch
 import warp as wp
 from isaaclab_newton.benchmark._physics import create_microbenchmark_physics_cfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
@@ -39,7 +40,7 @@ from isaaclab.benchmark import LatencyBenchmarkRunner, SingleMeasurement
 from isaaclab.benchmark.sensor_suites import add_sensor_latency_measurements, collect_sensor_latency_samples
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import ImuCfg, PvaCfg
-from isaaclab.utils.configclass import configclass
+from isaaclab.utils import configclass
 
 
 @configclass
@@ -50,9 +51,9 @@ class ImuPvaBenchmarkSceneCfg(InteractiveSceneCfg):
         prim_path="{ENV_REGEX_NS}/Body",
         spawn=sim_utils.CuboidCfg(
             size=(0.1, 0.1, 0.1),
-            rigid_props=sim_utils.RigidBodyPropertiesCfg(disable_gravity=True),
-            mass_props=sim_utils.MassPropertiesCfg(mass=1.0),
-            collision_props=sim_utils.CollisionPropertiesCfg(collision_enabled=False),
+            rigid_props=PhysxRigidBodyCfg(disable_gravity=True),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(collision_enabled=False),
         ),
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 0.5)),
     )
@@ -65,11 +66,10 @@ def main() -> None:
     sim_dt = 1.0 / 120.0
     sim_cfg = sim_utils.SimulationCfg(
         dt=sim_dt,
-        device=args_cli.device,
         physics=create_microbenchmark_physics_cfg(args_cli.physics_variant),
         gravity=(0.0, 0.0, -9.81),
     )
-    with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
+    with sim_utils.build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = ImuPvaBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
             env_spacing=1.0,
@@ -80,7 +80,7 @@ def main() -> None:
         else:
             scene_cfg.pva = PvaCfg(prim_path="{ENV_REGEX_NS}/Body")
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
         sensor = scene[args_cli.sensor]

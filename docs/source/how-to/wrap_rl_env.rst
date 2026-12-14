@@ -1,3 +1,5 @@
+:orphan:
+
 .. _how-to-env-wrappers:
 
 
@@ -6,47 +8,40 @@ Wrapping environments
 
 .. currentmodule:: isaaclab
 
-Environment wrappers are a way to modify the behavior of an environment without modifying the environment itself.
-This can be used to apply functions to modify observations or rewards, record videos, enforce time limits, etc.
-A detailed description of the API is available in the :class:`gymnasium.Wrapper` class.
+A :class:`gymnasium.Wrapper` changes an environment's observations, rewards, or
+execution without changing the environment implementation. Common uses include
+recording videos and enforcing time limits.
 
-At present, all RL environments inheriting from the :class:`~envs.ManagerBasedRLEnv` or :class:`~envs.DirectRLEnv` classes
-are compatible with :class:`gymnasium.Wrapper`, since the base class implements the :class:`gymnasium.Env` interface.
-In order to wrap an environment, you need to first initialize the base environment. After that, you can
-wrap it with as many wrappers as you want by calling ``env = wrapper(env, *args, **kwargs)`` repeatedly.
+Both :class:`~envs.ManagerBasedRLEnv` and :class:`~envs.DirectRLEnv` implement
+:class:`gymnasium.Env`. Create the environment first, then apply each wrapper with
+``env = wrapper(env, *args, **kwargs)``. The order matters: each wrapper receives
+the output of the one inside it.
 
 For example, here is how you would wrap an environment to enforce that reset is called before step or render:
 
 .. code-block:: python
 
-    """Launch Isaac Sim Simulator first."""
-
-
-    from isaaclab.app import AppLauncher
-
-    # launch omniverse app in headless mode
-    app_launcher = AppLauncher(headless=True)
-    simulation_app = app_launcher.app
-
-    """Rest everything follows."""
-
     import gymnasium as gym
+
+    from isaaclab.app import launch_simulation
 
     import isaaclab_tasks  # noqa: F401
     from isaaclab_tasks.utils import load_cfg_from_registry
 
-    # create base environment
     cfg = load_cfg_from_registry("Isaac-Reach-Franka", "env_cfg_entry_point")
-    env = gym.make("Isaac-Reach-Franka", cfg=cfg)
-    # wrap environment to enforce that reset is called before step
-    env = gym.wrappers.OrderEnforcing(env)
+    # start the simulation runtime this configuration needs, and stop it on exit
+    with launch_simulation(cfg):
+        # create base environment
+        env = gym.make("Isaac-Reach-Franka", cfg=cfg)
+        # wrap environment to enforce that reset is called before step
+        env = gym.wrappers.OrderEnforcing(env)
 
 
 Wrapper for recording videos
 ----------------------------
 
 The :class:`gymnasium.wrappers.RecordVideo` wrapper can be used to record videos of the environment.
-The wrapper takes a ``video_dir`` argument, which specifies where to save the videos. The videos are saved in
+The wrapper takes a ``video_folder`` argument, which specifies where to save the videos. The videos are saved in
 `mp4 <https://en.wikipedia.org/wiki/MP4_file_format>`__ format at specified intervals for specified
 number of environment steps or episodes.
 
@@ -56,68 +51,37 @@ To use the wrapper, you need to first install ``ffmpeg``. On Ubuntu, you can ins
 
     sudo apt-get install ffmpeg
 
-.. attention::
+The recording camera's pose is configured on the visualizer's
+:class:`~isaaclab.visualizers.VisualizerCfg`, as in the example below.
 
-  By default, when running an environment in headless mode, the Omniverse viewport is disabled. This is done to
-  improve performance by avoiding unnecessary rendering.
+To record videos, add a :class:`~envs.utils.video_recorder_cfg.VideoRecorderCfg` to the environment
+configuration. It records from a visualizer (or a camera sensor) into ``mp4`` clips while the environment steps,
+so no wrapper or ``render_mode`` is needed, and the runtime the visualizer needs starts automatically.
 
-  We notice the following performance in different rendering modes with the  ``Isaac-Reach-Franka`` environment
-  using an RTX 3090 GPU:
-
-  * No GUI execution without off-screen rendering enabled: ~65,000 FPS
-  * No GUI execution with off-screen enabled: ~57,000 FPS
-  * GUI execution with full rendering: ~13,000 FPS
-
-
-The viewport camera used for rendering is the default camera in the scene called ``"/OmniverseKit_Persp"``.
-The camera's pose and image resolution can be configured through the
-:class:`~envs.ViewerCfg` class.
-
-
-.. dropdown:: Default parameters of the ViewerCfg class:
-    :icon: code
-
-    .. literalinclude:: ../../../source/isaaclab/isaaclab/envs/common.py
-        :language: python
-        :pyobject: ViewerCfg
-
-
-After adjusting the parameters, you can record videos by wrapping the environment with the
-:class:`gymnasium.wrappers.RecordVideo` wrapper and enabling the off-screen rendering
-flag. Additionally, you need to specify the render mode of the environment as ``"rgb_array"``.
-
-As an example, the following code records a video of the ``Isaac-Reach-Franka`` environment
-for 200 steps, and saves it in the ``videos`` folder at a step interval of 1500 steps.
+As an example, the following code records 200-step clips of the ``Isaac-Reach-Franka`` environment from a Newton
+visualizer every 1500 steps into the ``videos/train`` folder. See :ref:`how_to_record_video` for the other
+sources and clip options.
 
 .. code:: python
 
-    """Launch Isaac Sim Simulator first."""
-
-
-    from isaaclab.app import AppLauncher
-
-    # launch omniverse app in headless mode with off-screen rendering
-    app_launcher = AppLauncher(headless=True, enable_cameras=True)
-    simulation_app = app_launcher.app
-
-    """Rest everything follows."""
-
     import gymnasium as gym
 
-    # adjust camera resolution and pose
-    env_cfg.viewer.resolution = (640, 480)
-    env_cfg.viewer.eye = (1.0, 1.0, 1.0)
-    env_cfg.viewer.lookat = (0.0, 0.0, 0.0)
-    # create isaac-env instance
-    # set render mode to rgb_array to obtain images on render calls
-    env = gym.make(task_name, cfg=env_cfg, render_mode="rgb_array")
-    # wrap for video recording
-    video_kwargs = {
-        "video_folder": "videos/train",
-        "step_trigger": lambda step: step % 1500 == 0,
-        "video_length": 200,
-    }
-    env = gym.wrappers.RecordVideo(env, **video_kwargs)
+    from isaaclab_visualizers.newton import NewtonGLBackendCfg
+
+    from isaaclab.app import launch_simulation
+    from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
+    from isaaclab.visualizers import VisualizerCfg
+
+    # record from a Newton visualizer with this camera pose
+    env_cfg.sim.visualizer_cfgs = VisualizerCfg(
+        eye=(1.0, 1.0, 1.0), lookat=(0.0, 0.0, 0.0), backend=NewtonGLBackendCfg()
+    )
+    env_cfg.video_recorders = [
+        VideoRecorderCfg(source="viz:newton", output_dir="videos/train", video_length=200, video_interval=1500)
+    ]
+    # select the Newton visualizer, as ``--viz newton`` does; the config above only sets its camera pose
+    with launch_simulation(env_cfg, {"visualizer": "newton"}):
+        env = gym.make(task_name, cfg=env_cfg)
 
 
 Wrapper for learning frameworks
@@ -142,6 +106,10 @@ As an example of how to use the RL task environment with Stable-Baselines3:
     # wrap around environment for stable baselines
     env = Sb3VecEnvWrapper(env)
 
+Stable-Baselines3 requires finite continuous action bounds. When the environment has an unbounded action
+space, :class:`~isaaclab_rl.sb3.Sb3VecEnvWrapper` exposes normalized ``[-1, 1]`` bounds to Stable-Baselines3
+without changing the underlying environment. Set ``action_bounds`` when the policy uses a different
+finite action domain.
 
 .. caution::
 

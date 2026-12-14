@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
+    "MPMCollisionCfg",
     "MujocoCollisionCfg",
     "MujocoJointCfg",
     "apply_mujoco_collision",
@@ -17,6 +18,7 @@ __all__ = [
     "NewtonCollisionCfg",
     "NewtonCollisionPropertiesCfg",
     "NewtonDeformableBodyPropertiesCfg",
+    "NewtonJointCfg",
     "NewtonJointDrivePropertiesCfg",
     "NewtonMaterialPropertiesCfg",
     "NewtonMeshCollisionCfg",
@@ -33,6 +35,7 @@ from .schemas import (
     apply_mujoco_joint,
 )
 from .schemas_cfg import (
+    MPMCollisionCfg,
     MujocoCollisionCfg,
     MujocoFixedTendonCfg,
     MujocoJointCfg,
@@ -44,6 +47,7 @@ from .schemas_cfg import (
     NewtonCollisionCfg,
     NewtonCollisionPropertiesCfg,
     NewtonDeformableBodyPropertiesCfg,
+    NewtonJointCfg,
     NewtonJointDrivePropertiesCfg,
     NewtonMaterialPropertiesCfg,
     NewtonMeshCollisionCfg,

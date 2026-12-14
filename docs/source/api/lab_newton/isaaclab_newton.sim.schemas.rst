@@ -9,7 +9,7 @@ isaaclab_newton.sim.schemas
   Newton's MuJoCo solver). MuJoCo cfgs subclass their Newton counterpart
   because MuJoCo is one of Newton's solver options.
 
-  See :doc:`/source/overview/core-concepts/schema_cfgs` for the design and
+  See :doc:`/source/concepts/schema_cfgs` for the design and
   when to use each class.
 
   .. rubric:: Newton-targeted (family roots)
@@ -32,6 +32,12 @@ isaaclab_newton.sim.schemas
     MujocoCollisionCfg
     MujocoRigidBodyPropertiesCfg
     MujocoJointDrivePropertiesCfg
+
+  .. rubric:: MPM-solver-specific
+
+  .. autosummary::
+
+    MPMCollisionCfg
 
 .. currentmodule:: isaaclab_newton.sim.schemas
 
@@ -76,6 +82,11 @@ Collision
 ---------
 
 .. autoclass:: MujocoCollisionCfg
+    :members:
+    :show-inheritance:
+    :exclude-members: __init__
+
+.. autoclass:: MPMCollisionCfg
     :members:
     :show-inheritance:
     :exclude-members: __init__
@@ -127,6 +138,7 @@ The following classes are part of the public :mod:`isaaclab_newton.sim.schemas` 
    MujocoRigidBodyCfg
    NewtonArticulationCfg
    NewtonCollisionCfg
+   NewtonJointCfg
    NewtonMeshCollisionCfg
    NewtonSDFCollisionCfg
 
@@ -143,6 +155,9 @@ The following classes are part of the public :mod:`isaaclab_newton.sim.schemas` 
    :show-inheritance:
 
 .. autoclass:: NewtonCollisionCfg
+   :show-inheritance:
+
+.. autoclass:: NewtonJointCfg
    :show-inheritance:
 
 .. autoclass:: NewtonMeshCollisionCfg

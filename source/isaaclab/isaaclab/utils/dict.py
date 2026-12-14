@@ -6,9 +6,11 @@
 """Sub-module for utilities for working with dictionaries."""
 
 import collections.abc
+import copy
+import dataclasses
 import hashlib
 import json
-from collections.abc import Iterable, Mapping, Sized
+from collections.abc import Iterable, Iterator, Mapping, Sized
 from enum import Enum
 from typing import Any
 
@@ -22,24 +24,19 @@ Dictionary <-> Class operations.
 """
 
 
-def class_to_dict(obj: object) -> dict[str, Any]:
+def class_to_dict(obj: object) -> dict[Any, Any]:
     """Convert an object into dictionary recursively.
 
     Note:
-        Ignores all names starting with "__" (i.e. built-in methods).
+        Ignores string keys starting with "__".
+        Non-string dictionary keys are preserved.
 
     Args:
         obj: An instance of a class to convert.
 
-    Raises:
-        ValueError: When input argument is not an object.
-
     Returns:
         Converted dictionary mapping.
     """
-    # check that input data is class instance
-    if not hasattr(obj, "__class__"):
-        raise ValueError(f"Expected a class instance. Received: {type(obj)}.")
     # ResolvableString is a str subclass — serialize as plain str so OmegaConf accepts it.
     if isinstance(obj, ResolvableString):
         return str(obj)
@@ -60,18 +57,20 @@ def class_to_dict(obj: object) -> dict[str, Any]:
         return obj
 
     # convert to dictionary
-    data = dict()
+    data = {}
     for key, value in obj_dict.items():
         # disregard builtin attributes
-        if key.startswith("__"):
+        if isinstance(key, str) and key.startswith("__"):
             continue
         # Keep lazy callable references as strings; don't force callable introspection.
         if isinstance(value, ResolvableString):
             data[key] = str(value)
-        # check if attribute is callable -- function
-        # check if attribute is callable -- function
-        elif callable(value):
+        # check if attribute is callable -- function or class
+        elif callable(value) and hasattr(value, "__name__"):
             data[key] = callable_to_string(value)
+        # a callable instance is dumped as its type and fields
+        elif callable(value) and hasattr(value, "__dict__"):
+            data[key] = {"_type": callable_to_string(type(value)), **class_to_dict(value)}
         # check if attribute is a dictionary
         elif hasattr(value, "__dict__") or isinstance(value, dict):
             data[key] = class_to_dict(value)
@@ -87,6 +86,13 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
     """Reads a dictionary and sets object variables recursively.
 
     This function performs in-place update of the class member attributes.
+    Sequences containing mappings are merged element by element, preserving existing nested
+    objects and the destination list or tuple type. Other elements are replaced. Such sequences
+    must match the existing length; sequences without mappings may replace a different-length value.
+    Frozen dataclass members cannot be updated in place, so they are rebuilt with :func:`dataclasses.replace`.
+    Scalar replacements are not checked against the stored value's type or field annotations.
+    For configclasses, enforce domain constraints in ``validate_config`` hooks and call ``validate``
+    after updating; annotations are not validated automatically.
 
     Args:
         obj: An instance of a class to update.
@@ -96,25 +102,30 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
 
     Raises:
         TypeError: When input is not a dictionary.
-        ValueError: When dictionary has a value that does not match default config type.
+        ValueError: When a sequence cannot be merged, a callable replacement is invalid,
+            or an enum value is invalid.
         KeyError: When dictionary has a key that does not exist in the default config type.
     """
     for key, value in data.items():
         # key_ns is the full namespace of the key
-        key_ns = _ns + "/" + key
+        key_ns = f"{_ns}/{key}"
 
         # -- A) if key is present in the object ------------------------------------
-        if hasattr(obj, key) or (isinstance(obj, dict) and key in obj):
+        present = key in obj if isinstance(obj, dict) else isinstance(key, str) and hasattr(obj, key)
+        if present:
             obj_mem = obj[key] if isinstance(obj, dict) else getattr(obj, key)
 
             # -- 1) nested mapping → recurse ---------------------------
             if isinstance(value, Mapping):
-                # recursively call if it is a dictionary
-                update_class_from_dict(obj_mem, value, _ns=key_ns)
-                continue
+                value = _update_mapping_member(obj_mem, value, _ns=key_ns)
+                if value is obj_mem:
+                    continue
 
             # -- 2) iterable (list / tuple / etc.) ---------------------
-            if isinstance(value, Iterable) and not isinstance(value, str):
+            elif isinstance(value, Iterable) and not isinstance(value, str):
+                # snapshot one-shot iterators, which the mapping check below would consume
+                if isinstance(value, Iterator):
+                    value = list(value)
                 # ---- 2a) flat iterable → replace wholesale ----------
                 if all(not isinstance(el, Mapping) for el in value):
                     # class_to_dict serialized enum members as their values, so rebuild them
@@ -144,19 +155,15 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
                         f" Expected: {len(obj_mem)}, Received: {len(value)}."
                     )
 
-                # ---- 2d) keep tuple/list parity & recurse ----------
-                if isinstance(obj_mem, tuple):
-                    value = tuple(value)
-                else:
-                    set_obj = True
-                    # recursively call if iterable contains Mappings
-                    for i in range(len(obj_mem)):
-                        if isinstance(value[i], Mapping):
-                            update_class_from_dict(obj_mem[i], value[i], _ns=key_ns)
-                            set_obj = False
-                    # do not set value to obj, otherwise it overwrites the cfg class with the dict
-                    if not set_obj:
-                        continue
+                # Keep nested objects while also applying non-mapping replacements.
+                merged_value = list(value)
+                for i, item in enumerate(merged_value):
+                    if isinstance(item, Mapping):
+                        merged_value[i] = _update_mapping_member(obj_mem[i], item, _ns=f"{key_ns}/{i}")
+                if isinstance(obj_mem, list):
+                    obj_mem[:] = merged_value
+                    continue
+                value = tuple(merged_value) if isinstance(obj_mem, tuple) else merged_value
 
             # -- 3) callable attribute → keep string lazily resolvable --------------
             elif callable(obj_mem):
@@ -174,18 +181,7 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
                 # class_to_dict serializes members as their value, so restore the member here
                 value = type(obj_mem)(value)
 
-            # -- 4) simple scalar / explicit None ---------------------
-            elif value is None or isinstance(value, type(obj_mem)):
-                pass
-
-            # -- 5) type mismatch → abort -----------------------------
-            else:
-                raise ValueError(
-                    f"[Config]: Incorrect type under namespace: {key_ns}."
-                    f" Expected: {type(obj_mem)}, Received: {type(value)}."
-                )
-
-            # -- 6) final assignment ---------------------------------
+            # -- 4) final assignment ---------------------------------
             if isinstance(obj, dict):
                 obj[key] = value
             else:
@@ -194,6 +190,11 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
         # -- B) if key is not present ------------------------------------
         else:
             raise KeyError(f"[Config]: Key not found under namespace: {key_ns}.")
+
+
+# Keep callable identity unchanged for existing serialized configuration references.
+to_dict = class_to_dict
+update_from_dict = update_class_from_dict
 
 
 """
@@ -210,16 +211,9 @@ def dict_to_md5_hash(data: object) -> str:
     Returns:
         A string object of double length containing only hexadecimal digits.
     """
-    # convert to dictionary
-    if isinstance(data, dict):
-        encoded_buffer = json.dumps(data, sort_keys=True).encode()
-    else:
-        encoded_buffer = json.dumps(class_to_dict(data), sort_keys=True).encode()
-    # compute hash using MD5
-    data_hash = hashlib.md5()
-    data_hash.update(encoded_buffer)
-    # return the hash key
-    return data_hash.hexdigest()
+    if not isinstance(data, dict):
+        data = class_to_dict(data)
+    return hashlib.md5(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
 """
@@ -262,8 +256,10 @@ def convert_dict_to_backend(
     # Define the conversion functions for each backend.
     tensor_type_conversions = TENSOR_TYPE_CONVERSIONS[backend]
 
+    # Materialize the selection once so nested dictionaries can reuse it.
+    array_types = tuple(array_types)
     # Parse the array types and convert them to the corresponding types: "numpy" -> np.ndarray, etc.
-    parsed_types = list()
+    parsed_types = []
     for t in array_types:
         # Check type is valid.
         if t not in TENSOR_TYPES:
@@ -275,7 +271,7 @@ def convert_dict_to_backend(
         parsed_types.append(TENSOR_TYPES[t])
 
     # Convert the data to the desired backend.
-    output_dict = dict()
+    output_dict = {}
     for key, value in data.items():
         # Obtain the data type of the current value.
         data_type = type(value)
@@ -287,7 +283,7 @@ def convert_dict_to_backend(
             # convert the data to the desired backend.
             output_dict[key] = tensor_type_conversions[data_type](value)
         # -- nested dictionaries
-        elif isinstance(data[key], dict):
+        elif isinstance(value, dict):
             output_dict[key] = convert_dict_to_backend(value, backend=backend, array_types=array_types)
         # -- everything else
         else:
@@ -299,8 +295,8 @@ def convert_dict_to_backend(
 def update_dict(orig_dict: dict, new_dict: collections.abc.Mapping) -> dict:
     """Updates existing dictionary with values from a new dictionary.
 
-    This function mimics the dict.update() function. However, it works for
-    nested dictionaries as well.
+    This function mimics dict.update() and recursively merges nested mappings.
+    A mapping replaces an existing non-mapping value.
 
     Args:
         orig_dict: The original dictionary to insert items to.
@@ -311,7 +307,10 @@ def update_dict(orig_dict: dict, new_dict: collections.abc.Mapping) -> dict:
     """
     for keyname, value in new_dict.items():
         if isinstance(value, collections.abc.Mapping):
-            orig_dict[keyname] = update_dict(orig_dict.get(keyname, {}), value)
+            current = orig_dict.get(keyname)
+            if not isinstance(current, collections.abc.MutableMapping):
+                current = dict(current) if isinstance(current, collections.abc.Mapping) else {}
+            orig_dict[keyname] = update_dict(current, value)
         else:
             orig_dict[keyname] = value
     return orig_dict
@@ -330,6 +329,8 @@ def replace_slices_with_strings(data: dict) -> dict:
         return {k: replace_slices_with_strings(v) for k, v in data.items()}
     elif isinstance(data, list):
         return [replace_slices_with_strings(v) for v in data]
+    elif type(data) is tuple:
+        return tuple(replace_slices_with_strings(v) for v in data)
     elif isinstance(data, slice):
         return f"slice({data.start},{data.stop},{data.step})"
     else:
@@ -349,6 +350,8 @@ def replace_strings_with_slices(data: dict) -> dict:
         return {k: replace_strings_with_slices(v) for k, v in data.items()}
     elif isinstance(data, list):
         return [replace_strings_with_slices(v) for v in data]
+    elif type(data) is tuple:
+        return tuple(replace_strings_with_slices(v) for v in data)
     elif isinstance(data, str) and data.startswith("slice("):
         return string_to_slice(data)
     else:
@@ -371,3 +374,23 @@ def print_dict(val, nesting: int = -4, start: bool = True):
             print(callable_to_string(val))
         else:
             print(val)
+
+
+def _update_mapping_member(obj: Any, data: Mapping[str, Any], _ns: str) -> Any:
+    """Update a member from a mapping and return it; frozen dataclasses are rebuilt instead of mutated."""
+    # class_to_dict tags a callable instance with its type, which must still be the instance's.
+    if "_type" in data and callable(obj) and not hasattr(obj, "__name__"):
+        if data["_type"] != callable_to_string(type(obj)):
+            raise ValueError(
+                f"[Config]: Incorrect _type under namespace: {_ns}. Expected:"
+                f" {callable_to_string(type(obj))}, Received: {data['_type']}."
+            )
+        data = {name: item for name, item in data.items() if name != "_type"}
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type) and obj.__dataclass_params__.frozen:
+        members = {field.name: getattr(obj, field.name) for field in dataclasses.fields(obj) if field.init}
+        # the original may be shared, so update copies of the members being changed
+        members |= copy.deepcopy({name: member for name, member in members.items() if name in data})
+        update_class_from_dict(members, data, _ns=_ns)
+        return dataclasses.replace(obj, **members)
+    update_class_from_dict(obj, data, _ns=_ns)
+    return obj

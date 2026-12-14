@@ -9,15 +9,16 @@ from typing import TYPE_CHECKING
 
 import warp as wp
 
-from isaaclab.utils.warp import ProxyArray
-from isaaclab.utils.warp import kernels as warp_kernels
-
+from ...utils.warp import ProxyArray
+from ...utils.warp import kernels as warp_kernels
 from . import kernels as ray_caster_kernels
 from .base_multi_mesh_ray_caster import BaseMultiMeshRayCaster
 from .base_ray_caster_camera import BaseRayCasterCamera
 from .multi_mesh_ray_caster_camera_data import MultiMeshRayCasterCameraData
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .multi_mesh_ray_caster_camera_cfg import MultiMeshRayCasterCameraCfg
 
 
@@ -41,18 +42,19 @@ class BaseMultiMeshRayCasterCamera(BaseRayCasterCamera, BaseMultiMeshRayCaster):
     cfg: MultiMeshRayCasterCameraCfg
     """The configuration parameters."""
 
-    def __init__(self, cfg: MultiMeshRayCasterCameraCfg):
+    def __init__(self, cfg: MultiMeshRayCasterCameraCfg, sim: SimulationContext):
         """Initializes the camera object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
 
         Raises:
             ValueError: If the provided data types are not supported by the ray-caster camera.
         """
         self._check_supported_data_types(cfg)
         # initialize base class
-        BaseMultiMeshRayCaster.__init__(self, cfg)
+        BaseMultiMeshRayCaster.__init__(self, cfg, sim)
         # create empty variables for storing output data
         self._data = MultiMeshRayCasterCameraData()
 
@@ -181,12 +183,10 @@ class BaseMultiMeshRayCasterCamera(BaseRayCasterCamera, BaseMultiMeshRayCaster):
             device=self._device,
         )
 
-        n_meshes = self._mesh_ids_wp.shape[1]
-
         # Ray-cast against all meshes; closest hit wins via atomic_min on ray_distance.
         wp.launch(
             warp_kernels.raycast_dynamic_meshes_kernel,
-            dim=(n_meshes, self._num_envs, self.num_rays),
+            dim=(self._mesh_ids_wp.shape[1], self._num_envs, self.num_rays),
             inputs=[
                 env_mask,
                 self._mesh_ids_wp,
@@ -201,7 +201,7 @@ class BaseMultiMeshRayCasterCamera(BaseRayCasterCamera, BaseMultiMeshRayCaster):
                 self._mesh_orientations_w,
                 float(ray_caster_kernels.CAMERA_RAYCAST_MAX_DIST),
                 int(return_normal),
-                int(False),
+                int(False),  # return_face_id
                 int(self.cfg.update_mesh_ids),
             ],
             device=self._device,

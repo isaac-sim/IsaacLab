@@ -3,7 +3,8 @@
 Training a Reach Policy for Real Robot Deployment
 =================================================
 
-This tutorial walks you through training an end-effector pose tracking (reach) reinforcement learning (RL) policy that transfers from simulation to a real robot. By the end of this guide, you will have a trained policy capable of controlling a robot arm to reach arbitrary target end-effector poses within its workspace.
+Train an end-effector pose-tracking policy for a robot arm. The policy learns to
+reach targets sampled within the workspace; the deployment steps use Isaac ROS.
 
 **Supported Robots:**
 
@@ -12,7 +13,7 @@ This tutorial walks you through training an end-effector pose tracking (reach) r
 
 **Scope of This Tutorial:**
 
-This tutorial focuses on the **training** portion of the sim-to-real workflow. For deployment on real hardware, including robot interface setup and ROS inference node configuration, refer to the `Isaac ROS Documentation <https://nvidia-isaac-ros.github.io/reference_workflows/isaac_for_manipulation/index.html>`_.
+This tutorial focuses on the **training** portion of the sim-to-real workflow. For deployment on real hardware, including robot interface setup and ROS inference node configuration, refer to the `Isaac ROS Documentation <https://nvidia-isaac-ros.github.io/v/release-4.6/reference_workflows/isaac_for_manipulation/index.html>`_.
 
 **Prerequisites:**
 
@@ -85,15 +86,7 @@ The policy receives only proprioceptive observations, which are reliably availab
         pose_command = ObsTerm(func=mdp.generated_commands, params={"command_name": "ee_pose"})
 
         def __post_init__(self):
- Load from a specific run folder
- Load from a specific run folder
-          uv run isaaclab play --rl_library rsl_rl \
-              --task IsaacContrib-Deploy-Reach-UR10e \
-
-uv run isaaclab play --rl_library rsl_rl \
-              --task IsaacContrib-Deploy-Reach-UR10e \
-
-  self.enable_corruption = True
+            self.enable_corruption = True
             self.concatenate_terms = True
 
 .. note::
@@ -436,16 +429,7 @@ Before starting full training, launch a quick visualization run to verify the en
                   uv run isaaclab train --rl_library rsl_rl \
                       --task IsaacContrib-Deploy-Reach-UR10e-ROS-Inference \
                       --num_envs 4 \
-                      --visualizer kit
-
-           .. tab-item:: isaaclab.sh / isaaclab.bat
-
-              .. code-block:: bash
-
-                  ./isaaclab.sh train --rl_library rsl_rl \
-                      --task IsaacContrib-Deploy-Reach-UR10e-ROS-Inference \
-                      --num_envs 4 \
-                      --visualizer kit
+                      --visualizer newton
 
     .. tab-item:: Flexiv Rizon 4s
 
@@ -458,18 +442,9 @@ Before starting full training, launch a quick visualization run to verify the en
                   uv run isaaclab train --rl_library rsl_rl \
                       --task IsaacContrib-Deploy-Reach-Rizon4s-ROS-Inference \
                       --num_envs 4 \
-                      --visualizer kit
+                      --visualizer newton
 
-           .. tab-item:: isaaclab.sh / isaaclab.bat
-
-              .. code-block:: bash
-
-                  ./isaaclab.sh train --rl_library rsl_rl \
-                      --task IsaacContrib-Deploy-Reach-Rizon4s-ROS-Inference \
-                      --num_envs 4 \
-                      --visualizer kit
-
-This opens the Isaac Sim viewer where you can observe the training in real-time.
+This opens the Newton visualizer where you can observe the training in real-time.
 
 .. figure:: ../../_static/policy_deployment/04_reach/reach_train.png
     :align: center
@@ -508,15 +483,6 @@ Launch full training with many parallel environments in headless mode:
                       --num_envs 4096 \
                       --video --video_length 720 --video_interval 72000
 
-           .. tab-item:: isaaclab.sh / isaaclab.bat
-
-              .. code-block:: bash
-
-                  ./isaaclab.sh train --rl_library rsl_rl \
-                      --task IsaacContrib-Deploy-Reach-UR10e-ROS-Inference \
-                      --num_envs 4096 \
-                      --video --video_length 720 --video_interval 72000
-
     .. tab-item:: Flexiv Rizon 4s
 
         .. tab-set::
@@ -526,15 +492,6 @@ Launch full training with many parallel environments in headless mode:
               .. code-block:: bash
 
                   uv run --extra video isaaclab train --rl_library rsl_rl \
-                      --task IsaacContrib-Deploy-Reach-Rizon4s-ROS-Inference \
-                      --num_envs 4096 \
-                      --video --video_length 720 --video_interval 72000
-
-           .. tab-item:: isaaclab.sh / isaaclab.bat
-
-              .. code-block:: bash
-
-                  ./isaaclab.sh train --rl_library rsl_rl \
                       --task IsaacContrib-Deploy-Reach-Rizon4s-ROS-Inference \
                       --num_envs 4096 \
                       --video --video_length 720 --video_interval 72000
@@ -604,12 +561,6 @@ Use TensorBoard to monitor training metrics:
 
                   uv run python -m tensorboard.main --logdir logs/rsl_rl/reach_ur10e
 
-           .. tab-item:: isaaclab.sh / isaaclab.bat
-
-              .. code-block:: bash
-
-                  ./isaaclab.sh -p -m tensorboard.main --logdir logs/rsl_rl/reach_ur10e
-
     .. tab-item:: Flexiv Rizon 4s
 
         .. tab-set::
@@ -619,12 +570,6 @@ Use TensorBoard to monitor training metrics:
               .. code-block:: bash
 
                   uv run python -m tensorboard.main --logdir logs/rsl_rl/reach_rizon4s
-
-           .. tab-item:: isaaclab.sh / isaaclab.bat
-
-              .. code-block:: bash
-
-                  ./isaaclab.sh -p -m tensorboard.main --logdir logs/rsl_rl/reach_rizon4s
 
 Replace the log directory path with your actual training log location if different.
 
@@ -662,16 +607,7 @@ better visualization:
                   uv run isaaclab play --rl_library rsl_rl \
                       --task IsaacContrib-Deploy-Reach-UR10e \
                       --num_envs 50 \
-                      --visualizer kit
-
-           .. tab-item:: isaaclab.sh / isaaclab.bat
-
-              .. code-block:: bash
-
-                  ./isaaclab.sh play --rl_library rsl_rl \
-                      --task IsaacContrib-Deploy-Reach-UR10e \
-                      --num_envs 50 \
-                      --visualizer kit
+                      --visualizer newton
 
     .. tab-item:: Flexiv Rizon 4s
 
@@ -684,16 +620,7 @@ better visualization:
                   uv run isaaclab play --rl_library rsl_rl \
                       --task IsaacContrib-Deploy-Reach-Rizon4s \
                       --num_envs 50 \
-                      --visualizer kit
-
-           .. tab-item:: isaaclab.sh / isaaclab.bat
-
-              .. code-block:: bash
-
-                  ./isaaclab.sh play --rl_library rsl_rl \
-                      --task IsaacContrib-Deploy-Reach-Rizon4s \
-                      --num_envs 50 \
-                      --visualizer kit
+                      --visualizer newton
 
 **Checkpoint Loading:**
 
@@ -715,16 +642,6 @@ To load a specific checkpoint, use these arguments:
               --checkpoint /path/to/model_1500.pt
 
 
-   .. tab-item:: isaaclab.sh / isaaclab.bat
-
-      .. code-block:: bash
-
-          # Load a specific checkpoint file
-          ./isaaclab.sh play --rl_library rsl_rl \
-              --task IsaacContrib-Deploy-Reach-UR10e \
-              --checkpoint /path/to/model_1500.pt
-
-
 Step 5: Deploy on Real Robot
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -735,7 +652,7 @@ Once satisfied with the trained policy, deploy it on real hardware using the Isa
 
 No additional export step is required.
 
-For detailed deployment instructions, see the `Isaac ROS Documentation <https://nvidia-isaac-ros.github.io/reference_workflows/isaac_for_manipulation/index.html>`_.
+For detailed deployment instructions, see the `Isaac ROS Documentation <https://nvidia-isaac-ros.github.io/v/release-4.6/reference_workflows/isaac_for_manipulation/index.html>`_.
 
 
 Troubleshooting
@@ -786,6 +703,6 @@ Further Resources
 
 - `IndustReal: Transferring Contact-Rich Assembly Tasks from Simulation to Reality <https://arxiv.org/abs/2305.17110>`_
 - `FORGE: Force-Guided Exploration for Robust Contact-Rich Manipulation under Uncertainty <https://arxiv.org/abs/2408.04587>`_
-- `Isaac ROS Manipulation Documentation <https://nvidia-isaac-ros.github.io/reference_workflows/isaac_for_manipulation/index.html>`_
+- `Isaac ROS Manipulation Documentation <https://nvidia-isaac-ros.github.io/v/release-4.6/reference_workflows/isaac_for_manipulation/index.html>`_
 - Gear Assembly Sim-to-Real Tutorial: :ref:`walkthrough_sim_to_real`
 - RL Training Tutorial: :ref:`tutorial-run-rl-training`

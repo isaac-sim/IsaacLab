@@ -38,10 +38,6 @@ class _TestAsset(AssetBase):
 def _make_asset() -> _TestAsset:
     asset = object.__new__(_TestAsset)
     asset._device = "cpu"
-    asset._initialize_handle = None
-    asset._invalidate_initialize_handle = None
-    asset._prim_deletion_handle = None
-    asset._debug_vis_handle = None
     return asset
 
 
@@ -113,20 +109,6 @@ def test_clear_releases_cached_entries():
     assert first is not second
     assert first.warp is not second.warp
     assert first.warp.ptr != second.warp.ptr
-
-
-def test_legacy_list_mode_is_default():
-    asset = _make_asset()
-
-    implicit = asset._resolve_finder_indices(
-        [2, 5],
-        domain="joint",
-        legacy_type="list",
-    )
-    explicit = _find(asset, [2, 5], as_proxy=False)
-
-    assert implicit == explicit == [2, 5]
-    assert implicit is not explicit
 
 
 def test_legacy_tensor_mode_is_int32_on_asset_device():

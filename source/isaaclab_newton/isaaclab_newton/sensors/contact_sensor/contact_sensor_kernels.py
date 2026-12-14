@@ -19,7 +19,6 @@ def copy_from_newton_kernel(
     newton_force_matrix: wp.array2d(dtype=wp.vec3f),  # (n_envs * n_sensors, n_filter_objects) or None
     newton_force_matrix_friction: wp.array2d(dtype=wp.vec3f),  # (n_envs * n_sensors, n_filter_objects) or None
     newton_position_matrix: wp.array2d(dtype=wp.vec3f),  # (n_envs * n_sensors, n_filter_objects) or None
-    timestamp: wp.array(dtype=wp.float32),
     # outputs
     net_force: wp.array2d(dtype=wp.vec3f),  # (n_envs, n_sensors) total
     net_normal_force: wp.array2d(dtype=wp.vec3f),  # (n_envs, n_sensors)
@@ -40,12 +39,6 @@ def copy_from_newton_kernel(
         if not env_mask[env]:
             return
 
-    # Skip envs that have not been stepped since their last reset: Newton's contact buffer
-    # still holds pre-reset values, so reading it now would inject stale data (#4970).
-    if timestamp[env] == 0.0:
-        return
-
-    # Copy aggregate forces (column 0) - only thread with f_idx == 0 does this.
     src_idx = env * num_sensors + sensor
     if f_idx == 0:
         total = newton_total_force[src_idx]
@@ -171,8 +164,7 @@ def update_contact_sensor_kernel(
     normal_force_matrix: wp.array3d(dtype=wp.vec3f),
     net_friction_forces: wp.array2d(dtype=wp.vec3f),
     friction_force_matrix: wp.array3d(dtype=wp.vec3f),
-    timestamp: wp.array(dtype=wp.float32),
-    timestamp_last_update: wp.array(dtype=wp.float32),
+    elapsed_since_update: wp.array(dtype=wp.float64),
     # in-out
     net_forces_history: wp.array3d(dtype=wp.vec3f),
     force_matrix_history: wp.array4d(dtype=wp.vec3f),
@@ -188,13 +180,31 @@ def update_contact_sensor_kernel(
 ):
     """Update the contact sensor data (history and air/contact time tracking).
 
-    Launch with dim=(num_envs, num_sensors).
+    Launch with dim=(num_envs, num_sensors, max(num_filter_objects, 1)) for coalescing: each thread rolls the
+    force-matrix histories of its filter object, and the first one of each sensor rolls the rest.
     """
-    env, sensor = wp.tid()
+    env, sensor, f = wp.tid()
 
     if env_mask:
         if not env_mask[env]:
             return
+
+    if f < num_filter_objects:
+        if force_matrix_history:
+            for i in range(history_length - 1, 0, -1):
+                force_matrix_history[env, i, sensor, f] = force_matrix_history[env, i - 1, sensor, f]
+            force_matrix_history[env, 0, sensor, f] = force_matrix[env, sensor, f]
+        if normal_force_matrix_history:
+            for i in range(history_length - 1, 0, -1):
+                normal_force_matrix_history[env, i, sensor, f] = normal_force_matrix_history[env, i - 1, sensor, f]
+            normal_force_matrix_history[env, 0, sensor, f] = normal_force_matrix[env, sensor, f]
+        if friction_force_matrix_history:
+            for i in range(history_length - 1, 0, -1):
+                friction_force_matrix_history[env, i, sensor, f] = friction_force_matrix_history[env, i - 1, sensor, f]
+            friction_force_matrix_history[env, 0, sensor, f] = friction_force_matrix[env, sensor, f]
+
+    if f > 0:
+        return
 
     # Update total-force history
     if net_forces_history:
@@ -202,23 +212,11 @@ def update_contact_sensor_kernel(
             net_forces_history[env, i, sensor] = net_forces_history[env, i - 1, sensor]
         net_forces_history[env, 0, sensor] = net_forces[env, sensor]
 
-    if force_matrix_history:
-        for f in range(num_filter_objects):
-            for i in range(history_length - 1, 0, -1):
-                force_matrix_history[env, i, sensor, f] = force_matrix_history[env, i - 1, sensor, f]
-            force_matrix_history[env, 0, sensor, f] = force_matrix[env, sensor, f]
-
     # Update normal-force history
     if net_normal_forces_history:
         for i in range(history_length - 1, 0, -1):
             net_normal_forces_history[env, i, sensor] = net_normal_forces_history[env, i - 1, sensor]
         net_normal_forces_history[env, 0, sensor] = net_normal_forces[env, sensor]
-
-    if normal_force_matrix_history:
-        for f in range(num_filter_objects):
-            for i in range(history_length - 1, 0, -1):
-                normal_force_matrix_history[env, i, sensor, f] = normal_force_matrix_history[env, i - 1, sensor, f]
-            normal_force_matrix_history[env, 0, sensor, f] = normal_force_matrix[env, sensor, f]
 
     # Update friction-force history
     if net_friction_forces_history:
@@ -226,15 +224,9 @@ def update_contact_sensor_kernel(
             net_friction_forces_history[env, i, sensor] = net_friction_forces_history[env, i - 1, sensor]
         net_friction_forces_history[env, 0, sensor] = net_friction_forces[env, sensor]
 
-    if friction_force_matrix_history:
-        for f in range(num_filter_objects):
-            for i in range(history_length - 1, 0, -1):
-                friction_force_matrix_history[env, i, sensor, f] = friction_force_matrix_history[env, i - 1, sensor, f]
-            friction_force_matrix_history[env, 0, sensor, f] = friction_force_matrix[env, sensor, f]
-
     # Update air/contact time tracking from normal force magnitude.
     if current_air_time:
-        elapsed_time = timestamp[env] - timestamp_last_update[env]
+        elapsed_time = wp.float32(elapsed_since_update[env])
         in_contact = wp.length_sq(net_normal_forces[env, sensor]) > contact_force_threshold * contact_force_threshold
 
         cat = current_air_time[env, sensor]

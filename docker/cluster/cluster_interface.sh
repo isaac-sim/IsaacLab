@@ -16,9 +16,9 @@ SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 #==
 # Functions
 #==
-# Function to display warnings in red
+# Display warnings without terminal escape codes.
 display_warning() {
-    echo -e "\033[31mWARNING: $1\033[0m"
+    printf 'WARNING: %s\n' "$1"
 }
 
 # Helper function to compare version numbers
@@ -48,7 +48,7 @@ check_docker_version() {
 
     # Else, display a warning for non-tested versions
     else
-        display_warning "Docker version ${docker_version} and Apptainer version ${apptainer_version} are non-tested versions. There could be issues, please try to update them. More info: https://isaac-sim.github.io/IsaacLab/source/deployment/cluster.html"
+        display_warning "Docker version ${docker_version} and Apptainer version ${apptainer_version} are non-tested versions. There could be issues, please try to update them. More info: https://isaac-sim.github.io/IsaacLab/source/workflows/docker/cluster.html"
     fi
 }
 

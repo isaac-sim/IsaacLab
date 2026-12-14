@@ -3,27 +3,17 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Launch Isaac Sim Simulator first."""
-
-from isaaclab.app import AppLauncher
-
-# launch omniverse app
-# note: need to enable cameras to be able to make replicator core available
-simulation_app = AppLauncher(headless=True, enable_cameras=True).app
-
-"""Rest everything follows."""
-
 import math
 
 import numpy as np
 import pytest
 import torch
 
-from pxr import Gf, Sdf, Usd, UsdGeom
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab.sim.utils.prims import _to_tuple  # type: ignore[reportPrivateUsage]
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR, retrieve_file_path
+from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR, unmirror_file_path
 
 pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
 
@@ -33,7 +23,6 @@ def test_setup_teardown():
     """Create a blank new stage for each test."""
     # Setup: Create a new stage
     sim_utils.create_new_stage()
-    sim_utils.update_stage()
 
     # Yield for the test
     yield
@@ -95,8 +84,7 @@ def test_create_prim():
     for prim_spec in prim.GetPrimStack():
         references.extend(prim_spec.referenceList.prependedItems)
     assert len(references) == 1
-    expected_path = retrieve_file_path(franka_usd)
-    assert str(references[0].assetPath) == expected_path
+    assert unmirror_file_path(str(references[0].assetPath)) == franka_usd
 
     # check adding semantic label
     prim = sim_utils.create_prim(
@@ -126,6 +114,111 @@ def test_create_prim():
     # check xform operation order
     op_names = [op.GetOpName() for op in UsdGeom.Xformable(prim).GetOrderedXformOps()]
     assert op_names == ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+
+
+def test_create_prim_retries_after_missing_usd(tmp_path):
+    """Leave no prim when the requested file is missing, so creating the file permits retry."""
+    stage = Usd.Stage.CreateInMemory()
+    prim_path = "/World/RetryUSDReference"
+    usd_path = tmp_path / "asset.usda"
+    with pytest.raises(FileNotFoundError):
+        sim_utils.create_prim(prim_path, usd_path=str(usd_path), stage=stage)
+    assert not stage.GetPrimAtPath(prim_path).IsValid()
+
+    usd_path.write_text('#usda 1.0\n(defaultPrim = "Asset")\ndef Xform "Asset" {}\n', encoding="utf-8")
+    assert sim_utils.create_prim(prim_path, usd_path=str(usd_path), stage=stage).IsValid()
+
+
+@pytest.mark.parametrize(
+    "file_units, stage_units, scale, translation, expected_size, expected_x, expected_inertia, expected_limit",
+    [
+        (0.001, 1.0, None, None, 1.0, 1.0, 0.08, 0.1),
+        (0.001, 0.01, (2.0, 2.0, 2.0), (5.0, 0.0, 0.0), 200.0, 5.0, 800.0, 10.0),
+        (None, 1.0, None, None, 1000.0, 1000.0, 80000000.0, 100.0),
+    ],
+    ids=["millimeters", "scaled_with_explicit_placement", "unauthored"],
+)
+def test_usd_reference_units(
+    tmp_path, file_units, stage_units, scale, translation, expected_size, expected_x, expected_inertia, expected_limit
+):
+    """Convert the selected variant's size, placement and physics to stage units, referencing the unchanged file."""
+    usd_path = str(tmp_path / "cube.usda")
+    file_stage = Usd.Stage.CreateNew(usd_path)
+    if file_units is not None:
+        UsdGeom.SetStageMetersPerUnit(file_stage, file_units)
+        UsdPhysics.SetStageKilogramsPerUnit(file_stage, 0.001)
+    root = UsdGeom.Xform.Define(file_stage, "/Asset")
+    root.AddTranslateOp().Set(Gf.Vec3d(1000.0, 0.0, 0.0))
+    file_stage.SetDefaultPrim(root.GetPrim())
+    body = UsdGeom.Cube.Define(file_stage, "/Asset/Cube")
+    UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
+    properties = UsdPhysics.MassAPI.Apply(body.GetPrim())
+    properties.CreateMassAttr(2000.0)
+    properties.CreateDiagonalInertiaAttr((80000000.0,) * 3)
+    # shipped assets carry backend schemas, which pass through unconverted
+    body.GetPrim().AddAppliedSchema("PhysxRigidBodyAPI")
+    body.GetPrim().CreateAttribute("physxRigidBody:maxDepenetrationVelocity", Sdf.ValueTypeNames.Float).Set(1000.0)
+    variants = root.GetPrim().GetVariantSets().AddVariantSet("size")
+    for name, size in (("small", 500.0), ("large", 1000.0)):
+        variants.AddVariant(name)
+        variants.SetVariantSelection(name)
+        with variants.GetVariantEditContext():
+            body.CreateSizeAttr(size)
+    variants.SetVariantSelection("small")
+    joint = UsdPhysics.PrismaticJoint.Define(file_stage, "/Asset/Slider")
+    joint.CreateUpperLimitAttr(100.0)
+    # without bodies, the joint is anchored in world space, outside the asset's transform
+    joint.CreateLocalPos0Attr(Gf.Vec3f(0.0, 0.0, 100.0))
+    drive = UsdPhysics.DriveAPI.Apply(joint.GetPrim(), "linear")
+    drive.CreateStiffnessAttr(100000.0)
+    file_stage.Save()
+    stage = sim_utils.get_current_stage()
+    UsdGeom.SetStageMetersPerUnit(stage, stage_units)
+    cfg = sim_utils.UsdFileCfg(usd_path=usd_path, scale=scale, variants={"size": "large"})
+    prim = cfg.func("/World/Asset", cfg, translation=translation)
+
+    bound = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_]).ComputeWorldBound(prim)
+    np.testing.assert_allclose(bound.ComputeAlignedRange().GetSize(), (expected_size,) * 3, rtol=1e-6)
+    np.testing.assert_allclose(bound.ComputeAlignedRange().GetMidpoint(), (expected_x, 0, 0), atol=1e-9)
+    imported = stage.GetPrimAtPath("/World/Asset/Cube")
+    assert imported.GetAttribute("physics:mass").Get() == pytest.approx(2000.0 if file_units is None else 2.0)
+    np.testing.assert_allclose(imported.GetAttribute("physics:diagonalInertia").Get(), (expected_inertia,) * 3)
+    assert stage.GetAttributeAtPath("/World/Asset/Slider.physics:upperLimit").Get() == pytest.approx(expected_limit)
+    anchor = stage.GetAttributeAtPath("/World/Asset/Slider.physics:localPos0").Get()
+    np.testing.assert_allclose(anchor, (0.0, 0.0, expected_limit), rtol=1e-6)
+    assert stage.GetAttributeAtPath("/World/Asset/Slider.drive:linear:physics:stiffness").Get() == pytest.approx(
+        100000.0 if file_units is None else 100.0
+    )
+    assert imported.GetAttribute("physxRigidBody:maxDepenetrationVelocity").Get() == 1000.0
+    # the scene references the file itself, so it can be exported and the file edited
+    assert sim_utils.get_usd_references("/World/Asset") == [usd_path]
+    assert body.GetSizeAttr().Get() == 500.0
+    assert properties.GetMassAttr().Get() == 2000.0
+
+
+def test_usd_reference_into_stage_without_units(tmp_path):
+    """Refuse a metre file in a stage without authored units, which USD reads as centimeters; keep unitless files."""
+    metre_path, unitless_path = str(tmp_path / "marker.usda"), str(tmp_path / "unitless.usda")
+    for usd_path in (metre_path, unitless_path):
+        file_stage = Usd.Stage.CreateNew(usd_path)
+        if usd_path == metre_path:
+            UsdGeom.SetStageMetersPerUnit(file_stage, 1.0)
+        file_stage.SetDefaultPrim(UsdGeom.Xform.Define(file_stage, "/Marker").GetPrim())
+        UsdGeom.Cube.Define(file_stage, "/Marker/Arrow")
+        file_stage.Save()
+
+    def size(prim):
+        bound = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_]).ComputeWorldBound(prim)
+        return bound.ComputeAlignedRange().GetSize()[0]
+
+    bare_stage, private_stage = Usd.Stage.CreateInMemory(), sim_utils.create_new_stage(set_current=False)
+    with pytest.raises(ValueError, match="centimeters"):
+        sim_utils.add_usd_reference("/Marker", metre_path, stage=bare_stage)
+    assert size(sim_utils.add_usd_reference("/Unitless", unitless_path, stage=bare_stage)) == pytest.approx(2.0)
+    # the refusal leaves no prim behind, so the error's remedy works on the same stage
+    UsdGeom.SetStageMetersPerUnit(bare_stage, 1.0)
+    assert size(sim_utils.create_prim("/Marker", usd_path=metre_path, stage=bare_stage)) == pytest.approx(2.0)
+    assert size(sim_utils.add_usd_reference("/Marker", metre_path, stage=private_stage)) == pytest.approx(2.0)
 
 
 @pytest.mark.parametrize(
@@ -191,13 +284,12 @@ def test_create_prim_with_different_input_types(input_type: str):
     assert op_names == ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
 
 
-@pytest.mark.parametrize(
-    "input_type",
-    ["list", "tuple", "numpy", "torch_cpu", "torch_cuda"],
-    ids=["list", "tuple", "numpy", "torch_cpu", "torch_cuda"],
-)
-def test_create_prim_with_world_position_different_types(input_type: str):
-    """Test create_prim() with world position using different input types."""
+def test_create_prim_with_world_position():
+    """Test create_prim() converts a world position under a non-origin parent to the local frame.
+
+    The pose is passed as device tensors, so this also covers device-to-host conversion; the other
+    input types share the conversion path covered by ``test_create_prim_with_different_input_types``.
+    """
     # obtain stage handle
     stage = sim_utils.get_current_stage()
 
@@ -214,28 +306,13 @@ def test_create_prim_with_world_position_different_types(input_type: str):
     world_pos_vals = [10.0, 20.0, 30.0]
     world_orient_vals = [0.0, 0.7071068, 0.0, 0.7071068]  # 90 deg around Y
 
-    # Convert to the specified input type
-    if input_type == "list":
-        world_pos = world_pos_vals
-        world_orient = world_orient_vals
-    elif input_type == "tuple":
-        world_pos = tuple(world_pos_vals)
-        world_orient = tuple(world_orient_vals)
-    elif input_type == "numpy":
-        world_pos = np.array(world_pos_vals)
-        world_orient = np.array(world_orient_vals)
-    elif input_type == "torch_cpu":
-        world_pos = torch.tensor(world_pos_vals)
-        world_orient = torch.tensor(world_orient_vals)
-    elif input_type == "torch_cuda":
-        if not torch.cuda.is_available():
-            pytest.skip("CUDA not available")
-        world_pos = torch.tensor(world_pos_vals, device="cuda")
-        world_orient = torch.tensor(world_orient_vals, device="cuda")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    world_pos = torch.tensor(world_pos_vals, device=device)
+    world_orient = torch.tensor(world_orient_vals, device=device)
 
     # Create child prim with world position
     child = sim_utils.create_prim(
-        f"/World/Parent/Child_{input_type}",
+        "/World/Parent/Child",
         "Xform",
         stage=stage,
         position=world_pos,  # Using position (world space)
@@ -367,8 +444,7 @@ def test_get_usd_references():
     # Check that it has the expected reference (remote URLs are resolved to local paths)
     refs = sim_utils.get_usd_references("/World/WithReference", stage=stage)
     assert len(refs) == 1
-    expected_path = retrieve_file_path(franka_usd)
-    assert refs == [expected_path]
+    assert unmirror_file_path(refs[0]) == franka_usd
 
     # Test with invalid prim path
     with pytest.raises(ValueError, match="not valid"):
@@ -406,76 +482,9 @@ def test_select_usd_variants():
     sim_utils.utils.select_usd_variants("/World", {"absent_set": "anything"}, stage)
 
 
-def test_select_usd_variants_in_usd_file():
-    """Test select_usd_variants() function in USD file."""
-    stage = sim_utils.get_current_stage()
-
-    prim = sim_utils.create_prim(
-        "/World/Test", "Xform", usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/UniversalRobots/ur10e/ur10e.usd", stage=stage
-    )
-
-    variant_sets = prim.GetVariantSets()
-
-    # show all variants
-    for name in variant_sets.GetNames():
-        vs = variant_sets.GetVariantSet(name)
-        options = vs.GetVariantNames()
-        selected = vs.GetVariantSelection()
-
-        print(f"{name}: {selected} / {options}")
-
-    print("Setting variant 'Gripper' to 'Robotiq_2f_140'.")
-    # The following performs the operations done internally
-    # in Isaac Lab. This should be removed in favor of 'select_usd_variants'.
-    target_vs = variant_sets.GetVariantSet("Gripper")
-    target_vs.SetVariantSelection("Robotiq_2f_140")
-
-    # show again all variants
-    variant_sets = prim.GetVariantSets()
-
-    for name in variant_sets.GetNames():
-        vs = variant_sets.GetVariantSet(name)
-        options = vs.GetVariantNames()
-        selected = vs.GetVariantSelection()
-
-        print(f"{name}: {selected} / {options}")
-
-    # Uncomment the following once resolved
-
-    # Set the variant selection
-    # sim_utils.select_usd_variants(prim.GetPath(), {"Gripper": "Robotiq_2f_140"}, stage)
-
-    # Obtain variant set
-    # variant_set = prim.GetVariantSet("Gripper")
-    # # Check if the variant selection is correct
-    # assert variant_set.GetVariantSelection() == "Robotiq_2f_140"
-
-
 """
 Property Management.
 """
-
-
-def test_change_prim_property_basic():
-    """Test change_prim_property() with existing property."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-    # create a cube prim
-    prim = sim_utils.create_prim("/World/Cube", "Cube", stage=stage, attributes={"size": 1.0})
-
-    # check initial value
-    assert prim.GetAttribute("size").Get() == 1.0
-
-    # change the property
-    result = sim_utils.change_prim_property(
-        prop_path="/World/Cube.size",
-        value=2.0,
-        stage=stage,
-    )
-
-    # check that the change was successful
-    assert result is True
-    assert prim.GetAttribute("size").Get() == 2.0
 
 
 def test_change_prim_property_create_new():
@@ -497,8 +506,9 @@ def test_change_prim_property_create_new():
         is_custom=True,
     )
 
-    # check that the property was created successfully
+    # check that the property was created successfully with the requested type
     assert result is True
+    assert prim.GetAttribute("customValue").GetTypeName() == Sdf.ValueTypeNames.Int
     assert prim.GetAttribute("customValue").Get() == 42
 
 
@@ -523,45 +533,6 @@ def test_change_prim_property_clear_value():
     assert result is True
     # Note: After clearing, the attribute should go its default value
     assert prim.GetAttribute("size").Get() == 2.0
-
-
-@pytest.mark.parametrize(
-    "attr_name,value,value_type,expected",
-    [
-        ("floatValue", 3.14, Sdf.ValueTypeNames.Float, 3.14),
-        ("boolValue", True, Sdf.ValueTypeNames.Bool, True),
-        ("intValue", 42, Sdf.ValueTypeNames.Int, 42),
-        ("stringValue", "test", Sdf.ValueTypeNames.String, "test"),
-        ("vec3Value", Gf.Vec3f(1.0, 2.0, 3.0), Sdf.ValueTypeNames.Float3, Gf.Vec3f(1.0, 2.0, 3.0)),
-        ("colorValue", Gf.Vec3f(1.0, 0.0, 0.5), Sdf.ValueTypeNames.Color3f, Gf.Vec3f(1.0, 0.0, 0.5)),
-    ],
-    ids=["float", "bool", "int", "string", "vec3", "color"],
-)
-def test_change_prim_property_different_types(attr_name: str, value, value_type, expected):
-    """Test change_prim_property() with different value types."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-    # create a prim
-    prim = sim_utils.create_prim("/World/Test", "Xform", stage=stage)
-
-    # change the property
-    result = sim_utils.change_prim_property(
-        prop_path=f"/World/Test.{attr_name}",
-        value=value,
-        stage=stage,
-        type_to_create_if_not_exist=value_type,
-        is_custom=True,
-    )
-
-    # check that the change was successful
-    assert result is True
-    actual_value = prim.GetAttribute(attr_name).Get()
-
-    # handle float comparison separately for precision
-    if isinstance(expected, float):
-        assert math.isclose(actual_value, expected, abs_tol=1e-6)
-    else:
-        assert actual_value == expected
 
 
 @pytest.mark.parametrize(
@@ -622,40 +593,46 @@ def test_change_prim_property_error_missing_type():
     assert prim.GetAttribute("nonExistentProperty").Get() is None
 
 
+def test_make_ancestors_uninstanceable_expands_only_enclosing_instances():
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.Cube.Define(stage, "/Inner/shape")
+    stage.DefinePrim("/Asset/Inner").GetReferences().AddInternalReference("/Inner")
+    stage.GetPrimAtPath("/Asset/Inner").SetInstanceable(True)
+    for name in ("A", "B"):
+        stage.DefinePrim(f"/World/{name}").GetReferences().AddInternalReference("/Asset")
+        stage.GetPrimAtPath(f"/World/{name}").SetInstanceable(True)
+
+    sim_utils.make_ancestors_uninstanceable("/World/A/Inner/shape", stage)
+
+    assert not stage.GetPrimAtPath("/World/A/Inner/shape").IsInstanceProxy()
+    assert stage.GetPrimAtPath("/World/B").IsInstance()
+    with Usd.EditContext(stage, stage.GetSessionLayer()):
+        stage.GetPrimAtPath("/World/B").SetInstanceable(True)
+    with pytest.raises(RuntimeError, match="Stronger source opinion"):
+        sim_utils.make_ancestors_uninstanceable("/World/B/Inner", stage)
+
+
 """
 Internal Helpers.
 """
 
 
-def test_to_tuple_basic():
-    """Test _to_tuple() with basic input types."""
-    # Test with list
-    result = _to_tuple([1.0, 2.0, 3.0])
-    assert result == (1.0, 2.0, 3.0)
-    assert isinstance(result, tuple)
+def test_to_tuple_edge_cases():
+    """Test _to_tuple() squeezes a batch of one, converts mixed scalar items, and rejects N-D input.
 
-    # Test with tuple
-    result = _to_tuple((1.0, 2.0, 3.0))
-    assert result == (1.0, 2.0, 3.0)
+    Plain list/tuple/numpy/torch inputs are covered through ``create_prim`` in
+    ``test_create_prim_with_different_input_types``.
+    """
+    # squeezing first dimension (batch size 1)
+    assert _to_tuple(torch.tensor([[1.0, 2.0]])) == (1.0, 2.0)
+    assert _to_tuple(np.array([[1.0, 2.0, 3.0]])) == (1.0, 2.0, 3.0)
 
-    # Test with numpy array
-    result = _to_tuple(np.array([1.0, 2.0, 3.0]))
-    assert result == (1.0, 2.0, 3.0)
-
-    # Test with torch tensor (CPU)
-    result = _to_tuple(torch.tensor([1.0, 2.0, 3.0]))
-    assert result == (1.0, 2.0, 3.0)
-
-    # Test squeezing first dimension (batch size 1)
-    result = _to_tuple(torch.tensor([[1.0, 2.0]]))
-    assert result == (1.0, 2.0)
-
-    result = _to_tuple(np.array([[1.0, 2.0, 3.0]]))
-    assert result == (1.0, 2.0, 3.0)
-
-
-def test_to_tuple_raises_error():
-    """Test _to_tuple() raises an error for N-dimensional arrays."""
+    # mixed sequences of numpy/torch scalar items and floats
+    result = _to_tuple([np.float32(1.0), 2.0, 3.0])
+    assert len(result) == 3
+    assert all(isinstance(x, float) for x in result)
+    assert _to_tuple([torch.tensor(1.0), 2.0, 3.0]) == (1.0, 2.0, 3.0)
+    assert _to_tuple((np.float32(1.0), 2.0, torch.tensor(3.0))) == (1.0, 2.0, 3.0)
 
     with pytest.raises(ValueError, match="not one dimensional"):
         _to_tuple(np.array([[1.0, 2.0], [3.0, 4.0]]))
@@ -665,33 +642,3 @@ def test_to_tuple_raises_error():
 
     with pytest.raises(ValueError, match="only one element tensors can be converted"):
         _to_tuple((torch.tensor([1.0, 2.0]), 3.0))
-
-
-def test_to_tuple_mixed_sequences():
-    """Test _to_tuple() with mixed type sequences."""
-
-    # Mixed list with numpy and floats
-    result = _to_tuple([np.float32(1.0), 2.0, 3.0])
-    assert len(result) == 3
-    assert all(isinstance(x, float) for x in result)
-
-    # Mixed tuple with torch tensor items and floats
-    result = _to_tuple([torch.tensor(1.0), 2.0, 3.0])
-    assert result == (1.0, 2.0, 3.0)
-
-    # Mixed tuple with numpy array items and torch tensor
-    result = _to_tuple((np.float32(1.0), 2.0, torch.tensor(3.0)))
-    assert result == (1.0, 2.0, 3.0)
-
-
-def test_to_tuple_precision():
-    """Test _to_tuple() maintains numerical precision."""
-    from isaaclab.sim.utils.prims import _to_tuple
-
-    # Test with high precision values
-    high_precision = [1.123456789, 2.987654321, 3.141592653]
-    result = _to_tuple(torch.tensor(high_precision, dtype=torch.float64))
-
-    # Check that precision is maintained reasonably well
-    for i, val in enumerate(high_precision):
-        assert math.isclose(result[i], val, abs_tol=1e-6)

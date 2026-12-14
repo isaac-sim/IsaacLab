@@ -8,8 +8,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import MISSING
 
-from isaaclab.sim.spawners.spawner_cfg import SpawnerCfg
-from isaaclab.utils.configclass import configclass
+from isaaclab.utils import configclass
+
+from ..spawner_cfg import SpawnerCfg
 
 
 @configclass
@@ -28,6 +29,9 @@ class PreviewSurfaceCfg(VisualMaterialCfg):
 
     diffuse_color: tuple[float, float, float] = (0.18, 0.18, 0.18)
     """The RGB diffusion color. This is the base color of the surface. Defaults to a dark gray."""
+    diffuse_color_primvar: str | None = None
+    """Primvar of the bound geometry that supplies the diffuse color instead of :attr:`diffuse_color`, such as
+    ``"displayColor"`` for a mesh's vertex colors. Defaults to None, which uses :attr:`diffuse_color`."""
     emissive_color: tuple[float, float, float] = (0.0, 0.0, 0.0)
     """The RGB emission component of the surface. Defaults to black."""
     roughness: float = 0.5
@@ -86,10 +90,22 @@ class PbrMdlCfg(MdlFileCfg):
 
     mdl_path: str = "OmniPBR.mdl"
     """Path to the OmniPBR material definition."""
-    diffuse_color_constant: tuple[float, float, float] = (0.18, 0.18, 0.18)
-    """Constant linear RGB albedo."""
+    diffuse_color_constant: tuple[float, float, float] | None = (0.18, 0.18, 0.18)
+    """Constant linear RGB albedo. None leaves the authored value unchanged."""
     reflection_roughness_constant: float | None = None
     """Constant surface roughness. The material default is used when None."""
+    metallic_constant: float | None = None
+    """Constant metallic weight in [0, 1]. None leaves the authored value unchanged."""
+    metallic_texture_influence: float | None = None
+    """Metallic texture weight in [0, 1]. Zero uses only the constant channel.
+
+    None leaves the authored value unchanged.
+    """
+    reflection_roughness_texture_influence: float | None = None
+    """Roughness texture weight in [0, 1]. Zero uses only the constant channel.
+
+    None leaves the authored value unchanged.
+    """
 
 
 @configclass
