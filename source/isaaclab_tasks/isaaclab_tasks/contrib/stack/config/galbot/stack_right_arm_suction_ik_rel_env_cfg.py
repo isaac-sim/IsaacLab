@@ -8,7 +8,7 @@
 from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg, NewtonArticulationCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import RigidObjectCfg, SurfaceGripperCfg
+from isaaclab.assets import SurfaceGripperCfg
 from isaaclab.controllers import DifferentialIKControllerCfg
 from isaaclab.devices.device_base import DevicesCfg
 from isaaclab.devices.keyboard import Se3KeyboardCfg
@@ -16,30 +16,16 @@ from isaaclab.devices.spacemouse import Se3SpaceMouseCfg
 from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg, SurfaceGripperBinaryActionCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_tasks.contrib.stack.stack_env_cfg import PhysicsCfg
-
+from ...stack_env_cfg import PhysicsCfg
 from .stack_joint_pos_env_cfg import GalbotLeftArmCubeStackEnvCfg
-
-
-def _cube_spawn_cfg(color: tuple[float, float, float]) -> sim_utils.CuboidCfg:
-    """Return the spawn config of a 4.7 cm, 20 g stacking cube."""
-    return sim_utils.CuboidCfg(
-        size=(0.047, 0.047, 0.047),
-        rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
-        mass_props=sim_utils.MassCfg(mass=0.02),
-        collision_props=sim_utils.UsdPhysicsCollisionCfg(),
-        physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0),
-        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=color),
-    )
 
 
 @configclass
 class IKRelGalbotRightArmSuctionCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
     """Galbot right-arm suction cube stacking with relative end-effector pose commands on Newton."""
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
-        # The surface gripper runs on Newton.
         physics = PhysicsCfg().newton_mjwarp
         self.sim.physics = replace(physics, num_substeps=4, solver_cfg=replace(physics.solver_cfg, ls_iterations=50))
 
@@ -72,24 +58,11 @@ class IKRelGalbotRightArmSuctionCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
         left, right = self.events.randomize_cube_positions.params["pose_range"]["y"]
         self.events.randomize_cube_positions.params["pose_range"]["y"] = (-right, -left)
 
-        # Set plain box cubes: Newton fits the block USDs' bounding-cube colliders as rotated boxes.
-        self.scene.cube_1 = RigidObjectCfg(
-            prim_path="{ENV_REGEX_NS}/Cube_1",
-            init_state=RigidObjectCfg.InitialStateCfg(pos=[0.4, 0.0, 0.0203], rot=[0, 0, 0, 1]),
-            spawn=_cube_spawn_cfg((0.0, 0.0, 1.0)),
-        )
-        self.scene.cube_2 = RigidObjectCfg(
-            prim_path="{ENV_REGEX_NS}/Cube_2",
-            init_state=RigidObjectCfg.InitialStateCfg(pos=[0.55, 0.05, 0.0203], rot=[0, 0, 0, 1]),
-            spawn=_cube_spawn_cfg((1.0, 0.0, 0.0)),
-        )
-        self.scene.cube_3 = RigidObjectCfg(
-            prim_path="{ENV_REGEX_NS}/Cube_3",
-            init_state=RigidObjectCfg.InitialStateCfg(pos=[0.60, -0.1, 0.0203], rot=[0, 0, 0, 1]),
-            spawn=_cube_spawn_cfg((0.0, 1.0, 0.0)),
-        )
+        # Newton fits the original USD colliders as rotated boxes, so use axis-aligned cubes.
+        self.scene.cube_1 = replace(self.scene.cube_1, spawn=_cube_spawn_cfg((0.0, 0.0, 1.0)))
+        self.scene.cube_2 = replace(self.scene.cube_2, spawn=_cube_spawn_cfg((1.0, 0.0, 0.0)))
+        self.scene.cube_3 = replace(self.scene.cube_3, spawn=_cube_spawn_cfg((0.0, 1.0, 0.0)))
 
-        # Drive the right arm with relative end-effector pose commands through differential IK.
         self.actions.arm_action = DifferentialInverseKinematicsActionCfg(
             asset_name="robot",
             joint_names=["right_arm_joint.*"],
@@ -97,11 +70,9 @@ class IKRelGalbotRightArmSuctionCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
             controller=DifferentialIKControllerCfg(
                 command_type="pose", use_relative_mode=True, ik_method="adaptive_dls", joint_limit_avoidance_gain=0.01
             ),
-            scale=1.0,
             joint_limit_margin=0.012,
         )
 
-        # Set surface gripper from the robot USD's IsaacSurfaceGripper prim.
         self.scene.surface_gripper = SurfaceGripperCfg(
             prim_path="{ENV_REGEX_NS}/Robot/right_suction_cup_tcp_link/SurfaceGripper",
             target_prim_path="{ENV_REGEX_NS}/Cube_.*",
@@ -127,3 +98,15 @@ class IKRelGalbotRightArmSuctionCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
         self.sim.render_interval = 6
         self.decimation = 3
         self.episode_length_s = 30.0
+
+
+def _cube_spawn_cfg(color: tuple[float, float, float]) -> sim_utils.CuboidCfg:
+    """Return the spawn config of a 4.7 cm, 20 g stacking cube."""
+    return sim_utils.CuboidCfg(
+        size=(0.047, 0.047, 0.047),
+        rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+        mass_props=sim_utils.MassCfg(mass=0.02),
+        collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+        physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0),
+        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=color),
+    )
