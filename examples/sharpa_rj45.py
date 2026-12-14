@@ -67,8 +67,8 @@ _SUPPORT_HAND_RAD = (
 )
 
 
-def main() -> None:
-    """Run the physical cycle for at most ``--max_steps`` steps and print its result."""
+def main() -> int:
+    """Run the physical cycle for at most ``--max_steps`` steps; return failure only if the cycle failed."""
     from isaaclab.app import add_launcher_args
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -89,7 +89,7 @@ def main() -> None:
         value = getattr(args, name)
         if not math.isfinite(value) or value < 0.0:
             parser.error(f"--{name} must be finite and nonnegative")
-    _run(args)
+    return _run(args)
 
 
 @dataclass(frozen=True)
@@ -268,9 +268,10 @@ class CableCycleStateMachine:
             if (self.grasp_rotation.inv() * relative_rotation).magnitude() > 0.6:
                 self._fail("Connector rolled between the fingers during transport")
                 return
-            steered = self._held_by_keepers(tcp, head) if self.phase == "INSERTION/INSERT" and captured else head
-            self._transport_target(tcp, steered)
-            angular_error = (Rotation.from_quat(head[3:]).inv() * Rotation.from_quat(self.carry_target[3:])).magnitude()
+            if not captured:
+                self.capture_offset_m = None
+            held = self._held_by_keepers(tcp, head) if self.phase == "INSERTION/INSERT" and captured else head
+            angular_error = self._transport_target(tcp, head, held)
             phase = self.phase.split("/")[-1]
             seat_position = self.goal[:3] if phase == "INSERT" else self.carry_target[:3]
             position_limit, angular_limit = {"ALIGN": (0.0002, 0.02), "INSERT": (0.0005, 0.01)}.get(
@@ -320,16 +321,18 @@ class CableCycleStateMachine:
         held[1] = head[1]
         return held
 
-    def _transport_target(self, tcp: np.ndarray, head: np.ndarray) -> None:
+    def _transport_target(self, tcp: np.ndarray, head: np.ndarray, held: np.ndarray | None = None) -> float:
+        """Steer the hand to move the ``held`` plug pose to the carry target; the depth guard reads the measured head."""
+        held = head if held is None else held
         inverse = Rotation.from_quat(tcp[3:]).inv()
-        head_rotation = Rotation.from_quat(head[3:])
-        rotation = Rotation.from_quat(self.carry_target[3:]) * (inverse * head_rotation).inv()
+        rotation = Rotation.from_quat(self.carry_target[3:]) * (inverse * Rotation.from_quat(held[3:])).inv()
         desired_head = self.carry_target[:3].copy()
-        angular_error = (head_rotation.inv() * Rotation.from_quat(self.carry_target[3:])).magnitude()
+        angular_error = (Rotation.from_quat(head[3:]).inv() * Rotation.from_quat(self.carry_target[3:])).magnitude()
         if self.phase == "INSERTION/INSERT":
             if np.linalg.norm(head[[0, 2]] - self.goal[[0, 2]]) > 0.0003 or angular_error > 0.02:
                 desired_head[1] = head[1]
-        self.target = np.r_[desired_head - rotation.apply(inverse.apply(head[:3] - tcp[:3])), rotation.as_quat()]
+        self.target = np.r_[desired_head - rotation.apply(inverse.apply(held[:3] - tcp[:3])), rotation.as_quat()]
+        return angular_error
 
     def _begin_removal(self, tcp: np.ndarray, head: np.ndarray) -> None:
         # Retarget once while open; closing-finger motion must not steer the palm.
@@ -496,7 +499,7 @@ class CableCycleStateMachine:
         ).as_quat()
 
 
-def _run(args: argparse.Namespace) -> None:
+def _run(args: argparse.Namespace) -> int:
     import torch
 
     from isaaclab.app import launch_simulation
@@ -636,6 +639,7 @@ def _run(args: argparse.Namespace) -> None:
                 ),
                 flush=True,
             )
+            return int(machine.phase == "FAILED")
         finally:
             env.close()
 
@@ -660,4 +664,4 @@ def _pose(value: np.ndarray) -> np.ndarray:
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
