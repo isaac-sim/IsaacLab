@@ -201,7 +201,7 @@ def _gpu_side_render_var_sync_enabled() -> bool:
 # TODO: Remove the camera render product split workaround once the OVRTX 4GiB limit is removed.
 _MAX_CAMERAS_PER_RENDER_PRODUCT_ENV = "ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT"
 
-# TODO: Remove the lidar render product split workaround once the OVRTX 4GiB limit is removed.
+# TODO: Remove the lidar render product split workaround once the OVRTX 4GiB limit is removed (OMPE-124677).
 _MAX_LIDARS_PER_RENDER_PRODUCT_ENV = "ISAAC_LAB_OVRTX_MAX_LIDARS_PER_RENDER_PRODUCT"
 
 
