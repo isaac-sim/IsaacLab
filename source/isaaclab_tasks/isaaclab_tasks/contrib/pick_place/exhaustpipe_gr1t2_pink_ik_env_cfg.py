@@ -3,6 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+import os
+
 from isaaclab.controllers.pink_ik import DampingTaskCfg, FrameTaskCfg, NullSpacePostureTaskCfg, PinkIKControllerCfg
 from isaaclab.envs.mdp.actions.pink_actions_cfg import PinkInverseKinematicsActionCfg
 from isaaclab.utils import configclass
@@ -122,9 +124,10 @@ class ExhaustPipeGR1T2PinkIKEnvCfg(ExhaustPipeGR1T2BaseEnvCfg):
                 fixed_input_tasks=[],
             ),
         )
-        # Defer USD→URDF conversion to controller initialization (requires Isaac Sim at runtime).
-        self.actions.gr1_action.controller.usd_path = self.scene.robot.spawn.usd_path
-        self.actions.gr1_action.controller.urdf_output_dir = self.temp_urdf_dir
+        # Kinematics URDF exported from the spawned GR1T2 USD.
+        self.actions.gr1_action.controller.urdf_path = os.path.join(
+            os.path.dirname(__file__), "assets", "GR1T2_fourier_hand_6dof_kinematics.urdf"
+        )
 
         if ISAACLAB_TELEOP_AVAILABLE:
             from isaaclab_teleop import IsaacTeleopCfg, XrCameraFeedCfg

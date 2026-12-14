@@ -76,7 +76,7 @@ TASK = replace(
                 "body_link_pose_w": robot.body_link_pose_w,
                 "body_ids": robot.bodies("panda_hand"),
             },
-            record=True,
+            record="Metrics/ee_pose/position_error",
         ),
         "orientation_error": mdp2.Quantity(
             mdp.orientation_command_error,
@@ -86,7 +86,7 @@ TASK = replace(
                 "body_link_pose_w": robot.body_link_pose_w,
                 "body_ids": robot.bodies("panda_hand"),
             },
-            record=True,
+            record="Metrics/ee_pose/orientation_error",
         ),
     },
     rewards={
@@ -94,8 +94,8 @@ TASK = replace(
         "joint_vel": mdp2.Reward(
             mdp.joint_vel_l2,
             inputs={"joint_vel": robot.joint_vel, "joint_ids": franka_arm},
-            weight=-0.0001,
-            scale=mdp2.quantities.joint_vel_scale,
+            weight=1.0,
+            scale=mdp2.quantities.joint_vel_weight,
         ),
     },
     events={

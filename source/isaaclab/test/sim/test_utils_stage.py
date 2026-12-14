@@ -155,8 +155,11 @@ def test_save_stage_preserves_uri_asset_paths(scheme, scheme_end):
 
 
 def test_close_stage():
-    """Test closing the current stage."""
-    # Create a stage
+    """Test closing the current stage, which leaves other stages open."""
+    from pxr import UsdUtils
+
+    # Create a stage, and the one to close after it
+    other = sim_utils.create_new_stage()
     stage = sim_utils.create_new_stage()
     assert stage is not None
 
@@ -166,6 +169,11 @@ def test_close_stage():
     assert result is True
     # the closed stage is no longer the current stage
     assert sim_utils.get_current_stage() != stage
+    # only the closed stage left the stage cache
+    cache = UsdUtils.StageCache.Get()
+    assert cache.Contains(other) and not cache.Contains(stage)
+    with sim_utils.use_stage(other):
+        sim_utils.close_stage()
 
 
 def test_clear_stage():

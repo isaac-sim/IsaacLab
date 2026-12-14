@@ -39,7 +39,6 @@ from isaaclab.utils import configclass, instantiate, replace
 
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg  # isort: skip
 from isaaclab_assets.robots.anymal import ANYDRIVE_3_SIMPLE_ACTUATOR_CFG, ANYMAL_D_CFG  # isort: skip
-from isaaclab_assets.robots.quadcopter import CRAZYFLIE_CFG  # isort: skip
 from isaaclab_assets.robots.shadow_hand import (  # isort: skip
     JOINT_NAMES as SHADOW_HAND_JOINT_NAMES,
     SHADOW_HAND_NEWTON_CFG,
@@ -80,8 +79,6 @@ class ZooSceneCfg(InteractiveSceneCfg):
     quadruped.init_state.pos = (2.2, 1.4, 0.6)
     hand: ArticulationCfg = replace(_HAND_CFG, prim_path="{ENV_REGEX_NS}/Hand")
     hand.init_state.pos = (-1.4, -1.3, 0.5)
-    drone: ArticulationCfg = replace(CRAZYFLIE_CFG, prim_path="{ENV_REGEX_NS}/Drone")
-    drone.init_state.pos = (1.5, -1.4, 1.3)
 
     props: RigidObjectCollectionCfg = RigidObjectCollectionCfg(
         rigid_objects={
@@ -156,12 +153,6 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene) -> 
     biped: Articulation = scene["biped"]
     quadruped: Articulation = scene["quadruped"]
     hand: Articulation = scene["hand"]
-    drone: Articulation = scene["drone"]
-    prop_body_ids = drone.find_bodies("m.*_prop")[0]
-    drone_mass = drone.data.body_mass.torch[0].sum()
-    gravity = torch.tensor(sim.cfg.gravity, device=sim.device).norm()
-    forces = torch.zeros(drone.num_instances, len(prop_body_ids), 3, device=sim.device)
-    torques = torch.zeros_like(forces)
     motions = [
         (arm, list(range(arm.num_joints)), 0.16, 0.8),
         (biped, biped.find_joints(".*_(shoulder|elbow)_.*")[0], 0.18, 1.0),
@@ -184,12 +175,6 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene) -> 
         for (robot, joint_ids, amplitude, frequency), phase in zip(motions, phases):
             _set_joint_targets(robot, joint_ids, phase, sim_time, amplitude, frequency)
 
-        forces[..., 2] = drone_mass * gravity * (1.0 + 0.03 * math.sin(1.5 * sim_time)) / len(prop_body_ids)
-        drone.permanent_wrench_composer.set_forces_and_torques_index(
-            forces=forces,
-            torques=torques,
-            body_ids=prop_body_ids,
-        )
         scene.write_data_to_sim()
         sim.step()
         scene.update(sim_dt)

@@ -10,7 +10,7 @@ the Newton Warp renderer.
 .. code-block:: bash
 
     # Run a finite smoke with the default Newton Warp renderer and save comparison images.
-    uvx --from 'isaaclab[isaacsim]' isaaclab example ppisp-camera \
+    uvx --from 'isaaclab' isaaclab example ppisp-camera \
         --input_scene /path/to/scene.usd --renderer newton_warp --max_steps 60
 
 """
