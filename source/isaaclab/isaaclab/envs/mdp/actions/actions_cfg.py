@@ -333,6 +333,12 @@ class DifferentialInverseKinematicsActionCfg(ActionTermCfg):
     """Offset applied to the scaled action in controller-specific units. Defaults to 0.0."""
     controller: DifferentialIKControllerCfg = MISSING
     """The configuration for the differential IK controller."""
+    joint_limit_margin: float | None = None
+    """Clearance inside each position limit for IK targets, in radians or meters.
+
+    None leaves targets unchanged. Zero clips to the physical limits. The clearance is
+    capped at half the available travel for each joint. This bounds commands only.
+    """
 
 
 @configclass

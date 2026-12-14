@@ -168,7 +168,9 @@ def test_apply_actions_holds_joints_for_uninitialized_frame(ee_quat, ik_offset):
     frame_pose = (torch.zeros(2, 3, device=device), torch.tensor([ee_quat] * 2, device=device))
     written = {}
     stub = SimpleNamespace(
-        cfg=SimpleNamespace(controller=SimpleNamespace(joint_limit_avoidance_gain=0.0)),
+        cfg=DifferentialInverseKinematicsActionCfg(
+            controller=DifferentialIKControllerCfg(command_type="pose", use_relative_mode=True, ik_method="dls")
+        ),
         _asset=SimpleNamespace(
             data=SimpleNamespace(joint_pos=SimpleNamespace(torch=joint_pos)),
             set_joint_position_target_index=lambda target, joint_ids: written.update(target=target),

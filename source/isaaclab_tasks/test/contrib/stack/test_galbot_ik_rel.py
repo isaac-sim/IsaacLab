@@ -46,3 +46,13 @@ def test_galbot_left_arm_tracks_relative_translation(mode: str, device: str) -> 
             expected = torch.tensor([[0.018, -0.018, 0.01, 0.5, -0.5, 0.25]], device=env.unwrapped.device)
             arm_term.process_actions(probe)
             torch.testing.assert_close(arm_term.processed_actions, expected)
+
+            # A large wrist rotation can place a DLS solution beyond an arm stop even with bounded translation.
+            joint_ids = robot.find_joints("left_arm_joint.*")[0]
+            limits = robot.data.joint_pos_limits.torch[:, joint_ids]
+            probe[:, 3:] = torch.tensor([0.0, 2.5, 0.0], device=env.unwrapped.device)
+            arm_term.process_actions(probe)
+            arm_term.apply_actions()
+            target = robot.actuators.target_command.position.torch[:, joint_ids]
+            clearance = torch.minimum(target - limits[..., 0], limits[..., 1] - target)
+            assert clearance.min() >= 0.01 - 1e-6, clearance
