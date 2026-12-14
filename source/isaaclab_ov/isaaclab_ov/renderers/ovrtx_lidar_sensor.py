@@ -222,7 +222,7 @@ class OVRTXLidar(SensorBase):
         """
         self._force_capture = force_recompute
         try:
-            if self._is_initialized and force_recompute:
+            if force_recompute and self._is_initialized:
                 # Another sensor may have kept a newer scan since this lidar last published.
                 self._data_dirty = True
             super().update(dt, force_recompute=force_recompute)
