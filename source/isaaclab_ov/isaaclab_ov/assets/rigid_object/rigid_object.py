@@ -16,7 +16,7 @@ import numpy as np
 import torch
 import warp as wp
 
-from pxr import UsdPhysics
+from pxr import Usd, UsdPhysics
 
 from isaaclab import cloner
 from isaaclab.assets.rigid_object.base_rigid_object import BaseRigidObject
@@ -292,6 +292,9 @@ class RigidObject(BaseRigidObject):
 
         The velocity comprises linear velocity (x, y, z) and angular velocity (x, y, z) in that order.
 
+        Inputs are validated for all selected bodies. PhysX derives kinematic velocity from motion,
+        so kinematic bodies keep their simulated and cached velocities.
+
         .. note::
             This sets the velocity of the root's center of mass rather than the root's frame.
 
@@ -321,6 +324,9 @@ class RigidObject(BaseRigidObject):
         skip_forward: bool = False,
     ) -> None:
         """Set the root center of mass velocity over selected environment mask into the simulation.
+
+        Inputs are validated for all selected bodies. PhysX derives kinematic velocity from motion,
+        so kinematic bodies keep their simulated and cached velocities.
 
         .. note::
             This method expects full data.
@@ -513,6 +519,9 @@ class RigidObject(BaseRigidObject):
 
         The velocity comprises linear velocity (x, y, z) and angular velocity (x, y, z) in that order.
 
+        Inputs are validated for all selected bodies. PhysX derives kinematic velocity from motion,
+        so kinematic bodies keep their simulated and cached velocities.
+
         .. note::
             This sets the velocity of the root's center of mass rather than the root's frame.
 
@@ -533,6 +542,12 @@ class RigidObject(BaseRigidObject):
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
         if self._is_kinematic:
+            return
+        if self._dynamic_mask is not None:
+            mask = self._stage_indexed_velocity(root_velocity, env_ids)
+            self.write_root_com_velocity_to_sim_mask(
+                root_velocity=self._velocity_values, env_mask=mask, skip_forward=skip_forward
+            )
             return
         sim_env_ids = self._sim_env_ids_view(env_ids.shape[0])
         wp.launch(
@@ -560,6 +575,9 @@ class RigidObject(BaseRigidObject):
 
         The velocity comprises linear velocity (x, y, z) and angular velocity (x, y, z) in that order.
 
+        Inputs are validated for all selected bodies. PhysX derives kinematic velocity from motion,
+        so kinematic bodies keep their simulated and cached velocities.
+
         .. note::
             This sets the velocity of the root's center of mass rather than the root's frame.
 
@@ -581,6 +599,7 @@ class RigidObject(BaseRigidObject):
         self.assert_shape_and_dtype(root_velocity, (self._num_instances,), wp.spatial_vectorf, "root_velocity")
         if self._is_kinematic:
             return
+        env_mask_wp = self._dynamic_velocity_mask(env_mask_wp)
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_mask,
             dim=self._num_instances,
@@ -605,6 +624,9 @@ class RigidObject(BaseRigidObject):
 
         The velocity comprises linear velocity (x, y, z) and angular velocity (x, y, z) in that order.
 
+        Inputs are validated for all selected bodies. PhysX derives kinematic velocity from motion,
+        so kinematic bodies keep their simulated and cached velocities.
+
         .. note::
             This sets the velocity of the root's frame rather than the root's center of mass.
 
@@ -625,6 +647,12 @@ class RigidObject(BaseRigidObject):
         env_ids = self._resolve_env_ids(env_ids)
         self.assert_shape_and_dtype(root_velocity, (env_ids.shape[0],), wp.spatial_vectorf, "root_velocity")
         if self._is_kinematic:
+            return
+        if self._dynamic_mask is not None:
+            mask = self._stage_indexed_velocity(root_velocity, env_ids)
+            self.write_root_link_velocity_to_sim_mask(
+                root_velocity=self._velocity_values, env_mask=mask, skip_forward=skip_forward
+            )
             return
         sim_env_ids = self._sim_env_ids_view(env_ids.shape[0])
         wp.launch(
@@ -662,6 +690,9 @@ class RigidObject(BaseRigidObject):
 
         The velocity comprises linear velocity (x, y, z) and angular velocity (x, y, z) in that order.
 
+        Inputs are validated for all selected bodies. PhysX derives kinematic velocity from motion,
+        so kinematic bodies keep their simulated and cached velocities.
+
         .. note::
             This sets the velocity of the root's frame rather than the root's center of mass.
 
@@ -683,6 +714,7 @@ class RigidObject(BaseRigidObject):
         self.assert_shape_and_dtype(root_velocity, (self._num_instances,), wp.spatial_vectorf, "root_velocity")
         if self._is_kinematic:
             return
+        env_mask_wp = self._dynamic_velocity_mask(env_mask_wp)
         wp.launch(
             shared_kernels.set_root_link_velocity_to_sim_mask,
             dim=self._num_instances,
@@ -968,9 +1000,6 @@ class RigidObject(BaseRigidObject):
 
         resolve_kwargs = {"predicate": has_rigid_body_api, "expected_num_matches": 1}
         root_prim, root_prim_path_expr = resolve_matching_prims_from_source(self.cfg.prim_path, **resolve_kwargs)[0]
-        # Scene resets submit poses and velocities for every rigid object. PhysX
-        # derives kinematic velocities from motion and rejects direct assignments.
-        self._is_kinematic = bool(UsdPhysics.RigidBodyAPI(root_prim).GetKinematicEnabledAttr().Get())
 
         # IsaacLab paths may use ``.*`` regex or ``{ENV_REGEX_NS}`` placeholder; ovphysx
         # ``create_tensor_binding`` expects fnmatch globs.
@@ -1026,6 +1055,7 @@ class RigidObject(BaseRigidObject):
 
         # create buffers
         self._create_buffers()
+        self._configure_velocity_writes(root_prim.GetStage())
         # process configuration
         self._process_cfg()
         # update the rigid body data
@@ -1033,11 +1063,72 @@ class RigidObject(BaseRigidObject):
         # Let the rigid object data know that it is fully instantiated and ready to use.
         self._data.is_primed = True
 
+    def _configure_velocity_writes(self, stage: Usd.Stage) -> None:
+        """Read kinematic flags in binding order, including replicas with no authored USD prim."""
+        plan = self._backend_manager._sim.get_clone_plan()
+        replica_flags = {}
+        if plan is not None:
+            # Native OVPhysX clones share an authored prototype. Resolve each prototype once,
+            # since different variants of a single asset may have different rigid body flags.
+            roots = cloner.path.get_asset_prototype_paths(plan)
+            templates, starts, worlds, offsets = cloner.path.get_world_prototype_asset_templates(
+                plan, include_world_indices=True
+            )
+            for group in range(1, len(starts) - 1):
+                for index in range(starts[group], starts[group + 1]):
+                    match = cloner.path.match(self._binding_pattern, templates[index])
+                    if match is None:
+                        continue
+                    root = roots[plan.topology.world_prototypes[index]]
+                    if root is None:
+                        continue
+                    source = stage.GetPrimAtPath(root + match.suffix)
+                    if source:
+                        dynamic = not UsdPhysics.RigidBodyAPI(source).GetKinematicEnabledAttr().Get()
+                        for world in worlds[offsets[group] : offsets[group + 1]]:
+                            replica_flags[templates[index].format(world) + match.suffix] = dynamic
+
+        def is_dynamic(path: str) -> bool:
+            prim = stage.GetPrimAtPath(path)
+            if prim:
+                return not UsdPhysics.RigidBodyAPI(prim).GetKinematicEnabledAttr().Get()
+            if path not in replica_flags:
+                raise RuntimeError(f"Could not resolve the USD source of OVPhysX rigid body {path!r}.")
+            return replica_flags[path]
+
+        dynamic = np.array([is_dynamic(path) for path in self._root_view.prim_paths], dtype=bool)
+        self._is_kinematic = not dynamic.any()
+        if not self._is_kinematic and not dynamic.all():
+            self._dynamic_mask = wp.array(dynamic, dtype=wp.bool, device=self._device)
+            self._velocity_mask = wp.empty_like(self._dynamic_mask)
+            self._velocity_values = wp.empty(self._num_instances, dtype=wp.spatial_vectorf, device=self._device)
+
+    def _stage_indexed_velocity(self, velocity: torch.Tensor | wp.array, env_ids: torch.Tensor | wp.array) -> wp.array:
+        """Expand partial values on device so mixed bindings can use the masked velocity writers."""
+        if env_ids.shape[0] == 0:
+            self._velocity_mask.zero_()
+            return self._velocity_mask
+        indices = memory.resolve_1d_indices(env_ids)
+        values = wp.from_torch(velocity, dtype=wp.spatial_vectorf) if isinstance(velocity, torch.Tensor) else velocity
+        wp.copy(wp.indexedarray(self._velocity_values, [indices]), values)
+        return resolve_1d_mask(ids=indices, all_mask=self._ALL_TRUE_ENV_MASK, scratch_mask=self._velocity_mask)
+
+    def _dynamic_velocity_mask(self, mask: wp.array) -> wp.array:
+        """Exclude kinematic rows from both cache and simulator updates without changing the caller's mask."""
+        if self._dynamic_mask is None:
+            return mask
+        if mask is self._ALL_TRUE_ENV_MASK:
+            return self._dynamic_mask
+        torch.logical_and(wp.to_torch(mask), wp.to_torch(self._dynamic_mask), out=wp.to_torch(self._velocity_mask))
+        return self._velocity_mask
+
     def _create_buffers(self) -> None:
         """Create buffers for storing data."""
         N = self._num_instances
         B = 1  # rigid object always has a single body
         device = self._device
+
+        self._dynamic_mask: wp.array | None = None
 
         # constants
         self._ALL_INDICES = wp.array(np.arange(N, dtype=np.int32), device=device)

@@ -309,6 +309,48 @@ def test_collection_initialization_with_no_rigid_body(device: str) -> None:
         assert not object_collection.is_initialized
 
 
+@pytest.mark.parametrize("device", test_devices())
+def test_mixed_kinematic_velocity_writes(device: str, capfd: pytest.CaptureFixture[str]) -> None:
+    """Only selected dynamic instances may receive velocity writes in a heterogeneous binding."""
+    with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
+        cfg = HeterogeneousRigidSceneCfg(num_envs=6, env_spacing=2.0)
+        cfg.object.spawn.rigid_props = None
+        cfg.object.spawn.random_choice = False
+        for i, asset in enumerate(cfg.object.spawn.assets_cfg):
+            asset.rigid_props = sim_utils.RigidBodyBaseCfg(kinematic_enabled=i == 0, disable_gravity=True)
+        scene = InteractiveScene(cfg, sim)
+        sim.reset()
+        obj = scene["object"]
+        # The two prototypes occupy rows 0 to 2 (kinematic) and 3 to 5 (dynamic).
+        expected = torch.zeros_like(obj.data.root_com_vel_w.torch)
+        values = torch.zeros_like(expected)
+        values[:, 0] = torch.arange(1, 7, device=device)
+        ids = torch.tensor([5, 1, 3], device=device)
+        mask = torch.tensor([True, False, False, False, True, False], device=device)
+        original_mask = mask.clone()
+        capfd.readouterr()
+        for frame in ("com", "link"):
+            write_index = getattr(obj, f"write_root_{frame}_velocity_to_sim_index")
+            write_mask = getattr(obj, f"write_root_{frame}_velocity_to_sim_mask")
+            write_index(root_velocity=values[ids], env_ids=ids)
+            expected[3::2] = values[3::2]
+            torch.testing.assert_close(obj.data.root_com_vel_w.torch, expected)
+            write_mask(root_velocity=values, env_mask=mask)
+            expected[4] = values[4]
+            torch.testing.assert_close(mask, original_mask)
+            write_mask(root_velocity=-values, env_mask=torch.zeros_like(mask))
+            torch.testing.assert_close(obj.data.root_link_vel_w.torch, expected)
+            sim.step()
+            scene.update(sim.get_physics_dt())
+            torch.testing.assert_close(obj.data.root_com_vel_w.torch, expected, atol=1e-4, rtol=1e-4)
+            values.neg_()
+        obj.write_root_velocity_to_sim_mask(root_velocity=wp.from_torch(values, dtype=wp.spatial_vectorf))
+        expected[3:] = values[3:]
+        torch.testing.assert_close(obj.data.root_com_vel_w.torch, expected)
+        out, err = capfd.readouterr()
+        assert "Body must be non-kinematic" not in out + err
+
+
 @dataclass
 class _RigidScene:
     """Cuboid pairs and collections that share one real OVPhysX lifecycle."""
