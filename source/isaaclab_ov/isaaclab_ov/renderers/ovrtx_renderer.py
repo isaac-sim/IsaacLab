@@ -606,8 +606,10 @@ class OVRTXLidarRenderData:
         """Return the lidar prims one product renders, in tile order.
 
         The first product's tiles are its environments, which already start with the source lidar. Every later
-        product starts with that source lidar and then its own environments. The extra tile is not an environment
-        of the sensor and is dropped when the point cloud is copied.
+        product starts with that source lidar and then its own environments due to an OVRTX bug (NVBUG-7220107).
+        The extra tile is not an environment of the sensor and is dropped when the point cloud is copied.
+
+        TODO: remove this workaround when pinning OVRTX to 1.0.0 which has fixed NVBUG-7220107.
 
         Args:
             product: One render product of this lidar.
@@ -630,7 +632,9 @@ class OVRTXLidarRenderData:
 
         The first product's environments already start with the source lidar, so it holds ``max_tiles_per_rp``
         environments. Every later product reserves one tile for that source lidar and holds one fewer
-        environment.
+        environment due to an OVRTX bug (NVBUG-7220107).
+
+        TODO: remove this workaround after pinning OVRTX to 1.0.0 which has fixed NVBUG-7220107.
 
         Raises:
             RuntimeError: If ``max_tiles_per_rp`` is below 2 and the sensor has more environments than that.

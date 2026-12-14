@@ -944,6 +944,32 @@ def _install_lidar_step(renderer, fail: Callable[[set[str], float], bool], messa
     return submissions
 
 
+def _assert_lidar_capture_submits_every_product(renderer, lidar_render_data) -> None:
+    """A capture submits every product of one lidar, and a failed frame leaves that layout in place.
+
+    The step fails before any point cloud is published. Submitting only the first product would leave the
+    later environments unrendered, and a smaller split would replace ``render_product_paths``.
+
+    Args:
+        renderer: Renderer that captures ``lidar_render_data``.
+        lidar_render_data: Split lidar whose products are already registered.
+    """
+    from isaaclab.sensors import LidarData
+
+    lidar_layout = lidar_render_data.render_product_paths
+    num_envs = sum(product.num_envs for product in lidar_render_data.products)
+    lidar_data = LidarData(num_envs, 1, "cpu")
+    env_mask = wp.ones(num_envs, dtype=wp.bool, device="cpu")
+    message = "renderer failed to produce a frame"
+    submissions = _install_lidar_step(renderer, lambda products, delta_time: True, message)
+
+    with pytest.raises(RuntimeError, match=message):
+        renderer.render_lidar(lidar_render_data, lidar_data, env_mask=env_mask)
+
+    assert submissions == [(lidar_render_data.sample_dt, set(lidar_layout))]
+    assert lidar_render_data.render_product_paths == lidar_layout
+
+
 def _author_lidar_scan(
     stage,
     prim_path: str,
@@ -988,7 +1014,10 @@ def _author_lidar_scan(
 
 @pytest.mark.parametrize("return_processing_mode", ["directDetector", "directMaterial"])
 def test_ovrtx_lidar_direct_return_modes(monkeypatch, caplog, return_processing_mode):
-    """Direct return modes split on an 80-byte record, and a later product drops the repeated source tile."""
+    """Direct return modes split on an 80-byte record, and a capture submits every product of that lidar.
+
+    A later product drops the repeated source tile. A failed frame keeps the layout.
+    """
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     renderer._needs_transform_initialization = False
 
@@ -1021,12 +1050,14 @@ def test_ovrtx_lidar_direct_return_modes(monkeypatch, caplog, return_processing_
 
     _assert_lidar_product_layout(renderer, lidar_render_data, paths, [3, 2, 2, 1], max_tiles=3)
     _assert_repeated_source_tile_is_dropped(renderer, lidar_render_data)
+    _assert_lidar_capture_submits_every_product(renderer, lidar_render_data)
 
 
 def test_ovrtx_lidar_waveform_return_mode(monkeypatch, caplog):
-    """The default budget drops the repeated source tile, and a failed frame keeps that layout."""
-    from isaaclab.sensors import LidarData
+    """The default budget drops the repeated source tile, and a capture submits every product of that lidar.
 
+    A failed frame keeps the layout and does not select a smaller split.
+    """
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     renderer._needs_transform_initialization = False
 
@@ -1062,21 +1093,7 @@ def test_ovrtx_lidar_waveform_return_mode(monkeypatch, caplog):
 
     _assert_lidar_product_layout(renderer, lidar_render_data, paths, [3, 2, 2, 1], max_tiles=3)
     _assert_repeated_source_tile_is_dropped(renderer, lidar_render_data)
-
-    lidar_layout = lidar_render_data.render_product_paths
-
-    lidar_data = LidarData(8, 1, "cpu")
-    env_mask = wp.ones(8, dtype=wp.bool, device="cpu")
-
-    # The installed step rejects every submission with "failed to produce a frame", so render_lidar
-    # raises that error. It does not pick a smaller split, so the lidar keeps the paths above.
-    message = "renderer failed to produce a frame"
-    _install_lidar_step(renderer, lambda products, delta_time: True, message)
-
-    with pytest.raises(RuntimeError, match=message):
-        renderer.render_lidar(lidar_render_data, lidar_data, env_mask=env_mask)
-
-    assert lidar_render_data.render_product_paths == lidar_layout
+    _assert_lidar_capture_submits_every_product(renderer, lidar_render_data)
 
 
 def test_ovrtx_lidar_huge_tile(monkeypatch):
@@ -3559,14 +3576,19 @@ def test_scene_preparation_respects_physics_population_and_camera_transform_mode
 
 @pytest.mark.parametrize(
     ("gpu_side", "cuda_stream", "expected_stream", "consumer_fails"),
-    [(True, 0, 1, False), (True, 99, 99, True), (False, 0, 1, False)],
+    [
+        # GPU-side wait. OVRTX treats CUDA stream 0 as "no sync", so the renderer substitutes 1.
+        (True, 0, 1, False),
+        # A real stream is passed through. Release still runs when the consumer raises.
+        (True, 99, 99, True),
+        # Host wait: map with sync_stream 0, then wait() before the consumer. Release still uses stream 1.
+        (False, 0, 1, False),
+    ],
 )
 def test_ovrtx_lidar_map_orders_the_copy_against_map_release(
     monkeypatch, gpu_side, cuda_stream, expected_stream, consumer_fails
 ):
     """Order CUDA lidar copies after rendering and release after the copy, including when it raises."""
-    from isaaclab_ov.renderers import ovrtx_lidar
-
     events = []
 
     class _Mapped:
@@ -3582,18 +3604,19 @@ def test_ovrtx_lidar_map_orders_the_copy_against_map_release(
     point_cloud = types.SimpleNamespace(map=MagicMock(return_value=mapped))
     monkeypatch.setattr(ovrtx_renderer_module, "_gpu_side_render_var_sync_enabled", lambda: gpu_side)
 
+    # Stand-in for the point-cloud copy. It only records that the yielded mapping was consumed, or raises.
     def consume(*_args, **_kwargs):
         events.append("consume")
         if consumer_fails:
             raise ValueError("consumer failed")
 
-    monkeypatch.setattr(ovrtx_lidar, "copy_tiled_point_cloud", consume)
-
     renderer = _make_ovrtx_renderer_without_backend()
     renderer._warp_device = types.SimpleNamespace(stream=types.SimpleNamespace(cuda_stream=cuda_stream))
+
+    # The consumer error must propagate. The context manager's finally block must still unmap.
     with pytest.raises(ValueError, match="consumer failed") if consumer_fails else contextlib.nullcontext():
         with renderer._map_lidar_point_cloud(point_cloud, ovrtx_renderer_module.Device.CUDA) as mapped_cloud:
-            ovrtx_lidar.copy_tiled_point_cloud(mapped_cloud, None, None, None, env_mask=None)
+            consume(mapped_cloud)
 
     assert point_cloud.map.call_args.kwargs["sync_stream"] == (expected_stream if gpu_side else 0)
     assert events == ([] if gpu_side else ["wait"]) + ["consume", ("release", expected_stream)]
