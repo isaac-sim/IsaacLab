@@ -15,7 +15,7 @@ import numpy as np
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
 from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg
-from isaaclab_newton.sim.schemas import MPMCollisionCfg, NewtonCollisionRolesCfg
+from isaaclab_newton.sim.schemas import MPMCollisionCfg
 from isaaclab_newton.sim.spawners.mpm import MPMParticleMaterialCfg, MPMPointsCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
@@ -25,7 +25,7 @@ from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
 from isaaclab.controllers import DifferentialIKControllerCfg
 from isaaclab.envs import ManagerBasedEnvCfg
 from isaaclab.managers import EventTermCfg
-from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.scene import CollisionGroupCfg, InteractiveSceneCfg
 from isaaclab.utils import configclass
 
 from .assets import BOWL_POSITION, COFFEE_ASSET_DIR, CUP_HEIGHT, CUP_INNER_RADIUS, CUP_POSITION, coffee_cavity_radius
@@ -251,11 +251,14 @@ def configure_scene(cfg: CoffeeDemoEnvCfg) -> None:
         cfg.scene.presentation = AssetBaseCfg(
             prim_path="/World/CoffeePresentation", spawn=CoffeePresentationCfg(backdrop=backdrop), cloning_contexts=()
         )
-    # The robot stays out of the media; the containers and spoon touch only the media.
     cfg.scene.robot = get_robot_cfg()
-    cfg.scene.robot.spawn.collision_props = {"/.*": [NewtonCollisionRolesCfg(collide_particles=False)]}
-    media_only = NewtonCollisionRolesCfg(collide_shapes=False)
-    container_margin = {"/.*": [media_only, MPMCollisionCfg(margin=cfg.container_margin_voxels * cfg.voxel_size)]}
+    # The containers and spoon touch only the media.
+    cfg.scene.collision_filter = {
+        "media_only": CollisionGroupCfg(
+            prim_path_exprs=("{ENV_REGEX_NS}/(Table|Bowl|Cup|Spoon)/.*",), invert_filtered_groups=True
+        )
+    }
+    container_margin = {"/.*": [MPMCollisionCfg(margin=cfg.container_margin_voxels * cfg.voxel_size)]}
     cfg.scene.table = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Table",
         spawn=sim_utils.UsdFileCfg(usd_path=f"{COFFEE_ASSET_DIR}/table.usda", collision_props=container_margin),
@@ -280,7 +283,7 @@ def configure_scene(cfg: CoffeeDemoEnvCfg) -> None:
         spawn=sim_utils.UsdFileCfg(
             usd_path=f"{COFFEE_ASSET_DIR}/spoon.usda",
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
-            collision_props={"/.*": [media_only, MPMCollisionCfg(margin=cfg.spoon_margin_voxels * cfg.voxel_size)]},
+            collision_props={"/.*": [MPMCollisionCfg(margin=cfg.spoon_margin_voxels * cfg.voxel_size)]},
         ),
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.45, -0.12, 0.15)),
     )
