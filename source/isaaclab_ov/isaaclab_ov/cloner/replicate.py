@@ -188,7 +188,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             if value not in {"0", "1"}:
                 raise ValueError(f"Invalid ISAAC_LAB_OVRTX_USE_OVSTAGE: {value!r}. Expected 0 or 1.")
             share_ovstage = os.environ.get("ISAAC_LAB_SHARE_OVSTAGE") == "1"
-            use_ovstage = share_ovstage or value == "1"
+            use_ovstage = share_ovstage or value == "1" or any(renderer.cfg.usd_context for renderer in renderers)
             validate_ovrtx_stage_route(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
             if share_ovstage and not with_ovphysx:
                 raise ValueError("Shared OVStage cloning requires OVPhysX.")

@@ -30,11 +30,13 @@ import math
 import os
 import sys
 import tempfile
+import threading
 import warnings
 import weakref
 from builtins import ExceptionGroup
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
 
@@ -54,7 +56,20 @@ import isaaclab.utils.warp  # noqa: F401  # initializes Warp runtime
 os.environ["OVRTX_SKIP_USD_CHECK"] = "1"
 
 
-from ovrtx import Device, Renderer, RendererConfig, RenderProductSetOutputs, Semantic, TextureStreamingMode
+from ovrtx import (
+    AttributeFilterMode,
+    BindingFlag,
+    DataAccess,
+    Device,
+    FilterKind,
+    PrimMode,
+    Renderer,
+    RendererConfig,
+    RenderProductSetOutputs,
+    SelectionGroupStyle,
+    Semantic,
+    TextureStreamingMode,
+)
 from PIL import Image
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
@@ -337,6 +352,10 @@ class OVRTXBackend:
         self.render_products: set[str] = set()
         # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
         self.unrendered: dict[OVRTXCameraRenderData, OVRTXRenderer] = {}
+        # Camera sensors whose products a step renders only when it reads them, see OVRTXRenderer.set_idle.
+        self.idle: set[OVRTXCameraRenderData] = set()
+        # Camera sensors that already remove themselves from idle when they are cleaned up.
+        self.idle_cleanups: set[OVRTXCameraRenderData] = set()
         # Resolve the wheel's native dependency here, including callers without a viewer.
         dependency = Path(ovstage.__file__).parent / "bin/plugins/libosdCPU.so.3.6.0"
         if dependency.exists():
@@ -709,6 +728,13 @@ class OVRTXRenderer(BaseRenderer):
         self.markers: dict[Any, OVRTXMarkers] = {}
         self.marker_groups: Iterable = ()
         self.geometry_callbacks: dict[Any, Callable[[OVRTXRenderer], None]] = {}
+        self._selection_lock = threading.Lock()
+        self._picks: dict[str, tuple[tuple[float, float, float, float], Future]] = {}
+        """Pick rectangles per render product, answered by the product's next synchronous render."""
+        self._selection: list[str] | None = None
+        """Selection outline to apply before the next render, or ``None`` if unchanged."""
+        self._outlined: list[str] = []
+        self._selection_styled = False
         self.geometry_resources = contextlib.ExitStack()
         self._sdp = self._sim.get_scene_data_provider()
         self._transforms_timestamp = -1
@@ -782,6 +808,7 @@ class OVRTXRenderer(BaseRenderer):
                     scene_key=None if share_ovstage else backend_cfg,
                     populate_physics=share_ovstage,
                     defer_render_copies=share_ovstage,
+                    usd_context=self.cfg.usd_context,
                 )
             )
         self.backend = self._sim.get_or_create_backend(backend_cfg)
@@ -1507,6 +1534,29 @@ class OVRTXRenderer(BaseRenderer):
             () if data.first_frame_error is not None or data in self.backend.unrendered else data.render_product_paths
         )
 
+    def set_idle(self, render_data: str, idle: bool) -> None:
+        """Render a camera's products only in the steps that read it, or again in every step.
+
+        A step renders every registered product, so a camera nobody reads (a viewer pane that is not shown) still
+        costs a full render each step. An idle camera is left out of the steps that do not read it. Its first
+        step back is slower, so only a camera that stays unread for a while (not a sensor read every few steps)
+        should be idle. A camera without a rendered frame is still rendered in every step.
+
+        Args:
+            render_data: The camera's render data.
+            idle: Whether to leave the camera's products out of the steps that do not read it.
+        """
+        data = get_camera_capture_data(self._camera_render_data, render_data)
+        if not idle:
+            self.backend.idle.discard(data)
+            return
+        if data not in self.backend.idle_cleanups:
+            # One cleanup per camera, however often it is made idle again.
+            self.backend.idle_cleanups.add(data)
+            data.resources.callback(self.backend.idle_cleanups.discard, data)
+            data.resources.callback(self.backend.idle.discard, data)
+        self.backend.idle.add(data)
+
     def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
         """Register pre-allocated warp output buffers for rendering.
 
@@ -2055,6 +2105,91 @@ class OVRTXRenderer(BaseRenderer):
         )
         return hidden
 
+    def request_pick(self, camera_path: str, rect: tuple[float, float, float, float]) -> Future:
+        """Ask which prims a camera's next render shows in a rectangle of its image; thread-safe.
+
+        Args:
+            camera_path: Prim path of a camera this renderer renders.
+            rect: ``(left, top, right, bottom)`` in ``[0, 1]`` with a top-left origin.
+
+        Returns:
+            A future of the hit prim paths in hit order, without repeats. A newer request for the same camera
+            cancels it. Synchronous renders answer picks; asynchronous rendering leaves them pending.
+
+        Raises:
+            KeyError: This renderer renders no camera at ``camera_path``.
+        """
+        product = next(
+            (
+                render_product.path
+                for data in self._camera_render_data
+                for render_product in data.products
+                if camera_path in render_product.camera_paths
+            ),
+            None,
+        )
+        if product is None:
+            raise KeyError(f"No OVRTX camera at {camera_path!r}")
+        future: Future = Future()
+        with self._selection_lock:
+            previous = self._picks.get(product)
+            self._picks[product] = (rect, future)
+        if previous is not None:
+            previous[1].cancel()
+        return future
+
+    def set_selection_outline(self, paths: Sequence[str]) -> None:
+        """Outline ``paths`` in every product from the next render on; an empty selection clears it. Thread-safe."""
+        with self._selection_lock:
+            self._selection = list(paths)
+
+    def _prepare_selection(self, products: set[str]) -> dict[str, tuple[tuple[float, float, float, float], Future]]:
+        """Apply a changed selection outline and enqueue the picks the next render answers."""
+        with self._selection_lock:
+            selection, self._selection = self._selection, None
+            picks = {product: self._picks.pop(product) for product in list(self._picks) if product in products}
+        renderer = self.backend.renderer
+        if selection is not None:
+            if not self._selection_styled:
+                # Kit's selection colour: an orange outline and no fill.
+                style = SelectionGroupStyle(outline_color=(1.0, 0.6, 0.0, 1.0), fill_color=(0.0, 0.0, 0.0, 0.0))
+                renderer.set_selection_group_styles({1: style})
+                self._selection_styled = True
+            if self._outlined:
+                renderer.set_selection_outline_group_strings(self._outlined, 0)
+            if selection:
+                renderer.set_selection_outline_group_strings(selection, 1)
+            self._outlined = selection
+        for product, (rect, _) in picks.items():
+            renderer.enqueue_pick_query(product, *rect)
+        return picks
+
+    def _answer_picks(self, picks: dict[str, tuple[Any, Future]], products: RenderProductSetOutputs) -> None:
+        """Resolve picks from their products' pick-hit output."""
+        for product, (_, future) in picks.items():
+            if future.done():
+                continue
+            try:
+                paths: list[str] = []
+                frames = products[product].frames if product in products.keys() else ()
+                render_vars = frames[0].render_vars if frames else {}
+                hits = next((var for name, var in render_vars.items() if "pick_hit" in name), None)
+                if hits is not None:
+                    mapping = hits.map(device=Device.CPU)
+                    try:
+                        ids = np.from_dlpack(mapping["primPath"]).reshape(-1).tolist()
+                    finally:
+                        mapping.unmap()
+                    import ovrtx
+
+                    for path_id in ids:
+                        path = self.backend.renderer.resolve_prim_path_id(ovrtx.PrimPath(path_id)) if path_id else None
+                        if path and path not in paths:
+                            paths.append(path)
+                future.set_result(paths)
+            except Exception as error:  # noqa: BLE001 - a failed pick goes to its caller, not to rendering
+                future.set_exception(error)
+
     def update_transforms(self) -> None:
         """Write changed SDP transforms to OVRTX."""
         binding = self._object_xform_binding
@@ -2386,9 +2521,21 @@ class OVRTXRenderer(BaseRenderer):
                         list(targets), name, np.repeat(value, len(targets), axis=0), semantic=info.semantic
                     )
 
-    def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
-        """Render one step with every registered render product, and read back the images of ``render_data``."""
+    def _step_products(self, render_data: Sequence[OVRTXCameraRenderData]) -> set[str]:
+        """Return the products a step renders: every registered one, except idle cameras the step does not read."""
         products = self.backend.render_products.copy()
+        for data in self.backend.idle:
+            if data not in render_data and data not in self.backend.unrendered:
+                products.difference_update(data.render_product_paths)
+        return products
+
+    def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
+        """Render one step with the registered render products (see :meth:`_step_products`), and read back the images
+        of ``render_data``."""
+        products = self._step_products(render_data)
+        picks = (
+            self._prepare_selection(products) if not self.cfg.async_rendering or self.backend.cfg.use_ovstage else {}
+        )
         # OVRTX uses the step delta only for temporal effects such as motion blur and motion
         # vectors, so it must match the simulated time between rendered frames.
         delta_time = self._sim.get_rendering_dt()
@@ -2420,6 +2567,7 @@ class OVRTXRenderer(BaseRenderer):
                     previous.wait().fetch()
             else:
                 result = self.backend.renderer.step(render_products=products, delta_time=delta_time)
+                self._answer_picks(picks, result)
                 self._process_render_products(render_data, result)
         finally:
             if material_writer is not None:
@@ -2437,6 +2585,7 @@ class OVRTXRenderer(BaseRenderer):
             # Stage writes and material reads finish before rendering. Consume only after advancing
             # the ordinal so a failed readback cannot leave later writes at the sealed floor.
             result = self.backend.renderer.step(render_products=products, delta_time=delta_time, ordinal=ordinal)
+            self._answer_picks(picks, result)
             self._process_render_products(render_data, result)
 
     def cleanup(self, render_data: str) -> None:
@@ -2784,13 +2933,22 @@ class OVRTXMarkers:
                 self._prototype_transforms[list(indices)], dtype=wp.mat44d, device=renderer._device
             )
             paths = []
-            for index, prototype in enumerate(indices):
-                path = f"/Markers/Instances/marker_{index}"
-                prim = self._stage.DefinePrim(path)
-                prim.GetReferences().AddInternalReference(self._prototypes[prototype])
-                prim.SetInstanceable(True)
-                prim.CreateAttribute("omni:resetXformStack", Sdf.ValueTypeNames.Bool).Set(True)
-                paths.append(self._path + path[len("/Markers") :])
+            layer = self._stage.GetRootLayer()
+            # Authoring specs in one change block composes the stage once; per-prim Usd edits recompose it on every
+            # edit, which took seconds for a few thousand markers.
+            with Sdf.ChangeBlock():
+                parent = Sdf.CreatePrimInLayer(layer, "/Markers/Instances")
+                parent.specifier = Sdf.SpecifierDef
+                for index, prototype in enumerate(indices):
+                    path = f"/Markers/Instances/marker_{index}"
+                    spec = Sdf.PrimSpec(parent, f"marker_{index}", Sdf.SpecifierDef)
+                    spec.referenceList.Prepend(Sdf.Reference(primPath=self._prototypes[prototype]))
+                    spec.instanceable = True
+                    attribute = Sdf.AttributeSpec(
+                        spec, "omni:resetXformStack", Sdf.ValueTypeNames.Bool, declaresCustom=True
+                    )
+                    attribute.default = True
+                    paths.append(self._path + path[len("/Markers") :])
             if indices:
                 usd = self._stage.GetRootLayer().ExportToString()
                 with self._resources:
@@ -2827,6 +2985,9 @@ class OVRTXMarkers:
                     [self._path], "visibility", [token], semantic=Semantic.TOKEN_STRING
                 )
             self._visible = visible
+        if not visible:
+            # Hidden instances keep their last poses until shown again; writing them would only delay the next render.
+            return
         stream = wp.stream_from_torch(torch.cuda.current_stream(translations.device))
         wp.launch(
             create_marker_transforms_kernel,

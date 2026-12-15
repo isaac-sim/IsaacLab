@@ -84,6 +84,14 @@ class OVRTXRendererCfg(RendererCfg):
     _minimal_only: bool = False
     """Derived at launch from all declared consumers; undeclared consumers retain all modes by default."""
 
+    usd_context: bool = False
+    """Create this renderer's OVStage scene through an Isaac Sim USD context; see
+    :attr:`~isaaclab_ov.stage.OvstageBackendCfg.usd_context`.
+
+    Setting it selects an OVStage scene for this renderer, so an application can attach its own context to the stage
+    Isaac Lab renders, such as a viewer whose panes read the stage. ``False`` keeps the default scene selection.
+    """
+
     async_rendering: bool = False
     """Trade one capture of camera latency for pipelined rendering. Defaults to False (synchronous).
 

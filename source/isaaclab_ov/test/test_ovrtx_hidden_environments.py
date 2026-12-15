@@ -108,3 +108,21 @@ def test_hidden_poses_use_one_buffer_per_source_buffer():
     # An asynchronous write may still read the previous frame's copy, so alternating sources must not share one.
     assert first[0].ptr != first[1].ptr
     assert [a.ptr for a in again] == [f.ptr for f in first]
+
+
+def test_an_idle_camera_is_left_out_of_steps_that_do_not_read_it():
+    class Camera:  # render data is hashed by identity, as OVRTXCameraRenderData is
+        def __init__(self, path):
+            self.render_product_paths = [path]
+
+    hidden, shown, first = Camera("/Render/tracker"), Camera("/Render/view"), Camera("/Render/new")
+    renderer = object.__new__(OVRTXRenderer)
+    renderer.backend = SimpleNamespace(
+        render_products={"/Render/tracker", "/Render/view", "/Render/new"},
+        idle={hidden, first},
+        unrendered={first: None},
+    )
+    # A step that reads only the view leaves the idle tracker out, but an idle camera without a first frame stays in.
+    assert renderer._step_products([shown]) == {"/Render/view", "/Render/new"}
+    # A step that reads the idle camera renders it.
+    assert renderer._step_products([hidden]) == {"/Render/tracker", "/Render/view", "/Render/new"}

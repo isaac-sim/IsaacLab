@@ -65,6 +65,26 @@ def populate_stage(stage: ovstage.Stage, usda: str, *, ordinal: int, domains: in
     _ovstage_compat.usd_population().open_usd_from_string(stage, usda, ordinal=ordinal, domains=domains)
 
 
+def _type_untyped_prims(usda: str) -> str:
+    """Give typeless prims the ``Xform`` type, which Isaac Sim's stage context needs to list them as children.
+
+    Isaac Lab's spawners leave containers such as ``/World`` and ``/World/envs`` typeless.
+    """
+    layer = Sdf.Layer.CreateAnonymous(".usda")
+    layer.ImportFromString(usda)
+    typeless = []
+
+    def visit(path: Sdf.Path) -> None:
+        spec = layer.GetPrimAtPath(path)
+        if spec is not None and spec.specifier == Sdf.SpecifierDef and not spec.typeName:
+            typeless.append(spec)
+
+    layer.Traverse(Sdf.Path.absoluteRootPath, visit)
+    for spec in typeless:
+        spec.typeName = "Xform"
+    return layer.ExportToString() if typeless else usda
+
+
 def create_ovstage(name: str) -> ovstage.Stage:
     """Create an ovstage stage using Isaac Lab's process-wide stage configuration.
 
@@ -189,6 +209,12 @@ class OvstageBackendCfg(BackendCfg):
     """Include physics data for OVPhysX, using the OvPhysX population description."""
     defer_render_copies: bool = False
     """Populate physics originals first, completing render copies only after native physics bindings exist."""
+    usd_context: bool = False
+    """Create the stage through an Isaac Sim USD context, which stays available as :attr:`OvstageBackend.usd_context`.
+
+    Isaac Lab owns the context and populates its stage; an application such as the Isaac Sim viewer attaches its own
+    context to the stage with ``attach(usd_context.stage_id)``. Requires ``isaacsim.context.usd``.
+    """
 
 
 class OvstageBackend:
@@ -209,6 +235,8 @@ class OvstageBackend:
         self._render_copy_error: Exception | None = None
         self.resources = contextlib.ExitStack()
         """Release borrowers before paths and stage, in reverse registration order."""
+        self.usd_context = None
+        """The Isaac Sim USD context that owns the stage when :attr:`OvstageBackendCfg.usd_context` is set."""
         self.reset()
 
     @property
@@ -229,6 +257,8 @@ class OvstageBackend:
         if self.ordinal:
             return
 
+        if self.usd_context is not None:
+            usda = _type_untyped_prims(usda)
         if self.cfg.defer_render_copies:
             self._populate_originals(usda)
             return
@@ -309,9 +339,31 @@ class OvstageBackend:
         self.close()
         self.ordinal = self.next_camera_id = 0
         with contextlib.ExitStack() as resources:
-            self.stage = resources.enter_context(create_ovstage("isaaclab.scene"))
+            if self.cfg.usd_context:
+                self.stage = resources.enter_context(self._create_usd_context_stage())
+            else:
+                self.stage = resources.enter_context(create_ovstage("isaaclab.scene"))
             self.paths = resources.enter_context(ovstage.PathDictionary(self.stage))
             self.resources = resources.pop_all()
+
+    @contextlib.contextmanager
+    def _create_usd_context_stage(self) -> Iterator[ovstage.Stage]:
+        """Create the stage through an Isaac Sim USD context that Isaac Lab owns, and borrow it."""
+        from isaacsim.context.usd import Backend, make_usd_context
+        from isaacsim.usd.ovstage import borrow_stage
+
+        # ovstage fixes its hierarchy model per process at the first stage, so Isaac Lab's model is claimed first.
+        with create_ovstage("isaaclab.scene.anchor"):
+            context = make_usd_context(Backend.OVSTAGE)
+            context.create()
+            stage = borrow_stage(context.stage_pointer)
+            self.usd_context = context
+            try:
+                yield stage
+            finally:
+                stage.destroy()
+                self.usd_context = None
+                context.close()
 
     def _populate_originals(self, usda: str) -> None:
         """Populate complete physics originals and retain the remaining render copies."""
