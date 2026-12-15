@@ -3,6 +3,25 @@ Changelog
 
 .. towncrier release notes start
 
+37.1.0 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added the ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel`` and
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel`` tasks. They drive the Galbot left arm with
+  relative end-effector pose commands through differential IK, so they run without Isaac Sim, unlike the RMPflow
+  variants. Both IK tasks keep commanded arm positions within Galbot's soft joint limits.
+* Added ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel``, a Newton differential-IK variant of the
+  Galbot right-arm suction cube-stacking task that uses the Newton surface gripper and runs without Isaac Sim.
+
+Fixed
+^^^^^
+
+* Enabled PhysX scene queries for Galbot and UR10 suction stacking tasks so cups can attach without the Kit GUI.
+
+
 37.0.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 
