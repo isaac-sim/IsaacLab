@@ -65,8 +65,10 @@ class KitVisualizer(BaseVisualizer):
         """
         super().__init__(cfg)
         settings = get_settings_manager()
+        # Kit XR advances only on app.update(), so an XR session pumps the app even when headless.
+        self._xr_enabled = bool(settings.get("/isaaclab/xr/enabled"))
         # Livestreaming and XR need Kit and have no replacement yet, so they do not warn.
-        if not (settings.get("/isaaclab/livestream") or settings.get("/isaaclab/xr/enabled")):
+        if not (settings.get("/isaaclab/livestream") or self._xr_enabled):
             warnings.warn(
                 "The Kit visualizer (KitBackendCfg, '--viz kit') is deprecated and will be removed in 3.2. Use the"
                 " Newton GL visualizer (NewtonGLBackendCfg, '--viz newton_gl') for the interactive window,"
@@ -82,8 +84,6 @@ class KitVisualizer(BaseVisualizer):
         # PointInstancer prim path -> (had authored invisibleIds, previous value) for partial viz restore.
         self._point_instancer_invisible_ids_backup: dict[str, tuple[bool, object]] = {}
         self._runtime_headless = bool(cfg.headless)
-        # Kit XR advances only on app.update(), so an XR session pumps the app even when headless.
-        self._xr_enabled = bool(settings.get("/isaaclab/xr/enabled"))
         # USD path for the viewport's active camera, refreshed after setup (used by CI/tests).
         self._controlled_camera_path = _DEFAULT_VIEWPORT_CAMERA_PATH
         # Lazy Replicator render product + annotator for render_rgb_array().
@@ -342,8 +342,13 @@ class KitVisualizer(BaseVisualizer):
             with contextlib.suppress(Exception):
                 self._rgb_render_product.resume()
 
-        # A pose write after this step's app update needs a new frame.
-        stale = not self._app_pumped_this_step or self._fabric.rendered_transforms_timestamp != rendered
+        # A pose write after this step's app update needs a new frame. So does every headless XR capture:
+        # its step updated the app while the capture's render product was paused.
+        stale = (
+            (self._runtime_headless and self._xr_enabled)
+            or not self._app_pumped_this_step
+            or self._fabric.rendered_transforms_timestamp != rendered
+        )
         if stale and self._pump_kit_app_update():
             self._fabric.rendered_transforms_timestamp = rendered
 

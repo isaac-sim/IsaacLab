@@ -61,7 +61,7 @@ def kit_timeline(monkeypatch):
 
 
 @pytest.mark.parametrize(("headless", "xr"), [(False, False), (True, False), (True, True)])
-def test_viewport_pose_publication_is_deferred_for_headless_capture(monkeypatch, kit_app, headless, xr):
+def test_headless_step_defers_kit_updates_to_capture_unless_xr_is_enabled(monkeypatch, kit_app, headless, xr):
     """A headless step defers Kit updates to capture, unless Kit XR needs the app pumped to advance."""
     settings = MagicMock()
     settings.get.side_effect = lambda key, *args: xr if key == "/isaaclab/xr/enabled" else None
@@ -96,9 +96,16 @@ def test_viewport_pose_publication_is_deferred_for_headless_capture(monkeypatch,
         kit_app.update.assert_called_once_with()
 
 
-def test_rgb_capture_renders_poses_written_after_the_step_frame(monkeypatch, kit_app):
-    """A capture reuses the step's frame until a pose write changes the published transforms."""
-    visualizer = KitVisualizer(VisualizerCfg(headless=False, backend=KitBackendCfg()))
+@pytest.mark.parametrize("headless_xr", [False, True])
+def test_rgb_capture_renders_poses_written_after_the_step_frame(monkeypatch, kit_app, headless_xr):
+    """A capture reuses the step's frame until a pose write changes the published transforms.
+
+    A headless Kit XR step updates the app while the capture's render product is paused, so every capture renders.
+    """
+    settings = MagicMock()
+    settings.get.side_effect = lambda key, *args: headless_xr if key == "/isaaclab/xr/enabled" else None
+    monkeypatch.setattr(kit_visualizer_module, "get_settings_manager", lambda: settings)
+    visualizer = KitVisualizer(VisualizerCfg(headless=headless_xr, backend=KitBackendCfg()))
     visualizer._is_initialized = True
     visualizer._sim = sim = MagicMock(is_rendering=True, render_generation=0)
     backend = sim.get_scene_data_provider.return_value.backend
@@ -106,21 +113,19 @@ def test_rgb_capture_renders_poses_written_after_the_step_frame(monkeypatch, kit
     visualizer._fabric = MagicMock(rendered_transforms_timestamp=-1)
     visualizer._fabric.update_transforms.side_effect = lambda provider: provider.backend.transforms_timestamp
     visualizer._rgb_annotator = MagicMock(get_data=MagicMock(return_value=np.array([], dtype=np.uint8)))
+    visualizer._rgb_render_product = MagicMock()
     replicator = ModuleType("omni.replicator")
     replicator.core = MagicMock()
     monkeypatch.setitem(sys.modules, "omni.replicator", replicator)
     monkeypatch.setitem(sys.modules, "omni.replicator.core", replicator.core)
     monkeypatch.setattr(omni, "replicator", replicator, raising=False)
-    settings = MagicMock()
-    settings.get.return_value = None
-    monkeypatch.setattr(kit_visualizer_module, "get_settings_manager", lambda: settings)
 
     visualizer.step(0.1)
     visualizer.render_rgb_array()
-    assert kit_app.update.call_count == 1
+    assert kit_app.update.call_count == 1 + headless_xr
     backend.transforms_timestamp += 1
     visualizer.render_rgb_array()
-    assert kit_app.update.call_count == 2
+    assert kit_app.update.call_count == 2 + headless_xr
 
 
 def test_app_update_restores_signal_handlers(monkeypatch, kit_app):
