@@ -59,9 +59,12 @@ automation instead of reconstructing the timestamped names.
 With a non-``None`` task ``benchmark_mode`` and ``ISAACLAB_RENDER_PROFILE=1`` or
 ``ISAACLAB_PHYSICS_PROFILE=1``, the runtime workflow also includes scalar profiling
 summaries in ``result.bundle.extra``: ``physics_mean_ms``, ``physics_std_ms``,
-``physics_max_ms``, ``physics_calls``, and the corresponding ``render_*`` keys.
+``physics_max_ms``, ``physics_calls``, and the corresponding ``render_*``,
+``render_lidar_*``, ``update_transforms_*``, and ``environment_step_*`` keys.
 These report mean, standard deviation, maximum time per call [ms], and call count
-over the captured samples. Disabled scopes contribute no keys. The summaries are
+over the captured samples. Disabled scopes contribute no keys. Profiling also adds
+``environment_step_dt_s``, the simulated time of one environment step [s]. Render
+profiling adds ``renderer_count`` and each lidar's ``<sensor>_valid_return_fraction``. The summaries are
 included in schema and OmniPerf output in addition to the solver metadata in schema version 1.5.
 Raw ordered samples remain in ``<output_path>/profile_timings.json`` for local analysis.
 

@@ -154,6 +154,10 @@ Workflow Functions
 
 .. autofunction:: isaaclab.benchmark.stepping.profile_renderers
 
+.. autofunction:: isaaclab.benchmark.stepping.profile_environment_steps
+
+.. autofunction:: isaaclab.benchmark.stepping.lidar_valid_return_fractions
+
 .. autofunction:: run_startup_benchmark
 
 .. autofunction:: run_training_benchmark

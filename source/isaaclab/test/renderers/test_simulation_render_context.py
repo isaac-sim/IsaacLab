@@ -16,7 +16,7 @@ import pytest
 import torch
 import warp as wp
 
-from isaaclab.benchmark.stepping import RENDER_PROFILE_SCOPE, profile_renderers
+from isaaclab.benchmark.stepping import RENDER_PROFILE_SCOPE, TRANSFORMS_PROFILE_SCOPE, profile_renderers
 from isaaclab.cloner import ReplicateContext
 from isaaclab.renderers.base_renderer import BaseRenderer
 from isaaclab.renderers.render_context import RenderContext
@@ -188,7 +188,7 @@ def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
     renderer = sim.get_or_create_backend(RendererCfg(class_type=_renderer))
     data, camera = object(), CameraData()
 
-    with profile_renderers(sim.render_context, active=profile) as timings:
+    with profile_renderers(sim.render_context, active=profile, include_sensor_scopes=True) as timings:
         sim.render_context.render_into_camera(renderer, data, camera, physics_step_count=1)
         sim.render_context.render_into_camera(renderer, data, camera, physics_step_count=1)
 
@@ -202,9 +202,11 @@ def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
         call.render_batch([data]),
         call.read_output(data, camera),
     ]
-    assert len(timings) == (2 if profile else 0)
-    assert all(scope == RENDER_PROFILE_SCOPE and elapsed >= 0.0 for scope, elapsed in timings)
-    assert RENDER_PROFILE_SCOPE not in capsys.readouterr().out
+    expected_scopes = [TRANSFORMS_PROFILE_SCOPE, RENDER_PROFILE_SCOPE] * 2 if profile else []
+    assert [scope for scope, _ in timings] == expected_scopes
+    assert all(elapsed >= 0.0 for _, elapsed in timings)
+    output = capsys.readouterr().out
+    assert all(scope not in output for scope in (TRANSFORMS_PROFILE_SCOPE, RENDER_PROFILE_SCOPE))
 
 
 def test_default_render_batch_preserves_single_camera_render_contract():

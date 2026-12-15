@@ -193,12 +193,19 @@ def run(argv: list[str]) -> BenchmarkResult | None:
             profile_timings: list[tuple[str, float]] = []
             with (
                 stepping.profile_renderers(
-                    env.unwrapped.sim.render_context, active=profile_render, timings=profile_timings
+                    env.unwrapped.sim.render_context,
+                    active=profile_render,
+                    timings=profile_timings,
+                    include_sensor_scopes=True,
                 ),
                 stepping.profile_physics_steps(
                     env.unwrapped.sim.backend_manager, active=profile_physics, timings=profile_timings
                 ),
                 environment_step_timer,
+                # Installed inside the step timer, so it wraps that timer's wrapper and restores it first.
+                stepping.profile_environment_steps(
+                    env, active=profile_render or profile_physics, timings=profile_timings
+                ),
                 BenchmarkMonitor(benchmark, interval=1.0),
             ):
                 step_times_s = stepping.run_runtime_loop(env, args.num_steps, reset=False)
@@ -262,10 +269,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                 if distributed.enabled
                 else {}
             )
-            for prefix, scope in (
-                ("physics", stepping.PHYSICS_PROFILE_SCOPE),
-                ("render", stepping.RENDER_PROFILE_SCOPE),
-            ):
+            for prefix, scope in stepping.PROFILE_SCOPE_PREFIXES.items():
                 samples = [elapsed_ms for name, elapsed_ms in profile_timings if name == scope]
                 if samples:
                     stats = mean_std(samples)
@@ -277,6 +281,13 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                             f"{prefix}_calls": len(samples),
                         }
                     )
+            step_dt = getattr(env.unwrapped, "step_dt", None)
+            if (profile_render or profile_physics) and step_dt is not None:
+                # Lets profile readers convert per-step costs into wall time per simulated second.
+                extra["environment_step_dt_s"] = step_dt
+            if profile_render:
+                extra["renderer_count"] = stepping.renderer_count(env.unwrapped.sim.render_context)
+                extra.update(stepping.lidar_valid_return_fractions(env.unwrapped.scene.sensors))
 
             bundle = builders.build_runtime_bundle(
                 run=run,
