@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import MISSING
 from enum import Enum
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -471,7 +472,12 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
         for _ in range(500):
             _perform_sim_step(sim, scene, _SIM_DT)
 
-        forces = contact_sensor_2.data.normal_force_matrix_w.torch
+        # Eager publication without history must reuse the force matrix fetched during this step.
+        view = contact_sensor_2.contact_view
+        with patch.object(view, "read_normal_force_matrix", wraps=view.read_normal_force_matrix) as read:
+            _perform_sim_step(sim, scene, _SIM_DT)
+            forces = contact_sensor_2.data.normal_force_matrix_w.torch
+            read.assert_called_once()
         assert forces.shape == (num_envs, 2, 2, 3)
         # The top cube touches only the bottom cube; each body pair reports equal, opposite forces.
         torch.testing.assert_close(forces[:, 1, 0], contact_sensor_2.data.net_normal_forces_w.torch[:, 1])
