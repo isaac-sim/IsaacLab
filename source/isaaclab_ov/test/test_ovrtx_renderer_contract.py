@@ -154,6 +154,8 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.backend.unrendered = {}
     renderer.backend.rendered_step = 0
     renderer.backend.lidars = {}
+    renderer.backend.cameras = {}
+    renderer.backend.scene_version = 0
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
     renderer.backend.cfg = cfg
@@ -553,6 +555,105 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
     else:
         assert "ordinal" not in submissions[0]
         assert not published_ordinals
+
+
+@pytest.mark.parametrize("change", [None, "scene_write", "reset", "physics_step"])
+def test_camera_reuses_only_a_current_lidar_frame(monkeypatch, change):
+    """Consume the timed image once unless a scene write, reset or later tick has invalidated it."""
+    from isaaclab_ov.renderers import OVRTXLidarCfg
+
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer._needs_transform_initialization = False
+    cfg = _make_camera_cfg(["rgb"])
+    path = "/Render/Camera"
+    poses = []
+
+    def pose(refresh=True):
+        if refresh:
+            poses.append(sim.get_physics_step_count())
+        return None, None, 0
+
+    sim = SimulationContext.instance()
+    renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1, pose=lambda: pose), data_path=path)
+    product = _single_render_product(renderer._camera_render_data[path]).path
+    lidar = OVRTXLidarCfg(prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0])
+    data = renderer.create_lidar_render_data(lidar, [lidar.prim_path], 1)
+    monkeypatch.setattr(renderer, "_write_camera_pose", lambda *args: None)
+    monkeypatch.setattr(renderer, "_publish_lidar_output", lambda *args, **kwargs: None)
+    published = []
+    monkeypatch.setattr(renderer, "_process_render_frames", lambda data, frames, buffers: published.append(frames[0]))
+    native = renderer.backend.renderer
+    native.step_async.side_effect = lambda **kwargs: _finished(
+        {product: types.SimpleNamespace(frames=[native.step_async.call_count])}
+    )
+    sim._physics_step_count = 1
+    renderer.sample_lidars()
+    if change == "scene_write":
+        renderer.geometry_callbacks["mesh"] = lambda renderer: None
+        renderer.update_geometries()
+    elif change == "reset":
+        renderer.reset(path)
+    elif change == "physics_step":
+        sim._physics_step_count += 1
+    renderer.render(path)
+    assert published == [1 if change is None else 2]
+    renderer.render(path)
+    assert published[-1] == published[0] + 1
+    renderer.cleanup_lidar(data)
+    sim._physics_step_count += 1
+    renderer.render(path)
+    assert poses == [1]
+
+
+def test_markers_are_written_again_only_when_they_change(monkeypatch):
+    """Unchanged markers write nothing, so they do not end the reuse of a kept camera image. Added, updated, hidden and
+    removed marker groups, and a change of the visible environments, write again."""
+    from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
+
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer._env_paths = []
+    registry = SimulationContext.instance().vis_marker_registry = VisMarkerRegistry()
+    writes = []
+
+    class Markers:
+        def __init__(self, renderer, cfg):
+            pass
+
+        def update(self, *rows, visible):
+            writes.append("update")
+
+        def close(self):
+            writes.append("close")
+
+    class Group:
+        cfg = orientations = scales = marker_indices = None
+        translations = torch.zeros(1, 3)
+
+        def is_visible(self):
+            return True
+
+    monkeypatch.setattr(ovrtx_renderer_module, "OVRTXMarkers", Markers)
+    group = Group()
+    renderer.marker_groups = registry.get_groups().values()
+
+    def update():
+        """Return the writes and the scene version change of one scene update."""
+        writes.clear()
+        version = renderer.backend.scene_version
+        renderer.update_geometries()
+        return writes, renderer.backend.scene_version - version
+
+    registry.set_group("goal", group)
+    assert update() == (["update"], 1)
+    assert update() == ([], 0)
+    # VisualizationMarkers.visualize and set_visibility set the group again.
+    registry.set_group("goal", group)
+    assert update() == (["update"], 1)
+    renderer.set_environment_visibility([])
+    assert update() == (["update"], 1)
+    registry.remove_group("goal")
+    assert update() == (["close"], 1)
+    assert update() == ([], 0)
 
 
 def test_camera_only_engine_counts_replayed_physics_time(monkeypatch):

@@ -432,6 +432,8 @@ Reading at 100 ms retrieves that scan rather than simulating the whole interval 
 After each physics tick, ``scene.update(dt)`` calls ``sensor.update(dt)``. An OVRTX lidar uses this
 call to sample its engine unless another sensor already sampled it at the same physics tick.
 Each timed submission includes all products on the engine and retains completed lidar scans.
+A camera sharing the engine can reuse the image produced by a lidar sample at the same tick.
+A reset, explicit camera pose change, or scene write through Isaac Lab invalidates that image.
 Camera-only engines capture on demand and derive elapsed time from
 :meth:`~isaaclab.sim.SimulationContext.get_physics_step_count`.
 
