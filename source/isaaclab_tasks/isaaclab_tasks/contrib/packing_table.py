@@ -21,22 +21,6 @@ if TYPE_CHECKING:
     from pxr import Usd
 
 
-def _define_collider_copy(mesh: Usd.Prim) -> Usd.Prim:
-    """Define ``<mesh>_collider`` next to ``mesh``: a guide-purpose copy of its geometry and local transform."""
-    from pxr import UsdGeom
-
-    copy = UsdGeom.Mesh.Define(
-        mesh.GetStage(), mesh.GetPath().GetParentPath().AppendChild(f"{mesh.GetName()}_collider")
-    )
-    for name in ("points", "faceVertexCounts", "faceVertexIndices", "orientation", "extent"):
-        attribute = mesh.GetAttribute(name)
-        if attribute and attribute.HasValue():
-            copy.GetPrim().CreateAttribute(name, attribute.GetTypeName()).Set(attribute.Get())
-    copy.AddTransformOp().Set(UsdGeom.Xformable(mesh).GetLocalTransformation())
-    copy.CreatePurposeAttr(UsdGeom.Tokens.guide)
-    return copy.GetPrim()
-
-
 def _spawn_with_mesh_collisions(prim_path: str, cfg: PackingTableUsdFileCfg, *args, **kwargs) -> Usd.Prim:
     from pxr import Usd, UsdGeom, UsdPhysics
 
@@ -101,3 +85,19 @@ def configure_packing_table_collisions(table_cfg: AssetBaseCfg, *, physx_offsets
         return
     table_cfg.spawn = wrap_spawn(table_cfg.spawn, PackingTableUsdFileCfg, _spawn_with_mesh_collisions)
     table_cfg.spawn.physx_offsets = physx_offsets
+
+
+def _define_collider_copy(mesh: Usd.Prim) -> Usd.Prim:
+    """Define ``<mesh>_collider`` next to ``mesh``: a guide-purpose copy of its geometry and local transform."""
+    from pxr import UsdGeom
+
+    copy = UsdGeom.Mesh.Define(
+        mesh.GetStage(), mesh.GetPath().GetParentPath().AppendChild(f"{mesh.GetName()}_collider")
+    )
+    for name in ("points", "faceVertexCounts", "faceVertexIndices", "orientation", "extent"):
+        attribute = mesh.GetAttribute(name)
+        if attribute and attribute.HasValue():
+            copy.GetPrim().CreateAttribute(name, attribute.GetTypeName()).Set(attribute.Get())
+    copy.AddTransformOp().Set(UsdGeom.Xformable(mesh).GetLocalTransformation())
+    copy.CreatePurposeAttr(UsdGeom.Tokens.guide)
+    return copy.GetPrim()
