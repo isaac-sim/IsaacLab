@@ -30,8 +30,8 @@ train with RSL-RL:
 
 The :ref:`environment browser <environment-browser>` lists every MDP2 task. The tasks run on ``physics=newton_mjwarp``.
 
-``--checkpoint pretrained`` plays the checkpoint published for the task an MDP2 task migrates, such as
-``Isaac-Cartpole`` for ``Isaac-Cartpole-MDP2``. The Franka and Kuka Allegro Lift tasks and the Franka and UR10 Reach
+``--checkpoint pretrained`` plays an MDP2 task's own published checkpoint and otherwise the one published for the task
+it migrates, such as ``Isaac-Cartpole`` for ``Isaac-Cartpole-MDP2``. The Franka and Kuka Allegro Lift tasks and the Franka and UR10 Reach
 tasks have none yet: their observations or robot settings differ from the tasks they migrate. Tasks that migrate no
 task, such as the SO-101 tasks, have none either.
 

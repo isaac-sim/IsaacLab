@@ -76,42 +76,57 @@ def test_get_pretrained_checkpoint_agent_variant_qualifies_only_unpublished_agen
 
 @pytest.mark.parametrize("resolver", ["resolve_published_checkpoint", "resolve_play_checkpoint"])
 @pytest.mark.parametrize(
-    ("task_name", "kwargs", "expected"),
+    ("task_name", "kwargs", "published", "expected"),
     [
-        ("Isaac-Task-MDP2", {}, "Isaac-Task"),
-        ("Isaac-Task-MDP2", {"pretrained_checkpoint_task": "Isaac-Task-MDP2"}, "Isaac-Task-MDP2"),
-        ("Isaac-Unmigrated-MDP2", {}, "Isaac-Unmigrated-MDP2"),
+        ("Isaac-Task-MDP2", {}, (), ("Isaac-Task-MDP2", "Isaac-Task")),
+        ("Isaac-Task-MDP2", {}, ("Isaac-Task",), ("Isaac-Task-MDP2", "Isaac-Task")),
+        ("Isaac-Task-MDP2", {}, ("Isaac-Task-MDP2", "Isaac-Task"), ("Isaac-Task-MDP2",)),
+        ("Isaac-Task-MDP2", {"pretrained_checkpoint_task": "Isaac-Task-MDP2"}, ("Isaac-Task",), ("Isaac-Task-MDP2",)),
+        ("Isaac-Unmigrated-MDP2", {}, (), ("Isaac-Unmigrated-MDP2",)),
     ],
 )
-def test_resolvers_look_mdp2_tasks_up_under_the_task_they_migrate(
+def test_resolvers_fall_back_from_mdp2_tasks_to_the_task_they_migrate(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
     resolver: str,
     task_name: str,
     kwargs: dict[str, str],
-    expected: str,
+    published: tuple[str, ...],
+    expected: tuple[str, ...],
 ) -> None:
-    """Test that an MDP2 task requests the checkpoint of the task it migrates unless its registration names another."""
+    """Test that an MDP2 task plays its own checkpoint, else its migrated task's, unless its registration names one."""
     from isaaclab_rl.entrypoints import common
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setitem(gym.registry, "Isaac-Task", EnvSpec("Isaac-Task", entry_point="module:Env"))
     monkeypatch.setitem(gym.registry, task_name, EnvSpec(task_name, entry_point="module:Env", kwargs=kwargs))
     monkeypatch.setattr(pretrained_checkpoint, "ISAACLAB_NUCLEUS_DIR", "omniverse://IsaacLab")
+    root = "omniverse://IsaacLab/PretrainedCheckpoints/rsl_rl"
+    published_paths = {f"{root}/{name}_physx_none_rsl_rl.pt" for name in published}
     requested = []
 
     def _retrieve_file_path(remote_path: str, download_dir: str) -> str:
         requested.append(remote_path)
-        raise FileNotFoundError(remote_path)
+        if remote_path not in published_paths:
+            raise FileNotFoundError(remote_path)
+        return remote_path
 
     monkeypatch.setattr(pretrained_checkpoint, "retrieve_file_path", _retrieve_file_path)
+    found = expected[-1] in published
     if resolver == "resolve_published_checkpoint":
-        common.resolve_published_checkpoint("rsl_rl", task_name, _EnvCfg(), "rsl_rl_cfg_entry_point")
+        path = common.resolve_published_checkpoint("rsl_rl", task_name, _EnvCfg(), "rsl_rl_cfg_entry_point")
+    elif found:
+        path = common.resolve_play_checkpoint(None, "rsl_rl", task_name, _EnvCfg(), "rsl_rl_cfg_entry_point")
     else:
         with pytest.raises(FileNotFoundError):
             common.resolve_play_checkpoint(None, "rsl_rl", task_name, _EnvCfg(), "rsl_rl_cfg_entry_point")
+        path = None
 
-    assert requested == [f"omniverse://IsaacLab/PretrainedCheckpoints/rsl_rl/{expected}_physx_none_rsl_rl.pt"]
+    assert requested == [f"{root}/{name}_physx_none_rsl_rl.pt" for name in expected]
+    assert path == (requested[-1] if found else None)
+    # a task looked up before another one reports nothing, so only a lookup that finds no checkpoint reports it
+    assert capsys.readouterr().out.count("currently unavailable") == (0 if found else 1)
 
 
 @pytest.mark.parametrize("resolver", ["resolve_published_checkpoint", "resolve_play_checkpoint"])
