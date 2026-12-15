@@ -1114,8 +1114,7 @@ Kit XR presentation (deprecated)
 
 Kit XR presents PiP through Kit Scene UI and adds placement, DLSS, and scene-partitioning options.
 Use OVXR for XR teleoperation; its camera panels are described in
-:ref:`ovxr-teleoperation-camera-panels`. Kit XR needs ``--visualizer kit``; without it the scene
-does not reach the headset.
+:ref:`ovxr-teleoperation-camera-panels`.
 
 To run fixed-base G1 upper-body teleoperation with its default head-locked PiP:
 
@@ -1123,7 +1122,7 @@ To run fixed-base G1 upper-body teleoperation with its default head-locked PiP:
 
    uv run --extra teleop,isaacsim isaaclab teleop run \
        --task IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs \
-       --xr --visualizer kit --device cpu physics=isaacsim_physx
+       --xr --device cpu physics=isaacsim_physx
 
 This task uses motion controllers for the arms and TriHand fingers while the robot root remains
 fixed. The panel follows the headset, but its image comes from the robot's head camera, not the
@@ -1172,7 +1171,7 @@ their existing behavior because ``use_scene_partition`` defaults to ``False``.
 
    uv run --extra teleop,isaacsim isaaclab teleop run \
        --task IsaacContrib-PickPlace-GR1T2-Abs \
-       --xr --visualizer kit --device cpu physics=isaacsim_physx
+       --xr --device cpu physics=isaacsim_physx
 
 The reference feeds request render-product-local DLSS Ray Reconstruction and ``quality`` execution
 mode through :class:`~isaaclab_teleop.XrCameraFeedCfg`. The Kit Scene UI presenter authors those two
@@ -1538,13 +1537,13 @@ Optimize XR Performance
           --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
           --device cpu physics=ovphysx --ovxr
 
-   Kit XR (deprecated) has no headless mode: it needs ``--visualizer kit``, which opens the local
-   Kit viewport, and without it the scene does not reach the headset.
+   With Kit XR (deprecated), omit ``--visualizer``: the OpenXR/AR session then **starts
+   automatically**, and Isaac Lab begins streaming as soon as a CloudXR client connects.
 
    .. note::
 
-      The ``--headless`` CLI flag was removed in Isaac Lab 3.0. Without XR, headless is now the
-      **default** (omit ``--visualizer``), or set ``HEADLESS=1`` in the environment.
+      The ``--headless`` CLI flag was removed in Isaac Lab 3.0. Headless is now the **default**
+      (omit ``--visualizer``), or set ``HEADLESS=1`` in the environment.
 
 .. dropdown:: Configure retargeting execution
    :open:

@@ -568,8 +568,8 @@ Then in the Isaac Sim UI:
 
 #. Connect your headset as described in :ref:`connect-xr-device`.
 
-Kit XR needs ``--visualizer kit``; without it the scene does not reach the headset. To run without a
-local window, use :ref:`OVXR <ovxr-teleoperation>`.
+To run without a local window, omit ``--visualizer``. The XR session then starts automatically and
+streams as soon as a CloudXR client connects.
 
 Run with Docker
 ~~~~~~~~~~~~~~~
@@ -600,7 +600,8 @@ Then run the teleop script in the container, for example to record demonstration
        --num_demos 5 --dataset_file ./datasets/dataset.hdf5 \
        --xr --visualizer kit physics=isaacsim_physx
 
-In the Isaac Sim UI, set the XR panel to **System OpenXR Runtime** and click **Start XR**.
+In the Isaac Sim UI, set the XR panel to **System OpenXR Runtime** and click **Start XR**, or omit
+``--visualizer kit`` to start the session automatically.
 
 .. admonition:: Next Steps
 
