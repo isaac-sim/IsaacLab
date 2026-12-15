@@ -5,56 +5,97 @@
 
 """Check that the GR00T converter produces the video stream advertised to LeRobot."""
 
-from contextlib import closing
+import json
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
+import h5py
 import numpy as np
 import pytest
 
+av = pytest.importorskip("av", reason="requires the GR00T video encoder")
+pytest.importorskip("pyarrow", reason="requires Parquet support")
 
-def test_video_matches_lerobot_metadata(tmp_path: Path) -> None:
-    """Round-trip RGB frames whose dimensions are odd before padding."""
-    # The base image omits FFmpeg. The converter imports it at module scope.
-    imageio_ffmpeg = pytest.importorskip("imageio_ffmpeg", reason="requires the GR00T video encoder")
-    from scripts.imitation_learning.locomanipulation_sdg.gr00t.convert_dataset import (
-        create_info_json,
-        extract_video_from_images,
-    )
 
-    images = np.zeros((3, 17, 25, 3), dtype=np.uint8)
-    images[0, :, :, 0] = 255
-    output = tmp_path / "episode.mp4"
-    info = create_info_json(1, len(images), 1, 1, fps=10, image_shape=images.shape[1:])
+@pytest.fixture
+def dataset(tmp_path: Path) -> tuple[Path, Path]:
+    """Create one eligible SDG episode and an earlier export with stale files."""
+    with h5py.File(tmp_path / "demo.hdf5", "w") as recording:
+        demo = recording.create_group("data/demo_0")
+        pose = np.tile([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], (3, 1))
+        data = demo.create_group("locomanipulation_sdg_output_data")
+        for key in ("base_pose", "object_pose", "base_goal_pose", "end_fixture_pose"):
+            data[key] = pose
+        data["object_pose"][-1, 0] = 3.0
+        demo["actions"] = np.hstack((pose, pose, np.zeros((3, 18))))
+        obs = demo.create_group("obs")
+        for side in ("left", "right"):
+            obs[f"{side}_eef_pos"] = pose[:, :3]
+            obs[f"{side}_eef_quat"] = pose[:, 3:]
+        obs["hand_joint_state"] = np.zeros((3, 14))
+        images = np.zeros((3, 17, 25, 3), dtype=np.uint8)
+        images[0, :, :, 0] = 255
+        obs["robot_pov_cam"] = images
+
+    output = tmp_path / "out"
+    for folder in ("meta", "videos", "data"):
+        (output / folder).mkdir(parents=True)
+        (output / folder / "stale").write_text("previous")
+    (output / "meta/info.json").write_text("{}")
+    (output / "README").touch()
+    return tmp_path, output
+
+
+def test_video_matches_lerobot_metadata(dataset: tuple[Path, Path]) -> None:
+    """Round-trip an odd-sized RGB episode through the CLI and check the published dataset."""
+    source, output = dataset
+    script = Path(__file__).parents[1] / "convert_dataset.py"
+    subprocess.run([sys.executable, str(script), str(source), str(output)], check=True)
+    info = json.loads((output / "meta/info.json").read_text())
     video = info["features"]["observation.images.ego_view"]
+    (path,) = (output / "videos").rglob("*.mp4")
+    with av.open(str(path)) as container:
+        stream = container.streams.video[0]
+        assert stream.codec_context.name == video["video_info"]["video.codec"] == "h264"
+        assert stream.pix_fmt == video["video_info"]["video.pix_fmt"] == "yuv420p"
+        assert stream.average_rate == info["fps"] == 20
+        frames = list(container.decode(video=0))
+    assert len(frames) == info["total_frames"] == 3
+    rgb = frames[0].to_ndarray(format="rgb24")
+    assert list(rgb.shape) == video["shape"] == [18, 26, 3]
+    assert rgb[-1, -1, 0] > 220 and rgb[-1, -1, 2] < 20
+    assert not list(output.rglob("stale"))
+    assert (output / "README").exists()
 
-    extract_video_from_images(images, str(output), fps=info["fps"])
 
-    with closing(imageio_ffmpeg.read_frames(str(output))) as frames:
-        stream = next(frames)
-        assert stream["codec"] == video["video_info"]["video.codec"]
-        assert stream["size"] == (26, 18) == tuple(reversed(video["shape"][:2]))
-        assert stream["fps"] == info["fps"]
-        decoded = list(frames)
-    assert len(decoded) == info["total_frames"]
-    assert decoded[0][0] > 240 and decoded[0][2] < 15
+@pytest.mark.parametrize("failure", ["encoder", "frame_count", "publish"])
+def test_failed_export_preserves_dataset(
+    dataset: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """Preserve the entire earlier dataset on encoding, validation or publication failure."""
+    from scripts.imitation_learning.locomanipulation_sdg.gr00t import convert_dataset as converter
 
-
-@pytest.mark.parametrize("failure", ["encoder", "frame_count"])
-def test_failed_encode_preserves_existing_video(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
-    """An incomplete stream must fail validation before it replaces an existing recording."""
-    imageio_ffmpeg = pytest.importorskip("imageio_ffmpeg", reason="requires the GR00T video encoder")
-    from scripts.imitation_learning.locomanipulation_sdg.gr00t.convert_dataset import extract_video_from_images
-
-    output = tmp_path / "episode.mp4"
-    output.write_bytes(b"previous recording")
+    source, output = dataset
     if failure == "encoder":
-        monkeypatch.setattr(imageio_ffmpeg, "write_frames", Mock(side_effect=RuntimeError("Encoder failed")))
-        message = "Encoder failed"
+        monkeypatch.setattr(av, "open", Mock(side_effect=RuntimeError("Encoder failed")))
+        error, message = RuntimeError, "Encoder failed"
+    elif failure == "frame_count":
+        monkeypatch.setattr(converter.tqdm, "tqdm", lambda images: images[:-1])
+        error, message = RuntimeError, "Incomplete video export"
     else:
-        monkeypatch.setattr(imageio_ffmpeg, "count_frames_and_secs", lambda path: (1, 0.05))
-        message = "Incomplete video export"
-    with pytest.raises(RuntimeError, match=message):
-        extract_video_from_images(np.zeros((2, 16, 16, 3), dtype=np.uint8), str(output))
-    assert output.read_bytes() == b"previous recording"
-    assert list(tmp_path.iterdir()) == [output]
+        replace = Path.replace
+
+        def interrupt_publish(path, target):
+            if target == output / "videos" and (output / "data").exists():
+                raise OSError("Publish interrupted")
+            return replace(path, target)
+
+        monkeypatch.setattr(Path, "replace", interrupt_publish)
+        error, message = OSError, "Publish interrupted"
+    with pytest.raises(error, match=message):
+        converter.convert_dataset(str(source), output)
+    assert {path.name for path in output.iterdir()} == {"videos", "data", "meta", "README"}
+    for folder in ("meta", "videos", "data"):
+        assert (output / folder / "stale").read_text() == "previous"
