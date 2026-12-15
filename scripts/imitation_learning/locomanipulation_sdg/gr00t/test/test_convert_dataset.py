@@ -8,17 +8,19 @@
 
 from contextlib import closing
 
-import imageio_ffmpeg
 import numpy as np
-
-from scripts.imitation_learning.locomanipulation_sdg.gr00t.convert_dataset import (
-    create_info_json,
-    extract_video_from_images,
-)
+import pytest
 
 
 def test_video_matches_lerobot_metadata(tmp_path):
     """Round-trip RGB frames whose dimensions are even but not multiples of 16."""
+    # The base image omits FFmpeg. The converter imports it at module scope.
+    imageio_ffmpeg = pytest.importorskip("imageio_ffmpeg", reason="requires the GR00T video encoder")
+    from scripts.imitation_learning.locomanipulation_sdg.gr00t.convert_dataset import (
+        create_info_json,
+        extract_video_from_images,
+    )
+
     images = np.zeros((3, 18, 26, 3), dtype=np.uint8)
     images[0, :, :, 0] = 255
     output = tmp_path / "episode.mp4"
