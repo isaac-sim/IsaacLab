@@ -103,9 +103,6 @@ the gripper to the box in the same environment. For more on the robot configurat
 Running the simulation loop
 ---------------------------
 
-The script samples a gripper command for each environment, steps the simulation and reads
-the measured gripper states.
-
 Resetting the simulation
 """"""""""""""""""""""""
 

@@ -88,8 +88,10 @@ versions. Start with a fresh environment and follow the :doc:`installation guide
 </source/isaaclab/installation>` for your backend. Select only the extras your workflow needs.
 
 
-PhysX backends
---------------
+.. _physx-backends:
+
+OvPhysX
+-------
 
 Use these checks with the standalone ``physics=ovphysx`` backend.
 
@@ -244,7 +246,7 @@ Changing logging channel levels for the simulator
 
 For scripts that use :func:`~isaaclab.app.add_launcher_args`, pass ``--info`` for
 informational messages or ``--verbose`` for debug messages. For example, run the
-empty-stage tutorial with the OVPhysX and RTX dependencies installed.
+empty-stage tutorial with the OvPhysX and RTX dependencies installed.
 
 .. code-block:: bash
 
