@@ -44,7 +44,16 @@ if TYPE_CHECKING:
 
 _SEAL_GAP = 0.006
 _BREAK_DISTANCE = 0.025
-_PAD_FORCE_LIMIT = 4.0
+_TUNED_PAD_FORCE_LIMIT = 4.0  # [N]
+# Single-cup values in Newton's set_stiffness_damping order at the default force limit.
+# fmt: off
+_PAD_GAINS = (
+    120.0, 0.6, _TUNED_PAD_FORCE_LIMIT,  # normal
+    50.0, 0.4, 50.0, 0.4, _TUNED_PAD_FORCE_LIMIT,  # shear
+    0.001, 0.00003, 0.001, 0.00003, 0.15,  # peel
+    0.0005, 0.00002, 0.08,  # torsion
+)
+# fmt: on
 # Rotation that turns a cup's +Z grip axis onto an Isaac Sim attachment joint's forward axis.
 _FORWARD_AXIS_ROTATION = {
     "X": Gf.Matrix4d().SetRotate(Gf.Rotation(Gf.Vec3d(0.0, 1.0, 0.0), 90.0)),
@@ -279,6 +288,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         for name, value in (
             ("pad_spacing", cfg.pad_spacing),
             ("pad_radius", cfg.pad_radius),
+            ("pad_force_limit", cfg.pad_force_limit),
         ):
             if not math.isfinite(value) or value <= 0:
                 raise ValueError(f"Surface-gripper {name} must be finite and positive.")
@@ -510,32 +520,16 @@ class SurfaceGripper(BaseSurfaceGripper):
             for cup in cups
             for x, y in corners
         ]
-        # Each cup is four compliant pads. A tool's cups share these fixed hardware gains, since all of its pads
-        # seal together. They keep the 30 g / 40 mm parcel stable at 120 Hz; the 200 g parcel's static deflection
-        # is about 4 mm (m*g / (4*120 N/m)). The upstream damper still uses each actual body's mass and inertia
-        # every step.
-        share = 1.0 / len(cups)
+        # Each cup is four compliant pads. A tool's cups share these gains, since all of its pads seal together.
+        # At the default 4 N limit they keep the 30 g / 40 mm parcel stable at 120 Hz; the 200 g parcel's static
+        # deflection is about 4 mm (m*g / (4*120 N/m)). Other force limits scale the stiffness and damping. The
+        # upstream damper still uses each actual body's mass and inertia every step.
+        gain = self.cfg.pad_force_limit / (_TUNED_PAD_FORCE_LIMIT * len(cups))
+        pad_gains = tuple(value * gain for value in _PAD_GAINS)
         builder = SurfaceGripperBuilder()
         for world, bodies in enumerate(tool_bodies):
             gripper = NewtonSurfaceGripper(bodies[0], wp.transform_identity(), world=world)
-            gripper.set_stiffness_damping(
-                120.0 * share,
-                0.6 * share,
-                _PAD_FORCE_LIMIT * share,
-                50.0 * share,
-                0.4 * share,
-                50.0 * share,
-                0.4 * share,
-                _PAD_FORCE_LIMIT * share,
-                0.001 * share,
-                0.00003 * share,
-                0.001 * share,
-                0.00003 * share,
-                0.15 * share,
-                0.0005 * share,
-                0.00002 * share,
-                0.08 * share,
-            )
+            gripper.set_stiffness_damping(*pad_gains)
             for pad in pads:
                 gripper.add_pad(pad, self.cfg.pad_radius, 0.0)
             builder.add_gripper(gripper)
