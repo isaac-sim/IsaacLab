@@ -218,8 +218,9 @@ def get_pretrained_checkpoint_task(task_name: str) -> str:
     """Return the task whose published checkpoints a task plays.
 
     An MDP2 task, registered as ``<task>-MDP2``, plays the checkpoints of ``<task>``, the task it migrates, when that
-    task is registered. Every other task plays its own. A registration overrides this with its
-    ``pretrained_checkpoint_task`` keyword, set to its own name when the migrated task's checkpoints do not fit it.
+    task is registered; no checkpoint is published under an MDP2 task's own name, so that name is not looked up.
+    Every other task plays its own. A registration overrides this with its ``pretrained_checkpoint_task`` keyword,
+    set to its own name when the migrated task's checkpoints do not fit it.
 
     Args:
         task_name: Registered task name.
