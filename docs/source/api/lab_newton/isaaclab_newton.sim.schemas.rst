@@ -138,7 +138,7 @@ The following classes are part of the public :mod:`isaaclab_newton.sim.schemas` 
    MujocoRigidBodyCfg
    NewtonArticulationCfg
    NewtonCollisionCfg
-   NewtonCollisionRolesCfg
+   NewtonJointCfg
    NewtonMeshCollisionCfg
    NewtonSDFCollisionCfg
 
@@ -157,7 +157,7 @@ The following classes are part of the public :mod:`isaaclab_newton.sim.schemas` 
 .. autoclass:: NewtonCollisionCfg
    :show-inheritance:
 
-.. autoclass:: NewtonCollisionRolesCfg
+.. autoclass:: NewtonJointCfg
    :show-inheritance:
 
 .. autoclass:: NewtonMeshCollisionCfg

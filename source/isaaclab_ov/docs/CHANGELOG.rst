@@ -3,6 +3,52 @@ Changelog
 
 .. towncrier release notes start
 
+13.4.0 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab_ov.renderers.OVRTXLidarCfg.return_processing_mode` for the LidarWpm return processing pipeline.
+
+Fixed
+^^^^^
+
+* Fixed an OVRTX lidar issue where lidars in one render product shared a Vulkan storage buffer that could exceed
+  the shader-access range of about 4 GiB by splitting them into smaller groups before the first capture.
+* Fixed slow OVPhysX startup with ray casters and other frame views. A frame view now binds only the bodies it
+  tracks. Previously it mapped into the scene-data publication, which named every body in every environment.
+* Fixed OVPhysX views re-reading every environment's path from the previous binding, and re-checking its order,
+  for each further binding of the same body family.
+* Fixed slow OVPhysX startup at high environment counts. The exported stage now has environment isolation
+  groups only for the worlds OVPhysX imports from USD; native copies keep their source's group and stay
+  apart by environment ID.
+
+
+13.3.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added opt-in ``ovd_recording_capable`` to :class:`~isaaclab_ov.physics.OvPhysxCfg` for
+  live OVD start and stop with the native OVPhysX handle.
+* Added :meth:`~isaaclab_ov.assets.Articulation.invalidate_state_mask` and
+  :meth:`~isaaclab_ov.assets.RigidObject.invalidate_state_mask`.
+* Added :func:`~isaaclab_ov.envs.mdp.events.write_material_properties`, which writes the materials of rows of a
+  material binding and keeps the stiffness of compliant contacts, for
+  :class:`~isaaclab_ov.envs.mdp.events.randomize_rigid_body_material`, and
+  :class:`~isaaclab_ov.envs.mdp.events.RigidBodyMaterialWriter`, which writes the materials of an asset in the masked
+  worlds.
+
+Fixed
+^^^^^
+
+* Fixed the root state writers of :class:`~isaaclab_ov.assets.Articulation` and
+  :class:`~isaaclab_ov.assets.RigidObject` refreshing their cached root state from the simulation before writing
+  it. A stale cache overwrote the input when it was the asset's own data buffer, and the refresh cost a read.
+
+
 13.2.0 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~~
 

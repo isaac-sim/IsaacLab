@@ -65,6 +65,31 @@ over the captured samples. Disabled scopes contribute no keys. The summaries are
 included in schema and OmniPerf output in addition to the solver metadata in schema version 1.5.
 Raw ordered samples remain in ``<output_path>/profile_timings.json`` for local analysis.
 
+Camera resolution validation
+----------------------------
+
+Runtime, startup, training, and play benchmarks compare every configured camera's
+cached image output buffer sizes with its resolved configuration after the timed
+workload. Schema 1.6 records configured dimensions in ``run.config.camera_resolutions``
+and observed dimensions in ``camera_resolution_validation.outputs``, keyed by camera
+config path and output name. For example, an RGB buffer with shape ``(16, 48, 64, 3)``
+is recorded as ``{"width": 64, "height": 48}``. Each RGB, depth, or other image output
+is checked separately; the validator does not infer sizes from ``image_shape`` or
+the camera configuration.
+
+OmniPerf JSON exposes observed dimensions under
+``benchmark_info.camera_output_resolutions`` and a ``passed`` flag plus errors under
+``benchmark_info.camera_resolution_validation``. Size mismatches, missing cameras,
+missing outputs, and malformed image buffers fail the benchmark with a nonzero exit
+status. Reports are written before the validation error is raised, and schema reports
+mark the run as ``crashed`` so failed validation cannot look like a completed run.
+
+Validation runs once outside the measured workload. It inspects existing buffer
+shape metadata without copying images, synchronizing the GPU, or triggering lazy
+sensor updates or rendering. It verifies output dimensions, not image freshness or
+pixel contents. Tasks without cameras produce an empty successful validation;
+``null`` in a schema bundle means validation was not requested by its producer.
+
 Choose a request
 ----------------
 

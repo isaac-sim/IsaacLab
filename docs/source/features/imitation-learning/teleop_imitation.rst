@@ -97,7 +97,7 @@ the environment by quitting the script with Ctrl+C.
 
 .. code:: bash
 
-   uv run --extra teleop,isaacsim isaaclab teleop run \
+   uv run --extra teleop isaaclab teleop run \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
    --viz newton \
    --num_envs 1 \
@@ -148,7 +148,7 @@ Select the tab that matches your input device:
 
       .. code:: bash
 
-         uv run --extra teleop,isaacsim isaaclab teleop record \
+         uv run --extra teleop isaaclab teleop record \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
          --viz newton \
          --dataset_file ./datasets/dataset.hdf5 \
@@ -159,7 +159,7 @@ Select the tab that matches your input device:
 
       .. code:: bash
 
-         uv run --extra teleop,isaacsim isaaclab teleop record \
+         uv run --extra teleop isaaclab teleop record \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
          --viz newton \
          --dataset_file ./datasets/dataset.hdf5 \
@@ -182,12 +182,15 @@ Tips for collecting good demonstrations:
 
 If a mistake is made while performing a demonstration, press the ``R`` key (if using a keyboard) or the
 right button (if using a SpaceMouse) to discard the current demonstration and reset to a new starting position.
+The reset also pauses teleoperation, and resetting again does not resume it: press ``B`` in the viewer window
+to start the next attempt. After a successful demonstration, the environment resets on its own and teleoperation
+keeps running, so you can start the next attempt right away.
 
 You can replay the collected demonstrations by running:
 
 .. code:: bash
 
-   uv run --extra teleop,isaacsim isaaclab teleop replay \
+   uv run --extra teleop isaaclab teleop replay \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
    --viz newton \
    --num_envs 1 \
@@ -243,7 +246,7 @@ Annotate the subtasks in the recording:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
          --task Isaac-Stack-Cube-Franka-IK-Rel-Mimic-v0 \
          --viz newton \
          --auto \
@@ -255,7 +258,7 @@ Annotate the subtasks in the recording:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
          --task Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-Mimic-v0 \
          --viz newton \
          --auto \
@@ -273,7 +276,7 @@ Next, use Isaac Lab Mimic to generate some additional demonstrations:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --viz newton \
          --num_envs 20 \
          --generation_num_trials 10 \
@@ -285,7 +288,7 @@ Next, use Isaac Lab Mimic to generate some additional demonstrations:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --viz newton \
          --num_envs 20 \
          --generation_num_trials 10 \
@@ -314,7 +317,7 @@ Inspect the generated data (``generated_dataset_small.hdf5``) and if satisfactor
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --num_envs 1000 \
          --generation_num_trials 1000 \
          --input_file ./datasets/annotated_dataset.hdf5 \
@@ -325,7 +328,7 @@ Inspect the generated data (``generated_dataset_small.hdf5``) and if satisfactor
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --num_envs 300 \
          --generation_num_trials 1000 \
          --input_file ./datasets/annotated_dataset.hdf5 \
@@ -387,7 +390,7 @@ Using the Isaac Lab Mimic generated data we can now train a state-based BC RNN a
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
          --algo bc \
          --epochs 1000 \
@@ -401,7 +404,7 @@ Using the Isaac Lab Mimic generated data we can now train a state-based BC RNN a
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
          --algo bc \
          --dataset ./datasets/generated_dataset.hdf5
@@ -423,7 +426,7 @@ Run the trained policy to visualize the results:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
          --viz newton \
          --num_rollouts 50 \
@@ -434,7 +437,7 @@ Run the trained policy to visualize the results:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
          --viz newton \
          --num_rollouts 50 \

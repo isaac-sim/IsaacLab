@@ -170,7 +170,6 @@ def generate_cuboid_and_cylinder_scene(
 def sim():
     """Create Newton VBD simulation context."""
     with _newton_sim_context() as sim:
-        sim._app_control_on_stop_handle = None
         yield sim
 
 
@@ -407,7 +406,6 @@ def test_set_nodal_state_with_applied_transform():
     """
     num_cubes = 2
     with _newton_sim_context(gravity_enabled=False) as sim:
-        sim._app_control_on_stop_handle = None
         cube_object = generate_cubes_scene(sim, num_cubes=num_cubes, height=5.0)
         sim.reset()
 
@@ -464,7 +462,6 @@ def test_freefall_analytical(num_substeps, use_cuda_graph):
     expected_dz = g * sub_dt**2 * num_substeps * (num_substeps + 1) / 2
 
     with _newton_sim_context(num_substeps=num_substeps, use_cuda_graph=use_cuda_graph) as sim:
-        sim._app_control_on_stop_handle = None
         cube_object = generate_cubes_scene(sim, num_cubes=1, height=5.0)
         sim.reset()
 
