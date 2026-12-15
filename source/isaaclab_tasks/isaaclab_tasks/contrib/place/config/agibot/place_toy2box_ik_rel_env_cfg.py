@@ -7,7 +7,7 @@ from isaaclab.controllers import DifferentialIKControllerCfg
 from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
 from isaaclab.utils import replace
 
-from .place_toy2box_rmp_rel_env_cfg import AgibotPlaceToy2BoxEnvCfg
+from .place_toy2box_env_cfg import AgibotPlaceToy2BoxEnvCfg
 
 
 class IKRelAgibotPlaceToy2BoxEnvCfg(AgibotPlaceToy2BoxEnvCfg):
