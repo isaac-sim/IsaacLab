@@ -7,8 +7,8 @@ name: Publish performance regression comparison
 
 on:
   workflow_run:
-    # Existing release branches still use the old workflow name.
-    workflows: ['Linux tests', 'Docker \+ Tests']
+    # Rename the workflow and this trigger to 'Tests' once CI on the release branches is deprecated.
+    workflows: ['Docker \+ Tests']
     types: [completed]
 
 permissions:

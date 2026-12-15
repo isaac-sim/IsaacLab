@@ -6,7 +6,7 @@
 # Any label starts a run because GitHub cannot filter label names at trigger time.
 # Unactivated updates fail on a CPU runner because skipped required jobs count as successful.
 
-name: Linux tests
+name: Docker + Tests
 
 on:
   push:

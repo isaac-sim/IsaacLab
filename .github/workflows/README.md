@@ -8,7 +8,7 @@ and `push:` triggers use the event branch normally.
 
 ## Installation coverage
 
-Installation checks use the environments already prepared by Linux tests,
+Installation checks use the environments already prepared by Docker + Tests,
 ARM CI, Windows CI, and Kit-less runtime. Build PIP Wheel checks workspace
 lock consistency and unlocked dependency resolution, dry-runs wheel extras
 resolution (including Isaac Sim on Windows and Linux aarch64), and installs the
