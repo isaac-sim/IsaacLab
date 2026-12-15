@@ -218,6 +218,8 @@ Camera recording has these limits:
 
 * OVRTX cameras, which GR1T2 and G1 use by default, need a CUDA simulation device. With
   ``--device cpu`` the session removes them, logs a warning naming them, and records without them.
+* Recording with cameras on a CUDA device runs noticeably slower than state-only recording with
+  ``--device cpu``. Use ``--device cpu`` when the demonstrations do not need camera data.
 * A camera selected with ``--ovxr_camera_feed`` renders as a headset panel and is not recorded.
 * ``--disable_external_cameras`` records without cameras on any device.
 
