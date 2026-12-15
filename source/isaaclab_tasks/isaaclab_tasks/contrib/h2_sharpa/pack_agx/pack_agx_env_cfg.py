@@ -25,6 +25,7 @@ from isaaclab.utils.tensor_processors import TensorProcessorCfg
 
 from isaaclab_tasks.contrib.h2_sharpa.mdp import apply_camera_response, phase_reward
 from isaaclab_tasks.contrib.h2_sharpa.tabletop_env_cfg import (
+    USD_ONLY_CLONING,
     ActionsCfg,
     H2TabletopSceneCfg,
     PolicyStateCfg,
@@ -44,19 +45,6 @@ PROTECTIVE_BOX_USD = f"{ISAACLAB_NUCLEUS_DIR}/Objects/Lightwheel/ProtectiveBox00
 # workflows set both from `--set xy_range=... yaw_range_deg=...`.
 XY_RANGE = float(os.environ.get("PACK_AGX_XY_RANGE", "0.05"))
 YAW_RANGE = math.radians(float(os.environ.get("PACK_AGX_YAW_RANGE_DEG", "10")))
-
-
-def spawn_protective_box(prim_path, cfg, *args, **kwargs):
-    """Preserve the thin box floor that lets the AGX fall through with convex hull collision."""
-    from pxr import UsdPhysics
-
-    prim = sim_utils.spawn_from_usd(prim_path, cfg, *args, **kwargs)
-    floor = prim.GetPrimAtPath("ProtectiveBox001/Collisions/ProtectiveBox001_Collider9")
-    if floor and floor.HasAPI(UsdPhysics.MeshCollisionAPI):
-        approximation = UsdPhysics.MeshCollisionAPI(floor).GetApproximationAttr()
-        if approximation.Get() == UsdPhysics.Tokens.convexHull:
-            approximation.Set(UsdPhysics.Tokens.boundingCube)
-    return prim
 
 
 @configclass
@@ -109,7 +97,12 @@ class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
         prim_path="{ENV_REGEX_NS}/ProtectiveBox",
         spawn=sim_utils.UsdFileCfg(
             usd_path=PROTECTIVE_BOX_USD,
-            func=spawn_protective_box,
+            # A convex hull misses the thin box floor.
+            mesh_collision_props={
+                "/ProtectiveBox001/Collisions/ProtectiveBox001_Collider9": [
+                    sim_utils.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="boundingCube")
+                ]
+            },
             visual_material_path=None,
             visual_material=sim_utils.PbrMdlCfg(
                 diffuse_color_constant=None,
@@ -128,7 +121,7 @@ class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
     )
 
     overhead_strip = AssetBaseCfg(
-        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",),
+        cloning_contexts=USD_ONLY_CLONING,
         prim_path="{ENV_REGEX_NS}/overhead_strip",
         spawn=sim_utils.CylinderLightCfg(
             color=(1.0, 0.96, 0.90),
@@ -144,7 +137,7 @@ class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
     )
 
     table_bounce = AssetBaseCfg(
-        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",),
+        cloning_contexts=USD_ONLY_CLONING,
         prim_path="{ENV_REGEX_NS}/table_bounce",
         spawn=sim_utils.DiskLightCfg(
             color=(1.0, 0.96, 0.92),
@@ -250,6 +243,9 @@ class TerminationsCfg:
             "lift_hold_steps": 5,
             "align_hold_steps": 5,
             "seat_hold_steps": 5,
+            # MiniPc001's feet are 35.55 mm below its origin and the box floor is 36.04 mm below its origin.
+            "seat_z": 0.03555 - 0.03604,
+            "seat_z_tolerance": 0.002,
         },
     )
 

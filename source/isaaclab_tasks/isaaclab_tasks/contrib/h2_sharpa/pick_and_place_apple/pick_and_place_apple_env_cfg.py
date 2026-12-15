@@ -25,6 +25,7 @@ from isaaclab.utils.tensor_processors import TensorProcessorCfg
 
 from isaaclab_tasks.contrib.h2_sharpa.mdp import apply_camera_response, phase_reward
 from isaaclab_tasks.contrib.h2_sharpa.tabletop_env_cfg import (
+    USD_ONLY_CLONING,
     ActionsCfg,
     H2TabletopSceneCfg,
     PolicyStateCfg,
@@ -101,7 +102,7 @@ class PickAndPlaceAppleSceneCfg(H2TabletopSceneCfg):
     # dome or distant light would be blocked by the ceiling, and a copy per env
     # would light every other env as well.
     overhead_strip = AssetBaseCfg(
-        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",),
+        cloning_contexts=USD_ONLY_CLONING,
         prim_path="{ENV_REGEX_NS}/overhead_strip",
         spawn=sim_utils.CylinderLightCfg(
             color=(1.0, 0.96, 0.90),
@@ -117,7 +118,7 @@ class PickAndPlaceAppleSceneCfg(H2TabletopSceneCfg):
     )
 
     table_bounce = AssetBaseCfg(
-        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",),
+        cloning_contexts=USD_ONLY_CLONING,
         prim_path="{ENV_REGEX_NS}/table_bounce",
         spawn=sim_utils.DiskLightCfg(
             color=(1.0, 0.96, 0.92),

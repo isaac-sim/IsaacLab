@@ -48,6 +48,8 @@ class task_success(ManagerTermBase):
         lift_hold_steps: int = 5,
         align_hold_steps: int = 5,
         seat_hold_steps: int = 5,
+        seat_z: float = -0.00049,
+        seat_z_tolerance: float = 0.002,
     ) -> torch.Tensor:
         """Advance phases using distances [m] and roll/pitch tolerances [rad]."""
         self.previous_phase.copy_(self.phase)
@@ -66,11 +68,10 @@ class task_success(ManagerTermBase):
         aligned = (self.previous_phase == 1) & lifted & (torch.linalg.vector_norm(alignment, dim=-1) <= align_xy)
         self.phase, self.hold_counter = advance_phase(self.phase, self.hold_counter, 1, aligned, align_hold_steps)
 
-        # ProtectiveBox001's floor is 36.04 mm below its origin. MiniPc001's feet are
-        # 35.55 mm below its origin. Allow 2 mm of settling error, excluding table-height poses.
         local_delta = quat_apply_inverse(box.data.root_quat_w.torch, delta)
-        floor_gap = local_delta[:, 2] - 0.03555 + 0.03604
-        in_box = (local_delta[:, :2].abs() <= 0.01).all(dim=-1) & (floor_gap.abs() <= 0.002) & horizontal
+        seat_error = local_delta[:, 2] - seat_z
+        level = (roll.abs() <= 0.2) & (pitch.abs() <= 0.2)
+        in_box = (local_delta[:, :2].abs() <= 0.01).all(dim=-1) & (seat_error.abs() <= seat_z_tolerance) & level
         seated = (self.previous_phase == 2) & in_box
         self.phase, self.hold_counter = advance_phase(self.phase, self.hold_counter, 2, seated, seat_hold_steps)
         wrist_pos = robot.data.body_pos_w.torch[:, robot_cfg.body_ids].squeeze(1)
