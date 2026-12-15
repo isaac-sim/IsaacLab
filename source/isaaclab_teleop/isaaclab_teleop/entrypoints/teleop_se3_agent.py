@@ -49,7 +49,7 @@ from .. import (
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
 from ..device_selection import create_teleop_device, select_teleop_cfg
-from ._instruction_display import print_teleop_controls
+from ._instruction_display import log_teleop_controls
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
@@ -453,9 +453,9 @@ def run_teleoperation(  # noqa: C901
         action_validator = env_cfg.isaac_teleop.action_validator if use_isaac_teleop else None
         action_state: dict = {}
 
-        if use_isaac_teleop:
+        if use_isaac_teleop and not args_cli.using_ovxr:
             # the device reads these from the focused visualizer window
-            print_teleop_controls(args_cli.teleop_device)
+            log_teleop_controls(teleop_cfg)
 
         def run_loop():
             """Inner function to run the teleop loop with access to nonlocal variables."""

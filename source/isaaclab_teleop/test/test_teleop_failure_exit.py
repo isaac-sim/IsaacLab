@@ -89,7 +89,7 @@ def test_live_entry_failure_closes_resources_and_reports_cause(
         }
     )
     cfg = SimpleNamespace(
-        isaac_teleop=SimpleNamespace(
+        isaac_teleop=isaaclab_teleop.IsaacTeleopCfg(
             teleoperation_active_default=False,
             require_initial_bimanual_hand_tracking=False,
             action_conditioner=None,
