@@ -3,13 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for Lift Kuka Allegro OVPhysX object preset compatibility."""
+"""Tests for the Kuka-Allegro object presets."""
 
 import sys
 
 import pytest
 
-from isaaclab.sim import MultiAssetSpawnerCfg
+from isaaclab.sim import MultiAssetSpawnerCfg, SimReadyUsdFileCfg
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config
@@ -34,3 +34,15 @@ def test_ovphysx_uses_heterogeneous_shapes(task_name: str, preset_args: tuple[st
 
     assert isinstance(env_cfg.scene.object.spawn, MultiAssetSpawnerCfg)
     assert len(env_cfg.scene.object.spawn.assets_cfg) == 16
+
+
+def test_simready_uses_versioned_catalog():
+    """The bundled props resolve to the release that publishes their layout."""
+    env_cfg, _ = resolve_task_config(
+        "Isaac-Reorient-KukaAllegro", "rsl_rl_cfg_entry_point", overrides=["physics=newton_mjwarp", "presets=simready"]
+    )
+
+    spawn = env_cfg.scene.object.spawn
+    assert isinstance(spawn, SimReadyUsdFileCfg)
+    assert len(spawn.usd_path) == 100
+    assert all("/Assets/Isaac/6.2/Isaac/SimReady/" in path for path in spawn.usd_path)
