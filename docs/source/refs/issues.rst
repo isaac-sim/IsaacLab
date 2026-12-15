@@ -184,8 +184,8 @@ geometry instead of their own.
 
 .. _known-issues-rtx-buffer-limit:
 
-Large RTX camera workloads can return black or corrupted images
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Large tiled render products can return invalid outputs (images or point clouds)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Affects:** The OVRTX renderer (``renderer=ovrtx``), independent of
 the physics backend.
@@ -214,6 +214,24 @@ distinct from the direct-lighting ``samples_per_pixel`` setting.
 If RTX image quality is not required, the Newton Warp and Newton OptiX renderers
 (``renderer=newton_warp`` or ``renderer=newton_optix``) do not render through Vulkan and are not
 subject to this limit.
+
+The same limit also applies to a tiled lidar render product. Lidars in one render product share a
+Vulkan storage buffer across all tiles. A higher-resolution scan uses more of that buffer, so it
+leaves room for fewer lidars per product. By default, the renderer splits the lidars into groups
+that fit in the shader-access range of about 4 GiB at initialization. The buffer overflows only
+when ``ISAAC_LAB_OVRTX_MAX_LIDARS_PER_RENDER_PRODUCT`` is ``all`` or a large integer and one
+product still exceeds that range, then OVRTX logs an error that names the render product:
+
+.. code-block:: text
+
+    [Error] [omni.rtx] buffer must be a raw resource (rp:'/RenderLidar/RenderProduct', aov:'PointCloud')
+
+Either the points stay non-finite and simulation continues with those invalid points while training
+is unable to converge, or mapping the point cloud raises a RuntimeError exception with this message:
+
+.. code-block:: text
+
+    RuntimeError: Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV 'PointCloud'
 
 Using instanceable assets for markers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -267,7 +267,8 @@ EXAMPLES = (
         "tactile-sensor",
         "examples/sensors/tacsl_sensor.py",
         "Inspect camera and force-field tactile data.",
-        **_ISAACSIM,
+        required_modules=("isaaclab_contrib",),
+        **_OV,
     ),
     ProgramSpec(
         "foveated-camera",

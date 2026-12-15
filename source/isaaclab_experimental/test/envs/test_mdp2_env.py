@@ -1262,6 +1262,10 @@ def test_reset_state_generators_replay_their_rolls_as_graphs():
             assert generator.roll().all()
             poses.append(env.scene["cube"].data.root_link_pose_w.torch.clone())
         assert generator.is_captured
+        # The next capture must not depend on cyclic collection of the previous generator.
+        reference = weakref.ref(generator)
+        del generator
+        assert reference() is None
         torch.testing.assert_close(poses[1], poses[0], atol=1e-5, rtol=0)
         torch.testing.assert_close(poses[2], poses[0], atol=1e-5, rtol=0)
         assert (poses[0][:, 2] < 2.0 - 0.04).all()  # It fell.

@@ -7,6 +7,7 @@ import logging
 import os
 import time
 from collections.abc import Sequence
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -410,16 +411,51 @@ class BaseIsaacLabBenchmark:
                     metadata.append(curr_meta)
         return metadata
 
-    def attach_bundle(self, bundle: "RuntimeBundle | TrainingBundle | StartupBundle | PlayBundle | None") -> None:
+    def attach_bundle(
+        self,
+        bundle: "RuntimeBundle | TrainingBundle | StartupBundle | PlayBundle | None",
+        *,
+        camera_env: object | None = None,
+    ) -> "RuntimeBundle | TrainingBundle | StartupBundle | PlayBundle | None":
         """Attach a typed bundle for schema serialization and flat-formatter projection.
 
         Args:
             bundle: Runtime, training, startup, or play benchmark bundle.
+            camera_env: Live environment whose cached image output sizes should be
+                checked after the timed workload. Validation failures are written
+                to all selected KPI formats before :meth:`finalize` raises.
+
+        Returns:
+            The bundle including camera validation results, when requested.
         """
+        if bundle is not None and camera_env is not None:
+            from .capture import validate_camera_outputs
+
+            validation = validate_camera_outputs(camera_env, bundle.run.config.camera_resolutions)
+            bundle = replace(
+                bundle,
+                camera_resolution_validation=validation,
+                run=replace(bundle.run, status="crashed") if validation.errors else bundle.run,
+            )
+            self.add_measurement(
+                "benchmark_info",
+                metadata=[
+                    DictMetadata(
+                        name="camera_resolutions",
+                        data={path: asdict(size) for path, size in bundle.run.config.camera_resolutions.items()},
+                    ),
+                    DictMetadata(name="camera_output_resolutions", data=asdict(validation)["outputs"]),
+                    DictMetadata(
+                        name="camera_resolution_validation",
+                        data={"passed": not validation.errors, "errors": validation.errors},
+                    ),
+                ],
+            )
         self._bundle = bundle
         if bundle is not None:
             for phase_name, measurements in _measurements_from_bundle(bundle).items():
                 self.add_measurement(phase_name, measurement=measurements)
+        return bundle
 
     def update_manual_recorders(self) -> None:
         """Update manual recorders that don't depend on the kit timeline."""
@@ -527,4 +563,8 @@ class BaseIsaacLabBenchmark:
                 output_paths.append(Path(self.output_path) / f"{filename}.json")
         self._manual_recorders = None
         self._frametime_recorders = None
+        if self._bundle is not None:
+            validation = self._bundle.camera_resolution_validation
+            if validation is not None and validation.errors:
+                raise ValueError("Camera resolution validation failed: " + "; ".join(validation.errors))
         return tuple(output_paths)
