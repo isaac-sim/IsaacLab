@@ -6,6 +6,7 @@
 
 import argparse
 import contextlib
+import importlib.util
 import logging
 import os
 import sys
@@ -267,7 +268,6 @@ def main():
         raise FileNotFoundError(f"The dataset file {args_cli.dataset_file} does not exist.")
     dataset_file_handler = HDF5DatasetFileHandler()
     dataset_file_handler.open(args_cli.dataset_file)
-    env_name = dataset_file_handler.get_env_name()
     episode_count = dataset_file_handler.get_num_episodes()
 
     if episode_count == 0:
@@ -278,10 +278,11 @@ def main():
     if len(episode_indices_to_replay) == 0:
         episode_indices_to_replay = list(range(episode_count))
 
-    if args_cli.task is not None:
-        env_name = args_cli.task.split(":")[-1]
-    if env_name is None:
+    if args_cli.task is None:
+        args_cli.task = dataset_file_handler.get_env_name()
+    if not args_cli.task:
         raise ValueError("Task/env name was not specified nor found in the dataset.")
+    env_name = args_cli.task.split(":")[-1]
 
     num_envs = args_cli.num_envs
     if args_cli.reset_sim_buffer_each_episode and num_envs != 1:
@@ -289,6 +290,10 @@ def main():
             "--reset_sim_buffer_each_episode is only supported with a single environment (--num_envs 1). "
             f"Got num_envs={num_envs}. Use --num_envs 1 or disable --reset_sim_buffer_each_episode."
         )
+
+    # Mimic registers its task variants separately from the base environments.
+    if env_name not in gym.registry and importlib.util.find_spec("isaaclab_mimic") is not None:
+        importlib.import_module("isaaclab_mimic.envs")
 
     env_cfg, _ = resolve_task_config(env_name, "")
     env_cfg.scene.num_envs = num_envs

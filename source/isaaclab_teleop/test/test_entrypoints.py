@@ -8,7 +8,7 @@
 import importlib
 import importlib.metadata
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from unittest import mock
 
 import pytest
@@ -44,6 +44,32 @@ def test_surface_gripper_workflows_keep_the_task_cpu_device(monkeypatch, tmp_pat
     module._parse_args(options)
     module.main()
     assert devices == ["cpu", "cpu"]
+
+
+def test_replay_resolves_mimic_task_from_recording(monkeypatch, tmp_path):
+    """Replay can launch a Mimic recording without an explicit task or a prior registration import."""
+    pytest.importorskip("isaaclab_mimic")
+    import torch
+    from isaaclab_teleop.entrypoints import replay_demos
+
+    from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
+
+    task = "Isaac-Stack-Cube-Franka-IK-Rel-Mimic-v0"
+    path = str(tmp_path / "recording.hdf5")
+    dataset = HDF5DatasetFileHandler()
+    dataset.create(path, env_name=task)
+    episode = EpisodeData()
+    episode.data = {"actions": torch.zeros(1, 7)}
+    dataset.write_episode(episode)
+    dataset.close()
+
+    # Exercise the real task lookup and stop at the simulator boundary.
+    monkeypatch.setattr(replay_demos, "launch_simulation", lambda *args: nullcontext())
+    make = mock.Mock(side_effect=RuntimeError("stop before simulation"))
+    monkeypatch.setattr(replay_demos.gym, "make", make)
+    with pytest.raises(RuntimeError, match="stop before simulation"):
+        replay_demos.run_replay_demos_cli(["--dataset_file", path])
+    assert make.call_args.args == (task,)
 
 
 def test_live_entrypoint_preserves_resolved_camera_selection(monkeypatch):
