@@ -27,6 +27,7 @@ def _make_sensor(cfg: VisuoTactileSensorCfg, num_envs: int) -> VisuoTactileSenso
     """Use the real sampling clock with deterministic contact and camera inputs."""
     sensor = VisuoTactileSensor.__new__(VisuoTactileSensor)
     sensor._camera_sensor = None
+    sensor._contact_object_body_view = None
     sensor.cfg = cfg
     sensor._is_initialized = True
     sensor._num_envs = num_envs
@@ -65,7 +66,7 @@ def test_tactile_normal_follows_pad_face():
     pose = torch.tensor([[-half_sqrt, 0.0, 0.0, half_sqrt]])
     sensor._transform_tactile_points_to_world(torch.zeros(1, 3), pose, torch.tensor([True]))
     axis = torch.tensor([0.0, 0.0, 1.0]).expand(1, 4, 3)
-    torch.testing.assert_close(quat_apply(sensor._data.tactile_points_quat_w, axis), axis)
+    torch.testing.assert_close(quat_apply(sensor._data.tactile_points_quat_w, axis), -axis)
 
 
 def test_partial_reset_refreshes_only_selected_contacts():
@@ -74,8 +75,6 @@ def test_partial_reset_refreshes_only_selected_contacts():
     sensor.num_tactile_points = 1
     sensor._tactile_pos_local = torch.zeros(1, 3)
     sensor._tactile_quat_local = torch.tensor([[0.0, 0.0, 0.0, 1.0]])
-    sensor._initialize_force_field_buffers()
-
     pose = torch.tensor([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]).repeat(2, 1)
     rest = torch.zeros(2, 6)
     sliding = rest.clone()
@@ -84,13 +83,26 @@ def test_partial_reset_refreshes_only_selected_contacts():
     sensor._backend_manager = SimpleNamespace(update_kinematics=lambda: None)
     sensor._elastomer_com_b = torch.zeros(2, 3)
     sensor._contact_object_com_b = torch.zeros(2, 3)
-    sensor._elastomer_body_view = SimpleNamespace(
-        get_transforms=lambda: wp.from_torch(pose), get_velocities=lambda: wp.from_torch(sliding)
-    )
-    sensor._contact_object_body_view = SimpleNamespace(
-        get_transforms=lambda: wp.from_torch(pose), get_velocities=lambda: wp.from_torch(rest)
-    )
-    sensor._contact_object_sdf_view = SimpleNamespace(get_sdf_and_gradients=lambda points: wp.from_torch(sdf))
+
+    class BodyView:
+        def __init__(self, velocity):
+            self.fields = {"rigid_body_pose": pose, "rigid_body_velocity": velocity}
+
+        def read_into(self, name, dst):
+            wp.to_torch(dst).copy_(self.fields[name])
+
+    sdf_calls = 0
+
+    def evaluate_sdf_shapes(points, out, *, pattern):
+        nonlocal sdf_calls
+        sdf_calls += 1
+        wp.to_torch(out).copy_(sdf)
+
+    sensor._elastomer_body_view = BodyView(sliding)
+    sensor._contact_object_body_view = BodyView(rest)
+    sensor._sdf_pattern = "/World/Object"
+    sensor._physx = SimpleNamespace(evaluate_sdf_shapes=evaluate_sdf_shapes)
+    sensor._initialize_force_field_buffers()
 
     sensor.reset()
     data = sensor.data
@@ -119,12 +131,6 @@ def test_partial_reset_refreshes_only_selected_contacts():
     sensor.cfg.update_period = 0.1
     sdf_calls = 0
 
-    def _count_sdf(points):
-        nonlocal sdf_calls
-        sdf_calls += 1
-        return wp.from_torch(sdf)
-
-    sensor._contact_object_sdf_view = SimpleNamespace(get_sdf_and_gradients=_count_sdf)
     sensor.update(0.05, force_recompute=True)
     assert sdf_calls == 0
     sensor.update(0.05, force_recompute=True)

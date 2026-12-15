@@ -180,6 +180,8 @@ Output Tactile Data
 
 **Force Fields**
     Detailed contact force field and pressure distributions across the sensor surface, including normal and shear components.
+    The local +Z axis points into the pad, so compression is positive. Use the point orientations to
+    transform all three force components to the world frame.
 
 .. list-table::
    :widths: 50 50

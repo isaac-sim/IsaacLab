@@ -24,7 +24,6 @@ from isaaclab.sensors.camera import Camera
 from isaaclab.sensors.sensor_base import SensorBase
 from isaaclab.utils.math import quat_apply, quat_inv
 
-from .ovphysx_views import OvPhysxTactileSimView
 from .visuotactile_render import GelsightRender
 from .visuotactile_sensor_data import VisuoTactileSensorData
 
@@ -115,9 +114,8 @@ class VisuoTactileSensor(SensorBase):
         self._contact_object_com_b: torch.Tensor | None = None
 
         # Physics views
-        self._physics_sim_view = None
+        self._physx = None
         self._elastomer_body_view = None
-        self._elastomer_tip_view = None
         self._contact_object_body_view = None
 
         # Visualization
@@ -202,7 +200,6 @@ class VisuoTactileSensor(SensorBase):
                 "VisuoTactileSensor queries the contact object's signed distance field, which only OVPhysX provides;"
                 f" set the simulation physics to OvPhysxCfg (got '{self._backend_manager.backend_name}')."
             )
-        self._physics_sim_view = OvPhysxTactileSimView(self._backend_manager.get_physx_instance(), self._device)
 
         # Initialize camera-based tactile sensing
         if self.cfg.enable_camera_tactile:
@@ -330,25 +327,18 @@ class VisuoTactileSensor(SensorBase):
         logger.info("Force field tactile sensing initialized.")
 
     def _create_physx_views(self) -> None:
-        """Create PhysX views for contact object and elastomer bodies.
+        """Bind native body views and the contact mesh's SDF for the full batch."""
+        from isaaclab_ov.sim.views import OvPhysxView
 
-        This method sets up the necessary PhysX views for force field computation:
-        1. Creates rigid body view for elastomer
-        2. If contact object prim path expression is not None, then:
-            a. Finds and validates the object prim and its collision mesh
-            b. Creates SDF view for collision detection
-            c. Creates rigid body view for object
-
-        """
+        self._physx = self._backend_manager.get_physx_instance()
         # Resolve the elastomer's destination expression (multi-env glob form for PhysX views).
         # The sensor's parent is the elastomer body.
         elastomer_expr = "/".join(sim_utils.split_path_expr(self.cfg.prim_path)[:-1])
         elastomer_dest_expr = sim_utils.resolve_matching_prims_from_source(elastomer_expr)[0][1]
         elastomer_pattern = sim_utils.path_expr_to_glob(elastomer_dest_expr)
-        self._elastomer_body_view = self._physics_sim_view.create_rigid_body_view([elastomer_pattern])
-        # Get elastomer COM for velocity correction
-        self._elastomer_com_b = (
-            wp.to_torch(self._elastomer_body_view.get_coms()).to(self._device).split([3, 4], dim=-1)[0]
+        self._elastomer_body_view = OvPhysxView(self._physx, elastomer_pattern, self._device)
+        self._elastomer_com_b = wp.to_torch(self._elastomer_body_view.get_attribute("rigid_body_com_pose"))[:, :3].to(
+            self._device
         )
 
         if self.cfg.contact_object_prim_path_expr is None:
@@ -367,13 +357,11 @@ class VisuoTactileSensor(SensorBase):
             body, body_expr = body.GetParent(), body_expr.rsplit("/", 1)[0]
         if not body:
             raise RuntimeError(f"No contact object rigid body found for mesh at path: {mesh.GetPath()}")
-        self._contact_object_sdf_view = self._physics_sim_view.create_sdf_shape_view(
-            sim_utils.path_expr_to_glob(mesh_expr), self.cfg.tactile_array_size[0] * self.cfg.tactile_array_size[1]
-        )
-        self._contact_object_body_view = self._physics_sim_view.create_rigid_body_view(
-            [sim_utils.path_expr_to_glob(body_expr)]
-        )
-        self._contact_object_com_b = wp.to_torch(self._contact_object_body_view.get_coms())[:, :3].to(self._device)
+        self._sdf_pattern = sim_utils.path_expr_to_glob(mesh_expr)
+        self._contact_object_body_view = OvPhysxView(self._physx, sim_utils.path_expr_to_glob(body_expr), self._device)
+        self._contact_object_com_b = wp.to_torch(self._contact_object_body_view.get_attribute("rigid_body_com_pose"))[
+            :, :3
+        ].to(self._device)
 
     def _generate_tactile_points(self, num_divs: list, margin: float, visualize: bool):
         """Generate tactile sensing points from elastomer mesh geometry.
@@ -479,10 +467,9 @@ class VisuoTactileSensor(SensorBase):
                 f" {self.cfg.tactile_array_size[0] * self.cfg.tactile_array_size[1]}"
             )
 
-        # The normal channel is local +Z. Align it with the sampled face, preserving
-        # the existing reversed first grid axis and a right-handed shear frame.
+        # Point +Z into the pad so compression is positive. Keep the reversed first grid axis.
         axes = np.eye(3, dtype=np.float32)
-        normal = tip_direction_sign * axes[slim_axis]
+        normal = -tip_direction_sign * axes[slim_axis]
         tangent = -axes[axis_idxs[0]]
         frame = np.column_stack((tangent, np.cross(normal, tangent), normal))
         rotation = math_utils.quat_from_matrix(torch.from_numpy(frame))
@@ -494,6 +481,13 @@ class VisuoTactileSensor(SensorBase):
         """Initialize data buffers for force field sensing."""
         num_pts = self.num_tactile_points
 
+        self._elastomer_pose = wp.empty(self._num_envs, dtype=wp.transformf, device=self._device)
+        if self._contact_object_body_view is not None:
+            self._contact_pose = wp.empty_like(self._elastomer_pose)
+            self._elastomer_velocity = wp.empty(self._num_envs, dtype=wp.spatial_vectorf, device=self._device)
+            self._contact_velocity = wp.empty_like(self._elastomer_velocity)
+            self._sdf_samples = wp.empty((self._num_envs, num_pts, 4), dtype=wp.float32, device=self._device)
+
         # Initialize force field data tensors
         self._data.tactile_points_pos_w = torch.zeros((self._num_envs, num_pts, 3), device=self._device)
         self._data.tactile_points_quat_w = torch.zeros((self._num_envs, num_pts, 4), device=self._device)
@@ -501,7 +495,7 @@ class VisuoTactileSensor(SensorBase):
         self._data.tactile_normal_force = torch.zeros((self._num_envs, num_pts), device=self._device)
         self._data.tactile_shear_force = torch.zeros((self._num_envs, num_pts, 2), device=self._device)
         if self.cfg.visualize_sdf_closest_pts and self._contact_object_body_view is not None:
-            self.debug_closest_points_wolrd = torch.zeros_like(self._data.tactile_points_pos_w)
+            self._debug_closest_points_world = torch.zeros_like(self._data.tactile_points_pos_w)
         # Pre-compute expanded tactile point tensors to avoid repeated unsqueeze/expand operations
         self._tactile_pos_expanded = self._tactile_pos_local.unsqueeze(0).expand(self._num_envs, -1, -1)
         self._tactile_quat_expanded = self._tactile_quat_local.unsqueeze(0).expand(self._num_envs, -1, -1)
@@ -586,9 +580,8 @@ class VisuoTactileSensor(SensorBase):
         """
         self._backend_manager.update_kinematics()
         # Step 1: Get elastomer pose and precompute pose components
-        elastomer_pos_w, elastomer_quat_w = wp.to_torch(self._elastomer_body_view.get_transforms()).split(
-            [3, 4], dim=-1
-        )
+        self._elastomer_body_view.read_into("rigid_body_pose", self._elastomer_pose)
+        elastomer_pos_w, elastomer_quat_w = wp.to_torch(self._elastomer_pose).split([3, 4], dim=-1)
 
         # Transform tactile points to world coordinates, used for visualization
         self._transform_tactile_points_to_world(elastomer_pos_w, elastomer_quat_w, mask)
@@ -599,9 +592,8 @@ class VisuoTactileSensor(SensorBase):
             return
 
         # Step 2: Transform tactile points to contact object local frame for SDF queries
-        contact_object_pos_w, contact_object_quat_w = wp.to_torch(
-            self._contact_object_body_view.get_transforms()
-        ).split([3, 4], dim=-1)
+        self._contact_object_body_view.read_into("rigid_body_pose", self._contact_pose)
+        contact_object_pos_w, contact_object_quat_w = wp.to_torch(self._contact_pose).split([3, 4], dim=-1)
 
         world_tactile_points = self._data.tactile_points_pos_w
         points_contact_object_local, contact_object_quat_inv = self._transform_points_to_contact_object_local(
@@ -609,9 +601,10 @@ class VisuoTactileSensor(SensorBase):
         )
 
         # Step 3: Query SDF for collision detection
-        sdf_values_and_gradients = wp.to_torch(
-            self._contact_object_sdf_view.get_sdf_and_gradients(wp.from_torch(points_contact_object_local))
+        self._physx.evaluate_sdf_shapes(
+            wp.from_torch(points_contact_object_local), self._sdf_samples, pattern=self._sdf_pattern
         )
+        sdf_values_and_gradients = wp.to_torch(self._sdf_samples)
         sdf_values = sdf_values_and_gradients[..., -1]  # Last component is SDF value
         sdf_gradients = sdf_values_and_gradients[..., :-1]  # First 3 components are gradients
 
@@ -737,11 +730,13 @@ class VisuoTactileSensor(SensorBase):
         depth = torch.clamp(-sdf_values, min=0.0)
 
         # Get contact object and elastomer velocities (com velocities)
-        contact_object_velocities = wp.to_torch(self._contact_object_body_view.get_velocities())
+        self._contact_object_body_view.read_into("rigid_body_velocity", self._contact_velocity)
+        contact_object_velocities = wp.to_torch(self._contact_velocity)
         contact_object_linvel_w_com = contact_object_velocities[:, :3]
         contact_object_angvel_w = contact_object_velocities[:, 3:]
 
-        elastomer_velocities = wp.to_torch(self._elastomer_body_view.get_velocities())
+        self._elastomer_body_view.read_into("rigid_body_velocity", self._elastomer_velocity)
+        elastomer_velocities = wp.to_torch(self._elastomer_velocity)
         elastomer_linvel_w_com = elastomer_velocities[:, :3]
         elastomer_angvel_w = elastomer_velocities[:, 3:]
 
@@ -783,8 +778,8 @@ class VisuoTactileSensor(SensorBase):
             torch.where(
                 mask[:, None, None],
                 closest_points_w,
-                self.debug_closest_points_wolrd,
-                out=self.debug_closest_points_wolrd,
+                self._debug_closest_points_world,
+                out=self._debug_closest_points_world,
             )
 
         contact_object_linvel_expanded = contact_object_linvel_w.unsqueeze(1).expand(-1, num_pts, 3)
@@ -864,7 +859,7 @@ class VisuoTactileSensor(SensorBase):
         1. **Standard mode**: Visualizes ``tactile_points_pos_w`` - the world positions of
             tactile sensing points on the sensor surface
         2. **SDF debug mode**: When ``cfg.visualize_sdf_closest_pts`` is True, visualizes
-            ``debug_closest_points_wolrd`` - the closest surface points computed during
+            ``_debug_closest_points_world`` - the closest surface points computed during
             SDF-based force calculations
         """
         # Safety check - return if not properly initialized
@@ -874,8 +869,8 @@ class VisuoTactileSensor(SensorBase):
             self._update_outdated_buffers()
         vis_points = None
 
-        if self.cfg.visualize_sdf_closest_pts and hasattr(self, "debug_closest_points_wolrd"):
-            vis_points = self.debug_closest_points_wolrd
+        if self.cfg.visualize_sdf_closest_pts and hasattr(self, "_debug_closest_points_world"):
+            vis_points = self._debug_closest_points_world
         else:
             vis_points = self._data.tactile_points_pos_w
 

@@ -21,7 +21,7 @@ def test_compressive_force_color_stays_in_range():
     """Compression should saturate the force color without wrapping when saved as an 8-bit image."""
     pytest.importorskip("cv2")
     image = compute_tactile_shear_image(
-        np.array([[-0.001]]), np.zeros((1, 1, 2)), normal_force_threshold=0.0001, resolution=20
+        np.array([[0.001]]), np.zeros((1, 1, 2)), normal_force_threshold=0.0001, resolution=20
     )
     np.testing.assert_array_equal(image[10, 10], [0.0, 0.0, 1.0])
 

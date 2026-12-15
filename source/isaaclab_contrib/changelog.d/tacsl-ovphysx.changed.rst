@@ -3,5 +3,5 @@
   Partial resets refresh contacts and tactile images only for the selected environments.
   The default sampling path avoids a GPU mask readback. The camera clock advances between tactile samples.
   Loading the sensor background uses Pillow. Saving visualizations (``--save_viz``) requires OpenCV.
-  The normal channel follows the outward pad axis. On the GelSight R15 this corrects a swap between
-  normal and shear forces. Compression along the inward direction is negative.
+  The normal channel follows the inward pad axis. On the GelSight R15 this corrects a swap between
+  normal and shear forces. Compression is positive.
