@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import math
+import os
 import threading
 import time
 from collections import deque
@@ -371,10 +372,11 @@ class OvLibrariesXrSession:
         Raises:
             RuntimeError: If a simulation context already exists or extension mode is active.
             ValueError: If the XR configuration is invalid.
+            ModuleNotFoundError: If the ``ovxr`` extra is not installed.
         """
         cfg = replace(cfg, camera_feeds=tuple(cfg.camera_feeds))
         validate_ovxr_session_preparation()
-        import ovxr
+        ovxr = _import_ovxr()
 
         bootstrap = OvxrSessionBootstrap(sim_cfg, renderer_cfg)
         try:
@@ -981,3 +983,20 @@ def _require_external_anchor_state(state: object) -> None:
     reference_path = state.external_reference_path
     if not isinstance(reference_path, str) or not reference_path.startswith("/"):
         raise ValueError(f"external_reference_path must be an absolute prim path; got {reference_path!r}")
+
+
+def _import_ovxr() -> Any:
+    """Import the OVXR package, explaining how to install it when it is missing."""
+    try:
+        import ovxr
+    except ModuleNotFoundError as error:
+        if error.name != "ovxr":
+            raise
+        message = (
+            "--ovxr needs the ovxr extra, which this Python environment does not have. Install it on the host with"
+            " 'uv sync --python 3.12 --locked --extra ovxr'; the Isaac Lab Docker images do not include it."
+        )
+        if os.environ.get("UV_NO_SYNC"):
+            message += " UV_NO_SYNC is set, so 'uv run --extra ovxr' did not install it."
+        raise ModuleNotFoundError(message, name="ovxr") from error
+    return ovxr

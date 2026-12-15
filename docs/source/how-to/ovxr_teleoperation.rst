@@ -66,6 +66,9 @@ From the Isaac Lab repository root:
 Stop running applications before changing the dependency selection, and do not modify the lockfile
 or the repository's dependency overrides.
 
+The Isaac Lab Docker images do not include the ``ovxr`` extra, and they set ``UV_NO_SYNC``, so
+``uv run --extra ovxr`` does not install it in a container. Run OVXR from a host installation.
+
 
 .. _ovxr-teleoperation-live:
 
