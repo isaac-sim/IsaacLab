@@ -207,7 +207,7 @@ class MPMObject(BaseDeformableObject):
             env_ids: The environment indices to set the material for. Defaults to None (all environments).
 
         Raises:
-            ValueError: A name is not a material parameter, or values have the wrong shape. Nothing is written.
+            ValueError: A name is not a material parameter. Nothing is written.
         """
         env_ids = self._resolve_env_ids(env_ids)
         for name, values in self._material_arrays(material, env_ids.shape[0]).items():
