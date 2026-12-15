@@ -325,7 +325,7 @@ def main() -> None:
             )
             teleop.request_start()
             # Hold the head above the cube while the operator aims, until the first down command.
-            lift_effort = 100.0
+            lift_effort, lower_effort = 100.0, 30.0
             actions[:, 2] = lift_effort
             cleanup.callback(
                 add_key_callbacks(
@@ -336,7 +336,7 @@ def main() -> None:
             print(teleop)
             print("Pick up the purple cube and drop it on the red sphere, in ALL environments at once.")
             print("\tW/S and A/D move the gantries, Q/E latch them UP/DOWN, K toggles the grippers.")
-            print("\tN/M make the grippers track the cube/target position.")
+            print("\tPress N to center each head over its cube before lowering with E. Press M to track the target.")
         step_count = 0
         teleoperation_active = True
         while pick_and_place.sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
@@ -351,7 +351,7 @@ def main() -> None:
                 # Latch Q/E on the device. The 66 N head needs some upward effort even on descent
                 # so it does not drive the pads past their break distance.
                 actions[:, 2].masked_fill_(cmd[2] > 0, lift_effort)
-                actions[:, 2].masked_fill_(cmd[2] < 0, 30.0)
+                actions[:, 2].masked_fill_(cmd[2] < 0, lower_effort)
                 # Capture reports +1 for open, the surface gripper uses -1 for open.
                 actions[:, 3] = -cmd[6]
             with torch.inference_mode():

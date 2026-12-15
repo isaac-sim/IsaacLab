@@ -1,4 +1,4 @@
-* Changed the ``IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel`` and ``IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel``
-  tasks to run on Newton with the Newton surface gripper instead of Isaac Sim's surface gripper, on the default
-  device instead of the CPU. Their cubes are now plain boxes, because Newton fits the block USDs' bounding-cube
-  colliders as rotated boxes and the blocks rest tilted.
+* **Breaking:** ``IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel`` and
+  ``IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel`` now require Newton and run on the default device.
+  The tasks use 4.7 cm boxes to avoid tilted block colliders. To resize the cubes, set
+  ``scene.cube_1.spawn.size`` and the equivalent fields for cubes 2 and 3. The ``cube_scale`` field was removed.

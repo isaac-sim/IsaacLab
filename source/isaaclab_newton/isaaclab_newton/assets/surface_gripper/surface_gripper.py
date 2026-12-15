@@ -44,12 +44,12 @@ if TYPE_CHECKING:
 
 _SEAL_GAP = 0.006
 _BREAK_DISTANCE = 0.025
-_PAD_FORCE_LIMIT = 4.0
+_TUNED_PAD_FORCE_LIMIT = 4.0  # [N]
 # Single-cup values in Newton's set_stiffness_damping order at the default force limit.
 # fmt: off
 _PAD_GAINS = (
-    120.0, 0.6, _PAD_FORCE_LIMIT,  # normal
-    50.0, 0.4, 50.0, 0.4, _PAD_FORCE_LIMIT,  # shear
+    120.0, 0.6, _TUNED_PAD_FORCE_LIMIT,  # normal
+    50.0, 0.4, 50.0, 0.4, _TUNED_PAD_FORCE_LIMIT,  # shear
     0.001, 0.00003, 0.001, 0.00003, 0.15,  # peel
     0.0005, 0.00002, 0.08,  # torsion
 )
@@ -524,7 +524,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         # At the default 4 N limit they keep the 30 g / 40 mm parcel stable at 120 Hz; the 200 g parcel's static
         # deflection is about 4 mm (m*g / (4*120 N/m)). Other force limits scale the stiffness and damping. The
         # upstream damper still uses each actual body's mass and inertia every step.
-        gain = self.cfg.pad_force_limit / (_PAD_FORCE_LIMIT * len(cups))
+        gain = self.cfg.pad_force_limit / (_TUNED_PAD_FORCE_LIMIT * len(cups))
         pad_gains = tuple(value * gain for value in _PAD_GAINS)
         builder = SurfaceGripperBuilder()
         for world, bodies in enumerate(tool_bodies):
