@@ -71,7 +71,8 @@ jobs:
         uv pip sync --require-hashes --only-binary :all: \
           --python "${contract_env}/bin/python" tools/dependency_checks/requirements.txt
         uv pip check --python "${contract_env}/bin/python"
-        "${contract_env}/bin/python" -m pytest -q \
+        # These isolated checks don't use the GPU suite's tools/conftest.py.
+        "${contract_env}/bin/python" -m pytest --noconftest -q \
           tools/dependency_checks/test_security_dependencies.py
 
   build-kitless:
