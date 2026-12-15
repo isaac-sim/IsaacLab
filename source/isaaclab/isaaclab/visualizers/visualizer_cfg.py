@@ -48,7 +48,7 @@ class PerspectiveCameraCfg:
     lookat: tuple[float, float, float] = (0.0, 0.0, 0.0)
     """Look-at target in world coordinates [m]."""
 
-    focal_length: float = 12.0
+    focal_length: float = 11.4
     """Perspective camera focal length [mm]."""
 
 
@@ -249,7 +249,7 @@ class VisualizerCfg:
     lookat: tuple[float, float, float] = (0.0, 0.0, 0.0)
     """Interactive visualizer camera look-at target in world coordinates."""
 
-    focal_length: float = 12.0
+    focal_length: float = 11.4
     """Camera focal length in millimeters for visualizer camera views."""
 
     background_color: tuple[float, float, float] | None = None

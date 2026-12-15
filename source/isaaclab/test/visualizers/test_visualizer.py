@@ -57,7 +57,7 @@ def test_visualizer_cfg_camera_sources():
     assert "apply_defaults" not in vars(VisualizerCfg)
     cfg = VisualizerCfg()
     assert cfg.backend == []
-    assert cfg.focal_length == 12.0
+    assert cfg.focal_length == 11.4
     assert cfg.background_color is None
     assert cfg.streaming_view is False
     assert cfg.streaming_envs == 32
