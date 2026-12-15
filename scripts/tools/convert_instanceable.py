@@ -28,8 +28,11 @@ optional arguments:
 """
 
 import argparse
+import os
 
 from isaaclab.app import add_launcher_args, launch_simulation
+from isaaclab.sim.converters import MeshConverter, MeshConverterCfg, UrdfConverter, UrdfConverterCfg
+from isaaclab.sim.schemas import schemas_cfg
 from isaaclab.utils.version import standalone_importers_available
 
 parser = argparse.ArgumentParser(description="Utility to convert a URDF or mesh into an Instanceable asset.")
@@ -73,15 +76,8 @@ args_cli = parser.parse_args()
 if args_cli.conversion_type.lower() != "mesh" and not standalone_importers_available():
     raise SystemExit("URDF conversion requires the importers extra. Run with uv run --extra importers.")
 
-import os
-
-from isaaclab.sim.converters import MeshConverterCfg, UrdfConverterCfg
-from isaaclab.sim.schemas import schemas_cfg
-
 
 def main():
-    from isaaclab.sim.converters import MeshConverter, UrdfConverter
-
     # Define conversion time given
     conversion_type = args_cli.conversion_type.lower()
     # Warning if conversion type input is not valid

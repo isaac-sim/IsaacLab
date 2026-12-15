@@ -27,9 +27,19 @@ optional arguments:
 """
 
 import argparse
+import os
 
+from isaaclab_ov.physics import OvPhysxCfg
+
+import isaaclab.sim as sim_utils
 from isaaclab.app import add_launcher_args, launch_simulation
+from isaaclab.assets import AssetBaseCfg
+from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.sim.converters import MeshConverter, MeshConverterCfg
+from isaaclab.sim.schemas import schemas_cfg
 from isaaclab.utils import instantiate, to_dict
+from isaaclab.utils.assets import check_file_path
+from isaaclab.utils.dict import print_dict
 
 # Define collision approximation choices (must be defined before parser)
 _valid_collision_approx = [
@@ -67,18 +77,6 @@ parser.add_argument(
 )
 add_launcher_args(parser)
 args_cli = parser.parse_args()
-
-import os
-
-from isaaclab_ov.physics import OvPhysxCfg
-
-import isaaclab.sim as sim_utils
-from isaaclab.assets import AssetBaseCfg
-from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sim.converters import MeshConverter, MeshConverterCfg
-from isaaclab.sim.schemas import schemas_cfg
-from isaaclab.utils.assets import check_file_path
-from isaaclab.utils.dict import print_dict
 
 # Mesh-collision approximation token authored for each collision approximation choice.
 # A triangle-mesh collider uses the "none" token (the mesh itself is the collider).
