@@ -186,8 +186,9 @@ The ``B`` / ``P`` / ``R`` start/pause/reset keys work with every pipeline, inclu
 and gamepad ones: :class:`~isaaclab_teleop.IsaacTeleopDevice` reads them from the focused visualizer
 window.
 
-Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow tasks load Isaac Sim's
-``lula`` library, and suction-gripper tasks run only on Isaac Sim PhysX.
+Tasks marked **Requires Isaac Sim** use Isaac Sim's ``lula`` library for RMPFlow or its PhysX surface gripper.
+For right-arm suction stacking on Galbot without Isaac Sim, use
+``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel`` on Newton.
 
 .. list-table::
    :header-rows: 1
@@ -205,6 +206,14 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
      - Keyboard, SpaceMouse
      - Same as ``IsaacContrib-Stack-Cube-Franka-IK-Rel``; success requires the cubes stacked in
        the order named in the task ID.
+   * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel``
+     - Keyboard, SpaceMouse
+     - **Arm:** relative IK end-effector control.
+       **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
+   * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel``
+     - Keyboard, SpaceMouse
+     - Same as ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel`` in the camera scene of
+       ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor``.
    * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow``
 
        **Requires Isaac Sim.**
@@ -222,6 +231,10 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
        **Requires Isaac Sim.** **CPU simulation only:** pass ``--device cpu`` for teleoperation.
      - Keyboard, SpaceMouse
      - **Arm:** end-effector pose via RMPFlow.
+       **Suction:** ``K`` on keyboard, left button on SpaceMouse.
+   * - ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel``
+     - Keyboard, SpaceMouse
+     - **Arm:** relative IK end-effector control on Newton.
        **Suction:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor``
 
@@ -241,14 +254,10 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
      - **Arm:** right-arm end-effector pose via RMPFlow.
        **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel``
-
-       **Requires Isaac Sim.** **CPU simulation only:** pass ``--device cpu`` for teleoperation.
      - Keyboard, SpaceMouse
      - **Arm:** relative IK end-effector control.
        **Suction:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel``
-
-       **Requires Isaac Sim.** **CPU simulation only:** pass ``--device cpu`` for teleoperation.
      - Keyboard, SpaceMouse
      - Same as long-suction UR10 above with a shorter suction cup.
    * - ``Isaac-Reach-Franka`` with ``presets=diffik``
@@ -261,11 +270,10 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
 
 .. note::
 
-   Humanoid arms (e.g. Galbot, Agibot) have joint limits that inverse kinematics must respect.
-   The differential IK controller ignores these limits, so RMPFlow is preferred for teleoperating
-   them as it enforces joint limits while solving IK. Consequently, the arm may occasionally stop
-   responding when the commanded target pose is unreachable within those limits -- this is expected,
-   not a bug.
+   Differential IK leaves joint targets unbounded by default. The Galbot relative IK tasks
+   enable joint-limit avoidance and keep commanded positions inside the joint limits.
+   Actual joint positions can still deviate from these targets while the drives track them.
+   RMPFlow enforces limits while solving IK and can stop the arm at an unreachable target.
 
 
 Isaac Capture (XR Headset) Environments

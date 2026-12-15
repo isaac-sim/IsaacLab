@@ -19,7 +19,7 @@ from newton.actuators import ActuatorControlBase, ComponentKind, register_actuat
 
 from isaaclab.actuators.actuator_bam_cfg import BAM_DRIVE_API
 
-from .bam_kernels import bam_delay_kernel, bam_friction_kernel, bam_motor_kernel, bam_state_reset_kernel
+from .bam_kernels import bam_copy_state_kernel, bam_drive_kernel, bam_state_reset_kernel
 
 
 class DriveBam(ActuatorControlBase):
@@ -289,7 +289,6 @@ class DriveBam(ActuatorControlBase):
         self.friction_budget = None
         self.effective_vin = None
         self.motor_torque = None
-        self._delayed_target: wp.array[float] | None = None
         self._next_state_arrays: dict[str, wp.array] = {}
 
     """
@@ -300,7 +299,6 @@ class DriveBam(ActuatorControlBase):
         self.friction_budget = wp.zeros(num_actuators, dtype=wp.float32, device=device)
         self.effective_vin = wp.zeros(num_actuators, dtype=wp.float32, device=device)
         self.motor_torque = wp.zeros(num_actuators, dtype=wp.float32, device=device)
-        self._delayed_target = wp.empty(num_actuators, dtype=wp.float32, device=device)
         self._next_state_arrays = {
             "prev_motor_torque": wp.zeros(num_actuators, dtype=wp.float32, device=device),
             "prev_applied_torque": wp.zeros(num_actuators, dtype=wp.float32, device=device),
@@ -372,7 +370,7 @@ class DriveBam(ActuatorControlBase):
         num_actuators = len(output)
         scratch = self._next_state_arrays
         wp.launch(
-            kernel=bam_delay_kernel,
+            kernel=bam_drive_kernel,
             dim=num_actuators,
             inputs=[
                 target_pos,
@@ -387,23 +385,8 @@ class DriveBam(ActuatorControlBase):
                 self.delay_hold_prob,
                 self.delay_update_period,
                 state.delay_rng_seed,
-            ],
-            outputs=[
-                self._delayed_target,
-                scratch["delay_ring"],
-                scratch["delay_lag"],
-                scratch["delay_fill"],
-                scratch["delay_step_count"],
-            ],
-            device=device,
-        )
-        wp.launch(
-            kernel=bam_motor_kernel,
-            dim=num_actuators,
-            inputs=[
                 positions,
                 velocities,
-                self._delayed_target,
                 pos_indices,
                 vel_indices,
                 self.backlash_pos_indices,
@@ -420,17 +403,6 @@ class DriveBam(ActuatorControlBase):
                 state.prev_motor_torque,
                 self.vin_min,
                 self.env_dof_stride,
-            ],
-            outputs=[self.motor_torque, self.effective_vin],
-            device=device,
-        )
-        wp.launch(
-            kernel=bam_friction_kernel,
-            dim=num_actuators,
-            inputs=[
-                velocities,
-                vel_indices,
-                self.motor_torque,
                 self.external_torque,
                 self.friction_scale,
                 self.friction_base,
@@ -450,6 +422,12 @@ class DriveBam(ActuatorControlBase):
                 self.quadratic,
             ],
             outputs=[
+                scratch["delay_ring"],
+                scratch["delay_lag"],
+                scratch["delay_fill"],
+                scratch["delay_step_count"],
+                self.motor_torque,
+                self.effective_vin,
                 output,
                 self.friction_budget,
                 scratch["prev_motor_torque"],
@@ -459,11 +437,32 @@ class DriveBam(ActuatorControlBase):
         )
 
     def update_state(self, current_state: DriveBam.State, next_state: DriveBam.State) -> None:
-        for name, scratch in self._next_state_arrays.items():
-            wp.copy(getattr(next_state, name), scratch)
-        # The phase and seed only change on reset.
-        wp.copy(next_state.delay_phase, current_state.delay_phase)
-        wp.copy(next_state.delay_rng_seed, current_state.delay_rng_seed)
+        scratch = self._next_state_arrays
+        wp.copy(next_state.delay_ring, scratch["delay_ring"])
+        wp.launch(
+            bam_copy_state_kernel,
+            dim=len(next_state.prev_motor_torque),
+            inputs=[
+                scratch["prev_motor_torque"],
+                scratch["prev_applied_torque"],
+                scratch["delay_lag"],
+                scratch["delay_fill"],
+                scratch["delay_step_count"],
+                # Phase and seed only change on reset.
+                current_state.delay_phase,
+                current_state.delay_rng_seed,
+            ],
+            outputs=[
+                next_state.prev_motor_torque,
+                next_state.prev_applied_torque,
+                next_state.delay_lag,
+                next_state.delay_fill,
+                next_state.delay_step_count,
+                next_state.delay_phase,
+                next_state.delay_rng_seed,
+            ],
+            device=next_state.prev_motor_torque.device,
+        )
 
 
 register_actuator_component(BAM_DRIVE_API, DriveBam, ComponentKind.CONTROL)

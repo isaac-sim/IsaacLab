@@ -431,6 +431,7 @@ def _serialize_stage(
     preserve_physics_ancestors: bool = False,
     physics_scene_path: str | None = None,
     collision_filter: CollisionFilter | None = None,
+    compile_collision_filter: bool = False,
 ) -> tuple[str, list[CloneRecipe]]:
     """Export complete original worlds once and compile copies from those originals.
 
@@ -446,6 +447,9 @@ def _serialize_stage(
 
     ``filter_render_only`` omits render-only recipes when sharing a stage. Physics classification
     is cached per source for this export only, including original-world selection and native validation.
+
+    Given ``physics_scene_path``, the export groups only the worlds it imports, or with ``compile_collision_filter``
+    compiles ``collision_filter`` into the full stage.
     """
 
     physics_content = cache(partial(_classify_physics, stage))
@@ -562,10 +566,17 @@ def _serialize_stage(
                     del (parent.nameChildren if parent else layer.rootPrims)[spec.name]
                     spec = parent
 
-    if full_stage and plan is not None and physics_scene_path is not None:
-        from isaaclab.physics.usd_collision_filter import author_collider_groups  # noqa: PLC0415
+    if plan is not None and physics_scene_path is not None:
+        from isaaclab.physics import usd_collision_filter  # noqa: PLC0415
 
         from isaaclab_ov.physics.schemas import PHYSX_INVERT_COLLISION_GROUPS  # noqa: PLC0415
 
-        author_collider_groups(exported, physics_scene_path, plan, collision_filter, PHYSX_INVERT_COLLISION_GROUPS)
+        if compile_collision_filter:
+            usd_collision_filter.author_collider_groups(
+                exported, physics_scene_path, plan, collision_filter, PHYSX_INVERT_COLLISION_GROUPS
+            )
+        else:
+            usd_collision_filter.author_environment_isolation(
+                exported, physics_scene_path, plan, PHYSX_INVERT_COLLISION_GROUPS, None if full_stage else originals
+            )
     return layer.ExportToString(), list(native.values())

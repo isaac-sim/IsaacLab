@@ -3,6 +3,19 @@ Changelog
 
 .. towncrier release notes start
 
+5.8.1 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Ray Tune log directory detection for RSL-RL and skrl training runs with a custom run name
+  by logging the experiment name after appending its suffix.
+* Fixed :class:`~isaaclab_rl.rl_games.RlGamesVecEnvWrapper` raising a ``KeyError`` when explicit ``obs_groups``
+  omit ``"states"`` or ``"obs"``. Missing keys now take the defaults used when ``obs_groups`` is None: ``policy`` as
+  observations and ``critic``, when the environment provides it, as states. Unknown keys raise a ``ValueError``.
+
+
 5.8.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~
 
