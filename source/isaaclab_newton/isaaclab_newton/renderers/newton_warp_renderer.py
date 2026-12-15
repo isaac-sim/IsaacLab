@@ -29,6 +29,8 @@ from .newton_warp_renderer_cfg import NewtonOptixRendererCfg, NewtonWarpRenderer
 from .segmentation import _NEWTON_NO_HIT_SHAPE_ID, NewtonSegmentationMapper, NewtonSegmentationMapping
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from isaaclab.sensors.camera.camera_data import CameraData
     from isaaclab.utils.warp import ProxyArray
 
@@ -441,9 +443,13 @@ class NewtonWarpRenderer(BaseRenderer):
             device=intrinsics.device,
         )
 
-    def render(self, render_data: str):
-        """Render and write to output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.render`."""
-        data = get_camera_capture_data(self._camera_render_data, render_data)
+    def render(self, render_data: Sequence[str]) -> None:
+        """Prepare shared scene state once and render each requested camera into its output buffers."""
+        if isinstance(render_data, str):
+            raise TypeError("render() expects a sequence of capture paths. Pass [path] for one camera.")
+        if not render_data:
+            return
+        cameras = [get_camera_capture_data(self._camera_render_data, path) for path in render_data]
         backend, provider = self.backend, self._scene_data_provider
         poses = SceneDataFormat.Transform()
         if provider.get_transforms(poses, mapping=self._transform_mapping, count=backend.model.body_count):
@@ -454,11 +460,14 @@ class NewtonWarpRenderer(BaseRenderer):
         if isinstance(self.cfg, NewtonOptixRendererCfg):
             # OptiX work cannot be recorded in CUDA graphs.
             backend.refit_optix(timestamp)
-            self._launch_render(data)
-        else:
-            # Native triangle-mesh updates read back indices and may allocate after pointer swaps.
-            use_graph = self.cfg.use_cuda_graph and backend.device.is_cuda and backend.model.tri_count == 0
-            backend.refit_bvh(timestamp, use_cuda_graph=use_graph)
+            for data in cameras:
+                self._launch_render(data)
+            return
+
+        # Native triangle-mesh updates read back indices and may allocate after pointer swaps.
+        use_graph = self.cfg.use_cuda_graph and backend.device.is_cuda and backend.model.tri_count == 0
+        backend.refit_bvh(timestamp, use_cuda_graph=use_graph)
+        for data in cameras:
             if not use_graph or backend.device.is_capturing:
                 self._launch_render(data)
             else:

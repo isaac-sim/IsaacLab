@@ -2004,17 +2004,13 @@ class OVRTXRenderer(BaseRenderer):
                 for operation in operations:
                     operation.wait()
 
-    def render(self, render_data: str) -> None:
-        """Submit one camera capture; :meth:`read_output` publishes the available image."""
-        self.render_batch((render_data,))
-
     def log_mesh(self, name: str, *args, **kwargs) -> None:
         """Publish a runtime mesh through the same scene used by every camera."""
         if name not in self.meshes:
             self.meshes[name] = OVRTXMesh(self, f"/IsaacLabMeshes/{name.lstrip('/')}")
         self.meshes[name].update(*args, **kwargs)
 
-    def render_batch(self, render_data: Sequence[str]) -> None:
+    def render(self, render_data: Sequence[str]) -> None:
         """Render all requested camera products in one native submission.
 
         Every registered render product is submitted, not just the requested ones: OVRTX
@@ -2033,6 +2029,8 @@ class OVRTXRenderer(BaseRenderer):
                 first frame fails and the search gives up.
             Exception: If a scene write of the search fails.
         """
+        if isinstance(render_data, str):
+            raise TypeError("render() expects a sequence of capture paths. Pass [path] for one camera.")
         if not render_data:
             return
         if not self._initialized_scene:

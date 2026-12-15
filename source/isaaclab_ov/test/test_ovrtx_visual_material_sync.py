@@ -245,7 +245,7 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
 
     writer = Writer()
     renderer._visual_material_writer_ref = lambda: writer
-    renderer.render_batch(paths)
+    renderer.render(paths)
 
     assert events == expected_events
 
@@ -278,7 +278,7 @@ def test_ovstage_drain_does_not_mask_publish_or_floor_failure(failure, expected_
 
     renderer.scene.stage.advance_write_floor = advance_write_floor
     with pytest.raises(ValueError, match=failure):
-        renderer.render(path)
+        renderer.render([path])
 
     assert events == expected_events
 
