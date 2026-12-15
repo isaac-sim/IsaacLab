@@ -44,6 +44,7 @@ from isaaclab.scene_data.deformable_discovery import (
 )
 from isaaclab.sim.schemas.schemas import _setup_omniphysics_deformable_body
 from isaaclab.sim.simulation_context import SimulationContext
+from isaaclab.sim.utils import find_global_fixed_joint_prim
 from isaaclab.utils import instantiate
 from isaaclab.utils.buffers import TimestampedBuffer
 
@@ -464,13 +465,19 @@ class OvPhysxManager(PhysicsManager):
 
     @classmethod
     def fix_articulation_root(cls, articulation_prim: Any, stage: Any = None) -> Any:
-        """Fix and normalize an articulation root for the OVPhysX parser."""
+        """Fix an articulation root, moving a root link's schemas onto its world joint.
+
+        The OVPhysX parser fixes the base only when the articulation root schema is on the world joint or above it.
+        """
         root = super().fix_articulation_root(articulation_prim, stage)
         if root.HasAPI(UsdPhysics.RigidBodyAPI):
+            joint = find_global_fixed_joint_prim(root.GetPath(), stage=root.GetStage())
             return cls.relocate_articulation_root(
                 root,
                 companion_schema="PhysxArticulationAPI",
                 companion_namespace="physxArticulation",
+                # a joint created above an instanceable root link is outside it, and its parent holds that joint
+                new_root=joint.GetPrim() if joint is not None else root.GetParent(),
             )
         return root
 

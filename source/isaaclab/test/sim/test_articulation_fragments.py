@@ -226,13 +226,13 @@ def test_apply_articulation_root_properties_toggles_existing_fixed_joint():
 
 
 def test_apply_articulation_root_properties_enables_existing_joint_and_relocates_root():
-    """An existing joint is enabled, but PhysX root placement is still normalized through the manager."""
+    """An existing world joint is enabled and, on PhysX, takes the root schemas off the root link."""
     from isaaclab.sim.schemas import apply_articulation_root_properties
 
     sim_utils.create_new_stage()
     SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
-    parent = _make_xform(stage, "/World/ExistingJointRobot")
+    _make_xform(stage, "/World/ExistingJointRobot")
     root = _make_xform(stage, "/World/ExistingJointRobot/base")
     UsdPhysics.RigidBodyAPI.Apply(root)
     UsdPhysics.ArticulationRootAPI.Apply(root)
@@ -245,7 +245,7 @@ def test_apply_articulation_root_properties_enables_existing_joint_and_relocates
     joints = [prim for prim in stage.Traverse() if prim.IsA(UsdPhysics.FixedJoint)]
     assert joints == [joint.GetPrim()]
     assert joint.GetJointEnabledAttr().Get() is True
-    assert parent.HasAPI(UsdPhysics.ArticulationRootAPI)
+    assert joint.GetPrim().HasAPI(UsdPhysics.ArticulationRootAPI)
     assert not root.HasAPI(UsdPhysics.ArticulationRootAPI)
 
 
@@ -294,8 +294,8 @@ def test_physx_and_newton_fragments_fix_root_link_keeps_single_root():
     """Composing a PhysX and a Newton fragment with ``fix_root_link=True`` must leave exactly one
     articulation root, with *every* backend's schema on that resulting root.
 
-    Regression: PhysX relocates the root to the parent when fixing the base. Writing fragments after
-    the relocation lands both the PhysX and Newton schemas on the parent; the former child (root link)
+    Regression: PhysX relocates the root onto the world joint when fixing the base. Writing fragments after
+    the relocation lands both the PhysX and Newton schemas on the joint; the former child (root link)
     must not retain ``NewtonArticulationRootAPI`` / ``newton:*`` (which would leave a stray second root
     because that API composes ``PhysicsArticulationRootAPI``).
     """
@@ -324,14 +324,14 @@ def test_physx_and_newton_fragments_fix_root_link_keeps_single_root():
         fix_root_link=True,
     )
 
-    parent = stage.GetPrimAtPath("/World/Robot5")
-    assert any(p.IsA(UsdPhysics.FixedJoint) for p in stage.Traverse())
-    # exactly one articulation root remains, and it is the (relocated) parent
+    joint = stage.GetPrimAtPath("/World/Robot5/base/FixedJoint")
+    assert joint.IsA(UsdPhysics.FixedJoint)
+    # exactly one articulation root remains, and it is the world joint
     roots = [p for p in stage.Traverse() if p.HasAPI(UsdPhysics.ArticulationRootAPI)]
-    assert len(roots) == 1 and roots[0] == parent
+    assert roots == [joint]
     # every backend's schema is authored on that single resulting root ...
-    assert parent.GetAttribute("physxArticulation:solverPositionIterationCount").Get() == 8
-    assert parent.GetAttribute("newton:selfCollisionEnabled").Get() is True
+    assert joint.GetAttribute("physxArticulation:solverPositionIterationCount").Get() == 8
+    assert joint.GetAttribute("newton:selfCollisionEnabled").Get() is True
     # ... and nothing is stranded on the former child root link
     assert not child.HasAPI(UsdPhysics.ArticulationRootAPI)
     assert not child.GetAttribute("newton:selfCollisionEnabled").HasAuthoredValue()
@@ -361,14 +361,14 @@ def test_physx_fix_root_link_migrates_preauthored_newton_root_api():
 
     apply_articulation_root_properties("/World/UrdfBot(/.*)?", [], stage, fix_root_link=True)
 
-    parent = stage.GetPrimAtPath("/World/UrdfBot")
-    # exactly one articulation root remains, and it is the (relocated) parent
+    joint = stage.GetPrimAtPath("/World/UrdfBot/base/FixedJoint")
+    # exactly one articulation root remains, and it is the world joint
     roots = [p for p in stage.Traverse() if p.HasAPI(UsdPhysics.ArticulationRootAPI)]
-    assert len(roots) == 1 and roots[0] == parent
+    assert roots == [joint]
     # the pre-authored backend schema and its value moved with the root
     # a token schema is only visible through the prim type info, not GetAppliedSchemas()
-    assert "NewtonArticulationRootAPI" in parent.GetPrimTypeInfo().GetAppliedAPISchemas()
-    assert parent.GetAttribute("newton:selfCollisionEnabled").Get() is True
+    assert "NewtonArticulationRootAPI" in joint.GetPrimTypeInfo().GetAppliedAPISchemas()
+    assert joint.GetAttribute("newton:selfCollisionEnabled").Get() is True
     # the former root link keeps neither the root anchor nor the stranded backend schema
     assert not child.HasAPI(UsdPhysics.ArticulationRootAPI)
     assert "NewtonArticulationRootAPI" not in child.GetPrimTypeInfo().GetAppliedAPISchemas()
@@ -398,12 +398,12 @@ def test_physx_fix_root_link_preserves_complete_authored_property_spec():
 
     apply_articulation_root_properties("/World/UsdBot(/.*)?", [], stage, fix_root_link=True)
 
-    parent = stage.GetPrimAtPath("/World/UsdBot")
-    assert parent.HasAPI(UsdPhysics.ArticulationRootAPI)
-    assert "PhysxArticulationAPI" in parent.GetPrimTypeInfo().GetAppliedAPISchemas()
+    joint = stage.GetPrimAtPath("/World/UsdBot/base/FixedJoint")
+    assert joint.HasAPI(UsdPhysics.ArticulationRootAPI)
+    assert "PhysxArticulationAPI" in joint.GetPrimTypeInfo().GetAppliedAPISchemas()
     assert not child.HasAPI(UsdPhysics.ArticulationRootAPI)
     assert "PhysxArticulationAPI" not in child.GetPrimTypeInfo().GetAppliedAPISchemas()
-    moved_attr = parent.GetAttribute("physxArticulation:sleepThreshold")
+    moved_attr = joint.GetAttribute("physxArticulation:sleepThreshold")
     assert not stage.GetRootLayer().GetAttributeAtPath(moved_attr.GetPath()).HasInfo("default")
     assert moved_attr.GetTimeSamples() == [1.0, 2.0]
     assert moved_attr.Get(Usd.TimeCode(1.0)) == pytest.approx(0.1)
@@ -411,7 +411,7 @@ def test_physx_fix_root_link_preserves_complete_authored_property_spec():
     assert moved_attr.GetMetadata("documentation") == "sampled sleep threshold"
     assert moved_attr.GetConnections() == [driver_attr.GetPath()]
     assert child.HasAPI(UsdPhysics.RigidBodyAPI) and child.HasAPI(UsdPhysics.MassAPI)
-    assert not parent.HasAPI(UsdPhysics.RigidBodyAPI) and not parent.HasAPI(UsdPhysics.MassAPI)
+    assert not joint.HasAPI(UsdPhysics.RigidBodyAPI) and not joint.HasAPI(UsdPhysics.MassAPI)
 
 
 def test_apply_articulation_root_properties_rejects_non_fragment_items():
@@ -597,8 +597,8 @@ def test_spawn_from_usd_file_topology_only_honors_fix_root_link(tmp_path, articu
     spawn_from_usd_file("/World/FromUsdTopology", usd_path, cfg)
 
     stage = sim_utils.get_current_stage()
-    assert any(prim.IsA(UsdPhysics.FixedJoint) for prim in stage.Traverse())
-    assert stage.GetPrimAtPath("/World/FromUsdTopology").HasAPI(UsdPhysics.ArticulationRootAPI)
+    joint = stage.GetPrimAtPath("/World/FromUsdTopology/base/FixedJoint")
+    assert joint.IsA(UsdPhysics.FixedJoint) and joint.HasAPI(UsdPhysics.ArticulationRootAPI)
     assert not stage.GetPrimAtPath("/World/FromUsdTopology/base").HasAPI(UsdPhysics.ArticulationRootAPI)
 
 
@@ -628,7 +628,7 @@ def test_spawn_from_usd_file_applies_composed_fragment_list(tmp_path):
     spawn_from_usd_file("/World/FromUsdFragments", usd_path, cfg)
 
     stage = sim_utils.get_current_stage()
-    root = stage.GetPrimAtPath("/World/FromUsdFragments")
+    root = stage.GetPrimAtPath("/World/FromUsdFragments/base/FixedJoint")
     roots = [prim for prim in stage.Traverse() if prim.HasAPI(UsdPhysics.ArticulationRootAPI)]
     assert roots == [root]
     assert root.GetAttribute("physxArticulation:solverPositionIterationCount").Get() == 8

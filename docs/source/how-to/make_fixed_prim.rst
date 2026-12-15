@@ -162,8 +162,7 @@ and instancing layout. ``fix_root_link`` is consumed on this path regardless of 
    the same root pose places the robot differently. To root a floating base at the same link on every backend, put
    the schema on that link and make it the ``body0`` of its joints (layout 1).
 
-   Internally, when the parameter :attr:`~isaaclab.sim.spawners.from_files.UsdFileCfg.fix_root_link` is set to True
-   and the articulation is detected as a floating-base system, the fixed joint is created between the world frame
-   the root rigid body link of the articulation. However, to make the PhysX parser consider the articulation as a
-   fixed-base system, the articulation root properties are removed from the root rigid body prim and applied to
-   its parent prim instead.
+   Internally, when the parameter :attr:`~isaaclab.sim.spawners.from_files.UsdFileCfg.fix_root_link` is set to True,
+   the world joint of the articulation is enabled, or, if there is none, a fixed joint is created between the world
+   frame and the root rigid body link. If the root rigid body prim carries the articulation root properties, PhysX
+   and OVPhysX then move them onto that joint (layout 5), so that the PhysX parser fixes the base.

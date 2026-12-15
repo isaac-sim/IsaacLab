@@ -6,3 +6,7 @@
 * **Breaking:** Changed a fixed base to follow the articulation root definition: its root center-of-mass pose is its
   root pose, because the root joint's world mount has no mass, and root velocity writes are ignored. Read the first
   body's center of mass from :attr:`~isaaclab_ov.assets.ArticulationData.body_com_pose_w`.
+* **Breaking:** Changed :attr:`~isaaclab.sim.spawners.from_files.UsdFileCfg.fix_root_link` to move a root link's
+  articulation root schema onto the world joint it enables or creates, as above, instead of onto the root link's
+  parent; an :attr:`~isaaclab.assets.ArticulationCfg.articulation_root_prim_path` that names that parent must name the
+  joint instead.
