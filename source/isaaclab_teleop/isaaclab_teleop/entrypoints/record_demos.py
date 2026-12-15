@@ -68,7 +68,7 @@ from .. import (
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
 from ..device_selection import create_teleop_device, select_teleop_cfg
-from ._instruction_display import InstructionDisplay, show_subtask_instructions
+from ._instruction_display import InstructionDisplay, log_teleop_controls, show_subtask_instructions
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
@@ -652,7 +652,7 @@ def run_simulation_loop(  # noqa: C901
 
     if use_isaac_teleop and not args_cli.using_ovxr:
         # the device reads these from the focused visualizer window, which OVXR does not open
-        print("Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset")
+        log_teleop_controls(teleop_cfg)
 
     label_text = f"Recorded {current_recorded_demo_count} successful demonstrations."
     instruction_display = InstructionDisplay()

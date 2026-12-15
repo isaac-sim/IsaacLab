@@ -1864,3 +1864,93 @@ def test_live_auto_reset_rebases_dynamic_anchor_before_next_input(monkeypatch, r
     # tracking frame by the jump between the two episodes.
     np.testing.assert_allclose(reads[0][1][:3, :3], reads[1][1][:3, :3], atol=1e-6)
     assert publications[:3] == [((1, 0), True), ((2, 1), True), ((2, 1), True)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("entrypoint", "selection", "ovxr"),
+    [
+        ("teleop_se3_agent", "default", False),
+        ("record_demos", "default", False),
+        ("teleop_se3_agent", "spacemouse", False),
+        ("record_demos", "custom", False),
+        ("teleop_se3_agent", "custom", True),
+        ("record_demos", "custom", True),
+    ],
+)
+def test_startup_guidance_follows_resolved_device_and_window(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    entrypoint: str,
+    selection: str,
+    ovxr: bool,
+) -> None:
+    """Both startup workflows describe the resolved input and avoid window guidance under OVXR."""
+    import importlib
+    import logging
+    from unittest.mock import MagicMock
+
+    pytest.importorskip("isaacteleop")
+    import isaaclab_teleop
+    from isaaclab_teleop import IsaacTeleopCfg, se3_keyboard_teleop_cfg, se3_spacemouse_teleop_cfg
+    from isaaclab_teleop.device_selection import select_teleop_cfg
+
+    workflow = importlib.import_module(f"isaaclab_teleop.entrypoints.{entrypoint}")
+    args = workflow._build_parser().parse_args(["--task", "Test"])
+    args.teleop_device = "spacemouse" if selection == "spacemouse" else None
+    args.using_ovxr = ovxr
+    args.disable_external_cameras = True
+    args.auto_launch_cloudxr = False
+    args.cloudxr_env = "none"
+    declared = IsaacTeleopCfg(app_name="TaskPipeline") if selection == "custom" else None
+    teleop_cfg = select_teleop_cfg(
+        SimpleNamespace(isaac_teleop=declared),
+        args.teleop_device,
+        {"keyboard": se3_keyboard_teleop_cfg(), "spacemouse": se3_spacemouse_teleop_cfg()},
+        "cpu",
+    )
+    env_cfg = SimpleNamespace(isaac_teleop=teleop_cfg)
+    env = MagicMock(device="cpu", cfg=env_cfg)
+    env.unwrapped = env
+    env.scene.env_prim_paths = ["/World/envs/env_0"]
+    env.scene.physics_backend = "newton"
+    env.sim.visualizers = ()
+    env.sim.is_running.return_value = False
+    device = MagicMock(session_cleanup_failed=False)
+    device.__enter__.return_value = device
+    presentation = MagicMock()
+    presentation.session.shutdown_requested = False
+    monkeypatch.setattr(workflow, "args_cli", args, raising=False)
+    monkeypatch.setattr(workflow, "create_teleop_device", lambda *_args, **_kwargs: device)
+    monkeypatch.setattr(isaaclab_teleop, "create_haptic_feedback_driver", lambda *_args: None)
+    with caplog.at_level(logging.INFO, logger="isaaclab_teleop.entrypoints._instruction_display"):
+        if entrypoint == "teleop_se3_agent":
+            monkeypatch.setattr(workflow.gym, "make", lambda *_args, **_kwargs: env)
+            monkeypatch.setattr(workflow.OvxrPresentation, "prepare", lambda *_args, **_kwargs: presentation)
+            workflow.run_teleoperation(env_cfg, teleop_cfg, use_isaac_teleop=True)
+        else:
+            workflow.run_simulation_loop(
+                env,
+                None,
+                None,
+                teleop_cfg,
+                presentation=presentation if ovxr else None,
+                shutdown_signals=SimpleNamespace(install=lambda _presentation: None),
+            )
+    output = "\n".join(record.getMessage() for record in caplog.records)
+    if ovxr:
+        assert "Isaac Capture control keys" not in output
+        assert "Focus the visualizer" not in output
+        return
+    for control in ("[B] start/resume", "[P] pause", "[R] reset and pause", "B resumes", "Focus"):
+        assert control in output
+    if selection == "default":
+        for control in ("W/S", "A/D", "Q/E", "Z/X", "T/G", "C/V", "[K]", "suction"):
+            assert control in output
+    elif selection == "spacemouse":
+        for control in ("knob", "Left button", "suction", "Right button"):
+            assert control in output
+    else:
+        assert "https://isaac-sim.github.io/IsaacLab/" in output
+        for control in ("Keyboard translation", "[K]", "SpaceMouse:", "Left button"):
+            assert control not in output
