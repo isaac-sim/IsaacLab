@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+4.0.2 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``GALBOT_ONE_CHARLIE_HIGH_PD_CFG`` for left-arm differential IK tracking.
+* Added ``GALBOT_ONE_CHARLIE_NEWTON_CFG`` with gravity compensation and finite gains for MuJoCo Warp.
+
+
 4.0.1 (2026-12-14)
 ~~~~~~~~~~~~~~~~~~
 
