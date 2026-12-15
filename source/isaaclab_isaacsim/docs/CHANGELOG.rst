@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+21.0.1 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Connected PhysX initialization to the running Kit settings service when Isaac Sim is launched
+  manually, preventing CPU tensor buffers from being used in CUDA simulations.
+
+
 21.0.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 

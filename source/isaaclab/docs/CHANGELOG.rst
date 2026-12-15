@@ -3,6 +3,80 @@ Changelog
 
 .. towncrier release notes start
 
+57.1.0 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added configured camera dimensions and actual output buffer widths and heights to benchmark
+  KPI metadata and benchmark schema version 1.6. Runtime, startup, training, and play benchmarks
+  now write camera validation diagnostics and fail when output sizes differ from configuration
+  or a configured camera output is unavailable. Validation reads cached shapes after timing.
+* Added optional ``clip_to_soft_joint_limits`` to ``DifferentialInverseKinematicsActionCfg`` to bound the solved
+  joint targets to the articulation's soft limits. Existing tasks leave clipping disabled by default.
+* Added the ``worlds`` argument to :func:`isaaclab.physics.usd_collision_filter.author_environment_isolation`
+  so that a backend can isolate only the worlds its stage holds.
+* Added :attr:`~isaaclab.managers.ObservationManager.group_obs_term_layout`, the position of each value of each
+  observation term in its group's output, including history samples and time-major ordering.
+* Added :attr:`~isaaclab.managers.ActionTerm.action_names`, the names of a term's action components in the order of
+  its action vector, or None when the term leaves them unnamed. :class:`~isaaclab.envs.mdp.actions.JointAction`,
+  :class:`~isaaclab.envs.mdp.actions.JointPositionToLimitsAction` and
+  :class:`~isaaclab.envs.mdp.actions.FixedTendonPositionAction` name them by their resolved joints or tendons, as the
+  task-space terms already name their coordinates.
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab.sim.converters.MeshConverter` to read meshes with trimesh instead of Kit's asset
+  converter, so mesh files convert without Isaac Sim. The meshes in a file are merged into one, and their vertex,
+  face or material colors become display colors. ``scripts/tools/convert_mesh.py`` previews the result on OvPhysX,
+  and ``scripts/tools/convert_instanceable.py`` starts Kit only to convert URDFs without the standalone importers.
+  USD preview materials retain diffuse colors, base color textures, roughness and metallic factors.
+  Each output USD has its own prototype and textures when several assets share an output directory.
+* **Breaking:** :class:`~isaaclab.sim.converters.MeshConverter` no longer converts FBX files or complete material
+  definitions such as normal maps and transparency. Export FBX assets to glTF or OBJ first.
+* Changed the ``tactile-sensor`` example to run on OVPhysX with an OVRTX camera, so it needs the ``ov`` extra instead
+  of Isaac Sim. It twists the contact object with 1e-4 N·m instead of 10 N·m, which threw the nut off the pad and left
+  the tactile outputs at zero.
+* Changed :func:`~isaaclab.utils.leapp.joint_names_resolver` to read only the public ``joint_names`` of the data
+  object. LEAPP write interception passes the selected joint names instead of private ``_joint_names`` and
+  ``_joint_ids`` attributes. Data objects whose joint tensors LEAPP labels must expose ``joint_names``.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.envs.mdp.randomize_rigid_body_inertia` modifying its cached default inertia when called
+  for all environments and bodies, which made repeated randomizations accumulate instead of starting from the defaults.
+* Fixed :class:`~isaaclab.envs.mdp.actions.PinkInverseKinematicsAction` taking the whole action tensor as hand
+  joint targets when the controller has no hand joints (``num_hand_joints=0``).
+* Fixed the RSL-RL training benchmark running with ``torch.backends.cudnn.benchmark`` off, which slowed
+  convolutional policies. Environment seeding used to turn it on implicitly; the benchmark now enables it explicitly,
+  as the regular trainer does, and ``--deterministic`` still disables it.
+* Fixed :meth:`~isaaclab.managers.ObservationManager.get_active_iterable_terms` reporting values from other terms
+  for groups with ``history_order="time"``. Each term's values are now read through
+  :attr:`~isaaclab.managers.ObservationManager.group_obs_term_layout`, oldest history sample first.
+* Fixed slow collision filtering at high environment counts. Groups shared by every environment no longer
+  name each environment's group, so their USD relationships stay constant as environments grow.
+
+
+57.0.0 (2026-12-13)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the ``isaacsim`` extra. Its ``isaacsim-core`` pin held ``imgui-bundle`` at 1.92.601, below
+  the 1.93.101 the Newton viewer requires, and Kit no longer starts. Use Newton or OvPhysX physics instead, or
+  Isaac Lab 3.1 for Kit workflows.
+
+Fixed
+^^^^^
+
+* Fixed the Newton viewer failing on its first frame by requiring ``imgui-bundle>=1.93.101``.
+* Fixed default scene resets for articulations whose root pose depends on their joint coordinates.
+
+
 56.0.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 

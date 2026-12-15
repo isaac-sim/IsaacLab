@@ -9,15 +9,15 @@
 .. code-block:: bash
 
     # with allegro hand
-    uvx --from 'isaaclab' isaaclab example multi-mesh-ray-caster-camera \\
+    uvx --from 'isaaclab[ov]' isaaclab example multi-mesh-ray-caster-camera \\
         --num_envs 16 --asset_type allegro_hand
 
     # with anymal-D bodies
-    uvx --from 'isaaclab' isaaclab example multi-mesh-ray-caster-camera \\
+    uvx --from 'isaaclab[ov]' isaaclab example multi-mesh-ray-caster-camera \\
         --num_envs 16 --asset_type anymal_d
 
     # with random multiple objects
-    uvx --from 'isaaclab' isaaclab example multi-mesh-ray-caster-camera \\
+    uvx --from 'isaaclab[ov]' isaaclab example multi-mesh-ray-caster-camera \\
         --num_envs 16 --asset_type objects
 
 """
@@ -49,7 +49,7 @@ if args_cli.log_interval < 1:
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
@@ -269,7 +269,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
 def main() -> None:
     """Run the multi-mesh ray-caster camera example."""
 
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=PhysxCfg())
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
