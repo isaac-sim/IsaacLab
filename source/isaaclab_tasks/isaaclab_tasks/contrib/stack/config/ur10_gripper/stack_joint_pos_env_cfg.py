@@ -105,8 +105,8 @@ class UR10CubeStackEnvCfg(StackEnvCfg):
             close_command=1.0,
         )
 
-        # Set each stacking cube deterministically. The cubes are plain boxes rather than the block USDs, whose
-        # bounding-cube colliders Newton fits as a rotated box, so a block rests tilted and cannot be stacked.
+        # The pinned Newton version fits tilted boxes to the block USDs. Revisit these colliders once
+        # the pin includes https://github.com/newton-physics/newton/pull/5938
         cube = sim_utils.CuboidCfg(
             size=(0.047, 0.047, 0.047),
             rigid_props=self.cube_properties,
