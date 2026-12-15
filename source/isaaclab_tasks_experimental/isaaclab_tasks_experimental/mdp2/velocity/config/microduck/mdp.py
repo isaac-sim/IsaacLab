@@ -12,7 +12,6 @@ import torch
 import warp as wp
 from isaaclab_experimental.mdp2.rng import uniform
 
-from isaaclab.actuators.newton import read_group_parameter, write_group_parameter
 from isaaclab.utils import math as math_utils
 
 from isaaclab_assets.robots.microduck import MICRODUCK_JOINT_NAMES
@@ -135,6 +134,8 @@ def sample_body(command, mask, rng):
 
 
 def friction(mask, robot, rng):
+    from isaaclab.actuators.newton import read_group_parameter, write_group_parameter  # noqa: PLC0415
+
     current = read_group_parameter(robot.actuators, "servos", "drive", "friction_scale")
     scales = torch.where(mask[:, None], uniform(rng, 0.9, 1.1, (1,)), current)
     write_group_parameter(robot.actuators, "servos", "drive", "friction_scale", scales)
