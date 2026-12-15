@@ -21,7 +21,7 @@ environment runtimes, and sensors. They are not limited to the ``isaaclab_contri
    ray
    visuo_tactile_sensor
    foveated_camera
-   rlinf_vla_posttraining
+   rl_post_training
    /source/features/imitation-learning/index
 
 The Warp environments guide documents the deprecated ``--frontend warp`` workflow;
@@ -68,7 +68,7 @@ The following features are currently available in ``isaaclab_contrib``:
    * - **RL Post-Training for VLA Models** (RLinf)
      - Reinforcement learning fine-tuning of Vision-Language-Action models (e.g., GR00T, OpenVLA)
        using RLinf's scalable PPO / Actor-Critic / SAC infrastructure.
-     - :doc:`rlinf_vla_posttraining`
+     - :doc:`rl_post_training`
    * - **Multirotor Systems**
      - Full simulation support for multirotor aerial vehicles (quadcopters, hexacopters, octocopters),
        including the :class:`~isaaclab_contrib.assets.Multirotor` asset, :class:`~isaaclab_contrib.actuators.Thruster`
