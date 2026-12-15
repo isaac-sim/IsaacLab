@@ -244,10 +244,13 @@ Isaac asset root before launching:
 
 The mirror must retain the ``Isaac/IsaacLab`` subtree, including ``Robots/Unitree/H2``,
 ``Environments/Grid`` (the default ground plane) and ``Objects``. Apple also uses ``Environments/NuRec``.
-Pack AGX uses the replicated room and lights without the NuRec capture because OVRTX renders
-bright tiles in the first environment when the capture is enabled.
 For example, the robot USD must be located at
 ``/path/to/mirror/Isaac/IsaacLab/Robots/Unitree/H2/H2_with_sharpa_flat.usd``.
+
+Apple reads the Gaussians in ``IMG_6246_nurec_aligned_scaled.usdz`` once during scene setup.
+OVRTX renders them as a native USD particle field in each environment. The ``ov`` and ``ovrtx``
+extras include ``msgpack`` for decoding this capture. Pack AGX keeps the replicated room
+and lights without the scan to preserve its checkpoint observations.
 
 
 .. _rlinf-decord-aarch64:

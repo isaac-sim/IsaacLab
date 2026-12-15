@@ -51,7 +51,7 @@ YAW_RANGE = math.radians(float(os.environ.get("PACK_AGX_YAW_RANGE_DEG", "10")))
 class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
     """Independent H2 scene for packing an AGX Orin."""
 
-    # OVRTX renders the NuRec capture as bright tiles in env_0. Keep the replicated room and lights.
+    # Keep the replicated room and lights used for Pack AGX checkpoint playback.
     background = None
 
     table = AssetBaseCfg(

@@ -27,6 +27,8 @@ from isaaclab.utils.string import resolve_matching_names_values
 from isaaclab_assets.robots import H2_SHARPA_CFG
 from isaaclab_assets.sensors import H2_HEAD_CAMERA_CFG
 
+from .tabletop_scan import spawn_tabletop_scan
+
 if TYPE_CHECKING:
     from pxr import Usd
 
@@ -234,7 +236,8 @@ class H2TabletopSceneCfg(InteractiveSceneCfg):
         cloning_contexts=USD_ONLY_CLONING,
         prim_path="{ENV_REGEX_NS}/background",
         spawn=sim_utils.UsdFileCfg(
-            usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Environments/NuRec/IMG_6246_nurec_aligned_scaled.usdz"
+            func=spawn_tabletop_scan,
+            usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Environments/NuRec/IMG_6246_nurec_aligned_scaled.usdz",
         ),
         init_state=AssetBaseCfg.InitialStateCfg(
             pos=(-1.35, -0.45, 2.0),
