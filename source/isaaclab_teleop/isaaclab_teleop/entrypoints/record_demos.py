@@ -530,6 +530,8 @@ def handle_reset(
     instruction_display: "InstructionDisplay",
     label_text: str,
     teleop_interface: object | None = None,
+    *,
+    success_reset: bool = False,
 ) -> int:
     """Handle resetting the environment.
 
@@ -543,6 +545,9 @@ def handle_reset(
         label_text: Text to display showing current recording status.
         teleop_interface: Optional teleop device to reset (resets XR anchor
             and retargeter cross-step state).
+        success_reset: Whether the recorder resets after task success rather than for an operator
+            request. A device that supports ``notify_reset`` is then only notified, as the teleop
+            agent does for automatic resets.
 
     Returns:
         Reset success step count (0).
@@ -552,7 +557,10 @@ def handle_reset(
         env.sim.reset()
     env.recorder_manager.reset()
     env.reset()
-    if teleop_interface is not None and hasattr(teleop_interface, "reset"):
+    # reset() sends RESET through the control channel, which returns it as an operator reset; after
+    # a success reset that echo would start another reset, so notify_reset() below covers this case.
+    notify_only = success_reset and hasattr(teleop_interface, "notify_reset")
+    if teleop_interface is not None and hasattr(teleop_interface, "reset") and not notify_only:
         teleop_interface.reset()
     if teleop_interface is not None and hasattr(teleop_interface, "notify_reset"):
         # An operator RESET was already processed by the control channel, so reset() cannot
@@ -694,8 +702,11 @@ def run_simulation_loop(  # noqa: C901
     action_state: dict = {}
 
     if use_isaac_teleop and not args_cli.using_ovxr:
+        # The display module imports USD; load it only after the selected runtime has started.
+        from ._instruction_display import log_teleop_controls
+
         # the device reads these from the focused visualizer window, which OVXR does not open
-        print("Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset")
+        log_teleop_controls(teleop_cfg)
 
     label_text = f"Recorded {current_recorded_demo_count} successful demonstrations."
     instruction_display = setup_ui(label_text, env)
@@ -859,7 +870,12 @@ def run_simulation_loop(  # noqa: C901
                 reset_applied = should_reset_recording_instance or auto_reset
                 if should_reset_recording_instance:
                     success_step_count = handle_reset(
-                        env, success_step_count, instruction_display, label_text, teleop_interface
+                        env,
+                        success_step_count,
+                        instruction_display,
+                        label_text,
+                        teleop_interface,
+                        success_reset=success_reset_needed,
                     )
                     camera_feed_session.refresh()
                     should_reset_recording_instance = False

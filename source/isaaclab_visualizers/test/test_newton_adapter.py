@@ -687,6 +687,7 @@ def _make_newton_visualizer(viewer, scene_data_provider=None, state=None, *, cfg
     visualizer._sim = SimpleNamespace(
         get_scene_data_provider=lambda: provider,
         get_physics_step_count=lambda: visualizer._sim_time,
+        render_generation=0,
         is_rendering=True,
         backend_manager=NewtonManager(NewtonCfg()),
     )
@@ -891,8 +892,8 @@ def test_newton_gl_visualizer_logs_staged_mesh_while_paused(monkeypatch):
     assert viewer.logged_state is None
 
 
-def test_newton_scene_camera_replaces_perspective_rendering(monkeypatch):
-    """Image mode bypasses scene uploads, preserves pause, and can return to perspective."""
+def test_newton_scene_camera_replaces_perspective_rendering(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Image mode preserves pause, refreshes without a physics step, and can return to perspective."""
     viewer = _Viewer()
     cameras = [SceneCameraCfg(prim_path="/Camera"), PerspectiveCameraCfg()]
     visualizer = _make_newton_visualizer(
@@ -903,11 +904,13 @@ def test_newton_scene_camera_replaces_perspective_rendering(monkeypatch):
     visualizer.current_image_view.camera = Mock(
         cfg=SimpleNamespace(height=4),
         _data=SimpleNamespace(intrinsic_matrices=SimpleNamespace(torch=torch.eye(3)[None])),
+        data=SimpleNamespace(output={"rgb": ProxyArray(wp.full((1, 4, 6, 3), 127, dtype=wp.uint8, device="cpu"))}),
     )
     visualizer._select_camera(0)
     visualizer.current_image_view.frame.data = image
     visualizer.current_image_view.frame.timestamp = 0.0
-    visualizer.current_image_view.read = Mock(return_value=image)
+    visualizer.current_image_view.read = Mock(wraps=visualizer.current_image_view.read)
+    visualizer._sim.get_physics_step_count = lambda: 0
     provider = visualizer._sim.get_scene_data_provider()
     provider.get_transforms = Mock(wraps=provider.get_transforms)
     markers = Mock()
@@ -919,13 +922,20 @@ def test_newton_scene_camera_replaces_perspective_rendering(monkeypatch):
     visualizer.step(0.1)
     assert viewer.events == ["begin_frame", "log_image", "end_frame"] * 2
     name, displayed, fullscreen = viewer.logged_image
-    assert name == "Streaming View" and displayed is image and fullscreen
+    assert name == "Streaming View" and fullscreen
+    np.testing.assert_array_equal(displayed.numpy()[..., :3], 127)
     visualizer.current_image_view.read.assert_called_once()
     provider.get_transforms.assert_not_called()
     assert viewer.logged_contacts is None
     markers.assert_not_called()
 
     viewer.paused = False
+    # Render-only loops publish new sensor pixels without advancing the physics step.
+    visualizer.current_image_view.camera.data.output["rgb"].torch.fill_(250)
+    visualizer._sim.render_generation += 1
+    visualizer.step(0.1)
+    np.testing.assert_array_equal(viewer.logged_image[1].numpy()[..., :3], 250)
+
     visualizer.current_image_view.camera = None
     visualizer.step(0.1)
     assert viewer.events[-3:] == ["begin_frame", "log_state", "end_frame"]
