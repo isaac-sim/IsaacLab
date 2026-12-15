@@ -303,8 +303,25 @@ def test_mlp_history_indices_reach_newton_as_isaac_lab_reads_them(tmp_path):
         schemas_actuators._exported_model_path(cfg, ["mlp"])
 
 
-def test_from_usd_groups_by_structure_and_preserves_per_dof_values():
+@pytest.mark.kitless
+@pytest.mark.parametrize("legacy_parser", [False, True], ids=["control-fields", "drive-fields"])
+def test_from_usd_groups_by_structure_and_preserves_per_dof_values(monkeypatch, legacy_parser):
     """Aggregate scalar variants while keeping incompatible shared lookup tables separate."""
+    if legacy_parser:
+
+        def parse_legacy_actuator(prim, **kwargs):
+            parsed = parse_actuator_prim(prim, **kwargs)
+            if parsed is None:
+                return None
+            return SimpleNamespace(
+                drive_class=parsed.control_class,
+                drive_kwargs=parsed.control_kwargs,
+                component_specs=parsed.component_specs,
+                target_path=parsed.target_path,
+            )
+
+        monkeypatch.setattr("isaaclab.actuators.newton.adapter.parse_actuator_prim", parse_legacy_actuator)
+
     actuators = NewtonActuatorAdapter.from_usd(
         stage=_make_actuator_stage(),
         joint_names=_JOINT_NAMES,

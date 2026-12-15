@@ -621,12 +621,17 @@ def _create_actuators_from_usd(
 
     groups: dict[tuple, list[_ResolvedActuatorSpec]] = defaultdict(list)
     for local_idx, parsed in sorted(parsed_per_joint.items()):
-        drive_arguments = parsed.control_class.resolve_arguments(dict(parsed.control_kwargs))
+        # Older Newton parsers use drive_*; newer versions renamed these fields to control_*.
+        if hasattr(parsed, "control_class"):
+            drive_class, drive_kwargs = parsed.control_class, parsed.control_kwargs
+        else:
+            drive_class, drive_kwargs = parsed.drive_class, parsed.drive_kwargs
+        drive_arguments = drive_class.resolve_arguments(dict(drive_kwargs))
         component_arguments = [
             (comp_cls, comp_cls.resolve_arguments(comp_kwargs)) for comp_cls, comp_kwargs in parsed.component_specs
         ]
-        sig = _actuator_signature(parsed.control_class, drive_arguments, component_arguments)
-        groups[sig].append((local_idx, parsed.control_class, drive_arguments, component_arguments))
+        sig = _actuator_signature(drive_class, drive_arguments, component_arguments)
+        groups[sig].append((local_idx, drive_class, drive_arguments, component_arguments))
 
     actuators = []
     for grouped_specs in groups.values():
