@@ -202,6 +202,11 @@ window.
      - Keyboard, SpaceMouse
      - Same as ``IsaacContrib-Stack-Cube-Franka-IK-Rel``; success requires the cubes stacked in
        the order named in the task ID.
+   * - ``IsaacContrib-Place-Mug-Agibot-Left-Arm-IK-Rel``
+     - Keyboard, SpaceMouse
+     - **Arm:** relative left-arm end-effector pose via differential IK on OVPhysX.
+       Grasp the mug around its body, lift it clear of the table and turn it upright before releasing.
+       **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel``
      - Keyboard, SpaceMouse
      - **Arm:** relative right-arm end-effector pose via differential IK on OVPhysX.

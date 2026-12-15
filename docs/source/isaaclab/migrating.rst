@@ -3665,8 +3665,9 @@ Several tasks and tools remain available without Kit.
 
 * For existing G1 steering-wheel recordings, keep using the :ref:`navigation plotter, LeRobot converter
   and GR00T policy tools <finetune-groot-n15-for-locomanipulation>`.
-* For AgiBot toy placement, use ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel`` on OVPhysX.
-  It accepts relative pose commands at the right gripper. Check the action mapping before replaying RMPflow demonstrations.
+* For AgiBot placement on OVPhysX, use ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel`` for the toy
+  or ``IsaacContrib-Place-Mug-Agibot-Left-Arm-IK-Rel`` for the mug. Both accept relative pose commands
+  at the active gripper. Check the action mapping before replaying RMPflow demonstrations.
 * For Galbot stacking, use ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel``,
   ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel`` or
   ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel``. These tasks use relative pose commands and
