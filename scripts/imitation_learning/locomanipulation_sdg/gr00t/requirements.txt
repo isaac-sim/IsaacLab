@@ -3,7 +3,6 @@
 # Install the appropriate CUDA builds of torch/torchvision first; see the guide.
 numpy==1.26.4
 pyarrow==14.0.1
-imageio-ffmpeg==0.6.0
 pydantic==2.10.6
 numpydantic==1.6.7
 transformers==4.51.3

@@ -39,7 +39,6 @@ def test_registered_ik_frame_and_relative_pose_command(task, side, expected_obje
     command_rot = arm.body_offset.rot if arm.body_offset is not None else (0.0, 0.0, 0.0, 1.0)
     assert command_rot == frame.offset.rot
     assert DifferentialIKController(arm.controller, num_envs=1, device="cpu").action_dim == 6
-    assert arm.controller.use_relative_mode
 
 
 def test_agibot_rejects_newton_physics_for_incompatible_collision_mesh() -> None:

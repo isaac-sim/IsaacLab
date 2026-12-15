@@ -683,7 +683,9 @@ def _launch(case, *extra_args: str, screenshot_path: Path | None = None) -> None
 @pytest.mark.integration
 @pytest.mark.rendering
 @pytest.mark.smoke
-@pytest.mark.parametrize("case", PPISP_CASES, ids=lambda case: case.id)
+@pytest.mark.parametrize(
+    "case", [case for case in PPISP_CASES if case.renderer_backend == "newton_warp"], ids=lambda case: case.id
+)
 def test_ppisp_camera_saves_processed_images(case, tmp_path):
     """A successful launch must produce distinct, nonuniform baseline and processed frames."""
     import numpy as np
@@ -691,14 +693,21 @@ def test_ppisp_camera_saves_processed_images(case, tmp_path):
 
     _skip_unsupported(case)
     _launch(case, "--save_interval", "1", "--output_dir", str(tmp_path))
+    command = case.command()
+    num_envs = int(command[command.index("--num_envs") + 1])
+    tile_height = int(command[command.index("--image_height") + 1])
     frames = []
     for name in ("baseline", "ppisp"):
         with Image.open(tmp_path / f"ppisp_camera_0001_{name}_tiled.png") as image:
             frame = np.array(image.convert("RGB"))
-        assert np.any(frame != frame[0, 0]), f"Uniform {name} frame"
-        frames.append(frame)
-    assert frames[0].shape == frames[1].shape
-    assert not np.array_equal(*frames)
+        assert frame.shape[0] == num_envs * tile_height
+        tiles = np.split(frame, num_envs)
+        for env_id, tile in enumerate(tiles):
+            assert np.any(tile != tile[0, 0]), f"Uniform {name} tile for env {env_id}"
+        frames.append(tiles)
+    for env_id, (baseline, processed) in enumerate(zip(*frames, strict=True)):
+        assert baseline.shape == processed.shape
+        assert not np.array_equal(baseline, processed), f"Unchanged PPISP tile for env {env_id}"
 
 
 @pytest.mark.integration

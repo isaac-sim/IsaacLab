@@ -10,11 +10,14 @@ import glob
 import json
 import math
 import os
+import shutil
+from contextlib import ExitStack
+from fractions import Fraction
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 
+import av
 import h5py
-import imageio_ffmpeg
 import numpy as np
 import pandas as pd
 import tqdm
@@ -112,12 +115,16 @@ def _encoded_image_shape(shape: tuple[int, int, int]) -> tuple[int, int, int]:
 
 
 def extract_video_from_images(images: np.ndarray, output_path: str, fps: float = 20.0) -> None:
-    """Convert an image sequence to an MP4 video file.
+    """Encode RGB frames as H.264 with YUV 4:2:0, repeating the last row or column for odd sizes.
 
     Args:
-        images: Image array of shape (S, H, W, C) in RGB, uint8 or float in [0, 1].
-        output_path: Path for the output MP4 file.
-        fps: Frames per second for the output video.
+        images: RGB frames of shape (S, H, W, 3), uint8 or float in [0, 1].
+        output_path: MP4 path in the staging directory.
+        fps: Frames per second.
+
+    Raises:
+        ValueError: If the frames are empty or not RGB.
+        RuntimeError: If the number of decoded frames differs from the input.
     """
     if len(images.shape) != 4:  # Expected: [S, H, W, C]
         raise ValueError(f"Expected 4D image array [S, H, W, C], got shape {images.shape}")
@@ -137,25 +144,21 @@ def extract_video_from_images(images: np.ndarray, output_path: str, fps: float =
             images = np.clip(images, 0, 255).astype(np.uint8)
 
     height, width, _ = _encoded_image_shape((H, W, C))
-    output = Path(output_path)
-    with TemporaryDirectory(dir=output.parent) as tmp:
-        video = Path(tmp) / output.name
-        writer = imageio_ffmpeg.write_frames(
-            str(video), (width, height), fps=fps, codec="libx264", pix_fmt_out="yuv420p", macro_block_size=1
-        )
-        try:
-            next(writer)
-            for frame in tqdm.tqdm(images):
-                if height != H or width != W:
-                    frame = np.pad(frame, ((0, height - H), (0, width - W), (0, 0)), mode="edge")
-                writer.send(np.ascontiguousarray(frame))
-        finally:
-            writer.close()
-        # Closing the pipe alone does not report a failure during the final encoder flush.
-        if not video.is_file() or imageio_ffmpeg.count_frames_and_secs(str(video))[0] != S:
+    with av.open(output_path, "w") as container:
+        stream = container.add_stream("libx264", rate=Fraction(fps).limit_denominator(1001))
+        stream.codec_context.width = width
+        stream.codec_context.height = height
+        stream.codec_context.pix_fmt = "yuv420p"
+        for frame in tqdm.tqdm(images):
+            # Limit padding to one frame so high-resolution recordings need no second full copy.
+            if height != H or width != W:
+                frame = np.pad(frame, ((0, height - H), (0, width - W), (0, 0)), mode="edge")
+            rgb = av.VideoFrame.from_ndarray(np.ascontiguousarray(frame), format="rgb24")
+            container.mux(stream.encode(rgb))
+        container.mux(stream.encode())
+    with av.open(output_path) as container:
+        if sum(1 for _ in container.decode(video=0)) != S:
             raise RuntimeError(f"Incomplete video export for {output_path}")
-        video.replace(output)
-    print(f"Created video: {output_path}")
 
 
 def create_modality_json(state: dict, action: dict) -> dict:
@@ -211,7 +214,7 @@ def create_info_json(
         state_dim: Dimension of the concatenated state vector.
         action_dim: Dimension of the concatenated action vector.
         fps: Frames per second for video and timestamps.
-        image_shape: (height, width, channels) for video feature.
+        image_shape: RGB (height, width, channels). Video dimensions round up to even values.
         video_key: Key used for the video feature (e.g. "observation.images.ego_view").
 
     Returns:
@@ -312,7 +315,8 @@ def _convert_dataset(input_dir: str, output_path: str) -> None:
                     image_shape = images.shape[1:]
                 if images.shape != (len(base_pose), *image_shape):
                     raise ValueError(
-                        f"Camera shape for {demo_name}: {images.shape}, expected {(len(base_pose), *image_shape)}"
+                        f"Camera shape for {demo_name} in {dataset_path}: {images.shape}, "
+                        f"expected {(len(base_pose), *image_shape)}"
                     )
 
                 action = {
@@ -398,6 +402,37 @@ def _convert_dataset(input_dir: str, output_path: str) -> None:
             f.write(json.dumps(task) + "\n")
 
 
+def convert_dataset(input_dir: str, destination: Path) -> None:
+    """Stage a LeRobot export and replace only the three dataset folders, rolling back failed moves."""
+    destination.mkdir(parents=True, exist_ok=True)
+    folders = ("data", "videos", "meta")
+    if not (destination / "meta/info.json").is_file() and any((destination / name).exists() for name in folders):
+        raise FileExistsError(f"Refusing to replace folders in an unrecognized dataset at {destination}")
+
+    with TemporaryDirectory(dir=destination) as staging:
+        _convert_dataset(input_dir, staging)
+        # Keep the backup outside staging so a failed rollback cannot discard the previous recordings.
+        backup = Path(mkdtemp(dir=destination))
+        try:
+            with ExitStack() as rollback:
+                for name in folders:
+                    target = destination / name
+                    if target.exists() or target.is_symlink():
+                        target.replace(backup / name)
+                        rollback.callback((backup / name).replace, target)
+                for name in folders:
+                    source = Path(staging) / name
+                    source.replace(destination / name)
+                    rollback.callback((destination / name).replace, source)
+                rollback.pop_all()
+        except OSError:
+            if not any(backup.iterdir()):
+                backup.rmdir()
+            raise
+        shutil.rmtree(backup)
+    print(f"Wrote LeRobot dataset to {destination}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
 
@@ -406,13 +441,4 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    destination = Path(args.output_path)
-    destination.mkdir(parents=True, exist_ok=True)
-    # Publish only after all videos, Parquet files and metadata have been validated and written.
-    with TemporaryDirectory(dir=destination) as staging:
-        _convert_dataset(args.input_dir, staging)
-        for source in Path(staging).rglob("*"):
-            if source.is_file():
-                target = destination / source.relative_to(staging)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                source.replace(target)
+    convert_dataset(args.input_dir, Path(args.output_path))

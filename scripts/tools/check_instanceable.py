@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 """
-Measure cloning and setup time for a USD asset with OVPhysX.
+Inspect USD instances and measure cloning and setup time with OVPhysX.
 
 An asset path may be a local file or a Nucleus/HTTPS URL; remote assets are downloaded before use.
 
@@ -12,16 +12,21 @@ Usage with different inputs (replace `<Asset-Path>` and `<Asset-Path-Instanced>`
 original asset and the instanced asset respectively):
 
 ```bash
-uv run python scripts/tools/check_instanceable.py <Asset-Path> -n 4096
-uv run python scripts/tools/check_instanceable.py <Asset-Path-Instanced> -n 4096
+uv run --extra ovphysx python scripts/tools/check_instanceable.py <Asset-Path> -n 4096
+uv run --extra ovphysx python scripts/tools/check_instanceable.py <Asset-Path-Instanced> -n 4096
 ```
 
-The reported times cover scene creation and physics setup. Compare the two runs with the same backend,
-clone count and hardware. Timing alone does not confirm which USD prims are instanceable.
+The counts describe the asset under env_0. OVPhysX creates the remaining clones in physics.
+Compare scene creation and reset times with the same clone count, backend, visualizer and hardware.
 """
 
 import argparse
 import contextlib
+from types import SimpleNamespace
+
+from isaaclab_ov.physics import OvPhysxCfg
+
+from pxr import Usd
 
 import isaaclab.sim as sim_utils
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -43,16 +48,14 @@ def main() -> None:
 
     if not check_file_path(args_cli.input):
         raise ValueError(f"Invalid file path: {args_cli.input}")
-    # Let --help work without the optional OVPhysX package.
-    from isaaclab_ov.physics import OvPhysxCfg
 
+    num_clones = args_cli.num_clones
     sim_cfg = SimulationCfg(dt=0.01, physics=OvPhysxCfg())
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = InteractiveSceneCfg(num_envs=num_clones, env_spacing=args_cli.spacing)
+    scene_cfg.light = AssetBaseCfg(prim_path="/World/Light", spawn=sim_utils.DistantLightCfg())
+    # Viewers such as newton_rtx need the scene at launch to add their cameras.
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         sim = SimulationContext(sim_cfg)
-
-        num_clones = args_cli.num_clones
-        scene_cfg = InteractiveSceneCfg(num_envs=num_clones, env_spacing=args_cli.spacing)
-        scene_cfg.light = AssetBaseCfg(prim_path="/World/Light", spawn=sim_utils.DistantLightCfg())
         # Resolve through retrieve_file_path so Nucleus/HTTPS inputs are downloaded first; applying
         # os.path.abspath() to a URL would prepend the working directory and corrupt it.
         scene_cfg.asset = AssetBaseCfg(
@@ -68,7 +71,14 @@ def main() -> None:
             with Timer(">>> Setup time (sim.reset)"):
                 sim.reset()
 
-        # Simulate scene (if a GUI is open)
+        asset = sim_utils.get_current_stage().GetPrimAtPath("/World/envs/env_0/Asset")
+        prims = list(Usd.PrimRange(asset, Usd.TraverseInstanceProxies()))
+        print(
+            f">>> USD instances: {sum(prim.IsInstance() for prim in prims)}, "
+            f"prims inside instances: {sum(prim.IsInstanceProxy() for prim in prims)}/{len(prims)}"
+        )
+
+        # Keep stepping while a visualizer is open.
         if sim.visualizers:
             with contextlib.suppress(KeyboardInterrupt):
                 while sim.is_running():

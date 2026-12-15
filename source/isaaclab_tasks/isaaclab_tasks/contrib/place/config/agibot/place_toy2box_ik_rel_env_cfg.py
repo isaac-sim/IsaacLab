@@ -5,7 +5,6 @@
 
 from isaaclab.controllers import DifferentialIKControllerCfg
 from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
-from isaaclab.utils import replace
 
 from .place_toy2box_env_cfg import AgibotPlaceToy2BoxEnvCfg
 
@@ -16,20 +15,17 @@ class IKRelAgibotPlaceToy2BoxEnvCfg(AgibotPlaceToy2BoxEnvCfg):
     def __post_init__(self) -> None:
         super().__post_init__()
 
-        # Dampen the reaching arm without changing the finger drives or the other tasks.
-        self.scene.robot = replace(
-            self.scene.robot,
-            soft_joint_pos_limit_factor=0.99,
-            actuators={
-                **self.scene.robot.actuators,
-                "right_arm": replace(self.scene.robot.actuators["right_arm"], stiffness=20000.0, damping=300.0),
-            },
-        )
-        self.use_relative_mode = True
+        # Relative IK reuses the measured pose, so gravity would accumulate drift at rest.
+        self.scene.robot.spawn.rigid_props.disable_gravity = True
+        self.scene.robot.soft_joint_pos_limit_factor = 0.99
+        # Use uniform reach gains, reducing joint 1 stiffness from 1e7 and damping all seven arm joints.
+        self.scene.robot.actuators["right_arm"].stiffness = 20000.0
+        self.scene.robot.actuators["right_arm"].damping = 300.0
         self.actions.arm_action = DifferentialInverseKinematicsActionCfg(
             asset_name="robot",
             joint_names=["right_arm_joint.*"],
             body_name="right_gripper_center",
+            clip={"pos_.*": (-0.018, 0.018)},
             clip_to_soft_joint_limits=True,
             controller=DifferentialIKControllerCfg(
                 command_type="pose",

@@ -3,7 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg, SurfaceGripperCfg
@@ -66,16 +65,7 @@ class EventCfgLongSuction:
 @configclass
 class UR10CubeStackEnvCfg(StackEnvCfg):
     # Rigid body properties of each cube
-    cube_properties = [
-        PhysxRigidBodyCfg(
-            solver_position_iteration_count=16,
-            solver_velocity_iteration_count=1,
-            max_angular_velocity=1000.0,
-            max_linear_velocity=1000.0,
-            max_depenetration_velocity=5.0,
-            disable_gravity=False,
-        )
-    ]
+    cube_properties = [sim_utils.UsdPhysicsRigidBodyCfg()]
     # Listens to the required transforms
     marker_cfg = clone(FRAME_MARKER_CFG)
     marker_cfg.markers["frame"].scale = (0.1, 0.1, 0.1)
@@ -112,7 +102,7 @@ class UR10CubeStackEnvCfg(StackEnvCfg):
             rigid_props=self.cube_properties,
             mass_props=sim_utils.MassCfg(mass=0.02),
             collision_props=sim_utils.UsdPhysicsCollisionCfg(),
-            physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=0.8, dynamic_friction=1.0),
+            physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0),
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 0.0, 1.0)),
         )
         self.scene.cube_1 = RigidObjectCfg(
