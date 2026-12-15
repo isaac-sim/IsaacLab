@@ -23,7 +23,7 @@ def base_experience(source_checkout_root: Path) -> str:
     return (source_checkout_root / "apps" / "isaaclab.python.kit").read_text(encoding="utf-8")
 
 
-def test_base_experience_enables_native_storage(base_experience: str):
+def test_base_experience_enables_native_storage(base_experience: str) -> None:
     """The base experience declares the extension that applies ``ISAACSIM_ASSET_ROOT``."""
     dependencies: set[str] = set()
     in_dependencies = False
@@ -41,7 +41,7 @@ def test_base_experience_enables_native_storage(base_experience: str):
     assert "isaacsim.storage.native" in dependencies
 
 
-def test_base_kit_omits_high_fidelity_defaults(base_experience: str):
+def test_base_kit_omits_high_fidelity_defaults(base_experience: str) -> None:
     """The base experience omits high-fidelity RTX settings."""
     for key in (
         "rtx.rtpt.maxBounces",
