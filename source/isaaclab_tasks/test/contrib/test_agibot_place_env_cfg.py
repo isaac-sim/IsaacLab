@@ -62,8 +62,8 @@ def test_agibot_rejects_newton_physics_for_incompatible_collision_mesh() -> None
         env_cfg.validate_config()
 
 
-def test_toy_ik_uses_relative_commands_in_the_observed_frame() -> None:
-    """Teleoperation sends six pose deltas at the observed gripper frame."""
+def test_registered_toy_ik_frame_and_relative_pose_command() -> None:
+    """The registered IK controller targets the observed gripper frame with a six-dimensional relative pose command."""
     cfg = load_cfg_from_registry("IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel", "env_cfg_entry_point")
     arm = cfg.actions.arm_action
     assert cfg.scene.ee_frame.target_frames[0].prim_path.endswith("/" + arm.body_name)

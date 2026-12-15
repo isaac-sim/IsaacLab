@@ -447,7 +447,7 @@ class AgibotPlaceToy2BoxEnvCfg(PlaceToy2BoxEnvCfg):
 
 
 class RmpFlowAgibotPlaceToy2BoxEnvCfg(AgibotPlaceToy2BoxEnvCfg):
-    """Place the toy truck in the box with right-arm RMPflow."""
+    """Place the toy truck in the box with right-arm RMPFlow."""
 
     def __post_init__(self) -> None:
         super().__post_init__()

@@ -244,7 +244,7 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
        **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel``
      - Keyboard, SpaceMouse
-     - Relative right-arm end-effector pose via differential IK on OVPhysX.
+     - **Arm:** relative right-arm end-effector pose via differential IK on OVPhysX.
        Lift the truck clear of the box rim before moving sideways.
        **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow``

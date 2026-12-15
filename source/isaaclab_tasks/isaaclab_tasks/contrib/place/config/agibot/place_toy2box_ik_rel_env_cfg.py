@@ -17,13 +17,12 @@ class IKRelAgibotPlaceToy2BoxEnvCfg(AgibotPlaceToy2BoxEnvCfg):
         super().__post_init__()
 
         # Dampen the reaching arm without changing the finger drives or the other tasks.
-        actuators = self.scene.robot.actuators
         self.scene.robot = replace(
             self.scene.robot,
             soft_joint_pos_limit_factor=0.99,
             actuators={
-                **actuators,
-                "right_arm": replace(actuators["right_arm"], stiffness=20000.0, damping=300.0),
+                **self.scene.robot.actuators,
+                "right_arm": replace(self.scene.robot.actuators["right_arm"], stiffness=20000.0, damping=300.0),
             },
         )
         self.use_relative_mode = True
