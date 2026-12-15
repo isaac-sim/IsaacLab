@@ -518,11 +518,12 @@ def _serialize_stage(
             if target != source and any(path.HasPrefix(target_path) for path in sources):
                 raise ValueError(f"OvPhysX clone target {target!r} overlaps a clone source.")
             world = world_ids[index] if world_ids is not None else None
-            if full_stage or world in originals or target == source:
+            # Render-only subtrees have no native physics object to clone. Copy them through USD.
+            if full_stage or world in originals or target == source or not physics_content(source)[0]:
                 # References preserve joint relationships and any authored target opinions.
                 prim = exported.GetPrimAtPath(target)
                 authored = bool(prim)
-                prim = prim or exported.DefinePrim(target, "Xform")
+                prim = prim or exported.DefinePrim(target)
                 if target != source:
                     prim.GetReferences().AddInternalReference(source)
                 # Originals also need plan placement; the authoring stage contains only prototypes.
