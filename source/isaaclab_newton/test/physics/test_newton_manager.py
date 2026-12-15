@@ -225,11 +225,12 @@ def test_explicit_collision_capacity_reaches_the_solver_before_construction():
         backend.init_solver()
 
 
-def test_kamino_rejects_conflicting_contact_capacities():
-    cfg = KaminoPADMMSolverCfg(max_contacts_per_world=32, use_fk_solver=False)
+@pytest.mark.parametrize(("capacity", "total"), [(32, 64), ([3, 5], 8)])
+def test_kamino_rejects_conflicting_contact_capacities(capacity, total):
+    cfg = KaminoPADMMSolverCfg(max_contacts_per_world=capacity, use_fk_solver=False)
     model = SimpleNamespace(rigid_contact_max=128, world_count=2)
 
-    with pytest.raises(ValueError, match="one consistent contact capacity"):
+    with pytest.raises(ValueError, match=f"requests {total} contacts.*one consistent contact capacity"):
         instantiate(cfg, model, wp.DeterministicMode.NOT_GUARANTEED)
 
 

@@ -37,7 +37,7 @@ class KaminoSolver(NewtonSolver):
         )
 
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverKamino:
-        """Construct Kamino, capping contacts per world; the FK solver requires one articulation per environment.
+        """Construct Kamino, sizing the collision pipeline; the FK solver requires one articulation per environment.
 
         Unless :attr:`~_KaminoSolverCfgBase.use_fk_solver` chose explicitly, the FK solver is enabled for
         loop-closing articulations.
@@ -49,8 +49,11 @@ class KaminoSolver(NewtonSolver):
             # Loop-closing joints are stored after an articulation's tree joints.
             loop_closing = loop_closing and bool((start.numpy()[1:] > end.numpy()).any())
             cfg = cfg.replace(use_fk_solver=loop_closing)
-        if cfg.max_contacts_per_world is not None:
-            contact_max = int(cfg.max_contacts_per_world) * model.world_count
+        # Size the pipeline for explicit capacities; Kamino reads its per-world capacities from the config.
+        capacity = cfg.max_contacts_per_world
+        if capacity is not None and not isinstance(capacity, str):
+            per_world = [int(capacity)] * model.world_count if isinstance(capacity, int) else list(capacity)
+            contact_max = sum(per_world)
             if model.rigid_contact_max is not None and model.rigid_contact_max != contact_max:
                 raise ValueError(
                     f"Kamino max_contacts_per_world requests {contact_max} contacts, but the model already"
@@ -58,9 +61,9 @@ class KaminoSolver(NewtonSolver):
                 )
             model.rigid_contact_max = contact_max
             logger.info(
-                "[KAMINO] Capping rigid_contact_max to %d (%d/world * %d worlds)",
+                "[KAMINO] Sizing rigid_contact_max to %d for max_contacts_per_world=%s over %d worlds",
                 model.rigid_contact_max,
-                cfg.max_contacts_per_world,
+                capacity,
                 model.world_count,
             )
         if cfg.use_fk_solver and model.articulation_count != model.world_count:
