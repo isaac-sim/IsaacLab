@@ -60,8 +60,8 @@ from isaaclab_visualizers.newton.newton_overlay_meshes import OverlayMeshPublish
 from isaaclab_visualizers.newton.newton_visualization_markers import render_newton_visualization_markers
 
 from .newton_key_event_source import NewtonKeyEventSource
+from .newton_recording_card import NewtonRecordingCard
 from .newton_rtx_appearance import SKY_TEXTURES, RtxAppearance
-from .newton_video_card import NewtonVideoCard
 
 logger = logging.getLogger(__name__)
 
@@ -894,11 +894,11 @@ class NewtonViewerGL(ViewerGL):
         owner = self._owner
         if owner is not None:
             with widgets.group("Recording", default_open=False) as opened:
-                hover_tooltip(imgui, "Record the view to an mp4 clip with the same recorder as --video")
+                hover_tooltip(imgui, "Record a video or take a screenshot of the window, with or without the HUD")
                 if opened:
-                    if owner._video_card is None:
-                        owner._video_card = NewtonVideoCard(owner)
-                    owner._video_card.draw(imgui)
+                    if owner._recording_card is None:
+                        owner._recording_card = NewtonRecordingCard(owner)
+                    owner._recording_card.draw(imgui)
         # Newton's articulation Selection API; the legacy sidebar drew it, and the workspace has no copy.
         # The panel draws its own plain header, so the card replaces it while the body draws.
         with widgets.group("Selection API", default_open=False) as opened:
@@ -1126,7 +1126,7 @@ class NewtonVisualizerBase(BaseVisualizer):
     """Whether an off-screen capture has swapped the displayed view, so the window controls must not act on it."""
     _hidden_warned: frozenset = frozenset()
     """Tracking views already reported as framing an environment the window does not draw."""
-    _video_card: NewtonVideoCard | None = None
+    _recording_card: NewtonRecordingCard | None = None
     """Recording card of the docked workspace; created when its section is first drawn."""
     _rtx_appearance: RtxAppearance | None = None
 
@@ -2135,8 +2135,6 @@ class NewtonVisualizerBase(BaseVisualizer):
         if not self._is_initialized or self._is_closed:
             return
         self._sim_time += dt
-        if self._video_card is not None:
-            self._video_card.step(dt)
         if self._runtime_headless:
             self.current_image_view.invalidate()
             self._last_render_step = -1
@@ -2146,6 +2144,8 @@ class NewtonVisualizerBase(BaseVisualizer):
             return
         self._last_present_time = now
         self._render_frame()
+        if self._recording_card is not None:
+            self._recording_card.capture()
 
     def reset(self, soft: bool = False) -> None:
         """Invalidate the displayed frame after a simulation reset."""
@@ -2156,8 +2156,8 @@ class NewtonVisualizerBase(BaseVisualizer):
 
     def close(self) -> None:
         """Detach perspective producers before releasing the visualizer's borrowed views."""
-        if self._video_card is not None:
-            self._video_card.close()
+        if self._recording_card is not None:
+            self._recording_card.close()
         self._pending_mesh_submissions.clear()
         self._followers.clear()
         self._tracking_defaults.clear()

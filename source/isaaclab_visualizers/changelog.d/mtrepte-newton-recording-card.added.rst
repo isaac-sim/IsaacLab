@@ -1,0 +1,1 @@
+* Added a **Recording** card to the Newton visualizer's Controls tab. It records a video (mp4) and takes screenshots (png) of the window, each with an **Include HUD** option, and writes them to a folder with a file prefix and optional numbering and timestamp.

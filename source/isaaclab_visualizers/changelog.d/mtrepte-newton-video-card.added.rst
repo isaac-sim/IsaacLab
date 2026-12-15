@@ -1,1 +1,0 @@
-* Added a **Recording** card to the Newton visualizer's Controls tab. It records the view to an mp4 clip with the recorder that ``--video`` uses, with a folder, file prefix, length in steps, and frame stride.
