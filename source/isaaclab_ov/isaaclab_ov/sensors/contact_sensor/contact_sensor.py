@@ -308,17 +308,8 @@ class ContactSensor(BaseContactSensor):
         else:
             self._poses_flat_buf = None
 
-    def _fetch_ovphysx_buffers(self, include_pose: bool = True) -> None:
-        """Read the contact (and optionally pose) data from ovphysx into the flat buffers.
-
-        The ovphysx bindings write into the tensors allocated once in :meth:`_create_buffers`,
-        so the buffers are refreshed in place on every call.
-
-        Args:
-            include_pose: Whether to also read the body poses when ``track_pose`` is enabled.
-                The per-step refresh in :meth:`update` skips them since only the contact
-                buffers carry the contact-loss transient. Defaults to True.
-        """
+    def _fetch_ovphysx_buffers(self) -> None:
+        """Read this physics step's aggregate contact forces into the preallocated buffers."""
         # Pull aggregate forces into the pre-allocated flat buffer:
         # shape [num_envs * num_sensors, 3] float32.
         self._contact_binding.read_net_normal_forces(self._net_normal_forces_flat_buf)
@@ -326,12 +317,6 @@ class ContactSensor(BaseContactSensor):
         if self._normal_force_matrix_flat_buf is not None:
             self._contact_binding.read_normal_force_matrix(self._normal_force_matrix_flat_buf)
             self._contact_binding.read_friction_force_matrix(self._friction_force_matrix_flat_buf)
-        if self.cfg.track_pose and include_pose:
-            self._backend_manager.update_kinematics()
-            # Read pose into [num_envs * num_sensors, 7] float32.
-            assert self._root_view is not None
-            assert self._poses_flat_buf is not None
-            self._root_view.read_into(TT.RIGID_BODY_POSE, self._poses_flat_buf)
 
     def _update_buffers_impl(self, env_mask: wp.array | None = None) -> None:
         """Read contact data from ovphysx and update sensor buffers."""
@@ -340,9 +325,7 @@ class ContactSensor(BaseContactSensor):
         if self._contact_data_buffers is not None:
             self._contact_binding.read_normal_contact_data(*self._contact_data_buffers)
 
-        # Pull aggregate forces into the pre-allocated flat buffer:
-        # shape [num_envs * num_sensors, 3] float32 -> [num_envs * num_sensors] vec3f.
-        self._fetch_ovphysx_buffers()
+        # Use the forces sampled by update(), including when a lazy reader skipped earlier steps.
         assert self._net_normal_forces_flat_buf is not None
         assert self._net_friction_forces_flat_buf is not None
         normal_forces_flat = self._net_normal_forces_flat_buf.view(wp.vec3f)
@@ -408,7 +391,10 @@ class ContactSensor(BaseContactSensor):
 
         if self.cfg.track_pose:
             # Read pose into [num_envs * num_sensors, 7] float32 -> view as transformf.
+            self._backend_manager.update_kinematics()
+            assert self._root_view is not None
             assert self._poses_flat_buf is not None
+            self._root_view.read_into(TT.RIGID_BODY_POSE, self._poses_flat_buf)
             poses_flat = self._poses_flat_buf.view(wp.transformf)
             wp.launch(
                 split_flat_pose_to_pos_quat,
@@ -437,11 +423,10 @@ class ContactSensor(BaseContactSensor):
             force_recompute: Whether to recompute the sensor buffers regardless of their
                 configured update period. Defaults to False.
         """
+        # History and forced updates can consume the forces inside super().update().
+        if self._is_initialized and dt > 0.0:
+            self._fetch_ovphysx_buffers()
         super().update(dt, force_recompute=force_recompute)
-        # Skip the read if the base class already refreshed the buffers on this step, which it
-        # does when the sensor carries a history buffer.
-        if self._is_initialized and self._data_dirty:
-            self._fetch_ovphysx_buffers(include_pose=False)
 
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
         env_mask = self._resolve_indices_and_mask(env_ids, env_mask)

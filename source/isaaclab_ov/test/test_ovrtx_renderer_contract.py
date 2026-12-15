@@ -95,8 +95,8 @@ _SPLIT_CAMERA_POSITIONS = (
 # Tolerances (atol, rtol) of the color means. HDR color scales with the camera exposure, so its tolerance is relative.
 _SPLIT_COLOR_MEAN_TOLERANCES = {"rgb": (8.0, 0.0), "rgba": (8.0, 0.0), "rgb_hdr": (0.0, 0.05)}
 
-_RENDERING_DT = 0.025
-"""Simulated time between rendered frames reported by the fake simulation context [s]."""
+_PHYSICS_DT = 0.025
+"""Simulated time of one physics step reported by the fake simulation context [s]."""
 
 
 def _make_camera_cfg(data_types: list[str]) -> CameraCfg:
@@ -120,6 +120,20 @@ def _register_camera(renderer: OVRTXRenderer, spec: CameraRenderSpec) -> OVRTXCa
     return renderer._camera_render_data[path]
 
 
+def _finished(result):
+    """Return a fake native step operation that completed with ``result``."""
+    operation = MagicMock()
+    operation.wait.return_value.fetch.return_value = result
+    return operation
+
+
+def _assert_stepped(native, products: set[str], delta_time: float) -> None:
+    """Check the latest native step. Its delta is a difference of simulated times, so compare it with a tolerance."""
+    kwargs = native.step_async.call_args.kwargs
+    assert kwargs["render_products"] == products
+    assert kwargs["delta_time"] == pytest.approx(delta_time)
+
+
 def _single_render_product(render_data: OVRTXCameraRenderData):
     """Return the render product of a sensor that must have exactly one."""
     assert len(render_data.products) == 1, f"Expected one render product, got {render_data.render_product_paths}"
@@ -140,6 +154,8 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.backend.attached = False
     renderer.backend.render_products = set()
     renderer.backend.unrendered = {}
+    renderer.backend.rendered_step = 0
+    renderer.backend.lidars = {}
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
     renderer.backend.cfg = cfg
@@ -192,18 +208,23 @@ def _simulation_registry(monkeypatch):
     registry = []
     sim = types.SimpleNamespace(
         device="cpu",
+        _physics_step_count=0,
         cfg=types.SimpleNamespace(physics=types.SimpleNamespace(mesh_variant_source_root=None)),
         _backend_registry=registry,
         _render_context=RenderContext(registry),
         backend_manager=types.SimpleNamespace(
-            clone_context_type=None, backend=None, _clone_recipes=[], apply_collision_filter=lambda plan, groups: None
+            clone_context_type=None,
+            backend=None,
+            _clone_recipes=[],
+            apply_collision_filter=lambda plan, groups: None,
         ),
         clone_contexts={},
         stage=Usd.Stage.CreateInMemory(),
         plan=None,
     )
     sim.render_context = sim._render_context
-    sim.get_rendering_dt = lambda: _RENDERING_DT
+    sim.get_physics_step_count = SimulationContext.get_physics_step_count.__get__(sim)
+    sim.get_physics_dt = lambda: _PHYSICS_DT
     sim.get_clone_plan = lambda: sim.plan
     sim.get_scene_data_provider = lambda: types.SimpleNamespace(
         backend=types.SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {}
@@ -502,9 +523,10 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         published_ordinals.append(ordinal)
         return types.SimpleNamespace(wait=lambda: None)
 
-    renderer.backend.renderer = types.SimpleNamespace(step=step)
+    renderer.backend.renderer = types.SimpleNamespace(step_async=lambda **kwargs: _finished(step(**kwargs)))
     renderer.scene.stage = types.SimpleNamespace(advance_write_floor=advance_write_floor)
     monkeypatch.setattr(renderer, "_process_render_frames", lambda *args: processed.append(args))
+    SimulationContext.instance()._physics_step_count = 1
 
     render = renderer.render_batch if batch else renderer.render
     request = paths if batch else paths[0]
@@ -520,8 +542,8 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         assert not processed
 
     assert len(submissions) == 1
-    # Temporal effects advance by the simulated rendering interval, not a fixed frame rate.
-    assert submissions[0]["delta_time"] == _RENDERING_DT
+    # Temporal effects advance by the simulated time since the engine's previous step.
+    assert submissions[0]["delta_time"] == _PHYSICS_DT
     # Unrequested products are submitted too, and only the requested cameras are read back.
     assert submissions[0]["render_products"] == {
         *[path for camera in cameras for path in camera.render_product_paths],
@@ -536,40 +558,129 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         assert not published_ordinals
 
 
-def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
-    """A lidar capture submits only the requested product at its own sampling interval."""
-    from isaaclab_ov.renderers import OVRTXLidarCfg
+def test_camera_only_engine_counts_replayed_physics_time(monkeypatch):
+    """On-demand snapshot captures can consume elapsed replay time without intermediate host samples."""
+    sim = SimulationContext.instance()
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    camera = _make_ovrtx_camera_render_data()
+    path = "/Render/Camera"
+    renderer._camera_render_data[path] = camera
+    renderer.backend.render_products.update(camera.render_product_paths)
+    native = renderer.backend.renderer
+    native.step_async.return_value = _finished(
+        {p: types.SimpleNamespace(frames=[object()]) for p in camera.render_product_paths}
+    )
+    monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
+    sim._wait_while_paused = lambda: None
+    sim.backend_manager.after_replay = lambda count: count * 4
+    sim.backend_manager.check_step = lambda: None
+    SimulationContext.after_replay(sim, 2)
+    native.step_async.assert_not_called()
+    renderer.render(path)
+    _assert_stepped(native, set(camera.render_product_paths), 8 * _PHYSICS_DT)
+    renderer.render(path)
+    _assert_stepped(native, set(camera.render_product_paths), 0.0)
 
+
+@pytest.mark.parametrize("first_sensor", ["camera", "lidar"])
+def test_first_sensor_after_idle_starts_at_registration_step(monkeypatch, first_sensor):
     from isaaclab.sensors import LidarData
 
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
+    renderer._needs_transform_initialization = False
+    camera_cfg = _make_camera_cfg(["rgb"])
+    spec = CameraRenderSpec(camera_cfg, "cpu", 1, (camera_cfg.prim_path,), 1)
+    renderer.create_render_data(spec, data_path="/Render/OldCamera")
+    renderer.cleanup("/Render/OldCamera")
+    sim = SimulationContext.instance()
+    sim._physics_step_count = 5
+    native = renderer.backend.renderer
+    if first_sensor == "camera":
+        path = "/Render/NewCamera"
+        renderer.create_render_data(spec, data_path=path)
+        product = _single_render_product(renderer._camera_render_data[path]).path
+        native.step_async.return_value = _finished({product: types.SimpleNamespace(frames=[object()])})
+        monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
+        renderer.render(path)
+        _assert_stepped(native, {product}, 0.0)
+    else:
+        lidar = _register_lidar(renderer, "/Lidar", 1)
+        (product,) = lidar.render_product_paths
+        native.step_async.return_value = _finished({product: types.SimpleNamespace(frames=[])})
+        output = LidarData(1, 1, "cpu")
+        renderer.render_lidar(lidar, output, env_mask=lidar.all_envs)
+        native.step_async.assert_not_called()
+
+    assert renderer.backend.rendered_step == 5
+    # Registering another sensor later must preserve the existing sensor's unspent physics time.
+    submissions = native.step_async.call_count
+    ticks = 3 if first_sensor == "camera" else 1
+    sim._physics_step_count += ticks
+    if first_sensor == "camera":
+        path_other = "/Render/OtherCamera"
+        renderer.create_render_data(spec, data_path=path_other)
+        other_product = _single_render_product(renderer._camera_render_data[path_other]).path
+    else:
+        other_lidar = _register_lidar(renderer, "/OtherLidar", 1)
+        (other_product,) = other_lidar.render_product_paths
+    native.step_async.return_value = _finished(
+        {
+            product: types.SimpleNamespace(frames=[object()] if first_sensor == "camera" else []),
+            other_product: types.SimpleNamespace(frames=[]),
+        }
+    )
+    assert native.step_async.call_count == submissions
+    if first_sensor == "camera":
+        renderer.render(path)
+    else:
+        renderer.sample_lidars()
+        renderer.render_lidar(lidar, output, env_mask=lidar.all_envs)
+    _assert_stepped(native, {product, other_product}, ticks * _PHYSICS_DT)
+    if first_sensor == "camera":
+        # A late lidar starts now. The cameras still own the three preceding ticks.
+        sim._physics_step_count += 3
+        submissions = native.step_async.call_count
+        lidar = _register_lidar(renderer, "/Lidar", 1)
+        (lidar_product,) = lidar.render_product_paths
+        assert native.step_async.call_count == submissions + 1
+        _assert_stepped(native, {product, other_product}, 3 * _PHYSICS_DT)
+        sim._physics_step_count += 1
+        native.step_async.return_value = _finished({lidar_product: types.SimpleNamespace(frames=[])})
+        renderer.sample_lidars()
+        _assert_stepped(native, {product, other_product, lidar_product}, _PHYSICS_DT)
+    else:
+        sim._physics_step_count += 2
+        with pytest.raises(RuntimeError, match="missed a physics tick"):
+            renderer.sample_lidars()
+
+
+def test_step_claims_elapsed_time_once_submitted(monkeypatch):
+    """A rejected submission leaves the elapsed time for the retry; a step that fails after submission spends it."""
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     renderer._needs_transform_initialization = False
     camera = _make_ovrtx_camera_render_data()
     path = "/Render/Camera"
     renderer._camera_render_data[path] = camera
     renderer.backend.render_products.update(camera.render_product_paths)
-    cfg = OVRTXLidarCfg(
-        prim_path="/Lidar", update_period=0.1, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
-    )
-    renderer._sim.stage.DefinePrim(cfg.prim_path)
-    lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
-    other = replace(cfg, prim_path="/OtherLidar", update_period=0.2)
-    renderer._sim.stage.DefinePrim(other.prim_path)
-    renderer.create_lidar_render_data(other, [other.prim_path], 1)
-    native = renderer.backend.renderer
-    native.step.return_value = {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
     monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
-    publish = MagicMock()
-    monkeypatch.setattr(renderer, "_publish_lidar_output", publish)
+    rendered = _finished({_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])})
+    failed = MagicMock()
+    failed.wait.side_effect = RuntimeError("failed while rendering")
+    native = renderer.backend.renderer
+    native.step_async.side_effect = [RuntimeError("rejected"), rendered, failed, rendered]
+    sim = SimulationContext.instance()
 
+    sim._physics_step_count = 3
+    with pytest.raises(RuntimeError, match="rejected"):
+        renderer.render(path)
     renderer.render(path)
-    assert native.step.call_args.kwargs["render_products"] == set(camera.render_product_paths)
+    sim._physics_step_count = 4
+    with pytest.raises(RuntimeError, match="failed while rendering"):
+        renderer.render(path)
+    renderer.render(path)
 
-    data = LidarData(1, 1, "cpu")
-    env_mask = wp.ones(1, dtype=wp.bool, device="cpu")
-    renderer.render_lidar(lidar, data, env_mask=env_mask)
-    native.step.assert_called_with(render_products=set(lidar.render_product_paths), delta_time=0.1)
-    publish.assert_called_once_with(lidar, native.step.return_value, data, env_mask=env_mask)
+    deltas = [call.kwargs["delta_time"] for call in native.step_async.call_args_list]
+    assert deltas == pytest.approx([3 * _PHYSICS_DT, 3 * _PHYSICS_DT, _PHYSICS_DT, 0.0])
 
 
 def test_lidar_output_readback(monkeypatch):
@@ -623,7 +734,7 @@ def test_lidar_output_readback(monkeypatch):
     monkeypatch.setattr(renderer, "_map_lidar_point_cloud", open_cloud)
     monkeypatch.setattr(ovrtx_renderer_module, "copy_tiled_point_cloud", copy_cloud)
 
-    lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", 0.1, ["/Lidar"], 1)
+    lidar = ovrtx_renderer_module.OVRTXLidarRenderData("Lidar", LidarData(1, 1, "cpu"), ["/Lidar"], 1)
     (product_path,) = lidar.render_product_paths
     env_mask = wp.ones(1, dtype=wp.bool, device="cpu")
     copied = []
@@ -714,7 +825,9 @@ def test_lidar_output_readback(monkeypatch):
 
     # Several products are copied only after every product has a frame, in environment order.
     # A budget of 3 tiles puts 3 environments in the first product and 1 in the next.
-    split = ovrtx_renderer_module.OVRTXLidarRenderData("SplitLidar", 0.1, ["/L0", "/L1", "/L2", "/L3"], 3)
+    split = ovrtx_renderer_module.OVRTXLidarRenderData(
+        "SplitLidar", LidarData(4, 1, "cpu"), ["/L0", "/L1", "/L2", "/L3"], 3
+    )
     first, second = split.render_product_paths
 
     ordered = LidarData(4, 1, "cpu")
@@ -959,7 +1072,7 @@ def _install_lidar_step(renderer, fail: Callable[[set[str], float], bool], messa
 
     # backend.renderer is a MagicMock. side_effect runs this function on each step call
     # instead of returning another mock.
-    renderer.backend.renderer.step.side_effect = step
+    renderer.backend.renderer.step_async.side_effect = step
     return submissions
 
 
@@ -973,19 +1086,15 @@ def _assert_lidar_capture_submits_every_product(renderer, lidar_render_data) -> 
         renderer: Renderer that captures ``lidar_render_data``.
         lidar_render_data: Split lidar whose products are already registered.
     """
-    from isaaclab.sensors import LidarData
-
     lidar_layout = lidar_render_data.render_product_paths
-    num_envs = sum(product.num_envs for product in lidar_render_data.products)
-    lidar_data = LidarData(num_envs, 1, "cpu")
-    env_mask = wp.ones(num_envs, dtype=wp.bool, device="cpu")
+    renderer._sim._physics_step_count += 1
     message = "renderer failed to produce a frame"
     submissions = _install_lidar_step(renderer, lambda products, delta_time: True, message)
 
     with pytest.raises(RuntimeError, match=message):
-        renderer.render_lidar(lidar_render_data, lidar_data, env_mask=env_mask)
+        renderer.sample_lidars()
 
-    assert submissions == [(lidar_render_data.sample_dt, set(lidar_layout))]
+    assert submissions == [(_PHYSICS_DT, set(lidar_layout))]
     assert lidar_render_data.render_product_paths == lidar_layout
 
 
@@ -1388,8 +1497,14 @@ def test_ovrtx_render_batch_halves_envs_per_render_product_while_the_first_frame
     fail_all = False
     submissions = _install_step(renderer, lambda products: fail_all or len(products) < 3)
 
+    native = renderer.backend.renderer
+    native.step_async = MagicMock(wraps=native.step_async)
+    SimulationContext.instance()._physics_step_count = 3
     with caplog.at_level(logging.WARNING):
         renderer.render_batch([path])
+    intervals = [call.kwargs["delta_time"] for call in native.step_async.call_args_list]
+    # Layout retries after an accepted submission must not spend the interval again.
+    assert intervals == pytest.approx([3 * _PHYSICS_DT] + [0.0] * (len(intervals) - 1))
     renderer.read_output(path)
 
     # 5 -> (3, 2) -> (2, 2, 1). Each layout has a scope of its own and no failed layout is stepped again.
@@ -2472,8 +2587,8 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
 
         return step
 
-    # Both the legacy and the ovstage path render each frame with step.
-    monkeypatch.setattr(ovrtx.Renderer, "step", record_products(ovrtx.Renderer.step))
+    # Every path submits each frame with step_async.
+    monkeypatch.setattr(ovrtx.Renderer, "step_async", record_products(ovrtx.Renderer.step_async))
 
     positions = torch.tensor(_SPLIT_CAMERA_POSITIONS, device="cuda:0")
     # The center pixel of each camera sees the top of a cube on the ground.
@@ -2652,16 +2767,17 @@ def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplo
     UsdGeom.Cube.Define(stage, env_template.format(0) + "/cube").CreateSizeAttr(_SPLIT_CUBE_SIZE)
 
     errors = []
-    native_step = ovrtx.Renderer.step
+    native_wait = ovrtx.Operation.wait
 
-    def recording_step(renderer, render_products, *args, **kwargs):
+    # A failed frame surfaces when its step operation is waited on.
+    def recording_wait(operation, *args, **kwargs):
         try:
-            return native_step(renderer, render_products, *args, **kwargs)
+            return native_wait(operation, *args, **kwargs)
         except RuntimeError as error:
             errors.append(str(error))
             raise
 
-    monkeypatch.setattr(ovrtx.Renderer, "step", recording_step)
+    monkeypatch.setattr(ovrtx.Operation, "wait", recording_wait)
     try:
         renderer.prepare_stage(stage, num_envs)
         camera_cfg = _make_camera_cfg(["rgb"])
@@ -2690,8 +2806,8 @@ def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplo
 
 @pytest.mark.parametrize("batch", [False, True], ids=["lazy", "batched"])
 def test_async_cameras_publish_independently_with_capture_metadata_and_reset(monkeypatch, batch):
-    """Real captures match delayed metadata; generated images and other cameras cannot replace them."""
-    renderer = _make_ovrtx_renderer_without_backend()
+    """Camera images match delayed metadata while a shared lidar keeps the current scan."""
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
     renderer.cfg.async_rendering = True
     renderer._initialized_scene = True
     renderer._visual_material_writer_ref = None
@@ -2706,17 +2822,28 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
         camera_data.append(data)
         renderer.backend.render_products.update(camera.render_product_paths)
     frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device="cpu"))
+    lidar = _register_lidar(renderer, "/Lidar", 2)
+    monkeypatch.setattr(renderer, "_enter_lidar_map", lambda maps, cloud, device: cloud)
+    monkeypatch.setattr(
+        ovrtx_renderer_module,
+        "copy_tiled_point_cloud",
+        lambda cloud, points, intensity, valid, **_: intensity.fill_(cloud),
+    )
     operations = []
     ordinal = 0
 
     def submit(render_products, delta_time):
-        assert delta_time == _RENDERING_DT
+        # The first step of a capture advances by one physics step; the other cameras of the capture step by zero.
+        assert delta_time == pytest.approx(_PHYSICS_DT if not operations or operations[-1].ordinal != ordinal else 0.0)
         operation = MagicMock()
+        operation.ordinal = ordinal
         frames = [types.SimpleNamespace(end_time=float(ordinal), value=ordinal)]
         if batch:
             # SDK capture times identify the real image independently of the returned list order.
             frames.insert(0, types.SimpleNamespace(end_time=ordinal - 0.5, value=-ordinal))
             frames.append(types.SimpleNamespace(end_time=ordinal - 0.25, value=-ordinal))
+        for image in frames:
+            image.render_vars = {lidar.point_cloud_path: image.end_time}
         operation.wait.return_value.fetch.return_value = {
             path: types.SimpleNamespace(frames=frames) for path in render_products
         }
@@ -2733,6 +2860,7 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
     def capture(value, indices):
         nonlocal ordinal
         ordinal = value
+        SimulationContext.instance()._physics_step_count = value
         frame.warp.fill_(value)
         for index in indices:
             data = camera_data[index]
@@ -2744,6 +2872,7 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
         else:
             for index in indices:
                 renderer.render(paths[index])
+        assert (lidar.scan.intensity.torch == value).all()
         for index in indices:
             renderer.read_output(paths[index], camera_data[index])
 

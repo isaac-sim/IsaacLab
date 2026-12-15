@@ -17,7 +17,6 @@ import torch
 import warp as wp
 from isaaclab_ov.renderers import OVRTXLidarCfg
 from isaaclab_ov.renderers.ovrtx_compat import requires_ovstage, uses_ovrtx_08
-from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidar
 
 from isaaclab.utils import validate
 from isaaclab.utils.warp import ProxyArray
@@ -94,41 +93,30 @@ def test_lidar_scan_slot_count(overrides, expected):
     assert _lidar_cfg(**overrides).num_rays() == expected
 
 
-def _lidar_without_runtime(*, num_envs: int, is_global: bool = False) -> OVRTXLidar:
-    """Build a lidar without spawning a prim or renderer."""
-    lidar = OVRTXLidar.__new__(OVRTXLidar)
-    lidar._renderer = None
-    lidar._render_data = None
-    lidar._parent_view = None
-    lidar._is_global = is_global
-    lidar._num_envs = num_envs
-    lidar._device = "cpu"
-    lidar._data_dirty = False
-    lidar._ALL_ENV_MASK = wp.ones(num_envs, dtype=wp.bool, device="cpu")
-    lidar._reset_mask = wp.zeros(num_envs, dtype=wp.bool, device="cpu")
-    lidar._create_timing_buffers()
-    return lidar
-
-
+@pytest.mark.ov
 def test_lidar_world_pose_composes_a_rotated_parent():
-    """A parent yaw moves the offset off the world X axis instead of adding it to the origin."""
-    lidar = _lidar_without_runtime(num_envs=1)
-    lidar._local_pos = torch.tensor([1.0, 0.0, 0.0])
-    lidar._local_quat = torch.tensor([0.0, 0.0, 0.0, 1.0])
-    lidar._pos_w = ProxyArray(wp.zeros(1, dtype=wp.vec3f, device="cpu"))
-    lidar._quat_w = ProxyArray(wp.zeros(1, dtype=wp.quatf, device="cpu"))
+    """A parent yaw moves the offset off the world X axis."""
+    pytest.importorskip("ovrtx")
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXLidarRenderData
+
+    from isaaclab.sensors import LidarData
+
     half = math.sqrt(0.5)
     parent_pos = torch.tensor([[2.0, 3.0, 4.0]])
     parent_quat = torch.tensor([[0.0, 0.0, half, half]])
-    lidar._parent_view = SimpleNamespace(
-        get_world_poses=lambda: (SimpleNamespace(torch=parent_pos), SimpleNamespace(torch=parent_quat)),
-        close=lambda: None,
+    parent = SimpleNamespace(
+        get_world_poses=lambda: (SimpleNamespace(torch=parent_pos), SimpleNamespace(torch=parent_quat))
     )
+    data = OVRTXLidarRenderData("Lidar", LidarData(1, 1, "cpu"), ["/Lidar"], 1)
+    data.parent = parent
+    data.local_pos = torch.tensor([[1.0, 0.0, 0.0]])
+    data.local_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]])
+    data.pos_w = ProxyArray(wp.empty(1, dtype=wp.vec3f, device="cpu"))
+    data.quat_w = ProxyArray(wp.empty(1, dtype=wp.quatf, device="cpu"))
 
-    lidar._write_world_poses()
-
-    torch.testing.assert_close(lidar._pos_w.torch, torch.tensor([[2.0, 4.0, 4.0]]))
-    torch.testing.assert_close(lidar._quat_w.torch, parent_quat)
+    position, orientation = data.world_poses()
+    torch.testing.assert_close(position.torch, torch.tensor([[2.0, 4.0, 4.0]]))
+    torch.testing.assert_close(orientation.torch, parent_quat)
 
 
 @contextlib.contextmanager
@@ -252,8 +240,13 @@ def test_cpu_mapped_spherical_cloud_preserves_returns(monkeypatch, raw_version, 
 @pytest.mark.rendering
 @pytest.mark.ov
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
-def test_tiled_lidar_returns_are_local_to_each_environment():
+@pytest.mark.parametrize("lazy", [True, False], ids=["lazy", "eager"])
+def test_tiled_lidar_returns_are_local_to_each_environment(lazy):
     """Identical targets give sensor-local hits, and resetting one tile preserves the other."""
+    from unittest.mock import patch
+
+    import ovrtx
+
     import isaaclab.sim as sim_utils
     from isaaclab.assets import RigidObjectCfg
     from isaaclab.scene import InteractiveSceneCfg
@@ -301,7 +294,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
     sim_cfg = sim_utils.SimulationCfg(physics=physics)
     sim_cfg.visualizer_cfgs = VisualizerCfg(headless=True)
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0, lazy_sensor_update=lazy), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         sim.step(render=False)
@@ -348,6 +341,169 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         assert periodic.data.valid.torch[0].all()
         torch.testing.assert_close(periodic.data.points.torch[1], periodic_kept)
 
+        # Force publication on Warp's stream and immediately consume the moved target on a separate Torch stream.
+        consumer = torch.cuda.Stream(device=points.device)
+        observed = torch.empty_like(points)
+        with patch.object(ovrtx.Renderer, "step_async", side_effect=AssertionError("unexpected render")) as submit:
+            with torch.cuda.stream(wp.stream_to_torch(periodic.device)):
+                torch.cuda._sleep(50_000_000)  # Expose a missing wait for the final copy.
+            with torch.cuda.stream(consumer):
+                periodic.update(0.0, force_recompute=True)
+                observed.copy_(periodic.data.points.torch)
+            torch.cuda.current_stream(points.device).wait_stream(consumer)
+            torch.testing.assert_close(observed, lidar.data.points.torch, atol=1e-3, rtol=0.0)
+            submit.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
+@pytest.mark.ov
+@pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
+@pytest.mark.parametrize(("lazy", "asynchronous"), [(True, False), (False, True)], ids=["lazy-sync", "eager-async"])
+def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monkeypatch, lazy, asynchronous):
+    """Every timed step samples all lidars, regardless of sensor read order or publication policy."""
+    import ovrtx
+    from isaaclab_ov.physics import OvPhysxCfg
+    from isaaclab_ov.renderers import OVRTXRendererCfg
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.assets import RigidObjectCfg
+    from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.sensors import CameraCfg
+    from isaaclab.utils import configclass, instantiate, replace
+
+    steps = []
+    native_step_async = ovrtx.Renderer.step_async
+
+    # Every path submits through step_async.
+    def record(self, render_products, delta_time, **kwargs):
+        steps.append((delta_time, frozenset(render_products)))
+        return native_step_async(self, render_products, delta_time, **kwargs)
+
+    monkeypatch.setattr(ovrtx.Renderer, "step_async", record)
+
+    @configclass
+    class SceneCfg(InteractiveSceneCfg):
+        target = RigidObjectCfg(
+            prim_path="{ENV_REGEX_NS}/Target",
+            spawn=sim_utils.CuboidCfg(
+                size=(4.0, 4.0, 1.0),
+                rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+                collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+                mass_props=sim_utils.MassCfg(mass=1.0),
+            ),
+        )
+        lidar = _lidar_cfg(
+            prim_path="{ENV_REGEX_NS}/Lidar",
+            scan_type="solidState",
+            instant_lidar=True,
+            offset=OVRTXLidarCfg.OffsetCfg(pos=(0.0, 0.0, 3.0)),
+            renderer_cfg=OVRTXRendererCfg(motion_bvh="auto", async_rendering=asynchronous),
+        )
+        other_lidar = replace(lidar, prim_path="{ENV_REGEX_NS}/OtherLidar")
+        # The lidars' renderer settings, so the camera renders on their engine.
+        camera = CameraCfg(
+            prim_path="{ENV_REGEX_NS}/Camera",
+            height=16,
+            width=16,
+            data_types=["rgb"],
+            spawn=sim_utils.PinholeCameraCfg(clipping_range=(0.1, 20.0)),
+            offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 6.0), rot=(0.0, 0.0, 0.0, 1.0), convention="opengl"),
+            renderer_cfg=lidar.renderer_cfg,
+        )
+
+    with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0, lazy_sensor_update=lazy), sim)
+        sim.register_interactive_scene(scene)
+        sim.reset()
+        camera, lidars = scene["camera"], (scene["lidar"], scene["other_lidar"])
+        assert camera._renderer.backend is lidars[0]._renderer.backend is lidars[1]._renderer.backend
+        dt = sim.get_physics_dt()
+        orders = [(camera, *lidars), (lidars[1], camera, lidars[0]), (*lidars, camera)]
+        advances = (1, 3, 1)
+        for count, order in zip(advances, orders):
+            for _ in range(count):
+                before_step = len(steps)
+                sim.step(render=False)
+                assert len(steps) == before_step
+                scene.update(dt)
+            assert len([delta for delta, _ in steps if delta > 0.0]) == sim.get_physics_step_count()
+            for sensor in order:
+                before_read = len(steps)
+                sensor.data
+                if sensor is not camera:
+                    assert len(steps) == before_read
+            for lidar in lidars:
+                assert lidar.data.valid.torch.all()
+
+        timed = [(delta, products) for delta, products in steps if delta > 0.0]
+        expected_intervals = [dt] * sum(advances)
+        assert [delta for delta, _ in timed] == pytest.approx(expected_intervals)
+        assert sum(delta for delta, _ in steps) == pytest.approx(sum(advances) * dt)
+        expected = {path for lidar in lidars for path in lidar._render_data.render_product_paths}
+        expected.update(camera._renderer._camera_render_data[camera._render_data].render_product_paths)
+        assert all(products == expected for _, products in steps)
+        for lidar in lidars:
+            lidar._renderer.cleanup_lidar(lidar._render_data)
+        before_cleanup = len(steps)
+        sim.step(render=False)
+        camera.update(dt)
+        assert len(steps) == before_cleanup
+        camera.data
+        assert steps[-1][0] == pytest.approx(dt)
+        assert steps[-1][1] == set(camera._renderer._camera_render_data[camera._render_data].render_product_paths)
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
+@pytest.mark.ov
+@pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
+def test_sparse_lidar_read_preserves_motion_within_a_scan():
+    """A 10 Hz scan retains intermediate target heights sampled at 50 Hz, with no reads during the sweep."""
+    from isaaclab_ov.physics import OvPhysxCfg
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.assets import RigidObjectCfg
+    from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.utils import configclass, instantiate
+
+    @configclass
+    class SceneCfg(InteractiveSceneCfg):
+        target = RigidObjectCfg(
+            prim_path="{ENV_REGEX_NS}/Target",
+            spawn=sim_utils.CuboidCfg(
+                size=(4.0, 4.0, 1.0),
+                rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+                collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+                mass_props=sim_utils.MassCfg(mass=1.0),
+            ),
+        )
+        lidar = _lidar_cfg(
+            rot_pattern_firing_res_deg=90.0,
+            output_frame_of_reference="WORLD",
+            offset=OVRTXLidarCfg.OffsetCfg(pos=(0.0, 0.0, 3.0)),
+        )
+
+    cfg = sim_utils.SimulationCfg(dt=0.02, physics=OvPhysxCfg())
+    with sim_utils.build_simulation_context(sim_cfg=cfg) as sim:
+        scene = instantiate(SceneCfg(num_envs=1, env_spacing=4.0), sim)
+        sim.register_interactive_scene(scene)
+        sim.reset()
+        target = scene["target"]
+        pose = target.data.root_link_pose_w.torch.clone()
+        for height in (0.0, 0.5, 1.0, 0.5, 0.5, 0.0):
+            pose[:, 2] = height
+            target.write_root_pose_to_sim_index(root_pose=pose)
+            sim.step(render=False)
+            scene.update(sim.get_physics_dt())
+        data = scene["lidar"].data
+        assert data.valid.torch.any()
+        heights = data.points.torch[..., 2][data.valid.torch]
+        # Simulating only from the final pose would place every hit on z=0.5.
+        assert heights.max().item() > 0.75
+        assert heights.min().item() >= 0.49
+        assert heights.max().item() <= 1.51
+
 
 @pytest.mark.integration
 @pytest.mark.rendering
@@ -361,6 +517,7 @@ def test_referenced_lidar_follows_authored_mount():
     import isaaclab.sim as sim_utils
     from isaaclab.assets import RigidObjectCfg
     from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.sensors import CameraCfg
     from isaaclab.utils import configclass, instantiate
 
     def spawn_platform(path, cfg, **kwargs):
@@ -394,6 +551,14 @@ def test_referenced_lidar_follows_authored_mount():
             scan_type="solidState",
             output_frame_of_reference="WORLD",
         )
+        camera = CameraCfg(
+            prim_path="{ENV_REGEX_NS}/Camera",
+            height=16,
+            width=16,
+            data_types=["rgb"],
+            spawn=sim_utils.PinholeCameraCfg(),
+            renderer_cfg=lidar.renderer_cfg,
+        )
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
         scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
@@ -411,6 +576,8 @@ def test_referenced_lidar_follows_authored_mount():
             platform.write_root_pose_to_sim_index(root_pose=pose)
             sim.step()
             scene.update(sim.get_physics_dt())
+            # Sampling already observed the mounted lidar; camera reads do not advance it again.
+            scene["camera"].data
             data = scene["lidar"].data
 
             # Both tiles hit. World points follow the platform: pose plus the platform-frame hit.
@@ -438,12 +605,14 @@ def test_referenced_lidar_follows_authored_mount():
     ],
 )
 def test_lidar_capture(update_period, instant_lidar, frame_rate):
+    """Two lidars with different frame rates on one engine each publish a complete scan when the physics time closes
+    one of their own scans, and hold it until the next. Both see the same static scene."""
     from isaaclab_ov.physics import OvPhysxCfg
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import RigidObjectCfg
     from isaaclab.scene import InteractiveSceneCfg
-    from isaaclab.utils import configclass, instantiate
+    from isaaclab.utils import configclass, instantiate, replace
 
     @configclass
     class SceneCfg(InteractiveSceneCfg):
@@ -469,50 +638,42 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
             update_period=update_period,
             offset=OVRTXLidarCfg.OffsetCfg(pos=(0.2, 0.1, 3.0), rot=(0.0, 0.0, 0.5, math.sqrt(0.75))),
         )
+        # Equal renderer settings, so this lidar scans on the same engine at its own rate. Its equal update period
+        # keeps the engine stepping several physics steps at once when the period is longer than a step.
+        fast_lidar = replace(lidar, prim_path="{ENV_REGEX_NS}/FastLidar", frame_rate=(20.0, 1.0), instant_lidar=False)
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
         scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         dt = sim.get_physics_dt()
-        lidar = scene["lidar"]
-        numerator, denominator = frame_rate
-        scan_period = denominator / numerator
-        sample_dt = update_period if update_period > 0.0 else dt
-        lidar_time = 0.0
-        since_capture = 0.0
-        closed_scan = False
-        # A step that does not close a scan leaves the last complete scan in place.
-        held_scan = None
-        # Half a second of sim time, reading the lidar every step like an observation term.
-        for step in range(math.ceil(0.5 / dt)):
+        lidars = (scene["lidar"], scene["fast_lidar"])
+        assert lidars[0]._renderer.backend is lidars[1]._renderer.backend
+        # These update periods are exact physics-tick multiples. Compute expected capture times independently
+        # of the sensor's floating-point scheduler; reset makes tick 1 the first capture.
+        period_ticks = max(1, round(update_period / dt))
+        held = [None, None]
+        for tick in range(1, math.ceil(0.5 / dt) + 1):
             sim.step()
             scene.update(dt)
-            since_capture += dt
-            # Reset leaves the sensor unsampled, so the first positive step always captures.
-            if lidar_time == 0.0 or since_capture >= update_period - 1e-6:
-                previous = lidar_time
-                lidar_time += sample_dt
-                since_capture = 0.0
-                closed_scan = instant_lidar or math.floor((lidar_time + 1e-9) / scan_period) > math.floor(
-                    (previous + 1e-9) / scan_period
+            capture_tick = 1 + (tick - 1) // period_ticks * period_ticks
+            previous_tick = max(0, capture_tick - period_ticks)
+            for index, lidar in enumerate(lidars):
+                cfg = lidar.cfg
+                scan_period = cfg.frame_rate[1] / cfg.frame_rate[0]
+                closed = cfg.instant_lidar or math.floor((capture_tick * dt + 1e-9) / scan_period) > math.floor(
+                    (previous_tick * dt + 1e-9) / scan_period
                 )
-
-            data = lidar.data
-            detail = f"instant={instant_lidar} update_period={update_period} step={step} lidar_time={lidar_time}"
-
-            if closed_scan:
-                assert data.valid.torch.all(), f"{detail} returned an incomplete scan"
-                assert torch.isfinite(data.points.torch).all(), f"{detail} returned a non-finite hit"
-                held_scan = (
-                    data.points.torch.clone(),
-                    data.intensity.torch.clone(),
-                    data.valid.torch.clone(),
-                )
-            elif held_scan is not None:
-                points, intensity, valid = held_scan
-                torch.testing.assert_close(data.points.torch, points, msg=f"{detail} changed a held scan")
-                torch.testing.assert_close(data.intensity.torch, intensity, msg=f"{detail} changed a held scan")
-                torch.testing.assert_close(data.valid.torch, valid, msg=f"{detail} changed a held scan")
-            else:
-                assert not data.valid.torch.any(), f"{detail} published a finished scan early"
+                data = lidar.data
+                detail = f"rate={cfg.frame_rate} instant={cfg.instant_lidar} period={update_period} tick={tick}"
+                if closed:
+                    assert data.valid.torch.all(), f"{detail} returned an incomplete scan"
+                    assert torch.isfinite(data.points.torch).all(), f"{detail} returned a non-finite hit"
+                    held[index] = (data.points.torch.clone(), data.intensity.torch.clone(), data.valid.torch.clone())
+                elif held[index] is not None:
+                    for name, expected in zip(("points", "intensity", "valid"), held[index]):
+                        torch.testing.assert_close(getattr(data, name).torch, expected, msg=f"{detail} changed {name}")
+                else:
+                    assert not data.valid.torch.any(), f"{detail} published a finished scan early"
+            if all(scan is not None for scan in held):
+                torch.testing.assert_close(held[1][0], held[0][0], atol=1e-3, rtol=0.0)
