@@ -8,6 +8,6 @@
 # Follow the Isaac Sim 6.3 release stream.
 isaacsim_image_name: nvcr.io/0947644777160149/internal/isaac-sim
 # Pin the multi-arch manifest list digest, not a per-architecture one: ARM CI pulls linux/arm64.
-isaacsim_image_tag: latest-release-6-3@sha256:16d6de51e98515cceec93d13b8976ff2cf9e3ee7ea50da58d7f417f9aeaa864f
+isaacsim_image_tag: latest-release-6-3@sha256:8f84ab610b0f70e85d0796481ec5b58ba7079f7612ba0a13af8cfa3867db824e
 isaaclab_image_name: nvcr.io/0947644777160149/internal/isaac-lab
 ovphysx_wheelhouse_image: ""
