@@ -14,7 +14,7 @@ import textwrap
 from contextlib import contextmanager, nullcontext
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 import pytest
@@ -1664,12 +1664,12 @@ def test_newton_workspace_draws_isaac_lab_controls_as_cards(monkeypatch):
     assert gui._ui_callbacks["panel"] == [viewer._draw_workspace_controls]
     assert "_render_left_panel" not in vars(gui)
 
-    viewer._view_sections = (("Rendering", Mock()), ("Camera", Mock()))
+    viewer._view_sections = (("Camera", Mock()),)
     viewer._render_training_controls = Mock()
     imgui = Mock()
     viewer._draw_workspace_controls(imgui)
 
-    assert drawn == ["Simulation", "Rendering", "Camera", "Articulation Selector", "Key Bindings"]
+    assert drawn == ["Simulation", "Camera", "Selection API", "Key Bindings"]
     assert all(section.call_count == 1 for _, section in viewer._view_sections)
     viewer._render_training_controls.assert_called_once_with(imgui, full_width=True)
     gui._render_selection_panel.assert_called_once_with()  # Newton's Selection API stays reachable
@@ -1680,7 +1680,7 @@ def test_newton_workspace_lists_markers_only_when_a_task_registers_them(monkeypa
     viewer, _, drawn = _workspace_viewer(monkeypatch, marker_groups=(object(),))
     viewer._draw_marker_controls = Mock()
     viewer._draw_workspace_controls(Mock())
-    assert drawn == ["Simulation", "Debug Visuals", "Articulation Selector", "Key Bindings"]
+    assert drawn == ["Simulation", "Debug Visuals", "Selection API", "Key Bindings"]
     viewer._draw_marker_controls.assert_called_once()
 
 
@@ -1695,3 +1695,27 @@ def test_newton_workspace_lists_physics_overlays_once_a_model_is_bound(monkeypat
     viewer._draw_workspace_controls(Mock())
     assert "Debug Visuals" in drawn
     viewer._draw_overlay_toggles.assert_called_once()
+
+
+def _camera_speed_card(*, free_camera: bool):
+    """Return a visualizer stand-in whose pose source is the free camera or a sensor, and the viewer it moves."""
+    viewer = SimpleNamespace(_camera_speed=4.0, camera_speed=4.0)
+    view = SimpleNamespace(camera=None if free_camera else object())
+    visualizer = SimpleNamespace(_viewer=viewer, _pose_source_view=lambda: view, _is_tracking_view=lambda v: False)
+    return visualizer, viewer
+
+
+def test_camera_speed_slider_sets_the_free_camera_speed():
+    """The Camera card's slider edits the viewer's keyboard speed for the free perspective camera only."""
+    visualizer, viewer = _camera_speed_card(free_camera=True)
+    imgui = SimpleNamespace(
+        slider_float=lambda label, value, low, high, fmt, flags: (True, 12.5),
+        SliderFlags_=SimpleNamespace(logarithmic=0),
+    )
+    with patch.object(newton_visualizer_module, "hover_tooltip"):
+        NewtonGLVisualizer._draw_camera_speed(visualizer, imgui)
+    assert viewer.camera_speed == 12.5
+
+    visualizer, viewer = _camera_speed_card(free_camera=False)
+    NewtonGLVisualizer._draw_camera_speed(visualizer, None)  # a sensor view draws nothing and never touches imgui
+    assert viewer.camera_speed == 4.0

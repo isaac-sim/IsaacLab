@@ -61,6 +61,7 @@ from isaaclab_visualizers.newton.newton_visualization_markers import render_newt
 
 from .newton_key_event_source import NewtonKeyEventSource
 from .newton_rtx_appearance import SKY_TEXTURES, RtxAppearance
+from .newton_video_card import NewtonVideoCard
 
 logger = logging.getLogger(__name__)
 
@@ -118,8 +119,7 @@ def hud_warning(imgui: Any, text: str) -> None:
 
 
 _VIEW_SECTION_TIPS = {
-    "Rendering": "Choose the renderer, and adjust lighting and appearance",
-    "Camera": "Choose the camera source, and adjust the view, tracking camera and sensor channels",
+    "Camera": "Choose the renderer and camera source, and adjust the view, tracking camera and sensor channels",
 }
 
 _BUTTON_TINTS = {
@@ -233,6 +233,8 @@ class NewtonViewerGL(ViewerGL):
     _overlay_capture = None
     """Publisher that also receives the line and arrow overlays, while the OVRTX view draws them."""
     _view_controls = None
+    _pending_env_count: int | None = None
+    """Visible-environment count dragged on the slider and not yet applied."""
     _view_sections: tuple = ()
     """``(title, draw)`` pairs the owner supplies for the workspace: the renderer and the camera controls."""
 
@@ -499,13 +501,19 @@ class NewtonViewerGL(ViewerGL):
         following = owner.tracking_env_only
         if following:
             imgui.begin_disabled()
-        changed, new_count = imgui.slider_int("##VisibleEnvs", owner.visible_env_count, 1, owner.visible_env_limit)
+        # Every change rebuilds the viewer's shape batches, so a drag applies the count once, when the slider is
+        # released, and shows the dragged value until then.
+        shown = self._pending_env_count if self._pending_env_count is not None else owner.visible_env_count
+        changed, new_count = imgui.slider_int("##VisibleEnvs", shown, 1, owner.visible_env_limit)
         if following:
             imgui.end_disabled()
             imgui.text_disabled("Showing only the tracking camera's env")
             return
         if changed:
-            owner.set_visible_env_count(new_count)
+            self._pending_env_count = new_count
+        if imgui.is_item_deactivated_after_edit() and self._pending_env_count is not None:
+            owner.set_visible_env_count(self._pending_env_count)
+            self._pending_env_count = None
         if imgui.is_item_hovered():
             imgui.set_tooltip("Number of environments drawn in the viewer; simulation is unaffected")
         if getattr(owner, "rtx_rendering", False):
@@ -685,9 +693,11 @@ class NewtonViewerGL(ViewerGL):
     def _install_workspace_layout(self, ws) -> None:
         """Rearrange Newton's workspace panes.
 
-        Left pane: Scene on top, Properties below. Right pane: Controls (selected first) and Live Plots; the
-        Environment and Solver tabs are not shown. Newton hard-codes these tabs, so this swaps in ``_explorer`` and
-        ``_inspector`` replacements built from Newton's own panel methods, and keeps the docked Plots window closed.
+        Left pane: Controls (selected first) and Live Plots. Right pane: Scene on top, Properties below. This matches
+        the Isaac Sim viewer's layout. The Environment and Solver tabs are not shown. Newton hard-codes the panes (the
+        explorer on the left and the inspector on the right), so this swaps in replacements built from Newton's own
+        panel methods and puts the tabbed controls in the left slot and the scene tree in the right one. It also
+        keeps the docked Plots window closed.
         """
         if getattr(ws, "_isaaclab_layout", False):
             return
@@ -732,8 +742,9 @@ class NewtonViewerGL(ViewerGL):
             dockspace._open[dockspace.plots_name] = False
             return dock_draw(rect)
 
-        ws._explorer = draw_explorer
-        ws._inspector = draw_inspector
+        # Newton draws ``_explorer`` on the left and ``_inspector`` on the right, so the two are swapped.
+        ws._explorer = draw_inspector
+        ws._inspector = draw_explorer
         dockspace.draw = draw_dockspace
 
     def _plot_signals(self, imgui, plot_id: str, title: str, signals: list[tuple[str, str]], y_label: str) -> None:
@@ -861,8 +872,15 @@ class NewtonViewerGL(ViewerGL):
                 if self._has_environment_controls():
                     self._render_environment_controls(imgui)
                 imgui.pop_item_width()
+        for title, draw in self._view_sections:
+            with widgets.group(title) as opened:
+                hover_tooltip(imgui, _VIEW_SECTION_TIPS.get(title, ""))
+                if opened:
+                    imgui.push_item_width(-110 * widgets.scale)  # leave room for the label after each field
+                    draw(imgui)
+                    imgui.pop_item_width()
         if self.model is not None or self.marker_groups:
-            with widgets.group("Debug Visuals") as opened:
+            with widgets.group("Debug Visuals", default_open=False) as opened:
                 hover_tooltip(imgui, "Task markers, and physics overlays such as joints, contacts and centers of mass")
                 if opened:
                     if self.marker_groups:
@@ -871,16 +889,17 @@ class NewtonViewerGL(ViewerGL):
                     if self.model is not None:
                         imgui.separator_text("Physics Overlays")
                         self._draw_overlay_toggles(imgui)
-        for title, draw in self._view_sections:
-            with widgets.group(title) as opened:
-                hover_tooltip(imgui, _VIEW_SECTION_TIPS.get(title, ""))
+        owner = self._owner
+        if owner is not None:
+            with widgets.group("Recording", default_open=False) as opened:
+                hover_tooltip(imgui, "Record the view to an mp4 clip with the same recorder as --video")
                 if opened:
-                    imgui.push_item_width(-110 * widgets.scale)  # leave room for the label after each field
-                    draw(imgui)
-                    imgui.pop_item_width()
+                    if owner._video_card is None:
+                        owner._video_card = NewtonVideoCard(owner)
+                    owner._video_card.draw(imgui)
         # Newton's articulation Selection API; the legacy sidebar drew it, and the workspace has no copy.
         # The panel draws its own plain header, so the card replaces it while the body draws.
-        with widgets.group("Articulation Selector", default_open=False) as opened:
+        with widgets.group("Selection API", default_open=False) as opened:
             hover_tooltip(imgui, "Select articulations by name pattern and inspect their joints, links, and attributes")
             if opened:
                 draw_header, set_next_open = imgui.collapsing_header, imgui.set_next_item_open
@@ -1105,6 +1124,8 @@ class NewtonVisualizerBase(BaseVisualizer):
     """Whether an off-screen capture has swapped the displayed view, so the window controls must not act on it."""
     _hidden_warned: frozenset = frozenset()
     """Tracking views already reported as framing an environment the window does not draw."""
+    _video_card: NewtonVideoCard | None = None
+    """Recording card of the docked workspace; created when its section is first drawn."""
     _rtx_appearance: RtxAppearance | None = None
 
     # The OpenGL window overrides these; the standalone RTX window has no OpenGL view to switch to.
@@ -1190,10 +1211,7 @@ class NewtonVisualizerBase(BaseVisualizer):
             )  # fmt: skip
         self._viewer.marker_groups = sim.vis_marker_registry.get_groups().values()
         self._viewer._view_controls = self._draw_streaming_view_controls
-        self._viewer._view_sections = (
-            ("Rendering", self._draw_renderer_controls),
-            ("Camera", self._draw_camera_controls),
-        )
+        self._viewer._view_sections = (("Camera", self._draw_streaming_view_controls),)  # the renderer sits on top
         self._viewer.camera_keys_suspended = not self._camera_keys_enabled
         if not self._runtime_headless:
             # keyboard input is optional: a failure here must not stop the visualizer from starting
@@ -1350,6 +1368,7 @@ class NewtonVisualizerBase(BaseVisualizer):
             return
         rtx_index = getattr(self, "rtx_view_index", None)
         self._draw_focal_length(imgui)
+        self._draw_camera_speed(imgui)
         # The OVRTX camera is chosen with the Renderer toggle, so the list holds only the other sources.
         indices = sorted(
             (i for i in range(len(self._image_views)) if i != rtx_index),
@@ -1705,13 +1724,9 @@ class NewtonVisualizerBase(BaseVisualizer):
         changed, speed = imgui.slider_float(
             "Camera Speed", speed, 0.1, 50.0, "%.1f m/s", imgui.SliderFlags_.logarithmic
         )
-        hover_tooltip(imgui, "How fast the WASD keys move the camera")
+        hover_tooltip(imgui, "How fast the WASD keys move the camera; Shift doubles it")
         if changed:
             self._viewer.camera_speed = speed
-        changed, boost = imgui.slider_float("Shift Boost", float(self._viewer.camera_speed_boost), 1.0, 10.0, "%.1fx")
-        hover_tooltip(imgui, "How much faster the camera moves while Shift is held")
-        if changed:
-            self._viewer.camera_speed_boost = boost
 
     def _draw_tracking_camera_controls(self, imgui, follower: CameraFollower) -> None:
         """Edit the selected Tracking Camera: what it follows, where it sits, and where it looks."""
@@ -2118,6 +2133,8 @@ class NewtonVisualizerBase(BaseVisualizer):
         if not self._is_initialized or self._is_closed:
             return
         self._sim_time += dt
+        if self._video_card is not None:
+            self._video_card.step(dt)
         if self._runtime_headless:
             self.current_image_view.invalidate()
             self._last_render_step = -1
@@ -2137,6 +2154,8 @@ class NewtonVisualizerBase(BaseVisualizer):
 
     def close(self) -> None:
         """Detach perspective producers before releasing the visualizer's borrowed views."""
+        if self._video_card is not None:
+            self._video_card.close()
         self._pending_mesh_submissions.clear()
         self._followers.clear()
         self._tracking_defaults.clear()
@@ -2745,10 +2764,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         if not self._viewer.uses_workspace:
             self._viewer.register_ui_callback(self._viewer._render_training_controls, position="side")
         self._viewer._view_controls = self._draw_streaming_view_controls
-        self._viewer._view_sections = (
-            ("Rendering", self._draw_renderer_controls),
-            ("Camera", self._draw_camera_controls),
-        )
+        self._viewer._view_sections = (("Camera", self._draw_streaming_view_controls),)  # the renderer sits on top
         if self._picking_enabled:
             self._viewer.wind = None
         self._apply_visible_worlds()
