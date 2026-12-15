@@ -95,7 +95,7 @@ class MicrobenchmarkFactory:
             Child command for the selected workload.
 
         Raises:
-            ValueError: If the physics variant or component is unknown, or if
+            ValueError: If the physics variant or component is unknown, the pair is unsupported, or
                 :paramref:`passthrough_args` overrides the selected variant.
         """
         if any(arg == "--physics_variant" or arg.startswith("--physics_variant=") for arg in passthrough_args):
@@ -110,6 +110,12 @@ class MicrobenchmarkFactory:
         if component not in self._ASSET_COMPONENTS | self._SENSOR_COMPONENTS:
             available = ", ".join(self.components())
             raise ValueError(f"Unknown component '{component}'. Available components: {available}.")
+
+        if physics == "physx" and component in self._SENSOR_COMPONENTS:
+            raise ValueError(
+                f"physics=physx only supports asset microbenchmarks. For {component}, use physics=ovphysx,"
+                " physics=newton_mjwarp or physics=newton_kamino."
+            )
 
         group = "assets" if component in self._ASSET_COMPONENTS else "sensors"
         script_component = "imu_pva" if component in {"imu", "pva"} else component
@@ -135,7 +141,10 @@ def _create_parser(factory: MicrobenchmarkFactory, *, add_help: bool = True) -> 
     return argparse.ArgumentParser(
         prog="isaaclab microbenchmark",
         description="Run one component micro-benchmark with an exact physics variant.",
-        epilog=f"physics variants: {variants}\ncomponents: {components}",
+        epilog=(
+            f"physics variants: {variants}\ncomponents: {components}\n"
+            "physics=physx supports only articulation, rigid_object and rigid_object_collection."
+        ),
         formatter_class=argparse.RawTextHelpFormatter,
         add_help=add_help,
     )

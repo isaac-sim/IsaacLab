@@ -5,8 +5,7 @@
 
 """Benchmark the OVPhysX RayCaster update path.
 
-Mirrors ``isaaclab_isaacsim/benchmark/sensors/benchmark_ray_caster.py`` but runs
-kitless against the OVPhysX backend. By default, matched sensors cast against a
+Runs against the OVPhysX backend. By default, matched sensors cast against a
 plane and deterministic rough terrain, including shared scene-pose refresh.
 
 Usage:

@@ -57,11 +57,15 @@ def test_factory_resolves_exact_physics_variant(
     assert command.component == component
 
 
-def test_every_discoverable_workload_resolves_to_a_packaged_script() -> None:
-    """Every advertised physics/component pair must launch an existing entrypoint."""
+def test_microbenchmark_backend_support() -> None:
+    """Only assets support legacy PhysX. All supported pairs must resolve to packaged scripts."""
     factory = MicrobenchmarkFactory()
     for physics in MicrobenchmarkFactory.physics_variants():
         for component in MicrobenchmarkFactory.components():
+            if physics == "physx" and component not in {"articulation", "rigid_object", "rigid_object_collection"}:
+                with pytest.raises(ValueError, match="physics=ovphysx"):
+                    factory.build_command(physics, component, [])
+                continue
             script = factory.build_command(physics, component, []).script
             assert script.is_file(), f"{physics}/{component}: missing {script}"
 
