@@ -21,7 +21,6 @@ from rendering_scene_cfgs import make_rendering_scene_spec
 
 from isaaclab.assets import VisualMaterial
 from isaaclab.renderers.output_contract import RenderBufferKind
-from isaaclab.sensors import ExposureCfg
 from isaaclab.utils.seed import configure_seed
 
 _GOLDEN_ROOT = Path(__file__).parent / "golden_images" / "renderers"
@@ -58,9 +57,6 @@ def run_rendering_case(
         "newton_warp": NewtonWarpRendererCfg(),
         "ovrtx": OVRTXRendererCfg(async_rendering=case.variant == "async"),
     }[case.renderer]
-    if case.renderer == "newton_warp":
-        # Newton's unit-radiance default light replaces the scene lights below, so it takes no camera exposure.
-        scene.cfg.camera.exposure = ExposureCfg(mode="neutral")
     if case.scene == "rendering_scene":
         # Explicit colors and shadows belong to this synthetic fixture, not every scene.
         if case.renderer == "ovrtx":

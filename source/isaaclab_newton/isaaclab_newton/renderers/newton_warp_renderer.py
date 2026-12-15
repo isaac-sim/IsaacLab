@@ -26,7 +26,6 @@ from isaaclab.utils.renderers import find_camera_capture_path, get_camera_captur
 from isaaclab.utils.warp.warp_math import replace_background_depth_wp
 
 from ..physics import NewtonBackendCfg, newton_backend
-from . import newton_exposure  # noqa: F401  # Provides RenderConfig.exposure until Newton ships it.
 from .newton_warp_renderer_cfg import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 from .segmentation import _NEWTON_NO_HIT_SHAPE_ID, NewtonSegmentationMapper, NewtonSegmentationMapping
 
@@ -311,17 +310,9 @@ class NewtonWarpRenderer(BaseRenderer):
             ),
         )
         lighting = getattr(self.backend.model, "isaaclab_lighting", None)
-        self._scene_lit = lighting is not None and bool(lighting.authored.numpy()[0])
-        if self._scene_lit:
-            self.newton_sensor.set_ambient_light(lighting.ambient.numpy()[0])
-            direction = lighting.distant_direction.numpy()[0]
-            if any(direction):
-                self.newton_sensor.create_default_light(
-                    direction=wp.vec3(*direction),
-                    color=lighting.distant_color.numpy()[0],
-                    enable_shadows=self.cfg.enable_shadows and bool(lighting.shadows.numpy()[0]),
-                )
-        elif self.cfg.create_default_light:
+        self._scene_lighting = lighting if lighting is not None and lighting.authored.numpy()[0] else None
+        self._light_exposure = None
+        if self._scene_lighting is None and self.cfg.create_default_light:
             self.newton_sensor.create_default_light(enable_shadows=self.cfg.enable_shadows)
 
     @property
@@ -374,12 +365,33 @@ class NewtonWarpRenderer(BaseRenderer):
 
         render_data = RenderData(self.backend.model, spec, seg_mapper=self._seg_mapper, renderer_cfg=self.cfg)
         far_clip = render_data.far_clip if render_data.far_clip is not None else self.cfg.max_distance
-        # Scene lights carry USD radiance and need the camera's exposure; Newton's own light needs none.
-        exposure = DEFAULT_EXPOSURE if self._scene_lit and spec.cfg.exposure.mode != "neutral" else 1.0
-        render_data.render_config = dataclasses.replace(
-            self.newton_sensor.default_render_config, max_distance=far_clip, exposure=exposure
-        )
+        render_data.render_config = dataclasses.replace(self.newton_sensor.default_render_config, max_distance=far_clip)
+        if self._scene_lighting is not None:
+            self._set_scene_lights(1.0 if spec.cfg.exposure.mode == "neutral" else DEFAULT_EXPOSURE)
         self._camera_render_data[data_path] = render_data
+
+    def _set_scene_lights(self, exposure: float) -> None:
+        """Hand Newton the scene lights' USD radiance scaled by the camera exposure, which Newton does not apply.
+
+        Lights are shared by the renderer's cameras, so they must agree on the exposure.
+        """
+        if self._light_exposure is not None:
+            if exposure != self._light_exposure:
+                raise ValueError(
+                    f"Newton cameras on one renderer must share an exposure mode: got {exposure} after"
+                    f" {self._light_exposure}."
+                )
+            return
+        self._light_exposure = exposure
+        lighting = self._scene_lighting
+        self.newton_sensor.set_ambient_light(lighting.ambient.numpy()[0] * exposure)
+        direction = lighting.distant_direction.numpy()[0]
+        if any(direction):
+            self.newton_sensor.create_default_light(
+                direction=wp.vec3(*direction),
+                color=lighting.distant_color.numpy()[0] * exposure,
+                enable_shadows=self.cfg.enable_shadows and bool(lighting.shadows.numpy()[0]),
+            )
 
     def set_camera_rays(self, render_data: str, rays: wp.array) -> None:
         """Set the ray field shared by every environment of this capture.
