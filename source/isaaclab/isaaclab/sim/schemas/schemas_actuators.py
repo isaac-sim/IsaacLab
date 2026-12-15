@@ -32,9 +32,15 @@ from typing import Any
 import onnx
 import torch
 
-from pxr import Sdf, Usd, UsdPhysics
+from pxr import Sdf, Usd, UsdPhysics, Vt
 
-from ...actuators.actuator_bam_cfg import BAM_DRIVE_API, BAM_MODEL_FLAGS, BamActuatorCfg
+from ...actuators.actuator_bam_cfg import (
+    BAM_COMMAND_LAG_API,
+    BAM_ENCODER_API,
+    BAM_STIFF_SOLIMP_FRICTION,
+    BAM_STIFF_SOLREF_FRICTION,
+    BamActuatorCfg,
+)
 from ...actuators.actuator_base import ActuatorBase
 from ...actuators.actuator_base_cfg import ActuatorBaseCfg, _is_implicit_actuator_cfg
 from ...actuators.actuator_net import ActuatorNetLSTM, ActuatorNetMLP
@@ -54,7 +60,6 @@ from ...utils.string import (
     resolve_matching_names,
     resolve_matching_names_values,
     string_to_callable,
-    to_camel_case,
 )
 from ..simulation_context import SimulationContext
 from ..utils.queries import find_matching_prims
@@ -73,7 +78,7 @@ _DC_MOTOR_API = "NewtonEffortSpeedClampingAPI"
 _POSITION_BASED_API = "NewtonPositionBasedClampingAPI"
 _DELAY_API = "NewtonActuatorDelayAPI"
 
-_DRIVE_APIS = frozenset({_PD_API, _PID_API, _NEURAL_API, BAM_DRIVE_API})
+_DRIVE_APIS = frozenset({_PD_API, _PID_API, _NEURAL_API})
 """Drive schemas; Newton rejects an actuator prim with more than one."""
 
 _COMPONENT_APIS = _DRIVE_APIS | {_MAX_EFFORT_API, _DC_MOTOR_API, _POSITION_BASED_API, _DELAY_API}
@@ -257,7 +262,10 @@ def author_actuator_prims(
 
         validate(cfg)
         joints = {name: stage.GetPrimAtPath(joint_inventory[name]) for name in joint_names}
-        _author_group(stage, articulation_prim_path, group_name, cfg, joints, actuator_prims)
+        if isinstance(cfg, BamActuatorCfg):
+            _author_bam_group(stage, articulation_prim_path, group_name, cfg, joints, actuator_prims)
+        else:
+            _author_group(stage, articulation_prim_path, group_name, cfg, joints, actuator_prims)
 
 
 """
@@ -396,9 +404,75 @@ def _author_group(
             if attr.GetTypeName() != field.type_name:
                 attr.SetTypeName(field.type_name)
             attr.Set(value)
-        if layout.drive == BAM_DRIVE_API:
-            # Allocate the joint friction constraint; BAM overwrites this seed before each solve.
-            joint_prim.CreateAttribute("newton:friction", _FLOAT).Set(1.0)
+
+
+def _author_bam_group(
+    stage: Usd.Stage,
+    articulation_prim_path: str,
+    group_name: str,
+    cfg: BamActuatorCfg,
+    joints: dict[str, Usd.Prim],
+    actuator_prims: dict[str, list[Usd.Prim]],
+) -> None:
+    """Author a BAM group as Newton's duty PD control, current-duty clamp and DC motor drawing from one DC source.
+
+    A delay adds Isaac Lab's random command lag, and a backlash template Newton's encoder on the play hinge. The
+    group's USD actuators are replaced, since the gearbox friction fit lives only in the configuration.
+
+    Raises:
+        ValueError: If a servo or its play hinge is not a revolute joint.
+    """
+
+    def define(name: str, type_name: str) -> Usd.Prim:
+        path = find_unique_string_name(f"{articulation_prim_path}/{name}", lambda p: not stage.GetPrimAtPath(p))
+        return stage.DefinePrim(path, type_name)
+
+    supply = define(f"{group_name}_power_supply", "NewtonDCSource")
+    supply.CreateAttribute("newton:nominalVoltage", _FLOAT).Set(cfg.vin)
+    supply.CreateAttribute("newton:resistance", _FLOAT).Set(cfg.supply_resistance)
+    values = {
+        "newton:kp": (_FLOAT, cfg.kp_fw * cfg.motor.error_gain),
+        "newton:outputSpace": (Sdf.ValueTypeNames.Token, "duty"),
+        "newton:maxCurrent": (_FLOAT, cfg.motor.max_current),
+        "newton:maxDuty": (_FLOAT, cfg.motor.max_pwm),
+        "newton:kt": (_FLOAT, cfg.motor.kt),
+        "newton:resistance": (_FLOAT, cfg.motor.resistance),
+    }
+    schemas = [_PD_API, "NewtonCurrentDutyClampingAPI", "NewtonDCMotorAPI"]
+    if cfg.max_delay > 0:
+        schemas.append(BAM_COMMAND_LAG_API)
+        values["newton:delaySteps"] = (_INT, cfg.max_delay)
+        values["newton:minDelay"] = (_INT, cfg.min_delay)
+        values["newton:delayHoldProb"] = (_FLOAT, cfg.delay_hold_prob)
+        values["newton:delayUpdatePeriod"] = (_INT, cfg.delay_update_period)
+    if cfg.backlash_joint_template is not None:
+        schemas.append(BAM_ENCODER_API)
+    for joint_name, joint_prim in joints.items():
+        if joint_prim.GetTypeName() != "PhysicsRevoluteJoint":
+            raise ValueError(f"BAM requires a revolute servo joint: {joint_prim.GetPath()}")
+        for old_prim in actuator_prims.get(str(joint_prim.GetPath()), []):
+            old_prim.SetActive(False)
+        prim = define(f"{group_name}_{joint_name}_actuator", "NewtonActuator")
+        for schema in schemas:
+            prim.AddAppliedSchema(schema)
+        prim.CreateRelationship("newton:targets").SetTargets([joint_prim.GetPath()])
+        prim.CreateRelationship("newton:powerSupply").SetTargets([supply.GetPath()])
+        for name, (type_name, value) in values.items():
+            prim.CreateAttribute(name, type_name).Set(value)
+        if cfg.backlash_joint_template is not None:
+            hinge = joint_prim.GetPath().GetParentPath().AppendChild(cfg.backlash_joint_template.format(joint_name))
+            hinge_prim = stage.GetPrimAtPath(hinge)
+            if not hinge_prim or hinge_prim.GetTypeName() != "PhysicsRevoluteJoint":
+                raise ValueError(f"BAM backlash requires a revolute sibling play hinge: {hinge}")
+            prim.CreateRelationship("newton:outputJoint").SetTargets([hinge])
+        # Allocate the joint friction constraint; BAM overwrites this seed before each solve.
+        joint_prim.CreateAttribute("newton:friction", _FLOAT).Set(1.0)
+        if cfg.stiff_frictionloss:
+            for name, value in (
+                ("mjc:solreffriction", BAM_STIFF_SOLREF_FRICTION),
+                ("mjc:solimpfriction", BAM_STIFF_SOLIMP_FRICTION),
+            ):
+                joint_prim.CreateAttribute(name, Sdf.ValueTypeNames.DoubleArray).Set(Vt.DoubleArray(value))
 
 
 def _override_target(prims: list[Usd.Prim], drive: str) -> tuple[Usd.Prim | None, str | None]:
@@ -504,40 +578,6 @@ def _exported_model_path(cfg: ActuatorNetMLPCfg | ActuatorNetLSTMCfg, joint_name
     return dict.fromkeys(joint_names, Sdf.AssetPath(resave_checkpoint_with_metadata(cfg.network_file, meta)))
 
 
-def _bam_value(
-    name: str, type_name: Sdf.ValueTypeName = _FLOAT, default: float | None = None, required: bool = False
-) -> ActuatorField:
-    """Return the BAM drive attribute set by a :class:`BamActuatorCfg` field, named after its DriveBam argument."""
-    attr = f"newton:{to_camel_case(name.removeprefix('motor.'))}"
-    return ActuatorField(name, BAM_DRIVE_API, attr, type_name, default=default, required=required)
-
-
-def _bam_model_flag(flag: str) -> ActuatorField:
-    """Return a BAM drive flag set by the friction model of the :class:`BamMotorCfg`."""
-
-    def source(cfg: BamActuatorCfg, joint_names: list[str]) -> dict[str, int]:
-        model = cfg.motor.model
-        return _configured_values(BAM_MODEL_FLAGS[model][flag] if model is not None else None, joint_names, int)
-
-    return ActuatorField("motor.model", BAM_DRIVE_API, f"newton:{to_camel_case(flag)}", _INT, source, required=True)
-
-
-def _bam_effort_limits(cfg: BamActuatorCfg, joint_names: list[str]) -> dict[str, float]:
-    """Return the configured BAM effort limit, defaulting to the stall torque at the highest sampled voltage."""
-    if cfg.actuator_effort_limit is not None:
-        return _configured_values(cfg.actuator_effort_limit, joint_names)
-    voltage = max(cfg.vin_range) if cfg.vin_range is not None else cfg.vin
-    if cfg.motor.kt is None or cfg.motor.resistance is None or voltage is None:
-        if any(v is not None for v in (voltage, cfg.motor.kt, cfg.motor.resistance)):
-            logger.warning(
-                f"The BAM configuration of joints {joint_names} changes only part of the stall torque inputs, so their"
-                " limit stays the USD actuator's authored one or, without it, the drive's vin * kt / resistance"
-                " default, which ignores vin_range. Set actuator_effort_limit to choose it."
-            )
-        return {}
-    return dict.fromkeys(joint_names, voltage * cfg.motor.kt / cfg.motor.resistance)
-
-
 _PD_GAINS = (
     ActuatorField("stiffness", _PD_API, "newton:kp", default=0.0),
     ActuatorField("damping", _PD_API, "newton:kd", default=0.0),
@@ -568,41 +608,6 @@ _NEURAL_MODEL = ActuatorField(
     "network_file", _NEURAL_API, "newton:modelPath", Sdf.ValueTypeNames.Asset, _exported_model_path, required=True
 )
 
-# A new prim requires the fit and supply: the drive would silently fall back to m1 friction and no current limit.
-_BAM_FIELDS = (
-    *(_bam_value(f"motor.{name}", required=True) for name in ("kt", "resistance", "error_gain")),
-    *(_bam_value(f"motor.{name}", required=True) for name in ("max_current", "friction_base")),
-    *(_bam_value(f"motor.{name}", default=1.0) for name in ("max_pwm", "dtheta_stribeck", "alpha")),
-    *(
-        _bam_value(f"motor.{name}", default=0.0)
-        for name in (
-            "friction_stribeck",
-            "load_friction_motor",
-            "load_friction_external",
-            "load_friction_motor_stribeck",
-            "load_friction_external_stribeck",
-            "load_friction_motor_quad",
-            "load_friction_external_quad",
-        )
-    ),
-    *(_bam_model_flag(flag) for flag in ("stribeck", "load_dependent", "quadratic")),
-    *(_bam_value(name, required=True) for name in ("kp_fw", "vin")),
-    *(_bam_value(name) for name in ("vin_min", "delay_hold_prob")),
-    *(_bam_value(name, _INT) for name in ("min_delay", "max_delay", "delay_update_period")),
-    # Flag backlash drives so they never merge with regular ones; without a hinge template, keep the USD flag.
-    ActuatorField(
-        "backlash_joint_template",
-        BAM_DRIVE_API,
-        "newton:hasBacklash",
-        _INT,
-        lambda cfg, names: dict.fromkeys(names, 1) if cfg.backlash_joint_template is not None else {},
-    ),
-    # A new prim requires kt, resistance and vin, so the default only fills joints a configured mapping skips.
-    ActuatorField(
-        "actuator_effort_limit", BAM_DRIVE_API, "newton:maxEffort", _FLOAT, _bam_effort_limits, _default_effort_limit
-    ),
-)
-
 _ACTUATOR_LAYOUTS: dict[type, ActuatorLayout] = {
     IdealPDActuatorCfg: ActuatorLayout(IdealPDActuator, _PD_API, (*_PD_GAINS, _MAX_EFFORT)),
     DelayedPDActuatorCfg: ActuatorLayout(DelayedPDActuator, _PD_API, (*_PD_GAINS, _MAX_EFFORT, _DELAY)),
@@ -610,7 +615,7 @@ _ACTUATOR_LAYOUTS: dict[type, ActuatorLayout] = {
     DCMotorCfg: ActuatorLayout(DCMotor, _PD_API, (*_PD_GAINS, *_DC_MOTOR)),
     ActuatorNetMLPCfg: ActuatorLayout(ActuatorNetMLP, _NEURAL_API, (_NEURAL_MODEL, *_DC_MOTOR)),
     ActuatorNetLSTMCfg: ActuatorLayout(ActuatorNetLSTM, _NEURAL_API, (_NEURAL_MODEL, *_DC_MOTOR)),
-    BamActuatorCfg: ActuatorLayout(None, BAM_DRIVE_API, _BAM_FIELDS),
+    BamActuatorCfg: ActuatorLayout(None, _PD_API, ()),
 }
 """Newton actuator layout of each supported config type; subclasses use their closest base's layout."""
 
