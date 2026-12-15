@@ -63,7 +63,7 @@ from newton_test_utils import (
     world_gravity,
 )
 
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
+from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
 import isaaclab.assets.articulation.ordering_resolvers as ordering_resolvers
 import isaaclab.sim as sim_utils
@@ -797,31 +797,81 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
         torch.testing.assert_close(data.body_link_pose_w.torch[1, base, :3], expected_root[:3] - frame)
 
 
-@pytest.mark.parametrize("root_joint", [None, "fixed", "prismatic", "d6_locked", "d6_free", "d6_unlimited"])
-def test_physx_root_check_agrees_with_newton_base(tmp_path, root_joint: str | None) -> None:
-    """The PhysX root check accepts exactly the root joints Newton loads as a fixed base, or no root joint.
+_ASSET_POS = (0.0, 0.5, 0.0)
+"""Where the parity test places the asset in its environment [m]."""
 
-    PhysX keeps only those two bases, so an asset both backends load has the same base on each. The check copies
-    Newton's rule for which axes of a generic joint are free; a change on either side fails here.
+_HALF_TURN_X = Gf.Quatf(0.0, 1.0, 0.0, 0.0)
+
+_PLACEMENTS = {
+    # Newton keeps the authored base, as PhysX does, when the world side names no prim and its frame is zero
+    "turned_base": (None, Gf.Vec3f(0.0), None, (0.0, 0.0, 0.3), _HALF_TURN_X),
+    "frame_at_base": (None, Gf.Vec3f(0.0, 0.5, 0.3), _HALF_TURN_X, (0.0, 0.0, 0.3), _HALF_TURN_X),
+    # a frame on the world is not moved with the asset
+    "frame_off_base": (None, Gf.Vec3f(0.0, 0.0, 0.3), None, (0.0, 0.0, 0.3), None),
+    "frame_turned_off_base": (None, Gf.Vec3f(0.0, 0.5, 0.3), None, (0.0, 0.0, 0.3), _HALF_TURN_X),
+    # the mount prim sits 0.3 m above the asset prim
+    "prim_off_base": ("/Robot/mount", Gf.Vec3f(0.0), None, (0.0, 0.0, 0.0), None),
+}
+"""Fixed root joint layouts: the world-side prim (None for the world), that side's frame position and rotation, and
+the base position and rotation in the asset."""
+
+
+@pytest.mark.parametrize(
+    ("root_joint", "placement"),
+    [(root_joint, None) for root_joint in (None, "fixed", "prismatic", "d6_locked", "d6_free", "d6_unlimited")]
+    + [("fixed", placement) for placement in _PLACEMENTS],
+)
+def test_physx_root_check_agrees_with_newton_base(tmp_path, root_joint: str | None, placement: str | None) -> None:
+    """The PhysX root check accepts exactly the assets Newton loads with the base PhysX keeps.
+
+    PhysX keeps a fixed base, or a floating base without a root joint, where it is authored. The check copies Newton's
+    rules for which axes of a generic joint are free and where a fixed base goes; a change on either side fails here.
     """
     usd_path = str(tmp_path / "root_jointed.usda")
     _author_world_jointed_robot(usd_path, root_joint, frame=0.0)
-    # an anonymous copy, so that a schema the check moves stays out of the file Newton loads
-    stage = Usd.Stage.Open(Sdf.Layer.OpenAsAnonymous(usd_path))
-    try:
-        normalize_physx_articulation_roots(stage.GetDefaultPrim())
-        accepted = True
-    except ValueError:
-        accepted = False
+    if placement is not None:
+        world, position, rotation, base_position, base_rotation = _PLACEMENTS[placement]
+        stage = Usd.Stage.Open(usd_path)
+        joint = UsdPhysics.Joint(stage.GetPrimAtPath("/Robot/root_joint"))
+        if world is None:
+            joint.GetBody0Rel().ClearTargets(True)
+        else:
+            UsdGeom.Xform.Define(stage, world).AddTranslateOp().Set(Gf.Vec3d(0.0, 0.0, 0.3))
+            joint.GetBody0Rel().SetTargets([world])
+        joint.CreateLocalPos0Attr(position)
+        base = UsdGeom.Xform(stage.GetPrimAtPath("/Robot/base"))
+        base.AddTranslateOp().Set(Gf.Vec3d(*base_position))
+        if rotation is not None:
+            joint.CreateLocalRot0Attr(rotation)
+        if base_rotation is not None:
+            base.AddOrientOp().Set(base_rotation)
+        stage.Save()
     articulation_cfg = ArticulationCfg(
         prim_path="/World/Env_[^/]*/Robot",
         spawn=sim_utils.UsdFileCfg(usd_path=usd_path),
+        init_state=ArticulationCfg.InitialStateCfg(pos=_ASSET_POS),
         actuators={"all": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=0.0, damping=0.0)},
     )
     with build_simulation_context(sim_cfg=newton_sim_cfg()) as sim:
         robot = spawn_assets(sim, {"robot": articulation_cfg})["robot"]
+        # the stage PhysX would load, after Newton has loaded it, so that a schema the check moves changes nothing here
+        asset = sim.stage.GetPrimAtPath("/World/Env_0/Robot")
+        try:
+            normalize_physx_articulation_roots(asset)
+            accepted = True
+        except ValueError:
+            accepted = False
+        authored = UsdGeom.XformCache().GetLocalToWorldTransform(asset.GetChild("base"))
         sim.reset()
-        assert accepted == (robot.is_fixed_base or (root_joint is None and robot.is_floating_base))
+        pose = robot.data.body_link_pose_w.torch[:, robot.body_names.index("base")]
+        quat = authored.ExtractRotationQuat()
+        where = torch.tensor(authored.ExtractTranslation(), dtype=torch.float32) + env_origins("cpu")
+        turn = torch.tensor([*quat.GetImaginary(), quat.GetReal()], dtype=torch.float32)
+        kept_where_authored = torch.allclose(pose[:, :3], where, atol=1e-4) and torch.allclose(
+            (pose[:, 3:] @ turn).abs(), torch.ones(NUM_ENVS), atol=1e-5
+        )
+        kept = robot.is_fixed_base or (root_joint is None and robot.is_floating_base)
+        assert accepted == (kept and kept_where_authored)
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
