@@ -3656,13 +3656,15 @@ Isaac Sim and Kit have been removed. ``isaaclab_isaacsim`` stays installed as an
 * ``isaaclab.utils.has_kit``; to replicate spawned prims on the USD stage, list
   :class:`~isaaclab.cloner.UsdReplicateContext` in ``cloning_contexts``
 * The tasks that needed Isaac Sim, listed in the ``isaaclab_tasks`` and ``isaaclab_mimic`` changelogs
-* G1 locomanipulation data generation and its scripts under ``scripts/imitation_learning/locomanipulation_sdg``
+* G1 steering-wheel data generation and simulation rollout (``generate_data.py`` and ``gr00t/rollout_policy.py``)
 * The ``run_surface_gripper.py`` tutorial; :doc:`/source/how-to/run_surface_gripper` shows the Newton surface
   gripper
 * The ``check_instanceable.py`` tool
 
 Several tasks and tools remain available without Kit.
 
+* For existing G1 steering-wheel recordings, keep using the :ref:`navigation plotter, LeRobot converter
+  and GR00T policy tools <finetune-groot-n15-for-locomanipulation>`.
 * For Galbot stacking, use ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel``,
   ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel`` or
   ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel``. These tasks use relative pose commands and

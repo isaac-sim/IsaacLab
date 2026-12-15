@@ -514,3 +514,169 @@ Visualize the trained policy performance:
    * Data generation success for this task is typically 65-82% over 1000 demonstrations, taking 18-40 minutes depending on GPU hardware and success rate (18 minutes on a RTX ADA 6000 @ 82% success rate).
    * Behavior Cloning (BC) policy success is typically 75-85% (evaluated on 50 rollouts) when trained on 1000 generated demonstrations for 2000 epochs (default), depending on demonstration quality. Training takes approximately 40 minutes on a RTX ADA 6000.
    * **Recommendation:** Train for 2000 epochs with 1000 generated demonstrations, and **evaluate multiple checkpoints saved between the 1000th and 2000th epochs** to select the best-performing policy. Testing various epochs is essential for finding optimal performance.
+
+
+.. _finetune-groot-n15-for-locomanipulation:
+
+G1 navigation recordings and GR00T N1.5 tools
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+You can plot existing G1 steering-wheel recordings, convert them to LeRobot format and
+serve a policy without launching the simulator. Use HDF5 files from the original
+locomanipulation SDG workflow. The steering-wheel generator and simulator rollout
+are no longer included.
+
+Plot a recorded navigation trajectory
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Run this command from the Isaac Lab repository root. The plotter only needs h5py and Matplotlib.
+
+.. code:: bash
+
+   uv run --no-project --with h5py --with matplotlib python \
+       scripts/imitation_learning/locomanipulation_sdg/plot_navigation_trajectory.py \
+       --input_file ./datasets/locomanip_sdg/recording.hdf5 --output_dir ./plots
+
+Use ``--demo_filter demo_0`` to select one demonstration.
+
+Install GR00T in a separate environment
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+GR00T N1.5 and Isaac Lab require different NumPy and Transformers versions.
+Use a separate environment for conversion, training and policy serving.
+
+Start from the **IsaacLab repository root**. The following commands create a sibling GR00T
+checkout and save absolute paths for the later steps. Keep these variables in the shell,
+or set them again when opening a new terminal:
+
+.. code:: bash
+
+   export ISAACLAB_ROOT="$(pwd)"
+   export GR00T_ROOT="$(dirname "$ISAACLAB_ROOT")/Isaac-GR00T"
+   export GR00T_PYTHON="$GR00T_ROOT/.venv/bin/python"
+   export GR00T_SCRIPTS="$ISAACLAB_ROOT/scripts/imitation_learning/locomanipulation_sdg/gr00t"
+   git clone https://github.com/NVIDIA/Isaac-GR00T "$GR00T_ROOT"
+   git -C "$GR00T_ROOT" checkout 4af2b622892f7dcb5aae5a3fb70bcb02dc217b96
+
+This revision is the N1.5 version used by this workflow. Copy the G1 configuration and apply
+the supplied PyTorch SDPA patch once to this fresh checkout:
+
+.. code:: bash
+
+   cp "$GR00T_SCRIPTS/data_config.py" "$GR00T_ROOT/gr00t/experiment/data_config.py"
+   git -C "$GR00T_ROOT" apply "$GR00T_SCRIPTS/no_flash_attn.patch"
+
+Create the separate Python 3.12 environment. The commands below use the CUDA 13.0 PyTorch
+wheels on Linux x86_64. Other platforms require matching PyTorch and Torchvision builds
+for their hardware. The SDPA patch avoids a separate flash-attn build.
+
+.. code:: bash
+
+   uv venv --no-config --python 3.12 "$GR00T_ROOT/.venv"
+   uv pip install --no-config --python "$GR00T_PYTHON" \
+       --index-url https://download.pytorch.org/whl/cu130 torch==2.11.0 torchvision==0.26.0
+   uv pip install --no-config --python "$GR00T_PYTHON" \
+       -r "$GR00T_SCRIPTS/requirements.txt" -e "$GR00T_ROOT"
+   PYTORCH3D_NO_EXTENSION=1 uv pip install --no-config --python "$GR00T_PYTHON" \
+       --no-build-isolation -c "$GR00T_SCRIPTS/requirements.txt" \
+       'git+https://github.com/facebookresearch/pytorch3d.git@33824be3cbc87a7dd1db0f6a9a9de9ac81b2d0ba'
+   uv pip check --no-config --python "$GR00T_PYTHON"
+
+The ``decord2`` distribution retains the ``decord`` Python import used by GR00T and provides
+pre-built wheels for both x86_64 and aarch64 systems, including DGX Spark.
+
+.. important::
+
+   Every GR00T install command specifies both ``--no-config`` and ``--python``. This prevents
+   Isaac Lab's NumPy override from replacing GR00T's pin even when installing from the
+   Isaac Lab checkout, and avoids modifying the simulator environment. The requirements
+   also pin Diffusers and Hugging Face Hub together to preserve Transformers compatibility.
+   Use the same requirements as constraints when adding packages to this environment.
+
+   Run GR00T commands with ``uv run --no-project --python "$GR00T_PYTHON"`` as shown below.
+   ``--no-sync`` alone does not select the GR00T interpreter or bypass install-time overrides.
+
+The compiled PyTorch3D extension is intentionally disabled here because GR00T N1.5 uses only
+``pytorch3d.transforms``. This avoids compiling unused CUDA renderers and supports systems where
+the extension cannot be linked, including aarch64 Blackwell systems.
+
+Convert recordings to LeRobot format
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Put only the SDG recordings in the input directory. The converter skips episodes with very
+little object movement. It uses ``imageio-ffmpeg`` to encode H.264 video. Provide one RGB frame
+per recorded state, with even dimensions and the same resolution across all episodes.
+
+.. code:: bash
+
+   uv run --no-project --python "$GR00T_PYTHON" \
+       "$GR00T_SCRIPTS/convert_dataset.py" ./datasets/locomanip_sdg ./datasets/datasets_train_200_lerobot
+
+Finetune the policy
+"""""""""""""""""""
+
+Run finetuning from the **Isaac-GR00T** repository root. Use the LeRobot-format output path from the previous step as ``--dataset-path`` and choose an ``--output-dir`` for checkpoints. The ``--data-config g1_locomanipulation_sdg`` and ``--embodiment-tag new_embodiment`` options are required for the G1 locomanipulation task.
+
+.. code:: bash
+
+   cd "$GR00T_ROOT"
+   uv run --no-project --python "$GR00T_PYTHON" scripts/gr00t_finetune.py \
+       --dataset-path <path_to_lerobot_output> \
+       --output-dir <checkpoint_dir> \
+       --data-config g1_locomanipulation_sdg \
+       --embodiment-tag new_embodiment \
+       --num-gpus 1 \
+       --max-steps 10000 \
+       --save-steps 1000 \
+       --video-backend decord \
+       --report-to tensorboard
+
+See the GR00T N1.5 repository documentation for additional training options.
+
+.. tip::
+
+   **Skip finetuning:** A pre-trained GR00T N1.5 checkpoint for this task is available on
+   Hugging Face at `nvidia/g1_locomanip_finetune <https://huggingface.co/nvidia/g1_locomanip_finetune>`__.
+   Downloading it lets you skip the finetuning step and serve the published policy.
+
+   Download and unzip the checkpoint:
+
+   .. code:: bash
+
+      uv run --no-project --python "$GR00T_PYTHON" hf download nvidia/g1_locomanip_finetune --local-dir ./checkpoints/g1_locomanip_finetune_hf
+      unzip ./checkpoints/g1_locomanip_finetune_hf/*.zip -d ./checkpoints/
+
+   The archive extracts to ``./checkpoints/g1_locomanip_finetune_20260129_231610/``.
+   Use ``./checkpoints/g1_locomanip_finetune_20260129_231610/checkpoint-20000`` as the ``--model_path``
+   in the server command below. For this checkpoint, send pose quaternions in ``wxyz`` order.
+
+Serve a policy
+^^^^^^^^^^^^^^
+
+Start the policy server with an absolute checkpoint path.
+
+.. code:: bash
+
+   uv run --no-project --python "$GR00T_PYTHON" \
+       "$GR00T_SCRIPTS/serve_policy.py" \
+       --model_path <absolute_checkpoint_directory> --embodiment_tag new_embodiment
+
+The server listens on localhost port 5555 by default. Use it only on a trusted local
+connection. In a second terminal at the Isaac Lab repository root, check the server
+with the standalone client. The client needs NumPy, msgpack and pyzmq.
+
+.. code:: bash
+
+   cd scripts/imitation_learning/locomanipulation_sdg/gr00t
+   uv run --no-project --with numpy --with msgpack==1.2.3 --with pyzmq==27.2.0 \
+       python - <<'PY'
+   from policy_client import PolicyClient
+
+   with PolicyClient() as client:
+       client.ping()
+       print("G1 policy server is ready")
+   PY
+
+Use ``PolicyClient`` as a context manager for repeated calls to ``get_action``.
+The G1 data configuration in ``data_config.py`` defines the state, camera and action keys.
+Press Ctrl-C in the server terminal to stop serving.
