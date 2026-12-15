@@ -1,5 +1,5 @@
 {
-  "asset_root": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/SimReady",
+  "asset_release": "6.2",
   "search": {
     "size_range": [
       0.02,

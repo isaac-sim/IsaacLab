@@ -6,6 +6,7 @@
 import json
 import os
 import pathlib
+import re
 import warnings
 from dataclasses import MISSING
 
@@ -120,8 +121,8 @@ class SimReadyUsdFileCfg(MultiUsdFileCfg):
     cache_file: str = MISSING
     """JSON file holding the search and its relative USD paths, rewritten when it holds another search.
 
-    An optional ``asset_root`` in the JSON pins the cached paths to a specific SimReady directory.
-    A refreshed search uses the configured Isaac asset root.
+    An optional ``asset_release`` in the JSON selects the release under a configured ``Assets/Isaac/<release>``
+    root. Custom roots without a release segment and refreshed searches use the configured root as given.
     """
 
     move_rigid_body_to_root: bool = True
@@ -147,6 +148,9 @@ class SimReadyUsdFileCfg(MultiUsdFileCfg):
             temp = cache.with_name(f"{cache.name}.{os.getpid()}")
             temp.write_text(json.dumps(entry, indent=2) + "\n")
             temp.replace(cache)
-        # 3. resolve paths against the directory for this cached search result
-        cached_root = entry.get("asset_root", root).rstrip("/\\")
-        self.usd_path = [f"{cached_root}/{path}" for path in entry["usd_paths"]]
+        # 3. select the cached release on the configured host or mirror
+        if asset_release := entry.get("asset_release"):
+            root = re.sub(
+                r"([/\\]Assets[/\\]Isaac[/\\])\d+\.\d+(?:\.\d+)*(?=/Isaac/SimReady/$)", rf"\g<1>{asset_release}", root
+            )
+        self.usd_path = [root + path for path in entry["usd_paths"]]
