@@ -70,8 +70,16 @@ def test_material_is_written_for_the_selected_environments_only(mpm_object):
     np.testing.assert_allclose(friction[4:7], 0.9)
     np.testing.assert_allclose(mpm_object.data.particle_material("friction").warp.numpy(), [[0.1, 0.2, 0.3], [0.9] * 3])
 
+    # a request with one invalid entry writes nothing, in either setter
+    backend.model_changes.clear()
+    friction_before = model.mpm.friction.numpy().copy()
+    request = {"friction": torch.tensor([[0.7]]), "stiffness": torch.tensor([[1.0]])}
     with pytest.raises(ValueError, match="Unknown MPM material parameter"):
-        mpm_object.set_material_index(material={"stiffness": torch.tensor([[1.0]])}, env_ids=[0])
+        mpm_object.set_material_index(material=request, env_ids=[0])
+    with pytest.raises(ValueError, match="Unknown MPM material parameter"):
+        mpm_object.set_material_mask(material={name: values.expand(2, 1) for name, values in request.items()})
+    np.testing.assert_array_equal(model.mpm.friction.numpy(), friction_before)
+    assert backend.model_changes == set()
 
 
 def test_density_sets_the_masses_and_keeps_kinematic_particles(mpm_object):
@@ -89,3 +97,10 @@ def test_density_sets_the_masses_and_keeps_kinematic_particles(mpm_object):
     np.testing.assert_allclose(
         mpm_object.data.particle_material("density").warp.numpy(), [[2000.0, 0.0, 2000.0], [3000.0, 0.0, 3000.0]]
     )
+
+    # a density that is not positive and finite leaves the masses as they are
+    mass, inv_mass = model.particle_mass.numpy().copy(), model.particle_inv_mass.numpy().copy()
+    mpm_object.set_material_index(material={"density": torch.tensor([[0.0], [float("nan")]])})
+    mpm_object.set_material_mask(material={"density": torch.tensor([[-1.0], [float("inf")]])})
+    np.testing.assert_array_equal(model.particle_mass.numpy(), mass)
+    np.testing.assert_array_equal(model.particle_inv_mass.numpy(), inv_mass)
