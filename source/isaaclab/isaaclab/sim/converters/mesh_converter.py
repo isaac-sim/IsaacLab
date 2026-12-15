@@ -15,8 +15,7 @@ import trimesh
 from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdShade, Vt
 
 from ..schemas import schemas
-from ..schemas.schemas_cfg import SchemaFragment
-from ..spawners.utils import apply_schema_props
+from ..spawners.utils import apply_mesh_collision_props, apply_schema_props
 from ..utils import delete_prim, export_prim_to_file
 from .asset_converter_base import AssetConverterBase
 from .mesh_converter_cfg import MeshConverterCfg
@@ -67,11 +66,6 @@ class MeshConverter(AssetConverterBase):
             cfg: The configuration instance for mesh to USD conversion.
         """
         super().__init__(cfg=cfg)
-
-    @property
-    def usd_instanceable_meshes_path(self) -> str:
-        """Keep the prototype private to this output, even when two inputs have the same name."""
-        return f"./Props/{os.path.basename(self.usd_file_name)}_meshes.usd"
 
     """
     Implementation specific methods.
@@ -130,11 +124,8 @@ class MeshConverter(AssetConverterBase):
 
         # Write into the output file's layer, so that the instance reference below resolves next to it and stages
         # that still hold an earlier conversion of the same file see the new content
-        layer = Sdf.Layer.Find(self.usd_path)
-        if layer is None:
-            layer = Sdf.Layer.CreateNew(self.usd_path)
-        else:
-            layer.Clear()
+        layer = Sdf.Layer.Find(self.usd_path) or Sdf.Layer.CreateNew(self.usd_path)
+        layer.Clear()
         stage = Usd.Stage.Open(layer)
         UsdGeom.SetStageMetersPerUnit(stage, 1.0)
         UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
@@ -167,22 +158,7 @@ class MeshConverter(AssetConverterBase):
                 stage,
             )
         if cfg.mesh_collision_props is not None:
-            # Transition bridge: route a fragment (or list of fragments) through the new
-            # ``apply_mesh_collision_properties`` family writer; otherwise fall back to the
-            # legacy single-cfg ``define_mesh_collision_properties`` path.
-            mesh_collision_frags = (
-                cfg.mesh_collision_props
-                if isinstance(cfg.mesh_collision_props, (list, tuple))
-                else [cfg.mesh_collision_props]
-            )
-            if all(isinstance(f, SchemaFragment) for f in mesh_collision_frags):
-                schemas.apply_mesh_collision_properties(
-                    prim_path=mesh_prim_path, fragments=mesh_collision_frags, stage=stage
-                )
-            else:
-                schemas.define_mesh_collision_properties(
-                    prim_path=mesh_prim_path, cfg=cfg.mesh_collision_props, stage=stage
-                )
+            apply_mesh_collision_props(cfg.mesh_collision_props, str(mesh_prim_path), "", stage)
         # Apply translation, rotation, and scale to the Xform
         geom_xform = UsdGeom.Xform(geom_prim)
         geom_xform.ClearXformOpOrder()
