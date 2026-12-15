@@ -46,6 +46,17 @@ gym.register(
     disable_env_checker=True,
 )
 
+gym.register(
+    id="IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    kwargs={
+        "env_cfg_entry_point": (
+            f"{__name__}.stack_right_arm_suction_ik_rel_env_cfg:IKRelGalbotRightArmSuctionCubeStackEnvCfg"
+        ),
+    },
+    disable_env_checker=True,
+)
+
 
 ##
 # Visuomotor Task for Galbot Left ArmCube Stack Task
