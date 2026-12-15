@@ -173,6 +173,7 @@ def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized
                 elements_coords_type="SPHERICAL",
                 output_frame_of_reference="WORLD",
                 tiled_subsampling=0,
+                return_processing_mode="directDetector",
             ),
         )
 
@@ -186,6 +187,7 @@ def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized
         assert tuple(prim.GetAttribute("omni:sensor:frameRateHz").Get()) == (25.0, 2.0)
         assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:elementsCoordsType").Get() == "spherical"
         assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:outputFrameOfReference").Get() == "world"
+        assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:returnProcessingMode").Get() == "directDetector"
         assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:tiledSubsampling").Get() == 1
     else:
         assert prim.GetTypeName() == "OmniLidar"
@@ -194,6 +196,7 @@ def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized
         assert tuple(prim.GetAttribute("omni:sensor:frameRate").Get()) == (25.0, 2.0)
         assert prim.GetAttribute("omni:sensor:LidarWpm:elementsCoordsType").Get() == "SPHERICAL"
         assert prim.GetAttribute("omni:sensor:LidarWpm:outputFrameOfReference").Get() == "WORLD"
+        assert prim.GetAttribute("omni:sensor:LidarWpm:returnProcessingMode").Get() == "directDetector"
         assert prim.GetAttribute("omni:sensor:LidarWpm:tiledSubSampling").Get() == 0
 
 

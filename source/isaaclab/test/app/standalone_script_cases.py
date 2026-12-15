@@ -34,6 +34,7 @@ SCRIPT_ROOTS = (EXAMPLE_ROOT, ROOT / "scripts" / "tutorials")
 EXTRA_SCRIPTS = (
     ROOT / "scripts" / "tools" / "convert_urdf.py",
     ROOT / "scripts" / "tools" / "convert_mjcf.py",
+    ROOT / "scripts" / "tools" / "convert_mesh.py",
 )
 VISUALIZERS = (None, "newton", "rerun", "viser")
 """Visualizer selections of the launch matrix; None launches without ``--viz``."""
@@ -151,8 +152,9 @@ class LaunchCase:
 
     def command(self) -> list[str]:
         """Build the repository launcher command for this case."""
+        args = [arg.replace("{case_id}", self.id) for arg in self.spec.args]
         if self.spec.program is None:
-            command = ["uv", "run", "--no-sync", "isaaclab", "-p", self.spec.relative_path, *self.spec.args]
+            command = ["uv", "run", "--no-sync", "isaaclab", "-p", self.spec.relative_path, *args]
         else:
             program_command, program_name = self.spec.program
             command = [
@@ -165,7 +167,7 @@ class LaunchCase:
                 "isaaclab",
                 program_command,
                 program_name,
-                *self.spec.args,
+                *args,
             ]
         if "--num_envs" in self.spec.options and "--num_envs" not in self.spec.args:
             command.extend(("--num_envs", str(DEFAULT_BATCHED_NUM_ENVS)))
@@ -226,34 +228,30 @@ OVERRIDES = {
     "examples/demos/h1_locomotion.py": ScriptOverride(startup_timeout=600.0),
     "examples/demos/nist.py": ScriptOverride(
         startup_timeout=600.0,
-        fixed_physics_backend="newton_mjwarp",
         visualizers=(None, "newton"),
     ),
     "examples/sharpa_rj45.py": ScriptOverride(
-        args=("--max_steps", "1800"),
         startup_timeout=600.0,
         fixed_physics_backend="newton_coupler",
-        visualizers=("newton",),
-        required_modules=("isaaclab_contrib",),
+        visualizers=(None, "newton"),
     ),
     "examples/haply_teleoperation.py": ScriptOverride(
         skip_reason="requires a physical Haply device and its WebSocket service"
     ),
     # Cold Warp kernel and OVRTX shader caches take this demo past the default five-minute budget.
     "examples/bin_packing.py": ScriptOverride(startup_timeout=600.0),
-    "examples/heterogeneous_scene.py": ScriptOverride(args=("--num_task", "2")),
+    # One environment per default task, so every composed asset reaches the OVPhysX export.
+    "examples/heterogeneous_scene.py": ScriptOverride(args=("--num_envs", "21")),
     "examples/mpm/newton_mpm_granular.py": ScriptOverride(fixed_physics_backend="newton_mpm"),
     "examples/mpm/newton_mpm_sleeping.py": ScriptOverride(
-        skip_reason="Requires the companion Newton sleeping runtime and Warp conditional-allocation support.",
-        args=("--settle_time", "1.0"),
+        args=("--no-sleeping", "--max_steps", "2"),
         fixed_physics_backend="newton_mpm",
         visualizers=(None, "newton_gl"),
     ),
     "examples/mpm/newton_mpm_twoway_coupling.py": ScriptOverride(
         args=("--max_steps", "2", "--voxel_size", "0.2"),
         fixed_physics_backend="newton_coupler",
-        visualizers=("newton",),
-        required_modules=("isaaclab_contrib",),
+        visualizers=(None, "newton"),
     ),
     # Smoke launches retain every robot family and MPM solver path with smaller scenes.
     "examples/demos/zoo.py": ScriptOverride(args=("--num_envs", "1"), startup_timeout=600.0),
@@ -271,7 +269,7 @@ OVERRIDES = {
         args=("--voxel_size", "0.1"), fixed_physics_backend="newton_mpm"
     ),
     "examples/demos/teapot_fill.py": ScriptOverride(
-        args=("--voxel_size", "0.006"), fixed_physics_backend="newton_mpm", visualizers=("newton",)
+        args=("--voxel_size", "0.006"), fixed_physics_backend="newton_mpm", visualizers=(None, "newton")
     ),
     "examples/rizon_sharpa_teapot.py": ScriptOverride(
         args=("--max_steps", "10"),
@@ -314,18 +312,23 @@ OVERRIDES = {
     ),
     "examples/multi_asset.py": ScriptOverride(args=("--num_envs", "4")),
     "examples/demos/newton_viewer_block_and_tackle.py": ScriptOverride(
-        fixed_physics_backend="newton_vbd",
-        visualizers=("newton",),
-        required_modules=("isaaclab_contrib",),
+        fixed_physics_backend="newton_vbd", visualizers=(None, "newton")
     ),
     "examples/newton_viewer_dominoes.py": ScriptOverride(
         fixed_physics_backend="newton_xpbd",
-        visualizers=("newton",),
+        visualizers=(None, "newton"),
     ),
     "examples/tablecloth.py": ScriptOverride(
         args=("--speeds", "4.0", "0.5", "--max_steps", "2"),
         fixed_physics_backend="newton_vbd",
-        visualizers=("newton",),
+        visualizers=(None, "newton"),
+    ),
+    "examples/sensors/tacsl_sensor.py": ScriptOverride(
+        # Run past step 20, where the example starts twisting the nut, with both tactile outputs.
+        args=("--max_steps", "40", "--use_tactile_rgb", "--use_tactile_ff"),
+        fixed_physics_backend="ovphysx",
+        visualizers=(None, "newton"),
+        required_modules=("isaaclab_contrib",),
     ),
     "examples/sensors/cameras.py": ScriptOverride(args=("--num_envs", "1"), startup_timeout=900.0),
     "examples/sensors/multi_mesh_raycaster.py": ScriptOverride(
@@ -362,6 +365,16 @@ OVERRIDES = {
         readiness_pattern=r"Generated USD file:",
         skip_reason=_CONVERTER_SKIP_REASON,
         fixed_physics_backend="newton_mjwarp",
+    ),
+    "scripts/tools/convert_mesh.py": ScriptOverride(
+        args=(
+            str(ROOT / "source" / "isaaclab" / "test" / "sim" / "meshes" / "tetrahedron.obj"),
+            str(Path(tempfile.gettempdir()) / "isaaclab_converter_smoke" / "mesh" / "{case_id}" / "tetrahedron.usd"),
+            "--mass",
+            "1.0",
+        ),
+        readiness_pattern=r"Generated USD file:",
+        fixed_physics_backend="ovphysx",
     ),
     "scripts/tutorials/00_sim/create_empty.py": ScriptOverride(
         fixed_physics_backend="ovphysx", visualizers=(None, "newton")

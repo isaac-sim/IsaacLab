@@ -7,6 +7,7 @@
 
 import math
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -58,8 +59,22 @@ def test_recording_prepares_so101_calibrated_reset(monkeypatch, tmp_path):
     assert cfg.events.randomize_joint_state.params["std"] == 0.0
 
 
-def test_recording_reset_notifies_teleop_after_environment_reset(monkeypatch):
-    """An operator RESET already consumed by the control channel still resets retargeters."""
+@pytest.mark.parametrize(
+    ("success_reset", "supports_notify", "device_calls"),
+    [
+        # An operator RESET already consumed by the control channel still resets retargeters.
+        (False, True, ["device-reset", "device-notify-reset"]),
+        # A success reset must not send RESET back through the control channel, which would
+        # return as an operator reset and restart the reset indefinitely.
+        (True, True, ["device-notify-reset"]),
+        # Devices without notify_reset keep resetting their own state after success.
+        (True, False, ["device-reset"]),
+    ],
+)
+def test_recording_reset_notifies_teleop_after_environment_reset(
+    monkeypatch, success_reset, supports_notify, device_calls
+):
+    """The teleop device is reset after the environment, without echoing a success reset."""
     from types import SimpleNamespace
 
     from isaaclab_teleop.entrypoints import record_demos
@@ -70,12 +85,13 @@ def test_recording_reset_notifies_teleop_after_environment_reset(monkeypatch):
         recorder_manager=SimpleNamespace(reset=lambda: calls.append("recorder-reset")),
         reset=lambda: calls.append("env-reset"),
     )
-    device = SimpleNamespace(
-        reset=lambda: calls.append("device-reset"), notify_reset=lambda: calls.append("device-notify-reset")
-    )
+    device = SimpleNamespace(reset=lambda: calls.append("device-reset"))
+    if supports_notify:
+        device.notify_reset = lambda: calls.append("device-notify-reset")
 
-    assert record_demos.handle_reset(env, 3, SimpleNamespace(show_demo=lambda _text: None), "label", device) == 0
-    assert calls == ["recorder-reset", "env-reset", "device-reset", "device-notify-reset"]
+    display = SimpleNamespace(show_demo=lambda _text: None)
+    assert record_demos.handle_reset(env, 3, display, "label", device, success_reset=success_reset) == 0
+    assert calls == ["recorder-reset", "env-reset", *device_calls]
 
 
 @pytest.mark.parametrize(
@@ -290,3 +306,14 @@ def test_instruction_display_logs_new_messages(caplog):
             "Current objective: stack",
             "Recorded 1 successful demonstrations.",
         ]
+
+
+def test_setup_output_directories_accepts_bare_file_name(monkeypatch, tmp_path):
+    """A bare dataset file name exports to the working directory without creating anything."""
+    from isaaclab_teleop.entrypoints import record_demos
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(record_demos, "args_cli", SimpleNamespace(dataset_file="dataset.hdf5"), raising=False)
+
+    assert record_demos.setup_output_directories() == ("", "dataset")
+    assert not any(tmp_path.iterdir())

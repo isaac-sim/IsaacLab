@@ -761,6 +761,11 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         environment that replays the graph. The default is ``False``: such environments step the physics eagerly."""
         return False
 
+    def supports_write_capture(self) -> bool:
+        """Whether the assets' masked writes of the simulation state and their data reads run on the device without
+        host synchronization, so that a CUDA graph can record them, such as reset events. The default is ``False``."""
+        return False
+
     def capture(self, fn: Callable[[], None]) -> Any:
         """Record ``fn`` into a Warp graph, without running it, for :func:`warp.capture_launch` to replay.
 

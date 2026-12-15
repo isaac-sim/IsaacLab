@@ -31,7 +31,6 @@
     XPBDSolverCfg
     FeatherstoneSolverCfg
     SteelSolverCfg
-    KaminoCollisionDetectorCfg
     KaminoConstraintsCfg
     KaminoDynamicsCfg
     KaminoFKCfg
@@ -42,9 +41,8 @@
     KaminoSCCSolverCfg
     KaminoDVICfg
     KaminoDVISolverCfg
-    MPMSolverCfg
     MPMSleepingCfg
-    MPMWorkingSetCfg
+    MPMSolverCfg
     HydroelasticSDFCfg
 
 .. currentmodule:: isaaclab_newton.physics
@@ -189,11 +187,6 @@ Physics Configuration
   :show-inheritance:
   :exclude-members: __init__
 
-.. autoclass:: KaminoCollisionDetectorCfg
-  :members:
-  :show-inheritance:
-  :exclude-members: __init__
-
 .. autoclass:: KaminoMaterialsCfg
   :members:
   :show-inheritance:
@@ -213,6 +206,11 @@ Physics Configuration
   :members: dynamics_solver_cfg
   :inherited-members:
   :show-inheritance:
+
+.. autoclass:: MPMSleepingCfg
+  :members:
+  :show-inheritance:
+  :exclude-members: __init__
 
 .. autoclass:: MPMSolverCfg
   :members:
@@ -239,17 +237,18 @@ MPM Solver State
 
 .. autofunction:: reset_mpm_solver_state
 
-Adaptive MPM Runtime
---------------------
+Solver Monitors
+---------------
 
-.. autoclass:: MPMSleepingCfg
+.. autoclass:: NewtonMonitorCfg
   :members:
+  :show-inheritance:
+  :exclude-members: __init__
 
-.. autoclass:: MPMWorkingSetCfg
+.. autoclass:: MJWarpOverflowMonitorCfg
   :members:
+  :show-inheritance:
+  :exclude-members: __init__
 
-.. autofunction:: configure_mpm_sleeping
-
-.. autofunction:: configure_mpm_working_set
-
-.. autofunction:: defer_mpm_status_checks
+.. autoclass:: isaaclab_newton.physics.monitors.NewtonMonitor
+  :members:

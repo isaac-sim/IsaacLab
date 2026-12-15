@@ -59,13 +59,13 @@ Replace installation commands with ``uv sync`` and launcher commands with ``uv r
 
 .. code-block:: bash
 
-   uv sync --extra isaacsim
-   uv run --extra isaacsim isaaclab train \
+   uv sync
+   uv run isaaclab train \
       --rl_library rsl_rl --task Isaac-Cartpole
 
-Use ``uv run isaaclab ...`` for Newton-only workflows, ``--extra ovphysx`` for OV PhysX, and
-``--extra isaacsim`` for full Isaac Sim support. See :ref:`installation-method-uv` for platform-specific
-setup, the complete extras list, and manually managed environment options.
+Use ``uv run isaaclab ...`` for Newton workflows and ``--extra ovphysx`` for OV PhysX. See
+:ref:`installation-method-uv` for platform-specific setup, the complete extras list, and manually
+managed environment options.
 
 
 Multi-Backend Architecture and Presets
@@ -717,11 +717,11 @@ Use ``physics=ovphysx`` to select OvPhysX. The legacy
 .. code-block:: bash
 
    # Run with Newton backend
-   uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
+   uv run isaaclab train --rl_library rsl_rl \
        --task Isaac-Open-Drawer-Franka-Direct physics=newton_mjwarp
 
    # Run with the task's default backend
-   uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
+   uv run isaaclab train --rl_library rsl_rl \
        --task Isaac-Open-Drawer-Franka-Direct
 
 **Adding Multi-Backend Support to an Environment**
@@ -3497,7 +3497,7 @@ extra:
 
 .. code-block:: bash
 
-   uv sync --extra teleop --extra isaacsim
+   uv sync --extra teleop
 
 See :ref:`install-isaac-teleop` for complete installation instructions.
 
@@ -4584,7 +4584,7 @@ PhysX and set the appropriate Isaac Sim Kit arguments. It is important that the 
 
 .. code-block:: bash
 
-    uv run --extra isaacsim isaaclab benchmark runtime --task <task_name> \
+    uv run isaaclab benchmark runtime --task <task_name> \
         --kit_args="--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/myovds/ \
         --/physics/omniPvdOutputEnabled=true"
 

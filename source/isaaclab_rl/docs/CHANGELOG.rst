@@ -3,6 +3,45 @@ Changelog
 
 .. towncrier release notes start
 
+5.8.1 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Ray Tune log directory detection for RSL-RL and skrl training runs with a custom run name
+  by logging the experiment name after appending its suffix.
+* Fixed :class:`~isaaclab_rl.rl_games.RlGamesVecEnvWrapper` raising a ``KeyError`` when explicit ``obs_groups``
+  omit ``"states"`` or ``"obs"``. Missing keys now take the defaults used when ``obs_groups`` is None: ``policy`` as
+  observations and ``critic``, when the environment provides it, as states. Unknown keys raise a ``ValueError``.
+
+
+5.8.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added logging of MDP2 environments to the RSL-RL runner: once per iteration, it logs
+  :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs` in place of the logs of each step, and the images of
+  :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_images`.
+
+Fixed
+^^^^^
+
+* Fixed in-process training, playback and export runs leaving PyTorch determinism enabled for the caller after a
+  ``--deterministic`` run; the dispatcher now restores the caller's settings when the run returns.
+
+
+5.7.1 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed RSL-RL LEAPP TorchScript deployment on CUDA by capturing the policy on the environment device instead of embedding a CPU transfer.
+
+
 5.7.0 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~
 

@@ -54,7 +54,7 @@ from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 
 from .ovphysx_manager_cfg import DEFAULT_COOKED_COLLIDER_CACHE_DIR, OvPhysxBackendCfg
-from .schemas import PHYSX_INVERT_COLLISION_GROUPS, physx_schema_paths
+from .schemas import physx_schema_paths
 
 if TYPE_CHECKING:
     from isaaclab.scene_data.deformable_discovery import DeformableStageEntry
@@ -316,6 +316,10 @@ class OvPhysxBackend:
 
     def __init__(self, cfg: OvPhysxBackendCfg, *, scene: OvstageBackend | None = None):
         ovphysx.bootstrap()
+        # Process-wide and frozen once a native instance exists; the SDK then rejects any write, even an equal one.
+        requested = cfg.ovd_recording_capable
+        if requested is not None and requested != ovphysx.get_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE):
+            ovphysx.set_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
         is_gpu = cfg.device.startswith("cuda:")
         cache_dir = cfg.cooked_collider_cache_dir
         if cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR:
@@ -438,6 +442,7 @@ class OvPhysxManager(PhysicsManager):
         # Whether the exported full stage still needs the collision policy compiled into it.
         self._compiles_collision_filter = False
         self._clone_recipes: list[CloneRecipe] = []
+        self._clone_sources: dict[str, str] = {}
         self._atexit_registered: bool = False
         self._scene_data_backend: OvPhysxSceneDataBackend | None = None
         self.kinematics_dirty: bool = False
@@ -526,21 +531,16 @@ class OvPhysxManager(PhysicsManager):
     def apply_collision_filter(self, plan, policy) -> None:
         from isaaclab.physics import usd_collision_filter  # noqa: PLC0415
 
-        stage = self._sim.stage
         self._collision_filter = policy
-        cause = usd_collision_filter.requires_collider_groups(stage, plan, policy)
+        cause = usd_collision_filter.requires_collider_groups(self._sim.stage, plan, policy)
+        # Otherwise the export groups only the original worlds it imports (all native ID zero). Native IDs isolate
+        # their copies without quadratic broadphase work for overlapping environments.
         self._compiles_collision_filter = cause is not None
-        if cause is None:
-            # USD groups separate original worlds (all native ID zero). Native IDs isolate
-            # their copies without quadratic broadphase work for overlapping environments.
-            usd_collision_filter.author_environment_isolation(
-                stage, self._sim.cfg.physics_prim_path, plan, PHYSX_INVERT_COLLISION_GROUPS
+        if cause is not None:
+            logger.warning(
+                "%s requires full-stage OVPhysX import, which slows startup and disables shared rendering.", cause
             )
-            return
-        logger.warning(
-            "%s requires full-stage OVPhysX import, which slows startup and disables shared rendering.", cause
-        )
-        self.require_full_stage()
+            self.require_full_stage()
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the physics manager with simulation context.
@@ -559,9 +559,29 @@ class OvPhysxManager(PhysicsManager):
         self._requires_full_stage = False
         self._stage_usda = None
         self._clone_recipes = []
+        self._clone_sources.clear()
         # SimulationContext retains this backend; native bindings remain deferred until the first SDP read.
         self._scene_data_backend = OvPhysxSceneDataBackend(self)
         self.kinematics_dirty = False
+
+    def _dynamic_body_flags(self, paths: list[str]) -> np.ndarray:
+        """Read rigid body flags in binding order, once per authored source."""
+        stage = self._sim.stage
+        flags = {}
+        dynamic = np.empty(len(paths), dtype=bool)
+        for i, path in enumerate(paths):
+            # Prefer the closest clone root, even if a broader ancestor was registered later.
+            root = path
+            while root and root not in self._clone_sources:
+                root = root.rpartition("/")[0]
+            source = self._clone_sources[root] + path[len(root) :] if root else path
+            if source not in flags:
+                prim = stage.GetPrimAtPath(source)
+                if not prim or not prim.HasAPI(UsdPhysics.RigidBodyAPI):
+                    raise RuntimeError(f"Could not resolve the USD source of OVPhysX rigid body {path!r}.")
+                flags[source] = not UsdPhysics.RigidBodyAPI(prim).GetKinematicEnabledAttr().Get()
+            dynamic[i] = flags[source]
+        return dynamic
 
     def _register_physics_consumer(self, consumer: Any) -> None:
         """Track native consumers without retaining their lifetime."""
@@ -661,6 +681,7 @@ class OvPhysxManager(PhysicsManager):
                 self._warmup_done = False
                 self._requires_full_stage = False
                 self._clone_recipes = []
+                self._clone_sources.clear()
                 # Drop the SceneDataBackend: its cached bindings and buffers
                 # belong to the runtime instance just released. The next
                 # SimulationContext re-creates it in initialize().
@@ -785,17 +806,18 @@ class OvPhysxManager(PhysicsManager):
 
         self._configure_physics_scenes(sim.stage, sim.cfg.physics_prim_path, self._cfg, ovphysx_device)
 
+        # Both scene plans and direct replication register the actual native destinations here.
+        self._clone_sources = {target: source for source, targets, *_ in self._clone_recipes for target in targets}
         stage_usda, native_clones = _serialize_stage(
             sim.stage,
             self._clone_recipes,
             full_stage,
             plan,
-            friction_replacements=self._cfg.legacy_joint_friction_replacements,
             filter_render_only=shared_scene is not None,
             preserve_physics_ancestors=shared_scene is not None,
-            # The live stage already isolates worlds unless the policy must be compiled into the export.
-            physics_scene_path=sim.cfg.physics_prim_path if self._compiles_collision_filter else None,
+            physics_scene_path=sim.cfg.physics_prim_path,
             collision_filter=self._collision_filter,
+            compile_collision_filter=self._compiles_collision_filter,
         )
         self._stage_usda = stage_usda
 
@@ -804,6 +826,7 @@ class OvPhysxManager(PhysicsManager):
                 device=self._device,
                 use_environment_ids=not full_stage,
                 cooked_collider_cache_dir=self._cfg.cooked_collider_cache_dir,
+                ovd_recording_capable=self._cfg.ovd_recording_capable,
             ),
             scene=shared_scene,
         )

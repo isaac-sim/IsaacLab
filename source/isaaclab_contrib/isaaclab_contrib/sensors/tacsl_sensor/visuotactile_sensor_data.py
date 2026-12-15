@@ -43,7 +43,10 @@ class VisuoTactileSensorData:
     """Penetration depth at each tactile point. Shape is (num_instances, num_tactile_points)."""
 
     tactile_normal_force: torch.Tensor | None = None
-    """Normal forces at each tactile point in sensor frame. Shape is (num_instances, num_tactile_points)."""
+    """Signed force along the inward pad normal (+Z). Compression is positive.
+
+    Shape is (num_instances, num_tactile_points).
+    """
 
     tactile_shear_force: torch.Tensor | None = None
     """Shear forces at each tactile point in sensor frame. Shape is (num_instances, num_tactile_points, 2)."""

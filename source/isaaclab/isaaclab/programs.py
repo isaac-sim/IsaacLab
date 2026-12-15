@@ -68,7 +68,7 @@ def _run_script(path: Path) -> None:
 _RESET_CALLBACK_NAME = "isaaclab.programs"
 """Name of the simulation reset callback installed while a program runs."""
 
-_ISAACSIM = {"extras": ("isaacsim",), "required_modules": ("isaacsim",)}
+_ISAACSIM = {"required_modules": ("isaacsim",)}
 _OV = {"extras": ("ov",)}
 _TETRAHEDRALIZATION = {"extras": ("tetrahedralization",), "required_modules": ("pytetwild",)}
 _TELEOP = {"extras": ("teleop",), "required_modules": ("isaaclab_teleop", "websockets")}
@@ -88,7 +88,6 @@ DEMOS = (
         "sonic",
         "examples/demos/sonic.py",
         "Run SONIC walking over gravel and sand with Newton MPM or PhysX PBD.",
-        extras=("isaacsim",),
         required_modules=("huggingface_hub", "onnxruntime"),
         newton_gl_args=None,
     ),
@@ -102,7 +101,7 @@ DEMOS = (
         "pick-and-place",
         "examples/demos/pick_and_place.py",
         "Interactively pick and place a cube.",
-        extras=("isaacsim", "teleop"),
+        extras=("teleop",),
         required_modules=_ISAACSIM["required_modules"],
         newton_gl_args=None,
     ),
@@ -190,7 +189,7 @@ EXAMPLES = (
     ProgramSpec(
         "mpm-sleeping",
         "examples/mpm/newton_mpm_sleeping.py",
-        "Move a sphere through sand with GPU sleeping and optional evaluation pages.",
+        "Move a sphere through sand with optional sleeping and compact particle evaluation.",
     ),
     ProgramSpec(
         "mpm-two-way-coupling",
@@ -201,7 +200,7 @@ EXAMPLES = (
         "mpm-g1-coupling",
         "examples/mpm/g1_coupling.py",
         "Compare one-way and two-way G1 coupling across particle materials.",
-        extras=("isaacsim", "rsl-rl"),
+        extras=("rsl-rl",),
         required_modules=("rsl_rl",),
     ),
     ProgramSpec(
@@ -256,12 +255,6 @@ EXAMPLES = (
         **_OV,
     ),
     ProgramSpec(
-        "arl-robot-1",
-        "examples/arl_robot_1.py",
-        "Fly ARL Robot 1 with its position controller.",
-        **_ISAACSIM,
-    ),
-    ProgramSpec(
         "haply-teleoperation",
         "examples/haply_teleoperation.py",
         "Teleoperate a Franka with Haply hardware.",
@@ -279,7 +272,8 @@ EXAMPLES = (
         "tactile-sensor",
         "examples/sensors/tacsl_sensor.py",
         "Inspect camera and force-field tactile data.",
-        **_ISAACSIM,
+        required_modules=("isaaclab_contrib",),
+        **_OV,
     ),
     ProgramSpec(
         "foveated-camera",

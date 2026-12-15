@@ -41,6 +41,9 @@ class OvPhysxBackendCfg(BackendCfg):
     cooked_collider_cache_dir: str | None = DEFAULT_COOKED_COLLIDER_CACHE_DIR
     """Cooked-collider cache location, fixed by the first runtime created in the process."""
 
+    ovd_recording_capable: bool | None = None
+    """Set process-wide OVD recording capability, or inherit the SDK setting with ``None``."""
+
 
 @configclass
 class OvPhysxCfg(PhysicsCfg):
@@ -54,19 +57,6 @@ class OvPhysxCfg(PhysicsCfg):
     """
 
     class_type = "{DIR}.ovphysx_manager:OvPhysxManager"
-
-    legacy_joint_friction_replacements: dict[str, tuple[float, float, float]] = {}
-    """Explicit migration values for legacy USD joint friction.
-
-    Keys are regular expressions matched against the complete joint name. Values are
-    ``(static effort, dynamic effort, viscous coefficient)`` in SI units: N or N*m,
-    and N*s/m or N*m*s/rad. These are calibrated replacement efforts, not converted
-    legacy coefficients. Static effort must be at least dynamic effort.
-
-    Only the private OVPhysX export is changed.
-    Authored modern friction takes precedence. Unmatched nonzero legacy friction still
-    raises an error; this mapping does not provide a global fallback for unknown assets.
-    """
 
     cooked_collider_cache_dir: str | None = DEFAULT_COOKED_COLLIDER_CACHE_DIR
     """Directory for the OVPhysX cooked-collider cache, defaulting to a per-user directory under the
@@ -83,6 +73,14 @@ class OvPhysxCfg(PhysicsCfg):
 
     Defaults to False, which inherits the runtime setting.
     This does not disable the cooked-collider cache.
+    """
+
+    ovd_recording_capable: bool | None = field(default=None, kw_only=True)
+    """Provision OVD recording capability at startup, without starting a capture.
+
+    The default (``None``) inherits the SDK setting, which is off in a fresh process.
+    The setting is shared by all native OVPhysX instances in a process. Changing it
+    requires full native runtime shutdown before creating the next instance.
     """
 
     enable_enhanced_determinism: bool = False
