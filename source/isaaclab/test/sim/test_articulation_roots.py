@@ -94,31 +94,6 @@ def test_physx_check_rejects_a_frame_on_the_articulation_side():
         _check(stage)
 
 
-def test_physx_check_rejects_a_base_away_from_the_world_side_frame():
-    """Newton places a fixed base at its root joint's world-side frame, while PhysX keeps it where it is authored."""
-    stage = _author_robot("fixed", "ancestor")
-    joint = UsdPhysics.Joint(stage.GetPrimAtPath("/World/Robot/root_joint"))
-    base = UsdGeom.Xform(stage.GetPrimAtPath("/World/Robot/base"))
-    base.AddTranslateOp().Set(Gf.Vec3d(0.0, 0.0, 0.1))
-    base.AddRotateXOp().Set(180.0)
-    # with no world-side prim and a zero frame, Newton keeps the authored base too
-    joint.GetBody0Rel().ClearTargets(True)
-    _check(stage)
-
-    match = "'/World/Robot/root_joint' has its world-side frame away from the base"
-    joint.CreateLocalPos0Attr(Gf.Vec3f(0.0, 0.0, 0.1))
-    with pytest.raises(ValueError, match=match):
-        _check(stage)
-    joint.CreateLocalRot0Attr(Gf.Quatf(0.0, 1.0, 0.0, 0.0))
-    _check(stage)
-
-    # the frame is relative to a prim on the world side
-    UsdGeom.Xform.Define(stage, "/World/mount").AddTranslateOp().Set(Gf.Vec3d(0.0, 0.0, 0.2))
-    joint.GetBody0Rel().SetTargets(["/World/mount"])
-    with pytest.raises(ValueError, match=match):
-        _check(stage)
-
-
 @pytest.mark.parametrize("rail_kind", ["kinematic", "disabled"])
 def test_physx_check_rejects_a_root_joint_on_a_body_physx_treats_as_the_world(rail_kind: str):
     """PhysX treats a kinematic or disabled body as the world, but Newton loads it as a body."""

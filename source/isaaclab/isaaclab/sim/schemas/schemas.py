@@ -502,36 +502,6 @@ def _move_fixed_root_onto_world_joint(root: Usd.Prim) -> Usd.Prim:
 _JOINT_AXES = ("transX", "transY", "transZ", "rotX", "rotY", "rotZ")
 
 
-def _is_identity(position: Gf.Vec3f | None, rotation: Gf.Quatf | None) -> bool:
-    """Whether a joint frame is the identity, within the tolerance Newton's importer uses."""
-    return (position is None or position.GetLength() <= 1e-6) and (
-        rotation is None or abs(abs(rotation.GetReal()) - 1.0) <= 1e-6
-    )
-
-
-def _base_at_world_side_frame(
-    position: Gf.Vec3f | None, rotation: Gf.Quatf | None, world_prim: Usd.Prim | None, base: Usd.Prim
-) -> bool:
-    """Whether a fixed root joint's base is authored where Newton places it: at the joint's world-side frame.
-
-    The frame is relative to the world-side prim, or to the world when there is none. With no prim and an identity
-    frame, Newton keeps the authored base instead, as the PhysX parser always does.
-    """
-    if not world_prim and _is_identity(position, rotation):
-        return True
-    cache = UsdGeom.XformCache()
-    rotation = Gf.Quatd(rotation) if rotation is not None else Gf.Quatd(1.0)
-    frame = Gf.Matrix4d(Gf.Rotation(rotation), Gf.Vec3d(position) if position is not None else Gf.Vec3d(0.0))
-    if world_prim:
-        frame = frame * cache.GetLocalToWorldTransform(world_prim)
-    frame = frame.RemoveScaleShear()
-    pose = cache.GetLocalToWorldTransform(base).RemoveScaleShear()
-    turn = frame.ExtractRotationQuat().GetNormalized() * pose.ExtractRotationQuat().GetNormalized().GetInverse()
-    return (frame.ExtractTranslation() - pose.ExtractTranslation()).GetLength() <= 1e-4 and abs(turn.GetReal()) >= (
-        1.0 - 1e-6
-    )
-
-
 def normalize_spawned_articulation_roots(cfg: ArticulationCfg, prim: Usd.Prim | None, stage: Usd.Stage) -> None:
     """Run :func:`normalize_physx_articulation_roots` once on each prim the asset's spawner authored.
 
@@ -558,9 +528,7 @@ def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
 
     A root joint is an enabled joint, not excluded from articulations, that links an enabled, non-kinematic rigid
     body on exactly one side: the PhysX parser treats any other side as the world. A fixed root joint whose body
-    carries the articulation root schema has the schema moved onto the joint, where the parser fixes the base. The
-    parser keeps that base where it is authored, so the base must sit where Newton places it: at the joint's
-    world-side frame, unless that side names no prim and its frame is the identity.
+    carries the articulation root schema has the schema moved onto the joint, where the parser fixes the base.
 
     Raises:
         ValueError: If the PhysX parser would load a root joint differently and the stage cannot be changed to match.
@@ -579,17 +547,16 @@ def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
             continue
         # the rigid body each side attaches, or None for the world, and whether PhysX links it: a disabled or
         # kinematic body counts as the world
-        targets, bodies, links = [], [], []
+        bodies, links = [], []
         for rel in (joint.GetBody0Rel(), joint.GetBody1Rel()):
-            paths = rel.GetTargets()
-            target = stage.GetPrimAtPath(paths[0]) if paths else None
+            targets = rel.GetTargets()
+            is_body = targets and stage.GetPrimAtPath(targets[0])
             body = (
-                get_first_matching_ancestor_prim(paths[0], lambda p: p.HasAPI(UsdPhysics.RigidBodyAPI), stage=stage)
-                if target
+                get_first_matching_ancestor_prim(targets[0], lambda p: p.HasAPI(UsdPhysics.RigidBodyAPI), stage=stage)
+                if is_body
                 else None
             )
             rigid = UsdPhysics.RigidBodyAPI(body) if body else None
-            targets.append(target)
             bodies.append(body)
             links.append(
                 bool(rigid and rigid.GetRigidBodyEnabledAttr().Get() and not rigid.GetKinematicEnabledAttr().Get())
@@ -603,8 +570,11 @@ def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
             has_dofs = any(limit.GetLowAttr().Get() < limit.GetHighAttr().Get() for limit in limits)
         else:
             has_dofs = not prim.IsA(UsdPhysics.FixedJoint)
-        positions = (joint.GetLocalPos0Attr().Get(), joint.GetLocalPos1Attr().Get())
-        rotations = (joint.GetLocalRot0Attr().Get(), joint.GetLocalRot1Attr().Get())
+        position = (joint.GetLocalPos1Attr() if side else joint.GetLocalPos0Attr()).Get()
+        rotation = (joint.GetLocalRot1Attr() if side else joint.GetLocalRot0Attr()).Get()
+        has_frame = (position is not None and position.GetLength() > 1e-6) or (
+            rotation is not None and abs(abs(rotation.GetReal()) - 1.0) > 1e-6
+        )
         if bodies[1 - side] is not None:
             problem = (
                 f"attaches '{bodies[1 - side].GetPath()}' on the world side, a disabled or kinematic body that the"
@@ -615,15 +585,10 @@ def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
                 "has degrees of freedom, which a PhysX articulation cannot keep. Attach a base body to the world with"
                 " a fixed joint and connect it through this joint, as Isaac Lab's cartpole does with its rail"
             )
-        elif not _is_identity(positions[side], rotations[side]):
+        elif has_frame:
             problem = (
                 "has a frame on the articulation side, which the PhysX parser ignores. Move that offset into the"
                 " joint's world-side frame, and author the base at that frame"
-            )
-        elif not _base_at_world_side_frame(positions[1 - side], rotations[1 - side], targets[1 - side], bodies[side]):
-            problem = (
-                "has its world-side frame away from the base: Newton places the base at that frame, while the PhysX"
-                " parser keeps it where it is authored. Author the base at the frame"
             )
         else:
             if bodies[side].HasAPI(UsdPhysics.ArticulationRootAPI):
