@@ -11,10 +11,13 @@ the state env config in :mod:`.kuka_allegro_env_cfg`. The camera data type / res
 renderer backend remain ``presets=`` selectable through the camera configs.
 """
 
+from isaaclab_ov.renderers import OVRTXRendererCfg
+
 from isaaclab.sensors import CameraCfg
-from isaaclab.utils import configclass
+from isaaclab.utils import configclass, replace
 
 from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
 from .camera_cfg import (
     BaseTiledCameraCfg,
@@ -41,6 +44,20 @@ class SingleCameraSceneCfg(KukaAllegroSceneCfg):
     base_camera: CameraCfg = BaseTiledCameraCfg()
 
 
+_OVRTX_RGB64_RENDERER_CFG = OVRTXRendererCfg(initial_max_envs_per_render_product=4096)
+_REORIENT_RGB64_CAMERA_CFG = replace(
+    BaseTiledCameraCfg().rgb64,
+    renderer_cfg=MultiBackendRendererCfg(rtx=_OVRTX_RGB64_RENDERER_CFG, ovrtx=_OVRTX_RGB64_RENDERER_CFG),
+)
+
+
+@configclass
+class ReorientSingleCameraSceneCfg(SingleCameraSceneCfg):
+    """Start large RGB64 OVRTX renders in smaller groups for KukaAllegro Reorient."""
+
+    base_camera: CameraCfg = BaseTiledCameraCfg(rgb64=_REORIENT_RGB64_CAMERA_CFG, default=_REORIENT_RGB64_CAMERA_CFG)
+
+
 @configclass
 class DuoCameraSceneCfg(KukaAllegroSceneCfg):
     """KukaAllegro scene with base-mounted and wrist-mounted cameras."""
@@ -60,7 +77,7 @@ def _camera_env(
 class KukaAllegroReorientCameraEnvCfg(PresetCfg):
     """Camera variants of the Kuka-Allegro reorientation environment."""
 
-    single_camera = _camera_env(KukaAllegroReorientEnvCfg, SingleCameraSceneCfg, SingleCameraObservationsCfg)
+    single_camera = _camera_env(KukaAllegroReorientEnvCfg, ReorientSingleCameraSceneCfg, SingleCameraObservationsCfg)
     duo_camera = _camera_env(KukaAllegroReorientEnvCfg, DuoCameraSceneCfg, DuoCameraObservationsCfg)
     default = single_camera
 
