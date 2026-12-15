@@ -347,7 +347,7 @@ class OVRTXBackend:
         # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
         self.unrendered: dict[OVRTXCameraRenderData, OVRTXRenderer] = {}
         # Counts scene writes made between steps. A kept camera image is current while this count is unchanged.
-        self.scene_version = 0
+        self.scene_revision = 0
         # Resolve the wheel's native dependency here, including callers without a viewer.
         dependency = Path(ovstage.__file__).parent / "bin/plugins/libosdCPU.so.3.6.0"
         if dependency.exists():
@@ -414,12 +414,12 @@ class OVRTXBackend:
         """Take the image sampled for a lidar if neither the scene nor the camera has changed since."""
         if data.kept is None:
             return None
-        operation, tick, scene_version, pose_version = data.kept
+        operation, tick, scene_revision, pose_revision = data.kept
         data.kept = None
-        if tick != step or scene_version != self.scene_version:
+        if tick != step or scene_revision != self.scene_revision:
             return None
         pose = data.spec.pose()
-        return operation if pose is not None and pose(False)[2] == pose_version else None
+        return operation if pose is not None and pose(False)[2] == pose_revision else None
 
     def detach(self) -> None:
         """Release the borrowed stage before it is rebuilt or destroyed."""
@@ -550,8 +550,8 @@ class OVRTXCameraRenderData:
         self.pending: tuple[Operation[PendingFetch[RenderProductSetOutputs]], dict | None] | None = None
         self.ready: tuple[Operation[PendingFetch[RenderProductSetOutputs]], dict | None] | None = None
         self.capture: dict[str, ProxyArray] = {}
-        # A timed step that rendered this camera for another sensor, with the physics step, scene version and pose
-        # version of that image. The camera's next capture takes it once. None when a capture must render.
+        # Keep the physics tick and both revisions from the timed step that rendered this camera.
+        # The next camera capture can reuse that image once.
         self.kept: tuple[Operation[PendingFetch[RenderProductSetOutputs]], int, int, int] | None = None
         # Per-output metadata collected during render() and copied into CameraData.info by read_output().
         # Populated for "semantic_segmentation" (with an "idToLabels" mapping) and
@@ -2149,7 +2149,7 @@ class OVRTXRenderer(BaseRenderer):
         else:
             binding.write(matrices, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
         self._transforms_timestamp = timestamp
-        self.backend.scene_version += 1
+        self.backend.scene_revision += 1
 
     def update_geometries(self) -> None:
         """Write changed SDP geometry to OVRTX.
@@ -2159,11 +2159,11 @@ class OVRTXRenderer(BaseRenderer):
         """
         for callback in self.geometry_callbacks.values():
             callback(self)
-            self.backend.scene_version += 1
+            self.backend.scene_revision += 1
         for marker in tuple(self.markers):
             if marker not in self.marker_groups:
                 self.markers.pop(marker).close()
-                self.backend.scene_version += 1
+                self.backend.scene_revision += 1
         # The registry revision changes when a marker group is added, updated, hidden or removed.
         revision = self._sim.vis_marker_registry.revision if self.marker_groups else None
         for marker in self.marker_groups:
@@ -2175,7 +2175,7 @@ class OVRTXRenderer(BaseRenderer):
                 *self._visible_marker_rows(marker),
                 visible=marker.is_visible(),
             )  # fmt: skip
-            self.backend.scene_version += 1
+            self.backend.scene_revision += 1
         self._marker_revision = revision
         binding = self._geometry_points_binding
         if binding is None:
@@ -2208,7 +2208,7 @@ class OVRTXRenderer(BaseRenderer):
         else:
             binding.write(points, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
         self._geometry_timestamp = timestamp
-        self.backend.scene_version += 1
+        self.backend.scene_revision += 1
 
     def update_camera(
         self,
@@ -2289,7 +2289,7 @@ class OVRTXRenderer(BaseRenderer):
         if name not in self.meshes:
             self.meshes[name] = OVRTXMesh(self, f"/IsaacLabMeshes/{name.lstrip('/')}")
         self.meshes[name].update(*args, **kwargs)
-        self.backend.scene_version += 1
+        self.backend.scene_revision += 1
 
     def render_batch(self, render_data: Sequence[str]) -> None:
         """Render all requested camera products in one native submission.
@@ -2551,9 +2551,9 @@ class OVRTXRenderer(BaseRenderer):
                         continue
                     pose = data.spec.pose()
                     if pose is not None:
-                        positions, orientations, version = pose()
+                        positions, orientations, pose_revision = pose()
                         renderer._write_camera_pose(data, positions, orientations)
-                        peers[data] = version
+                        peers[data] = pose_revision
             if self.backend.cfg.use_ovstage:
                 ordinal = self.scene.commit()
             else:
@@ -2579,8 +2579,8 @@ class OVRTXRenderer(BaseRenderer):
             )
             self._deliver(render_data, operation, lidars)
 
-        for data, version in peers.items():
-            data.kept = (operation, physics_step_count, self.backend.scene_version, version)
+        for data, pose_revision in peers.items():
+            data.kept = (operation, physics_step_count, self.backend.scene_revision, pose_revision)
 
     def cleanup(self, render_data: str) -> None:
         """Release the render data's buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`.

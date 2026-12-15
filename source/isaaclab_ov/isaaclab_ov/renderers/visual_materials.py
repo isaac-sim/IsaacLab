@@ -93,7 +93,7 @@ class OVRTXVisualMaterialWriter:
         renderer = self._renderer_ref()
         if renderer is not None:
             # Images of the last step show the old materials, so the next capture renders again.
-            renderer.backend.scene_version += 1
+            renderer.backend.scene_revision += 1
 
     def publish(self) -> None:
         """Submit dirty buffers to OVRTX after ordering their producer streams."""

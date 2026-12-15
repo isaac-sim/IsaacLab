@@ -157,7 +157,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.backend.rendered_step = 0
     renderer.backend.lidars = {}
     renderer.backend.cameras = {}
-    renderer.backend.scene_version = 0
+    renderer.backend.scene_revision = 0
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
     renderer.backend.cfg = cfg
@@ -637,11 +637,11 @@ def test_markers_are_written_again_only_when_they_change(monkeypatch):
     renderer.marker_groups = registry.get_groups().values()
 
     def update():
-        """Return the writes and the scene version change of one scene update."""
+        """Return the writes and the change in scene revision for one update."""
         writes.clear()
-        version = renderer.backend.scene_version
+        revision = renderer.backend.scene_revision
         renderer.update_geometries()
-        return writes, renderer.backend.scene_version - version
+        return writes, renderer.backend.scene_revision - revision
 
     registry.set_group("goal", group)
     assert update() == (["update"], 1)

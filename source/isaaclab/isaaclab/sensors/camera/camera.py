@@ -262,7 +262,8 @@ class Camera(SensorBase):
         self._check_supported_data_types(cfg)
         # initialize base class
         super().__init__(cfg, sim)
-        self._capture_pose_version = 0
+        # Explicit pose writes can invalidate a retained image within the same physics tick.
+        self._pose_revision = 0
 
         # Compute camera orientation (convention conversion) and spawn.
         rot = torch.tensor(self.cfg.offset.rot, dtype=torch.float32, device="cpu").unsqueeze(0)
@@ -621,7 +622,7 @@ class Camera(SensorBase):
         # write through to the data buffers so explicitly set poses are never stale,
         # regardless of :attr:`CameraCfg.update_latest_camera_pose`
         self._update_poses(env_ids=idx_wp, frame_op=0)
-        self._capture_pose_version += 1
+        self._pose_revision += 1
         wp.indexedarray(self._is_outdated, idx_wp).fill_(True)
         self._data_dirty = True
 
@@ -684,7 +685,7 @@ class Camera(SensorBase):
         # write through to the data buffers so explicitly set poses are never stale,
         # regardless of :attr:`CameraCfg.update_latest_camera_pose`
         self._update_poses(env_ids=idx_wp, frame_op=0)
-        self._capture_pose_version += 1
+        self._pose_revision += 1
         wp.indexedarray(self._is_outdated, idx_wp).fill_(True)
         self._data_dirty = True
 
@@ -1109,11 +1110,11 @@ class Camera(SensorBase):
         )
 
     def _get_capture_pose(self, refresh: bool = True) -> tuple[wp.array | None, wp.array | None, int]:
-        """Return the pose for an independently scheduled capture, or only its invalidation version."""
+        """Return the pose for an independently scheduled capture, or only its revision."""
         if not refresh:
-            return None, None, self._capture_pose_version
+            return None, None, self._pose_revision
         if not (self.cfg.update_latest_camera_pose or self._has_pending_poses):
-            return self._data.pos_w.warp, self._data.quat_w_world.warp, self._capture_pose_version
+            return self._data.pos_w.warp, self._data.quat_w_world.warp, self._pose_revision
         if self._capture_pose_buffers is None:
             self._capture_pose_buffers = (
                 wp.empty_like(self._data.pos_w.warp),
@@ -1134,7 +1135,7 @@ class Camera(SensorBase):
             outputs=list(self._capture_pose_buffers),
             device=self._device,
         )
-        return *self._capture_pose_buffers, self._capture_pose_version
+        return *self._capture_pose_buffers, self._pose_revision
 
     def _as_device_tensor(self, value: np.ndarray | torch.Tensor | Sequence, num_cols: int) -> torch.Tensor:
         """Convert array-like input to a float32 tensor of shape (N, ``num_cols``) on the camera device."""

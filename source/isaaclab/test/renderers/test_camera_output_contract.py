@@ -568,7 +568,7 @@ def test_camera_pose_gives_the_poses_of_the_next_capture(track_parent):
         _device="cpu",
         _pose_pending=pending,
         _has_pending_poses=True,
-        _capture_pose_version=0,
+        _pose_revision=0,
         _capture_pose_buffers=None,
     )
     positions, orientations, _ = Camera._get_capture_pose(camera)
