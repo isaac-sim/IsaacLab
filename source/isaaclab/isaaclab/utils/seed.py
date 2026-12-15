@@ -5,10 +5,14 @@
 
 import os
 import random
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import numpy as np
 import torch
 import warp as wp
+
+from .module import preserve_attribute
 
 
 def configure_seed(seed: int | None, torch_deterministic: bool = False) -> int:
@@ -16,8 +20,8 @@ def configure_seed(seed: int | None, torch_deterministic: bool = False) -> int:
 
     Args:
         seed: The random seed value. If None, generates a random seed.
-        torch_deterministic: Whether torch operations should use deterministic mode. ``True`` enables PyTorch
-            deterministic algorithms; ``False`` actively disables them, including a mode enabled by an earlier call.
+        torch_deterministic: Whether to enable PyTorch deterministic algorithms. ``False`` leaves PyTorch's
+            settings as they are, so seeding an environment never undoes a mode its launcher enabled.
 
     Returns:
         The seed value that was set.
@@ -39,9 +43,23 @@ def configure_seed(seed: int | None, torch_deterministic: bool = False) -> int:
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
         torch.use_deterministic_algorithms(True)
-    else:
-        torch.backends.cudnn.benchmark = True
-        torch.backends.cudnn.deterministic = False
-        torch.use_deterministic_algorithms(False)
 
     return seed
+
+
+@contextmanager
+def preserve_torch_determinism() -> Iterator[None]:
+    """Restore the PyTorch settings that :func:`configure_seed` enables, for a run inside the caller's process.
+
+    Covers the deterministic-algorithm mode, including its warn-only flag, and the cuDNN determinism flags.
+    """
+    deterministic = torch.are_deterministic_algorithms_enabled()
+    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
+    with (
+        preserve_attribute(torch.backends.cudnn, "deterministic"),
+        preserve_attribute(torch.backends.cudnn, "benchmark"),
+    ):
+        try:
+            yield
+        finally:
+            torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)

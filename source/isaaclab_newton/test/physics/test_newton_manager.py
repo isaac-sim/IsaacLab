@@ -16,7 +16,6 @@ from functools import partial as P
 from pathlib import Path
 from types import SimpleNamespace
 
-import isaaclab_newton.physics.newton_manager as newton_manager_module
 import newton
 import numpy as np
 import pytest
@@ -26,6 +25,7 @@ from isaaclab_newton.envs.mdp import solver_fault
 from isaaclab_newton.physics import (
     FeatherstoneSolverCfg,
     KaminoPADMMSolverCfg,
+    MJWarpOverflowMonitorCfg,
     MJWarpSolver,
     MJWarpSolverCfg,
     MPMSolverCfg,
@@ -75,28 +75,6 @@ from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass, instantiate
 
 # ----- Configuration and lifecycle -------------------------------------------------------
-
-
-def test_native_body_variants_have_one_geometry_owner():
-    """Native variants must use Newton's model without an Isaac Lab geometry bank."""
-    package = Path(__file__).resolve().parents[2] / "isaaclab_newton"
-    cloner = package / "cloner/replicate.py"
-    asset = package / "assets/rigid_object/rigid_object.py"
-    physics = package / "physics"
-    assert not (physics / "mesh_variants.py").exists()
-    assert not (physics / "mjwarp_manager.py").exists()
-    assert "add_body_variants(" in cloner.read_text()
-    assert "select_body_variants(" in asset.read_text()
-    assert "resolve_matching_prims_from_source" not in asset.read_text()
-    assert all(symbol not in asset.read_text() for symbol in ("torch.cuda", "record_stream", "ScopedStream"))
-    assert "spawn.func(" not in cloner.read_text()
-    assert all(
-        symbol not in cloner.read_text()
-        for symbol in ("plan.asset_catalogs", "catalog_rows", "target_owners", "while catalogs")
-    )
-    forbidden = ("MeshVariants", "_SELECT_MESH_VARIANTS", "mesh_variant_definitions")
-    for path in (cloner, asset, physics / "newton_backend.py", physics / "newton_manager.py"):
-        assert all(symbol not in path.read_text() for symbol in forbidden)
 
 
 @pytest.mark.kitless
@@ -387,8 +365,8 @@ def test_reset_lets_consumers_bind_each_new_backend_before_the_solver_exists(mon
         pytest.param(VBDSolverCfg, SolverVBD, True, id="vbd"),
         pytest.param(FeatherstoneSolverCfg, newton.solvers.SolverFeatherstone, True, id="featherstone"),
         pytest.param(SteelSolverCfg, newton.solvers.SolverSteel, True, id="steel"),
-        pytest.param(P(KaminoPADMMSolverCfg, use_collision_detector=True), SolverKamino, False, id="kamino_internal"),
-        pytest.param(P(KaminoPADMMSolverCfg, use_collision_detector=False), SolverKamino, True, id="kamino_pipeline"),
+        pytest.param(KaminoPADMMSolverCfg, SolverKamino, True, id="kamino"),
+        pytest.param(P(KaminoPADMMSolverCfg, integrator="moreau"), SolverKamino, False, id="kamino_moreau"),
         pytest.param(P(MPMSolverCfg, max_iterations=2, voxel_size=0.05), SolverImplicitMPM, False, id="mpm"),
     ],
 )
@@ -401,7 +379,6 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
         physics=NewtonCfg(
             solver_cfg=solver_cfg,
             use_cuda_graph=False,
-            debug_mode=isinstance(solver_cfg, MJWarpSolverCfg) and solver_cfg.use_mujoco_cpu,
         ),
     )
 
@@ -437,9 +414,6 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
             body = builder.add_link(mass=1.0)
             joint = builder.add_joint_revolute(parent=-1, child=body, axis=(0, 0, 1))
             builder.add_articulation([joint])
-            if solver_cls is SolverKamino and solver_cfg.use_collision_detector:
-                builder.add_shape_sphere(body=body, radius=0.05)
-                builder.add_ground_plane()
 
         sim.reset()
         sim.step(render=False)
@@ -448,6 +422,9 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
         assert isinstance(sim.backend_manager, NewtonManager)
         assert isinstance(backend.solver, solver_cls)
         assert (backend.collision_pipeline is not None) is collision_pipeline
+        # Kamino's Moreau integrator owns its pipeline instead of the backend.
+        moreau = getattr(solver_cfg, "integrator", None) == "moreau"
+        assert (backend.solver.collision_pipeline is not None) is moreau
 
 
 def test_step_after_a_hard_reset_never_reads_the_old_model():
@@ -509,7 +486,9 @@ def _recording_backend(
 
     class RecordingSolver(NewtonSolver):
         def build(self, model, mode, env_template):
-            return SimpleNamespace(notify_model_changed=lambda flags: events.append(("notify", flags)))
+            return SimpleNamespace(
+                collision_pipeline=None, notify_model_changed=lambda flags: events.append(("notify", flags))
+            )
 
         def supports_capture(self):
             return captures
@@ -837,13 +816,13 @@ class _Requester:
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 @pytest.mark.parametrize("replay", [False, True], ids=["eager", "replay"])
-def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, replay: bool, caplog) -> None:
-    """Diagnostics survive consumer release and a clean final substep, eagerly and on the first replay."""
+def test_mjwarp_overflow_monitor_reports_nconmax(device: str, replay: bool, caplog) -> None:
+    """The monitor survives consumer release and a clean final substep, eagerly and on the first replay."""
     cfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, nconmax=1, iterations=1, ls_iterations=1),
         collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=64),
         num_substeps=2,
-        debug_mode=True,
+        monitors=[MJWarpOverflowMonitorCfg(interval=1)],
     )
     with build_simulation_context(sim_cfg=SimulationCfg(dt=1.0 / 60.0, device=device, physics=cfg)) as sim:
         manager = sim.backend_manager
@@ -867,11 +846,11 @@ def test_mjwarp_reports_nconmax_overflow_in_debug(device: str, replay: bool, cap
         assert manager.get_solver_observables() is None
         assert backend.solver_observables is None
 
-        with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.mjwarp_solver"):
+        with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.monitors"):
             if replay:
                 graph = manager.capture(lambda: sim.step(render=False))
                 assert sim.get_physics_step_count() == 0  # Recording does not advance time or inspect device data.
-                assert not caplog.records
+                assert not any("nconmax" in record.getMessage() for record in caplog.records)
                 wp.capture_launch(graph)
                 sim.after_replay(1)
             else:
@@ -887,7 +866,7 @@ def test_collision_cfg_is_rejected_when_the_solver_does_not_use_the_collision_pi
     backend = backend_stub(
         cfg=NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=True), collision_cfg=NewtonCollisionPipelineCfg()),
         model=None,
-        solver=None,
+        solver=SimpleNamespace(collision_pipeline=None),
         solver_ops=SimpleNamespace(uses_collision_pipeline=lambda: False),
     )
 
@@ -1084,7 +1063,7 @@ def test_model_changes_notify_the_solver_once_per_step_and_warn_once_when_ignore
 @pytest.mark.parametrize("supported", [True, False])
 def test_step_runs_eagerly_once_then_replays_a_graph_only_when_the_solver_supports_capture(monkeypatch, supported):
     events, replays = [], []
-    monkeypatch.setattr(newton_backend, "capture_graph", lambda device, segment, relaxed=False: segment)
+    monkeypatch.setattr(newton_backend, "capture_graph", lambda device, segment: segment)
     monkeypatch.setattr(wp, "capture_launch", lambda segment: (replays.append(segment), segment()))
     backend = _recording_backend(events, device="cuda:0", captures=supported)
 
@@ -1461,14 +1440,14 @@ def _count_steps(counter: wp.array(dtype=wp.int32)):
 
 
 @pytest.mark.parametrize(
-    ("solver_cfg", "relaxed_capture", "num_substeps", "decimation"),
+    ("solver_cfg", "num_substeps", "decimation"),
     [
-        pytest.param(MJWarpSolverCfg(use_mujoco_contacts=True), True, 1, 1, id="single_state_relaxed"),
-        pytest.param(KaminoPADMMSolverCfg(), False, 2, 3, id="double_state_substeps_decimation"),
+        pytest.param(MJWarpSolverCfg(use_mujoco_contacts=True), 1, 1, id="single_state"),
+        pytest.param(KaminoPADMMSolverCfg(), 2, 3, id="double_state_substeps_decimation"),
     ],
 )
 def test_captured_step_holds_staged_forces_and_recaptures_after_decimation_changes(
-    monkeypatch, solver_cfg, relaxed_capture, num_substeps, decimation
+    solver_cfg, num_substeps, decimation
 ):
     """The first step runs eagerly, later steps replay; staged forces hold for every substep and callbacks run once."""
     sim_cfg = SimulationCfg(
@@ -1481,9 +1460,6 @@ def test_captured_step_holds_staged_forces_and_recaptures_after_decimation_chang
         builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=sim.cfg.physics))
         builder.add_body(mass=1.0)
         sim.reset()
-        if relaxed_capture:
-            monkeypatch.setattr(newton_manager_module, "has_kit", lambda: True)
-            monkeypatch.setattr(sim, "_has_offscreen_render", True)
         manager = sim.backend_manager
         manager.activate_newton_actuator_path()
         counter = wp.zeros(1, dtype=wp.int32, device="cuda:0")

@@ -124,12 +124,6 @@ alias.
 
 .. note::
 
-   Most tasks default to a PhysX backend, which requires Isaac Sim. If it isn't installed yet,
-   add ``--extra isaacsim`` to the ``uv run`` commands above; see
-   :ref:`installation-optional-extras` for details.
-
-.. note::
-
    ``train`` and ``play`` run without a visualizer unless ``--viz`` is passed, while packaged demos and
    examples open their own default visualizer. ``--viz none`` turns it off.
 

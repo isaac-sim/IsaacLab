@@ -51,7 +51,6 @@ def _kamino_newton_cfg() -> NewtonCfg:
     """Kamino SCC solver preset for DR Legs."""
     return NewtonCfg(
         solver_cfg=KaminoSCCSolverCfg(
-            integrator="euler",
             use_fk_solver=True,
             max_contacts_per_world=32,
             sparse_jacobian=True,

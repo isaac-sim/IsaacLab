@@ -3,6 +3,160 @@ Changelog
 
 .. towncrier release notes start
 
+57.1.0 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added configured camera dimensions and actual output buffer widths and heights to benchmark
+  KPI metadata and benchmark schema version 1.6. Runtime, startup, training, and play benchmarks
+  now write camera validation diagnostics and fail when output sizes differ from configuration
+  or a configured camera output is unavailable. Validation reads cached shapes after timing.
+* Added optional ``clip_to_soft_joint_limits`` to ``DifferentialInverseKinematicsActionCfg`` to bound the solved
+  joint targets to the articulation's soft limits. Existing tasks leave clipping disabled by default.
+* Added the ``worlds`` argument to :func:`isaaclab.physics.usd_collision_filter.author_environment_isolation`
+  so that a backend can isolate only the worlds its stage holds.
+* Added :attr:`~isaaclab.managers.ObservationManager.group_obs_term_layout`, the position of each value of each
+  observation term in its group's output, including history samples and time-major ordering.
+* Added :attr:`~isaaclab.managers.ActionTerm.action_names`, the names of a term's action components in the order of
+  its action vector, or None when the term leaves them unnamed. :class:`~isaaclab.envs.mdp.actions.JointAction`,
+  :class:`~isaaclab.envs.mdp.actions.JointPositionToLimitsAction` and
+  :class:`~isaaclab.envs.mdp.actions.FixedTendonPositionAction` name them by their resolved joints or tendons, as the
+  task-space terms already name their coordinates.
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab.sim.converters.MeshConverter` to read meshes with trimesh instead of Kit's asset
+  converter, so mesh files convert without Isaac Sim. The meshes in a file are merged into one, and their vertex,
+  face or material colors become display colors. ``scripts/tools/convert_mesh.py`` previews the result on OvPhysX,
+  and ``scripts/tools/convert_instanceable.py`` starts Kit only to convert URDFs without the standalone importers.
+  USD preview materials retain diffuse colors, base color textures, roughness and metallic factors.
+  Each output USD has its own prototype and textures when several assets share an output directory.
+* **Breaking:** :class:`~isaaclab.sim.converters.MeshConverter` no longer converts FBX files or complete material
+  definitions such as normal maps and transparency. Export FBX assets to glTF or OBJ first.
+* Changed the ``tactile-sensor`` example to run on OVPhysX with an OVRTX camera, so it needs the ``ov`` extra instead
+  of Isaac Sim. It twists the contact object with 1e-4 N·m instead of 10 N·m, which threw the nut off the pad and left
+  the tactile outputs at zero.
+* Changed :func:`~isaaclab.utils.leapp.joint_names_resolver` to read only the public ``joint_names`` of the data
+  object. LEAPP write interception passes the selected joint names instead of private ``_joint_names`` and
+  ``_joint_ids`` attributes. Data objects whose joint tensors LEAPP labels must expose ``joint_names``.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.envs.mdp.randomize_rigid_body_inertia` modifying its cached default inertia when called
+  for all environments and bodies, which made repeated randomizations accumulate instead of starting from the defaults.
+* Fixed :class:`~isaaclab.envs.mdp.actions.PinkInverseKinematicsAction` taking the whole action tensor as hand
+  joint targets when the controller has no hand joints (``num_hand_joints=0``).
+* Fixed the RSL-RL training benchmark running with ``torch.backends.cudnn.benchmark`` off, which slowed
+  convolutional policies. Environment seeding used to turn it on implicitly; the benchmark now enables it explicitly,
+  as the regular trainer does, and ``--deterministic`` still disables it.
+* Fixed :meth:`~isaaclab.managers.ObservationManager.get_active_iterable_terms` reporting values from other terms
+  for groups with ``history_order="time"``. Each term's values are now read through
+  :attr:`~isaaclab.managers.ObservationManager.group_obs_term_layout`, oldest history sample first.
+* Fixed slow collision filtering at high environment counts. Groups shared by every environment no longer
+  name each environment's group, so their USD relationships stay constant as environments grow.
+
+
+57.0.0 (2026-12-13)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the ``isaacsim`` extra. Its ``isaacsim-core`` pin held ``imgui-bundle`` at 1.92.601, below
+  the 1.93.101 the Newton viewer requires, and Kit no longer starts. Use Newton or OvPhysX physics instead, or
+  Isaac Lab 3.1 for Kit workflows.
+
+Fixed
+^^^^^
+
+* Fixed the Newton viewer failing on its first frame by requiring ``imgui-bundle>=1.93.101``.
+* Fixed default scene resets for articulations whose root pose depends on their joint coordinates.
+
+
+56.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`SchemaFragment._usd_attribute_format <isaaclab.sim.schemas.SchemaFragment._usd_attribute_format>` so
+  the shared schema writer can name attributes that are not the camelCase field name, without a custom applier.
+* Enabled ``--physics newton_steel`` playback in the NIST demo with explicit robot gravity compensation
+  and larger constraint buffers, and provisioned SDF collisions for every finite collider while preserving
+  authored part SDF settings.
+* Added :attr:`~isaaclab.sim.PreviewSurfaceCfg.diffuse_color_primvar` to color a preview surface from a primvar of
+  the bound geometry, such as ``"displayColor"`` for a mesh's vertex colors.
+* Added :func:`~isaaclab.utils.seed.preserve_torch_determinism` to restore the PyTorch determinism settings when a
+  run inside the caller's process returns.
+* Added ``isaaclab.utils.module.preserve_attribute``, moved from ``isaaclab_rl.entrypoints.common``, which still
+  exports it, so core utilities can restore scoped attributes.
+* Added :meth:`~isaaclab.assets.BaseArticulation.invalidate_state_mask` and
+  :meth:`~isaaclab.assets.BaseRigidObject.invalidate_state_mask`, which do the work that state writes skip with
+  ``skip_forward``, so that several writes can share it.
+* Added :class:`~isaaclab.envs.reset.BalancedStrataScore` and :class:`~isaaclab.envs.reset.BalancedStrataScoreCfg`,
+  a sampling score that balances the weighted scores it wraps over the axes of the entries' strata, a metric, such as
+  reset strategies and objects, by iterative proportional fitting inside CUDA graphs, with
+  :attr:`~isaaclab.envs.reset.BalancedStrataScore.stratum_probabilities`.
+* Added :meth:`~isaaclab.physics.PhysicsManager.supports_write_capture`, whether a CUDA graph can record the assets'
+  masked state writes, and :attr:`~isaaclab.renderers.BaseRenderer.is_graphable` and
+  :attr:`~isaaclab.renderers.BaseRenderer.is_reset_graphable`, whether it can record a renderer's renders and resets.
+* Added :func:`~isaaclab.envs.mdp.events.actuator_gain_groups` and
+  :func:`~isaaclab.envs.mdp.events.actuator_group_gains`, which resolve the actuator groups that have PD gains and
+  read each group's gains where it keeps them, for :class:`~isaaclab.envs.mdp.events.randomize_actuator_gains` and
+  its MDP2 counterpart.
+* Added :func:`~isaaclab.envs.mdp.events.get_backend_events`, which selects the physics backend's event
+  implementations from a simulation, for MDP1's backend-dispatched events and MDP2's.
+* Added :meth:`~isaaclab.sim.SimulationContext.close`, which closes a simulation, whether or not it is the current
+  one.
+
+Changed
+^^^^^^^
+
+* Changed :func:`~isaaclab.sim.schemas.apply_rigid_body_properties`,
+  :func:`~isaaclab.sim.schemas.apply_collision_properties` and :func:`~isaaclab.sim.schemas.apply_mass_properties`
+  to validate every fragment before authoring, so fragments passed to them directly are checked like fragments in a
+  validated spawner configuration.
+* Changed the Newton dependency from the ``1.9.0`` PyPI release to the Newton ``main`` commit with per-shape MPM
+  collider margin and friction (newton-physics/newton#5934).
+* **Breaking:** Changed :func:`~isaaclab.sim.utils.stage.close_stage` to close one stage, the current one by default
+  or the one it is given, where it cleared the stage cache and so closed the stages of every simulation. A simulation
+  now closes its own stage. To close every cached stage as before, call ``UsdUtils.StageCache.Get().Clear()``.
+* **Breaking:** Changed :class:`~isaaclab.sim.SimulationContext` to make each new context the current one, where it
+  raised while another existed, so that a process can hold several simulations and give each to its scene.
+  :meth:`~isaaclab.sim.SimulationContext.clear_instance` closes the current one.
+* Changed :class:`~isaaclab.sim.SimulationContext` to make a new stage when there is no current stage, or when the
+  current simulation is on it, where it took the first stage of the stage cache, such as one that a converter cached.
+* Changed the Newton dependency from the ``release-1.9`` Git commit to the ``1.9.0`` PyPI release.
+
+Removed
+^^^^^^^
+
+* Removed the ``arl-robot-1`` example program.
+
+Fixed
+^^^^^
+
+* Fixed slow spawning in the Newton dominoes example by resolving exact schema fragment targets directly
+  and skipping clone-template lookup for scenes containing only shared assets.
+* Fixed missing keyboard controls and terminal instructions in the pick-and-place demo when using the Newton visualizer.
+* Fixed :func:`~isaaclab.terrains.trimesh.mesh_terrains.repeated_objects_terrain` placing objects across the
+  terrain edge and onto the center platform. Object footprints now stay inside the terrain and clear of the
+  platform grown by its clearance about its center, instead of a keep-out that scaled the platform's world corners.
+* Fixed environment seeding turning PyTorch determinism off: :func:`~isaaclab.utils.seed.configure_seed` without
+  ``torch_deterministic`` no longer writes cuDNN or deterministic-algorithm settings, so ``--deterministic`` survives
+  every environment init and seeded reset. The training benchmarks now honor ``--deterministic`` for PyTorch, and
+  in-process benchmark runs through ``isaaclab.benchmark.run_benchmark`` or the benchmark CLI functions restore the
+  caller's settings when the run returns.
+* Fixed the deprecated ``random_choice`` warning of :class:`~isaaclab.sim.spawners.wrappers.MultiAssetSpawnerCfg`
+  firing for default configurations. ``random_choice`` now defaults to False on it and on
+  :class:`~isaaclab.sim.spawners.wrappers.MultiUsdFileCfg`, and setting it raises a :class:`FutureWarning`
+  during config validation. The field will be removed in 3.2.
+
+
 55.0.0 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~~
 

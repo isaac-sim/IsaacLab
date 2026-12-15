@@ -107,7 +107,7 @@ def test_lidar_world_pose_composes_a_rotated_parent():
     parent = SimpleNamespace(
         get_world_poses=lambda: (SimpleNamespace(torch=parent_pos), SimpleNamespace(torch=parent_quat))
     )
-    data = OVRTXLidarRenderData("Lidar", ["/Lidar"], LidarData(1, 1, "cpu"))
+    data = OVRTXLidarRenderData("Lidar", LidarData(1, 1, "cpu"), ["/Lidar"], 1)
     data.parent = parent
     data.local_pos = torch.tensor([[1.0, 0.0, 0.0]])
     data.local_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]])
@@ -161,6 +161,7 @@ def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized
                 elements_coords_type="SPHERICAL",
                 output_frame_of_reference="WORLD",
                 tiled_subsampling=0,
+                return_processing_mode="directDetector",
             ),
         )
 
@@ -174,6 +175,7 @@ def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized
         assert tuple(prim.GetAttribute("omni:sensor:frameRateHz").Get()) == (25.0, 2.0)
         assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:elementsCoordsType").Get() == "spherical"
         assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:outputFrameOfReference").Get() == "world"
+        assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:returnProcessingMode").Get() == "directDetector"
         assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:tiledSubsampling").Get() == 1
     else:
         assert prim.GetTypeName() == "OmniLidar"
@@ -182,6 +184,7 @@ def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized
         assert tuple(prim.GetAttribute("omni:sensor:frameRate").Get()) == (25.0, 2.0)
         assert prim.GetAttribute("omni:sensor:LidarWpm:elementsCoordsType").Get() == "SPHERICAL"
         assert prim.GetAttribute("omni:sensor:LidarWpm:outputFrameOfReference").Get() == "WORLD"
+        assert prim.GetAttribute("omni:sensor:LidarWpm:returnProcessingMode").Get() == "directDetector"
         assert prim.GetAttribute("omni:sensor:LidarWpm:tiledSubSampling").Get() == 0
 
 
@@ -430,7 +433,7 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
         expected_intervals = [dt] * sum(advances)
         assert [delta for delta, _ in timed] == pytest.approx(expected_intervals)
         assert sum(delta for delta, _ in steps) == pytest.approx(sum(advances) * dt)
-        expected = {lidar._render_data.render_product_path for lidar in lidars}
+        expected = {path for lidar in lidars for path in lidar._render_data.render_product_paths}
         expected.update(camera._renderer._camera_render_data[camera._render_data].render_product_paths)
         assert all(products == expected for _, products in steps)
         for lidar in lidars:

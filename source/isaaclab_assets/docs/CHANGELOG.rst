@@ -3,6 +3,35 @@ Changelog
 
 .. towncrier release notes start
 
+4.0.2 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``GALBOT_ONE_CHARLIE_HIGH_PD_CFG`` for left-arm differential IK tracking.
+* Added ``GALBOT_ONE_CHARLIE_NEWTON_CFG`` with gravity compensation and finite gains for MuJoCo Warp.
+
+
+4.0.1 (2026-12-14)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :data:`~isaaclab_assets.robots.pick_and_place.PICK_AND_PLACE_CFG` to stiffen and damp the height limit
+  of its head on Newton.
+
+
+4.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the ``ARL_ROBOT_1_CFG`` and ``CRAZYFLIE_CFG`` robot configurations.
+
+
 3.0.3 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~
 

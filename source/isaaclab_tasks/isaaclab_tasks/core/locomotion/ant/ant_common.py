@@ -77,7 +77,6 @@ class AntPhysicsCfg(PresetCfg):
     )
     newton_kamino: NewtonCfg = NewtonCfg(
         solver_cfg=KaminoSCCSolverCfg(
-            integrator="euler",
             sparse_jacobian=True,
             sparse_dynamics=True,
             dynamics_solver_cfg=KaminoSCCCfg(bilateral_solver_type="LLTBRCM"),
