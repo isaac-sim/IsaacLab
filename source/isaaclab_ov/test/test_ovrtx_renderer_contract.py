@@ -126,8 +126,8 @@ def _single_render_product(render_data: OVRTXCameraRenderData):
     return render_data.products[0]
 
 
-def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
-    renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.instance())
+def _make_ovrtx_renderer_without_backend(cfg: OVRTXRendererCfg | None = None) -> OVRTXRenderer:
+    renderer = OVRTXRenderer(cfg if cfg is not None else OVRTXRendererCfg(), sim=SimulationContext.instance())
     renderer.backend = OVRTXBackend.__new__(OVRTXBackend)
     renderer.scene = renderer.backend
     from isaaclab_ov.stage import OvstageBackend
@@ -158,9 +158,11 @@ def _camera_scope_exists(renderer: OVRTXRenderer, render_scope_name: str, use_ov
     return any(path.startswith(scope) for path in renderer.backend.renderer.query_prims())
 
 
-def _make_mocked_scene_renderer(monkeypatch, use_ovstage: bool, clone_env_paths: list[str]) -> OVRTXRenderer:
+def _make_mocked_scene_renderer(
+    monkeypatch, use_ovstage: bool, clone_env_paths: list[str], *, cfg: OVRTXRendererCfg | None = None
+) -> OVRTXRenderer:
     """Return a renderer whose scene and backend are mocks, so render data can be created without OVRTX."""
-    renderer = _make_ovrtx_renderer_without_backend()
+    renderer = _make_ovrtx_renderer_without_backend(cfg)
     renderer._initialized_scene = True
     renderer._device = "cpu"
     renderer.scene.clone_env_paths = clone_env_paths
@@ -1276,6 +1278,27 @@ def test_ovrtx_renderer_rejects_a_wrong_render_product_cap_at_construction(monke
     monkeypatch.setenv(env_var, "half")
     with pytest.raises(ValueError, match=f"{env_var}.*'half'"):
         _make_ovrtx_renderer_without_backend()
+
+
+@pytest.mark.parametrize("limit", [0, -1, 2.5], ids=["zero", "negative", "non-integer"])
+def test_ovrtx_renderer_rejects_an_invalid_initial_render_product_limit(limit):
+    """Reject invalid automatic layout limits before constructing a native backend."""
+    cfg = OVRTXRendererCfg(initial_max_envs_per_render_product=limit)
+    with pytest.raises(ValueError, match="initial_max_envs_per_render_product must be a positive integer"):
+        OVRTXRenderer(cfg, sim=SimulationContext.instance())
+
+
+@pytest.mark.parametrize("override, sizes", [("4", [4, 1]), ("all", [5])])
+def test_ovrtx_explicit_layout_overrides_the_initial_render_product_limit(monkeypatch, override, sizes):
+    """An explicit environment override determines the registered layout for the camera."""
+    monkeypatch.setenv(_MAX_CAMERAS_PER_RENDER_PRODUCT_ENV, override)
+    env_paths = [f"/World/envs/env_{index}" for index in range(5)]
+    camera_paths = tuple(f"{path}/Camera" for path in env_paths)
+    cfg = OVRTXRendererCfg(initial_max_envs_per_render_product=2)
+    renderer = _make_mocked_scene_renderer(monkeypatch, False, env_paths, cfg=cfg)
+    spec = CameraRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 5, camera_paths, 5)
+    data = _register_camera(renderer, spec)
+    assert [product.num_envs for product in data.products] == sizes
 
 
 _FAILED_FRAME = (
@@ -2952,15 +2975,17 @@ def test_ovrtx_process_frame_writes_each_render_product_into_its_environment_ran
 
     num_envs, untouched = 5, 255
     camera_paths = [f"/World/envs/env_{i}/cam" for i in range(num_envs)]
-    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage, [f"/World/envs/env_{i}" for i in range(num_envs)])
-    renderer.cfg.colorize_semantic_segmentation = False
+    monkeypatch.delenv(_MAX_CAMERAS_PER_RENDER_PRODUCT_ENV, raising=False)
+    renderer_cfg = OVRTXRendererCfg(colorize_semantic_segmentation=False, initial_max_envs_per_render_product=3)
+    renderer = _make_mocked_scene_renderer(
+        monkeypatch, use_ovstage, [f"/World/envs/env_{i}" for i in range(num_envs)], cfg=renderer_cfg
+    )
     renderer.scene.paths.intern_path.side_effect = lambda path: types.SimpleNamespace(raw_id=camera_paths.index(path))
     renderer.scene.paths.intern_token.side_effect = lambda token: types.SimpleNamespace(
         raw_id=int(token.removeprefix("env_"))
     )
     monkeypatch.setattr(renderer, "_map_render_var_to_dlpack", contextlib.nullcontext)
 
-    renderer._max_cameras_per_render_product = 3
     cfg = _make_camera_cfg(["rgba", "depth", "semantic_segmentation"])
     render_data = _register_camera(renderer, CameraRenderSpec(cfg, "cpu", num_envs, tuple(camera_paths), num_envs))
     paths = render_data.render_product_paths
