@@ -199,11 +199,10 @@ class ContactSensor(BaseContactSensor):
             RuntimeError: If an outer CUDA graph capture is active. The PhysX tensor reads
                 cannot be graph-captured, so the sensor must be updated outside the capture.
         """
+        # History and forced updates can consume the forces inside super().update().
+        if self._is_initialized and dt > 0.0:
+            self._fetch_physx_buffers()
         super().update(dt, force_recompute=force_recompute)
-        # Skip the fetch if the base class already refreshed the buffers on this step, which it
-        # does when the sensor carries a history buffer.
-        if self._is_initialized and self._data_dirty:
-            self._fetch_physx_buffers(include_pose=False)
 
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
         # resolve env_ids to warp array
@@ -426,8 +425,11 @@ class ContactSensor(BaseContactSensor):
 
         # Convert env_mask to warp array
         env_mask = self._resolve_indices_and_mask(None, env_mask)
-        # Refresh the PhysX contact data (not graph-capturable)
-        self._fetch_physx_buffers()
+        # Contact buffers were sampled by update(). Poses are needed only when publishing.
+        if self.cfg.track_pose:
+            self._backend_manager.update_kinematics()
+            poses = self.body_physx_view.get_transforms()
+            self._poses_flat = self._checked_view(poses, self._poses_flat, wp.transformf)
         # _compute reads the stable outdated-environment mask from this attribute.
         self._env_mask = env_mask
 
@@ -481,7 +483,7 @@ class ContactSensor(BaseContactSensor):
             )
         return view
 
-    def _fetch_physx_buffers(self, include_pose: bool = True) -> None:
+    def _fetch_physx_buffers(self) -> None:
         """Refreshes the contact data from PhysX and lazily builds the warp views over it.
 
         The PhysX tensor getters allocate their output buffers once and refresh them in place on
@@ -490,11 +492,6 @@ class ContactSensor(BaseContactSensor):
         detailed filtered friction; there, ``get_friction_data`` refreshes the same count and
         start-index buffers as ``get_contact_data``, so the contact-point counts are staged into
         sensor-owned copies before the friction read overwrites them.
-
-        Args:
-            include_pose: Whether to also read the body poses when ``track_pose`` is enabled.
-                The per-step refresh in :meth:`update` skips them since only the contact
-                buffers carry the contact-loss transient. Defaults to True.
 
         Raises:
             RuntimeError: If an outer CUDA graph capture is active. The PhysX tensor reads
@@ -526,12 +523,6 @@ class ContactSensor(BaseContactSensor):
             else:
                 normal_matrix = self.contact_view.get_contact_force_matrix(dt=self._sim_physics_dt)
             self._normal_force_matrix_flat = self._checked_view(normal_matrix, self._normal_force_matrix_flat, wp.vec3f)
-
-        # PhysX returns (B*N, 7) float32 -> viewed as (B*N,) transformf, body-major
-        if self.cfg.track_pose and include_pose:
-            self._backend_manager.update_kinematics()
-            poses = self.body_physx_view.get_transforms()
-            self._poses_flat = self._checked_view(poses, self._poses_flat, wp.transformf)
 
         # points: (total_contacts, 3) float32 -> viewed as (total_contacts,) vec3f
         if self.cfg.track_contact_points:

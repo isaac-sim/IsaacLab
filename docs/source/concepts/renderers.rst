@@ -424,6 +424,22 @@ rendering, then read each camera's output. An empty sequence performs no renderi
 The default ``render_batch()`` implementation calls ``render()`` for each entry. OVRTX steps all
 registered render products together and publishes the requested cameras' observations.
 
+Sensor simulation, completed measurements, and data reads have different schedules. Physics time is
+the authoritative reference. A scanning lidar needs intermediate scene samples even when nobody reads
+its data: at 50 Hz physics and 10 Hz scans, it samples every 20 ms and completes a scan every 100 ms.
+Reading at 100 ms retrieves that scan rather than simulating the whole interval from its final pose.
+
+After each physics tick, ``scene.update(dt)`` calls ``sensor.update(dt)``. An OVRTX lidar uses this
+call to sample its engine unless another sensor already sampled it at the same physics tick.
+Each timed submission includes all products on the engine and retains completed lidar scans.
+A camera sharing the engine can reuse the image produced by a lidar sample at the same tick.
+A reset, explicit camera pose change, or scene write through Isaac Lab invalidates that image.
+Camera-only engines capture on demand and derive elapsed time from
+:meth:`~isaaclab.sim.SimulationContext.get_physics_step_count`.
+
+Custom loops must update the scene after every physics step, even if no sensor data is read.
+A single update after several steps cannot recover intermediate poses.
+
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera
 batch implementation prepares the remaining due captures for submission.

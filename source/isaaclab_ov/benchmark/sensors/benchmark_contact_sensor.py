@@ -96,7 +96,7 @@ def main() -> None:
             step=sim.step,
             update=lambda: sensor.update(sim_dt, force_recompute=True),
             synchronize=synchronize_device,
-            native_read=lambda: sensor._fetch_ovphysx_buffers(include_pose=False),
+            native_read=sensor._fetch_ovphysx_buffers,
         )
 
         net_forces = sensor.data.net_normal_forces_w.torch
