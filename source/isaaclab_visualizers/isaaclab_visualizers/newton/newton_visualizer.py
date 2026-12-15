@@ -820,6 +820,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         self._last_present_time = -math.inf
         self._last_render_step = -1
         self._last_render_generation = -1
+        self._presented_capture_count = -1
         self._borrowing_view = False
         self._pending_mesh_submissions: dict[str, dict[str, Any]] = {}
         self._camera_keys_enabled = True
@@ -1885,6 +1886,8 @@ class NewtonVisualizerBase(BaseVisualizer):
                 view.invalidate()
             self._last_render_generation = generation
             composite = view.read(self._sim.get_physics_step_count())
+            if view.camera is not None:
+                self._presented_capture_count = view.camera._capture_count
         if composite is not None:
             self._viewer.log_image("Streaming View", composite, fullscreen=True)
 
@@ -2238,10 +2241,11 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
 
     def _refresh_live_rtx_view(self) -> None:
         """Render this window's OVRTX viewer camera for each presented frame; the scene owns every other sensor."""
-        if not self.rtx_rendering or self._viewer.is_paused():
+        if not self.rtx_rendering or self._viewer.is_paused() or self.is_training_paused():
             return
         view = self.current_image_view
-        view.camera._invalidate_buffers()
+        if view.camera._capture_count == self._presented_capture_count:  # the scene did not capture it since
+            view.camera._invalidate_buffers()
         view.invalidate()
 
     def _refresh_paused_rtx_view(self, arrows_changed: bool) -> None:
