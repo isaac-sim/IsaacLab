@@ -37,10 +37,11 @@ class KaminoSolver(NewtonSolver):
         )
 
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverKamino:
-        """Construct Kamino, sizing the collision pipeline; the FK solver requires one articulation per environment.
+        """Construct Kamino; the FK solver requires one articulation per environment.
 
         Unless :attr:`~_KaminoSolverCfgBase.use_fk_solver` chose explicitly, the FK solver is enabled for
-        loop-closing articulations.
+        loop-closing articulations. An integer or list :attr:`~_KaminoSolverCfgBase.max_contacts_per_world`
+        also sizes the collision pipeline: ``model.rigid_contact_max`` is set to the sum of the world capacities.
         """
         cfg = self.cfg
         if cfg.use_fk_solver is None:
@@ -52,8 +53,7 @@ class KaminoSolver(NewtonSolver):
         # Size the pipeline for explicit capacities; Kamino reads its per-world capacities from the config.
         capacity = cfg.max_contacts_per_world
         if capacity is not None and not isinstance(capacity, str):
-            per_world = [int(capacity)] * model.world_count if isinstance(capacity, int) else list(capacity)
-            contact_max = sum(per_world)
+            contact_max = capacity * model.world_count if isinstance(capacity, int) else sum(capacity)
             if model.rigid_contact_max is not None and model.rigid_contact_max != contact_max:
                 raise ValueError(
                     f"Kamino max_contacts_per_world requests {contact_max} contacts, but the model already"

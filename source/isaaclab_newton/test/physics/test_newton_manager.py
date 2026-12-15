@@ -226,12 +226,40 @@ def test_explicit_collision_capacity_reaches_the_solver_before_construction():
 
 
 @pytest.mark.parametrize(("capacity", "total"), [(32, 64), ([3, 5], 8)])
-def test_kamino_rejects_conflicting_contact_capacities(capacity, total):
+def test_kamino_rejects_conflicting_contact_capacities(capacity: int | list[int], total: int) -> None:
     cfg = KaminoPADMMSolverCfg(max_contacts_per_world=capacity, use_fk_solver=False)
     model = SimpleNamespace(rigid_contact_max=128, world_count=2)
 
     with pytest.raises(ValueError, match=f"requests {total} contacts.*one consistent contact capacity"):
         instantiate(cfg, model, wp.DeterministicMode.NOT_GUARANTEED)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+@pytest.mark.parametrize("integrator", ["euler", "moreau"])
+@pytest.mark.parametrize(("capacity", "expected"), [(4, [4, 4]), ([3, 5], [3, 5])])
+def test_kamino_sizes_the_pipeline_and_each_world(
+    device: str, integrator: str, capacity: int | list[int], expected: list[int]
+) -> None:
+    """Explicit capacities size the collision pipeline and give each Kamino world its own capacity."""
+    cfg = NewtonCfg(
+        solver_cfg=KaminoPADMMSolverCfg(integrator=integrator, max_contacts_per_world=capacity, use_fk_solver=False),
+        use_cuda_graph=False,
+    )
+    builder = create_builder(cfg)
+    builder.add_ground_plane()
+    for _ in expected:
+        builder.begin_world()
+        body = builder.add_body(xform=wp.transform(wp.vec3(0.0, 0.0, 0.1), wp.quat_identity()), mass=1.0)
+        builder.add_shape_box(body=body, hx=0.1, hy=0.1, hz=0.1)
+        builder.end_world()
+
+    backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device=device), builder, dt=0.01)
+    backend.init_solver()
+
+    # Moreau's pipeline is owned by Kamino instead of the backend.
+    pipeline = backend.solver.collision_pipeline if integrator == "moreau" else backend.collision_pipeline
+    assert pipeline.rigid_contact_max == sum(expected)
+    assert backend.solver.world_contact_capacity == expected
 
 
 def test_all_shapes_sdf_config_validates_after_update():
