@@ -82,6 +82,8 @@ class KitVisualizer(BaseVisualizer):
         # PointInstancer prim path -> (had authored invisibleIds, previous value) for partial viz restore.
         self._point_instancer_invisible_ids_backup: dict[str, tuple[bool, object]] = {}
         self._runtime_headless = bool(cfg.headless)
+        # Kit XR advances only on app.update(), so an XR session pumps the app even when headless.
+        self._xr_enabled = bool(settings.get("/isaaclab/xr/enabled"))
         # USD path for the viewport's active camera, refreshed after setup (used by CI/tests).
         self._controlled_camera_path = _DEFAULT_VIEWPORT_CAMERA_PATH
         # Lazy Replicator render product + annotator for render_rgb_array().
@@ -194,9 +196,9 @@ class KitVisualizer(BaseVisualizer):
         self._app_pumped_this_step = False
         self._sim_time += dt
 
-        # Headless mode: skip the app update and camera panel refresh; rendering is
+        # Headless mode without XR: skip the app update and camera panel refresh; rendering is
         # triggered on demand by render_rgb_array() / render_tiled_rgb_array().
-        if self._runtime_headless:
+        if not self.pumps_app_update():
             return
         provider = self._sim.get_scene_data_provider()
         rendered = self._fabric.update_transforms(provider)
@@ -455,8 +457,8 @@ class KitVisualizer(BaseVisualizer):
                 self.kit_manager_visualizers[source.manager_name] = DirectScalarLiveVisualizer(source)
 
     def pumps_app_update(self) -> bool:
-        """Headless Kit updates on capture; only a windowed step updates the app."""
-        return not self._runtime_headless
+        """Windowed and XR steps update the app; headless Kit without XR updates only on capture."""
+        return not self._runtime_headless or self._xr_enabled
 
     def set_camera_view(
         self, eye: tuple[float, float, float] | list[float], target: tuple[float, float, float] | list[float]
