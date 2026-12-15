@@ -13,7 +13,10 @@ from isaaclab.utils import configclass, replace
 from isaaclab_assets.robots.galbot import GALBOT_ONE_CHARLIE_HIGH_PD_CFG
 
 from .stack_joint_pos_env_cfg import GalbotLeftArmCubeStackEnvCfg
-from .stack_visuomotor_env_cfg import GalbotLeftArmCubeStackVisuomotorEnvCfg
+from .stack_visuomotor_env_cfg import (
+    GalbotLeftArmCubeStackVisuomotorEnvCfg,
+    absolute_gripper_action,
+)
 
 
 def configure_relative_teleop(cfg: GalbotLeftArmCubeStackEnvCfg) -> None:
@@ -48,6 +51,16 @@ class IKRelGalbotLeftArmCubeStackVisuomotorEnvCfg(GalbotLeftArmCubeStackVisuomot
     def __post_init__(self) -> None:
         super().__post_init__()
         _use_left_arm_ik(self)
+
+
+@configclass
+class IKRelGalbotLeftArmAbsGripperVisuomotorEnvCfg(IKRelGalbotLeftArmCubeStackVisuomotorEnvCfg):
+    """Use relative end-effector commands with absolute finger positions in metres."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        # Leave 1 mm of travel past contact to hold the cube during transport.
+        self.actions.gripper_action = absolute_gripper_action(close_position=0.022)
 
 
 def _use_left_arm_ik(cfg: GalbotLeftArmCubeStackEnvCfg) -> None:

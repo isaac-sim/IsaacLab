@@ -182,15 +182,16 @@ class GalbotLeftArmJointPositionCubeStackVisuomotorEnvCfg(GalbotLeftArmCubeStack
         self.actions.arm_action = mdp.JointPositionActionCfg(
             asset_name="robot", joint_names=["left_arm_joint.*"], scale=1.0, use_default_offset=False
         )
-        # Enable Parallel Gripper with AbsBinaryJointPosition Control
-        self.actions.gripper_action = mdp.AbsBinaryJointPositionActionCfg(
-            asset_name="robot",
-            threshold=0.030,
-            joint_names=["left_gripper_.*_joint"],
-            open_command_expr={"left_gripper_.*_joint": 0.035},
-            close_command_expr={"left_gripper_.*_joint": 0.023},
-            # real gripper close data is 0.0235, close to it to meet data distribution,
-            # but smaller to ensure robust grasping.
-            # during VLA inference, we set the close command to '0.023' since the VLA
-            # has never seen the gripper fully closed.
-        )
+        # Keep the close target near the 0.0235 m positions in the joint policy data.
+        self.actions.gripper_action = absolute_gripper_action(close_position=0.023)
+
+
+def absolute_gripper_action(close_position: float) -> mdp.AbsBinaryJointPositionActionCfg:
+    """Map measured finger positions in metres to parallel gripper commands."""
+    return mdp.AbsBinaryJointPositionActionCfg(
+        asset_name="robot",
+        threshold=0.030,
+        joint_names=["left_gripper_.*_joint"],
+        open_command_expr={"left_gripper_.*_joint": 0.035},
+        close_command_expr={"left_gripper_.*_joint": close_position},
+    )

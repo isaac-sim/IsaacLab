@@ -605,7 +605,8 @@ Convert recordings to LeRobot format
 
 Put only the SDG recordings in the input directory. The converter skips episodes with very
 little object movement. It uses ``imageio-ffmpeg`` to encode H.264 video. Provide one RGB frame
-per recorded state, with even dimensions and the same resolution across all episodes.
+per recorded state at the same resolution across episodes. Odd image dimensions are padded by
+repeating the final row or column. Allow disk space to stage the entire export.
 
 .. code:: bash
 

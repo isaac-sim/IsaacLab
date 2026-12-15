@@ -295,6 +295,12 @@ yet.
      - Both
      - None yet
      - Same retargeting pipeline as ``IsaacContrib-PickPlace-GR1T2-Abs`` (different task scene).
+   * - ``IsaacContrib-PickPlace-G1-InspireFTP-Abs``
+     - Hand tracking
+     - Both
+     - None yet
+     - **Arms:** left/right hand wrist pose drives each end-effector.
+       **Hands:** full 26-joint hand tracking retargeted to 12 DOF per Inspire hand via ``DexHandRetargeter``.
    * - ``IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs``
      - Controllers
      - Both

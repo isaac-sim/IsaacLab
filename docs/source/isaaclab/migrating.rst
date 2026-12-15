@@ -3659,10 +3659,12 @@ Isaac Sim and Kit have been removed. ``isaaclab_isaacsim`` stays installed as an
 * G1 steering-wheel data generation and simulation rollout (``generate_data.py`` and ``gr00t/rollout_policy.py``)
 * The ``run_surface_gripper.py`` tutorial; :doc:`/source/how-to/run_surface_gripper` shows the Newton surface
   gripper
-* The ``check_instanceable.py`` tool
 
 Several tasks and tools remain available without Kit.
 
+* ``scripts/tools/check_instanceable.py`` measures clone and setup times using OVPhysX.
+* ``IsaacContrib-PickPlace-G1-InspireFTP-Abs`` uses OVPhysX at 240 Hz with the same 20 Hz control rate.
+  Its Pink action derives a temporary kinematics model from the robot USD at initialization.
 * For existing G1 steering-wheel recordings, keep using the :ref:`navigation plotter, LeRobot converter
   and GR00T policy tools <finetune-groot-n15-for-locomanipulation>`.
 * For AgiBot placement on OVPhysX, use ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel`` for the toy
@@ -3673,6 +3675,10 @@ Several tasks and tools remain available without Kit.
   ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel``. These tasks use relative pose commands and
   differential IK. Update the task ID and check the action mapping before replaying RMPflow demonstrations.
   The right-arm task uses Newton surface grippers.
+* For a Galbot policy that sends an absolute finger position with a relative wrist command, use
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel-Abs-Gripper``.
+  Values above 0.030 m open the gripper. Smaller values and the threshold itself close it.
+  The IK task commands 0.022 m on closure to maintain contact during transport.
 * The H2 Sharpa tasks ``IsaacContrib-Pick-And-Place-Apple-H2-Sharpa`` and ``IsaacContrib-Pack-AGX-Orin-H2-Sharpa``
   keep their IDs, including the ``-Eval`` variants. They use OVPhysX for physics and OVRTX for the cameras.
 * ``scripts/tools/convert_mesh.py`` and ``scripts/tools/convert_instanceable.py`` still work without Kit.
