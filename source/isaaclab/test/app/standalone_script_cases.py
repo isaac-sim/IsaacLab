@@ -318,6 +318,13 @@ OVERRIDES = {
         fixed_physics_backend="newton_vbd",
         visualizers=(None, "newton"),
     ),
+    "examples/sensors/tacsl_sensor.py": ScriptOverride(
+        # Run past step 20, where the example starts twisting the nut, with both tactile outputs.
+        args=("--max_steps", "40", "--use_tactile_rgb", "--use_tactile_ff"),
+        fixed_physics_backend="ovphysx",
+        visualizers=(None, "newton"),
+        required_modules=("isaaclab_contrib",),
+    ),
     "examples/sensors/cameras.py": ScriptOverride(args=("--num_envs", "1"), startup_timeout=900.0),
     "examples/sensors/multi_mesh_raycaster.py": ScriptOverride(
         args=("--flat_ground",),
