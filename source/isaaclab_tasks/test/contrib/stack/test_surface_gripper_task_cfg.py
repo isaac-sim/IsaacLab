@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import pytest
+from isaaclab_newton.physics import NewtonCfg
 
 from isaaclab.utils import validate
 
