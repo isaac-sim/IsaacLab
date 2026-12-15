@@ -117,23 +117,29 @@ For a delay buffer with no recorded sample after initialization or reset, the cu
 without recording it. Once recording starts, delays exceeding the available history return the oldest
 sample. Partial resets invalidate only the selected environments' histories.
 
-**One delay per sensor packet**
+Sharing a delay across values
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Separate terms sample their lags independently, even with identical delay settings.
-If a single encoder packet contains both wheel velocities, return both values from one term
-so that a delayed observation cannot mix readings from different packets.
+Each term samples its own lag, even when the delay settings match. Values that must stay the same age,
+such as joint positions and velocities measured together, belong in one term:
 
 .. code-block:: python
 
+    import torch
+
     from isaaclab.envs import mdp
-    from isaaclab.managers import ObservationTermCfg
+    from isaaclab.managers import ObservationTermCfg, SceneEntityCfg
 
-    # The robot has two joints, ordered left wheel then right wheel.
-    wheels = ObservationTermCfg(func=mdp.joint_vel, delay_min_lag=0, delay_max_lag=2)
 
-With group concatenation disabled (``concatenate_terms=False``), split the delayed term downstream
-with ``left, right = observations["policy"]["wheels"].unbind(dim=-1)``.
-Keep any recorder-specific mapping in the task.
+    def joint_pos_vel(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
+        return torch.cat((mdp.joint_pos_rel(env, asset_cfg), mdp.joint_vel_rel(env, asset_cfg)), dim=-1)
+
+
+    joint_state = ObservationTermCfg(func=joint_pos_vel, delay_max_lag=2)
+
+Processing can still differ per value within the term: ``scale`` accepts a tuple, and noise parameters accept
+tensors. To use the values separately, split the term's output, for example
+``pos, vel = obs["policy"]["joint_state"].chunk(2, dim=-1)`` with ``concatenate_terms=False`` and no history.
 
 Observation outputs are independent snapshots: later simulation steps, processor updates, and resets
 do not overwrite previously returned tensors. The manager automatically copies borrowed storage before
