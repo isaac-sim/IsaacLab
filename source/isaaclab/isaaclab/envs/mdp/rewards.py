@@ -277,7 +277,7 @@ def joint_pos_target_l1(env: ManagerBasedRLEnv, target: float, asset_cfg: SceneE
 
 
 def joint_pos_target_l2(env: ManagerBasedRLEnv, target: float, asset_cfg: SceneEntityCfg) -> torch.Tensor:
-    """Penalize joint positions that deviate from a target value using an L2 squared kernel.
+    """Penalize joint positions that deviate from ``target`` [rad] using an L2 squared kernel.
 
     Each deviation from ``target`` is wrapped to ``[-pi, pi]``, so that a joint that turned a full revolution, or
     crossed pi next to a target near pi, is penalized by its angular distance to the target.

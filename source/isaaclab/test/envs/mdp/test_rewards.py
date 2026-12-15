@@ -17,29 +17,16 @@ from isaaclab.managers import SceneEntityCfg
 pytestmark = pytest.mark.unit
 
 
-def _env_with_joint_pos(joint_pos: torch.Tensor) -> SimpleNamespace:
-    robot = SimpleNamespace(data=SimpleNamespace(joint_pos=SimpleNamespace(torch=joint_pos)))
-    return SimpleNamespace(scene={"robot": robot})
-
-
 def test_joint_pos_target_l2_wraps_the_deviation_from_the_target() -> None:
-    """A joint is penalized by its angular distance to the target, also across pi and after full revolutions."""
-    # Per environment, with target 3 rad: 0.2 rad past the target across pi, 0.28 rad past it across -pi,
-    # a full revolution past it, and 0.5 rad short of it without crossing pi.
-    joint_pos = torch.tensor([[3.2], [-3.0], [3.0 + 2.0 * math.pi], [2.5]])
-    env = _env_with_joint_pos(joint_pos)
+    """Each selected joint adds its squared angular distance to the target, also across pi and after a turn."""
+    # Target 3 rad, joints 0 and 2 selected, joint 1 (3 rad away) not selected. Environment 0: 0.2 rad past the
+    # target across pi, and a full revolution plus 0.1 rad past it. Environment 1: 0.28 rad past it across -pi,
+    # and 0.5 rad short of it without crossing pi.
+    joint_pos = torch.tensor([[3.2, 0.0, 3.0 + 2.0 * math.pi + 0.1], [-3.0, 0.0, 2.5]])
+    robot = SimpleNamespace(data=SimpleNamespace(joint_pos=SimpleNamespace(torch=joint_pos)))
+    env = SimpleNamespace(scene={"robot": robot})
 
-    result = joint_pos_target_l2(env, target=3.0, asset_cfg=SceneEntityCfg("robot", joint_ids=[0]))
+    result = joint_pos_target_l2(env, target=3.0, asset_cfg=SceneEntityCfg("robot", joint_ids=[0, 2]))
 
-    expected = torch.tensor([0.2, 2.0 * math.pi - 6.0, 0.0, 0.5]).square()
+    expected = torch.tensor([0.2**2 + 0.1**2, (2.0 * math.pi - 6.0) ** 2 + 0.5**2])
     torch.testing.assert_close(result, expected, atol=1e-5, rtol=1e-4)
-
-
-def test_joint_pos_target_l2_sums_the_selected_joints() -> None:
-    """With a zero target, the penalty is the sum of the squared wrapped positions of the selected joints."""
-    joint_pos = torch.tensor([[0.5, -1.0, 2.0 * math.pi + 0.25]])
-    env = _env_with_joint_pos(joint_pos)
-
-    result = joint_pos_target_l2(env, target=0.0, asset_cfg=SceneEntityCfg("robot", joint_ids=[0, 2]))
-
-    torch.testing.assert_close(result, torch.tensor([0.5**2 + 0.25**2]), atol=1e-5, rtol=1e-4)
