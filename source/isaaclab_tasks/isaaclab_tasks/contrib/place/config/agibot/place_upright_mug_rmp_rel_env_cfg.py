@@ -8,7 +8,14 @@ import os
 from isaaclab.controllers.config.rmp_flow import AGIBOT_LEFT_ARM_RMPFLOW_CFG
 from isaaclab.envs.mdp.actions.rmpflow_actions_cfg import RMPFlowActionCfg
 
-from .place_upright_mug_env_cfg import AgibotPlaceUprightMugEnvCfg
+# Keep configuration imports from the original task module working.
+from .place_toy2box_env_cfg import ActionsCfg  # noqa: F401
+from .place_upright_mug_env_cfg import (  # noqa: F401
+    AgibotPlaceUprightMugEnvCfg,
+    EventCfgPlaceUprightMug,
+    ObservationsCfg,
+    TerminationsCfg,
+)
 
 
 class RmpFlowAgibotPlaceUprightMugEnvCfg(AgibotPlaceUprightMugEnvCfg):

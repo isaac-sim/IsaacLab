@@ -31,7 +31,7 @@ gym.register(
 )
 
 ##
-# Agibot Left Arm: place upright mug task, with RmpFlow
+# AgiBot left arm: upright mug placement with RMPFlow or relative IK
 ##
 gym.register(
     id="IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow",

@@ -22,9 +22,10 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.contrib.place import mdp as place_mdp
-from isaaclab_tasks.contrib.place.config.agibot.place_toy2box_env_cfg import PlaceToy2BoxEnvCfg
 from isaaclab_tasks.contrib.stack import mdp
 from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
+
+from .place_toy2box_env_cfg import PlaceToy2BoxEnvCfg
 
 ##
 # Pre-defined configs

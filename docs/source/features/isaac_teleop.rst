@@ -279,8 +279,8 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
 
 .. note::
 
-   Differential IK leaves joint targets unbounded by default. The Galbot relative IK tasks and the AgiBot toy
-   placement IK task enable joint-limit avoidance and keep commanded positions inside the joint limits.
+   Differential IK leaves joint targets unbounded by default. The Galbot relative IK tasks and the AgiBot toy and mug
+   placement IK tasks enable joint-limit avoidance and keep commanded positions inside the joint limits.
    Actual joint positions can still deviate from these targets while the drives track them.
    RMPFlow enforces limits while solving IK and can stop the arm at an unreachable target.
 
