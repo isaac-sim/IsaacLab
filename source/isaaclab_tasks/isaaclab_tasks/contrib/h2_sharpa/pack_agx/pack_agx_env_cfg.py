@@ -51,9 +51,6 @@ YAW_RANGE = math.radians(float(os.environ.get("PACK_AGX_YAW_RANGE_DEG", "10")))
 class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
     """Independent H2 scene for packing an AGX Orin."""
 
-    # Keep the replicated room and lights used for Pack AGX checkpoint playback.
-    background = None
-
     table = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Table",
         spawn=sim_utils.UsdFileCfg(
