@@ -496,7 +496,7 @@ def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo, solver):
 
 
 def test_build_cases_excludes_kit_and_keeps_standalone_converters():
-    """The launch matrix must contain no Kit PhysX cases yet keep a headless Newton launch of each asset converter.
+    """The launch matrix must contain no Kit PhysX cases yet keep a headless standalone launch of each asset converter.
 
     The converters declare no ``--physics`` choices, so without a standalone backend they would be labeled
     Kit PhysX and drop out. The ``all`` scope keeps this independent of the environment-selected slice.
@@ -508,7 +508,12 @@ def test_build_cases_excludes_kit_and_keeps_standalone_converters():
         for case in cases
         if case.spec.path in script_cases.EXTRA_SCRIPTS and case.visualizer is None
     }
-    assert headless_converters == dict.fromkeys(script_cases.EXTRA_SCRIPTS, "newton_mjwarp")
+    tools = script_cases.ROOT / "scripts" / "tools"
+    assert headless_converters == {
+        tools / "convert_urdf.py": "newton_mjwarp",
+        tools / "convert_mjcf.py": "newton_mjwarp",
+        tools / "convert_mesh.py": "ovphysx",
+    }
 
 
 def test_script_scope_selects_matching_scripts_and_rejects_empty_selection():
