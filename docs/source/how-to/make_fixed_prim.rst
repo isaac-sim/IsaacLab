@@ -113,7 +113,10 @@ and instancing layout. ``fix_root_link`` is consumed on this path regardless of 
    ``Body`` the link the articulation is meant to be rooted at. Newton finds the root link from the joint directions,
    as the body that is no joint's ``body1``, and reads the schema only to group the bodies into an articulation. The
    PhysX parser roots the articulation at the body or world joint that carries the schema, else at the link jointed
-   to the world, else at the center of the joint graph.
+   to the world, else at the center of the joint graph. PhysX and OVPhysX check the root joints when they create the
+   articulation: by default, a layout they load differently from Newton loads as authored and logs a warning; with
+   :attr:`~isaaclab.assets.ArticulationCfg.strict_root_matching`, they change the stage to load it as Newton does
+   where they can, and raise an error otherwise.
 
    .. list-table::
       :header-rows: 1
@@ -134,20 +137,21 @@ and instancing layout. ``fix_root_link`` is consumed on this path regardless of 
         - The backends can pick different root links, see below.
       * - 4. Schema on ``Body``, a fixed joint from the world to ``Body``
         - Fixed
-        - The PhysX parser would keep the base floating and simulate the fixed joint outside the articulation, so
-          PhysX and OVPhysX move the schema onto the joint when they create the articulation (layout 5), and fix
-          the base as Newton does. Inside a USD instance, which cannot be edited, they raise an error instead.
+        - The PhysX parser keeps the base floating and simulates the fixed joint outside the articulation, while
+          Newton fixes the base. With strict matching, PhysX and OVPhysX move the schema onto the joint (layout 5)
+          and fix the base as Newton does; inside a USD instance, which cannot be edited, they raise an error.
       * - 5. Schema on the fixed joint from the world to ``Body``
         - Fixed
         - Both backends root the articulation at the joint.
       * - 6. A revolute, prismatic or other joint with DoFs from the world to ``Body``
         - Neither
-        - Newton simulates the root joint as a regular joint. A PhysX articulation cannot keep its DoFs, so PhysX and
-          OVPhysX raise an error. Fix a base body to the world and connect ``Body`` to it through that joint, as Isaac
-          Lab's cartpole does with its rail.
+        - Newton simulates the root joint as a regular joint. A PhysX articulation cannot keep its DoFs: the PhysX
+          parser drops them, or, with the schema on ``Body``, keeps the base floating and the joint outside the
+          articulation. To load it on every backend, fix a base body to the world and connect ``Body`` to it through
+          that joint, as Isaac Lab's cartpole does with its rail.
 
-   In layouts 2, 4 and 5, the fixed joint's frame on the ``Body`` side must be the identity; PhysX and OVPhysX raise an
-   error otherwise. Move the offset into the joint's world-side frame and author ``Body`` at that frame: PhysX
+   In layouts 2, 4 and 5, the fixed joint's frame on the ``Body`` side must be the identity for the backends to agree
+   on the root. Move the offset into the joint's world-side frame and author ``Body`` at that frame: PhysX
    keeps ``Body`` where it is authored, while Newton places it at the frame, unless the world side names no prim and
    the frame is the identity, in which case Newton too keeps ``Body`` where it is authored. In layout 5, setting
    :attr:`~isaaclab.sim.spawners.from_files.UsdFileCfg.fix_root_link` to False is not supported: it logs a warning

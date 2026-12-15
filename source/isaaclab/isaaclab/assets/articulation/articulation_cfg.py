@@ -55,6 +55,16 @@ class ArticulationCfg(AssetBaseCfg):
     The path must start with a slash (`/`).
     """
 
+    strict_root_matching: bool = False
+    """Whether PhysX and OVPhysX must load the root joints as Newton does. Defaults to False.
+
+    PhysX loads some root joints differently from Newton: one with degrees of freedom, one with a frame on the
+    articulation side, one attached to a kinematic or disabled body, and a fixed one whose base carries the
+    articulation root schema, where PhysX keeps the base floating and holds it with the joint. With False, these load
+    as authored and a warning names each difference. With True, the root schema on such a base moves onto its fixed
+    joint, so the base is fixed as on Newton, and any other difference raises. Newton ignores this setting.
+    """
+
     init_state: InitialStateCfg = InitialStateCfg()
     """Initial state of the articulated object. Defaults to identity pose with zero velocity and zero joint state."""
 

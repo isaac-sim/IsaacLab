@@ -841,7 +841,8 @@ def _author_world_jointed_robot(usd_path: str) -> None:
 def test_fixed_root_is_the_root_joint_mount(device: str, tmp_path: Path) -> None:
     """A fixed root reads and writes its root joint's world mount, also as its center of mass, and ignores velocity.
 
-    The root schema on the base moves onto the joint on creation, so OVPhysX fixes the base as Newton does.
+    With strict root matching, the root schema on the base moves onto the joint on creation, so OVPhysX fixes the
+    base as Newton does.
     """
     usd_path = str(tmp_path / "world_jointed.usda")
     _author_world_jointed_robot(usd_path)
@@ -849,7 +850,10 @@ def test_fixed_root_is_the_root_joint_mount(device: str, tmp_path: Path) -> None
     with build_simulation_context(device=device, sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
         robot = Articulation(
             ArticulationCfg(
-                prim_path="/World/Robot", spawn=sim_utils.UsdFileCfg(usd_path=usd_path), actuators=_implicit()
+                prim_path="/World/Robot",
+                spawn=sim_utils.UsdFileCfg(usd_path=usd_path),
+                actuators=_implicit(),
+                strict_root_matching=True,
             ),
             sim,
         )

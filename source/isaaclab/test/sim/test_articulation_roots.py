@@ -61,8 +61,8 @@ def _author_robot(
     return stage
 
 
-def _check(stage: Usd.Stage) -> None:
-    normalize_physx_articulation_roots(stage.GetPrimAtPath("/World/Robot"))
+def _check(stage: Usd.Stage, strict: bool = True) -> None:
+    normalize_physx_articulation_roots(stage.GetPrimAtPath("/World/Robot"), strict=strict)
 
 
 @pytest.mark.parametrize(
@@ -94,21 +94,30 @@ def test_physx_check_rejects_a_frame_on_the_articulation_side():
         _check(stage)
 
 
-@pytest.mark.parametrize("rail_kind", ["kinematic", "disabled"])
-def test_physx_check_treats_a_kinematic_or_disabled_body_as_the_world(rail_kind: str):
-    """PhysX treats a kinematic or disabled body as the world, so a joint from one is a root joint."""
-    stage = _author_robot("prismatic", "ancestor")
+def _attach_to_rail(stage: Usd.Stage, rail_kind: str = "simulated") -> None:
+    """Attach the root joint to a rail body: ``"simulated"``, ``"kinematic"`` or ``"disabled"``."""
     rail = UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, "/World/Robot/rail").GetPrim())
     UsdPhysics.Joint(stage.GetPrimAtPath("/World/Robot/root_joint")).GetBody0Rel().SetTargets(["/World/Robot/rail"])
-    # from a simulated body, the slider is an articulation joint
-    _check(stage)
-
     if rail_kind == "kinematic":
         rail.CreateKinematicEnabledAttr(True)
-    else:
+    elif rail_kind == "disabled":
         rail.CreateRigidBodyEnabledAttr(False)
-    with pytest.raises(ValueError, match="'/World/Robot/root_joint' has degrees of freedom"):
+
+
+@pytest.mark.parametrize("rail_kind", ["kinematic", "disabled"])
+def test_physx_check_rejects_a_root_joint_to_a_kinematic_or_disabled_body(rail_kind: str):
+    """PhysX treats a kinematic or disabled body as the world while Newton loads it as a body, so the joint is
+    rejected, with the root schema left on the base.
+    """
+    stage = _author_robot("fixed", "body")
+    # from a simulated body, the joint is an articulation joint
+    _attach_to_rail(stage)
+    _check(stage)
+
+    _attach_to_rail(stage, rail_kind)
+    with pytest.raises(ValueError, match="'/World/Robot/root_joint' attaches '/World/Robot/rail' on the world side"):
         _check(stage)
+    assert stage.GetPrimAtPath("/World/Robot/base").HasAPI(UsdPhysics.ArticulationRootAPI)
 
 
 @pytest.mark.parametrize(
@@ -125,6 +134,31 @@ def test_physx_check_covers_root_joints_inside_an_instance(root_joint: str, api:
     model.SetInstanceable(True)
     with pytest.raises(ValueError, match=f"'/World/Robot/model/root_joint' {error}"):
         _check(stage)
+
+
+@pytest.mark.parametrize(
+    ("layout", "problem"),
+    [
+        ("dofs", "has degrees of freedom"),
+        ("frame", "has a frame on the articulation side"),
+        ("kinematic", "attaches '/World/Robot/rail' on the world side"),
+        ("schema_on_body", "is fixed, but its body carries the articulation root schema"),
+    ],
+)
+def test_physx_check_warns_and_keeps_the_stage_without_strict_matching(caplog, layout: str, problem: str):
+    """Without strict matching, a root joint PhysX loads differently from Newton is a warning, and the stage, the
+    root schema on the base included, stays as authored.
+    """
+    stage = _author_robot("prismatic" if layout == "dofs" else "fixed", "ancestor" if layout == "dofs" else "body")
+    if layout == "frame":
+        UsdPhysics.Joint(stage.GetPrimAtPath("/World/Robot/root_joint")).CreateLocalPos1Attr(Gf.Vec3f(0.0, 0.0, 0.1))
+    elif layout == "kinematic":
+        _attach_to_rail(stage, "kinematic")
+    authored = stage.GetRootLayer().ExportToString()
+    with caplog.at_level("WARNING"):
+        _check(stage, strict=False)
+    assert f"Root joint '/World/Robot/root_joint' {problem}" in caplog.text
+    assert stage.GetRootLayer().ExportToString() == authored
 
 
 def test_physx_normalize_moves_the_root_schema_off_a_world_jointed_body():
@@ -157,7 +191,7 @@ def test_spawned_check_covers_every_variant_source():
     stage = _author_robot("fixed", "ancestor", path="/World/envs/env_0/Robot")
     _author_robot("prismatic", "ancestor", stage, path="/World/envs/env_1/Robot")
     spawn = sim_utils.MultiUsdFileCfg(usd_path=["a.usd", "b.usd"], spawn_paths=["/World/envs/env_0/Robot", None])
-    cfg = ArticulationCfg(prim_path="/World/envs/env_.*/Robot", spawn=spawn)
+    cfg = ArticulationCfg(prim_path="/World/envs/env_.*/Robot", spawn=spawn, strict_root_matching=True)
     normalize_spawned_articulation_roots(cfg, stage.GetPrimAtPath("/World/envs/env_0/Robot"), stage)
 
     cfg.spawn.spawn_paths = ["/World/envs/env_0/Robot", "/World/envs/env_1/Robot"]
@@ -169,7 +203,11 @@ def test_spawned_normalize_reaches_every_copy_outside_a_scene():
     """Outside a scene the spawner copies its prim to every matching parent before the asset normalizes it."""
     stage = _author_robot("fixed", "body", path="/World/envs/env_0/Robot")
     _author_robot("fixed", "body", stage, path="/World/envs/env_1/Robot")
-    cfg = ArticulationCfg(prim_path="/World/envs/env_.*/Robot", spawn=sim_utils.UsdFileCfg(usd_path="robot.usd"))
+    cfg = ArticulationCfg(
+        prim_path="/World/envs/env_.*/Robot",
+        spawn=sim_utils.UsdFileCfg(usd_path="robot.usd"),
+        strict_root_matching=True,
+    )
     normalize_spawned_articulation_roots(cfg, stage.GetPrimAtPath("/World/envs/env_0/Robot"), stage)
     for env in ("env_0", "env_1"):
         assert stage.GetPrimAtPath(f"/World/envs/{env}/Robot/root_joint").HasAPI(UsdPhysics.ArticulationRootAPI)

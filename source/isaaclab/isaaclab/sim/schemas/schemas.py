@@ -494,19 +494,25 @@ def normalize_spawned_articulation_roots(cfg: ArticulationCfg, prim: Usd.Prim | 
     else:  # no spawner, or a spawner outside a scene
         sources = find_matching_prims(cfg.prim_path, stage=stage)
     for source in sources:
-        normalize_physx_articulation_roots(source)
+        normalize_physx_articulation_roots(source, strict=cfg.strict_root_matching)
 
 
-def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
-    """Make the PhysX parser load the asset's root joints as Isaac Lab defines them, or raise if it cannot.
+def normalize_physx_articulation_roots(asset_prim: Usd.Prim, strict: bool = False) -> None:
+    """Check that the PhysX parser loads the asset's root joints as Newton does.
 
     A root joint is an enabled joint, not excluded from articulations, that links an enabled, non-kinematic rigid
     body on exactly one side: the PhysX parser treats any other side as the world. Joints inside USD instances count
-    too. A fixed root joint whose body carries the articulation root schema has the schema moved onto the joint, where
-    the parser fixes the base.
+    too. Without ``strict``, the stage stays as authored and each root joint the backends load differently is logged
+    as a warning. With it, a fixed root joint whose body carries the articulation root schema has the schema moved
+    onto the joint, where the parser fixes the base, and any other difference raises.
+
+    Args:
+        asset_prim: The asset's prim, which the check traverses.
+        strict: Whether to move the root schema onto a fixed root joint and raise on any other difference.
 
     Raises:
-        ValueError: If the PhysX parser would load a root joint differently and the stage cannot be changed to match.
+        ValueError: If ``strict`` and the PhysX parser would load a root joint differently, and the stage cannot be
+            changed to match.
     """
     # the physics package imports this module
     from ...physics import PhysicsManager  # noqa: PLC0415
@@ -550,7 +556,12 @@ def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
         has_frame = (position is not None and position.GetLength() > 1e-6) or (
             rotation is not None and abs(abs(rotation.GetReal()) - 1.0) > 1e-6
         )
-        if has_dofs:
+        if bodies[1 - side] is not None:
+            problem = (
+                f"attaches '{bodies[1 - side].GetPath()}' on the world side, a disabled or kinematic body that the"
+                " PhysX parser treats as the world while Newton loads it as a body. Attach the joint to the world"
+            )
+        elif has_dofs:
             problem = (
                 "has degrees of freedom, which a PhysX articulation cannot keep. Attach a base body to the world with"
                 " a fixed joint and connect it through this joint, as Isaac Lab's cartpole does with its rail"
@@ -562,6 +573,11 @@ def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
             )
         elif not bodies[side].HasAPI(UsdPhysics.ArticulationRootAPI):
             continue
+        elif not strict:
+            problem = (
+                "is fixed, but its body carries the articulation root schema, so the PhysX parser keeps the base"
+                " floating and holds it with the joint while Newton fixes the base. Author the schema on the joint"
+            )
         elif prim.IsInstanceProxy() or bodies[side].IsInstanceProxy():
             problem = (
                 "is inside a USD instance, so the articulation root schema on its body cannot move onto it. Author the"
@@ -571,7 +587,12 @@ def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
             # on the body, the parser keeps the base floating and the joint outside the articulation
             schemas_to_move.setdefault(bodies[side].GetPath(), (bodies[side], prim))
             continue
-        raise ValueError(f"Root joint '{prim.GetPath()}' {problem}.")
+        if strict:
+            raise ValueError(f"Root joint '{prim.GetPath()}' {problem}.")
+        logger.warning(
+            f"Root joint '{prim.GetPath()}' {problem}. It loads as authored; with"
+            " ArticulationCfg.strict_root_matching, Isaac Lab makes PhysX load it as Newton does or raises."
+        )
     for body, prim in schemas_to_move.values():
         try:
             PhysicsManager.relocate_articulation_root(

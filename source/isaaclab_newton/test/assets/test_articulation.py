@@ -799,7 +799,7 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
 
 @pytest.mark.parametrize("root_joint", [None, "fixed", "prismatic", "d6_locked", "d6_free", "d6_unlimited"])
 def test_physx_root_check_agrees_with_newton_base(tmp_path, root_joint: str | None) -> None:
-    """The PhysX root check accepts exactly the root joints Newton loads as a fixed base, or no root joint.
+    """The strict PhysX root check accepts exactly the root joints Newton loads as a fixed base, or no root joint.
 
     PhysX keeps only those two bases, so an asset both backends load has the same base on each. The check copies
     Newton's rule for which axes of a generic joint are free; a change on either side fails here.
@@ -809,7 +809,7 @@ def test_physx_root_check_agrees_with_newton_base(tmp_path, root_joint: str | No
     # an anonymous copy, so that a schema the check moves stays out of the file Newton loads
     stage = Usd.Stage.Open(Sdf.Layer.OpenAsAnonymous(usd_path))
     try:
-        normalize_physx_articulation_roots(stage.GetDefaultPrim())
+        normalize_physx_articulation_roots(stage.GetDefaultPrim(), strict=True)
         accepted = True
     except ValueError:
         accepted = False

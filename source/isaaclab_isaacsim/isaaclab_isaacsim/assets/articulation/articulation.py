@@ -59,8 +59,9 @@ class Articulation(BaseArticulation):
     An articulation is a collection of rigid bodies connected by joints. The joints can be either
     fixed or actuated. The joints can be of different types, such as revolute, prismatic, D-6, etc.
     However, the articulation class has currently been tested with revolute and prismatic joints.
-    PhysX keeps only a fixed root joint. On creation, a fixed root joint's body that carries the articulation root
-    schema has the schema moved onto the joint, and an asset whose root joint PhysX would still load differently is
+    PhysX keeps only a fixed root joint. On creation, a root joint PhysX loads differently from Newton logs a
+    warning. With :attr:`~isaaclab.assets.ArticulationCfg.strict_root_matching`, a fixed root joint's body that carries
+    the articulation root schema has the schema moved onto the joint instead, and any other such root joint is
     rejected (:func:`~isaaclab.sim.schemas.normalize_physx_articulation_roots`).
 
     For an asset to be considered an articulation, the root prim of the asset must have the
