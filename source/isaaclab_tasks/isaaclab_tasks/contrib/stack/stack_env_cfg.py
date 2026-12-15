@@ -343,22 +343,11 @@ class PhysicsCfg(PresetCfg):
 
 
 def raise_if_surface_gripper_on_newton(env_cfg) -> None:
-    """Reject Newton physics for scenes that configure a surface gripper.
-
-    Surface grippers are a PhysX/Isaac Sim feature (:class:`~isaaclab_isaacsim.assets.SurfaceGripperCfg`)
-    with no Newton equivalent. This raises an actionable error at config-validation time
-    instead of failing later during scene creation with an opaque ``isaacsim.core`` import error.
-
-    Args:
-        env_cfg: The resolved environment config to inspect.
-    """
+    """Reject Newton for the Galbot RMPflow task, which uses the Isaac Sim gripper."""
     if getattr(env_cfg.scene, "surface_gripper", None) is None:
         return
     if isinstance(env_cfg.sim.physics, NewtonCfg):
-        raise ValueError(
-            "Surface grippers are only supported by the PhysX backend; the Newton backend has no "
-            "surface-gripper implementation. Re-run this task with its default physics."
-        )
+        raise ValueError("The Galbot RMPflow suction task requires Isaac Sim PhysX. Re-run with its default physics.")
 
 
 def raise_if_surface_gripper_on_gpu(env_cfg) -> None:

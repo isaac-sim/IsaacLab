@@ -12,11 +12,14 @@ from isaaclab.test.utils import launch_test_simulation
 
 launch_test_simulation(cfg=NewtonCfg())
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 import torch
 import warp as wp
 from flaky import flaky
+from isaaclab_newton.assets.deformable_object.deformable_object_data import DeformableObjectData
 from isaaclab_newton.sim.spawners.materials import (
     NewtonDeformableBodyMaterialCfg,
     NewtonSurfaceDeformableBodyMaterialCfg,
@@ -170,7 +173,6 @@ def generate_cuboid_and_cylinder_scene(
 def sim():
     """Create Newton VBD simulation context."""
     with _newton_sim_context() as sim:
-        sim._app_control_on_stop_handle = None
         yield sim
 
 
@@ -407,7 +409,6 @@ def test_set_nodal_state_with_applied_transform():
     """
     num_cubes = 2
     with _newton_sim_context(gravity_enabled=False) as sim:
-        sim._app_control_on_stop_handle = None
         cube_object = generate_cubes_scene(sim, num_cubes=num_cubes, height=5.0)
         sim.reset()
 
@@ -464,7 +465,6 @@ def test_freefall_analytical(num_substeps, use_cuda_graph):
     expected_dz = g * sub_dt**2 * num_substeps * (num_substeps + 1) / 2
 
     with _newton_sim_context(num_substeps=num_substeps, use_cuda_graph=use_cuda_graph) as sim:
-        sim._app_control_on_stop_handle = None
         cube_object = generate_cubes_scene(sim, num_cubes=1, height=5.0)
         sim.reset()
 
@@ -602,3 +602,29 @@ def test_multiple_deformable_assets_do_not_alias(sim):
         asset.write_data_to_sim()
         np.testing.assert_array_equal(model.particle_inv_mass.numpy(), default_inv_mass)
         np.testing.assert_array_equal(model.particle_flags.numpy(), default_flags)
+
+
+@pytest.mark.parametrize("count", [17, 65, 517])
+def test_particle_mean(count):
+    """Each object includes its final partial group of particles in the mean."""
+    values = torch.arange(3 * (count + 1) * 3, dtype=torch.float32, device="cuda:0").reshape(3, count + 1, 3)
+    values[:, -1] *= -10.0
+    offsets = wp.array([1, count + 2, 2 * count + 3], dtype=wp.int32, device="cuda:0")
+    positions = wp.from_torch(values.view(-1, 3), dtype=wp.vec3)
+    velocities = wp.from_torch(-values.view(-1, 3), dtype=wp.vec3)
+    state = SimpleNamespace(particle_q=positions, particle_qd=velocities)
+    manager = SimpleNamespace(backend=SimpleNamespace(state_0=state))
+    data = DeformableObjectData(offsets, count, 3, "cuda:0", backend_manager=manager)
+
+    expected = values[:, 1:].mean(dim=1)
+    pos, vel = data.get_root_pos_vel_w()
+    torch.testing.assert_close(pos.torch, expected)
+    torch.testing.assert_close(vel.torch, -expected)
+
+    # A position-only read after a step must leave velocity available for a later paired read.
+    data.update(0.01)
+    velocities.zero_()
+    torch.testing.assert_close(data.root_pos_w.torch, expected)
+    pos, vel = data.get_root_pos_vel_w()
+    torch.testing.assert_close(pos.torch, expected)
+    torch.testing.assert_close(vel.torch, torch.zeros_like(expected))

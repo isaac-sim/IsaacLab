@@ -43,7 +43,9 @@ implementation the scene creates.
              )
 
       The example models four suction pads. Contact must be within 6 mm to acquire and
-      breaks at 25 mm. Each pad has a maximum force of 4 N.
+      breaks at 25 mm. A single cup has four pads with a default limit of 4 N each.
+      With multiple cups, each pad's limit is ``pad_force_limit`` divided by the number of cups.
+      Increasing the limit for heavier payloads also increases pad stiffness and damping.
 
    .. tab-item:: PhysX
 
@@ -186,7 +188,7 @@ To run the code and see the results, let's run the script from the terminal:
 
       .. code-block:: bash
 
-         uv run --extra isaacsim python scripts/tutorials/01_assets/run_surface_gripper.py --device cpu --viz newton
+         uv run python scripts/tutorials/01_assets/run_surface_gripper.py --device cpu --viz newton
 
 
 This command should open a stage with a ground plane, lights, and two pick-and-place robots.
@@ -211,4 +213,4 @@ through the packaged demo command. The interactive pick-and-place demo uses Isaa
       .. code-block:: bash
 
          # Spawn many pick-and-place robots and perform a pick-and-place task
-         uv run --extra isaacsim --extra teleop isaaclab demo pick-and-place --viz newton
+         uv run --extra teleop isaaclab demo pick-and-place --viz newton

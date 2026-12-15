@@ -3,6 +3,31 @@ Changelog
 
 .. towncrier release notes start
 
+3.0.3 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed ``isaaclab teleop record`` resetting the environment endlessly after a successful
+  demonstration with ``--ovxr``. The success reset now only notifies the Isaac Capture device,
+  as ``isaaclab teleop run`` does, instead of sending a reset through the control channel that
+  returned as an operator reset.
+* Restored keyboard and SpaceMouse startup control instructions for resolved device defaults,
+  including viewer focus and reset/pause behavior, without window guidance in OVXR sessions.
+
+
+3.0.2 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed ``record_demos`` raising ``FileNotFoundError`` for a ``--dataset_file`` name without a directory, such as
+  ``--dataset_file dataset.hdf5``. The dataset file handler now creates the export directory, so the dataset is
+  written to the current working directory.
+
+
 3.0.1 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~
 

@@ -393,7 +393,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                 ),
             )
 
-            benchmark.attach_bundle(bundle)
+            bundle = benchmark.attach_bundle(bundle, camera_env=env)
             benchmark.add_measurement("train", success_measurements(tracker))
 
             output_paths = benchmark.finalize()

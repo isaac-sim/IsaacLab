@@ -174,7 +174,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene):
     sim_dt = sim.get_physics_dt()
     count = 0
     step_count = 0
-    # Step while a visualizer window is still open (or none exist, e.g. headless); works for kit and newton.
+    # Step while a visualizer window is still open (or none exist, e.g. headless).
     while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
         # Reset
         if count % 250 == 0:

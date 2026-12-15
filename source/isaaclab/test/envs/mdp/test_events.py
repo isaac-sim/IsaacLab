@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from isaaclab.envs.mdp import reset_joints_within_limits_range
+from isaaclab.envs.mdp import randomize_rigid_body_inertia, reset_joints_within_limits_range
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
 
 JOINT_NAMES = ["j0", "j1", "j2", "j3"]
@@ -70,3 +70,25 @@ def test_reset_joints_within_limits_range_clamps_only_listed_joints(position_ran
         torch.testing.assert_close(written["vel"][:, sampled].aminmax(dim=0), (-limit, limit))
         torch.testing.assert_close(written["vel"][:, other], data.default_joint_vel.torch[:, other])
         torch.testing.assert_close(written["pos"], data.default_joint_pos.torch)
+
+
+def test_randomize_rigid_body_inertia_keeps_defaults(monkeypatch) -> None:
+    """Randomizing all envs and bodies leaves the cached defaults unchanged."""
+    import isaaclab.assets  # noqa: PLC0415
+
+    # the term only accepts rigid bodies and articulations; the namespace stands in for them
+    for name in ("BaseArticulation", "BaseRigidObject", "BaseRigidObjectCollection"):
+        monkeypatch.setitem(vars(isaaclab.assets), name, SimpleNamespace)
+    default_inertia = torch.eye(3).flatten().repeat(2, 3, 1)
+    asset = SimpleNamespace(
+        device="cpu",
+        data=SimpleNamespace(body_inertia=SimpleNamespace(torch=default_inertia.clone())),
+        set_inertias_index=lambda **kwargs: None,
+    )
+    env = SimpleNamespace(num_envs=2, device="cpu", scene={"object": asset})
+    params = {"asset_cfg": SceneEntityCfg("object"), "inertia_distribution_params": (0.5, 0.5), "operation": "add"}
+    term = randomize_rigid_body_inertia(EventTermCfg(func=randomize_rigid_body_inertia, params=params), env)
+
+    term(env, None, **params)
+
+    torch.testing.assert_close(term.default_inertia, default_inertia)

@@ -229,8 +229,10 @@ def test_collect_environment_doc_rows_reports_curated_mjwarp_support():
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen": False,
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor": False,
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos": False,
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel": False,
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow": False,
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor": False,
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel": False,
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position": False,
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow": False,
         "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow": False,
@@ -239,7 +241,6 @@ def test_collect_environment_doc_rows_reports_curated_mjwarp_support():
         "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0": False,
         "IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0": False,
         "IsaacContrib-Stack-Cube-SO101-v0": False,
-        "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel": False,
     }
 
     rows = collect_environment_doc_rows([gym.spec(task_name) for task_name in expected])

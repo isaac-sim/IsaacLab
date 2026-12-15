@@ -3,6 +3,33 @@ Changelog
 
 .. towncrier release notes start
 
+21.0.1 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Connected PhysX initialization to the running Kit settings service when Isaac Sim is launched
+  manually, preventing CPU tensor buffers from being used in CUDA simulations.
+
+
+21.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`~isaaclab_isaacsim.assets.Articulation.invalidate_state_mask` and
+  :meth:`~isaaclab_isaacsim.assets.RigidObject.invalidate_state_mask`.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Disabled Kit startup through :class:`~isaaclab_isaacsim.app.KitLauncher`, including launches requested
+  through :func:`~isaaclab.app.launch_simulation`. The CLI still accepts Kit options. Use Newton or OVPhysX for
+  standalone simulation, or stay on Isaac Lab 3.1 for workflows that require Kit.
+
+
 20.0.0 (2026-12-11)
 ~~~~~~~~~~~~~~~~~~~
 

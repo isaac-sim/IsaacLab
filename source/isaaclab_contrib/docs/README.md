@@ -20,6 +20,13 @@ It uses the Taxim model from [Si et al., 2022](https://arxiv.org/abs/2109.04027)
 
 See the [TacSL Tactile Sensor](#tacsl-tactile-sensor-detailed) section below for detailed documentation.
 
+### Trail Terrains
+
+Procedurally generated mountain-bike trails for the terrain generator, contributed by the Robotics and AI Institute.
+Each terrain leads from a start to a goal platform along a trail of repeated features, such as roots, jumps, or
+skinnies, with semantic vertex colors. See the
+[Trail Terrains guide](../../../docs/source/concepts/trail_terrains.rst).
+
 ## Extension Structure
 
 The extension follows Isaac Lab's standard package structure:
@@ -28,8 +35,10 @@ The extension follows Isaac Lab's standard package structure:
 isaaclab_contrib/
 ├── rl/                     # Contributed RL integrations
 │   └── rlinf/              # RLinf extension
-└── sensors/                # Contributed sensor classes
-    └── tacsl_sensor/       # TacSL tactile sensor implementation
+├── sensors/                # Contributed sensor classes
+│   └── tacsl_sensor/       # TacSL tactile sensor implementation
+└── terrains/               # Contributed terrains
+    └── trail/              # Mountain-bike trail terrains
 ```
 
 ## Installation and Usage
@@ -244,11 +253,11 @@ The RGB tactile rendering follows this pipeline:
 For accurate tactile sensing, configure PhysX parameters:
 
 ```python
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 sim_cfg = sim_utils.SimulationCfg(
     dt=0.005,  # 5ms timestep for stable contact simulation
-    physics=PhysxCfg(
+    physics=OvPhysxCfg(
         gpu_collision_stack_size=2**30,  # Increase for contact-rich scenarios
     ),
 )
@@ -276,14 +285,14 @@ A complete demonstration of TacSL tactile sensor is available:
 
 ```bash
 # Run the TacSL tactile sensor example with RGB and force field sensing
-uv run --extra isaacsim isaaclab example tactile-sensor \
+uv run isaaclab example tactile-sensor \
     --use_tactile_rgb \
     --use_tactile_ff \
     --num_envs 16 \
     --contact_object_type nut
 
 # Save visualization data
-uv run --extra isaacsim isaaclab example tactile-sensor \
+uv run isaaclab example tactile-sensor \
     --use_tactile_rgb \
     --use_tactile_ff \
     --save_viz \
@@ -297,6 +306,8 @@ uv run --extra isaacsim isaaclab example tactile-sensor \
 The extension includes comprehensive unit tests for all contributed components:
 
 ```bash
+# Test trail terrains
+python -m pytest source/isaaclab_contrib/test/terrains/test_trail_terrains.py
 # Run all contrib tests
 python -m pytest source/isaaclab_contrib/test/
 ```

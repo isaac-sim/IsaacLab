@@ -136,8 +136,10 @@ _NEWTON_MJWARP_EXCLUSIONS = frozenset(
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen",
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor",
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos",
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor",
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow",
         "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow",
@@ -146,8 +148,6 @@ _NEWTON_MJWARP_EXCLUSIONS = frozenset(
         "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0",
         "IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0",
         "IsaacContrib-Stack-Cube-SO101-v0",
-        "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel",
-        "IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel",
     }
 )
 
