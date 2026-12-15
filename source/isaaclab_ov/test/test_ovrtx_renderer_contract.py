@@ -181,7 +181,7 @@ def _simulation_registry(monkeypatch):
     registry = []
     sim = types.SimpleNamespace(
         device="cpu",
-        cfg=types.SimpleNamespace(physics=types.SimpleNamespace(mesh_variant_source_root=None)),
+        cfg=types.SimpleNamespace(physics=types.SimpleNamespace(mesh_variant_source_root=None), ovrtx_settings=[]),
         _backend_registry=registry,
         _render_context=RenderContext(registry),
         backend_manager=types.SimpleNamespace(clone_context_type=None, backend=None, _clone_recipes=[]),
@@ -201,19 +201,43 @@ def _simulation_registry(monkeypatch):
     monkeypatch.setattr(SimulationContext, "_instance", sim)
 
 
-@pytest.mark.parametrize("log_to_terminal", [False, True])
-def test_ovrtx_backend_limits_the_terminal_before_the_renderer_starts(monkeypatch, log_to_terminal):
-    """OVRTX reads its terminal level once, when its first renderer starts, so the backend sets it before the start."""
+@pytest.mark.parametrize(
+    ("log_to_terminal", "settings", "expected"),
+    [
+        (False, (), ['--/log/outputStreamLevel="Fatal"']),
+        (True, (), []),
+        (
+            False,
+            ("/log/outputStreamLevel=Info", '/test/label=A "quoted" label'),
+            [r'--/log/outputStreamLevel="Info" --/test/label="A \"quoted\" label"'],
+        ),
+    ],
+)
+def test_ovrtx_backend_applies_startup_settings_before_the_renderer_starts(
+    monkeypatch, log_to_terminal, settings, expected
+):
+    """The native engine reads startup settings before its first scene, with explicit overrides applied last."""
     calls = []
     monkeypatch.setattr(ovrtx_renderer_module, "_started_native_cfg", None)
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda config: calls.append("redirect"))
-    monkeypatch.setattr(ovrtx_renderer_module, "acquire_settings_applier", lambda config: calls.append)
+
+    def apply(assignment):
+        calls.append(assignment)
+        return True
+
+    monkeypatch.setattr(ovrtx_renderer_module, "acquire_settings_applier", lambda config: apply)
     monkeypatch.setattr(ovrtx_renderer_module, "Renderer", lambda config: calls.append("start"))
-    cfg = OVRTXBackendCfg(log_to_terminal=log_to_terminal, use_ovstage=True, read_gpu_transforms=True, device="cpu")
+    cfg = OVRTXBackendCfg(
+        startup_settings=settings,
+        log_to_terminal=log_to_terminal,
+        use_ovstage=True,
+        read_gpu_transforms=True,
+        device="cpu",
+    )
 
     OVRTXBackend(cfg)
 
-    assert calls == ["redirect", *([] if log_to_terminal else ["--/log/outputStreamLevel=Fatal"]), "start"]
+    assert calls == ["redirect", *expected, "start"]
 
 
 @pytest.mark.parametrize(

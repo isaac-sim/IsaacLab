@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import MISSING
 from typing import TYPE_CHECKING, ClassVar, Literal
 
@@ -32,11 +32,27 @@ if TYPE_CHECKING:
     from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
 
 
+def merge_ovrtx_settings(*groups: Sequence[str]) -> list[str]:
+    """Return native startup assignments in key order. A later assignment overrides the same path."""
+    assignments = {}
+    for group in groups:
+        for assignment in group:
+            if not isinstance(assignment, str) or "\x00" in assignment:
+                raise ValueError(f"Invalid OVRTX startup setting {assignment!r}. Expected /path=value.")
+            path, separator, _ = assignment.partition("=")
+            if not separator or not path.startswith("/") or path == "/" or any(c.isspace() or c in "\"'" for c in path):
+                raise ValueError(f"Invalid OVRTX startup setting {assignment!r}. Expected /path=value.")
+            assignments[path] = assignment
+    return [assignments[path] for path in sorted(assignments)]
+
+
 @configclass
 class OVRTXBackendCfg(BackendCfg):
     """Native engine settings and the configuration identifying its scene resource."""
 
     class_type: type[OVRTXBackend] | str = "{DIR}.ovrtx_renderer:OVRTXBackend"
+    startup_settings: tuple[str, ...] = ()
+    """Process-wide native assignments for this engine, in canonical key order."""
     scene_key: OVRTXRendererCfg | None = None
     """None shares the simulation scene; standalone renderers retain their own scene policy."""
     log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")

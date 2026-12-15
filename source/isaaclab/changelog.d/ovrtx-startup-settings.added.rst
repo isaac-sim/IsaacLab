@@ -1,0 +1,1 @@
+- Added ``SimulationCfg.ovrtx_settings`` and the repeatable ``--ovrtx_setting /path=value`` standalone launcher option.

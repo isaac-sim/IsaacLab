@@ -92,7 +92,12 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_semantic_id_map,
 )
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
-from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
+from isaaclab_ov.renderers.ovrtx_renderer_cfg import (
+    OVRTXBackendCfg,
+    OVRTXRendererCfg,
+    RtxRenderMode,
+    merge_ovrtx_settings,
+)
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
     create_camera_transforms_kernel,
@@ -332,6 +337,25 @@ def _resolve_env_light_partitions(
     return assignments
 
 
+def _apply_startup_settings(native_cfg: RendererConfig, cfg: OVRTXBackendCfg) -> None:
+    """Apply Lab defaults and user overrides together, before the SDK constructs its renderer."""
+    defaults = [] if cfg.log_to_terminal else ["/log/outputStreamLevel=Fatal"]
+    assignments = merge_ovrtx_settings(defaults, cfg.startup_settings)
+    if not assignments:
+        return
+    apply_setting = acquire_settings_applier(native_cfg)
+    if apply_setting is None:
+        raise RuntimeError("This OVRTX runtime does not support native startup setting overrides.")
+    options = []
+    for assignment in assignments:
+        path, _, value = assignment.partition("=")
+        # The SDK tokenizes the string again. Preserve spaces, quotes and backslashes in a single value.
+        value = value.replace("\\", "\\\\").replace('"', '\\"')
+        options.append(f'--{path}="{value}"')
+    if not apply_setting(" ".join(options)):
+        raise ValueError(f"OVRTX rejected startup settings {assignments!r}.")
+
+
 class OVRTXBackend:
     """Own one native renderer, independently of its camera products and optional OVStage."""
 
@@ -379,9 +403,7 @@ class OVRTXBackend:
             Renderer(release_cfg).destroy()
         # Redirection may initialize the native library and must use the same settings.
         redirect_shader_cache(native_cfg)
-        if not cfg.log_to_terminal:
-            # OVRTX reads the terminal level once, when the first renderer of the process starts.
-            acquire_settings_applier(native_cfg)("--/log/outputStreamLevel=Fatal")
+        _apply_startup_settings(native_cfg, cfg)
         self.renderer = Renderer(native_cfg)
         _started_native_cfg = native_cfg
 
@@ -665,6 +687,7 @@ class OVRTXRenderer(BaseRenderer):
             raise ValueError(f"Invalid ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS: {read_gpu_transforms!r}. Expected 0 or 1.")
         backend_cfg = OVRTXBackendCfg(
             scene_key=None if share_ovstage else self.cfg,
+            startup_settings=tuple(merge_ovrtx_settings(self._sim.cfg.ovrtx_settings)),
             log_file_path=self.cfg.log_file_path,
             log_level=self.cfg.log_level,
             log_to_terminal=self.cfg.log_to_terminal,
@@ -675,6 +698,8 @@ class OVRTXRenderer(BaseRenderer):
             _minimal_only=self.cfg._minimal_only,
         )
         backends = self._sim.get_backends(OVRTXBackendCfg)
+        if any(other.cfg.startup_settings != backend_cfg.startup_settings for other in backends):
+            raise ValueError("Live OVRTX engines must share the same process-wide startup settings.")
         if any(other.cfg._minimal_only != backend_cfg._minimal_only for other in backends):
             raise ValueError("Live OVRTX startup modes are fixed. Declare every renderer before launch.")
         if share_ovstage and any(other.cfg != backend_cfg for other in backends):

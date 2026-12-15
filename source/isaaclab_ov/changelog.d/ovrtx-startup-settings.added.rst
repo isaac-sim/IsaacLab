@@ -1,0 +1,1 @@
+- Apply process-wide native setting overrides before creating the first OVRTX renderer.

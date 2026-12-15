@@ -79,6 +79,14 @@ class SimulationCfg:
     of primitives in the scene.
     """
 
+    ovrtx_settings: list[str] = []
+    """Native OVRTX startup overrides, each written as ``/path=value``. All OVRTX sensors share them.
+
+    Repeated ``--ovrtx_setting`` launcher options override the corresponding paths for this launch.
+    In a reused process, omitted paths retain their previous values. Other renderers ignore this field.
+    Use camera render settings for per-product USD attributes.
+    """
+
     render_interval: int = 1
     """The number of physics simulation steps per rendering step. Default is 1."""
 

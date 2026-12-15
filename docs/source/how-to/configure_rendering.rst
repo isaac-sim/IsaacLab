@@ -117,6 +117,18 @@ A later simulation in the same process can use other modes after the earlier one
 See OVRTX's :ovrtx-docs:`startup render mode availability <core/renderer_configuration.rst#startup-render-mode-availability>`
 for the native rules.
 
+Use ``SimulationCfg.ovrtx_settings`` for native settings shared by every camera and lidar
+in the process. Each string is an absolute settings path and its value, for example
+``/rtx-transient/resourcemanager/textureGammaUseLegacyResolve=true``. A launcher option
+overrides the configuration for one path and can be repeated::
+
+   --ovrtx_setting /rtx-transient/resourcemanager/textureGammaUseLegacyResolve=false
+
+OVRTX applies the overrides before loading the scene. An omitted path retains its process-wide
+value when the same Python process starts another simulation. Assign an explicit value to
+switch back, or launch a fresh process for wheel defaults. Per-camera USD attributes such as
+``omni:rtx:rendermode`` belong in ``CameraCfg.render_settings``.
+
 In RTX Minimal mode, :class:`~isaaclab_ov.renderers.OVRTXRendererCfg.enable_shadows` controls
 directional-light shadow rays. They improve visual faithfulness but cost render time. Path-traced
 OVRTX outputs always cast shadows, so this option does not affect regular ``rgb`` or other AOVs.

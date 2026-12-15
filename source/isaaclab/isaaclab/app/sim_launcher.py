@@ -103,6 +103,13 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     The arguments are defined by the Kit launcher, which consumes most of them.
     """
     string_to_callable(_KIT_LAUNCHER).add_launcher_args(parser)
+    parser.add_argument(
+        "--ovrtx_setting",
+        dest="ovrtx_settings",
+        action="append",
+        metavar="/PATH=VALUE",
+        help="Override a process-wide OVRTX setting before renderer startup. Repeat for more settings.",
+    )
 
 
 def fuse_kit_args(argv: list[str]) -> list[str]:
@@ -287,6 +294,11 @@ def validate_launch(  # noqa: C901
     configs = _walk_runtime_configs(cfg)
     configured = []
     simulations = [node for node in configs if isinstance(node, SimulationCfg)]
+    if launcher_args.get("ovrtx_settings"):
+        from isaaclab_ov.renderers.ovrtx_renderer_cfg import merge_ovrtx_settings
+
+        for simulation in simulations:
+            simulation.ovrtx_settings = merge_ovrtx_settings(simulation.ovrtx_settings, launcher_args["ovrtx_settings"])
     for node in simulations:
         if node.physics is None and physics is not None:
             node.physics = physics

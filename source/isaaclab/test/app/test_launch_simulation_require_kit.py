@@ -62,6 +62,18 @@ def test_require_kit_is_additive(kit_branch_taken, launcher_args):
     assert kit_branch_taken == [True]
 
 
+def test_launcher_overrides_only_named_ovrtx_startup_settings():
+    parser = argparse.ArgumentParser()
+    sim_launcher.add_launcher_args(parser)
+    args = parser.parse_args(["--ovrtx_setting", "/test/color=false", "--ovrtx_setting", "/test/label=a=b"])
+    sim_cfg = SimulationCfg(physics=sim_launcher.OvPhysxCfg(), ovrtx_settings=["/test/color=true", "/test/count=3"])
+    sim_launcher.validate_launch(sim_cfg, args)
+    assert sim_cfg.ovrtx_settings == ["/test/color=false", "/test/count=3", "/test/label=a=b"]
+
+    with pytest.raises(ValueError, match="/path=value"):
+        sim_launcher.validate_launch(sim_cfg, {"ovrtx_settings": ["missing-assignment"]})
+
+
 def test_kit_rejects_ovrtx_before_loading_runtime(monkeypatch: pytest.MonkeyPatch):
     class CustomPhysxCfg(sim_launcher.PhysxCfg):
         pass
