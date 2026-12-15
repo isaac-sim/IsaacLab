@@ -436,7 +436,7 @@ def run(argv: list[str]) -> BenchmarkResult:
                 video_path=video_path,
             )
 
-            benchmark.attach_bundle(bundle)
+            bundle = benchmark.attach_bundle(bundle, camera_env=env)
             benchmark.add_measurement("train", success_measurements(success_tracker))
 
             output_paths = benchmark.finalize()

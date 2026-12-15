@@ -118,7 +118,10 @@ def test_explicit_global_import_uses_global_world(
     terrain_import = mock.Mock(return_value=[])
     monkeypatch.setattr(replicate_module, "inject_terrain_heightfields", terrain_import)
     manager = SimpleNamespace(
-        collision_filter=None, inject_sites=mock.Mock(return_value=({}, {})), record_clone=mock.Mock()
+        collision_filter=None,
+        inject_sites=mock.Mock(return_value=({}, {})),
+        record_clone=mock.Mock(),
+        import_exclusions=lambda stage: [],
     )
     sim = SimpleNamespace(
         backend_manager=manager,
@@ -149,6 +152,49 @@ def test_explicit_global_import_uses_global_world(
     assert model.particle_count == len(points)
     np.testing.assert_array_equal(model.particle_world.numpy(), -1)
     assert "/World/Light" not in model.shape_label  # USD lights are not Newton physics entities.
+
+
+def test_import_skips_registered_exclusions(monkeypatch):
+    """Prims an owner registers for exclusion are not imported, and the rest of the robot is."""
+    stage = Usd.Stage.CreateInMemory()
+    UsdPhysics.Scene.Define(stage, "/physicsScene")
+    UsdPhysics.ArticulationRootAPI.Apply(UsdGeom.Xform.Define(stage, "/World/Robot").GetPrim())
+    for body in ("head", "pads"):
+        UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Cube.Define(stage, f"/World/Robot/{body}").GetPrim())
+    for path, joint_type in (
+        ("/World/Robot/hinge", UsdPhysics.RevoluteJoint),
+        ("/World/Robot/cup_joint", UsdPhysics.Joint),
+    ):
+        joint = joint_type.Define(stage, path)
+        joint.CreateBody0Rel().SetTargets(["/World/Robot/head"])
+        joint.CreateBody1Rel().SetTargets(["/World/Robot/pads"])
+    UsdPhysics.Joint.Get(stage, "/World/Robot/cup_joint").CreateExcludeFromArticulationAttr(True)
+    manager = SimpleNamespace(
+        collision_filter=None,
+        inject_sites=mock.Mock(return_value=({}, {})),
+        record_clone=mock.Mock(),
+        import_exclusions=lambda stage: ["/World/Robot/cup_joint"],
+    )
+    sim = SimpleNamespace(
+        backend_manager=manager,
+        stage=stage,
+        device="cpu",
+        cfg=SimpleNamespace(
+            physics=NewtonCfg(load_visual_shapes=False), physics_prim_path="/physicsScene", device="cpu"
+        ),
+        _backend_registry=[],
+    )
+    sim.get_or_create_backend = lambda cfg: SimulationContext.get_or_create_backend(sim, cfg)
+    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(replicate_module, "_PER_WORLD_BUILDER_HOOKS", ())
+
+    env_ids, mapping = np.arange(1, dtype=np.int64), np.empty((0, 1), dtype=np.bool_)
+    builder, _ = replicate_module.newton_physics_replicate(
+        sim, (), (), env_ids, mapping, global_paths=("/World/Robot",)
+    )
+
+    assert "/World/Robot/hinge" in builder.joint_label
+    assert "/World/Robot/cup_joint" not in builder.joint_label
 
 
 def _author_deformable(stage, path, kind):

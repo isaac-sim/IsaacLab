@@ -3,6 +3,23 @@ Changelog
 
 .. towncrier release notes start
 
+57.0.0 (2026-12-13)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the ``isaacsim`` extra. Its ``isaacsim-core`` pin held ``imgui-bundle`` at 1.92.601, below
+  the 1.93.101 the Newton viewer requires, and Kit no longer starts. Use Newton or OvPhysX physics instead, or
+  Isaac Lab 3.1 for Kit workflows.
+
+Fixed
+^^^^^
+
+* Fixed the Newton viewer failing on its first frame by requiring ``imgui-bundle>=1.93.101``.
+* Fixed default scene resets for articulations whose root pose depends on their joint coordinates.
+
+
 56.0.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 
