@@ -96,8 +96,8 @@ These are separate schedules using the same physics time reference.
 once that much simulated time has elapsed since the previous sample. Reading ``data`` fills the
 buffer when the sensor is due. A read that is not due keeps the previous cloud. Set it to how
 often the task reads the cloud. It does not suppress the intermediate scene samples needed by a sweep.
-The default ``render_on_demand=True`` keeps publication lazy even in an eager scene; it does not make
-sensor simulation depend on reads.
+Calling ``sensor.update(dt)`` advances the publication clock. Reading ``sensor.data`` does not advance
+the simulation or force an early publication.
 
 ``frame_rate`` is a ``(numerator, denominator)`` pair in hertz.
 ``numerator / denominator`` is the number of scans per second. The default

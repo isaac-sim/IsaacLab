@@ -420,14 +420,15 @@ def test_camera_eager_updates_render_shared_batch_with_current_poses(camera_batc
     cameras[0].pose, cameras[1].pose = 1.0, 2.0
     uninitialized = _CpuCamera(renderer, "uninitialized")
     uninitialized._is_initialized = False
-    other_sensor = Mock(supports_batch_update=False)
+    other_sensor = _CpuSensor("other")
     scene = _camera_scene([*cameras, uninitialized], other=other_sensor)
     monkeypatch.setattr(SimulationContext, "_instance", None)
 
     InteractiveScene.update(scene, 0.01)
     assert batches == [[("wide", 1.0), ("tele", 2.0)]]
     renderer.render.assert_not_called()
-    other_sensor.update.assert_called_once_with(0.01, force_recompute=True)
+    assert len(other_sensor.captures) == 1
+    np.testing.assert_array_equal(other_sensor.data, [1, 1])
     assert cameras[0].data.info["pose"] == 1.0
     assert cameras[1].data.info["pose"] == 2.0
     assert batches == [[("wide", 1.0), ("tele", 2.0)]]
@@ -442,13 +443,14 @@ def test_camera_lazy_reads_leave_peer_cameras_outdated(camera_batch_context, mon
     _, renderer, batches = camera_batch_context
     cameras = [_CpuCamera(renderer, "wide"), _CpuCamera(renderer, "tele")]
     cameras[0].pose, cameras[1].pose = 1.0, 2.0
-    other_sensor = Mock(supports_batch_update=False)
+    other_sensor = _CpuSensor("other")
     scene = _camera_scene(cameras, lazy=True, other=other_sensor)
     monkeypatch.setattr(SimulationContext, "_instance", None)
 
     InteractiveScene.update(scene, 0.01)
     assert not batches
-    other_sensor.update.assert_called_once_with(0.01, force_recompute=False)
+    assert not other_sensor.captures
+    np.testing.assert_array_equal(other_sensor.data, [1, 1])
     assert cameras[0].data.info["pose"] == 1.0
     assert batches == [[("wide", 1.0)]]
     np.testing.assert_array_equal(cameras[1].frame.warp.numpy(), [0, 0])

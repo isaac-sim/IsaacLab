@@ -538,17 +538,17 @@ class InteractiveScene:
         for surface_gripper in self._surface_grippers.values():
             surface_gripper.update(dt)
         # -- sensors
-        force_recompute = not self.cfg.lazy_sensor_update
         batched_sensors: list[SensorBase] = []
         for sensor in self._sensors.values():
-            if force_recompute and getattr(sensor.cfg, "render_on_demand", False) is True:
-                sensor.update(dt, force_recompute=False)  # rendered when its data is read, not on every update
-            elif force_recompute and sensor.supports_batch_update:
-                # Defer buffer refresh until all sensors have advanced.
-                sensor.update(dt, force_recompute=False)
+            sensor.update(dt)
+            if self.cfg.lazy_sensor_update or not sensor.is_initialized:
+                continue
+            if isinstance(sensor.cfg, CameraCfg) and sensor.cfg.render_on_demand:
+                continue
+            if sensor.supports_batch_update:
                 batched_sensors.append(sensor)
             else:
-                sensor.update(dt, force_recompute=force_recompute)
+                _ = sensor.data
 
         # Process batched sensors only during eager updates.
         if batched_sensors:

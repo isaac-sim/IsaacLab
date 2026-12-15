@@ -1,2 +1,3 @@
 * Kept physics with host sensor-sampling callbacks outside MDP2's outer CUDA graphs, preserving intermediate
-  measurements during decimation. On-demand sensors no longer forced publication during eager scene updates.
+  measurements during decimation. MDP2 refreshed bound sensor views for kernels without forcing unused
+  snapshots to publish.

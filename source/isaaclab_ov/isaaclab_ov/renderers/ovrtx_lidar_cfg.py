@@ -43,9 +43,6 @@ class OVRTXLidarCfg(LidarCfg):
 
     renderer_cfg: OVRTXRendererCfg = OVRTXRendererCfg(motion_bvh="auto")
 
-    render_on_demand: bool = True
-    """Publish completed scans when read, including in eager scenes. Physics ticks still simulate the scan."""
-
     frame_rate: tuple[float, float] = (10.0, 1.0)
     """USD ``omni:sensor:frameRate`` rational ``(numerator, denominator)``, in hertz. Defaults to ``(10.0, 1.0)``.
 
