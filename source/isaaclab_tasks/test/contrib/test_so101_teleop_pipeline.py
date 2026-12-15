@@ -29,7 +29,7 @@ from isaaclab_tasks.contrib.stack.config.so101.stack_ik_abs_env_cfg import _buil
 from isaaclab_tasks.contrib.stack.config.so101.stack_joint_teleop_env_cfg import _build_so101_joint_teleop_pipeline
 
 
-def test_so101_leader_pipeline_puts_the_calibrated_closed_gripper_on_the_follower_closed_stop():
+def test_so101_leader_pipeline_puts_the_calibrated_closed_gripper_on_the_follower_closed_stop() -> None:
     """The leader reads 0 with its gripper closed; the follower gets its -10 deg closed stop, the arm passes through."""
     pipeline = _build_so101_joint_teleop_pipeline()
     inputs = {
@@ -38,7 +38,7 @@ def test_so101_leader_pipeline_puts_the_calibrated_closed_gripper_on_the_followe
     }
     names = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
 
-    def step(positions):
+    def step(positions: list[float]) -> np.ndarray:
         joints = [JointState(name, float(value)) for name, value in zip(names, positions)]
         inputs["leader"]["deviceio_joint_state"][0] = JointStateOutput(joints=joints, device_id="so101_leader")
         context = ComputeContext(execution_events=ExecutionEvents(reset=False, execution_state=ExecutionState.RUNNING))

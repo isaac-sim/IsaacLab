@@ -75,8 +75,6 @@ def _build_so101_joint_teleop_pipeline():
         joint_names=_SO101_JOINTS,
     )
 
-    # Identity joint mirror: device DOF -> robot joint target, same names and order. The gripper
-    # offset maps the leader's calibrated closed gripper (0 rad) onto the follower's closed stop.
     retargeter = JointStateRetargeter(
         name="leader",
         mode="joint",
