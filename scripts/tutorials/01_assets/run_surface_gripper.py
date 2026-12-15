@@ -15,6 +15,7 @@
 """Parse the command-line arguments first."""
 
 import argparse
+from contextlib import closing
 from types import SimpleNamespace
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -35,7 +36,7 @@ import torch
 import warp as wp
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import Articulation, AssetBaseCfg, RigidObjectCfg, SurfaceGripper, SurfaceGripperCfg
+from isaaclab.assets import Articulation, AssetBaseCfg, RigidObject, RigidObjectCfg, SurfaceGripper, SurfaceGripperCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationContext
 
@@ -87,6 +88,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene):
     """Runs the simulation loop."""
     # Extract scene entities
     robot: Articulation = scene["robot"]
+    cube: RigidObject = scene["cube"]
     surface_gripper: SurfaceGripper = scene["surface_gripper"]
 
     # Define simulation stepping
@@ -121,6 +123,12 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene):
             # Opens the gripper and makes sure the gripper is in the open state
             surface_gripper.reset()
             print("[INFO]: Resetting gripper state...")
+            # put the released cube back under the gripper
+            cube_pose = cube.data.default_root_pose.torch.clone()
+            cube_pose[:, :3] += scene.env_origins
+            cube.write_root_pose_to_sim_index(root_pose=cube_pose)
+            cube.write_root_velocity_to_sim_index(root_velocity=cube.data.default_root_vel.torch.clone())
+            cube.reset()
 
         # Sample a random command between -1 and 1.
         gripper_commands = torch.rand(surface_gripper.num_instances, device=sim.device) * 2.0 - 1.0
@@ -169,14 +177,14 @@ def main():
         sim = SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view([2.75, 7.5, 10.0], [2.75, 0.0, 0.0])
-        # Design scene
-        scene = InteractiveScene(scene_cfg, sim)
-        # Play the simulator
-        sim.reset()
-        # Now we are ready!
-        print("[INFO]: Setup complete...")
-        # Run the simulator
-        run_simulator(sim, scene)
+        # Design scene; closing it releases the gripper before the simulation is destroyed
+        with closing(InteractiveScene(scene_cfg, sim)) as scene:
+            # Play the simulator
+            sim.reset()
+            # Now we are ready!
+            print("[INFO]: Setup complete...")
+            # Run the simulator
+            run_simulator(sim, scene)
 
 
 if __name__ == "__main__":

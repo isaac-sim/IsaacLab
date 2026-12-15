@@ -22,7 +22,8 @@ implementation the scene creates.
 
    .. tab-item:: Newton MJWarp
 
-      Select a rigid tool body with ``prim_path`` and eligible payloads with ``target_prim_path``.
+      Select an authored surface-gripper prim or a rigid tool body with ``prim_path``, and eligible payloads
+      with ``target_prim_path``.
       For acquisition, a payload must have one box collision shape. The tool's local +Z axis points
       toward the payload, and ``tool_offset`` locates the pads relative to the tool body in meters.
 
@@ -86,7 +87,7 @@ directory.
 
    .. literalinclude:: ../../../scripts/tutorials/01_assets/run_surface_gripper.py
       :language: python
-      :emphasize-lines: 59-83, 121-122, 125-139, 144-147
+      :emphasize-lines: 60-84, 123-124, 133-147, 152-155
       :linenos:
 
 
