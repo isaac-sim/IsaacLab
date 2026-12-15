@@ -518,6 +518,21 @@ use the unified ``uv run --no-sync isaaclab train --rl_library rlinf`` and
 Attribution and Citation
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
+SimReady Assets
+^^^^^^^^^^^^^^^
+
+The SimReady scene assets used by the post-training tasks are powered by
+`Lightwheel <https://lightwheel.ai/>`__.
+
+.. attention::
+
+   These assets are licensed under the `Creative Commons Attribution-NonCommercial 4.0 International
+   License <https://creativecommons.org/licenses/by-nc/4.0/>`__, whose terms are collected in
+   ``docs/licenses/assets/lightwheel-license.txt``. Commercial use is not granted.
+
+RL Training Framework
+^^^^^^^^^^^^^^^^^^^^^
+
 The RL training framework is powered by `RLinf <https://github.com/RLinf/RLinf>`__. If you find the
 RL capabilities helpful, please cite:
 
