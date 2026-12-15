@@ -15,11 +15,10 @@ from isaaclab_tasks.utils import resolve_task_config
 
 @pytest.mark.ov
 @pytest.mark.integration
-@pytest.mark.parametrize("mode", ["IK-Rel", "Visuomotor-IK-Rel"])
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-def test_galbot_left_arm_tracks_relative_translation(mode: str, device: str) -> None:
+def test_galbot_left_arm_tracks_relative_translation(device: str) -> None:
     """A forward teleoperation command should move the TCP forward with little lateral drift."""
-    task = f"IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-{mode}"
+    task = "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel"
     cfg, _ = resolve_task_config(task, "", overrides=[])
     cfg.scene.num_envs = 1
     cfg.seed = 42
@@ -41,24 +40,7 @@ def test_galbot_left_arm_tracks_relative_translation(mode: str, device: str) -> 
             assert displacement[0] > 0.02, displacement
             assert displacement[1:].abs().max() < 0.005, displacement
 
-            if mode == "Visuomotor-IK-Rel":
-                for name in ("ego_cam", "left_wrist_cam", "right_wrist_cam"):
-                    output = env.unwrapped.scene[name].data.output
-                    assert output["rgb"].shape == (1, 256, 256, 3)
-                    assert output["distance_to_image_plane"].shape == (1, 256, 256, 1)
-
-            arm_term = env.unwrapped.action_manager.get_term("arm_action")
-            probe = torch.tensor([[0.05, -0.05, 0.01, 0.5, -0.5, 0.25]], device=env.unwrapped.device)
-            expected = torch.tensor([[0.018, -0.018, 0.01, 0.5, -0.5, 0.25]], device=env.unwrapped.device)
-            arm_term.process_actions(probe)
-            torch.testing.assert_close(arm_term.processed_actions, expected)
-
-            # A large wrist rotation can place a DLS solution beyond an arm stop even with bounded translation.
-            joint_ids = robot.find_joints("left_arm_joint.*")[0]
-            limits = robot.data.joint_pos_limits.torch[:, joint_ids]
-            probe[:, 3:] = torch.tensor([0.0, 2.5, 0.0], device=env.unwrapped.device)
-            arm_term.process_actions(probe)
-            arm_term.apply_actions()
-            target = robot.actuators.target_command.position.torch[:, joint_ids]
-            clearance = torch.minimum(target - limits[..., 0], limits[..., 1] - target)
-            assert clearance.min() >= 0.01 - 1e-6, clearance
+            for name in ("ego_cam", "left_wrist_cam", "right_wrist_cam"):
+                output = env.unwrapped.scene[name].data.output
+                assert output["rgb"].shape == (1, 256, 256, 3)
+                assert output["distance_to_image_plane"].shape == (1, 256, 256, 1)

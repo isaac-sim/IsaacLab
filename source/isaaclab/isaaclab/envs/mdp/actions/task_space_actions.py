@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import logging
-import math
 import re
 from collections import Counter
 from collections.abc import Sequence
@@ -71,10 +70,6 @@ class DifferentialInverseKinematicsAction(ActionTerm):
     def __init__(self, cfg: actions_cfg.DifferentialInverseKinematicsActionCfg, env: ManagerBasedEnv):
         # initialize the action term
         super().__init__(cfg, env)
-
-        margin = cfg.joint_limit_margin
-        if margin is not None and (not math.isfinite(margin) or margin < 0.0):
-            raise ValueError(f"Expected a finite, non-negative joint_limit_margin, got {margin}.")
 
         # resolve the joints over which the action term is applied
         self._joint_ids, self._joint_names = self._asset.find_joints(self.cfg.joint_names)
@@ -243,11 +238,9 @@ class DifferentialInverseKinematicsAction(ActionTerm):
         joint_pos_des = self._ik_controller.compute(ee_pos_curr, ee_quat_curr, jacobian, joint_pos)
         # Hold joints in environments whose frame is uninitialized, then bound the final command.
         joint_pos_des = torch.where(ee_quat_curr.norm(dim=-1, keepdim=True) != 0, joint_pos_des, joint_pos)
-        if self.cfg.joint_limit_margin is not None:
-            lower, upper = self._asset.data.joint_pos_limits.torch[:, self._joint_ids, :].unbind(-1)
-            # Limit the requested clearance for joints with very little travel.
-            margin = (0.5 * (upper - lower)).clamp(max=self.cfg.joint_limit_margin)
-            joint_pos_des = joint_pos_des.clamp(min=lower + margin, max=upper - margin)
+        if self.cfg.clip_to_soft_joint_limits:
+            limits = self._asset.data.soft_joint_pos_limits.torch[:, self._joint_ids]
+            joint_pos_des = joint_pos_des.clamp(limits[..., 0], limits[..., 1])
         # set the joint position command
         self._asset.set_joint_position_target_index(target=joint_pos_des, joint_ids=self._joint_ids)
 

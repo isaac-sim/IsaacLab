@@ -333,12 +333,9 @@ class DifferentialInverseKinematicsActionCfg(ActionTermCfg):
     """Offset applied to the scaled action in controller-specific units. Defaults to 0.0."""
     controller: DifferentialIKControllerCfg = MISSING
     """The configuration for the differential IK controller."""
-    joint_limit_margin: float | None = None
-    """Clearance inside each position limit for IK targets, in radians or meters.
-
-    None leaves targets unchanged. A configured margin must be finite and non-negative.
-    Zero clips to the physical limits. The clearance is capped at half the travel of each
-    joint. It applies to the final command, including holds for uninitialized frames.
+    clip_to_soft_joint_limits: bool = False
+    """Clamp the final IK command, including holds for uninitialized frames, to the articulation's
+    soft position limits. Set the clearance with the articulation's soft joint position limit factor.
     """
 
 
