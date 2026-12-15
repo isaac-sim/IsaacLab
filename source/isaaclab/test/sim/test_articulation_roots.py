@@ -95,18 +95,35 @@ def test_physx_check_rejects_a_frame_on_the_articulation_side():
 
 
 @pytest.mark.parametrize("rail_kind", ["kinematic", "disabled"])
-def test_physx_check_rejects_a_root_joint_on_a_body_physx_treats_as_the_world(rail_kind: str):
-    """PhysX treats a kinematic or disabled body as the world, but Newton loads it as a body."""
-    stage = _author_robot("fixed", "ancestor")
+def test_physx_check_treats_a_kinematic_or_disabled_body_as_the_world(rail_kind: str):
+    """PhysX treats a kinematic or disabled body as the world, so a joint from one is a root joint."""
+    stage = _author_robot("prismatic", "ancestor")
     rail = UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, "/World/Robot/rail").GetPrim())
     UsdPhysics.Joint(stage.GetPrimAtPath("/World/Robot/root_joint")).GetBody0Rel().SetTargets(["/World/Robot/rail"])
+    # from a simulated body, the slider is an articulation joint
     _check(stage)
 
     if rail_kind == "kinematic":
         rail.CreateKinematicEnabledAttr(True)
     else:
         rail.CreateRigidBodyEnabledAttr(False)
-    with pytest.raises(ValueError, match="attaches '/World/Robot/rail' on the world side"):
+    with pytest.raises(ValueError, match="'/World/Robot/root_joint' has degrees of freedom"):
+        _check(stage)
+
+
+@pytest.mark.parametrize(
+    ("root_joint", "api", "error"),
+    [("prismatic", "ancestor", "has degrees of freedom"), ("fixed", "body", "is inside a USD instance")],
+)
+def test_physx_check_covers_root_joints_inside_an_instance(root_joint: str, api: str, error: str):
+    """The PhysX parser loads a robot inside a USD instance, so its root joint is checked there too."""
+    prototype = _author_robot(root_joint, api)
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.Xform.Define(stage, "/World/Robot")
+    model = stage.DefinePrim("/World/Robot/model")
+    model.GetReferences().AddReference(prototype.GetRootLayer().identifier, "/World/Robot")
+    model.SetInstanceable(True)
+    with pytest.raises(ValueError, match=f"'/World/Robot/model/root_joint' {error}"):
         _check(stage)
 
 

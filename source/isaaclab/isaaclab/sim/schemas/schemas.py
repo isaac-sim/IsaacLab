@@ -501,8 +501,9 @@ def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
     """Make the PhysX parser load the asset's root joints as Isaac Lab defines them, or raise if it cannot.
 
     A root joint is an enabled joint, not excluded from articulations, that links an enabled, non-kinematic rigid
-    body on exactly one side: the PhysX parser treats any other side as the world. A fixed root joint whose body
-    carries the articulation root schema has the schema moved onto the joint, where the parser fixes the base.
+    body on exactly one side: the PhysX parser treats any other side as the world. Joints inside USD instances count
+    too. A fixed root joint whose body carries the articulation root schema has the schema moved onto the joint, where
+    the parser fixes the base.
 
     Raises:
         ValueError: If the PhysX parser would load a root joint differently and the stage cannot be changed to match.
@@ -513,7 +514,7 @@ def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
     stage = asset_prim.GetStage()
     # moved after the traversal, which a schema change would invalidate; once per body
     schemas_to_move = {}
-    for prim in Usd.PrimRange(asset_prim):
+    for prim in Usd.PrimRange(asset_prim, Usd.TraverseInstanceProxies()):
         if not prim.IsA(UsdPhysics.Joint):
             continue
         joint = UsdPhysics.Joint(prim)
@@ -549,12 +550,7 @@ def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
         has_frame = (position is not None and position.GetLength() > 1e-6) or (
             rotation is not None and abs(abs(rotation.GetReal()) - 1.0) > 1e-6
         )
-        if bodies[1 - side] is not None:
-            problem = (
-                f"attaches '{bodies[1 - side].GetPath()}' on the world side, a disabled or kinematic body that the"
-                " PhysX parser treats as the world while Newton loads it as a body. Attach the joint to the world"
-            )
-        elif has_dofs:
+        if has_dofs:
             problem = (
                 "has degrees of freedom, which a PhysX articulation cannot keep. Attach a base body to the world with"
                 " a fixed joint and connect it through this joint, as Isaac Lab's cartpole does with its rail"
@@ -564,10 +560,16 @@ def normalize_physx_articulation_roots(asset_prim: Usd.Prim) -> None:
                 "has a frame on the articulation side, which the PhysX parser ignores. Move that offset into the"
                 " joint's world-side frame, and author the base at that frame"
             )
+        elif not bodies[side].HasAPI(UsdPhysics.ArticulationRootAPI):
+            continue
+        elif prim.IsInstanceProxy() or bodies[side].IsInstanceProxy():
+            problem = (
+                "is inside a USD instance, so the articulation root schema on its body cannot move onto it. Author the"
+                " schema on the joint, or spawn the asset with ``make_uninstanceable=True``"
+            )
         else:
-            if bodies[side].HasAPI(UsdPhysics.ArticulationRootAPI):
-                # on the body, the parser keeps the base floating and the joint outside the articulation
-                schemas_to_move.setdefault(bodies[side].GetPath(), (bodies[side], prim))
+            # on the body, the parser keeps the base floating and the joint outside the articulation
+            schemas_to_move.setdefault(bodies[side].GetPath(), (bodies[side], prim))
             continue
         raise ValueError(f"Root joint '{prim.GetPath()}' {problem}.")
     for body, prim in schemas_to_move.values():

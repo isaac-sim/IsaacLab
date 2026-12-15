@@ -136,7 +136,7 @@ and instancing layout. ``fix_root_link`` is consumed on this path regardless of 
         - Fixed
         - The PhysX parser would keep the base floating and simulate the fixed joint outside the articulation, so
           PhysX and OVPhysX move the schema onto the joint when they create the articulation (layout 5), and fix
-          the base as Newton does.
+          the base as Newton does. Inside a USD instance, which cannot be edited, they raise an error instead.
       * - 5. Schema on the fixed joint from the world to ``Body``
         - Fixed
         - Both backends root the articulation at the joint.
@@ -148,13 +148,15 @@ and instancing layout. ``fix_root_link`` is consumed on this path regardless of 
 
    In layouts 2, 4 and 5, the fixed joint's frame on the ``Body`` side must be the identity; PhysX and OVPhysX raise an
    error otherwise. Move the offset into the joint's world-side frame and author ``Body`` at that frame: PhysX
-   keeps ``Body`` where it is authored, while Newton places it at the frame. In layout 5, setting
+   keeps ``Body`` where it is authored, while Newton places it at the frame, unless the world side names no prim and
+   the frame is the identity, in which case Newton too keeps ``Body`` where it is authored. In layout 5, setting
    :attr:`~isaaclab.sim.spawners.from_files.UsdFileCfg.fix_root_link` to False is not supported: it logs a warning
    and leaves the joint enabled. To obtain a floating base, author the asset without the world joint, or convert it
    with ``fix_base=False``.
 
-   A root joint whose world side is a disabled or kinematic rigid body raises an error on PhysX and OVPhysX: the
-   PhysX parser treats that body as the world, while Newton loads it as a body. Attach the joint to the world itself.
+   For a root joint whose world side is a disabled or kinematic rigid body, the PhysX parser treats that body as the
+   world, while Newton loads it as a body, so the backends build different articulations. Attach the joint to the
+   world itself.
 
    In layout 3, Newton roots the articulation at the body that is no joint's ``body1``, while the PhysX parser picks
    the link whose longest joint path to the other links is shortest, and on a tie the one with more joints. The two
