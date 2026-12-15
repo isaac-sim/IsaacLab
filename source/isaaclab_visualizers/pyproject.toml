@@ -37,3 +37,4 @@ include = ["isaaclab_visualizers", "isaaclab_visualizers.*"]
 
 [tool.setuptools.package-data]
 "*" = ["*.pyi"]
+"isaaclab_visualizers.isaac_sim" = ["client/*.js", "client/*.css"]
