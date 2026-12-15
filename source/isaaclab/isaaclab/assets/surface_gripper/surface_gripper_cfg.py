@@ -56,6 +56,6 @@ class SurfaceGripperCfg(AssetBaseCfg):
     pad_force_limit: float = 4.0
     """Newton grip force limit per pad of a single-cup tool [N], shared across a tool's cups.
 
-    Pad stiffness and damping scale with it, so the normal and shear stretch at the limit stays the same.
+    Normal, shear, peel and torsion gains and caps scale together to preserve deflection at each limit.
     Raise it only for heavier payloads: the stiffer pads can make a light payload unstable.
     """
