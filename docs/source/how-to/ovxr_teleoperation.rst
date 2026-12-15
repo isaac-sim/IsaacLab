@@ -206,7 +206,20 @@ the simulator instead of rebuilding it. Instructions are logged.
 
 The OVXR session removes camera observations, so the recorded demonstrations are state-only.
 Add ``--mcap_record_path`` to also capture the session's tracker and control input for MCAP replay.
-Replay the HDF5 file with ``isaaclab teleop replay`` and the same ``physics=`` selector.
+Replay the HDF5 file with ``isaaclab teleop replay`` and the same ``physics=`` selector. Replay keeps
+the task's cameras, and GR1T2 and G1 render their ``robot_pov_cam`` with OVRTX, which needs a CUDA
+simulation device, so replay these tasks with ``--device cuda:0``, even when they were recorded with
+``--device cpu``:
+
+.. code-block:: bash
+
+   uv run --extra ovxr isaaclab teleop replay \
+       --task IsaacContrib-PickPlace-GR1T2-Abs \
+       --device cuda:0 physics=ovphysx \
+       --dataset_file ./datasets/gr1t2_pick_place.hdf5 --viz newton
+
+Physics on ``cuda:0`` does not reproduce physics on ``cpu`` exactly, so a contact-rich demonstration
+recorded on the CPU can fail on replay.
 
 To generate more demonstrations and train a policy from them, see
 :ref:`teleoperation-imitation-learning`.
@@ -341,7 +354,7 @@ the imitation-learning scripts), then:
      - ``isaaclab teleop record --ovxr``
    * - Replay demonstrations
      - ``isaaclab teleop replay``
-     - Same command; add ``renderer=ovrtx`` for an RTX camera.
+     - Same command; add ``renderer=ovrtx`` and ``--device cuda:0`` for an RTX camera.
    * - Replay an MCAP capture
      - ``teleop_replay_agent.py``
      - ``teleop_replay_agent.py --ovxr``
