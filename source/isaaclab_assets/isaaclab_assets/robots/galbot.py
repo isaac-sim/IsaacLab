@@ -17,6 +17,7 @@ from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
+from isaaclab.utils import replace
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
 ##
@@ -100,3 +101,15 @@ GALBOT_ONE_CHARLIE_CFG = ArticulationCfg(
     },
 )
 """Configuration of Galbot_one_charlie humanoid using implicit actuator models."""
+
+# With the authored stiffness the joints reach their velocity limits at different times,
+# turning a straight end-effector command into lateral drift.
+GALBOT_ONE_CHARLIE_HIGH_PD_CFG = replace(
+    GALBOT_ONE_CHARLIE_CFG,
+    soft_joint_pos_limit_factor=0.99,
+    actuators={
+        **GALBOT_ONE_CHARLIE_CFG.actuators,
+        "left_arm": replace(GALBOT_ONE_CHARLIE_CFG.actuators["left_arm"], stiffness=20000.0, damping=1000.0),
+    },
+)
+"""Galbot with left-arm gains and soft joint limits for differential IK."""
