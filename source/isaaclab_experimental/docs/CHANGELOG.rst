@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+5.1.1 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed a CUDA graph capture failure caused by delayed cleanup of MDP2 reset state generators.
+
+
 5.1.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~
 

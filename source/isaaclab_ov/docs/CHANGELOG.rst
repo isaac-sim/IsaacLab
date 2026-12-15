@@ -3,6 +3,28 @@ Changelog
 
 .. towncrier release notes start
 
+13.4.0 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab_ov.renderers.OVRTXLidarCfg.return_processing_mode` for the LidarWpm return processing pipeline.
+
+Fixed
+^^^^^
+
+* Fixed an OVRTX lidar issue where lidars in one render product shared a Vulkan storage buffer that could exceed
+  the shader-access range of about 4 GiB by splitting them into smaller groups before the first capture.
+* Fixed slow OVPhysX startup with ray casters and other frame views. A frame view now binds only the bodies it
+  tracks. Previously it mapped into the scene-data publication, which named every body in every environment.
+* Fixed OVPhysX views re-reading every environment's path from the previous binding, and re-checking its order,
+  for each further binding of the same body family.
+* Fixed slow OVPhysX startup at high environment counts. The exported stage now has environment isolation
+  groups only for the worlds OVPhysX imports from USD; native copies keep their source's group and stay
+  apart by environment ID.
+
+
 13.3.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 
