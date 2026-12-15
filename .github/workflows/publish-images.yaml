@@ -76,7 +76,8 @@ jobs:
           # Ubuntu and the pinned build/runtime artifacts support both architectures.
           platforms: linux/amd64,linux/arm64
           build_args: --build-arg DOCKER_USER_HOME_ARG=/home/isaaclab
-          branches: "*"
+          # Bash pattern for all branches with published tags, including manual dispatches.
+          branches: "@(main|develop|release/*)"
     concurrency:
       group: publish-images-${{ matrix.branch }}-${{ matrix.image.key }}
       cancel-in-progress: true
@@ -87,6 +88,9 @@ jobs:
         DOCKER_HOST: unix:///var/run/docker.sock
         DOCKER_TLS_CERTDIR: ""
         BRANCH_NAME: ${{ matrix.branch }}
+        DOCKERFILE: ${{ matrix.image.dockerfile }}
+        ISAACSIM_BASE: ${{ matrix.image.isaacsim_base }}
+        EXPLICIT_PLATFORMS: ${{ matrix.image.platforms }}
 
     steps:
     - name: Checkout Code
@@ -96,34 +100,50 @@ jobs:
         lfs: true
         ref: ${{ matrix.branch }}
 
+    - name: Check publish eligibility
+      id: eligible
+      run: |
+        # Older branches can predate a Dockerfile even if the branch pattern matches.
+        if [[ "$BRANCH_NAME" == ${{ matrix.image.branches }} ]] && [ -f "$DOCKERFILE" ]; then
+          echo "should_publish=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "🟠 '$BRANCH_NAME' does not publish $DOCKERFILE; nothing to publish."
+          echo "should_publish=false" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Load branch config
       id: config
+      if: steps.eligible.outputs.should_publish == 'true'
       run: |
         set -euo pipefail
         f=.github/workflows/config.yaml
-        read_config() {
-          sed -n "s/^$1:[[:space:]]*//p" "$f"
+        require_config() {
+          local value
+          if ! value=$(sed -n "s/^$1:[[:space:]]*//p" "$f") ||
+             [[ -z "$value" || "$value" == '""' || "$value" == "''" ]]; then
+            echo "::error::Missing $1 in $f on $BRANCH_NAME"
+            exit 1
+          fi
+          echo "$1=$value" >> "$GITHUB_OUTPUT"
         }
 
-        isaacsim_image_name="$(read_config isaacsim_image_name)"
-        isaacsim_image_tag="$(read_config isaacsim_image_tag)"
-        isaaclab_image_name="$(read_config isaaclab_image_name)"
-
-        if [ -z "$isaacsim_image_name" ] || [ -z "$isaacsim_image_tag" ] || [ -z "$isaaclab_image_name" ]; then
-          echo "::error::Missing required image configuration in $f on $BRANCH_NAME"
+        require_config isaaclab_image_name
+        if [ "$ISAACSIM_BASE" = "true" ]; then
+          require_config isaacsim_image_name
+          require_config isaacsim_image_tag
+        elif [ -z "$EXPLICIT_PLATFORMS" ]; then
+          echo "::error::$DOCKERFILE requires explicit platforms because it does not use the Isaac Sim base"
           exit 1
         fi
 
-        echo "isaacsim_image_name=$isaacsim_image_name" >> "$GITHUB_OUTPUT"
-        echo "isaacsim_image_tag=$isaacsim_image_tag" >> "$GITHUB_OUTPUT"
-        echo "isaaclab_image_name=$isaaclab_image_name" >> "$GITHUB_OUTPUT"
-
     - name: Set up QEMU
+      if: steps.eligible.outputs.should_publish == 'true'
       uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130  # v3.7.0
       with:
         platforms: linux/arm64
 
     - name: Set up Docker Buildx
+      if: steps.eligible.outputs.should_publish == 'true'
       uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3.12.0
       with:
         platforms: linux/amd64,linux/arm64
@@ -131,6 +151,7 @@ jobs:
           image=moby/buildkit:buildx-stable-1
 
     - name: Login to NGC
+      if: steps.eligible.outputs.should_publish == 'true'
       run: |
         # Only attempt NGC login if API key is available
         if [ -n "$NGC_API_KEY" ]; then
@@ -145,19 +166,13 @@ jobs:
         fi
 
     - name: Build and Push Docker Images
+      if: steps.eligible.outputs.should_publish == 'true'
+      env:
+        IMAGE: ${{ steps.config.outputs.isaaclab_image_name }}
+        IMAGE_BASE_NAME: ${{ steps.config.outputs.isaacsim_image_name }}
+        IMAGE_BASE_VERSION: ${{ steps.config.outputs.isaacsim_image_tag }}
       run: |
-        IMAGE_BASE_VERSION="${{ steps.config.outputs.isaacsim_image_tag }}"
-        IMAGE="${{ steps.config.outputs.isaaclab_image_name }}"
-        DOCKERFILE="${{ matrix.image.dockerfile }}"
         SUFFIX="${{ matrix.image.tag_suffix }}"
-
-        # Not every publishable branch publishes every image: a branch outside the
-        # image's branches skips it, and so does a branch cut before the image was
-        # introduced, instead of failing the run.
-        if [[ "$BRANCH_NAME" != ${{ matrix.image.branches }} ]] || [ ! -f "$DOCKERFILE" ]; then
-          echo "🟠 '$BRANCH_NAME' does not publish $DOCKERFILE; nothing to publish."
-          exit 0
-        fi
 
         # Use the SHA actually checked out for this branch (the matrix ref), not
         # github.sha — on a scheduled run github.sha is the default branch HEAD,
@@ -166,7 +181,10 @@ jobs:
 
         echo "Branch: $BRANCH_NAME"
         echo "Commit: $FULL_SHA"
-        echo "IsaacSim base image: ${{ steps.config.outputs.isaacsim_image_name }}:$IMAGE_BASE_VERSION"
+        if [ "$ISAACSIM_BASE" = "true" ]; then
+          BASE_IMAGE_FULL="$IMAGE_BASE_NAME:$IMAGE_BASE_VERSION"
+          echo "IsaacSim base image: $BASE_IMAGE_FULL"
+        fi
         echo "Target Isaac Lab image: $IMAGE"
 
         # Build the tag list for the branch.
@@ -181,29 +199,9 @@ jobs:
         # The immutable per-commit tag doubles as the "already published" marker:
         # if it exists in the registry the branch has not advanced since the last
         # publish, so the nightly build is skipped (see the guard below).
-        MOVING_TAG=""
-        IMMUTABLE_TAG=""
-        LEGACY_MOVING_TAG=""
-
-        case "$BRANCH_NAME" in
-          main|develop)
-            MOVING_TAG="$IMAGE:latest-$BRANCH_NAME$SUFFIX"
-            IMMUTABLE_TAG="$IMAGE:latest-$BRANCH_NAME-$FULL_SHA$SUFFIX"
-            if [ "$BRANCH_NAME" = "main" ]; then
-              LEGACY_MOVING_TAG="$IMAGE:latest-develop$SUFFIX"
-            fi
-            ;;
-          release/*)
-            # Sanitize the part after release/ for use as a Docker tag suffix.
-            RELEASE_SUFFIX=$(echo "${BRANCH_NAME#release/}" | sed 's/[^a-zA-Z0-9._-]/-/g')
-            MOVING_TAG="$IMAGE:latest-release-$RELEASE_SUFFIX$SUFFIX"
-            IMMUTABLE_TAG="$IMAGE:latest-release-$RELEASE_SUFFIX-$FULL_SHA$SUFFIX"
-            ;;
-          *)
-            echo "Branch '$BRANCH_NAME' is not configured for publishing; skipping."
-            exit 0
-            ;;
-        esac
+        TAG_BRANCH="${BRANCH_NAME//[^a-zA-Z0-9._-]/-}"
+        MOVING_TAG="$IMAGE:latest-$TAG_BRANCH$SUFFIX"
+        IMMUTABLE_TAG="$IMAGE:latest-$TAG_BRANCH-$FULL_SHA$SUFFIX"
 
         # Skip the (expensive) build when this exact commit was already published.
         # The immutable per-commit tag is the source of truth for "git advanced":
@@ -214,22 +212,15 @@ jobs:
         fi
 
         TAGS=("$MOVING_TAG" "$IMMUTABLE_TAG")
-        if [ -n "$LEGACY_MOVING_TAG" ]; then
-          TAGS+=("$LEGACY_MOVING_TAG")
+        if [ "$BRANCH_NAME" = "main" ]; then
+          TAGS+=("$IMAGE:latest-develop$SUFFIX")
         fi
 
-        EXPLICIT_PLATFORMS="${{ matrix.image.platforms }}"
-
-        if [ -n "$EXPLICIT_PLATFORMS" ]; then
-          # An image that does not build on the Isaac Sim base pins its own
-          # platforms; the Isaac Sim manifest does not describe it.
-          BUILD_PLATFORMS="$EXPLICIT_PLATFORMS"
-          echo "Using explicit platforms: $BUILD_PLATFORMS"
-        else
+        BUILD_PLATFORMS="$EXPLICIT_PLATFORMS"
+        if [ "$ISAACSIM_BASE" = "true" ] && [ -z "$BUILD_PLATFORMS" ]; then
           # Inspect the pinned manifest index. Unlike `docker manifest inspect`,
           # Buildx handles the tag@digest references used for reproducible CI.
           echo "🔵 Checking if base image supports multiarch..."
-          BASE_IMAGE_FULL="${{ steps.config.outputs.isaacsim_image_name }}:${IMAGE_BASE_VERSION}"
           if ! MANIFEST=$(docker buildx imagetools inspect "$BASE_IMAGE_FULL" --raw); then
             echo "::error::Could not inspect base image manifest: $BASE_IMAGE_FULL"
             exit 1
@@ -277,9 +268,9 @@ jobs:
         )
         # Only the Isaac Sim-based image declares these; passing them to an image
         # that does not leaves unconsumed build arguments in the build log.
-        if [ "${{ matrix.image.isaacsim_base }}" = "true" ]; then
+        if [ "$ISAACSIM_BASE" = "true" ]; then
           BUILD_ARG_FLAGS+=(
-            --build-arg "ISAACSIM_BASE_IMAGE_ARG=${{ steps.config.outputs.isaacsim_image_name }}"
+            --build-arg "ISAACSIM_BASE_IMAGE_ARG=$IMAGE_BASE_NAME"
             --build-arg "ISAACSIM_VERSION_ARG=$IMAGE_BASE_VERSION"
             --build-arg "ISAACSIM_ROOT_PATH_ARG=/isaac-sim"
           )
