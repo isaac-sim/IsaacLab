@@ -341,10 +341,17 @@ def test_tiled_lidar_returns_are_local_to_each_environment(lazy):
         assert periodic.data.valid.torch[0].all()
         torch.testing.assert_close(periodic.data.points.torch[1], periodic_kept)
 
-        # Force publication before the next sample is due. The other lidar already scanned the moved target.
+        # Force publication on Warp's stream and immediately consume the moved target on a separate Torch stream.
+        consumer = torch.cuda.Stream(device=points.device)
+        observed = torch.empty_like(points)
         with patch.object(ovrtx.Renderer, "step_async", side_effect=AssertionError("unexpected render")) as submit:
-            periodic.update(0.0, force_recompute=True)
-            torch.testing.assert_close(periodic.data.points.torch, lidar.data.points.torch, atol=1e-3, rtol=0.0)
+            with torch.cuda.stream(wp.stream_to_torch(periodic.device)):
+                torch.cuda._sleep(50_000_000)  # Expose a missing wait for the final copy.
+            with torch.cuda.stream(consumer):
+                periodic.update(0.0, force_recompute=True)
+                observed.copy_(periodic.data.points.torch)
+            torch.cuda.current_stream(points.device).wait_stream(consumer)
+            torch.testing.assert_close(observed, lidar.data.points.torch, atol=1e-3, rtol=0.0)
             submit.assert_not_called()
 
 

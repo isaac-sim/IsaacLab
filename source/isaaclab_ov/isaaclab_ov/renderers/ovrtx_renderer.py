@@ -1247,6 +1247,14 @@ class OVRTXRenderer(BaseRenderer):
                 device=self._device,
             )
 
+        # Torch consumers need all three public buffers, including the final masked copies.
+        device = lidar_data.points.warp.device
+        if device.is_cuda:
+            caller = torch.cuda.current_stream(device.ordinal)
+            producer = wp.get_stream(device)
+            if producer.cuda_stream is not None and int(producer.cuda_stream) != int(caller.cuda_stream):
+                caller.wait_stream(wp.stream_to_torch(producer))
+
     def _open_lidar_point_cloud(
         self,
         maps: contextlib.ExitStack,
@@ -1359,8 +1367,7 @@ class OVRTXRenderer(BaseRenderer):
         frame, or a map error, closes the maps already opened and leaves the previous returns unchanged.
         Only rows selected by ``env_mask`` are written. On CUDA the copies are queued on the Warp stream
         that owns the maps, and unmapping records that stream so the mapped views stay valid until the
-        copies complete. The caller's Torch stream then waits for that Warp stream. CPU writes stay on
-        the calling thread.
+        copies complete. :meth:`render_lidar` orders Torch reads after publication to the sensor buffers.
 
         A step can return several frames when the render steps across multiple lidar frame boundaries.
         OVRTX 0.8+ (published as 1.0+) does not return incomplete lidar scans, so the newest frame is
@@ -1398,14 +1405,6 @@ class OVRTXRenderer(BaseRenderer):
                     env_mask=env_mask[rows],
                     skip_leading_tile=product.env_offset != 0,
                 )
-
-        # The copy restored the caller's Torch stream. Make that stream follow Warp so a later
-        # read of lidar_data sees the copy. A shared stream, or a CPU buffer, needs no wait.
-        if lidar_data.points.torch.is_cuda:
-            caller = torch.cuda.current_stream(lidar_data.points.torch.device)
-            producer = wp.get_stream(lidar_data.points.warp.device)
-            if producer.cuda_stream is not None and int(producer.cuda_stream) != int(caller.cuda_stream):
-                caller.wait_stream(wp.stream_to_torch(producer))
 
     def update_lidar(
         self,
