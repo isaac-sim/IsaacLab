@@ -265,6 +265,11 @@ OVERRIDES = {
     "examples/demos/teapot_fill.py": ScriptOverride(
         args=("--voxel_size", "0.006"), fixed_physics_backend="newton_mpm", visualizers=(None, "newton")
     ),
+    "examples/demos/tactile_wheel.py": ScriptOverride(
+        startup_timeout=600.0,
+        fixed_physics_backend="newton_mjwarp",
+        visualizers=(None, "newton"),
+    ),
     "examples/rizon_sharpa_teapot.py": ScriptOverride(
         args=("--max_steps", "10"),
         fixed_physics_backend="newton_coupler",

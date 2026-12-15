@@ -127,6 +127,15 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
          <span>Teapot Fill</span>
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
+               data-demo-name="Tactile Wheel" data-demo-id="tactile-wheel"
+               data-demo-physics="newton_mjwarp" data-demo-fixed-physics="true"
+               data-demo-visualizers="newton"
+               data-demo-description="Explore live 240x240 hydroelastic tactile sensing across a 5-ring tactile wheel with Rizon 4s and Sharpa Wave.">
+         <img src="../../_static/demos/tactile_wheel.jpg"
+              alt="Sharpa Wave index finger on a 5-ring tactile wheel beside a live hydroelastic gear imprint" loading="lazy">
+         <span>Tactile Wheel</span>
+       </button>
+       <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Rizon–Sharpa Coffee" data-demo-id="rizon-sharpa-coffee"
                data-demo-physics="newton_coupler" data-demo-fixed-physics="true"
                data-demo-visualizers="newton"
