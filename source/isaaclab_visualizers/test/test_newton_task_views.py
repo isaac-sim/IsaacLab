@@ -369,7 +369,7 @@ def test_a_free_view_records_the_rtx_window_instead_of_an_opengl_render():
 def test_the_camera_speed_slider_sets_the_free_cameras_keyboard_speed():
     free, tracking = _view(PerspectiveCameraCfg()), _view(TrackingCameraCfg(env_index=0))
     viz = _switchable([free, tracking])
-    viz._viewer = SimpleNamespace(_camera_speed=5.0, camera_speed=5.0, camera_speed_boost=2.0)
+    viz._viewer = SimpleNamespace(_camera_speed=5.0, camera_speed=5.0)
     viz._pose_source_view = lambda: viz.current_image_view
     imgui = SimpleNamespace(
         slider_float=lambda *args: (True, 12.0),
@@ -383,7 +383,7 @@ def test_the_camera_speed_slider_sets_the_free_cameras_keyboard_speed():
 
     viz.current_image_view = free
     viz._draw_camera_speed(imgui)
-    assert viz._viewer.camera_speed == 12.0 and viz._viewer.camera_speed_boost == 12.0
+    assert viz._viewer.camera_speed == 12.0
 
 
 def test_a_window_that_forbids_the_rtx_camera_takes_no_viewer_camera():

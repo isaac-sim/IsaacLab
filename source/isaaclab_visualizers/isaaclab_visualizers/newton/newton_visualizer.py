@@ -1729,10 +1729,6 @@ class NewtonVisualizerBase(BaseVisualizer):
         hover_tooltip(imgui, "How fast the WASD keys move the camera")
         if changed:
             self._viewer.camera_speed = speed
-        changed, boost = imgui.slider_float("Shift Boost", float(self._viewer.camera_speed_boost), 1.0, 10.0, "%.1fx")
-        hover_tooltip(imgui, "How much faster the camera moves while Shift is held")
-        if changed:
-            self._viewer.camera_speed_boost = boost
 
     def _draw_tracking_camera_controls(self, imgui, follower: CameraFollower) -> None:
         """Edit the selected Tracking Camera: what it follows, where it sits, and where it looks."""

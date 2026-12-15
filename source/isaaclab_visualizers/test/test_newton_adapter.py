@@ -1697,6 +1697,17 @@ def test_newton_workspace_lists_physics_overlays_once_a_model_is_bound(monkeypat
     viewer._draw_overlay_toggles.assert_called_once()
 
 
+def test_newton_workspace_draws_the_recording_card_from_the_owners_video_card(monkeypatch):
+    """The Recording card draws the owner's video card, so the workspace wiring reaches the recorder UI."""
+    viewer, _, drawn = _workspace_viewer(monkeypatch)
+    video_card = Mock()
+    viewer._owner = SimpleNamespace(_video_card=video_card, visible_env_limit=1, visible_env_count=1)
+    imgui = Mock()
+    viewer._draw_workspace_controls(imgui)
+    assert "Recording" in drawn
+    video_card.draw.assert_called_once_with(imgui)
+
+
 def _visible_envs_slider(*, released: bool, following: bool = False, count: int = 3):
     """Draw the Visible Envs slider once, dragged to 7 and released or not; return the viewer stand-in and owner."""
     owner = SimpleNamespace(

@@ -644,6 +644,10 @@ collapsed by selecting the "eye" icon. Supported on Kit, Newton, Rerun, and Vise
 In the Newton visualizer, plots live in the **Live Plots** tab of the left pane, next to **Controls**.
 They are grouped by manager, rewards and terminations share one graph, and every group starts collapsed.
 
+The **Camera** section also sets the free camera's **Camera Speed**. The **Recording** section
+records the view to an mp4 clip with the recorder that ``--video`` uses; set the folder, file prefix, length in steps
+and frame stride, then select **Start Recording**.
+
 **What's plotted:** per-episode total reward and episode length, plus any active manager
 term for manager-based environments (e.g. ``joint_pos``).
 
