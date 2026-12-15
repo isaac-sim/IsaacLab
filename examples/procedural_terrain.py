@@ -75,7 +75,7 @@ import torch
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
-from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
+from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.terrains.sub_terrain_cfg import FlatPatchSamplingCfg
 from isaaclab.terrains.terrain_importer_cfg import TerrainImporterCfg
 
@@ -150,18 +150,13 @@ def design_scene() -> tuple[dict, torch.Tensor]:
     return scene_entities, terrain_importer.env_origins
 
 
-def run_simulator(
-    sim: sim_utils.SimulationContext, entities: dict[str, AssetBase], origins: torch.Tensor, scene: InteractiveScene
-) -> None:
+def run_simulator(sim: sim_utils.SimulationContext, entities: dict[str, AssetBase], origins: torch.Tensor):
     """Runs the simulation loop."""
-    sim_dt = sim.get_physics_dt()
     step_count = 0
     # Step while a visualizer window is still open (or none exist, e.g. headless); works for kit and newton.
     while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
         # perform step
         sim.step()
-        # update the scene's sensors, such as the RTX camera that the newton_rtx viewer displays
-        scene.update(sim_dt)
         step_count += 1
 
 
@@ -179,7 +174,7 @@ def main():
         scene = instantiate(scene_cfg, sim)
         sim.reset()
         print("[INFO]: Setup complete...")
-        run_simulator(sim, scene_entities, scene_origins, scene)
+        run_simulator(sim, scene_entities, scene_origins)
         del scene
 
 

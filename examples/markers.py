@@ -150,8 +150,6 @@ def main():
                 marker_indices = torch.roll(marker_indices, 1)
             # perform step
             sim.step()
-            # update the scene's sensors, such as the RTX camera that the newton_rtx viewer displays
-            scene.update(sim.get_physics_dt())
             step_count += 1
             # increment yaw
             yaw += 0.01
