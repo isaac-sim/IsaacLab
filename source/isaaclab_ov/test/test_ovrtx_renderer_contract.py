@@ -27,6 +27,7 @@ from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sensors.camera.camera_data import CameraData, RenderBufferKind, RenderBufferSpec
 from isaaclab.sim import PinholeCameraCfg, SimulationContext
+from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import replace
 from isaaclab.utils.warp import ProxyArray
 
@@ -3093,3 +3094,49 @@ def test_ovrtx_markers_keep_the_size_of_a_metre_usd_file(tmp_path):
 
     # the prototype transform multiplies every marker instance written to the renderer
     np.testing.assert_allclose(markers._prototype_transforms[0], np.eye(4))
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_ovrtx_marker_layout_batches_usd_changes(device: str) -> None:
+    """A marker batch composes once instead of notifying USD consumers for every instance."""
+    from pxr import Sdf, Tf, Usd
+
+    from isaaclab.markers import VisualizationMarkersCfg
+    from isaaclab.sim import CuboidCfg, SphereCfg
+
+    native = MagicMock()
+    renderer = types.SimpleNamespace(
+        _device=device,
+        backend=types.SimpleNamespace(cfg=types.SimpleNamespace(use_ovstage=False), renderer=native),
+        drain_pending_renders=lambda: [],
+    )
+    cfg = VisualizationMarkersCfg(
+        prim_path="/Visuals/Hits",
+        markers={"sphere": SphereCfg(radius=0.01), "box": CuboidCfg(size=(0.02, 0.02, 0.02))},
+    )
+    markers = ovrtx_renderer_module.OVRTXMarkers(renderer, cfg)
+    notices = []
+    listener = Tf.Notice.Register(Usd.Notice.ObjectsChanged, lambda *_: notices.append(1), markers._stage)
+    try:
+        markers.update(
+            torch.zeros((64, 3), device=device),
+            None,
+            None,
+            torch.arange(64, device=device) % 2,
+            visible=True,
+        )
+        assert len(notices) < 10, "Marker authoring must batch USD recomposition, not send notices per instance."
+        usd, _ = native.add_usd_reference_from_string.call_args.args
+        layer = Sdf.Layer.CreateAnonymous()
+        assert layer.ImportFromString(usd)
+        stage = Usd.Stage.Open(layer)
+        instances = stage.GetPrimAtPath("/Markers/Instances").GetChildren()
+        assert len(instances) == 64
+        assert all(prim.IsInstance() and prim.GetAttribute("omni:resetXformStack").Get() for prim in instances)
+        assert [stage.GetPrimAtPath(f"/Markers/Instances/marker_{i}/geometry/mesh").GetTypeName() for i in (0, 1)] == [
+            "Sphere",
+            "Cube",
+        ]
+    finally:
+        listener.Revoke()
+        markers.close()
