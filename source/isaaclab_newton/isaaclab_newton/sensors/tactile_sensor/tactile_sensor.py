@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
+from functools import cache
 from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
@@ -21,12 +22,6 @@ from isaaclab.cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE, expand_env_regex_ns
 from isaaclab.sensors.sensor_base import SensorBase
 
 from .tactile_sensor_data import TactileSensorData
-from .tactile_sensor_kernels import (
-    make_copy_from_newton_kernel,
-    make_pool_deformation_map_kernel,
-    make_reset_tactile_map_kernel,
-    make_reset_tactile_sensor_kernel,
-)
 
 if TYPE_CHECKING:
     from isaaclab.sim import SimulationContext
@@ -34,6 +29,100 @@ if TYPE_CHECKING:
     from .tactile_sensor_cfg import TactileSensorCfg
 
 logger = logging.getLogger(__name__)
+
+
+@wp.kernel(enable_backward=False)
+def _copy_from_newton_kernel(
+    env_mask: wp.array(dtype=wp.bool),
+    num_sensors: int,
+    invalid_status_mask: int,
+    newton_deformation: wp.array2d(dtype=wp.float32),
+    newton_status: wp.array2d(dtype=wp.int32),
+    deformation: wp.array3d(dtype=wp.float32),
+    status: wp.array3d(dtype=wp.int32),
+    valid: wp.array3d(dtype=wp.bool),
+) -> None:
+    """Copy deformation and status from Newton's flat sensor view into ``(N, S, T)`` buffers."""
+    env, sensor, taxel = wp.tid()
+    if not env_mask[env]:
+        return
+
+    src_idx = env * num_sensors + sensor
+    s = newton_status[src_idx, taxel]
+    deformation[env, sensor, taxel] = newton_deformation[src_idx, taxel]
+    status[env, sensor, taxel] = s
+    valid[env, sensor, taxel] = (s & invalid_status_mask) == 0
+
+
+@cache
+def _make_pool_deformation_map_kernel(pool_size: int) -> wp.Kernel:
+    """Build a 2D max-pooling kernel specialized for a constant ``pool_size``."""
+
+    @wp.kernel(enable_backward=False, module="unique")
+    def _pool_deformation_map_kernel(
+        env_mask: wp.array(dtype=wp.bool),
+        grid_to_taxel: wp.array2d(dtype=wp.int32),
+        deformation: wp.array3d(dtype=wp.float32),
+        valid: wp.array3d(dtype=wp.bool),
+        deformation_map: wp.array4d(dtype=wp.float32),
+        valid_map: wp.array4d(dtype=wp.bool),
+    ) -> None:
+        """Project valid taxel deformations onto a 2D grid with deterministic max pooling."""
+        env, sensor, r_out, c_out = wp.tid()
+        if not env_mask[env]:
+            return
+
+        r_base = r_out * wp.static(pool_size)
+        c_base = c_out * wp.static(pool_size)
+        max_val = float(0.0)
+        any_valid = int(0)
+        for dr in range(wp.static(pool_size)):
+            for dc in range(wp.static(pool_size)):
+                taxel = grid_to_taxel[r_base + dr, c_base + dc]
+                if taxel >= 0:
+                    if valid[env, sensor, taxel]:
+                        any_valid = 1
+                        val = deformation[env, sensor, taxel]
+                        if val > max_val:
+                            max_val = val
+
+        deformation_map[env, sensor, r_out, c_out] = max_val
+        valid_map[env, sensor, r_out, c_out] = any_valid != 0
+
+    return _pool_deformation_map_kernel
+
+
+@wp.kernel(enable_backward=False)
+def _reset_tactile_sensor_kernel(
+    env_mask: wp.array(dtype=wp.bool),
+    deformation: wp.array3d(dtype=wp.float32),
+    status: wp.array3d(dtype=wp.int32),
+    valid: wp.array3d(dtype=wp.bool),
+) -> None:
+    """Clear per-taxel deformation and status buffers for masked environments."""
+    env, sensor, taxel = wp.tid()
+    if not env_mask[env]:
+        return
+
+    deformation[env, sensor, taxel] = 0.0
+    status[env, sensor, taxel] = 0
+    valid[env, sensor, taxel] = True
+
+
+@wp.kernel(enable_backward=False)
+def _reset_tactile_map_kernel(
+    env_mask: wp.array(dtype=wp.bool),
+    static_valid_map: wp.array2d(dtype=wp.bool),
+    deformation_map: wp.array4d(dtype=wp.float32),
+    valid_map: wp.array4d(dtype=wp.bool),
+) -> None:
+    """Clear 2D tactile map buffers for masked environments."""
+    env, sensor, r_out, c_out = wp.tid()
+    if not env_mask[env]:
+        return
+
+    deformation_map[env, sensor, r_out, c_out] = 0.0
+    valid_map[env, sensor, r_out, c_out] = static_valid_map[r_out, c_out]
 
 
 class TactileSensor(SensorBase):
@@ -68,10 +157,7 @@ class TactileSensor(SensorBase):
         self._grid_to_taxel: wp.array | None = None
         self._static_valid_map: wp.array | None = None
         self._map_shape: tuple[int, int] | None = None
-        self._copy_kernel: wp.Kernel | None = None
-        self._reset_kernel: wp.Kernel | None = None
         self._pool_kernel: wp.Kernel | None = None
-        self._reset_map_kernel: wp.Kernel | None = None
 
         status = NewtonTactileSensor.Status
         invalid_flags = status.NO_REFERENCE | status.UNRESOLVED | status.DEPTH_LIMIT
@@ -155,7 +241,7 @@ class TactileSensor(SensorBase):
         super().reset(None, env_mask)
 
         wp.launch(
-            self._reset_kernel,
+            _reset_tactile_sensor_kernel,
             dim=(self._num_envs, self._num_sensors, self._num_taxels),
             inputs=[
                 env_mask,
@@ -167,7 +253,7 @@ class TactileSensor(SensorBase):
         )
         if self._map_shape is not None:
             wp.launch(
-                self._reset_map_kernel,
+                _reset_tactile_map_kernel,
                 dim=(self._num_envs, self._num_sensors, *self._map_shape),
                 inputs=[
                     env_mask,
@@ -242,9 +328,6 @@ class TactileSensor(SensorBase):
         row0 = view.counterpart_indices[0] if view.counterpart_indices else []
         self._counterpart_names = [shape_labels[i].split("/")[-1] for i in row0]
 
-        self._copy_kernel = make_copy_from_newton_kernel()
-        self._reset_kernel = make_reset_tactile_sensor_kernel()
-
         if self.cfg.grid_shape is not None:
             height, width = self.cfg.grid_shape
             pool = self.cfg.pool_size
@@ -255,14 +338,12 @@ class TactileSensor(SensorBase):
             static_valid = mask.reshape(self._map_shape[0], pool, self._map_shape[1], pool).any(axis=(1, 3))
             self._grid_to_taxel = wp.array(grid_to_taxel, dtype=wp.int32, device=self._device)
             self._static_valid_map = wp.array(static_valid, dtype=wp.bool, device=self._device)
-            self._pool_kernel = make_pool_deformation_map_kernel()
-            self._reset_map_kernel = make_reset_tactile_map_kernel()
+            self._pool_kernel = _make_pool_deformation_map_kernel(pool)
         else:
             self._map_shape = None
             self._grid_to_taxel = None
             self._static_valid_map = None
             self._pool_kernel = None
-            self._reset_map_kernel = None
 
         self._data.create_buffers(
             self._num_envs,
@@ -273,7 +354,7 @@ class TactileSensor(SensorBase):
         )
         if self._map_shape is not None:
             wp.launch(
-                self._reset_map_kernel,
+                _reset_tactile_map_kernel,
                 dim=(self._num_envs, self._num_sensors, *self._map_shape),
                 inputs=[
                     self._ALL_ENV_MASK,
@@ -294,7 +375,7 @@ class TactileSensor(SensorBase):
         self.tactile_view.update(self._backend_manager.backend.state_0)
 
         wp.launch(
-            self._copy_kernel,
+            _copy_from_newton_kernel,
             dim=(self._num_envs, self._num_sensors, self._num_taxels),
             inputs=[
                 env_mask,
@@ -316,7 +397,6 @@ class TactileSensor(SensorBase):
                 dim=(self._num_envs, self._num_sensors, *self._map_shape),
                 inputs=[
                     env_mask,
-                    self.cfg.pool_size,
                     self._grid_to_taxel,
                     self._data._deformation,
                     self._data._valid,

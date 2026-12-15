@@ -35,11 +35,7 @@ class TactileSensorCfg(SensorBaseCfg):
     class_type: type[TactileSensor] | str = "{DIR}.tactile_sensor:TactileSensor"
 
     filter_shape_prim_expr: list[str] = []
-    """Optional list of shape prim path expressions restricting readable counterpart shapes.
-
-    When empty, every hydroelastic shape paired with a sensing shape in Newton's collision pipeline
-    is read. Expressions are whole-path Python regular expressions and may contain ``{ENV_REGEX_NS}``.
-    """
+    """Optional whole-path regexes restricting readable counterpart shapes (empty reads all hydroelastic pairs)."""
 
     taxel_points: np.ndarray | Sequence[Sequence[float]] = MISSING
     """Taxel positions in the sensing shape's local frame [m], shape ``(taxel_count, 3)``."""
@@ -57,34 +53,16 @@ class TactileSensorCfg(SensorBaseCfg):
     """Distance [m] searched along each taxel normal for the undeformed surface. Defaults to ``5e-3``."""
 
     accept_geometric_miss: bool = True
-    """Whether :attr:`newton.sensors.SensorTactile.Status.GEOMETRIC_MISS` is treated as valid in
-    :attr:`TactileSensorData.valid` and :attr:`TactileSensorData.deformation_map`.
-
-    When True, only ``NO_REFERENCE | UNRESOLVED | DEPTH_LIMIT`` mark a reading invalid.
-    When False, ``GEOMETRIC_MISS`` (which is a lower bound rather than a resolved root) is also
-    marked invalid. Defaults to True.
-    """
+    """Whether ``Status.GEOMETRIC_MISS`` counts as valid in ``valid`` and ``deformation_map``. Defaults to True."""
 
     grid_shape: tuple[int, int] | None = None
-    """Optional ``(height, width)`` 2D grid shape for projecting taxels into an image map.
-
-    When set, :attr:`grid_mask` must also be provided, and :attr:`TactileSensorData.deformation_map`
-    and :attr:`TactileSensorData.valid_map` are populated on every update.
-    """
+    """Optional ``(height, width)`` 2D grid shape for ``deformation_map`` (requires ``grid_mask``)."""
 
     grid_mask: np.ndarray | Sequence[Sequence[bool]] | None = None
-    """Optional boolean mask of shape :attr:`grid_shape` selecting which grid pixels are taxels.
-
-    ``int(np.count_nonzero(grid_mask))`` must equal ``len(taxel_points)``; taxels map to True pixels
-    in row-major order.
-    """
+    """Optional boolean mask of shape ``grid_shape`` mapping True pixels in row-major order to ``taxel_points``."""
 
     pool_size: int = 1
-    """Square max-pooling factor applied to :attr:`grid_shape` when building
-    :attr:`TactileSensorData.deformation_map`.
-
-    Must be a positive integer dividing both ``grid_shape[0]`` and ``grid_shape[1]``. Defaults to 1.
-    """
+    """Positive integer square max-pooling factor dividing ``grid_shape`` for ``deformation_map``. Defaults to 1."""
 
     verbose: bool | None = None
     """Whether to log Newton ``SensorTactile`` initialization details. Defaults to None."""

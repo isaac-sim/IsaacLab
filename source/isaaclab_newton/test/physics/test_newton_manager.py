@@ -8,7 +8,6 @@ queries."""
 
 from __future__ import annotations
 
-import dataclasses
 import gc
 import logging
 import threading
@@ -181,11 +180,7 @@ def test_collision_cfg_leaves_max_triangle_pairs_to_newton():
 
 def test_hydroelastic_sdf_cfg_matches_newton_config():
     """HydroelasticSDFCfg must match Newton's HydroelasticSDF.Config fields and defaults."""
-    lab_fields = {f.name: getattr(HydroelasticSDFCfg(), f.name) for f in dataclasses.fields(HydroelasticSDFCfg)}
-    newton_fields = {
-        f.name: getattr(HydroelasticSDF.Config(), f.name) for f in dataclasses.fields(HydroelasticSDF.Config)
-    }
-    assert lab_fields == newton_fields
+    assert vars(HydroelasticSDFCfg()) == vars(HydroelasticSDF.Config())
 
     # Original positional order must remain backward-compatible.
     pos_cfg = HydroelasticSDFCfg(False, 0.5, False, True, True)

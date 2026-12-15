@@ -13,9 +13,9 @@ import torch
 import warp as wp
 from isaaclab_newton.physics import HydroelasticSDFCfg, MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
 from isaaclab_newton.sensors import TactileSensor, TactileSensorCfg
-from isaaclab_newton.sensors.tactile_sensor.tactile_sensor_kernels import (
-    make_copy_from_newton_kernel,
-    make_pool_deformation_map_kernel,
+from isaaclab_newton.sensors.tactile_sensor.tactile_sensor import (
+    _copy_from_newton_kernel,
+    _make_pool_deformation_map_kernel,
 )
 from isaaclab_newton.sim.schemas import NewtonCollisionCfg, NewtonSDFCollisionCfg
 from newton.sensors import SensorTactile
@@ -239,7 +239,7 @@ def test_tactile_sensor_pooling_and_status_filtering(device: str, accept_geometr
     valid_map = wp.zeros((1, 1, 2, 2), dtype=wp.bool, device=device)
 
     wp.launch(
-        make_copy_from_newton_kernel(),
+        _copy_from_newton_kernel,
         dim=(1, 1, taxel_count),
         inputs=[
             env_mask,
@@ -252,11 +252,10 @@ def test_tactile_sensor_pooling_and_status_filtering(device: str, accept_geometr
         device=device,
     )
     wp.launch(
-        make_pool_deformation_map_kernel(),
+        _make_pool_deformation_map_kernel(2),
         dim=(1, 1, 2, 2),
         inputs=[
             env_mask,
-            2,
             wp.array(grid_to_taxel, dtype=wp.int32, device=device),
             deform,
             valid,
