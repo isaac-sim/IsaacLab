@@ -84,7 +84,9 @@ def _make_multi_env_stage(num_envs: int, env_template: str = "/World/envs/env_{}
 def _simulation(monkeypatch):
     sdp = SimpleNamespace(backend=SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {})
     monkeypatch.setattr(
-        SimulationContext, "_instance", SimpleNamespace(device="cpu", get_scene_data_provider=lambda: sdp)
+        SimulationContext,
+        "_instance",
+        SimpleNamespace(device="cpu", get_scene_data_provider=lambda: sdp, get_physics_step_count=lambda: 0),
     )
 
 
@@ -98,6 +100,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
         population_env_paths=[],
         clone_positions=None,
         render_products=set(),
+        lidars={},
         unrendered={},
         cfg=OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=False, device="cpu"),
     )
