@@ -31,8 +31,9 @@ class RmpFlowGalbotCubeStackRelMimicEnv(FrankaCubeStackIKRelMimicEnv):
         if env_ids is None:
             env_ids = slice(None)
 
-        rigid_object_states = self.scene.get_state(is_relative=True)["rigid_object"]
-        robot_states = self.scene.get_state(is_relative=True)["articulation"]["robot"]
+        state = self.scene.get_state(is_relative=True)
+        rigid_object_states = state["rigid_object"]
+        robot_states = state["articulation"]["robot"]
         root_pose = robot_states["root_pose"]
         root_pos = root_pose[env_ids, :3]
         root_quat = root_pose[env_ids, 3:7]

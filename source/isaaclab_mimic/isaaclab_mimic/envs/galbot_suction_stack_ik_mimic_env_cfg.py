@@ -17,7 +17,7 @@ class IKGalbotRightArmSuctionCubeStackRelMimicEnvCfg(IKRelGalbotRightArmSuctionC
 
     class_type: type | str = "{DIR}.galbot_stack_ik_rel_mimic_env:IKGalbotCubeStackRelMimicEnv"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
         self.actions.arm_action.controller = replace(
             self.actions.arm_action.controller,
@@ -63,7 +63,7 @@ class IKGalbotRightArmSuctionCubeStackAbsMimicEnvCfg(IKGalbotRightArmSuctionCube
 
     class_type: type | str = "{DIR}.galbot_stack_ik_abs_mimic_env:IKGalbotCubeStackAbsMimicEnv"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
         self.actions.arm_action.controller = replace(self.actions.arm_action.controller, use_relative_mode=False)
         # Limits on incremental motions do not apply to absolute poses.

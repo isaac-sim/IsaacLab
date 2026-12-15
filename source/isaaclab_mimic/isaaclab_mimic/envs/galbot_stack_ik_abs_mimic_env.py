@@ -13,7 +13,13 @@ from .galbot_stack_ik_rel_mimic_env import IKGalbotCubeStackRelMimicEnv
 class IKGalbotCubeStackAbsMimicEnv(IKGalbotCubeStackRelMimicEnv):
     """Generate absolute IK targets with the same motion limits as the relative task."""
 
-    def target_eef_pose_to_action(self, target_eef_pose_dict, gripper_action_dict, action_noise_dict=None, env_id=0):
+    def target_eef_pose_to_action(
+        self,
+        target_eef_pose_dict: dict[str, torch.Tensor],
+        gripper_action_dict: dict[str, torch.Tensor],
+        action_noise_dict: dict[str, float | torch.Tensor] | None = None,
+        env_id: int = 0,
+    ) -> torch.Tensor:
         """Apply the bounded motion to the measured pose, keeping the commanded quaternion normalized."""
         delta = super().target_eef_pose_to_action(
             target_eef_pose_dict, gripper_action_dict, action_noise_dict=action_noise_dict, env_id=env_id
