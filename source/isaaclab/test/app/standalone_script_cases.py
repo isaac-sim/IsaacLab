@@ -196,7 +196,6 @@ class SmokeResult:
 
 # newton ships the same NVIDIA Ant model the Kit importer bundles, as in test_mjcf_converter.py.
 _NEWTON_MJCF = str(Path(importlib.util.find_spec("newton").origin).parent / "examples" / "assets" / "nv_ant.xml")
-# The converters exit with an install hint when the standalone importers are unreachable.
 _CONVERTER_SKIP_REASON = None if standalone_importers_available() else "requires the standalone URDF/MJCF importers"
 
 OVERRIDES = {
