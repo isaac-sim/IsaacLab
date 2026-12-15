@@ -134,8 +134,9 @@ class BaseVisualizer(ABC):
                 view = sim.get_or_create_backend(ImageViewCfg(source=camera))
             else:
                 channels = tuple(self.cfg.streaming_gt_types)
-                # Explicitly named sensors must provide what was requested; the window's own RTX camera is RGB only.
-                if automatic_sources or camera.cfg.prim_path == rtx_path:
+                # Explicitly named sensors must provide what was requested, unless the visualizer offers each sensor
+                # with its own channel choice; the window's own RTX camera is RGB only.
+                if automatic_sources or self.offers_sensor_channels() or camera.cfg.prim_path == rtx_path:
                     channels = resolve_display_channels(channels, camera.cfg.data_types)
                 view_cfg = ImageViewCfg(
                     source=camera.cfg.prim_path, envs=(0,) if camera.num_instances == 1 else tuple(map(int, env_ids)),
@@ -349,6 +350,25 @@ class BaseVisualizer(ABC):
         ``viewer.log_scalar``).
         """
         pass
+
+    def offers_sensor_channels(self) -> bool:
+        """Whether the visualizer lets the user pick each scene sensor's display channels.
+
+        Such a visualizer starts every sensor view on the requested channels the sensor provides, instead of requiring
+        explicitly named sensors to provide all of :attr:`~isaaclab.visualizers.VisualizerCfg.streaming_gt_types`.
+        """
+        return False
+
+    def requires_marker_dispatch(self) -> bool:
+        """Whether the marker callbacks must run before the next :meth:`step`.
+
+        The default is whether this visualizer draws markers or live plots. A visualizer that renders at its own
+        cadence overrides it to ask for the callbacks only when it will draw, since they cost time every step.
+
+        Returns:
+            ``True`` if the visualizer consumes marker state at its next :meth:`step`.
+        """
+        return self.supports_markers() or (self.supports_live_plots() and self.cfg.enable_live_plots)
 
     def requires_forward_before_step(self) -> bool:
         """Whether simulation should run forward() before step().

@@ -171,6 +171,13 @@ def test_newton_rtx_selection_launches_newton_in_rtx_without_a_warning():
     assert [viz.backend.initial_renderer for viz in cfg.visualizer_cfgs] == ["rtx"]
 
 
+def test_isaac_sim_browser_selection_opens_the_isaac_sim_viewer_in_a_browser():
+    cfg = SimulationCfg(physics=sim_launcher.NewtonCfg())
+    sim_launcher.validate_launch(cfg, {"visualizer": ["isaac-sim-browser"]})
+    assert [viz.backend.visualizer_type for viz in cfg.visualizer_cfgs] == ["isaac_sim"]
+    assert [viz.backend.ui for viz in cfg.visualizer_cfgs] == ["browser"]
+
+
 def test_newton_gl_alias_selects_newton_without_a_warning():
     cfg = SimulationCfg(
         physics=sim_launcher.NewtonCfg(),

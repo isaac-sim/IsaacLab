@@ -22,15 +22,16 @@ if TYPE_CHECKING:
     from .base_visualizer import BaseVisualizer
 
 
-VISUALIZER_TYPES = ("newton", "rerun", "viser")
+VISUALIZER_TYPES = ("isaac_sim", "newton", "rerun", "viser")
 """Built-in visualizer identifiers accepted by legacy recording sources."""
 
-VISUALIZER_ALIASES = {"newton_gl": "newton", "newton_rtx": "newton"}
+VISUALIZER_ALIASES = {"newton_gl": "newton", "newton_rtx": "newton", "isaac_sim_browser": "isaac_sim"}
 """Alternative ``--visualizer`` names and the identifiers they select."""
 
 VISUALIZER_ALIAS_OPTIONS = {
     "newton_gl": {"initial_renderer": "opengl"},
     "newton_rtx": {"initial_renderer": "rtx"},
+    "isaac_sim_browser": {"ui": "browser"},
 }
 """Backend options an alias in :data:`VISUALIZER_ALIASES` sets on the visualizer it selects."""
 
@@ -56,7 +57,8 @@ class PerspectiveCameraCfg:
 class TrackingCameraCfg(PerspectiveCameraCfg):
     """A camera that frames an environment or follows an asset in it, however the scene is laid out.
 
-    The Newton GL window shows it in either renderer. Only Newton GL supports it; other visualizers ignore it.
+    The Newton GL window shows it in either renderer, and the Isaac Sim viewer streams it as a viewport source. Other
+    visualizers ignore it.
     """
 
     eye: tuple[float, float, float] = (4.0, -4.0, 3.0)

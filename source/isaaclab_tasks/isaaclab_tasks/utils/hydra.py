@@ -139,6 +139,9 @@ def _normalize_preset_name(
     No warning is emitted for names in ``quiet``, which are alternative spellings rather than deprecated ones.
     ``messages`` replaces the default warning text of the names it lists.
     """
+    if name not in known_names and name.replace("-", "_") in known_names:
+        # Hyphens and underscores are interchangeable in names, e.g. ``--viz isaac-sim``.
+        return name.replace("-", "_")
     replacement = (aliases or {}).get(name, _LEGACY_PRESET_ALIASES.get(name))
     if replacement is None or replacement not in known_names or name in known_names:
         return name

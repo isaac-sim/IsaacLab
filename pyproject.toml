@@ -112,7 +112,8 @@ dependencies = [
 
 tetrahedralization = ["pytetwild[all]>=0.3.0,<0.4"]
 
-video = ["moviepy>=1.0.3,<2.0.0.dev0"]
+# imageio-ffmpeg bundles the ffmpeg binary the video recorders encode with (moviepy and the viewers' Recording).
+video = ["moviepy>=1.0.3,<2.0.0.dev0", "imageio-ffmpeg>=0.4.9"]
 
 optix = ["newton[optix]"]
 

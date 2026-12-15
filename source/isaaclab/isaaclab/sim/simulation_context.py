@@ -681,10 +681,7 @@ class SimulationContext:
         # Marker callbacks update VisualizationMarkers state; visualizer step()
         # consumes that state later in this method. Live-plot panels register in the same
         # registry and their flag is independent of markers, so gate on either capability.
-        if any(
-            viz.supports_markers() or (viz.supports_live_plots() and viz.cfg.enable_live_plots)
-            for viz in self._visualizers
-        ):
+        if any(viz.requires_marker_dispatch() for viz in self._visualizers):
             self.vis_marker_registry.dispatch_callbacks()
 
         visualizers_to_remove = []

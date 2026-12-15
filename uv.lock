@@ -1877,6 +1877,7 @@ torchrl = [
     { name = "torchrl" },
 ]
 video = [
+    { name = "imageio-ffmpeg" },
     { name = "moviepy" },
 ]
 viser = [
@@ -1912,6 +1913,7 @@ requires-dist = [
     { name = "h5py", specifier = ">=3.15.0" },
     { name = "hf-xet", marker = "platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'x86_64'", specifier = ">=1.4.1,<2.0.0" },
     { name = "hydra-core", specifier = ">=1.4.0rc3" },
+    { name = "imageio-ffmpeg", marker = "extra == 'video'", specifier = ">=0.4.9" },
     { name = "imgui-bundle", specifier = ">=1.93.101" },
     { name = "ipywidgets", marker = "extra == 'mimic'", specifier = ">=8.1.5" },
     { name = "isaaccapture", extras = ["ovxr", "desktop-mirror"], marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'ovxr'" },

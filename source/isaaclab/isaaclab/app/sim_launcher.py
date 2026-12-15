@@ -23,6 +23,7 @@ import torch
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_visualizers.isaac_sim import IsaacSimBackendCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
@@ -36,12 +37,14 @@ from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from ..utils.device import set_cuda_device
+from ..utils.images import sensor_key_for_gt_type
 from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from ..utils.string import string_to_callable
-from ..visualizers import ImageViewCfg, VisualizerBackendCfg, VisualizerCfg
+from ..visualizers import ImageViewCfg, PerspectiveCameraCfg, SceneCameraCfg, VisualizerBackendCfg, VisualizerCfg
 from ..visualizers.visualizer_cfg import (
     VISUALIZER_ALIAS_OPTIONS,
     VISUALIZER_ALIASES,
+    TrackingCameraCfg,
     migrate_visualizer_cfgs,
 )
 from .logging_utils import apply_python_logging_level, ensure_console_handlers, resolve_python_logging_level
@@ -274,6 +277,67 @@ def _declare_viewer_camera(
     return name, visualizer, *declared
 
 
+VIEWER_CAMERA_PREFIX = "/World/viewer_camera_"
+"""Prim path prefix of the perspective cameras that launch preparation declares for the Isaac Sim viewer."""
+
+
+def _isaac_sim_viewport_size(width: int, height: int) -> tuple[int, int]:
+    """Estimate the viewport of the Isaac Sim viewer's default layout, in pixels.
+
+    The layout is the Newton viewer's docked workspace (``isaac_sim/client/manifest.js``): the toolbar and the Controls
+    tab on the left take 44 pixels and 18 % of the rest, the Stage and Properties column 20 %, and the menu bar, status
+    bar and viewport tab strip 76 pixels of the height. The cameras are declared at this shape, so the viewport shows
+    them unstretched and without margins until the window or a splitter is resized.
+    """
+    return max(1, round((width - 44) * 0.625)), max(1, height - 76)
+
+
+def _declare_isaac_sim_cameras(scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg) -> None:
+    """Declare the Isaac Sim viewer's perspective cameras as scene cameras, which its OVRTX renderer renders."""
+    sources = (
+        [visualizer.view.source] if visualizer.view is not None else list(visualizer.cameras or [
+            PerspectiveCameraCfg(eye=visualizer.eye, lookat=visualizer.lookat, focal_length=visualizer.focal_length)
+        ])
+    )  # fmt: skip
+    perspective = [source for source in sources if isinstance(source, PerspectiveCameraCfg)]
+    if visualizer.view is None and perspective and all(isinstance(source, TrackingCameraCfg) for source in perspective):
+        # A tracking camera follows the scene, so the view a user moves stays available beside it.
+        free = PerspectiveCameraCfg(eye=visualizer.eye, lookat=visualizer.lookat, focal_length=visualizer.focal_length)
+        sources.insert(next(i for i, source in enumerate(sources) if isinstance(source, PerspectiveCameraCfg)), free)
+    for camera_index, source in enumerate(sources):
+        if not isinstance(source, PerspectiveCameraCfg):
+            continue
+        path = f"{VIEWER_CAMERA_PREFIX}{viewer_index}_{camera_index}"
+        name = path.rsplit("/", 1)[-1]
+        # the desktop window opens at most display-sized, so the viewport's shape follows the fitted window
+        width, height = _isaac_sim_viewport_size(*visualizer.window.fit_to_display())
+        channels = visualizer.view.channels if visualizer.view is not None else visualizer.streaming_gt_types
+        rotation = quat_from_matrix(create_rotation_matrix_from_view(
+            torch.tensor([source.eye]), torch.tensor([source.lookat]), "Z", device="cpu"
+        ))[0].tolist()  # fmt: skip
+        camera = CameraCfg(
+            prim_path=path, width=width, height=height,
+            data_types=["rgba" if channel == "rgb" else sensor_key_for_gt_type(channel) for channel in channels],
+            spawn=PinholeCameraCfg(
+                focal_length=source.focal_length, vertical_aperture=15.2908,
+                horizontal_aperture=15.2908 * width / height,
+            ),
+            offset=CameraCfg.OffsetCfg(pos=source.eye, rot=tuple(rotation), convention="opengl"),
+            renderer_cfg=visualizer.backend.renderer_cfg, background_color=visualizer.background_color,
+            render_settings={"omni:rtx:quality": ("Int", 0), **visualizer.backend.render_settings},
+        )  # fmt: skip
+        vars(scene_cfg)[name] = camera
+        if isinstance(source, TrackingCameraCfg):
+            visualizer.backend.tracking_cameras[camera.prim_path] = source
+        if visualizer.view is not None:
+            visualizer.view.source = name
+        else:
+            sources[camera_index] = SceneCameraCfg(prim_path=camera.prim_path)
+    if visualizer.view is None:
+        visualizer.cameras = sources
+        visualizer.streaming_view = True
+
+
 def validate_launch(  # noqa: C901
     cfg, launcher_args: argparse.Namespace | dict | None = None
 ) -> tuple[tuple[Any, ...], tuple[str, ...]]:
@@ -308,6 +372,7 @@ def validate_launch(  # noqa: C901
         }
         physics = physics_options[launcher_args["physics"]]()
     visualizer_types = {
+        "isaac_sim": IsaacSimBackendCfg,
         "newton": NewtonGLBackendCfg,
         "rerun": RerunBackendCfg,
         "viser": ViserBackendCfg,
@@ -317,8 +382,11 @@ def validate_launch(  # noqa: C901
         selection = selection.split(",")
     if selection is not None:
         alias_options = {}
+        # Hyphens and underscores are interchangeable in names, e.g. ``--viz isaac-sim``.
+        selection = [name.replace("-", "_") for name in selection]
         for name in selection:
-            alias_options.update(VISUALIZER_ALIAS_OPTIONS.get(name, {}))
+            target = visualizer_types.get(VISUALIZER_ALIASES.get(name, name))
+            alias_options.setdefault(target, {}).update(VISUALIZER_ALIAS_OPTIONS.get(name, {}))
         selection = list(dict.fromkeys(VISUALIZER_ALIASES.get(name, name) for name in selection))
         if selection == ["none"]:
             selection = []
@@ -358,11 +426,10 @@ def validate_launch(  # noqa: C901
                     or [viewer.replace(backend=visualizer_types[name]()) for viewer in declarations]
                 )
             node.visualizer_cfgs = viewers
-            if alias_options:  # a name that also chose how the window starts, such as newton_rtx
-                for viewer in node.visualizer_cfgs:
-                    if isinstance(viewer.backend, NewtonGLBackendCfg):
-                        for option, value in alias_options.items():
-                            setattr(viewer.backend, option, value)
+            # a name that also chose how the viewer starts, such as newton_rtx or isaac_sim_browser
+            for viewer in node.visualizer_cfgs:
+                for option, value in alias_options.get(type(viewer.backend), {}).items():
+                    setattr(viewer.backend, option, value)
         node.visualizer_cfgs = [viewer for viewer in node.visualizer_cfgs if viewer.backend]
 
     viewers = [viewer for sim in simulations for viewer in sim.visualizer_cfgs]
@@ -415,6 +482,8 @@ def validate_launch(  # noqa: C901
     for viewer_index, visualizer in enumerate(viewers):
         if scene_cfg is not None and _wants_rtx_viewer_camera(visualizer):
             implicit_viewer_cameras.append(_declare_viewer_camera(scene_cfg, viewer_index, visualizer))
+        if scene_cfg is not None and isinstance(visualizer.backend, IsaacSimBackendCfg):
+            _declare_isaac_sim_cameras(scene_cfg, viewer_index, visualizer)
     configs = _walk_runtime_configs(cfg)
     # A config already of the selected backend and solver keeps the caller's settings.
     selected = physics and (type(physics), type(getattr(physics, "solver_cfg", None)))

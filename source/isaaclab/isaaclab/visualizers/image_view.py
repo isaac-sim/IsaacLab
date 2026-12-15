@@ -130,6 +130,12 @@ class ImageView:
             self._host_frame = np.array(image.numpy()[..., :3], copy=not image.device.is_cuda)
         return self._host_frame
 
+    def redraw(self) -> None:
+        """Make the next :meth:`read` capture a new image, also when no simulation step outdated the camera (paused)."""
+        if self.camera is not None:
+            self.camera._invalidate_buffers()
+        self.invalidate()
+
     def invalidate(self) -> None:
         """Invalidate cached pixels after camera movement, a source update, or a simulation reset."""
         self.frame.timestamp = -1.0

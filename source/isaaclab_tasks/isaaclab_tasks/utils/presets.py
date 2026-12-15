@@ -7,6 +7,7 @@ from typing import ClassVar
 
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_visualizers.isaac_sim import IsaacSimBackendCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
@@ -36,6 +37,8 @@ VISUALIZER_PRESET_FIELDS = {"newton": "newton_gl"}
 class MultiBackendVisualizerCfg(PresetCfg):
     """Built-in visualizers selected with ``visualizer=NAME``; no viewer opens by default."""
 
+    isaac_sim: IsaacSimBackendCfg = IsaacSimBackendCfg()
+    isaac_sim_browser: IsaacSimBackendCfg = IsaacSimBackendCfg(ui="browser")
     newton_gl: NewtonGLBackendCfg = NewtonGLBackendCfg()
     newton_rtx: NewtonGLBackendCfg = NewtonGLBackendCfg(initial_renderer="rtx")
     rerun: RerunBackendCfg = RerunBackendCfg()

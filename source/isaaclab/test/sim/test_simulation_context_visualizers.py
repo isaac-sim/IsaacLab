@@ -653,6 +653,14 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
             else:
                 ctx.initialize_visualizers()
                 assert [view.camera for view in pending._image_views] == expected
+        # A visualizer that offers each sensor's channels starts an explicitly named sensor on the ones it has.
+        cfg.cameras, cfg.streaming_gt_types = [SceneCameraCfg(prim_path="{ENV_REGEX_NS}/Camera")], ("depth",)
+        pending = _FakeVisualizer(cfg)
+        pending.offers_sensor_channels = lambda: True
+        ctx._pending_visualizers = [pending]
+        ctx.initialize_visualizers()
+        assert [view.cfg.channels for view in pending._image_views] == [("rgb",)]
+        cfg.streaming_gt_types = ("rgb",)
         cfg.cameras, cfg.streaming_sensor_prim_path = None, "/Scenes/world_2/Camera"
         ctx._pending_visualizers = [_FakeVisualizer(cfg)]
         ctx.initialize_visualizers()
