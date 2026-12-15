@@ -596,7 +596,7 @@ This process creates a dataset where the robot performs the manipulation task at
 
 .. note::
 
-   You can visualize the robot trajectory results with the following script command:
+   Plot the recorded trajectories without starting the simulator. The plotting script only needs h5py and Matplotlib.
 
    .. code:: bash
 
@@ -681,6 +681,10 @@ Convert dataset to LeRobot format
 """""""""""""""""""""""""""""""""
 
 GR00T N1.5 expects data in LeRobot format. From the **IsaacLab** repository root, run the conversion script. ``<input_dir>`` is a directory containing one or more SDG ``.hdf5`` files produced by ``generate_data.py`` (and **no other HDF5 files**). ``<output_path>`` is the LeRobot-format output directory (e.g. ``./datasets/datasets_train_200_lerobot``). Episodes with very low object displacement are skipped.
+
+The converter uses ``imageio-ffmpeg`` from the GR00T requirements to encode H.264 video
+without launching the simulator. Use RGB frames with even dimensions and the same resolution
+across the dataset. Each episode needs one camera frame per recorded state.
 
 .. code:: bash
 

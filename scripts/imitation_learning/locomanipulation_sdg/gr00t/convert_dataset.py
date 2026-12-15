@@ -11,9 +11,10 @@ import json
 import math
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-import cv2
 import h5py
+import imageio_ffmpeg
 import numpy as np
 import pandas as pd
 import tqdm
@@ -117,6 +118,9 @@ def extract_video_from_images(images: np.ndarray, output_path: str, fps: float =
 
     S, H, W, C = images.shape
 
+    if not S or not H or not W or C != 3 or W % 2 or H % 2:
+        raise ValueError(f"Expected nonempty RGB frames with even height and width, got {images.shape}")
+
     if images.dtype != np.uint8:
         if images.dtype in [np.float32, np.float64]:
             if images.max() <= 1.0:
@@ -126,16 +130,24 @@ def extract_video_from_images(images: np.ndarray, output_path: str, fps: float =
         else:
             images = np.clip(images, 0, 255).astype(np.uint8)
 
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    video_writer = cv2.VideoWriter(output_path, fourcc, fps, (W, H))
-
-    for s in tqdm.tqdm(range(S)):
-        frame = images[s]
-        if C == 3:
-            frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-        video_writer.write(frame)
-
-    video_writer.release()
+    # The LeRobot metadata promises H.264 and yuv420p. OpenCV builds without FFmpeg
+    # can silently produce no file, and mp4v selects a different codec.
+    output = Path(output_path)
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        video = Path(tmp) / output.name
+        writer = imageio_ffmpeg.write_frames(
+            str(video), (W, H), fps=fps, codec="libx264", pix_fmt_out="yuv420p", macro_block_size=1
+        )
+        try:
+            next(writer)
+            for frame in tqdm.tqdm(images):
+                writer.send(np.ascontiguousarray(frame))
+        finally:
+            writer.close()
+        # Closing the pipe alone does not report a failure during the final encoder flush.
+        if not video.is_file() or imageio_ffmpeg.count_frames_and_secs(str(video))[0] != S:
+            raise RuntimeError(f"Incomplete video export for {output_path}")
+        video.replace(output)
     print(f"Created video: {output_path}")
 
 
@@ -261,6 +273,7 @@ if __name__ == "__main__":
     total_frames = 0
     episodes_data = []
 
+    image_shape = None
     fps = 20.0
     task_description = "Pick up and drop off the object"
 
@@ -295,7 +308,13 @@ if __name__ == "__main__":
                 ),
             }
 
-            obs = {"image": demo["obs"]["robot_pov_cam"][:]}
+            images = demo["obs"]["robot_pov_cam"]
+            if image_shape is None:
+                image_shape = images.shape[1:]
+            if images.shape != (len(base_pose), *image_shape):
+                raise ValueError(
+                    f"Camera shape for {demo_name}: {images.shape}, expected {(len(base_pose), *image_shape)}"
+                )
 
             action = {
                 "left_hand_pose": compute_relative_pose(demo["actions"][:, 0:7], base_pose),
@@ -334,7 +353,7 @@ if __name__ == "__main__":
                 / "observation.images.ego_view"
                 / f"episode_{total_episodes:06d}.mp4"
             )
-            extract_video_from_images(obs["image"], str(video_path), fps)
+            extract_video_from_images(images[:], str(video_path), fps)
 
             episodes_data.append(
                 {
@@ -347,6 +366,9 @@ if __name__ == "__main__":
             total_episodes += 1
             total_frames += episode_duration
 
+    if not total_episodes:
+        raise ValueError("No eligible SDG episodes found for conversion.")
+
     state_dim = sum(v.shape[1] for v in state.values())
     action_dim = sum(v.shape[1] for v in action.values())
 
@@ -356,7 +378,12 @@ if __name__ == "__main__":
         json.dump(modality_json, f, indent=2)
 
     info_json = create_info_json(
-        total_episodes=total_episodes, total_frames=total_frames, state_dim=state_dim, action_dim=action_dim
+        total_episodes=total_episodes,
+        total_frames=total_frames,
+        state_dim=state_dim,
+        action_dim=action_dim,
+        fps=fps,
+        image_shape=image_shape,
     )
 
     with open(os.path.join(output_path, "meta", "info.json"), "w") as f:
