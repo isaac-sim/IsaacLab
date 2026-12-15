@@ -112,9 +112,8 @@ def test_benchmark_mode_orders_joint_updates_and_rendering(mode):
         device="cpu",
         _anim_time=0.0,
         _anim_phases={"robot": torch.zeros(1, 2)},
-        scene=SimpleNamespace(articulations={"robot": articulation}),
+        scene=SimpleNamespace(articulations={"robot": articulation}, sensors={"lidar": lidar}),
         _cameras=[SimpleNamespace(data=camera_data)],
-        _lidar=lidar,
     )
     for name in ("_animation_targets", "_request_joint_targets", "_pose_joints_directly"):
         setattr(env, name, partial(getattr(RenderBenchmarkEnv, name), env))
@@ -174,8 +173,10 @@ def test_num_cameras_copies_the_configured_camera(monkeypatch, num_cameras):
         assert entry.update_period == pytest.approx(1.0 / 30.0)
         # Equal renderer configurations share one renderer.
         assert entry.renderer_cfg == camera.renderer_cfg
-    assert (cfg.scene.tiled_camera is None) == (num_cameras == 0)
-    assert env._lidar is cfg.scene.lidar
+    assert cfg.scene.tiled_camera is camera
+    assert not hasattr(cfg.scene, "tiled_camera_1")
+    assert ("tiled_camera" in env.scene) == (num_cameras > 0)
+    assert env.scene["lidar"].scan_type == "solidState"
 
 
 def test_lidar_presets_aim_their_scans_at_the_workspace(render_benchmark_presets):

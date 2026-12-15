@@ -79,13 +79,27 @@ def _timed(method: Callable[..., Any], scope: str, scope_timings: dict[str, list
     return timed
 
 
+def _unique_renderers(render_context: RenderContext) -> tuple[Any, ...]:
+    """Return each registered renderer once, in registration order."""
+    return tuple({id(renderer): renderer for _, renderer in render_context._renderer_entries}.values())
+
+
+def renderer_count(render_context: RenderContext) -> int:
+    """Return the number of distinct renderer instances in the benchmark."""
+    return len(_unique_renderers(render_context))
+
+
 @contextmanager
 def profile_renderers(
-    render_context: RenderContext, *, active: bool = True, timings: list[tuple[str, float]] | None = None
+    render_context: RenderContext,
+    *,
+    active: bool = True,
+    timings: list[tuple[str, float]] | None = None,
+    include_sensor_scopes: bool = False,
 ) -> Iterator[list[tuple[str, float]]]:
     """Temporarily time the benchmark's currently registered renderers.
 
-    Each renderer's ``render_batch`` is timed as :data:`RENDER_PROFILE_SCOPE`, and its ``update_transforms``
+    By default, only ``render_batch`` is timed. With ``include_sensor_scopes=True``, time ``update_transforms``
     as :data:`TRANSFORMS_PROFILE_SCOPE`. A renderer that captures lidars through ``render_lidar`` also
     records :data:`LIDAR_PROFILE_SCOPE`. A renderer registered under several configurations is timed once.
 
@@ -95,6 +109,7 @@ def profile_renderers(
     Args:
         render_context: Simulation rendering context whose renderers will be timed.
         active: Whether to install the timing wrappers.
+        include_sensor_scopes: Also record transform uploads and lidar captures.
         timings: Shared list of scope names and elapsed times [ms], in call order.
             A new list is created if omitted. Timings are collected without printing.
 
@@ -107,13 +122,13 @@ def profile_renderers(
         yield timings
         return
 
-    scope_timings = {scope: _ProfileScopeTimings(scope, timings) for scope in _RENDERER_PROFILE_SCOPES.values()}
-    renderers = {id(renderer): renderer for _, renderer in render_context._renderer_entries}.values()
+    scopes = _RENDERER_PROFILE_SCOPES if include_sensor_scopes else {"render_batch": RENDER_PROFILE_SCOPE}
+    scope_timings = {scope: _ProfileScopeTimings(scope, timings) for scope in scopes.values()}
     missing = object()
     originals = []
     try:
-        for renderer in renderers:
-            for name, scope in _RENDERER_PROFILE_SCOPES.items():
+        for renderer in _unique_renderers(render_context):
+            for name, scope in scopes.items():
                 method = getattr(renderer, name, None)
                 if method is None:
                     continue

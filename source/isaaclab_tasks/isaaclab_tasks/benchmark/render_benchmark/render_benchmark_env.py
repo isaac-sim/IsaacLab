@@ -15,7 +15,7 @@ import torch
 
 from isaaclab.envs import DirectRLEnv
 from isaaclab.sensors import save_images_to_file
-from isaaclab.utils import replace
+from isaaclab.utils import clone, replace
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation
@@ -38,6 +38,7 @@ class RenderBenchmarkEnv(DirectRLEnv):
     def __init__(self, cfg: RenderBenchmarkFrankaCabinetEnvCfg, render_mode: str | None = None, **kwargs):
         if cfg.benchmark_mode == "render" and not cfg.scene.lazy_sensor_update:
             raise ValueError("Render benchmark mode requires scene.lazy_sensor_update=True to render the direct pose.")
+        cfg = clone(cfg)
         camera_names = _add_cameras(cfg)
         # Per-(env, joint) sinusoid phases [rad] and the elapsed animation time [s]. The phases
         # are filled on the first step; see :meth:`_sample_animation_phases`.
@@ -45,7 +46,6 @@ class RenderBenchmarkEnv(DirectRLEnv):
         self._anim_time: float = 0.0
         super().__init__(cfg, render_mode, **kwargs)
         self._cameras = [self.scene[name] for name in camera_names]
-        self._lidar = self.scene["lidar"] if cfg.scene.lidar is not None else None
 
     # --- joint animation -----------------------------------------------------
 
@@ -119,11 +119,12 @@ class RenderBenchmarkEnv(DirectRLEnv):
         # Sensor buffers update lazily, so reading each sensor's data is what drives its render.
         # These reads are the work the benchmark measures: keep them unconditional even when no
         # image is written, or the profile records a scene that was never rendered.
-        outputs = [camera.data.output for camera in self._cameras]
-        if self._lidar is not None:
-            self._lidar.data
-        if self.cfg.write_image_to_file and outputs:
-            self._write_camera_image(outputs[0])
+        for index, camera in enumerate(self._cameras):
+            output = camera.data.output
+            if index == 0 and self.cfg.write_image_to_file:
+                self._write_camera_image(output)
+        if (lidar := self.scene.sensors.get("lidar")) is not None:
+            lidar.data
         return {"policy": torch.zeros((self.num_envs, 1), device=self.device)}
 
     def _write_camera_image(self, output: dict) -> None:

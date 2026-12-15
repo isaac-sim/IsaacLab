@@ -193,7 +193,10 @@ def run(argv: list[str]) -> BenchmarkResult | None:
             profile_timings: list[tuple[str, float]] = []
             with (
                 stepping.profile_renderers(
-                    env.unwrapped.sim.render_context, active=profile_render, timings=profile_timings
+                    env.unwrapped.sim.render_context,
+                    active=profile_render,
+                    timings=profile_timings,
+                    include_sensor_scopes=True,
                 ),
                 stepping.profile_physics_steps(
                     env.unwrapped.sim.backend_manager, active=profile_physics, timings=profile_timings
@@ -283,7 +286,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                 # Lets profile readers convert per-step costs into wall time per simulated second.
                 extra["environment_step_dt_s"] = step_dt
             if profile_render:
-                extra["renderer_count"] = len(env.unwrapped.sim.render_context.renderer_types)
+                extra["renderer_count"] = stepping.renderer_count(env.unwrapped.sim.render_context)
                 extra.update(stepping.lidar_valid_return_fractions(env.unwrapped.scene.sensors))
 
             bundle = builders.build_runtime_bundle(

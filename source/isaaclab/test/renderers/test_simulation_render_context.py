@@ -188,7 +188,7 @@ def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
     renderer = sim.get_or_create_backend(RendererCfg(class_type=_renderer))
     data, camera = object(), CameraData()
 
-    with profile_renderers(sim.render_context, active=profile) as timings:
+    with profile_renderers(sim.render_context, active=profile, include_sensor_scopes=True) as timings:
         sim.render_context.render_into_camera(renderer, data, camera, physics_step_count=1)
         sim.render_context.render_into_camera(renderer, data, camera, physics_step_count=1)
 

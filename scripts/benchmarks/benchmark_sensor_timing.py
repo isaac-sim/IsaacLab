@@ -25,12 +25,13 @@ Scenario names read ``<sensors>[_<engines>]_<update>_<rates>``:
   ``ovstage`` also shares one OVStage between that engine and OvPhysX physics;
 - update: ``lazy`` renders a sensor when its data is read; ``eager`` updates sensors on every physics step;
 - rates: ``every`` lets each sensor update whenever it is asked; ``staggered`` runs cameras at 30 Hz and lidars
-  at 10 Hz.
+  at 10 Hz. Eager lidar runs only support ``every``.
 """
 
 import argparse
 import fnmatch
 import json
+import logging
 import math
 import os
 import site
@@ -91,13 +92,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 RUNTIME_SCRIPT = SCRIPT_DIR / "runtime.py"
 OUTPUT_PATH = SCRIPT_DIR.parent.parent / "benchmarks" / "sensor_timing"
 
-log_stream = sys.stdout
-"""Destination for progress and diagnostics. ``--json`` points it at stderr so stdout holds only JSON."""
-
-
-def log(message: str = "") -> None:
-    """Write one human-readable line to :data:`log_stream`."""
-    print(message, file=log_stream)
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -126,6 +121,8 @@ SCENARIOS = [
     for engines in (ENGINES if num_cameras and lidar else (None,))
     for update in UPDATES
     for rates in RATES
+    # Eager updates force OVRTX lidar captures even before the configured period expires.
+    if not (lidar and update == "eager" and rates == "staggered")
 ]
 """Every scenario, in report order."""
 
@@ -171,7 +168,11 @@ def scenario_environment(scenario: Scenario, resolution: int) -> dict[str, str]:
         Variables that turn on the benchmark animation and profiling, set the camera resolution, and select
         the OVStage route of ``ovstage`` scenarios.
     """
+    # Pin both flags so a parent shell cannot change the scenario's stage routing.
+    ovstage = "1" if scenario.engines == "ovstage" else "0"
     env = {
+        "ISAAC_LAB_SHARE_OVSTAGE": ovstage,
+        "ISAAC_LAB_OVRTX_USE_OVSTAGE": ovstage,
         "BENCHMARK_MODE": "physics_render",
         "ISAACLAB_RENDER_PROFILE": "1",
         "ISAACLAB_PHYSICS_PROFILE": "1",
@@ -180,8 +181,6 @@ def scenario_environment(scenario: Scenario, resolution: int) -> dict[str, str]:
         "BENCHMARK_SAVE_IMAGE": "0",
         "OMNI_KIT_ACCEPT_EULA": "YES",
     }
-    if scenario.engines == "ovstage":
-        env["ISAAC_LAB_SHARE_OVSTAGE"] = "1"
     # Launch OVRTX the way benchmark_renderer.py does.
     omniclient = Path(site.getsitepackages()[0]) / "ovrtx/bin/plugins/omni.client.lib/libomniclient.so"
     if sys.platform.startswith("linux") and omniclient.exists():
@@ -273,19 +272,20 @@ def read_run(output_dir: Path, num_steps: int) -> dict | None:
     profile_path = output_dir / "profile_timings.json"
     bundles = sorted(output_dir.glob("benchmark_runtime*.json"))
     if not profile_path.exists() or not bundles:
-        log(f"No profile and result bundle in {output_dir}.")
+        logger.error(f"No profile and result bundle in {output_dir}.")
         return None
     try:
         with open(profile_path) as file:
-            steps = parse_steps(json.load(file)["timings_ms"])[STEP_PADDING : STEP_PADDING + num_steps]
+            steps = parse_steps(json.load(file)["timings_ms"])
+        expected = num_steps + 2 * STEP_PADDING
+        if len(steps) != expected:
+            logger.error("Expected %d environment steps in %s, got %d.", expected, profile_path, len(steps))
+            return None
         with open(bundles[0]) as file:
             bundle = json.load(file)
-        if not steps:
-            log(f"No complete environment steps after the first {STEP_PADDING} in {profile_path}.")
-            return None
-        return summarize(steps, bundle)
+        return summarize(steps[STEP_PADDING:-STEP_PADDING], bundle)
     except (KeyError, TypeError, ValueError) as error:
-        log(f"Unusable measurements in {output_dir}: {error!r}")
+        logger.error(f"Unusable measurements in {output_dir}: {error!r}")
         return None
 
 
@@ -330,14 +330,23 @@ def run_scenario(scenario: Scenario, args: argparse.Namespace) -> dict | None:
 
     with open(log_path, "w") as file:
         process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True)
-        for line in process.stdout:
-            file.write(line)
-            if args.verbose:
-                log_stream.write(line)
-                log_stream.flush()
-        return_code = process.wait()
+        try:
+            with process.stdout:
+                for line in process.stdout:
+                    file.write(line)
+                    if args.verbose:
+                        logger.info("%s", line.rstrip())
+            return_code = process.wait()
+        except BaseException:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            raise
     if return_code != 0:
-        log(f"Failed with exit code {return_code}, see {log_path} for details.")
+        logger.error(f"Failed with exit code {return_code}, see {log_path} for details.")
         return None
     return read_run(output_dir, args.num_steps)
 
@@ -432,42 +441,41 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     """Parse CLI arguments, run the selected scenarios, and report their results."""
-    global log_stream
-
     args = _build_arg_parser().parse_args()
-    # Keep stdout free of anything but the JSON document.
-    if args.json:
-        log_stream = sys.stderr
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if args.num_steps <= 0:
+        logger.error("--num_steps must be positive.")
+        sys.exit(2)
 
     if not args.scenario:
         names = [scenario.name for scenario in SCENARIOS]
         if args.json:
             print(json.dumps({"available_scenarios": names}, indent=2))
         else:
-            log("Available scenarios:")
+            print("Available scenarios:")
             for name in names:
-                log("  " + name)
+                print("  " + name)
         sys.exit(0)
 
     try:
         selected = select_scenarios(args.scenario)
     except ValueError as error:
-        print(error, file=sys.stderr)
+        logger.error("%s", error)
         sys.exit(1)
 
     records = []
     for scenario in selected:
-        log(f"scenario: {scenario.name}")
-        log("  " + " ".join(scenario_overrides(scenario, args.physics)))
+        logger.info("scenario: %s", scenario.name)
+        logger.info("  %s", " ".join(scenario_overrides(scenario, args.physics)))
         try:
             summary = run_scenario(scenario, args)
         except KeyboardInterrupt:
-            break
+            sys.exit(130)
         records.append(build_record(scenario, summary))
         for key, value in (summary or {}).items():
             if key.endswith("_valid_return_fraction") and value == 0.0:
                 sensor = key.removesuffix("_valid_return_fraction")
-                log(f"  warning: '{sensor}' returned no hits, so its timings measure an empty scan.")
+                logger.warning("'%s' returned no hits, so its timings measure an empty scan.", sensor)
 
     if args.json:
         report = {
@@ -480,10 +488,10 @@ def main() -> None:
         }
         print(json.dumps(report, indent=2))
     else:
-        log("")
+        print("")
         for line in format_table(records):
-            log(line)
-        log("")
+            print(line)
+        print("")
 
     sys.exit(1 if any(record["status"] == "failed" for record in records) else 0)
 

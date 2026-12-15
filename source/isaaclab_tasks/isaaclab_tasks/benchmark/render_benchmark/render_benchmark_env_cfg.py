@@ -150,8 +150,7 @@ def _solid_state_lidar_cfg() -> OVRTXLidarCfg:
     """Return a solid-state lidar on the camera's mount, aimed at the robot and cabinet.
 
     The pattern is an 81 x 25 grid at 1 degree: azimuth -40 to 40 degrees, elevation -12 to 12 degrees, so one scan
-    holds 2025 rays per environment. Every ray fires at once (``instant_lidar=True``), so each capture publishes a
-    complete scan.
+    holds 2025 rays per environment. Instant capture (``instant_lidar=True``) publishes the grid as a single scan.
 
     The mount is the camera's ``world`` rotation converted to the lidar's camera-style axes, so both sensors see the
     same view.

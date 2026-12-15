@@ -1,4 +1,4 @@
-* Added lidar-capture and transform-upload timing to :func:`~isaaclab.benchmark.stepping.profile_renderers`, and
+* Added opt-in lidar-capture and transform-upload timing to :func:`~isaaclab.benchmark.stepping.profile_renderers`, and
   :func:`~isaaclab.benchmark.stepping.profile_environment_steps`, which times each environment step so the renderer
   and physics samples between two steps can be grouped by step.
 * Added ``environment_step_dt_s`` to the runtime benchmark's profiling summaries, and ``renderer_count`` and each

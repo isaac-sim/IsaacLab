@@ -190,6 +190,10 @@ def _measurements_from_bundle(
 
     projected = _runtime_measurements(bundle.runtime)
     extra = bundle.extra or {}
+    for key, value in extra.items():
+        if key in ("environment_step_dt_s", "renderer_count") or key.endswith("_valid_return_fraction"):
+            unit = {"environment_step_dt_s": "s", "renderer_count": "count"}.get(key, "float")
+            projected["runtime"].append(SingleMeasurement(name=key, value=value, unit=unit))
     for prefix, scope in PROFILE_SCOPE_PREFIXES.items():
         for statistic in ("mean", "std", "max"):
             if (key := f"{prefix}_{statistic}_ms") in extra:

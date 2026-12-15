@@ -106,7 +106,7 @@ requires ``scene.lazy_sensor_update=True``.
 Set ``ISAACLAB_PHYSICS_PROFILE=1`` to time physics steps with
 :func:`~isaaclab.benchmark.stepping.profile_physics_steps`.
 ``ISAACLAB_RENDER_PROFILE=1`` uses
-:func:`~isaaclab.benchmark.stepping.profile_renderers` to time renderer ``render()``
+:func:`~isaaclab.benchmark.stepping.profile_renderers` with ``include_sensor_scopes=True`` to time ``render_batch()``
 calls, excluding scene updates and output readback. On renderers that have them, it
 also times lidar captures and transform uploads. With either flag,
 :func:`~isaaclab.benchmark.stepping.profile_environment_steps` times each ``env.step()``:
@@ -199,13 +199,16 @@ them. Run it without arguments to list the scenarios, then pass names or globs:
 
 .. code-block:: bash
 
-   uv run --extra ovrtx python scripts/benchmarks/benchmark_sensor_timing.py "1cam_*_lazy_every"
+   uv run --extra ov python scripts/benchmarks/benchmark_sensor_timing.py "1cam_*_lazy_every"
+
+The ``ov`` extra installs both OVRTX and OvPhysX. This pattern includes ``ovstage`` scenarios,
+which require OvPhysX.
 
 Scenario names read ``<sensors>[_<engines>]_<update>_<rates>``:
 
 * ``<sensors>``: ``1cam``, ``2cam``, or ``4cam`` (the task's ``num_cameras``); ``rotary``, a
   16-channel lidar that spreads its rays across each 0.1 s scan (``presets=lidar_rotary``),
-  or ``solid``, an 81 by 25 grid that fires at once (``presets=lidar_solid_state``); or a
+  or ``solid``, an 81 by 25 grid captured in one scan (``presets=lidar_solid_state``); or a
   camera count and a lidar, such as ``2cam_rotary``.
 * ``<engines>``, when cameras and a lidar run together: ``split`` keeps the lidar on its own
   OVRTX engine, as by default. ``shared`` gives the cameras the lidar's renderer
@@ -214,7 +217,8 @@ Scenario names read ``<sensors>[_<engines>]_<update>_<rates>``:
 * ``<update>``: ``lazy`` renders a sensor when its data is read; ``eager`` sets
   ``scene.lazy_sensor_update=False``.
 * ``<rates>``: ``every`` lets each sensor update whenever it is asked; ``staggered`` sets
-  camera and lidar update periods of 1/30 s and 0.1 s.
+  camera and lidar update periods of 1/30 s and 0.1 s. The sweep omits eager, staggered
+  scenarios with a lidar because eager updates force a capture on every physics step.
 
 Each run uses ``BENCHMARK_MODE=physics_render`` with both profiling flags and discards five
 steps at each end. For each scenario, the report gives the mean environment-step wall

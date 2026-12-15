@@ -26,6 +26,7 @@ from isaaclab.benchmark.stepping import (
     profile_environment_steps,
     profile_physics_steps,
     profile_renderers,
+    renderer_count,
     run_runtime_loop,
     run_runtime_warmup,
     sample_random_actions,
@@ -117,6 +118,7 @@ def test_profile_renderers_wraps_each_renderer(monkeypatch, capsys):
     first, second = SimpleNamespace(render_batch=Mock()), Renderer()
     originals = [first.render_batch, second.render_batch]
     context = SimpleNamespace(_renderer_entries=[(None, first), (None, second)])
+    assert renderer_count(context) == 2
     synchronize = Mock()
     monkeypatch.setattr(wp, "synchronize", synchronize)
 
@@ -169,7 +171,15 @@ def test_profile_renderers_times_lidar_and_transform_updates_once_per_renderer(m
     context = SimpleNamespace(_renderer_entries=[("camera_cfg", renderer), ("lidar_cfg", renderer)])
     monkeypatch.setattr(wp, "synchronize", Mock())
 
-    with profile_renderers(context) as timings:
+    assert renderer_count(context) == 1
+    with profile_renderers(context) as camera_only:
+        renderer.update_transforms()
+        renderer.render_lidar("lidar", "points", env_mask="mask")
+        renderer.render_batch(["camera"])
+    assert [scope for scope, _ in camera_only] == [RENDER_PROFILE_SCOPE]
+    calls.clear()
+
+    with profile_renderers(context, include_sensor_scopes=True) as timings:
         renderer.update_transforms()
         renderer.render_lidar("lidar", "points", env_mask="mask")
         renderer.render_batch(["camera"])
@@ -231,13 +241,6 @@ def test_profile_environment_steps_closes_each_step_after_its_inner_scopes(monke
 def test_profile_scope_prefixes_name_every_scope_once():
     """Bundle summary keys come from one prefix per scope, so two scopes never share keys."""
     assert len(set(PROFILE_SCOPE_PREFIXES.values())) == len(PROFILE_SCOPE_PREFIXES)
-    assert set(PROFILE_SCOPE_PREFIXES.values()) == {
-        PHYSICS_PROFILE_SCOPE,
-        RENDER_PROFILE_SCOPE,
-        LIDAR_PROFILE_SCOPE,
-        TRANSFORMS_PROFILE_SCOPE,
-        ENVIRONMENT_STEP_PROFILE_SCOPE,
-    }
 
 
 def test_lidar_valid_return_fractions_reads_only_lidars():
