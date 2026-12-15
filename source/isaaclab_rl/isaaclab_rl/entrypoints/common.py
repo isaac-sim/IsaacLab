@@ -582,33 +582,12 @@ Checkpoints.
 """
 
 
-def _fetch_published_checkpoint(
-    library: str, task: str, backend_names: tuple[str, ...], agent_variant: str | None
-) -> str | None:
-    """Fetch the first published checkpoint among the tasks a task plays the checkpoints of."""
-    from ..utils.pretrained_checkpoint import get_pretrained_checkpoint_tasks, get_published_pretrained_checkpoint
-
-    checkpoint_tasks = get_pretrained_checkpoint_tasks(normalize_task_name(task))
-    for checkpoint_task in checkpoint_tasks:
-        path = get_published_pretrained_checkpoint(
-            library,
-            checkpoint_task,
-            *backend_names,
-            agent_variant=agent_variant,
-            report_missing=checkpoint_task == checkpoint_tasks[-1],
-        )
-        if path is not None:
-            return path
-    return None
-
-
 def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, agent: str) -> str | None:
     """Fetch the published pre-trained checkpoint of a task for the configured backends and agent.
 
     Args:
         library: RL library name.
-        task: Gym task id; namespaces are ignored. An MDP2 task without a published checkpoint of its own plays
-            that of the task it migrates.
+        task: Gym task id; namespaces are ignored. An MDP2 task plays the checkpoint of the task it migrates.
         env_cfg: Resolved environment config used to identify the active backends.
         agent: Resolved agent configuration entry point. One other than the published configuration
             resolves to its own checkpoint.
@@ -620,13 +599,16 @@ def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, agent: s
     from ..utils.pretrained_checkpoint import (
         get_pretrained_checkpoint_agent_variant,
         get_pretrained_checkpoint_backend_names,
+        get_pretrained_checkpoint_task,
+        get_published_pretrained_checkpoint,
     )
 
-    return _fetch_published_checkpoint(
+    backend_names = get_pretrained_checkpoint_backend_names(env_cfg)
+    return get_published_pretrained_checkpoint(
         library,
-        task,
-        get_pretrained_checkpoint_backend_names(env_cfg),
-        get_pretrained_checkpoint_agent_variant(library, agent, env_cfg),
+        get_pretrained_checkpoint_task(normalize_task_name(task)),
+        *backend_names,
+        agent_variant=get_pretrained_checkpoint_agent_variant(library, agent, env_cfg),
     )
 
 
@@ -642,8 +624,8 @@ def resolve_play_checkpoint(
     Args:
         checkpoint: Local or Nucleus checkpoint path.
         framework: RL library name.
-        task: Gym task id; namespaces are ignored for published lookups. An MDP2 task without a published
-            checkpoint of its own plays that of the task it migrates.
+        task: Gym task id; namespaces are ignored for published lookups. An MDP2 task plays the checkpoint of the
+            task it migrates.
         env_cfg: Resolved environment config used to identify the active backends.
         agent: Resolved agent configuration entry point. One other than the published configuration
             resolves to its own checkpoint. Requires :paramref:`env_cfg`.
@@ -660,6 +642,8 @@ def resolve_play_checkpoint(
     from ..utils.pretrained_checkpoint import (
         get_pretrained_checkpoint_agent_variant,
         get_pretrained_checkpoint_backend_names,
+        get_pretrained_checkpoint_task,
+        get_published_pretrained_checkpoint,
     )
 
     logger.warning("No --checkpoint given; using the published checkpoint for %s / %s.", framework, task)
@@ -669,7 +653,12 @@ def resolve_play_checkpoint(
         backend_names = get_pretrained_checkpoint_backend_names(env_cfg)
         if agent is not None:
             agent_variant = get_pretrained_checkpoint_agent_variant(framework, agent, env_cfg)
-    path = _fetch_published_checkpoint(framework, task, backend_names, agent_variant)
+    path = get_published_pretrained_checkpoint(
+        framework,
+        get_pretrained_checkpoint_task(normalize_task_name(task)),
+        *backend_names,
+        agent_variant=agent_variant,
+    )
     if path is None:
         raise FileNotFoundError(
             f"No checkpoint available for framework {framework!r} and task {task!r}; pass --checkpoint"

@@ -34,7 +34,7 @@ from isaaclab.app import validate_launch
 from isaaclab.utils import validate
 
 from isaaclab_rl.rsl_rl import RslRlDistillationRunnerCfg
-from isaaclab_rl.utils.pretrained_checkpoint import get_pretrained_checkpoint_tasks
+from isaaclab_rl.utils.pretrained_checkpoint import get_pretrained_checkpoint_task
 
 from isaaclab_tasks.utils.hydra import (
     _LEGACY_PRESET_ALIASES,
@@ -685,8 +685,7 @@ def collect_environment_doc_rows(
         }
         if default_checkpoint_presets:
             checkpoint_preset_compatibility["*"] = default_checkpoint_presets
-        # the page cannot see which checkpoints are published, so it follows the last task looked up
-        checkpoint_task = get_pretrained_checkpoint_tasks(spec.id)[-1]
+        checkpoint_task = get_pretrained_checkpoint_task(spec.id)
 
         rows.append(
             EnvironmentDocRow(

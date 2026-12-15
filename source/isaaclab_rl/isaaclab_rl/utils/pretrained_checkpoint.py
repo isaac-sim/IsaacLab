@@ -214,27 +214,26 @@ def get_pretrained_checkpoint_preset_names(task_name: str, overrides: Sequence[s
     )
 
 
-def get_pretrained_checkpoint_tasks(task_name: str) -> tuple[str, ...]:
-    """Return the tasks whose published checkpoints a task plays, in lookup order.
+def get_pretrained_checkpoint_task(task_name: str) -> str:
+    """Return the task whose published checkpoints a task plays.
 
-    An MDP2 task, registered as ``<task>-MDP2``, plays its own published checkpoint and otherwise that of ``<task>``,
-    the task it migrates, when that task is registered. Every other task plays its own. A registration's
-    ``pretrained_checkpoint_task`` keyword names the only task looked up, such as its own name when the migrated
-    task's checkpoints do not fit it.
+    An MDP2 task, registered as ``<task>-MDP2``, plays the checkpoints of ``<task>``, the task it migrates, when that
+    task is registered. Every other task plays its own. A registration overrides this with its
+    ``pretrained_checkpoint_task`` keyword, set to its own name when the migrated task's checkpoints do not fit it.
 
     Args:
         task_name: Registered task name.
 
     Returns:
-        The task names to look published checkpoints up with, the first published one winning.
+        The task name to look published checkpoints up with.
     """
     spec = gym.registry.get(task_name)
     if spec is not None and "pretrained_checkpoint_task" in spec.kwargs:
-        return (spec.kwargs["pretrained_checkpoint_task"],)
+        return spec.kwargs["pretrained_checkpoint_task"]
     migrated_task_name = task_name.removesuffix("-MDP2")
     if migrated_task_name != task_name and migrated_task_name in gym.registry:
-        return (task_name, migrated_task_name)
-    return (task_name,)
+        return migrated_task_name
+    return task_name
 
 
 def get_pretrained_checkpoint_backend_names(
@@ -374,7 +373,6 @@ def get_published_pretrained_checkpoint(
     *,
     preset_names: Sequence[str] | None = None,
     agent_variant: str | None = None,
-    report_missing: bool = True,
 ) -> str | None:
     """Gets the path for the pre-trained checkpoint.
 
@@ -393,15 +391,13 @@ def get_published_pretrained_checkpoint(
             from :data:`sys.argv`. Legacy checkpoints do not use preset-qualified names.
         agent_variant: Agent configuration other than the published one, as returned by
             :func:`get_pretrained_checkpoint_agent_variant`.
-        report_missing: Whether to print why no checkpoint is available. Disable it when another
-            task's checkpoint is looked up next.
 
     Returns:
         The path, or None when the asset server does not report a checkpoint for this task
         and backend combination. That covers both a checkpoint that was never published and
         a server that could not be reached, which the asset helpers do not distinguish, so a
         transient outage is not evidence that a checkpoint does not exist. The reason is
-        printed before returning, unless :paramref:`report_missing` is disabled.
+        printed before returning.
 
     Raises:
         RuntimeError: If the checkpoint is published but could not be downloaded, for
@@ -428,8 +424,6 @@ def get_published_pretrained_checkpoint(
         try:
             resume_path = retrieve_file_path(ov_path, download_dir)
         except FileNotFoundError:
-            if not report_missing:
-                return None
             # the asset server reports a checkpoint that was never published and a server it
             # cannot reach the same way, so both are covered by the same message
             backends = (
