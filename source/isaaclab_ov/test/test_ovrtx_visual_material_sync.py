@@ -136,6 +136,8 @@ def _renderer(*, use_ovstage: bool = False):
     renderer.backend.unrendered = {}
     renderer.backend.rendered_step = 0
     renderer.backend.lidars = {}
+    renderer.backend.cameras = {}
+    renderer.backend.scene_version = 0
     renderer.scene = renderer.backend
     renderer._initialized_scene = True
     renderer._needs_transform_initialization = False
@@ -239,7 +241,14 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
     renderer, events = _renderer(use_ovstage=use_ovstage)
     paths = ("/Render/Product0", "/Render/Product1")
     renderer._camera_render_data = {
-        path: SimpleNamespace(render_product_paths=(path,), warp_buffers={}, first_frame_error=None) for path in paths
+        path: SimpleNamespace(
+            render_product_paths=(path,),
+            warp_buffers={},
+            first_frame_error=None,
+            spec=SimpleNamespace(pose=None),
+            kept=None,
+        )
+        for path in paths
     }
     renderer.backend.render_products = set(paths)
     renderer._process_render_frames = lambda *args: None
@@ -265,7 +274,11 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
 def test_ovstage_drain_does_not_mask_publish_or_floor_failure(failure, expected_events):
     renderer, events = _renderer(use_ovstage=True)
     path = "/RenderCamera_0/Product"
-    renderer._camera_render_data = {path: SimpleNamespace(render_product_paths=(path,), first_frame_error=None)}
+    renderer._camera_render_data = {
+        path: SimpleNamespace(
+            render_product_paths=(path,), first_frame_error=None, spec=SimpleNamespace(pose=None), kept=None
+        )
+    }
 
     class Writer:
         def publish(self):

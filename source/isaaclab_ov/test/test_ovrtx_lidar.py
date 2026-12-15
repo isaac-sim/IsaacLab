@@ -354,7 +354,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment(lazy):
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
 @pytest.mark.parametrize(("lazy", "asynchronous"), [(True, False), (False, True)], ids=["lazy-sync", "eager-async"])
 def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monkeypatch, lazy, asynchronous):
-    """Every timed step samples all lidars, regardless of sensor read order or publication policy."""
+    """Sensor updates sample a shared engine once per tick; subsequent reads add no native steps."""
     import ovrtx
     from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_ov.renderers import OVRTXRendererCfg
@@ -399,7 +399,7 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
             prim_path="{ENV_REGEX_NS}/Camera",
             height=16,
             width=16,
-            data_types=["rgb"],
+            data_types=["distance_to_image_plane"],
             spawn=sim_utils.PinholeCameraCfg(clipping_range=(0.1, 20.0)),
             offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 6.0), rot=(0.0, 0.0, 0.0, 1.0), convention="opengl"),
             renderer_cfg=lidar.renderer_cfg,
@@ -420,14 +420,13 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
                 sim.step(render=False)
                 assert len(steps) == before_step
                 scene.update(dt)
+            before_read = len(steps)
             assert len([delta for delta, _ in steps if delta > 0.0]) == sim.get_physics_step_count()
             for sensor in order:
-                before_read = len(steps)
                 sensor.data
-                if sensor is not camera:
-                    assert len(steps) == before_read
             for lidar in lidars:
                 assert lidar.data.valid.torch.all()
+            assert len(steps) == before_read
 
         timed = [(delta, products) for delta, products in steps if delta > 0.0]
         expected_intervals = [dt] * sum(advances)
@@ -436,6 +435,17 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
         expected = {path for lidar in lidars for path in lidar._render_data.render_product_paths}
         expected.update(camera._renderer._camera_render_data[camera._render_data].render_product_paths)
         assert all(products == expected for _, products in steps)
+        if lazy:
+            # Move the camera after a lidar sample, before consuming its image at this same tick.
+            positions = camera.data.pos_w.torch.clone()
+            sim.step(render=False)
+            scene.update(dt)
+            positions[:, 2] += 2.0
+            camera.set_world_poses(positions=positions)
+            depth = camera.data.output["distance_to_image_plane"].torch
+            torch.testing.assert_close(depth[:, 8, 8, 0], depth.new_full((2,), 7.5), atol=1e-3, rtol=0.0)
+            assert steps[-1][0] == 0.0
+
         for lidar in lidars:
             lidar._renderer.cleanup_lidar(lidar._render_data)
         before_cleanup = len(steps)

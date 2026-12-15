@@ -539,3 +539,40 @@ def test_camera_data_allocate_raises_on_unknown_name():
         )
     assert "not_a_real_type" in str(exc_info.value)
     assert "RenderBufferKind" in str(exc_info.value)
+
+
+@pytest.mark.parametrize("track_parent", [True, False], ids=["track_parent", "stored_pose"])
+def test_camera_pose_gives_the_poses_of_the_next_capture(track_parent):
+    """Shared captures sample a tracked mount or pending reset without overwriting published poses."""
+    from isaaclab.sensors.camera.camera import Camera
+
+    pending = wp.array([True, False, True, False], dtype=wp.bool, device="cpu")
+    view_pos = np.array([[float(env), 0.0, 0.0] for env in range(4)], dtype=np.float32)
+    stored_pos = view_pos + 10.0
+    stored_quat = np.array([[0.0, 0.0, np.sin(env / 4), np.cos(env / 4)] for env in range(4)], dtype=np.float32)
+    view = SimpleNamespace(
+        get_world_poses=lambda: (
+            ProxyArray(wp.array(view_pos, dtype=wp.vec3f, device="cpu")),
+            ProxyArray(wp.array(np.tile([0.0, 0.0, 0.0, 1.0], (4, 1)), dtype=wp.quatf, device="cpu")),
+        )
+    )
+    data = SimpleNamespace(
+        pos_w=ProxyArray(wp.array(stored_pos, dtype=wp.vec3f, device="cpu")),
+        quat_w_world=ProxyArray(wp.array(stored_quat, dtype=wp.quatf, device="cpu")),
+    )
+    camera = SimpleNamespace(
+        cfg=SimpleNamespace(update_latest_camera_pose=track_parent),
+        _view=view,
+        _data=data,
+        _num_envs=4,
+        _device="cpu",
+        _pose_pending=pending,
+        _has_pending_poses=True,
+        _capture_pose_version=0,
+        _capture_pose_buffers=None,
+    )
+    positions, orientations, _ = Camera._get_capture_pose(camera)
+    from_view = pending.numpy() | track_parent
+    np.testing.assert_array_equal(positions.numpy(), np.where(from_view[:, None], view_pos, stored_pos))
+    np.testing.assert_array_equal(orientations.numpy()[~from_view], stored_quat[~from_view])
+    np.testing.assert_array_equal(data.pos_w.warp.numpy(), stored_pos)
