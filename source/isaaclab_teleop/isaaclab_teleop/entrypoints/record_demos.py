@@ -695,10 +695,10 @@ def run_simulation_loop(  # noqa: C901
 
     if use_isaac_teleop and not args_cli.using_ovxr:
         # The display module imports USD; load it only after the selected runtime has started.
-        from ._instruction_display import print_teleop_controls
+        from ._instruction_display import log_teleop_controls
 
         # the device reads these from the focused visualizer window, which OVXR does not open
-        print_teleop_controls(args_cli.teleop_device)
+        log_teleop_controls(teleop_cfg)
 
     label_text = f"Recorded {current_recorded_demo_count} successful demonstrations."
     instruction_display = setup_ui(label_text, env)

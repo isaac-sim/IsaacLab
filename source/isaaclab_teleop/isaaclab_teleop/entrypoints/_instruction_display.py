@@ -11,32 +11,38 @@
 """Module for handling instruction displays in Isaac Lab environments."""
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pxr import Gf
 
 from isaaclab.envs.mimic_env_cfg import MimicEnvCfg
 
+if TYPE_CHECKING:
+    from ..isaac_teleop_cfg import IsaacTeleopCfg
+
 logger = logging.getLogger(__name__)
 
 
-def print_teleop_controls(device_name: str | None) -> None:
-    """Print session hotkeys and the standard SE(3) controls for an explicitly selected device.
+def log_teleop_controls(teleop_cfg: "IsaacTeleopCfg") -> None:
+    """Log session hotkeys and the standard controls of the resolved device.
 
-    Custom or task-selected pipelines use their own bindings; direct their operators to the
-    device documentation instead of inferring controls from the pipeline's application name.
+    Args:
+        teleop_cfg: Resolved Capture configuration. The built-in SE(3) keyboard and
+            SpaceMouse application names select their device instructions, including when
+            no device was requested on the command line. Other application names receive
+            a documentation link instead of guessed bindings for a custom pipeline.
     """
-    print("Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset and pause (B resumes)")
-    print("Focus the visualizer window for keyboard input.")
-    if device_name is not None and device_name.lower() == "keyboard":
-        print("Keyboard translation: X W/S, Y A/D, Z Q/E")
-        print("Keyboard rotation: X Z/X, Y T/G, Z C/V")
-        print("[K] toggle gripper/suction (when enabled by the task)")
-    elif device_name is not None and device_name.lower() == "spacemouse":
-        print("SpaceMouse: push/pull the knob to translate; tilt/twist to rotate")
-        print("Left button: toggle gripper/suction (when enabled by the task)")
-        print("Right button: reset and pause; press B in the visualizer window to resume")
-    print(
+    logger.info("Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset and pause (B resumes)")
+    logger.info("Focus the visualizer window for keyboard input.")
+    if teleop_cfg.app_name == "IsaacLabKeyboardSe3":
+        logger.info("Keyboard translation: X W/S, Y A/D, Z Q/E")
+        logger.info("Keyboard rotation: X Z/X, Y T/G, Z C/V")
+        logger.info("[K] toggle gripper/suction (when enabled by the task)")
+    elif teleop_cfg.app_name == "IsaacLabSpaceMouseSe3":
+        logger.info("SpaceMouse: push/pull the knob to translate; tilt/twist to rotate")
+        logger.info("Left button: toggle gripper/suction (when enabled by the task)")
+        logger.info("Right button: reset and pause; press B in the visualizer window to resume")
+    logger.info(
         "Device controls: https://isaac-sim.github.io/IsaacLab/release/3.1.0/source/how-to/keyboard_teleoperation.html"
     )
 

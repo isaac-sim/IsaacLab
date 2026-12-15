@@ -489,12 +489,12 @@ def run_teleoperation(  # noqa: C901
         action_validator = env_cfg.isaac_teleop.action_validator if use_isaac_teleop else None
         action_state: dict = {}
 
-        if use_isaac_teleop:
+        if use_isaac_teleop and not args_cli.using_ovxr:
             # The display module imports USD; load it only after the selected runtime has started.
-            from ._instruction_display import print_teleop_controls
+            from ._instruction_display import log_teleop_controls
 
             # the device reads these from the focused visualizer window
-            print_teleop_controls(args_cli.teleop_device)
+            log_teleop_controls(teleop_cfg)
 
         def run_loop():
             """Inner function to run the teleop loop with access to nonlocal variables."""

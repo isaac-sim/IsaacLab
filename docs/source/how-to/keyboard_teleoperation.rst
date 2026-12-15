@@ -30,8 +30,7 @@ Run the Session
           --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
           --teleop_device keyboard --visualizer newton
 
-   The terminal prints ``Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset``
-   when the session is ready.
+   The terminal lists the session controls and the selected device's motion and gripper controls.
 
 #. Click the viewer window so it receives key presses.
 
