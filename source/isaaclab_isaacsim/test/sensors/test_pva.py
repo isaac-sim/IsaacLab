@@ -78,11 +78,7 @@ class MySceneCfg(InteractiveSceneCfg):
 
     # articulations - robot
     robot = replace(ANYMAL_C_CFG, prim_path="{ENV_REGEX_NS}/robot")
-    # pendulum - uses merge_fixed_joints=True so that fixed-joint
-    # child links (base, imu_link) are merged into their parents during URDF XML
-    # pre-processing. This avoids fixed-joint constraint violations at velocity level
-    # (the solver uses velocity_iteration_count=0). A non-physics imu_link Xform is
-    # created programmatically in the test fixture (see setup_sim).
+    # Merge fixed joints to avoid velocity constraint violations with zero velocity iterations.
     pendulum = ArticulationCfg(
         prim_path="{ENV_REGEX_NS}/pendulum",
         # The converted root joint has no body relationship; PhysX's native clone changes its dynamics.
@@ -126,12 +122,8 @@ class MySceneCfg(InteractiveSceneCfg):
             rot=ROT_OFFSET,
         ),
     )
-    # The new URDF converter (urdf-usd-converter) places links under Geometry/ in a nested
-    # kinematic tree.  With merge_fixed_joints=True the hierarchy for simple_2_link.urdf is:
-    #   Geometry/world/link_1  (base merged into world, imu_link merged into link_1)
-    # A non-physics imu_link Xform is recreated in the test fixture (see setup_sim).
     pva_pendulum_imu_link: PvaCfg = PvaCfg(
-        prim_path="{ENV_REGEX_NS}/pendulum/Geometry/world/link_1/imu_link",
+        prim_path="{ENV_REGEX_NS}/pendulum/Geometry/world/link_1/test_imu_link",
         debug_vis=False,
         visualizer_cfg=replace(RED_ARROW_X_MARKER_CFG, prim_path="/Visuals/Acceleration/imu_link"),
     )
@@ -172,13 +164,9 @@ def setup_sim():
         # construct scene
         scene_cfg = MySceneCfg(num_envs=2, env_spacing=5.0, lazy_sensor_update=False)
         scene = InteractiveScene(scene_cfg)
-        # The pendulum uses merge_fixed_joints=True, so the fixed-joint child link
-        # imu_link is removed from the URDF before USD conversion.  Recreate it as a
-        # plain Xform (no RigidBodyAPI) under link_1 for every environment.  The PVA
-        # sensor must then resolve the rigid-body ancestor (link_1) and cache the
-        # fixed offset — exercising the "indirect attachment" code path.
+        # Use a separate non-rigid frame to test indirect attachment even when the importer preserves imu_link.
         for i in range(scene_cfg.num_envs):
-            prim_path = f"/World/envs/env_{i}/pendulum/Geometry/world/link_1/imu_link"
+            prim_path = f"/World/envs/env_{i}/pendulum/Geometry/world/link_1/test_imu_link"
             sim_utils.create_prim(prim_path, "Xform", translation=PEND_POS_OFFSET, orientation=PEND_ROT_OFFSET)
         # Play the simulator
         sim.reset()
@@ -237,7 +225,7 @@ def test_offset_calculation(setup_sim):
     """Test the PVA sensor on independently driven bodies that share one scene.
 
     * Robot: a configured offset on the base matches a sensor on the ``imu_link`` child prim.
-    * Pendulum: the sensor on a non-rigid ``imu_link`` Xform child (indirect attachment through the
+    * Pendulum: the sensor on a non-rigid ``test_imu_link`` Xform child (indirect attachment through the
       rigid-body ancestor) matches the analytic pendulum and a configured offset on ``link_1``.
     * Ball and cube: writing the same velocity every step yields constant accelerations and the
       written velocity.

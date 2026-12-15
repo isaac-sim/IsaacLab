@@ -236,7 +236,7 @@ def test_merge_fixed_joints_converter(sim_config, tmp_path):
     """Test the full URDF converter pipeline with merge_fixed_joints enabled.
 
     ``test_merge_joints.urdf`` has 7 links and 6 joints (3 fixed, 1 continuous, 2 prismatic); merging
-    leaves 4 links (root_link, link_1, finger_link_1, finger_link_2) and the 3 movable joints.
+    leaves 4 rigid bodies (root_link, link_1, finger_link_1, finger_link_2) and the 3 movable joints.
     """
     sim, config = sim_config
     # Create directory to dump results
@@ -264,9 +264,11 @@ def test_merge_fixed_joints_converter(sim_config, tmp_path):
 
     stage = Usd.Stage.Open(urdf_converter.usd_path)
     prims = list(stage.Traverse())
-    names = {prim.GetName() for prim in prims}
-    assert not names & {"base_link", "link_2", "palm_link"}, f"Merged links still present: {sorted(names)}"
-    assert {"root_link", "link_1", "finger_link_1", "finger_link_2"} <= names
+    # Merged links may remain as coordinate frames, but must no longer be rigid bodies.
+    bodies = sorted(p.GetName() for p in prims if p.HasAPI(UsdPhysics.RigidBodyAPI))
+    assert bodies == ["finger_link_1", "finger_link_2", "link_1", "root_link"]
+    fixed = {p.GetName() for p in prims if p.IsA(UsdPhysics.FixedJoint)}
+    assert fixed.isdisjoint({"root_to_base", "elbow_joint", "wrist_joint"})
     movable = [p for p in prims if p.IsA(UsdPhysics.RevoluteJoint) or p.IsA(UsdPhysics.PrismaticJoint)]
     assert len(movable) == 3, f"Expected 3 movable joints, got {[p.GetName() for p in movable]}"
 
