@@ -160,7 +160,7 @@ class AssetConverterBase(abc.ABC):
         mesh references in the generated USD file are resolved relatively. Otherwise, it becomes
         difficult to move the USD asset to a different location.
         """
-        return os.path.join(".", "Props", "instanceable_meshes.usd")
+        return f"./Props/{os.path.basename(self.usd_file_name)}_meshes.usd"
 
     """
     Implementation specifics.

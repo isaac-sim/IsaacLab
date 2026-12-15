@@ -12,6 +12,7 @@ The following configuration parameters are available:
 
 """
 
+from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg, NewtonArticulationCfg
 from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
@@ -113,3 +114,32 @@ GALBOT_ONE_CHARLIE_HIGH_PD_CFG = replace(
     },
 )
 """Galbot with left-arm gains and soft joint limits for differential IK."""
+
+
+# The USD disables gravity in PhysX and authors stiffness up to 1e15, which overwhelms
+# single-precision integration in MuJoCo Warp. Supply gravity compensation and finite gains.
+GALBOT_ONE_CHARLIE_NEWTON_CFG = replace(
+    GALBOT_ONE_CHARLIE_CFG,
+    soft_joint_pos_limit_factor=0.98,
+    spawn=replace(
+        GALBOT_ONE_CHARLIE_CFG.spawn,
+        rigid_props=[GALBOT_ONE_CHARLIE_CFG.spawn.rigid_props, MujocoRigidBodyCfg(gravcomp=1.0)],
+        articulation_props=NewtonArticulationCfg(self_collision_enabled=False),
+    ),
+    actuators={
+        "head": replace(GALBOT_ONE_CHARLIE_CFG.actuators["head"], stiffness=400.0, damping=40.0, armature=0.05),
+        "leg": replace(GALBOT_ONE_CHARLIE_CFG.actuators["leg"], stiffness=2000.0, damping=200.0, armature=0.1),
+        "left_arm": replace(GALBOT_ONE_CHARLIE_CFG.actuators["left_arm"], stiffness=400.0, damping=40.0, armature=0.05),
+        "right_arm": replace(
+            GALBOT_ONE_CHARLIE_CFG.actuators["right_arm"],
+            stiffness=800.0,
+            damping=80.0,
+            joint_effort_limit=100.0,
+            armature=0.05,
+        ),
+        "left_gripper": replace(
+            GALBOT_ONE_CHARLIE_CFG.actuators["left_gripper"], stiffness=200.0, damping=20.0, armature=0.01
+        ),
+    },
+)
+"""Galbot with gravity compensation, finite gains and armature for MuJoCo Warp."""
