@@ -6,9 +6,9 @@
 """Manager-based RL environment for a Franka pouring MPM media between two cups.
 
 The visible dynamic source cup and kinematic receiving cup are scene-owned rigid objects loaded
-from one authored USD asset; their MPM materials are authored on the spawns. A narrow per-world
-Newton hook lets only the cup bowls touch the media, adds the receiver's analytic rigid box and a
-particle-only spill floor, aligns the tabletop, and tunes the grasp contacts.
+from one authored USD asset; their MPM materials and the scene's collision groups are config. A narrow
+per-world Newton hook adds the receiver's analytic rigid box and a particle-only spill floor, aligns
+the tabletop, and tunes the grasp contacts.
 
 A Newton :class:`~isaaclab_newton.physics.coupling.CouplerProxyCfg` advances the robot and both cups
 in the ``arm`` MJWarp entry and the particles and spill floor in the implicit ``media`` entry. Proxy
@@ -145,7 +145,6 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         env_root = self.cfg.scene.clone_cfg.clone_template.format(env_id)
         body_ids = self._current_world_range(builder, "body", env_id)
         shape_ids = self._current_world_range(builder, "shape", env_id)
-        self._set_particle_colliders(builder, shape_ids)
         self._configure_finger_contact_material(builder, body_ids, shape_ids)
 
         source_body = self._find_world_body(builder, body_ids, env_id, "SourceCup")
@@ -300,8 +299,7 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         return matches[0]
 
     def _configure_grasp_proxy(self, builder, shape_id: int) -> None:
-        """Keep the imported grasp proxy out of the media and tune its contacts."""
-        builder.shape_flags[shape_id] &= ~int(newton.ShapeFlags.COLLIDE_PARTICLES)
+        """Tune the imported grasp proxy's contacts."""
         # The source cup starts in physical contact with the aligned tabletop. A contact margin
         # here would make its resting support margin-only and destabilize the contact manifold.
         builder.shape_margin[shape_id] = 0.0
@@ -314,18 +312,6 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         builder.shape_material_ke[shape_id] = self._grasp_contact_ke
         builder.shape_material_kd[shape_id] = self._grasp_contact_kd
         _set_mjwarp_force_space_solref_mode(builder, shape_id)
-
-    @staticmethod
-    def _set_particle_colliders(builder, shape_ids: range) -> None:
-        """Only the cup bowls touch the media; the asset disables their collision, which keeps them out of rigid
-        contact."""
-        collide_particles = int(newton.ShapeFlags.COLLIDE_PARTICLES)
-        for shape_id in shape_ids:
-            label = str(builder.shape_label[shape_id])
-            if label.endswith("/geometry/bowl"):
-                builder.shape_flags[shape_id] |= collide_particles
-            elif "/Robot/" in label:
-                builder.shape_flags[shape_id] &= ~collide_particles
 
     def _configure_finger_contact_material(self, builder, body_ids: range, shape_ids: range) -> None:
         """Set explicit contact gains and friction on the two finger shapes.

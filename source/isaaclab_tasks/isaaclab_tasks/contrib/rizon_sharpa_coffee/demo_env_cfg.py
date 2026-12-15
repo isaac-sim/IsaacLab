@@ -252,11 +252,15 @@ def configure_scene(cfg: CoffeeDemoEnvCfg) -> None:
             prim_path="/World/CoffeePresentation", spawn=CoffeePresentationCfg(backdrop=backdrop), cloning_contexts=()
         )
     cfg.scene.robot = get_robot_cfg()
-    # The containers and spoon touch only the media.
+    # The containers and spoon touch only the media; the robot stays out of it.
     cfg.scene.collision_filter = {
-        "media_only": CollisionGroupCfg(
-            prim_path_exprs=("{ENV_REGEX_NS}/(Table|Bowl|Cup|Spoon)/.*",), invert_filtered_groups=True
-        )
+        "containers": CollisionGroupCfg(
+            prim_path_exprs=("{ENV_REGEX_NS}/(Table|Bowl|Cup|Spoon)/.*",),
+            filtered_groups=("media",),
+            invert_filtered_groups=True,
+        ),
+        "robot": CollisionGroupCfg(prim_path_exprs=("{ENV_REGEX_NS}/Robot/.*",), filtered_groups=("media",)),
+        "media": CollisionGroupCfg(prim_path_exprs=("{ENV_REGEX_NS}/(Coffee|Water)/.*",)),
     }
     container_margin = {"/.*": [MPMCollisionCfg(margin=cfg.container_margin_voxels * cfg.voxel_size)]}
     cfg.scene.table = AssetBaseCfg(

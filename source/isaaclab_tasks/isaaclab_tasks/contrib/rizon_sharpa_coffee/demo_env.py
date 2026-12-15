@@ -123,12 +123,9 @@ class CoffeeDemoEnv(ManagerBasedEnv):
         return wp.array(np.concatenate(ranges), dtype=int, device=self.sim.backend_manager.backend.model.device)
 
     def _configure_colliders(self, builder, env_id: int, _position, _quaternion) -> None:
-        """Keep the robot out of the media and advection inside the native collider query band."""
+        """Keep advection inside the native collider query band at coarse timesteps."""
         material_dt = self.cfg.sim.dt / self.cfg.sim.physics.solver_cfg.entries[1].substeps
         builder.particle_max_velocity = min(4.0, 0.5 * self.cfg.voxel_size / material_dt)
-        for index, label in enumerate(builder.shape_label):
-            if builder.shape_world[index] == env_id and "/Robot/" in str(label):
-                builder.shape_flags[index] &= ~int(newton.ShapeFlags.COLLIDE_PARTICLES)
 
     def palm_pose(self) -> torch.Tensor:
         """Measured palm pose relative to the robot root, shape (N, 7), XYZW."""
