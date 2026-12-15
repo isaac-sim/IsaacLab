@@ -5,9 +5,8 @@
 
 """Benchmark the OVPhysX IMU and PVA sensor update paths.
 
-Runs against the OVPhysX backend. In addition to the full-update timing it
-also times the blocking native reads and required staging copies so the derived
-processing share can be estimated.
+Timing the blocking native reads and required staging copies in isolation helps
+estimate how much of the full update goes into computing derived quantities.
 
 Usage:
     uv run python source/isaaclab_ov/benchmark/sensors/benchmark_imu_pva.py \

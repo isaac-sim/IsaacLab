@@ -5,8 +5,7 @@
 
 """Benchmark the OVPhysX FrameTransformer update path.
 
-Runs against the OVPhysX backend. Also times the per-body blocking
-``RIGID_BODY_POSE`` reads in isolation.
+The native read timing covers the blocking ``RIGID_BODY_POSE`` reads across all bodies.
 
 Usage:
     uv run python source/isaaclab_ov/benchmark/sensors/benchmark_frame_transformer.py --num_envs 4096

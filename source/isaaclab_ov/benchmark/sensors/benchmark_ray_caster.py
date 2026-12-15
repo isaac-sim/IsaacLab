@@ -5,8 +5,8 @@
 
 """Benchmark the OVPhysX RayCaster update path.
 
-Runs against the OVPhysX backend. By default, matched sensors cast against a
-plane and deterministic rough terrain, including shared scene-pose refresh.
+By default, matched sensors cast against a plane and deterministic rough
+terrain, including shared scene-pose refresh.
 
 Usage:
     uv run python source/isaaclab_ov/benchmark/sensors/benchmark_ray_caster.py --num_envs 4096
