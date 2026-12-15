@@ -18,7 +18,6 @@ import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg, ExposureCfg
-from isaaclab.sensors.camera.camera_exposure import DEFAULT_EXPOSURE
 from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
@@ -60,10 +59,14 @@ def _render_center_pixels(
         scene_cfg.sun.init_state.rot = rotation
         scene_cfg.sun.spawn.visible = scene_cfg.dome.spawn.visible = visible
         if exposure != "neutral":
-            # RTX-scale intensities under RTX's default exposure give the same radiance as the neutral scene.
+            # RTX's default exposure (f/5, 1/50 s, ISO 100) is 1/1250, so RTX-scale lights give the neutral radiance.
             scene_cfg.camera.exposure = ExposureCfg(mode=exposure)
-            scene_cfg.sun.spawn.intensity /= DEFAULT_EXPOSURE
-            scene_cfg.dome.spawn.intensity /= DEFAULT_EXPOSURE
+            scene_cfg.sun.spawn.intensity *= 1250.0
+            scene_cfg.dome.spawn.intensity *= 1250.0
+            # A neutral depth-only camera on the same renderer must not constrain the lights' exposure.
+            scene_cfg.depth_camera = scene_cfg.camera.replace(
+                prim_path="{ENV_REGEX_NS}/DepthCamera", data_types=["depth"], exposure=ExposureCfg(mode="neutral")
+            )
         if lighting != "authored":
             scene_cfg.sun = None
             scene_cfg.dome = (

@@ -366,7 +366,8 @@ class NewtonWarpRenderer(BaseRenderer):
         render_data = RenderData(self.backend.model, spec, seg_mapper=self._seg_mapper, renderer_cfg=self.cfg)
         far_clip = render_data.far_clip if render_data.far_clip is not None else self.cfg.max_distance
         render_data.render_config = dataclasses.replace(self.newton_sensor.default_render_config, max_distance=far_clip)
-        if self._scene_lighting is not None:
+        # Exposure only scales lit colour outputs, so cameras without them don't constrain the shared lights.
+        if self._scene_lighting is not None and any(t in spec.cfg.data_types for t in ("rgb", "rgba", "rgb_hdr")):
             self._set_scene_lights(1.0 if spec.cfg.exposure.mode == "neutral" else DEFAULT_EXPOSURE)
         self._camera_render_data[data_path] = render_data
 
@@ -377,9 +378,10 @@ class NewtonWarpRenderer(BaseRenderer):
         """
         if self._light_exposure is not None:
             if exposure != self._light_exposure:
+                modes = {1.0: "neutral", DEFAULT_EXPOSURE: "default"}
                 raise ValueError(
-                    f"Newton cameras on one renderer must share an exposure mode: got {exposure} after"
-                    f" {self._light_exposure}."
+                    f"Newton cameras sharing a renderer must use one ExposureCfg.mode: got {modes[exposure]!r} after"
+                    f" {modes[self._light_exposure]!r}. Use one mode, or give the cameras different renderer configs."
                 )
             return
         self._light_exposure = exposure
@@ -547,4 +549,5 @@ class NewtonWarpRenderer(BaseRenderer):
     def close(self) -> None:
         """Release borrowed native handles and SDP bindings after camera cleanup."""
         self._camera_render_data.clear()
+        self._scene_lighting = self._light_exposure = None
         self.newton_sensor = self.backend = self._scene_data_provider = self._transform_mapping = None
