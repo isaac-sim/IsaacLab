@@ -195,11 +195,11 @@ def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
     assert renderer.mock_calls == [
         call.update_transforms(),
         call.update_geometries(),
-        call.render([data]),
+        call.render(data),
         call.read_output(data, camera),
         call.update_transforms(),
         call.update_geometries(),
-        call.render([data]),
+        call.render(data),
         call.read_output(data, camera),
     ]
     assert len(timings) == (2 if profile else 0)
@@ -221,8 +221,8 @@ def test_render_into_cameras_groups_renderers_and_reads_each_output(sim):
         physics_step_count=1,
     )
 
-    first.render.assert_called_once_with([data[0], data[2]])
-    second.render.assert_called_once_with([data[1]])
+    first.render.assert_called_once_with(data[0], data[2])
+    second.render.assert_called_once_with(data[1])
     assert first.read_output.call_args_list == [call(data[0], cameras[0]), call(data[2], cameras[2])]
     second.read_output.assert_called_once_with(data[1], cameras[1])
     for renderer in (first, second):
@@ -375,7 +375,7 @@ def camera_batch_context(sim, monkeypatch):
     monkeypatch.setattr(SimulationContext, "_instance", sim)
     renderer = sim.get_or_create_backend(NewtonWarpRendererCfg(class_type=_renderer))
     batches = []
-    renderer.render.side_effect = lambda requests: batches.append([(rd.name, rd.pose) for rd in requests])
+    renderer.render.side_effect = lambda *requests: batches.append([(rd.name, rd.pose) for rd in requests])
     renderer.read_output.side_effect = lambda rd, data: data.info.update(pose=rd.pose)
     return ctx, renderer, batches
 
@@ -558,9 +558,9 @@ def test_camera_updates_preserve_custom_buffer_hooks(camera_batch_context, monke
     assert custom.data.info["pose"] == 0.0
     if lazy:
         custom_updates.assert_called_once_with()
-        renderer.render.assert_called_once_with([custom._render_data])
+        renderer.render.assert_called_once_with(custom._render_data)
     else:
-        assert renderer.render.call_args_list == [call([custom._render_data]), call([peer._render_data])]
+        assert renderer.render.call_args_list == [call(custom._render_data), call(peer._render_data)]
 
 
 def test_camera_batch_respects_period_partial_reset_and_updated_pose(camera_batch_context):

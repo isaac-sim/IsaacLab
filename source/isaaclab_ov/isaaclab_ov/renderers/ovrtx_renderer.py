@@ -2205,7 +2205,7 @@ class OVRTXRenderer(BaseRenderer):
             self.meshes[name] = OVRTXMesh(self, f"/IsaacLabMeshes/{name.lstrip('/')}")
         self.meshes[name].update(*args, **kwargs)
 
-    def render(self, render_data: Sequence[str]) -> None:
+    def render(self, *render_data: str) -> None:
         """Render all requested camera products in one native submission.
 
         Every registered render product is submitted, not just the requested ones: OVRTX
@@ -2216,16 +2216,13 @@ class OVRTXRenderer(BaseRenderer):
         If the first frame fails, the renderer can move a camera sensor to smaller render products and render again.
 
         Args:
-            render_data: Cameras whose poses and output buffers have been prepared. An empty
-                sequence performs no work.
+            render_data: Cameras whose poses and output buffers have been prepared. Omit all paths to skip rendering.
 
         Raises:
             RuntimeError: If the scene is uninitialized, if a requested product returns no frame, or if the
                 first frame fails and the search gives up.
             Exception: If a scene write of the search fails.
         """
-        if isinstance(render_data, str):
-            raise TypeError("render() expects a sequence of capture paths. Pass [path] for one camera.")
         if not render_data:
             return
         if not self._initialized_scene:

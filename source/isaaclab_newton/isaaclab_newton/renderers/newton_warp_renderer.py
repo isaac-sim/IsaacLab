@@ -29,8 +29,6 @@ from .newton_warp_renderer_cfg import NewtonOptixRendererCfg, NewtonWarpRenderer
 from .segmentation import _NEWTON_NO_HIT_SHAPE_ID, NewtonSegmentationMapper, NewtonSegmentationMapping
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from isaaclab.sensors.camera.camera_data import CameraData
     from isaaclab.utils.warp import ProxyArray
 
@@ -443,10 +441,8 @@ class NewtonWarpRenderer(BaseRenderer):
             device=intrinsics.device,
         )
 
-    def render(self, render_data: Sequence[str]) -> None:
+    def render(self, *render_data: str) -> None:
         """Prepare shared scene state once and render each requested camera into its output buffers."""
-        if isinstance(render_data, str):
-            raise TypeError("render() expects a sequence of capture paths. Pass [path] for one camera.")
         if not render_data:
             return
         cameras = [get_camera_capture_data(self._camera_render_data, path) for path in render_data]

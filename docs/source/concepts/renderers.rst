@@ -410,18 +410,18 @@ For RTX renderer settings, see
 Batching camera renders
 -----------------------
 
-:meth:`~isaaclab.renderers.BaseRenderer.render` accepts a sequence of capture paths
+:meth:`~isaaclab.renderers.BaseRenderer.render` accepts zero or more capture paths
 registered with the same renderer. Prepare the camera poses, intrinsics, and shared scene state before
-rendering, then read each camera's output. An empty sequence performs no rendering.
+rendering, then read each camera's output. Calling ``renderer.render()`` performs no rendering.
 
 .. code-block:: python
 
-   renderer.render([first_path, second_path])
+   renderer.render(first_path, second_path)
    renderer.read_output(first_path, first_camera_data)
    renderer.read_output(second_path, second_camera_data)
 
-For a single camera, pass a one-element sequence such as ``renderer.render([first_path])``. OVRTX steps all
-registered render products together and publishes the requested cameras' observations.
+Pass a single path with ``renderer.render(first_path)`` or unpack a collection with ``renderer.render(*paths)``.
+OVRTX steps all registered render products together and publishes the requested cameras' observations.
 
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera
@@ -463,7 +463,7 @@ Core concepts
 
      data_path = "/Render/Wrist"
      renderer.create_render_data(spec, data_path=data_path)
-     renderer.render([data_path])
+     renderer.render(data_path)
      renderer.cleanup(data_path)
 
 Migrating custom camera renderers

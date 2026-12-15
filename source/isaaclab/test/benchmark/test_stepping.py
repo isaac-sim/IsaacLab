@@ -104,8 +104,8 @@ def test_profile_renderers_wraps_each_renderer(monkeypatch, capsys):
     second_render = Mock(side_effect=ValueError("render failed"))
 
     class Renderer:
-        def render(self, render_data):
-            second_render(render_data)
+        def render(self, *render_data):
+            second_render(*render_data)
 
     first, second = SimpleNamespace(render=Mock()), Renderer()
     originals = [first.render, second.render]
@@ -117,11 +117,11 @@ def test_profile_renderers_wraps_each_renderer(monkeypatch, capsys):
     with pytest.raises(ValueError, match="render failed"):
         with profile_renderers(context, timings=timings) as collected:
             assert collected is timings
-            first.render(["first"])
-            second.render(["second"])
+            first.render("left", "right")
+            second.render("second")
 
-    originals[0].assert_called_once_with(["first"])
-    second_render.assert_called_once_with(["second"])
+    originals[0].assert_called_once_with("left", "right")
+    second_render.assert_called_once_with("second")
     assert synchronize.call_count == 4
     assert len(timings) == 2
     assert all(scope == RENDER_PROFILE_SCOPE and elapsed >= 0.0 for scope, elapsed in timings)
@@ -130,11 +130,11 @@ def test_profile_renderers_wraps_each_renderer(monkeypatch, capsys):
     assert "render" not in vars(second)
 
     second_render.side_effect = None
-    first.render(["unprofiled"])
+    first.render("unprofiled")
     for enabled in (True, False):
         with profile_renderers(context, active=enabled) as later_timings:
-            first.render(["first"])
-            second.render(["second"])
+            first.render("left", "right")
+            second.render("second")
         assert len(later_timings) == 2 * int(enabled)
         assert len(timings) == 2
         assert [first.render, second.render] == originals

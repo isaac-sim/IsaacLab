@@ -1399,10 +1399,10 @@ def test_queries_share_one_bvh_refit_per_publication(monkeypatch, cloth, device)
     render_data = SimpleNamespace(graph=None)
     other_camera = SimpleNamespace(graph=None)
     renderer._camera_render_data = {"/Render/Camera": render_data, "/Render/Other": other_camera}
-    renderer.render(["/Render/Camera", "/Render/Other"])
+    renderer.render("/Render/Camera", "/Render/Other")
     assert len(rendered_cameras) == 2
     assert rendered_cameras[0] is render_data and rendered_cameras[1] is other_camera
-    renderer.render(["/Render/Camera"])
+    renderer.render("/Render/Camera")
     assert render_data.graph is None
     assert len(refits) == 1
     transforms.transforms = wp.array(
@@ -1411,13 +1411,13 @@ def test_queries_share_one_bvh_refit_per_publication(monkeypatch, cloth, device)
     points.points.assign(np.tile(np.asarray([7.0, 8.0, 9.0], dtype=np.float32), (3, 1)))
     publication.transforms_timestamp += 1
     publication.geometry_timestamp += 1
-    renderer.render(["/Render/Camera"])
+    renderer.render("/Render/Camera")
     assert len(refits) == 2
     np.testing.assert_array_equal(observed[-1][0, :3], [4.0, 5.0, 6.0])
     for expected, attribute in enumerate(("geometry_timestamp", "transforms_timestamp"), start=3):
         setattr(publication, attribute, getattr(publication, attribute) + 1)
-        renderer.render(["/Render/Camera"])
-        renderer.render(["/Render/Camera"])
+        renderer.render("/Render/Camera")
+        renderer.render("/Render/Camera")
         assert len(refits) == expected
     backend.close()
 
