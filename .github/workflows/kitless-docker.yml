@@ -3,11 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# Builds and validates the kit-less training image
-# (docker/Dockerfile.kitless). This is an install/build test of the shipped
-# container artifact: broader library coverage remains in the build.yaml test
-# matrix. Fresh native and wheel installs can be checked with tools/run_install_ci.py.
-
+# Validate the Linux CI environment independently of the package test matrix in build.yaml.
 name: Kit-less Docker Image
 
 on:
@@ -43,16 +39,10 @@ jobs:
         triggered-jobs-pr: kit-less image build and validation
         patterns: |
           ^\.dockerignore$ :: Docker build context definition
-          ^docker/Dockerfile\.kitless$ :: Kit-less image definition
-          ^docker/\.env\.kitless$ :: Kit-less Compose environment
-          ^docker/container\.py$ :: Container CLI
-          ^docker/docker-compose\.yaml$ :: Kit-less Compose definition
-          ^docker/test/test_container_profiles\.py$ :: Kit-less profile tests
+          ^docker/Dockerfile\.ci$ :: Kit-less image definition
           ^docker/test/test_dockerfile_nonroot\.py$ :: Dockerfile contract tests
           ^docker/test/test_security_dependencies\.py$ :: Container dependency tests
           ^docker/test/requirements\.txt$ :: Locked container test dependencies
-          ^docker/utils/container_interface\.py$ :: Container profile implementation
-          ^docker/utils/volume_mounts\.py$ :: Container volume helper
           ^isaaclab\.sh$ :: Install CLI wrapper
           ^pyproject\.toml$ :: Root dependency manifest
           ^uv\.lock$ :: Locked dependency graph
@@ -78,7 +68,7 @@ jobs:
       with:
         enable-cache: true
 
-    - name: Validate kit-less container profile
+    - name: Check CI Dockerfiles
       if: steps.detect.outputs.should_run == 'true'
       shell: bash
       run: |
@@ -89,17 +79,8 @@ jobs:
           --python "${contract_env}/bin/python" docker/test/requirements.txt
         uv pip check --python "${contract_env}/bin/python"
         "${contract_env}/bin/python" -m pytest -q \
-          docker/test/test_container_profiles.py \
           docker/test/test_dockerfile_nonroot.py \
           docker/test/test_security_dependencies.py
-        (
-          cd docker
-          docker compose \
-            --file docker-compose.yaml \
-            --profile kitless \
-            --env-file .env.kitless \
-            config --quiet
-        )
 
   build-kitless:
     name: Build Kit-less Docker Image
@@ -144,7 +125,7 @@ jobs:
         image-tag: ${{ steps.tag.outputs.image_tag }}
         isaacsim-base-image: ubuntu
         isaacsim-version: "24.04"
-        dockerfile-path: docker/Dockerfile.kitless
+        dockerfile-path: docker/Dockerfile.ci
         cache-tag: cache-kitless
         # Validation below docker-runs the image in this same job, and the
         # ECR login only exists while the action runs, so the action itself

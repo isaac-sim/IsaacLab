@@ -85,12 +85,10 @@ def test_python_subcommands_propagate_failures():
     with mock.patch.object(misc, "run_python_command") as run_python_command:
         misc.command_new(["--help"])
         misc.command_test(["-q"])
-        misc.command_run_docker(["--help"])
 
     assert run_python_command.call_args_list == [
         mock.call(misc.ISAACLAB_ROOT / "tools" / "template" / "cli.py", ["--help"], check=True),
         mock.call("-m", ["pytest", str(misc.ISAACLAB_ROOT / "tools"), "-q"], check=True),
-        mock.call(misc.ISAACLAB_ROOT / "docker" / "container.py", ["--help"], check=True),
     ]
 
 

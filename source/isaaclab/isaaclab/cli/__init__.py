@@ -17,7 +17,6 @@ from .commands.misc import (
     command_build_isaacsim,
     command_editor,
     command_new,
-    command_run_docker,
     command_run_isaacsim,
     command_test,
 )
@@ -267,12 +266,6 @@ def cli() -> None:
         help="Run the repository tooling tests under tools/ with pytest.",
     )
     parser.add_argument(
-        "-o",
-        "--docker",
-        nargs=argparse.REMAINDER,
-        help="Run the docker container helper script (docker/container.py).",
-    )
-    parser.add_argument(
         "--editor",
         nargs=argparse.REMAINDER,
         help="Generate editor settings and import paths for the current workspace.",
@@ -309,7 +302,6 @@ def cli() -> None:
         args.format is not None
         or args.docs
         or args.docs_multi
-        or args.docker is not None
         or args.test is not None
         or args.isaacsim_source is not None
     ) and not (ISAACLAB_ROOT / "pyproject.toml").is_file():
@@ -331,9 +323,6 @@ def cli() -> None:
 
     elif args.docs_multi:
         command_build_docs(multi_version=True)
-
-    elif args.docker is not None:
-        command_run_docker(args.docker)
 
     elif args.python is not None:
         if args.python:

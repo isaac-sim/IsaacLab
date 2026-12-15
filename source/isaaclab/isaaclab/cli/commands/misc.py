@@ -209,14 +209,3 @@ def _resolve_isaacsim_release_dir(isaacsim_root: Path) -> Path:
         print_error(f"Isaac Sim source builds are not supported on platform '{sys.platform}' with machine '{machine}'.")
         raise SystemExit(1)
     return isaacsim_root / "_build" / target / "release"
-
-
-def command_run_docker(args: list[str]) -> None:
-    """Run the docker container helper script (docker/container.py).
-
-    Args:
-        args: Arguments forwarded to ``docker/container.py``.
-    """
-    script_path = ISAACLAB_ROOT / "docker" / "container.py"
-    print_info(f"Running docker utility script from: {script_path}")
-    run_python_command(script_path, args, check=True)

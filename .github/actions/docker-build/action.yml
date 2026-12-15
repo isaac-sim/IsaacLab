@@ -4,21 +4,21 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 name: 'Build Docker Image'
-description: 'Builds a Docker image with IsaacSim and IsaacLab dependencies'
+description: 'Builds a Docker image for CI'
 
 inputs:
   image-tag:
     description: 'Docker image tag to use'
     required: true
   isaacsim-base-image:
-    description: 'IsaacSim base image'
+    description: 'Base image repository'
     required: true
   isaacsim-version:
-    description: 'IsaacSim version'
+    description: 'Base image tag'
     required: true
   dockerfile-path:
     description: 'Path to Dockerfile'
-    default: 'docker/Dockerfile.base'
+    default: 'docker/Dockerfile.ci'
     required: false
   context-path:
     description: 'Build context path'
@@ -150,7 +150,7 @@ runs:
         steps.local-deps.outputs.hit != 'true'
       shell: bash
       run: |
-        # Dockerfile.kitless takes the whole base reference; the Isaac Sim Dockerfiles take the
+        # Dockerfile.ci takes the whole base reference; the cuRobo Dockerfile takes the
         # repository and tag separately. BuildKit ignores the ones a Dockerfile does not declare.
         BUILD_ARGS=(
           --progress=plain
@@ -193,9 +193,6 @@ runs:
         echo "was-built=true" >> "$GITHUB_OUTPUT"
 
     ##### 6: Layer the CI pytest harness onto the built image #####
-
-    # Kept out of the tracked Dockerfiles, which build local dev containers and
-    # ship via publish-images.yaml. Only on a real build; cache hits have it.
 
     - name: Layer CI test dependencies
       if: steps.build.outputs.was-built == 'true'

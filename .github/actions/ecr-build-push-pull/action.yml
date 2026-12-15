@@ -15,8 +15,8 @@ inputs:
     required: true
   isaacsim-base-image:
     description: >
-      Base image repository. Dockerfile.kitless builds from it joined with isaacsim-version
-      (BASE_IMAGE_ARG); the Isaac Sim Dockerfiles take it as ISAACSIM_BASE_IMAGE_ARG.
+      Base image repository. Dockerfile.ci builds from it joined with isaacsim-version
+      (BASE_IMAGE_ARG); the cuRobo Dockerfile takes it as ISAACSIM_BASE_IMAGE_ARG.
     default: 'ubuntu'
     required: false
   isaacsim-version:
@@ -25,7 +25,7 @@ inputs:
     required: false
   dockerfile-path:
     description: 'Path to Dockerfile, relative to the repository root'
-    default: 'docker/Dockerfile.kitless'
+    default: 'docker/Dockerfile.ci'
     required: false
   platform:
     description: 'Target platform for the build and its dependency-cache identity'
@@ -42,7 +42,7 @@ inputs:
     required: false
     default: ''
   cache-tag:
-    description: Tag used for the ECR layer cache image (e.g. "cache-base", "cache-curobo").
+    description: Tag used for the ECR layer cache image (e.g. "cache-kitless", "cache-curobo").
     required: false
     default: 'cache-kitless'
   verify-test-path:

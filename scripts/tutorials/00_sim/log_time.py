@@ -5,7 +5,6 @@
 
 """
 This script demonstrates how to generate log outputs while the simulation plays.
-It accompanies the tutorial on docker usage.
 
 .. code-block:: bash
 
@@ -29,7 +28,7 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.utils import instantiate
 
 # create argparser
-parser = argparse.ArgumentParser(description="Tutorial on creating logs from within the docker container.")
+parser = argparse.ArgumentParser(description="Log the simulation time to a file.")
 # append simulation launcher cli args
 add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton_rtx"])
@@ -47,10 +46,6 @@ def main():
     log_dir_path = os.path.join("logs")
     if not os.path.isdir(log_dir_path):
         os.mkdir(log_dir_path)
-    # In the container, the absolute path will be
-    # /workspace/isaaclab/logs/docker_tutorial, because
-    # all Python execution is done through the uv-managed workspace
-    # and the calling process' path will be /workspace/isaaclab
     log_dir_path = os.path.abspath(os.path.join(log_dir_path, "docker_tutorial"))
     if not os.path.isdir(log_dir_path):
         os.mkdir(log_dir_path)

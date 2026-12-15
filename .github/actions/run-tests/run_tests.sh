@@ -250,7 +250,7 @@ run_tests() {
       --tmpfs /workspace/isaaclab/.git
       -v "${docker_runtime_dir}/home:/tmp/isaaclab-ci-home:rw"
     )
-    # Kit also writes under its install root; mirror the compose/singularity mounts.
+    # Give the host user writable directories for Kit's runtime files under its install root.
     if [ -n "$kit_root" ]; then
       for path in kit/cache kit/data kit/logs .cache .nv/ComputeCache .local/share/ov/data \
         .local/share/ov/pkg .nvidia-omniverse/config .nvidia-omniverse/logs; do

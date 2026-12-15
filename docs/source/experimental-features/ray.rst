@@ -103,7 +103,11 @@ The following script can be used to easily create clusters on Google GKE.
 Docker-based Local Quickstart
 -----------------------------
 
-First, follow the :ref:`deployment-docker` guide to set up the NVIDIA Container Toolkit and Docker Compose.
+Start with :ref:`your own project image <deployment-docker>`. The Ray example expects an
+Ubuntu-based image with ``uv``, an ``isaaclab`` user and the checkout at ``/workspace/isaaclab``
+as the working directory. Set ``VIRTUAL_ENV`` to the synchronized environment in the image.
+Use the NVIDIA Container Toolkit to expose the GPUs. Replace the example base image below
+with your image tag.
 
 Then, run the following steps to start a tuning run.
 
@@ -113,10 +117,8 @@ Then, run the following steps to start a tuning run.
 
       .. code-block:: bash
 
-        # Build the base image, but we don't need to run it
-        python3 docker/container.py start && python3 docker/container.py stop
-        # Build the tuning image with extra deps
-        docker build -t isaacray -f scripts/reinforcement_learning/ray/cluster_configs/Dockerfile .
+        docker build --build-arg BASE_IMAGE=my-project:training -t isaacray \
+            -f scripts/reinforcement_learning/ray/cluster_configs/Dockerfile .
         # Start the tuning image - symlink so that changes in the source folder show up in the container
         docker run -v $(pwd)/source:/workspace/isaaclab/source -it --gpus all --net=host --entrypoint /bin/bash isaacray
         # Start the Ray server within the tuning image
@@ -248,13 +250,8 @@ be installed via the `Kubernetes website <https://kubernetes.io/docs/tasks/tools
 Google Cloud is currently the only platform tested, although
 any cloud provider should work if one configures the following.
 
-- An container registry (NGC, GCS artifact registry, AWS ECR, etc) with
-  an Isaac Lab image configured to support Ray. See ``cluster_configs/Dockerfile`` to see how to modify the ``isaac-lab-base``
-  container for Ray compatibility. Ray uses the image's uv environment, and ``nvidia-smi``
-  should work within the container. Be careful with the setup here as
-  paths need to be configured correctly for everything to work. It's likely that
-  the example dockerfile will work out of the box and can be pushed to the registry, as
-  long as the base image has already been built as in the container guide.
+- A container registry accessible to the cluster. Build the Ray image as in the local quickstart
+  and check that ``nvidia-smi`` works inside the container.
 - A Kubernetes setup with available NVIDIA RTX (likely ``l4`` or ``l40`` or ``tesla-t4`` or ``a10``) GPU-passthrough node-pool resources,
   that has access to your container registry/storage bucket and has the Ray operator enabled with correct IAM
   permissions. This can be easily achieved with services such as Google GKE or AWS EKS,
@@ -292,10 +289,8 @@ Shared Steps Between KubeRay and Pure Ray Part I
 
 .. code-block:: bash
 
-  # Login with NGC (nvcr.io) registry first, see docker steps in repo.
-  python3 docker/container.py start
-  # Build the special Isaac Lab Ray Image
-  docker build -t <REGISTRY/IMAGE_NAME> -f scripts/reinforcement_learning/ray/cluster_configs/Dockerfile .
+  docker build --build-arg BASE_IMAGE=my-project:training -t <REGISTRY/IMAGE_NAME> \
+      -f scripts/reinforcement_learning/ray/cluster_configs/Dockerfile .
   # Push the image to your registry of choice.
   docker push <REGISTRY/IMAGE_NAME>
 

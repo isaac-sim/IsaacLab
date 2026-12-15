@@ -78,7 +78,7 @@ jobs:
             ^source/isaaclab_tasks/isaaclab_tasks/(__init__\.py$|utils/|core/cartpole/(agents/|__init__\.py$|cartpole_direct_)) :: Direct Cartpole envs, their registration and agent configs, plus the preset resolution the presets= selector goes through
             ^source/isaaclab_assets/isaaclab_assets/robots/cartpole\.py$ :: CARTPOLE_CFG, the only asset these envs load
             ^scripts/reinforcement_learning/ :: Multi-GPU training entry point
-            ^docker/Dockerfile\.kitless$ :: CI image definition
+            ^docker/Dockerfile\.ci$ :: CI image definition
             ^(pyproject\.toml|uv\.lock)$ :: Dependency graph (image identity)
             ^\.github/workflows/test-multi-gpu-pytest\.yaml$ :: This workflow
             ^\.github/actions/(run-tests|run-package-tests|ecr-build-push-pull|multi-gpu|detect-changes)/ :: Shared actions
@@ -94,7 +94,7 @@ jobs:
             ^source/isaaclab_teleop/isaaclab_teleop/(ovxr_renderer|ovxr_scene|ovxr_gpu_publication|tools/check_cuda_peer)\.py$ :: Split-GPU publication
             ^source/isaaclab_teleop/test/test_(ovxr_renderer|check_cuda_peer)\.py$ :: Split-GPU tests
             ^source/isaaclab_ov/ :: OVStage and OVRTX helpers used by split-GPU publication
-            ^docker/Dockerfile\.kitless$ :: CI image definition
+            ^docker/Dockerfile\.ci$ :: CI image definition
             ^(pyproject\.toml|uv\.lock)$ :: Dependency graph (image identity)
             ^\.github/workflows/test-multi-gpu-pytest\.yaml$ :: This workflow
             ^\.github/actions/(run-tests|ecr-build-push-pull|detect-changes)/ :: Shared actions

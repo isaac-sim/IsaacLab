@@ -8,8 +8,7 @@ from pathlib import Path
 
 import pytest
 import tomllib
-
-from docker.utils import volume_mounts
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCKER_DIR = REPO_ROOT / "docker"
@@ -73,7 +72,7 @@ def test_curobo_compiler_matches_torch_without_replacing_runtime_libraries():
 
 def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_sim():
     """The kit-less image installs its runtime features and importers without the full Isaac Sim runtime."""
-    dockerfile_text = (DOCKER_DIR / "Dockerfile.kitless").read_text(encoding="utf-8")
+    dockerfile_text = (DOCKER_DIR / "Dockerfile.ci").read_text(encoding="utf-8")
     with (REPO_ROOT / "pyproject.toml").open("rb") as file:
         extras = tomllib.load(file)["project"]["optional-dependencies"]
 
@@ -98,76 +97,39 @@ def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_
     assert "'rerun-sdk' in names" in dockerfile_text
     assert "libxrender1" in dockerfile_text
     assert 'test ! -e "${ISAACLAB_PATH}/_isaac_sim"' in dockerfile_text
-    # volume_mounts.py parses docker-compose.yaml at runtime, so both must reach the image -
-    # either named individually or via a whole-tree copy.
-    for required in ("docker/docker-compose.yaml", "docker/utils/volume_mounts.py"):
-        assert f"COPY {required} {required}" in dockerfile_text or "COPY . ." in dockerfile_text, (
-            f"{required} must be copied into the kit-less image"
-        )
 
 
-NONROOT_VOLUME_DOCKERFILES = {
-    "Dockerfile.base": "x-default-isaac-lab-volumes",
-    "Dockerfile.curobo": "x-default-isaac-lab-volumes",
-    "Dockerfile.kitless": "x-kitless-isaac-lab-volumes",
-}
-
-
-def test_compose_volume_targets_parse(monkeypatch):
-    """The parser returns every ``type: volume`` mount point from docker-compose.yaml.
-
-    Includes the directories that triggered the original regression so a compose
-    edit that drops them is caught here.
-    """
-    targets = volume_mounts.named_volume_targets(DOCKER_DIR / "docker-compose.yaml")
-
-    assert targets, "no named-volume targets parsed from docker-compose.yaml"
-    for required in (
-        "${DOCKER_ISAACSIM_ROOT_PATH:-/isaac-sim}/kit/cache",
-        "${DOCKER_ISAACLAB_PATH}/logs",
-        "${DOCKER_ISAACLAB_PATH}/data_storage",
-        "${DOCKER_ISAACLAB_PATH}/docs/_build",
-    ):
-        assert required in targets, f"{required} missing from parsed volume targets: {targets}"
-
-    monkeypatch.setenv("DOCKER_ISAACSIM_ROOT_PATH", "/isaac-sim")
-    monkeypatch.setenv("DOCKER_ISAACLAB_PATH", "/workspace/isaaclab")
-    monkeypatch.setenv("DOCKER_USER_HOME", "/root")
-
-    resolved = volume_mounts.resolved_targets(DOCKER_DIR / "docker-compose.yaml")
-
-    assert resolved, "no resolved targets"
-    assert all(p.startswith("/") and "$" not in p for p in resolved), resolved
-    assert "/isaac-sim/kit/cache" in resolved
-    assert "/workspace/isaaclab/logs" in resolved
-
-
-@pytest.mark.parametrize(("dockerfile_name", "volumes_key"), NONROOT_VOLUME_DOCKERFILES.items())
-def test_dockerfile_prepares_volume_mounts_from_compose(dockerfile_name: str, volumes_key: str):
-    """Each non-root Dockerfile derives its mount points from the parser, with a guard.
-
-    Guards the wiring: the build must call ``volume_mounts.py`` under
-    ``set -o pipefail`` (so a parse failure aborts the build) rather than
-    re-hardcoding the list or silently skipping preparation.
-    """
-    text = (DOCKER_DIR / dockerfile_name).read_text(encoding="utf-8")
-
-    assert "set -o pipefail" in text
-    assert "docker/utils/volume_mounts.py" in text
-    assert "chown -R isaaclab:isaaclab ${dirs}" in text
-    if volumes_key != "x-default-isaac-lab-volumes":
-        assert f"--volumes_key {volumes_key}" in text
-
-
-@pytest.mark.parametrize("dockerfile_name", ["Dockerfile.base", "Dockerfile.curobo"])
-def test_isaac_sim_dockerfiles_configure_writable_omnihub(dockerfile_name: str):
+def test_curobo_configures_writable_omnihub():
     """OmniHub can start and write its cache as the runtime user."""
-    dockerfile_text = (DOCKER_DIR / dockerfile_name).read_text(encoding="utf-8")
+    dockerfile_text = (DOCKER_DIR / "Dockerfile.curobo").read_text(encoding="utf-8")
 
     chown_block = re.search(r"chown -R isaaclab:isaaclab((?:\s*\\\s*\S+)+)", dockerfile_text)
-    assert chown_block, f"{dockerfile_name} has no 'chown -R isaaclab:isaaclab' block"
+    assert chown_block, "Dockerfile.curobo has no 'chown -R isaaclab:isaaclab' block"
     assert "/var/cache/hub" in chown_block.group(1)
 
     assert re.search(r"^ENV HUB__ARGS__DETECT_ONLY=false$", dockerfile_text, re.MULTILINE), (
-        f"{dockerfile_name} must set 'ENV HUB__ARGS__DETECT_ONLY=false' exactly"
+        "Dockerfile.curobo must set 'ENV HUB__ARGS__DETECT_ONLY=false' exactly"
     )
+
+
+def test_image_is_verified_before_it_is_published():
+    """A published image must be a verified one.
+
+    The push steps publish under both the commit tag and the deps tag, and a later deps-cache hit
+    serves that image without rebuilding it, so anything published unverified stays unverified.
+    """
+    action = yaml.safe_load(
+        (REPO_ROOT / ".github" / "actions" / "ecr-build-push-pull" / "action.yml").read_text(encoding="utf-8")
+    )
+    names = [step["name"] for step in action["runs"]["steps"] if "name" in step]
+
+    assert names.index("Verify freshly built image") < names.index("Push to ECR") < names.index("Push deps tag")
+
+    workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "build.yaml").read_text(encoding="utf-8"))
+    (curobo_build,) = [
+        step
+        for step in workflow["jobs"]["build-curobo"]["steps"]
+        if step.get("uses") == "./.github/actions/ecr-build-push-pull"
+    ]
+
+    assert curobo_build["with"]["verify-test-path"] == "docker/test/test_image_invariants.py"

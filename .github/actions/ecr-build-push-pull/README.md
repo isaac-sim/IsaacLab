@@ -11,8 +11,8 @@ ECR is also used as the BuildKit layer cache.
     image-tag: ${{ env.DOCKER_IMAGE_TAG }}
     isaacsim-base-image: nvcr.io/nvidia/isaac-sim
     isaacsim-version: 6.2.0
-    dockerfile-path: docker/Dockerfile.base
-    cache-tag: cache-base
+    dockerfile-path: docker/Dockerfile.curobo
+    cache-tag: cache-curobo
     ecr-url: (optional, complete url for ECR storage)
 ```
 

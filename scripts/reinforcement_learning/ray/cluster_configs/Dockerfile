@@ -1,4 +1,6 @@
-FROM isaac-lab-base:latest
+# Supply a project image with an Isaac Lab checkout and a synchronized uv environment.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
 
 USER root
 
