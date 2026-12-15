@@ -135,6 +135,41 @@ def test_lidar_world_pose_composes_a_rotated_parent():
     torch.testing.assert_close(lidar._quat_w.torch, parent_quat)
 
 
+@pytest.mark.kitless
+def test_spawn_lidar_authors_return_processing_mode():
+    """ovrtx 0.7 keeps the OmniLidar schema and records the return processing mode."""
+    from isaaclab_ov.renderers import ovrtx_lidar_sensor
+
+    from pxr import Usd
+
+    import isaaclab.sim as sim_utils
+
+    stage = Usd.Stage.CreateInMemory()
+    with sim_utils.use_stage(stage):
+        prim = ovrtx_lidar_sensor.spawn_lidar(
+            "/World/Lidar",
+            _lidar_cfg(
+                prim_path="/World/Lidar",
+                frame_rate=(25.0, 2.0),
+                elements_coords_type="SPHERICAL",
+                output_frame_of_reference="WORLD",
+                tiled_subsampling=0,
+                return_processing_mode="directDetector",
+            ),
+        )
+
+    schemas = tuple(prim.GetMetadata("apiSchemas").GetAddedOrExplicitItems())
+    assert not prim.GetAttribute("cameraSensorType").IsValid()
+    assert prim.GetTypeName() == "OmniLidar"
+    assert schemas == ("OmniSensorGenericLidarWpmAPI", "OmniSensorGenericLidarWpmFiringPatternAPI:p001")
+    assert prim.GetAttribute("omni:sensor:modelName").Get() == "LidarWpm"
+    assert tuple(prim.GetAttribute("omni:sensor:frameRate").Get()) == (25.0, 2.0)
+    assert prim.GetAttribute("omni:sensor:LidarWpm:elementsCoordsType").Get() == "SPHERICAL"
+    assert prim.GetAttribute("omni:sensor:LidarWpm:outputFrameOfReference").Get() == "WORLD"
+    assert prim.GetAttribute("omni:sensor:LidarWpm:returnProcessingMode").Get() == "directDetector"
+    assert prim.GetAttribute("omni:sensor:LidarWpm:tiledSubSampling").Get() == 0
+
+
 def test_cpu_mapped_spherical_cloud_preserves_returns():
     """Decode a CPU fallback map containing an oblique hit and a missed slot."""
     from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
