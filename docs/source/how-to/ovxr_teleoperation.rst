@@ -51,17 +51,20 @@ includes the ``teleop`` and ``ov`` extras and can be installed alongside ``viser
 
 From the Isaac Lab repository root:
 
-#. Install the ``ovxr`` selection with Python 3.12:
+#. Install the ``ov`` and ``ovxr`` selections with Python 3.12:
 
    .. code-block:: bash
 
-      uv sync --python 3.12 --locked --extra ovxr
+      uv sync --python 3.12 --locked --extra ov --extra ovxr
 
 #. Verify that Isaac Capture and OVXR import:
 
    .. code-block:: bash
 
       uv run --no-sync python -c 'from isaaccapture.ovxr_session_manager import OvxrSession; import importlib.metadata as m; print(m.version("isaaccapture"), m.version("ovxr"))'
+
+Keep both ``--extra ov`` and ``--extra ovxr`` on subsequent ``uv run`` commands to retain the OV
+physics, rendering, and XR dependencies when uv syncs the environment.
 
 Stop running applications before changing the dependency selection, and do not modify the lockfile
 or the repository's dependency overrides.
@@ -80,7 +83,7 @@ the base, and the right thumbstick turns and sets hip height.
 
    .. code-block:: bash
 
-      uv run --extra ovxr isaaclab teleop run \
+      uv run --extra ov --extra ovxr isaaclab teleop run \
           --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
           --device cpu physics=ovphysx --ovxr
 
@@ -194,7 +197,7 @@ Record Demonstrations
 
 .. code-block:: bash
 
-   uv run --extra ovxr isaaclab teleop record \
+   uv run --extra ov --extra ovxr isaaclab teleop record \
        --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
        --device cpu physics=ovphysx --ovxr \
        --dataset_file ./datasets/g1_locomanip.hdf5 --num_demos 5
@@ -219,7 +222,7 @@ Replay an MCAP Capture
 
 .. code-block:: bash
 
-   uv run --extra ovxr python scripts/environments/teleoperation/teleop_replay_agent.py \
+   uv run --extra ov --extra ovxr python scripts/environments/teleoperation/teleop_replay_agent.py \
        --task IsaacContrib-PickPlace-GR1T2-Abs \
        --device cpu physics=ovphysx --ovxr \
        --replay_file /absolute/path/to/session.mcap
@@ -251,7 +254,7 @@ Select up to three task cameras to show as head-locked panels in the headset:
 
 .. code-block:: bash
 
-   uv run --extra ovxr isaaclab teleop run --ovxr \
+   uv run --extra ov --extra ovxr isaaclab teleop run --ovxr \
        --task IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs \
        --device cpu physics=ovphysx presets=rgb \
        --ovxr_camera_feed robot_pov_cam left_wrist_cam right_wrist_cam
@@ -292,7 +295,7 @@ not in MCAP replay.
 
    .. code-block:: bash
 
-      uv run --extra ovxr python -m isaaclab_teleop.tools.check_cuda_peer --devices cuda:0 cuda:1
+      uv run --extra ov --extra ovxr python -m isaaclab_teleop.tools.check_cuda_peer --devices cuda:0 cuda:1
 
    The check copies test patterns both ways through the renderer's geometry-publication path and
    exits nonzero on a transfer error or a value mismatch. It covers only those copies, not
@@ -304,7 +307,7 @@ not in MCAP replay.
 
    .. code-block:: bash
 
-      uv run --extra ovxr isaaclab teleop run --ovxr \
+      uv run --extra ov --extra ovxr isaaclab teleop run --ovxr \
           --task IsaacContrib-PickPlace-GR1T2-Abs \
           physics=newton_mjwarp --device cuda:1 \
           --ovrtx_active_cuda_gpus 0

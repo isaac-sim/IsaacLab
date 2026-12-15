@@ -51,7 +51,7 @@ scene to the headset without Isaac Sim:
 
 .. code-block:: bash
 
-   uv run --extra ovxr isaaclab teleop run \
+   uv run --extra ov --extra ovxr isaaclab teleop run \
        --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
        --device cpu physics=ovphysx --ovxr
 
@@ -804,7 +804,7 @@ Enable the visualization when launching a teleoperation session:
 
 .. code-block:: bash
 
-   uv run --extra ovxr isaaclab teleop run \
+   uv run --extra ov --extra ovxr isaaclab teleop run \
        --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
        --device cpu physics=ovphysx --ovxr \
        --enable_debug_visualization
@@ -874,7 +874,7 @@ and to ``standalone`` without it. Use the ``avp`` shorthand for Apple Vision Pro
 .. code-block:: bash
 
    # Use the AVP profile
-   uv run --extra ovxr isaaclab teleop run \
+   uv run --extra ov --extra ovxr isaaclab teleop run \
        --task IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs \
        --device cpu physics=ovphysx --ovxr \
        --cloudxr_env avp
@@ -887,7 +887,7 @@ Copy a shipped profile and edit it:
 .. code-block:: bash
 
    # Start from the Quest/Pico profile
-   cp $(uv run --extra ovxr python -c \
+   cp $(uv run --extra ov --extra ovxr python -c \
        "from isaaclab_teleop import CLOUDXR_JS_ENV; print(CLOUDXR_JS_ENV)") ~/my-cloudxr.env
 
 Edit ``~/my-cloudxr.env`` to change any values (e.g. ``NV_CXR_ENABLE_PUSH_DEVICES=1`` for
@@ -906,13 +906,13 @@ If you prefer to run the CloudXR runtime manually in a separate terminal
 .. code-block:: bash
 
    # Disable via CLI flag
-   uv run --extra ovxr isaaclab teleop run \
+   uv run --extra ov --extra ovxr isaaclab teleop run \
        --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
        --device cpu physics=ovphysx --ovxr \
        --no-auto_launch_cloudxr
 
    # Or disable via environment variable
-   ISAACLAB_CXR_SKIP_AUTOLAUNCH=1 uv run --extra ovxr isaaclab teleop run \
+   ISAACLAB_CXR_SKIP_AUTOLAUNCH=1 uv run --extra ov --extra ovxr isaaclab teleop run \
        --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
        --device cpu physics=ovphysx --ovxr
 
@@ -936,7 +936,7 @@ works for the Omniverse license:
 
 .. code-block:: bash
 
-   ISAACLAB_CXR_ACCEPT_EULA=1 uv run --extra ovxr isaaclab teleop run \
+   ISAACLAB_CXR_ACCEPT_EULA=1 uv run --extra ov --extra ovxr isaaclab teleop run \
        --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
        --device cpu physics=ovphysx --ovxr
 
@@ -1027,7 +1027,7 @@ their policy image observations; see :ref:`ovxr-teleoperation-camera-panels`:
 
 .. code-block:: bash
 
-   uv run --extra ovxr isaaclab teleop run --ovxr \
+   uv run --extra ov --extra ovxr isaaclab teleop run --ovxr \
        --task IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs \
        --device cpu physics=ovphysx --ovxr_camera_feed robot_pov_cam
 
@@ -1244,7 +1244,7 @@ Optimize XR Performance
 
    .. code-block:: bash
 
-      uv run --extra ovxr isaaclab teleop run \
+      uv run --extra ov --extra ovxr isaaclab teleop run \
           --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
           --device cpu physics=ovphysx --ovxr \
           --disable_external_cameras

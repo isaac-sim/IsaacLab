@@ -215,7 +215,7 @@ hardware.
 
       .. code-block:: bash
 
-         uv run --extra ovxr isaaclab teleop run \
+         uv run --extra ov --extra ovxr isaaclab teleop run \
              --task IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs \
              --device cpu physics=ovphysx --ovxr \
              --cloudxr_env avp
@@ -398,7 +398,7 @@ Run with Manus gloves
 
    .. code-block:: bash
 
-      cp $(uv run --extra ovxr python -c \
+      cp $(uv run --extra ov --extra ovxr python -c \
           "from isaaclab_teleop import CLOUDXR_JS_ENV; print(CLOUDXR_JS_ENV)") ~/manus.env
       sed -i 's/NV_CXR_ENABLE_PUSH_DEVICES=0/NV_CXR_ENABLE_PUSH_DEVICES=1/' ~/manus.env
 
@@ -406,7 +406,7 @@ Run with Manus gloves
 
    .. code-block:: bash
 
-      uv run --extra ovxr isaaclab teleop run \
+      uv run --extra ov --extra ovxr isaaclab teleop run \
           --task IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs \
           --device cpu physics=ovphysx --ovxr \
           --cloudxr_env ~/manus.env
@@ -473,11 +473,11 @@ Run with Haptikos exoskeletons
 
    .. code-block:: bash
 
-      cp $(uv run --extra ovxr python -c \
+      cp $(uv run --extra ov --extra ovxr python -c \
           "from isaaclab_teleop import CLOUDXR_JS_ENV; print(CLOUDXR_JS_ENV)") ~/haptikos.env
       sed -i 's/NV_CXR_ENABLE_PUSH_DEVICES=0/NV_CXR_ENABLE_PUSH_DEVICES=1/' ~/haptikos.env
 
-      uv run --extra ovxr isaaclab teleop run \
+      uv run --extra ov --extra ovxr isaaclab teleop run \
           --task IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs \
           --device cpu physics=ovphysx --ovxr \
           --cloudxr_env ~/haptikos.env

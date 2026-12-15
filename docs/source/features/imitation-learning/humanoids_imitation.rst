@@ -83,7 +83,7 @@ Collect five demonstrations by running the following command:
 
 .. code:: bash
 
-   uv run --extra ovxr isaaclab teleop record \
+   uv run --extra ov --extra ovxr isaaclab teleop record \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
    --device cpu physics=ovphysx --ovxr \
    --num_demos 5 \
@@ -420,7 +420,7 @@ Follow the same data collection, annotation, and generation process as demonstra
 
    .. code:: bash
 
-      uv run --extra ovxr isaaclab teleop record \
+      uv run --extra ov --extra ovxr isaaclab teleop record \
       --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
       --device cpu physics=ovphysx --ovxr \
       --dataset_file ./datasets/dataset_g1_locomanip.hdf5 \
