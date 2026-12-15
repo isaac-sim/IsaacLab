@@ -40,7 +40,9 @@ if [[ "${CUROBO:-false}" == true ]]; then
     export CUDA_HOME="$root/cuda/nvidia/cu13" TORCH_CUDA_ARCH_LIST=8.0+PTX
     export PATH="$CUDA_HOME/bin:$PATH"
     ln -s libcudart.so.13 "$CUDA_HOME/lib/libcudart.so"
-    uv pip install --python "$VIRTUAL_ENV/bin/python" setuptools wheel ninja
+    # Install the SCM backend before uv reads metadata. Otherwise a concurrent
+    # dependency install can change the version between metadata and wheel builds.
+    uv pip install --python "$VIRTUAL_ENV/bin/python" setuptools "setuptools-scm>=6.2" wheel ninja
     git init -q "$root/curobo"
     git -C "$root/curobo" fetch --depth 1 https://github.com/NVlabs/curobo.git ebb71702f3f70e767f40fd8e050674af0288abe8
     git -C "$root/curobo" checkout --detach FETCH_HEAD

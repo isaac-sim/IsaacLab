@@ -8,6 +8,13 @@ set -euo pipefail
 export PYTHONUNBUFFERED=1 PYTHONIOENCODING=utf-8
 mkdir -p tests "$REPORTS_DIR"
 
+# The headless viewer needs NVIDIA EGL for CUDA buffer sharing. With both Mesa
+# and NVIDIA installed, GLVND can enumerate a software device first.
+unset DISPLAY WAYLAND_DISPLAY
+if [[ -r /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]]; then
+    export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
+fi
+
 if [[ -n "$TEST_NODE_IDS_FILE" && -z "$TEST_NODE_IDS_KEY" || -z "$TEST_NODE_IDS_FILE" && -n "$TEST_NODE_IDS_KEY" ]]; then
     echo "::error::Set both test-node-ids-file and test-node-ids-key."
     exit 1
@@ -19,6 +26,8 @@ fi
 TEST_INCLUDE_FILES=${TEST_INCLUDE_FILES// /}
 if [[ -n "$ISAACLAB_STANDALONE_SCRIPT_SCOPE" ]]; then
     export ISAACLAB_RUN_STANDALONE_SCRIPT_TESTS=1
+else
+    unset ISAACLAB_STANDALONE_SCRIPT_SCOPE ISAACLAB_STANDALONE_VISUALIZER
 fi
 # Preserve defaults for options whose absence is significant to the test runner.
 for key in TEST_SHARD_INDEX TEST_SHARD_COUNT TEST_JOBS CI_MARKER TEST_NODE_IDS_FILE TEST_NODE_IDS_KEY \
