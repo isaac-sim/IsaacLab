@@ -168,13 +168,14 @@ def scatter_particles_density_index(
 ):
     """Write the mass [kg] and inverse mass of the selected instances' particles from a density [kg/m^3].
 
-    Particles without mass are kinematic and stay so.
+    Particles without mass are kinematic and stay so. A density that is not positive and finite is not written.
     """
     i, j = wp.tid()
     particle = offsets[env_ids[i]] + j
-    if mass[particle] > 0.0:
+    density = src[i, wp.min(j, src.shape[1] - 1)]
+    if mass[particle] > 0.0 and density > 0.0 and wp.isfinite(density):
         r = radius[particle]
-        m = src[i, wp.min(j, src.shape[1] - 1)] * 8.0 * r * r * r
+        m = density * 8.0 * r * r * r
         mass[particle] = m
         inv_mass[particle] = 1.0 / m
 
@@ -190,12 +191,13 @@ def scatter_particles_density_mask(
 ):
     """Write the mass [kg] and inverse mass of the masked instances' particles from a density [kg/m^3].
 
-    Particles without mass are kinematic and stay so.
+    Particles without mass are kinematic and stay so. A density that is not positive and finite is not written.
     """
     i, j = wp.tid()
     particle = offsets[i] + j
-    if env_mask[i] and mass[particle] > 0.0:
+    density = src[i, wp.min(j, src.shape[1] - 1)]
+    if env_mask[i] and mass[particle] > 0.0 and density > 0.0 and wp.isfinite(density):
         r = radius[particle]
-        m = src[i, wp.min(j, src.shape[1] - 1)] * 8.0 * r * r * r
+        m = density * 8.0 * r * r * r
         mass[particle] = m
         inv_mass[particle] = 1.0 / m
