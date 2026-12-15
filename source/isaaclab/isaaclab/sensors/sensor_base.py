@@ -54,9 +54,6 @@ class SensorBase(ABC):
     they must not repeat reset-readiness checks or introduce class-level reset policies.
     """
 
-    _requires_host_step = False
-    """Whether update must run on the host between consecutive physics ticks."""
-
     def __init__(self, cfg: SensorBaseCfg, sim: SimulationContext):
         """Initialize the sensor class.
 
@@ -221,7 +218,7 @@ class SensorBase(ABC):
         """Advance batch-capable sensors and eagerly refresh their data in compatible groups.
 
         All sensors must report :attr:`supports_batch_update` as True. Calls each sensor's
-        :meth:`update` once in input order with the elapsed time, then processes
+        :meth:`update` once in input order with ``force_recompute=False``, then processes
         pending buffers through their shared ``_update_buffers_batch_impl`` static methods.
         Use this method instead of calling :meth:`update` separately for the same time step.
 
@@ -241,7 +238,7 @@ class SensorBase(ABC):
         if any(not sensor.supports_batch_update for sensor in sensors):
             raise ValueError("Batch updates require sensors with supports_batch_update=True.")
         for sensor in sensors:
-            sensor.update(dt)
+            sensor.update(dt, force_recompute=False)
         SensorBase._process_batch(sensors)
 
     """

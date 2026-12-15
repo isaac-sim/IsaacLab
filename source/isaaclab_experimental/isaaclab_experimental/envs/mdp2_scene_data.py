@@ -97,8 +97,11 @@ class InteractiveSceneData:
                 if isinstance(sensor, Camera)
             )
         )
-        self._sensors = {name: sensor for name, sensor in scene.sensors.items() if not isinstance(sensor, Camera)}
-        self._bound_sensors: dict[str, SensorBase] = {}
+        # The cameras render when the environment renders them; the other sensors refresh with every physics step,
+        # together where they support it, as in the scene's update.
+        sensors = [sensor for sensor in scene.sensors.values() if not isinstance(sensor, Camera)]
+        self._batched_sensors = [sensor for sensor in sensors if sensor.supports_batch_update]
+        self._sensors = [sensor for sensor in sensors if not sensor.supports_batch_update]
         self._updated_assets = [
             asset
             for assets in (
@@ -319,16 +322,12 @@ class InteractiveSceneData:
         )
 
     def data(self, entity: str, field: str) -> ProxyArray:
-        """Bind a live view of shape ``(num_envs, ...)``. Kernels read the buffer without going through sensor.data."""
-        view = self._views[entity][field]
-        if entity in self._sensors and entity not in self._bound_sensors:
-            sensor = self._sensors[entity]
-            _ = sensor.data
-            self._bound_sensors[entity] = sensor
+        """Return a live view of an entity field, of shape ``(num_envs, ...)``, which :meth:`refresh` then keeps
+        current."""
         read = self._reads.get(entity, {}).get(field)
         if read is not None:
             self._refreshes[entity, field] = functools.partial(read, self._assets[entity])
-        return view
+        return self._views[entity][field]
 
     def entity(self, name: str) -> Any:
         """Return the scene object of an entity, such as an articulation."""
@@ -336,12 +335,8 @@ class InteractiveSceneData:
 
     @property
     def physics_capturable(self) -> bool:
-        """Whether physics, actuators and sensor updates can run inside the same CUDA graph."""
-        return (
-            self.sim.backend_manager.supports_step_capture()
-            and self.actuators_capturable
-            and not any(sensor._requires_host_step for sensor in self._sensors.values())
-        )
+        """Whether a CUDA graph can capture :meth:`simulate`: the backend captures its step and every actuator."""
+        return self.sim.backend_manager.supports_step_capture() and self.actuators_capturable
 
     def capture(
         self, work: Sequence[tuple[bool, Callable[[], None]]], pool: torch.cuda.MemPool
@@ -412,20 +407,14 @@ class InteractiveSceneData:
             self.refresh()
 
     def update(self, dt: float) -> None:
-        """Advance sensor clocks and refresh only the live buffers that kernels read directly."""
+        """Refresh the asset data and the sensors other than cameras after a physics step of ``dt``, as the scene
+        would. Renderers take the scene state when the cameras render."""
         for asset in self._updated_assets:
             asset.update(dt)
-        for sensor in self._sensors.values():
-            sensor.update(dt)
-        for sensor in self._bound_sensors.values():
-            _ = sensor.data
-
-    def after_replay(self) -> None:
-        """Replay advances device clocks but skips the host dirty flags for sensors waiting for a read."""
-        self.sim.after_replay(self.physics_steps)
-        for name, sensor in self._sensors.items():
-            if name not in self._bound_sensors:
-                sensor._data_dirty = True
+        if self._batched_sensors:
+            SensorBase.update_batch(self._batched_sensors, dt)
+        for sensor in self._sensors:
+            sensor.update(dt, force_recompute=True)
 
     def refresh(self) -> None:
         """Refresh the bound views of assets that read their data from the simulation when it is read, after the

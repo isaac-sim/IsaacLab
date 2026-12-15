@@ -154,8 +154,6 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.backend.unrendered = {}
     renderer.backend.rendered_step = 0
     renderer.backend.lidars = {}
-    renderer.backend.cameras = {}
-    renderer.backend.scene_version = 0
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
     renderer.backend.cfg = cfg
@@ -640,7 +638,21 @@ def test_first_sensor_after_idle_starts_at_registration_step(monkeypatch, first_
         renderer.sample_lidars()
         renderer.render_lidar(lidar, output, env_mask=lidar.all_envs)
     _assert_stepped(native, {product, other_product}, ticks * _PHYSICS_DT)
-    if first_sensor == "lidar":
+    if first_sensor == "camera":
+        # A late lidar starts now. The cameras still own the three preceding ticks.
+        sim._physics_step_count += 3
+        cfg = OVRTXLidarCfg(
+            prim_path="/Lidar", azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
+        )
+        submissions = native.step_async.call_count
+        lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
+        assert native.step_async.call_count == submissions + 1
+        _assert_stepped(native, {product, other_product}, 3 * _PHYSICS_DT)
+        sim._physics_step_count += 1
+        native.step_async.return_value = _finished({lidar.render_product_path: types.SimpleNamespace(frames=[])})
+        renderer.sample_lidars()
+        _assert_stepped(native, {product, other_product, lidar.render_product_path}, _PHYSICS_DT)
+    else:
         sim._physics_step_count += 2
         with pytest.raises(RuntimeError, match="missed a physics tick"):
             renderer.sample_lidars()

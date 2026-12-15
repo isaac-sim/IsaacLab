@@ -351,7 +351,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment(lazy):
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
 @pytest.mark.parametrize(("lazy", "asynchronous"), [(True, False), (False, True)], ids=["lazy-sync", "eager-async"])
 def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monkeypatch, lazy, asynchronous):
-    """Sensor updates sample a shared engine once per tick; subsequent reads add no native steps."""
+    """Every timed step samples all lidars, regardless of sensor read order or publication policy."""
     import ovrtx
     from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_ov.renderers import OVRTXRendererCfg
@@ -417,13 +417,14 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
                 sim.step(render=False)
                 assert len(steps) == before_step
                 scene.update(dt)
-            before_read = len(steps)
             assert len([delta for delta, _ in steps if delta > 0.0]) == sim.get_physics_step_count()
             for sensor in order:
+                before_read = len(steps)
                 sensor.data
+                if sensor is not camera:
+                    assert len(steps) == before_read
             for lidar in lidars:
                 assert lidar.data.valid.torch.all()
-            assert len(steps) == before_read
 
         timed = [(delta, products) for delta, products in steps if delta > 0.0]
         expected_intervals = [dt] * sum(advances)

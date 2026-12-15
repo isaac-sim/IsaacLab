@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from weakref import WeakMethod
 
 from ..sensors.camera.camera_cfg import CameraCfg
 
@@ -28,10 +27,6 @@ class CameraRenderSpec:
             clones environments internally, this may contain only the source camera path;
             the renderer resolves its logical per-environment paths during registration.
         view_count: Number of logical camera instances in the sensor view.
-        pose: Weak callback returning capture positions, world orientations, and an invalidation version.
-            Passing False requests only the version, without sampling poses.
-            None when the camera writes its poses only through
-            :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_camera`.
     """
 
     cfg: CameraCfg
@@ -39,4 +34,3 @@ class CameraRenderSpec:
     num_instances: int
     camera_prim_paths: tuple[str, ...]
     view_count: int
-    pose: WeakMethod | None = None

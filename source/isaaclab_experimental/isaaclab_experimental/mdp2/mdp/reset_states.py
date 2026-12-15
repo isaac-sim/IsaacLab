@@ -205,7 +205,7 @@ class StateGenerator:
                 run()
             if self._physics_capturable and not (captured and step == 0):
                 # The graph replayed the physics steps, but not their host work, such as counting them.
-                self._scene_data.after_replay()
+                self._scene_data.sim.after_replay(self._scene_data.physics_steps)
         self._rolled = True
         return ~self._rejected
 

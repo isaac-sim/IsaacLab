@@ -387,8 +387,8 @@ The renderer system consists of:
 3. **Concrete implementations** — Backend-specific renderers in extension packages
 4. **SimulationContext** — Owns renderer instances in its backend registry and shares them across equal configurations
    of the same concrete type through ``get_or_create_backend(renderer_cfg)``.
-5. **RenderContext** — Coordinates initialization, stage preparation, simulated time, scene updates, and material
-   writers using a filtered view of the simulation registry. It does not construct, cache, or close renderer instances.
+5. **RenderContext** — Coordinates initialization, stage preparation, scene updates, and material writers using
+   a filtered view of the simulation registry. It does not construct, cache, or close renderer instances.
 
 .. code-block:: python
 
@@ -431,16 +431,12 @@ Reading at 100 ms retrieves that scan rather than simulating the whole interval 
 
 After each physics tick, ``scene.update(dt)`` calls ``sensor.update(dt)``. An OVRTX lidar uses this
 call to sample its engine unless another sensor already sampled it at the same physics tick.
-Each timed submission includes all products on the engine and retains completed lidar scans and
-peer camera frames. A camera can reuse the frame at the same physics tick unless a reset or scene
-edit invalidates it. Camera-only engines continue to capture on demand, deriving elapsed time from
+Each timed submission includes all products on the engine and retains completed lidar scans.
+Camera-only engines capture on demand and derive elapsed time from
 :meth:`~isaaclab.sim.SimulationContext.get_physics_step_count`.
 
-If a sensor needs a host update every tick, the environment runs the decimation loop so each
-intermediate pose is available. Newton can still replay its internal graph for each tick. MDP2
-keeps the physics and sensor updates outside its outer CUDA graphs and captures the surrounding
-work. A custom loop must also update the scene after each tick: a single update after several
-ticks cannot recover the intermediate poses. Unread lidars still incur the cost of sampling.
+Custom loops must update the scene after every physics step, even if no sensor data is read.
+A single update after several steps cannot recover intermediate poses.
 
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera

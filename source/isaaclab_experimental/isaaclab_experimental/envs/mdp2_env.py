@@ -81,13 +81,17 @@ class MDP2Env:
     def _init_sim(self) -> None:
         """Build the scene and the MDP; on failure, the caller clears the simulation context."""
         cfg, sim = self.cfg, self.sim
+        # Terms read sensor data in kernels, so sensors refresh every step rather than when their data is read. A
+        # shallow copy keeps the entities that were added to the config as attributes, and the caller's config.
         scene_cfg = copy.copy(cfg.scene)
+        scene_cfg.lazy_sensor_update = False
         scene_cfg.__dict__.update(_without_renderer_graphs(scene_cfg))
         with use_stage(sim.stage):
             self.scene = InteractiveScene(scene_cfg, sim)
         sim.register_interactive_scene(self.scene)
         with use_stage(sim.stage):
             sim.reset()
+        # The cameras render once per control step, the other sensors refresh with every physics step.
         scene = self.scene
         self._all_cameras = {name: sensor for name, sensor in scene.sensors.items() if isinstance(sensor, Camera)}
         sim.backend_manager.set_decimation(cfg.decimation)
@@ -334,7 +338,7 @@ class MDP2Env:
         """Count a control step, and render after it if rendering is on."""
         # The graphs replayed the physics steps, but not their host work, such as counting them.
         if self._runs is not None and self._simulate_capturable:
-            self.scene_data.after_replay()
+            self.sim.after_replay(self.cfg.decimation // self._substeps)
         self._stepped = True
         self.common_step_counter += 1
 
@@ -445,8 +449,7 @@ class MDP2Env:
             SensorBase.update_batch(self._cameras, self.step_dt)
             return
         for camera in self._cameras:
-            camera.update(self.step_dt)
-            _ = camera.data
+            camera.update(self.step_dt, force_recompute=True)
 
     def _views(self, buffers: dict[str, ProxyArray]) -> VecEnvObs:
         """Return Torch views of observation buffers, grouped: a tensor per group, in its shape, or a dict of term
@@ -808,7 +811,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
 
         def read() -> torch.Tensor:
             if camera not in self._cameras:
-                camera.update(self.step_dt)
+                camera.update(self.step_dt, force_recompute=True)
             return wp.to_torch(image_view.read(self.sim.get_physics_step_count()))[..., :3]
 
         return read
