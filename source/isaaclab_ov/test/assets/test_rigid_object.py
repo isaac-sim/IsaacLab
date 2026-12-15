@@ -309,6 +309,20 @@ def test_collection_initialization_with_no_rigid_body(device: str) -> None:
         assert not object_collection.is_initialized
 
 
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
+def test_initialization_with_integer_gravity(device: str) -> None:
+    """Test that integer gravity components initialize a float gravity direction."""
+    with build_simulation_context(
+        device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0, 0, -10))
+    ) as sim:
+        cube_object = _spawn_cubes(sim, "Dynamic", y_offset=0.0)
+        object_collection = _spawn_collection(sim, "Collection", y_offset=2.0)
+        sim.reset()
+        down = torch.tensor((0.0, 0.0, -1.0), device=device)
+        torch.testing.assert_close(cube_object.data.GRAVITY_VEC_W.torch, down.expand(_NUM_CUBES, 3))
+        torch.testing.assert_close(object_collection.data.GRAVITY_VEC_W.torch, down.expand(_NUM_ENVS, _NUM_BODIES, 3))
+
+
 @pytest.mark.parametrize("device", test_devices())
 def test_reset_with_direct_replica(device: str) -> None:
     """A direct replica has no authored prim or scene clone plan to read the kinematic flag from."""

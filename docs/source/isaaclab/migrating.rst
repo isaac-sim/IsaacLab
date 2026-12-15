@@ -3657,8 +3657,6 @@ Isaac Sim and Kit have been removed. ``isaaclab_isaacsim`` stays installed as an
   :class:`~isaaclab.cloner.UsdReplicateContext` in ``cloning_contexts``
 * The tasks that needed Isaac Sim, listed in the ``isaaclab_tasks`` and ``isaaclab_mimic`` changelogs
 * G1 steering-wheel data generation and simulation rollout (``generate_data.py`` and ``gr00t/rollout_policy.py``)
-* The ``run_surface_gripper.py`` tutorial; :doc:`/source/how-to/run_surface_gripper` shows the Newton surface
-  gripper
 
 Several tasks and tools remain available without Kit.
 

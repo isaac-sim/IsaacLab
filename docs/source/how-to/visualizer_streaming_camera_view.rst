@@ -345,7 +345,7 @@ Example 2: Streaming from Robot-Mounted Cameras
 
       .. code-block:: bash
 
-         uv run --extra teleop python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py \
+         uv run --extra ov python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py \
              --task IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position --num_envs 25 --viz newton
 
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
@@ -353,7 +353,7 @@ Example 2: Streaming from Robot-Mounted Cameras
 
       .. code-block:: batch
 
-         uv run --extra teleop python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py ^
+         uv run --extra ov python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py ^
              --task IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position --num_envs 25 --viz newton
 
 The Galbot cube-stacking environment ships with wrist-mounted cameras giving an egocentric
