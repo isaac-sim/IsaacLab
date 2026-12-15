@@ -236,6 +236,11 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
        **Requires Isaac Sim.**
      - Keyboard, SpaceMouse
      - Same as left-arm gripper above with camera observations.
+   * - ``IsaacContrib-Place-Mug-Agibot-Left-Arm-IK-Rel``
+     - Keyboard, SpaceMouse
+     - **Arm:** relative left-arm end-effector pose via differential IK on OVPhysX.
+       Grasp the mug around its body, lift it clear of the table and turn it upright before releasing.
+       **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow``
 
        **Requires Isaac Sim.**

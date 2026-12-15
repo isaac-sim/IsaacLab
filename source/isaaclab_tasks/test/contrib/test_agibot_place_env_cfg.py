@@ -62,10 +62,26 @@ def test_agibot_rejects_newton_physics_for_incompatible_collision_mesh() -> None
         env_cfg.validate_config()
 
 
-def test_registered_toy_ik_frame_and_relative_pose_command() -> None:
-    """The registered IK controller targets the observed gripper frame with a six-dimensional relative pose command."""
-    cfg = load_cfg_from_registry("IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel", "env_cfg_entry_point")
+@pytest.mark.parametrize(
+    ("task", "side", "expected_objects"),
+    (
+        ("IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel", "right", {"toy_truck", "box"}),
+        ("IsaacContrib-Place-Mug-Agibot-Left-Arm-IK-Rel", "left", {"mug"}),
+    ),
+)
+def test_registered_ik_frame_and_relative_pose_command(task, side, expected_objects) -> None:
+    """Each arm must observe its own pads and command the frame exposed to teleoperation."""
+    cfg = load_cfg_from_registry(task, "env_cfg_entry_point")
+    cfg.sim.physics = OvPhysxCfg()
+    cfg.sim.visualizer_cfgs = VisualizerCfg(headless=True, backend=NewtonGLBackendCfg())
+    cfg.validate_config()
+    rigid_objects = {name for name, obj in vars(cfg.scene).items() if isinstance(obj, RigidObjectCfg)}
+    assert rigid_objects == expected_objects
+    assert f"/Robot/{side}_" in cfg.scene.contact_grasp.prim_path
     arm = cfg.actions.arm_action
-    assert cfg.scene.ee_frame.target_frames[0].prim_path.endswith("/" + arm.body_name)
+    frame = cfg.scene.ee_frame.target_frames[0]
+    assert frame.prim_path.endswith("/" + arm.body_name)
+    command_rot = arm.body_offset.rot if arm.body_offset is not None else (0.0, 0.0, 0.0, 1.0)
+    assert command_rot == frame.offset.rot
     assert DifferentialIKController(arm.controller, num_envs=1, device="cpu").action_dim == 6
     assert arm.controller.use_relative_mode
