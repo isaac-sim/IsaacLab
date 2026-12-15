@@ -141,6 +141,31 @@ gym.register(
 )
 
 ##
+# Galbot right arm with suction and differential IK
+##
+gym.register(
+    id="Isaac-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel-Mimic-v0",
+    entry_point=f"{__name__}.galbot_stack_ik_rel_mimic_env:IKGalbotCubeStackRelMimicEnv",
+    kwargs={
+        "env_cfg_entry_point": (
+            f"{__name__}.galbot_suction_stack_ik_mimic_env_cfg:IKGalbotRightArmSuctionCubeStackRelMimicEnvCfg"
+        ),
+    },
+    disable_env_checker=True,
+)
+
+gym.register(
+    id="Isaac-Stack-Cube-Galbot-Right-Arm-Suction-IK-Abs-Mimic-v0",
+    entry_point=f"{__name__}.galbot_stack_ik_abs_mimic_env:IKGalbotCubeStackAbsMimicEnv",
+    kwargs={
+        "env_cfg_entry_point": (
+            f"{__name__}.galbot_suction_stack_ik_mimic_env_cfg:IKGalbotRightArmSuctionCubeStackAbsMimicEnvCfg"
+        ),
+    },
+    disable_env_checker=True,
+)
+
+##
 # Agibot Left Arm: Place Upright Mug with RmpFlow - Relative Pose Control
 ##
 gym.register(
