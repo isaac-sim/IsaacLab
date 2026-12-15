@@ -202,6 +202,11 @@ window.
      - Keyboard, SpaceMouse
      - Same as ``IsaacContrib-Stack-Cube-Franka-IK-Rel``; success requires the cubes stacked in
        the order named in the task ID.
+   * - ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel``
+     - Keyboard, SpaceMouse
+     - **Arm:** relative right-arm end-effector pose via differential IK on OVPhysX.
+       Lift the truck clear of the box rim before moving sideways.
+       **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel``
      - Keyboard, SpaceMouse
      - **Arm:** relative IK end-effector control.
