@@ -65,9 +65,9 @@ The following features are currently available in ``isaaclab_contrib``:
      - GPU-accelerated simulation of vision-based tactile sensors with elastomer deformation,
        RGB tactile images, and per-taxel force fields.
      - :doc:`visuo_tactile_sensor`
-   * - **RL Post-Training for VLA Models** (RLinf)
-     - Reinforcement learning fine-tuning of Vision-Language-Action models (e.g., GR00T, OpenVLA)
-       using RLinf's scalable PPO / Actor-Critic / SAC infrastructure.
+   * - **RL Post-Training**
+     - Improve pretrained robot policies, such as GR00T, using reinforcement learning in simulation.
+       Start with Isaac RL Post-Training (RLPT), or use RLinf as an alternative workflow.
      - :doc:`rl_post_training`
    * - **Trail Terrains**
      - Procedurally generated mountain-bike trails for the terrain generator, with a curriculum over trail
