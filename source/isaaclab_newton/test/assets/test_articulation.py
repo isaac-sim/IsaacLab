@@ -63,7 +63,7 @@ from newton_test_utils import (
     world_gravity,
 )
 
-from pxr import Gf, Usd, UsdGeom, UsdPhysics
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 import isaaclab.assets.articulation.ordering_resolvers as ordering_resolvers
 import isaaclab.sim as sim_utils
@@ -80,6 +80,7 @@ from isaaclab.envs.mdp.events import (
 )
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
 from isaaclab.sim import SimulationContext, build_simulation_context
+from isaaclab.sim.schemas import normalize_physx_articulation_roots
 from isaaclab.test.utils.articulation_ordering import (
     BRANCHING_MJWARP_BODY_NAMES,
     BRANCHING_MJWARP_JOINT_NAMES,
@@ -668,8 +669,16 @@ def test_invalid_articulation_cfg_fails_initialization(device: str, invalid_fiel
             sim.reset()
 
 
-def _author_world_jointed_robot(usd_path: str, moving: bool) -> None:
-    """Author a two-link robot with an offset child-side world joint."""
+def _author_world_jointed_robot(usd_path: str, root_joint: str | None, frame: float = 0.1) -> None:
+    """Author a two-link robot attached to the world by ``root_joint``.
+
+    Args:
+        usd_path: The file to author.
+        root_joint: ``"fixed"``, ``"prismatic"`` (along x), a generic joint whose rotZ limit has low > high
+            (``"d6_locked"``) or low < high (``"d6_free"``), a generic joint without limits (``"d6_unlimited"``), or
+            None for no root joint.
+        frame: Height of the root joint's frame above the world and above the base.
+    """
     stage = Usd.Stage.CreateNew(usd_path)
     stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/Robot").GetPrim())
     for name in ("base", "link"):
@@ -680,17 +689,27 @@ def _author_world_jointed_robot(usd_path: str, moving: bool) -> None:
         mass.CreateDiagonalInertiaAttr(Gf.Vec3f(0.01))
         if name == "base":
             mass.CreateCenterOfMassAttr(Gf.Vec3f(0.0, 0.0, 0.05))
-    # body0 targets the asset prim, neither a rigid body nor a collider, so the joint attaches the base to the world
-    if moving:
-        root_joint = UsdPhysics.PrismaticJoint.Define(stage, "/Robot/root_joint")
-        root_joint.CreateAxisAttr("X")
+    if root_joint is None:
+        UsdPhysics.ArticulationRootAPI.Apply(stage.GetPrimAtPath("/Robot/base"))
     else:
-        root_joint = UsdPhysics.FixedJoint.Define(stage, "/Robot/root_joint")
-    root_joint.CreateLocalPos0Attr(Gf.Vec3f(0.0, 0.0, 0.1))
-    root_joint.CreateLocalPos1Attr(Gf.Vec3f(0.0, 0.0, 0.1))
-    root_joint.CreateBody0Rel().SetTargets(["/Robot"])
-    root_joint.CreateBody1Rel().SetTargets(["/Robot/base"])
-    UsdPhysics.ArticulationRootAPI.Apply(root_joint.GetPrim())
+        path = "/Robot/root_joint"
+        if root_joint == "fixed":
+            joint = UsdPhysics.FixedJoint.Define(stage, path)
+        elif root_joint == "prismatic":
+            joint = UsdPhysics.PrismaticJoint.Define(stage, path)
+            joint.CreateAxisAttr("X")
+        else:
+            joint = UsdPhysics.Joint.Define(stage, path)
+            if root_joint != "d6_unlimited":
+                limit = UsdPhysics.LimitAPI.Apply(joint.GetPrim(), "rotZ")
+                limit.CreateLowAttr(-1.0 if root_joint == "d6_free" else 1.0)
+                limit.CreateHighAttr(0.0)
+        joint.CreateLocalPos0Attr(Gf.Vec3f(0.0, 0.0, frame))
+        joint.CreateLocalPos1Attr(Gf.Vec3f(0.0, 0.0, frame))
+        # body0 targets the asset prim, neither a rigid body nor a collider, so the joint attaches the base to the world
+        joint.CreateBody0Rel().SetTargets(["/Robot"])
+        joint.CreateBody1Rel().SetTargets(["/Robot/base"])
+        UsdPhysics.ArticulationRootAPI.Apply(joint.GetPrim())
     joint = UsdPhysics.RevoluteJoint.Define(stage, "/Robot/joint")
     joint.CreateBody0Rel().SetTargets(["/Robot/base"])
     joint.CreateBody1Rel().SetTargets(["/Robot/link"])
@@ -704,7 +723,7 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
     The root joint's frame sits 0.1 m above the base, so the mount differs from the base even for a fixed joint.
     """
     usd_path = str(tmp_path / "world_jointed.usda")
-    _author_world_jointed_robot(usd_path, moving)
+    _author_world_jointed_robot(usd_path, "prismatic" if moving else "fixed")
     articulation_cfg = ArticulationCfg(
         prim_path="/World/Env_[^/]*/Robot",
         spawn=sim_utils.UsdFileCfg(usd_path=usd_path, fix_root_link=None if moving else True),
@@ -776,6 +795,33 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
         torch.testing.assert_close(data.root_link_pose_w.torch[0], mount[0])
         torch.testing.assert_close(data.joint_pos.torch[1], data.default_joint_pos.torch[1])
         torch.testing.assert_close(data.body_link_pose_w.torch[1, base, :3], expected_root[:3] - frame)
+
+
+@pytest.mark.parametrize("root_joint", [None, "fixed", "prismatic", "d6_locked", "d6_free", "d6_unlimited"])
+def test_physx_root_check_agrees_with_newton_base(tmp_path, root_joint: str | None) -> None:
+    """The PhysX root check accepts exactly the root joints Newton loads as a fixed base, or no root joint.
+
+    PhysX keeps only those two bases, so an asset both backends load has the same base on each. The check copies
+    Newton's rule for which axes of a generic joint are free; a change on either side fails here.
+    """
+    usd_path = str(tmp_path / "root_jointed.usda")
+    _author_world_jointed_robot(usd_path, root_joint, frame=0.0)
+    # an anonymous copy, so that a schema the check moves stays out of the file Newton loads
+    stage = Usd.Stage.Open(Sdf.Layer.OpenAsAnonymous(usd_path))
+    try:
+        normalize_physx_articulation_roots(stage.GetDefaultPrim())
+        accepted = True
+    except ValueError:
+        accepted = False
+    articulation_cfg = ArticulationCfg(
+        prim_path="/World/Env_[^/]*/Robot",
+        spawn=sim_utils.UsdFileCfg(usd_path=usd_path),
+        actuators={"all": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=0.0, damping=0.0)},
+    )
+    with build_simulation_context(sim_cfg=newton_sim_cfg()) as sim:
+        robot = spawn_assets(sim, {"robot": articulation_cfg})["robot"]
+        sim.reset()
+        assert accepted == (robot.is_fixed_base or (root_joint is None and robot.is_floating_base))
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
