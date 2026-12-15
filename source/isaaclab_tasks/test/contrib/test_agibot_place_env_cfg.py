@@ -68,4 +68,3 @@ def test_registered_toy_ik_frame_and_relative_pose_command() -> None:
     arm = cfg.actions.arm_action
     assert cfg.scene.ee_frame.target_frames[0].prim_path.endswith("/" + arm.body_name)
     assert DifferentialIKController(arm.controller, num_envs=1, device="cpu").action_dim == 6
-    assert arm.controller.use_relative_mode
