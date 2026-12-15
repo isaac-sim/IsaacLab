@@ -10,8 +10,26 @@ from isaaclab.devices.spacemouse import Se3SpaceMouseCfg
 from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
 from isaaclab.utils import configclass, replace
 
+from isaaclab_assets.robots.galbot import GALBOT_ONE_CHARLIE_HIGH_PD_CFG
+
 from .stack_joint_pos_env_cfg import GalbotLeftArmCubeStackEnvCfg
 from .stack_visuomotor_env_cfg import GalbotLeftArmCubeStackVisuomotorEnvCfg
+
+
+def configure_relative_teleop(cfg: GalbotLeftArmCubeStackEnvCfg) -> None:
+    """Sample Galbot teleoperation commands at 20 Hz."""
+    cfg.sim.dt = 1 / 60
+    cfg.sim.render_interval = 6
+    cfg.decimation = 3
+    cfg.episode_length_s = 30.0
+    # Relative commands come from the keyboard or SpaceMouse instead of the XR pipeline.
+    cfg.isaac_teleop = None
+    cfg.teleop_devices = DevicesCfg(
+        devices={
+            "keyboard": Se3KeyboardCfg(pos_sensitivity=0.05, rot_sensitivity=0.05, sim_device=cfg.sim.device),
+            "spacemouse": Se3SpaceMouseCfg(pos_sensitivity=0.05, rot_sensitivity=0.05, sim_device=cfg.sim.device),
+        }
+    )
 
 
 @configclass
@@ -21,10 +39,6 @@ class IKRelGalbotLeftArmCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
     def __post_init__(self) -> None:
         super().__post_init__()
         _use_left_arm_ik(self)
-        self.sim.dt = 1 / 60
-        self.sim.render_interval = 6
-        self.decimation = 3
-        self.episode_length_s = 30.0
 
 
 @configclass
@@ -38,12 +52,8 @@ class IKRelGalbotLeftArmCubeStackVisuomotorEnvCfg(GalbotLeftArmCubeStackVisuomot
 
 def _use_left_arm_ik(cfg: GalbotLeftArmCubeStackEnvCfg) -> None:
     """Drive the left arm with relative end-effector pose commands through differential IK."""
-    # With the authored stiffness, individual joints reach their velocity limits at
-    # different times and a straight end-effector command veers sideways.
-    actuators = cfg.scene.robot.actuators
     cfg.scene.robot = replace(
-        cfg.scene.robot,
-        actuators={**actuators, "left_arm": replace(actuators["left_arm"], stiffness=20000.0, damping=1000.0)},
+        GALBOT_ONE_CHARLIE_HIGH_PD_CFG, prim_path=cfg.scene.robot.prim_path, body_ordering=cfg.scene.robot.body_ordering
     )
     cfg.actions.arm_action = DifferentialInverseKinematicsActionCfg(
         asset_name="robot",
@@ -52,17 +62,10 @@ def _use_left_arm_ik(cfg: GalbotLeftArmCubeStackEnvCfg) -> None:
         # Bound the translation per control step for teleoperation and replay alike.
         clip={"pos_.*": (-0.018, 0.018)},
         # Leave room for drive tracking error when the requested pose is outside the arm's reach.
-        joint_limit_margin=0.01,
+        clip_to_soft_joint_limits=True,
         # Steer away early so the arm can reach around a stop instead of holding a clipped pose.
         controller=DifferentialIKControllerCfg(
             command_type="pose", use_relative_mode=True, ik_method="dls", joint_limit_avoidance_gain=0.01
         ),
     )
-    # Relative commands come from the keyboard or SpaceMouse instead of the XR pipeline.
-    cfg.isaac_teleop = None
-    cfg.teleop_devices = DevicesCfg(
-        devices={
-            "keyboard": Se3KeyboardCfg(pos_sensitivity=0.05, rot_sensitivity=0.05, sim_device=cfg.sim.device),
-            "spacemouse": Se3SpaceMouseCfg(pos_sensitivity=0.05, rot_sensitivity=0.05, sim_device=cfg.sim.device),
-        }
-    )
+    configure_relative_teleop(cfg)

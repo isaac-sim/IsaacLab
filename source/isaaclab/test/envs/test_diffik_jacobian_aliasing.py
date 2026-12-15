@@ -161,21 +161,19 @@ def test_body_offset_jacobian_uses_offset_in_root_frame(compute, returns_jacobia
 
 
 @pytest.mark.parametrize(
-    ("valid", "margin", "expected"),
+    ("valid", "clip", "expected"),
     [
-        ((True, True), None, [[1.1, 1.2], [1.3, 1.4]]),
-        ((False, False), None, [[0.1, 0.2], [0.3, 0.4]]),
-        ((False, False), 0.2, [[0.2, 0.15], [0.4, 0.4]]),
-        ((True, False), 0.0, [[1.0, 0.3], [0.3, 0.4]]),
-        ((True, False), 0.2, [[0.8, 0.15], [0.4, 0.4]]),
+        ((True, True), False, [[1.1, 1.2], [1.3, 1.4]]),
+        ((False, False), False, [[0.1, 0.2], [0.3, 0.4]]),
+        ((True, False), True, [[0.8, 0.15], [0.4, 0.4]]),
     ],
 )
 def test_apply_actions_bounds_ik_and_uninitialized_frame_targets(
-    valid: tuple[bool, bool], margin: float | None, expected: list[list[float]]
+    valid: tuple[bool, bool], clip: bool, expected: list[list[float]]
 ) -> None:
-    """Clip both IK targets and per-environment holds, capping the margin on a short joint."""
+    """Bound the IK solution and the other environment's hold using their respective soft limits."""
     joint_pos = torch.tensor([[0.1, 0.2], [0.3, 0.4]])
-    limits = torch.tensor([[[0.0, 1.0], [0.0, 0.3]], [[0.2, 1.0], [0.0, 1.0]]])
+    limits = torch.tensor([[[0.2, 0.8], [0.0, 0.15]], [[0.4, 0.8], [0.2, 0.8]]])
     ee_quat = torch.zeros(2, 4)
     ee_quat[:, 3] = torch.tensor(valid)
     frame_pose = (torch.zeros(2, 3), ee_quat)
@@ -183,11 +181,11 @@ def test_apply_actions_bounds_ik_and_uninitialized_frame_targets(
     stub = SimpleNamespace(
         cfg=DifferentialInverseKinematicsActionCfg(
             controller=DifferentialIKControllerCfg(command_type="pose", use_relative_mode=True, ik_method="dls"),
-            joint_limit_margin=margin,
+            clip_to_soft_joint_limits=clip,
         ),
         _asset=SimpleNamespace(
             data=SimpleNamespace(
-                joint_pos=SimpleNamespace(torch=joint_pos), joint_pos_limits=SimpleNamespace(torch=limits)
+                joint_pos=SimpleNamespace(torch=joint_pos), soft_joint_pos_limits=SimpleNamespace(torch=limits)
             ),
             set_joint_position_target_index=lambda target, joint_ids: written.update(target=target),
         ),
