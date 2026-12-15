@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 """
-This script uses the interactive scene cloner to check if asset has been instanced properly.
+Measure cloning and setup time for a USD asset with OVPhysX.
 
 An asset path may be a local file or a Nucleus/HTTPS URL; remote assets are downloaded before use.
 
@@ -16,42 +16,17 @@ uv run python scripts/tools/check_instanceable.py <Asset-Path> -n 4096
 uv run python scripts/tools/check_instanceable.py <Asset-Path-Instanced> -n 4096
 ```
 
-Output from the above commands:
-
-```bash
->>> Cloning time (scene creation): 0.648198 seconds
->>> Setup time (sim.reset): : 5.843589 seconds
-[#clones: 4096] Asset: <Asset-Path-Instanced> : 6.491870 seconds
-
->>> Cloning time (scene creation): 0.693133 seconds
->>> Setup time (sim.reset): 50.860526 seconds
-[#clones: 4096] Asset: <Asset-Path> : 51.553743 seconds
-```
-
+The reported times cover scene creation and physics setup. Compare the two runs with the same backend,
+clone count and hardware. Timing alone does not confirm which USD prims are instanceable.
 """
-
-"""Parse the command line first."""
 
 import argparse
 import contextlib
 
-from isaaclab.app import add_launcher_args, launch_simulation
-
-# add argparse arguments
-parser = argparse.ArgumentParser("Utility to empirically check if asset in instanced properly.")
-parser.add_argument("input", type=str, help="The path to the USD file.")
-parser.add_argument("-n", "--num_clones", type=int, default=128, help="Number of clones to spawn.")
-parser.add_argument("-s", "--spacing", type=float, default=1.5, help="Spacing between instances in a grid.")
-# append simulation launcher cli args
-add_launcher_args(parser)
-# parse the arguments
-args_cli = parser.parse_args()
-
-"""Rest everything follows."""
-
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
+from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, SimulationContext
@@ -59,20 +34,20 @@ from isaaclab.utils import Timer, instantiate
 from isaaclab.utils.assets import check_file_path, retrieve_file_path
 
 
-def main():
-    """Spawns the USD asset and clones it through the interactive scene."""
-    # check valid file path
+def main() -> None:
+    """Measure cloning and setup time for a USD asset."""
+    parser = argparse.ArgumentParser(description="Compare USD cloning and setup times with OVPhysX.")
+    parser.add_argument("input", help="The path to the USD file.")
+    parser.add_argument("-n", "--num_clones", type=int, default=128, help="Number of clones to spawn.")
+    parser.add_argument("-s", "--spacing", type=float, default=1.5, help="Spacing between instances in a grid.")
+    add_launcher_args(parser)
+    args_cli = parser.parse_args()
+
     if not check_file_path(args_cli.input):
         raise ValueError(f"Invalid file path: {args_cli.input}")
-    # Load kit helper
-    sim_cfg = SimulationCfg(dt=0.01, physics=PhysxCfg())
+    sim_cfg = SimulationCfg(dt=0.01, physics=OvPhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
         sim = SimulationContext(sim_cfg)
-
-        # Fabric and PhysX GPU buffers are configured through SimulationCfg/PhysxCfg defaults.
-        # enable hydra scene-graph instancing
-        # this is needed to visualize the scene when fabric is enabled
-        sim.set_setting("/persistent/omnihydra/useSceneGraphInstancing", True)
 
         num_clones = args_cli.num_clones
         scene_cfg = InteractiveSceneCfg(num_envs=num_clones, env_spacing=args_cli.spacing)
@@ -87,7 +62,7 @@ def main():
         with Timer(f"[#clones: {num_clones}] Asset: {args_cli.input}"):
             # Clone the scene
             with Timer(">>> Cloning time (scene creation)"):
-                instantiate(scene_cfg, sim)
+                _scene = instantiate(scene_cfg, sim)
             # Play the simulator
             with Timer(">>> Setup time (sim.reset)"):
                 sim.reset()
@@ -95,7 +70,7 @@ def main():
         # Simulate scene (if a GUI is open)
         if sim.has_gui:
             with contextlib.suppress(KeyboardInterrupt):
-                while sim.is_playing():
+                while sim.is_running():
                     # perform step
                     sim.step()
 
