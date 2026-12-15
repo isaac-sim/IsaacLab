@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -168,27 +169,17 @@ class ObservationManager(ManagerBase):
             self.compute()
         obs_buffer: dict[str, torch.Tensor | dict[str, torch.Tensor]] = self._obs_buffer
 
-        for group_name, _ in self._group_obs_dim.items():
+        for group_name, term_layout in self.group_obs_term_layout.items():
             if not self.group_obs_concatenate[group_name]:
                 for name, term in obs_buffer[group_name].items():
                     terms.append((group_name + "-" + name, term[env_idx].cpu().tolist()))
                 continue
-
-            idx = 0
-            concat_dim = self._group_obs_concatenate_dim[group_name]
-            # handle cases where concat dim is positive, account for the batch dimension
-            if concat_dim > 0:
-                concat_dim -= 1
-            # add info for each term
-            data = obs_buffer[group_name]
-            for name, shape in zip(
-                self._group_obs_term_names[group_name],
-                self._group_obs_term_dim[group_name],
-            ):
-                # extract the term from the buffer based on the shape
-                term = data[env_idx].narrow(dim=concat_dim, start=idx, length=shape[concat_dim])
-                terms.append((group_name + "-" + name, term.cpu().tolist()))
-                idx += shape[concat_dim]
+            # the layout picks each term's values out of the group's output, oldest history sample first
+            values = obs_buffer[group_name][env_idx].flatten().cpu()
+            term_cfgs, term_dims = self._group_obs_term_cfgs[group_name], self._group_obs_term_dim[group_name]
+            for (name, layout), cfg, shape in zip(term_layout.items(), term_cfgs, term_dims):
+                layout = layout.flip(0) if cfg.history_newest_first else layout
+                terms.append((group_name + "-" + name, values[layout].reshape(shape).tolist()))
 
         return terms
 
@@ -237,6 +228,21 @@ class ObservationManager(ManagerBase):
         configuration.
         """
         return self._group_obs_concatenate
+
+    @property
+    def group_obs_term_layout(self) -> dict[str, dict[str, torch.Tensor]]:
+        """Where each value of each observation term lands in its group's output.
+
+        The keys are the group and term names. Each tensor has shape (``max(history_length, 1)``, ...), one row per
+        history sample from oldest to newest followed by the shape of one sample, and holds the flat index of each
+        value in the group's output for one environment. For a group that does not concatenate, the index is into the
+        term's own output. The layout is built on first access.
+        """
+        if self._group_obs_term_layout is None:
+            self._group_obs_term_layout = {
+                group_name: self._layout(group_name) for group_name in self._group_obs_term_names
+            }
+        return self._group_obs_term_layout
 
     @property
     def get_IO_descriptors(self, group_names_to_export: list[str] = ["policy"]):
@@ -484,30 +490,50 @@ class ObservationManager(ManagerBase):
                     )
                     circular_buffer.append(obs)
 
-                obs = circular_buffer.buffer
-                owned = False
-                if term_cfg.history_newest_first:
-                    # flip always copies, so the result no longer borrows the history storage
-                    obs = obs.flip(dims=[1])
-                    owned = True
-                if term_cfg.flatten_history_dim:
-                    obs = obs.reshape(self._env.num_envs, -1)
+                obs = self._arrange_history(term_cfg, circular_buffer.buffer)
+                # flip always copies, so a newest-first result no longer borrows the history storage
+                owned = term_cfg.history_newest_first
             # Secure borrowed storage before another term can overwrite it, including shared scratch buffers.
             group_obs[term_name] = obs if owned else obs.clone()
 
-        # concatenate all observations in the group together
-        if self._group_obs_concatenate[group_name]:
-            if len(group_obs) == 1:
-                return next(iter(group_obs.values()))
-            if self._group_obs_time_major[group_name]:
-                history_length = term_cfgs[0].history_length
-                return torch.cat(
-                    [obs.reshape(self._env.num_envs, history_length, -1) for obs in group_obs.values()], dim=-1
-                ).reshape(self._env.num_envs, -1)
-            # set the concatenate dimension, account for the batch dimension if positive dimension is given
-            return torch.cat(list(group_obs.values()), dim=self._group_obs_concatenate_dim[group_name])
-        else:
-            return group_obs
+        return self._concatenate(group_name, group_obs) if self._group_obs_concatenate[group_name] else group_obs
+
+    def _concatenate(self, group_name: str, group_obs: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Join the outputs of a concatenating group's terms, each with a leading batch dimension."""
+        if len(group_obs) == 1:
+            return next(iter(group_obs.values()))
+        if self._group_obs_time_major[group_name]:
+            history_length = self._group_obs_term_cfgs[group_name][0].history_length
+            batch = next(iter(group_obs.values())).shape[0]
+            return torch.cat([obs.reshape(batch, history_length, -1) for obs in group_obs.values()], dim=-1).reshape(
+                batch, -1
+            )
+        # the concatenate dimension accounts for the batch dimension if a positive dimension is given
+        return torch.cat(list(group_obs.values()), dim=self._group_obs_concatenate_dim[group_name])
+
+    @staticmethod
+    def _arrange_history(term_cfg: ObservationTermCfg, history: torch.Tensor) -> torch.Tensor:
+        """Order and flatten a term's history, shaped (batch, history, ...), as the term outputs it."""
+        if term_cfg.history_newest_first:
+            history = history.flip(1)
+        return history.flatten(1) if term_cfg.flatten_history_dim else history
+
+    def _layout(self, group_name: str) -> dict[str, torch.Tensor]:
+        """Place each term's values in its output by arranging their identities as :meth:`compute_group` does."""
+        identities, outputs, offset = {}, {}, 0
+        term_names, term_cfgs = self._group_obs_term_names[group_name], self._group_obs_term_cfgs[group_name]
+        for term_name, term_cfg, shape in zip(term_names, term_cfgs, self._group_obs_term_sample_shape[group_name]):
+            identities[term_name] = torch.arange(offset, offset + math.prod(shape), device="cpu").view(shape)
+            offset += identities[term_name].numel()
+            samples = identities[term_name].unsqueeze(0)
+            outputs[term_name] = self._arrange_history(term_cfg, samples) if term_cfg.history_length else samples[:, 0]
+        orders = (
+            [self._concatenate(group_name, outputs)] if self._group_obs_concatenate[group_name] else outputs.values()
+        )
+        position = torch.empty(offset, dtype=torch.long, device="cpu")
+        for order in orders:
+            position[order.flatten()] = torch.arange(order.numel(), device="cpu")
+        return {term_name: position[identity] for term_name, identity in identities.items()}
 
     def serialize(self) -> dict:
         """Serialize the observation term configurations for all active groups.
@@ -572,6 +598,8 @@ class ObservationManager(ManagerBase):
         self._group_obs_concatenate: dict[str, bool] = {}
         self._group_obs_concatenate_dim: dict[str, int] = {}
         self._group_obs_time_major: dict[str, bool] = {}
+        self._group_obs_term_sample_shape: dict[str, list[tuple[int, ...]]] = {}
+        self._group_obs_term_layout: dict[str, dict[str, torch.Tensor]] | None = None
 
         self._group_obs_term_delay_buffer: dict[str, dict[str, DelayBuffer]] = {}
         self._group_obs_term_history_buffer: dict[str, dict] = {}
@@ -612,6 +640,7 @@ class ObservationManager(ManagerBase):
             # history buffers
             group_entry_delay_buffer: dict[str, DelayBuffer] = {}
             group_entry_history_buffer: dict[str, CircularBuffer] = {}
+            self._group_obs_term_sample_shape[group_name] = []
 
             # read common config for the group
             self._group_obs_concatenate[group_name] = group_cfg.concatenate_terms
@@ -764,6 +793,8 @@ class ObservationManager(ManagerBase):
                         hold_prob=term_cfg.delay_hold_prob,
                     )
 
+                # one row per history sample, for the layout built on first access
+                self._group_obs_term_sample_shape[group_name].append((max(term_cfg.history_length, 1), *obs_dims[1:]))
                 # create history buffers and calculate history term dimensions
                 if term_cfg.history_length > 0:
                     group_entry_history_buffer[term_name] = CircularBuffer(
