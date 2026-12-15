@@ -21,7 +21,7 @@ outputs:
     description: 'Collection prefix used to restore the newest compatible snapshot'
     value: ${{ steps.compute.outputs.restore-keys }}
   host-dir:
-    description: 'Host directory holding the Warp cache; bind-mounted into the test container'
+    description: 'Host directory holding the Warp cache'
     value: ${{ steps.compute.outputs.host-dir }}
 
 runs:

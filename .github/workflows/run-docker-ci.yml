@@ -3,8 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-name: Run Docker CI Command
-run-name: Run Docker CI for PR #${{ github.event.issue.number }}
+name: Run GPU CI Command
+run-name: Run GPU CI for PR #${{ github.event.issue.number }}
 
 on:
   # GitHub always runs ``issue_comment`` workflows from the repository default
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   request-docker-ci:
-    name: Request Docker CI
+    name: Request GPU CI
     if: >-
       github.event.issue.pull_request &&
       contains(fromJSON('["run-ci", "run-ci\n", "run-ci\r\n", "run-ci ovstage", "run-ci ovstage\n", "run-ci ovstage\r\n"]'), github.event.comment.body)
@@ -74,7 +74,7 @@ jobs:
             case "$commenter_permission" in
               admin|write) ;;
               *)
-                echo "::error::Only PR author @$pr_author or a user with write access can request Docker CI."
+                echo "::error::Only PR author @$pr_author or a user with write access can request GPU CI."
                 exit 1
                 ;;
             esac
@@ -94,7 +94,7 @@ jobs:
           private-key: ${{ secrets.CHANGELOG_APP_PRIVATE_KEY }}
           permission-pull-requests: write
 
-      - name: Trigger Docker CI
+      - name: Trigger GPU CI
         env:
           COMMAND: ${{ steps.authorize.outputs.command }}
           EXPECTED_HEAD_SHA: ${{ steps.authorize.outputs.head_sha }}
@@ -125,8 +125,8 @@ jobs:
           # the requester never saw.
           built_sha="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha')"
           if [ "$built_sha" != "$EXPECTED_HEAD_SHA" ]; then
-            echo "::error::PR #$PR_NUMBER moved to ${built_sha:0:7} as the label was applied, so Docker CI is testing that revision and not the requested ${EXPECTED_HEAD_SHA:0:7}. Comment '$COMMAND' again to test the current head."
+            echo "::error::PR #$PR_NUMBER moved to ${built_sha:0:7} as the label was applied, so GPU CI is testing that revision and not the requested ${EXPECTED_HEAD_SHA:0:7}. Comment '$COMMAND' again to test the current head."
             exit 1
           fi
 
-          echo "Requested Docker CI ($COMMAND) for PR #$PR_NUMBER at ${EXPECTED_HEAD_SHA:0:7}." >> "$GITHUB_STEP_SUMMARY"
+          echo "Requested GPU CI ($COMMAND) for PR #$PR_NUMBER at ${EXPECTED_HEAD_SHA:0:7}." >> "$GITHUB_STEP_SUMMARY"

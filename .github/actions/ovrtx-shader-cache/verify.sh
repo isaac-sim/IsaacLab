@@ -8,7 +8,7 @@
 # selected tests never exercised the OVRTX render path, leaving it to compile
 # cold on every consumer. Fail rather than let a green check imply coverage;
 # warm-ovrtx-cache is continue-on-error, so this reports without breaking the
-# push build. tools/verify_ovrtx_shader_cache.py is the in-container mount check.
+# push build. tools/verify_ovrtx_shader_cache.py is the runtime directory check.
 #
 # Reads FILES, the file count report.sh emitted.
 

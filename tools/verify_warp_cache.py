@@ -3,14 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Assert that Warp resolved its kernel cache to the directory CI mounted.
-
-Run inside the test container when ``WARP_CACHE_PATH`` is set. A Warp that
-silently ignores the mount is indistinguishable from a working cache that never
-gets a hit, so this fails the job loudly instead.
-
-The CI environment includes ``tools/`` even when the checkout is not mounted.
-"""
+"""Check that Warp uses the restored CI cache and the version pinned in uv.lock."""
 
 import os
 import re
@@ -37,6 +30,6 @@ with open("uv.lock") as handle:
 
 if pinned and pinned.group(1) != wp.config.version:
     raise SystemExit(
-        f"Warp version mismatch: uv.lock pins {pinned.group(1)} but the container runs"
+        f"Warp version mismatch: uv.lock pins {pinned.group(1)} but the runner uses"
         f" {wp.config.version}; the cache key would never match what Warp writes"
     )

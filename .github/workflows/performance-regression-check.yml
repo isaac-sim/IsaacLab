@@ -7,7 +7,8 @@ name: Publish performance regression comparison
 
 on:
   workflow_run:
-    workflows: ['Docker \+ Tests']
+    # Existing release branches still use the old workflow name.
+    workflows: ['Linux tests', 'Docker \+ Tests']
     types: [completed]
 
 permissions:

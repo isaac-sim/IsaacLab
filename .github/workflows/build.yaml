@@ -6,7 +6,7 @@
 # Any label starts a run because GitHub cannot filter label names at trigger time.
 # Unactivated updates fail on a CPU runner because skipped required jobs count as successful.
 
-name: Docker + Tests
+name: Linux tests
 
 on:
   push:
@@ -22,17 +22,6 @@ on:
       - 'release/**'
   workflow_dispatch:
   workflow_call:
-    inputs:
-      config_ref:
-        description: 'Git ref whose .github/workflows/config.yaml supplies the CI image pins'
-        required: false
-        type: string
-        default: ''
-      ci_image_repository:
-        description: 'Repository name used for the temporary CI image tag'
-        required: false
-        type: string
-        default: 'isaac-lab-ci'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -46,9 +35,6 @@ permissions:
   pull-requests: write
   checks: write
   issues: read
-
-env:
-  NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
 
 jobs:
   changes:
@@ -94,20 +80,17 @@ jobs:
     - id: detect
       uses: ./.github/actions/detect-changes
       with:
-        triggered-jobs-push: "Docker base + cuRobo build jobs + rendering-correctness-kitless + warp-cache-warm + ovrtx-cache-warm"
-        triggered-jobs-pr: "Docker build jobs + all test-* matrix jobs"
-        # config.yaml changes can change the Docker base image.
+        triggered-jobs-push: "Native base and cuRobo jobs + rendering-correctness-kitless + warp-cache-warm + ovrtx-cache-warm"
+        triggered-jobs-pr: "Native setup jobs + all test-* matrix jobs"
         patterns: |
           ^source/ :: Library source code
-          ^docker/ :: Container build inputs
           ^tools/ :: Build tooling
           ^apps/ :: Standalone apps
           ^scripts/ :: Standalone scripts
           ^conftest\.py$ :: Root pytest configuration
           ^uv\.lock$ :: Dependency lockfile
-          ^pyproject\.toml$ :: Root Python project (Docker copy)
+          ^pyproject\.toml$ :: Root Python project
           ^\.github/workflows/build\.yaml$ :: This workflow file
-          ^\.github/workflows/config\.yaml$ :: Shared CI config
           ^\.github/actions/ :: CI actions
           ^\.github/test-subsets/ :: CI test subset config
 
@@ -115,62 +98,15 @@ jobs:
     name: Load Config
     runs-on: ubuntu-latest
     outputs:
-      curobo_image_name: ${{ steps.load.outputs.curobo_image_name }}
-      curobo_image_tag: ${{ steps.load.outputs.curobo_image_tag }}
-      ovphysx_wheelhouse_image: ${{ steps.load.outputs.ovphysx_wheelhouse_image }}
-      ci_image_tag: ${{ steps.image_tag.outputs.ci_image_tag }}
       paired_base_commit: ${{ steps.perf_pair.outputs.base_commit }}
       paired_base_error: ${{ steps.perf_pair.outputs.reason }}
     steps:
     - uses: actions/checkout@v6
       with:
-        ref: ${{ inputs.config_ref }}
         fetch-depth: 1
         sparse-checkout: |
-          .github/workflows/config.yaml
           tools/performance_regression/
         sparse-checkout-cone-mode: false
-    - id: load
-      run: |
-        set -euo pipefail
-        f=.github/workflows/config.yaml
-        echo "curobo_image_name=$(yq -r .curobo_image_name "$f")" >> "$GITHUB_OUTPUT"
-        echo "curobo_image_tag=$(yq -r .curobo_image_tag "$f")" >> "$GITHUB_OUTPUT"
-        echo "ovphysx_wheelhouse_image=$(yq -r '.ovphysx_wheelhouse_image // ""' "$f")" >> "$GITHUB_OUTPUT"
-        echo "config_hash=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-    # NOTE: the default ci_image_tag formula is intentionally duplicated in
-    # arm-ci.yml's config job. Reusable x86 runs can select another repository
-    # and append a referenced-config identity; the independent ARM image cannot.
-    # Keep the shared ref/SHA portion in sync if either formula changes.
-    - id: image_tag
-      shell: bash
-      env:
-        EVENT_NAME: ${{ github.event_name }}
-        PR_NUMBER: ${{ github.event.pull_request.number }}
-        REF_NAME: ${{ github.ref_name }}
-        SHA: ${{ github.sha }}
-        CI_IMAGE_REPOSITORY: ${{ inputs.ci_image_repository || 'isaac-lab-ci' }}
-        CONFIG_REF: ${{ inputs.config_ref }}
-        CONFIG_HASH: ${{ steps.load.outputs.config_hash }}
-      run: |
-        set -euo pipefail
-
-        if [ "$EVENT_NAME" = "pull_request" ]; then
-          ref_component="pr-${PR_NUMBER}"
-        else
-          ref_component="$REF_NAME"
-        fi
-
-        sanitized_ref=$(echo "$ref_component" | sed 's/[^a-zA-Z0-9._-]/-/g')
-        config_suffix=""
-        if [ -n "$CONFIG_REF" ]; then
-          # A referenced config can advance independently of the tested source
-          # commit. Include its identity so a rerun never reuses a stale image.
-          config_suffix="-${CONFIG_HASH:0:12}"
-        fi
-        ci_image_tag="${CI_IMAGE_REPOSITORY}:${sanitized_ref}-${SHA}${config_suffix}"
-        echo "ci_image_tag=$ci_image_tag" >> "$GITHUB_OUTPUT"
-        echo "CI image tag: $ci_image_tag"
 
     - name: Resolve the base parent of the tested PR merge
       id: perf_pair
@@ -232,12 +168,12 @@ jobs:
         contract_env="$(mktemp -d "${RUNNER_TEMP}/isaaclab-contract.XXXXXX")"
         uv venv --python 3.12 "${contract_env}"
         uv pip sync --require-hashes --only-binary :all: \
-          --python "${contract_env}/bin/python" docker/test/requirements.txt
+          --python "${contract_env}/bin/python" tools/dependency_checks/requirements.txt
         uv pip check --python "${contract_env}/bin/python"
         "${contract_env}/bin/python" -m pytest -q \
-          docker/test/test_security_dependencies.py
+          tools/dependency_checks/test_security_dependencies.py
 
-  # Builds the kit-less CI image; repository ruleset 16056339 still requires this check name.
+  # Branch protection requires both legacy build check names. Both jobs now install natively.
   build:
     name: Build Base Docker Image
     # Skipping every required check would let an untested PR merge.
@@ -248,24 +184,22 @@ jobs:
     - name: Explain missing PR activation
       if: needs.changes.outputs.activated != 'true'
       run: |
-        echo '::error::Docker CI has not been activated, or prior activation could not be verified. Apply a label or use the existing run-ci command. No GPU build or benchmark was started.'
+        echo '::error::GPU CI has not been activated, or prior activation could not be verified. Apply a label or use the existing run-ci command. No GPU build or benchmark was started.'
         exit 1
     - name: Checkout Code
       uses: actions/checkout@v6
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
 
-    - name: Build and push to ECR
-      uses: ./.github/actions/ecr-build-push-pull
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
+    - uses: ./.github/actions/setup-native
+    - run: uv run --no-sync python -c 'import torch, pytest, isaaclab'
 
   build-curobo:
     name: Build cuRobo Docker Image
     runs-on: [self-hosted, gpu]
     needs: [changes, config]
-    # Also runs on push so PRs find the cuRobo deps image already built.
     if: >-
       needs.changes.outputs.activated == 'true' &&
       needs.changes.outputs.should_run == 'true'
@@ -275,13 +209,12 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
 
-    - name: Build and push to ECR
-      uses: ./.github/actions/ecr-build-push-pull
+    - uses: ./.github/actions/setup-native
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
-        base-image: ${{ needs.config.outputs.curobo_image_name }}
-        base-tag: ${{ needs.config.outputs.curobo_image_tag }}
+        curobo: 'true'
+    - run: uv run --no-sync python -c 'import torch, curobo'
 
   test-isaaclab-tasks:
     name: isaaclab_tasks [1/3]
@@ -297,9 +230,9 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_tasks"
         exclude-pattern: "test_rendering_,test_video_recording.py"
         shard-index: "0"
@@ -307,7 +240,7 @@ jobs:
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
-        container-name: isaac-lab-tasks-1-test
+        report-name: isaac-lab-tasks-1-test
 
   test-isaaclab-tasks-2:
     name: isaaclab_tasks [2/3]
@@ -323,9 +256,9 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_tasks"
         exclude-pattern: "test_rendering_,test_video_recording.py"
         shard-index: "1"
@@ -333,7 +266,7 @@ jobs:
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
-        container-name: isaac-lab-tasks-2-test
+        report-name: isaac-lab-tasks-2-test
 
   test-isaaclab-tasks-3:
     name: isaaclab_tasks [3/3]
@@ -349,9 +282,9 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_tasks"
         exclude-pattern: "test_rendering_,test_video_recording.py"
         shard-index: "2"
@@ -359,7 +292,7 @@ jobs:
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
-        container-name: isaac-lab-tasks-3-test
+        report-name: isaac-lab-tasks-3-test
 
   test-isaaclab-core:
     name: isaaclab (core) [1/3]
@@ -374,9 +307,9 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "not isaaclab_"
         extra-uv-packages: "opencv-python-headless==4.13.0.90"
         shard-index: "0"
@@ -384,7 +317,7 @@ jobs:
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
-        container-name: isaac-lab-core-1-test
+        report-name: isaac-lab-core-1-test
 
   test-isaaclab-core-2:
     name: isaaclab (core) [2/3]
@@ -399,9 +332,9 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "not isaaclab_"
         extra-uv-packages: "opencv-python-headless==4.13.0.90"
         shard-index: "1"
@@ -409,7 +342,7 @@ jobs:
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
-        container-name: isaac-lab-core-2-test
+        report-name: isaac-lab-core-2-test
 
   test-isaaclab-core-3:
     name: isaaclab (core) [3/3]
@@ -424,9 +357,9 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "not isaaclab_"
         extra-uv-packages: "opencv-python-headless==4.13.0.90"
         shard-index: "2"
@@ -434,7 +367,7 @@ jobs:
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
-        container-name: isaac-lab-core-3-test
+        report-name: isaac-lab-core-3-test
 
   # Temporary skipped stub until removed from repository ruleset 16056339.
   test-standalone-demos-kit:
@@ -457,12 +390,12 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - name: Resolve OVPhysX runtime pin from pyproject
       uses: ./.github/actions/resolve-ov-pins
       id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         extra-pip-packages: "${{ steps.ov_pins.outputs.ovphysx }}"
         include-files: "test_standalone_scripts.py"
         standalone-script-scope: "demos"
@@ -474,10 +407,10 @@ jobs:
         ovrtx-shader-cache: restore
         test-jobs: "4"
         result-file: "test-standalone-demos-non-kit-report.xml"
-        container-name: isaac-lab-standalone-demos-non-kit-test
+        report-name: isaac-lab-standalone-demos-non-kit-test
         omni-github-test-type: standalone-demo
 
-  # Share runner/image startup across the short package suites. Keep per-file
+  # Share environment setup across the short package suites. Keep per-file
   # process isolation and the same four-slot budget within each combined job.
   # RL stays separate because it installs extra dependencies the other suites do not need.
   test-isaaclab-rl:
@@ -493,14 +426,14 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_rl"
         extra-pip-packages: "leapp==0.9.0 torchrl>=0.13"
         warp-cache: restore
         test-jobs: "4"
-        container-name: isaac-lab-rl-test
+        report-name: isaac-lab-rl-test
 
   test-isaaclab-visualizers:
     name: isaaclab_visualizers
@@ -515,14 +448,14 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_visualizers,test_visualizers_rtx.py,test_rendering_architecture.py,test_golden_image.py"
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
-        container-name: isaac-lab-visualizers-test
+        report-name: isaac-lab-visualizers-test
 
   test-isaaclab-assets:
     name: isaaclab_assets
@@ -537,14 +470,14 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_assets,isaaclab_contrib,isaaclab_teleop,isaaclab_mimic,isaaclab_experimental,isaaclab_fovi"
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
-        container-name: isaac-lab-assets-test
+        report-name: isaac-lab-assets-test
 
   # Preserve the required package check names without provisioning GPU runners.
   # A failed or cancelled combined suite must fail each dependent check too.
@@ -605,14 +538,14 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_newton,isaaclab_neural"
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
-        container-name: isaac-lab-newton-test
+        report-name: isaac-lab-newton-test
 
   # Temporary skipped stub until removed from repository ruleset 16056339.
   test-isaaclab-isaacsim:
@@ -630,41 +563,23 @@ jobs:
     if: >-
       github.event_name != 'push' &&
       needs.build.result == 'success'
-    env:
-      USE_OVPHYSX_WHEELHOUSE: ${{ needs.config.outputs.ovphysx_wheelhouse_image != '' && ((github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch)) }}
     steps:
     - uses: actions/checkout@v6
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - name: Resolve OV runtime pins from pyproject
       uses: ./.github/actions/resolve-ov-pins
       id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_ov"
-        extra-pip-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
-        wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
-        wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
+        extra-pip-packages: ${{ format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
-        container-name: isaac-lab-ov-test
-
-    # Reuse the image already pulled for tests to avoid another runner.
-    - name: Verify Base runtime user is non-root
-      shell: bash
-      run: |
-        set -euo pipefail
-        runtime_identity="$(docker run --rm --entrypoint bash "${{ needs.config.outputs.ci_image_tag }}" \
-          -lc 'printf "%s %s %s\n" "$(id -u)" "$(id -g)" "$(id -un 2>/dev/null || true)"')"
-        read -r runtime_uid runtime_gid runtime_user <<< "${runtime_identity}"
-        echo "Base runtime identity: uid=${runtime_uid} gid=${runtime_gid} user=${runtime_user}"
-        if [ "${runtime_uid}" = "0" ]; then
-          echo "::error::Base Docker image must not run as root by default."
-          exit 1
-        fi
+        report-name: isaac-lab-ov-test
 
   test-curobo:
     name: test-curobo
@@ -680,31 +595,15 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
-        base-image: ${{ needs.config.outputs.curobo_image_name }}
-        base-tag: ${{ needs.config.outputs.curobo_image_tag }}
+        curobo-only: 'true'
         include-files: "test_curobo_planner_franka.py"
         warp-cache: restore
         test-jobs: "1"
-        container-name: isaac-lab-curobo-test
+        report-name: isaac-lab-curobo-test
 
-    - name: Verify cuRobo runtime user is non-root
-      shell: bash
-      run: |
-        set -euo pipefail
-        runtime_identity="$(docker run --rm --entrypoint bash "${{ needs.config.outputs.ci_image_tag }}-curobo" \
-          -lc 'printf "%s %s %s\n" "$(id -u)" "$(id -g)" "$(id -un 2>/dev/null || true)"')"
-        read -r runtime_uid runtime_gid runtime_user <<< "${runtime_identity}"
-        echo "cuRobo runtime identity: uid=${runtime_uid} gid=${runtime_gid} user=${runtime_user}"
-        if [ "${runtime_uid}" = "0" ]; then
-          echo "::error::cuRobo Docker image must not run as root by default."
-          exit 1
-        fi
-
-  # No contributed environment needs cuRobo, so this job uses the base image and
-  # does not wait for the cuRobo image build.
   test-contrib-environments:
     name: test-contrib-environments
     runs-on: [self-hosted, gpu]
@@ -719,9 +618,9 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         include-files: >-
           test_contrib_environments_kitless.py,
           test_video_recording.py
@@ -730,7 +629,7 @@ jobs:
         ovrtx-shader-cache: restore
         # Keep the shared GPU to one two-worker test file at a time.
         test-jobs: "2"
-        container-name: isaac-lab-contrib-environments-test
+        report-name: isaac-lab-contrib-environments-test
 
   # Temporary skipped stub until removed from repository ruleset 16056339.
   test-rendering-correctness:
@@ -751,23 +650,20 @@ jobs:
     env:
       # Fail rather than skip the Newton OptiX golden test when OptiX is not importable.
       ISAACLAB_TEST_REQUIRE_OPTIX: "1"
-      USE_OVPHYSX_WHEELHOUSE: ${{ needs.config.outputs.ovphysx_wheelhouse_image != '' && ((github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch)) }}
     steps:
     - uses: actions/checkout@v6
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - name: Resolve OV runtime pins from pyproject
       uses: ./.github/actions/resolve-ov-pins
       id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab"
         extra-pip-packages: >-
-          ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
-        wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
-        wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
+          ${{ format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
         include-files: >-
           test_rendering_kitless_newton_newton_warp.py,
           test_rendering_kitless_newton_ovrtx.py,
@@ -778,7 +674,7 @@ jobs:
         test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness-kitless-legacy' || '' }}
         ovrtx-shader-cache: restore
         warp-cache: restore
-        container-name: "isaac-lab-rendering-correctness-kitless-legacy-test"
+        report-name: "isaac-lab-rendering-correctness-kitless-legacy-test"
         omni-github-test-type: "rendering-correctness-kitless-legacy"
 
   # Post-merge by default; pull requests opt in per run with ``run-ci ovstage``.
@@ -791,24 +687,20 @@ jobs:
     if: >-
       (github.event_name != 'pull_request' || github.event.label.name == 'ci:run-ovstage') &&
       needs.build.result == 'success'
-    env:
-      USE_OVPHYSX_WHEELHOUSE: ${{ needs.config.outputs.ovphysx_wheelhouse_image != '' && ((github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch)) }}
     steps:
     - uses: actions/checkout@v6
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - name: Resolve OV runtime pins from pyproject
       uses: ./.github/actions/resolve-ov-pins
       id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab"
         extra-pip-packages: >-
-          ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
-        wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
-        wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
+          ${{ format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
         include-files: >-
           test_rendering_kitless_newton_ovrtx.py,
           test_rendering_kitless_ovphysx_ovrtx.py
@@ -817,7 +709,7 @@ jobs:
         test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness-kitless-ovstage' || '' }}
         ovrtx-shader-cache: restore
         warp-cache: restore
-        container-name: "isaac-lab-rendering-correctness-kitless-ovstage-test"
+        report-name: "isaac-lab-rendering-correctness-kitless-ovstage-test"
         omni-github-test-type: "rendering-correctness-kitless-ovstage"
 
   performance-regression:
@@ -843,6 +735,7 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     # Row format: name|task|num_envs|bench_timeout_s|args
     - name: Define benchmark matrix
       run: |
@@ -878,6 +771,7 @@ jobs:
         set -euo pipefail
         controller="${RUNNER_TEMP}/performance-regression-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$PERF_ROLE"
         mkdir -p "$controller/tools" "$controller/baseline-output"
+        cp .github/actions/setup-native/install.sh "$controller/"
         cp -a tools/performance_regression "$controller/tools/"
         cp benchmark-legs.tsv "$controller/benchmark-legs.tsv"
         if [ -d jit-cache ]; then
@@ -898,12 +792,11 @@ jobs:
         python3 "$PERF_CONTROLLER/tools/performance_regression/source_revision.py" snapshot \
           --checkout-root "$GITHUB_WORKSPACE" --output-dir "$PERF_MEASUREMENT_ROOT"
 
-    - name: Pull pull-request image
-      if: ${{ !cancelled() && matrix.role != 'baseline' }}
-      uses: ./.github/actions/ecr-build-push-pull
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        pull-on-deps-hit: 'true'
+    - name: Set up native benchmark dependencies
+      uses: ./.github/actions/setup-native
+
+    - name: Remember the tested revision's environment
+      run: echo "PERF_PR_VENV=$VIRTUAL_ENV" >> "$GITHUB_ENV"
 
     - name: Check out the PR base revision
       id: base_checkout
@@ -914,6 +807,7 @@ jobs:
         ref: ${{ needs.config.outputs.paired_base_commit }}
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
 
     - name: Restore this PR's verified base measurement
       id: pr_baseline
@@ -922,30 +816,22 @@ jobs:
       continue-on-error: true
       env:
         GITHUB_TOKEN: ${{ github.token }}
-        CI_IMAGE_TAG: ${{ needs.config.outputs.ci_image_tag }}
       run: |
         cd "$PERF_CONTROLLER"
         python3 -m tools.performance_regression.pr_comparison restore \
           --checkout-root "$GITHUB_WORKSPACE" --output-dir "$PERF_BASELINE_OUTPUT" \
-          --selection "$PERF_CONTROLLER/selection.json" --legs "$PERF_CONTROLLER/benchmark-legs.tsv" \
-          --image "$CI_IMAGE_TAG"
+          --selection "$PERF_CONTROLLER/selection.json" --legs "$PERF_CONTROLLER/benchmark-legs.tsv"
 
-    - name: Resolve the base revision's dependency image
+    - name: Install the base revision's dependencies
       id: base_dependencies
       continue-on-error: true
       if: steps.base_checkout.outcome == 'success' && steps.pr_baseline.outputs.reused != 'true'
-      uses: ./.github/actions/ecr-build-push-pull
-      # Use the base checkout's own defaults, including its original build inputs.
-      with:
-        image-tag: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}
-        pull-on-deps-hit: 'true'
+      run: bash "$PERF_CONTROLLER/install.sh"
 
     - name: Benchmark the PR base
       id: measure_base
       if: steps.base_dependencies.outcome == 'success'
       continue-on-error: true
-      env:
-        CI_IMAGE_TAG: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}
       run: |
         set -euo pipefail
         cd "$PERF_CONTROLLER"
@@ -954,7 +840,7 @@ jobs:
         mkdir -p "$PERF_BASELINE_OUTPUT"
         python3 -m tools.performance_regression.pr_comparison capture \
           --checkout-root "$GITHUB_WORKSPACE" --output-dir "$PERF_BASELINE_OUTPUT" \
-          --image "$CI_IMAGE_TAG" --role baseline --legs "$PERF_CONTROLLER/benchmark-legs.tsv"
+          --role baseline --legs "$PERF_CONTROLLER/benchmark-legs.tsv"
         CHECKOUT_ROOT="$GITHUB_WORKSPACE" BENCHMARK_OUTPUT="$PERF_BASELINE_OUTPUT" \
         SOURCE_REVISION_LAUNCHER="$PERF_CONTROLLER/tools/performance_regression/source_revision.py" \
         SOURCE_MANIFEST="$PERF_BASELINE_OUTPUT/source-manifest.json" \
@@ -978,6 +864,14 @@ jobs:
         ref: ${{ github.sha }}
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
+
+    - name: Restore the tested revision's environment
+      if: ${{ !cancelled() && matrix.role == 'combined' && github.event_name == 'pull_request' }}
+      run: |
+        echo "VIRTUAL_ENV=$PERF_PR_VENV" >> "$GITHUB_ENV"
+        echo "UV_PROJECT_ENVIRONMENT=$PERF_PR_VENV" >> "$GITHUB_ENV"
+        echo "$PERF_PR_VENV/bin" >> "$GITHUB_PATH"
 
     - name: Pin the base comparison for this tested PR revision
       if: always() && matrix.role != 'baseline' && github.event_name == 'pull_request'
@@ -987,7 +881,7 @@ jobs:
         PERF_BASELINE_REUSED: ${{ steps.pr_baseline.outputs.reused }}
         BASE_CHECKOUT: ${{ steps.base_checkout.outcome }}
         BASE_RESTORE: ${{ steps.pr_baseline.outcome }}
-        BASE_IMAGE: ${{ steps.base_dependencies.outcome }}
+        BASE_ENVIRONMENT: ${{ steps.base_dependencies.outcome }}
         BASE_MEASUREMENT: ${{ steps.measure_base.outcome }}
         BASE_ARCHIVE: ${{ steps.base_artifact.outcome }}
       run: |
@@ -1004,8 +898,8 @@ jobs:
         fi
         if [ "$BASE_CHECKOUT" != success ]; then
           baseline_issue="The base source checkout failed; baseline FPS is unavailable."
-        elif [ "$BASE_IMAGE" = failure ]; then
-          baseline_issue="The base dependency image could not be prepared; the base benchmark did not run."
+        elif [ "$BASE_ENVIRONMENT" = failure ]; then
+          baseline_issue="The base environment could not be prepared; the base benchmark did not run."
         elif [ "$BASE_MEASUREMENT" = failure ]; then
           baseline_issue="The base benchmark failed; baseline results are incomplete or unavailable."
         elif [ "$BASE_ARCHIVE" = failure ]; then
@@ -1020,18 +914,14 @@ jobs:
     - name: Capture performance build provenance and source evidence
       id: source_capture
       if: always() && matrix.role != 'baseline'
-      env:
-        CI_IMAGE_TAG: ${{ needs.config.outputs.ci_image_tag }}
       run: |
         cd "$PERF_CONTROLLER"
         python3 -m tools.performance_regression.pr_comparison capture \
           --checkout-root "$GITHUB_WORKSPACE" --output-dir "$GITHUB_WORKSPACE/benchmark-output" \
-          --image "$CI_IMAGE_TAG" --role current --legs "$PERF_CONTROLLER/benchmark-legs.tsv"
+          --role current --legs "$PERF_CONTROLLER/benchmark-legs.tsv"
 
     - name: Run runtime benchmarks
       if: ${{ !cancelled() && steps.source_capture.outcome == 'success' }}
-      env:
-        CI_IMAGE_TAG: ${{ needs.config.outputs.ci_image_tag }}
       run: |
         CHECKOUT_ROOT="$GITHUB_WORKSPACE" BENCHMARK_OUTPUT="$GITHUB_WORKSPACE/benchmark-output" \
         SOURCE_REVISION_LAUNCHER="$PERF_CONTROLLER/tools/performance_regression/source_revision.py" \
@@ -1289,9 +1179,9 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_tasks,isaaclab_newton"
         # Warm every supported rigid core environment on Newton. MJWarp
         # specializes kernels per model config, so a small representative task
@@ -1309,7 +1199,7 @@ jobs:
         # Keep this warmer focused on rigid environments.
         test-k-expr: "not (Soft or Cloth or Cable)"
         warp-cache: ${{ env.PUBLISHES_WARP_CACHE == 'true' && 'save' || 'restore' }}
-        container-name: isaac-lab-warp-cache-warm
+        report-name: isaac-lab-warp-cache-warm
         omni-github-test-type: warp-cache-warm
 
   # Publish outside PR runs so base-branch jobs do not inherit caches written by PR code.
@@ -1332,12 +1222,12 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
+        persist-credentials: false
     - name: Resolve OV runtime pins from pyproject
       uses: ./.github/actions/resolve-ov-pins
       id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
         # Warm standalone OVRTX shader paths using the rendering subset below.
         filter-pattern: "isaaclab"
         extra-pip-packages: "${{ steps.ov_pins.outputs.ovrtx }} ${{ steps.ov_pins.outputs.ovphysx }}"
@@ -1357,5 +1247,5 @@ jobs:
         test-node-ids-file: .github/test-subsets/postmerge-rendering.toml
         test-node-ids-key: ovrtx-cache-warm
         ovrtx-shader-cache: ${{ env.PUBLISHES_OVRTX_CACHE == 'true' && 'save' || 'restore' }}
-        container-name: isaac-lab-ovrtx-cache-warm
+        report-name: isaac-lab-ovrtx-cache-warm
         omni-github-test-type: ovrtx-cache-warm

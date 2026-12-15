@@ -1,37 +1,6 @@
 #!/usr/bin/env bash
-# Runs ON THE HOST runner — the counterpart to multi_gpu_shard_runner.sh, which
-# runs INSIDE the container. Launches ONE container that hosts all N pytest
-# shards as parallel subshells, then reconciles the shared work queue.
-#
-# Invoked by .github/workflows/test-multi-gpu-pytest.yaml's "Run shards in
-# parallel" step. Reads from the environment (set by that step):
-#   IMAGE_TAG      — per-commit CI image to ``docker run``
-#   INCLUDE_FILES  — comma-sep test basenames (conftest include filter)
-#   PATHS          — comma-sep relative test paths (seed the work queue)
-#   TEST_JOBS      — test files each shard runs at once (tools/conftest.py); empty = serial
-#   WARP_CACHE_HOST_DIR — restored Warp kernel cache shared by every shard; empty = none
-# plus the runner built-ins GITHUB_RUN_ID / GITHUB_RUN_ATTEMPT (container name)
-# and GITHUB_ENV (exports MGPU_RUNTIME_DIR for the downstream summary step).
-#
-# 1-docker N-shard rationale: ONE container hosts all shards (each pinned to its
-# own non-default cuda:N via ISAACLAB_TEST_DEVICES, pulling from the shared
-# queue). Collapsing the previous N-container layout into one
-# removes cross-container races on the workspace mount (``/mgpu`` queue,
-# ``/dev/dri`` cap-add) and ~30s of docker init per shard; per-shard HOME (under
-# /tmp, set in the shard runner) keeps user-level caches isolated.
-#
-# Scaling: shard count is derived inside the container from ``nvidia-smi -L``
-# (truth — torch.cuda.device_count() under-counts MIG slices on the same parent
-# GPU), so this works unchanged on any GPU count/topology. CUDA_VISIBLE_DEVICES
-# is set to the comma-separated MIG-UUID list only on MIG-mode hosts; discrete
-# runners rely on ``--gpus all``.
-
-set +e  # keep going on errors so the reconciler below always runs and reports
-host_uid="$(id -u)"
-host_gid="$(id -g)"
-host_user="$(id -un)"
-
-# unique per-run temp dir (RUNNER_TEMP if set, else /tmp; XXXXXX -> random suffix)
+# Seed the shared test queue, launch per-GPU workers and reconcile their results.
+set -eu
 runtime_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mgpu-runtime.XXXXXX")"
 mkdir -p "$runtime_dir"
 
@@ -60,61 +29,26 @@ for path in "${_paths[@]}"; do
 done
 echo "::notice::seeded work queue with $(ls -1 "$queue_root/queue" | wc -l) entries"
 
-# Per-shard log dir mounted from the container so we can grouped-print the
-# per-shard stream after the run completes.
+# Group worker logs after the run.
 logs_dir="$runtime_dir/logs"
 mkdir -p "$logs_dir"
 
-# MIG detection: only override CUDA_VISIBLE_DEVICES on MIG hosts. nvidia-smi -L
-# is authoritative — torch.cuda.device_count() under-counts MIG slices on the
-# same parent GPU.
-cvd_args=()
 if nvidia-smi -L | grep -q "^  MIG "; then
-  # read each MIG slice's UUID into the MIGS array (one element per line)
   mapfile -t MIGS < <(nvidia-smi -L | awk -F'UUID: ' '/^  MIG /{print $2}' | tr -d ')')
-  MIG_LIST=$(IFS=,; echo "${MIGS[*]}")               # join the array into a comma-separated string
-  cvd_args=(-e "CUDA_VISIBLE_DEVICES=${MIG_LIST}")    # stays empty on discrete hosts -> no flag added
-  echo "::notice::MIG mode: ${#MIGS[@]} slices — overriding CUDA_VISIBLE_DEVICES"
-else
-  echo "::notice::discrete GPU mode — relying on --gpus all"
+  CUDA_VISIBLE_DEVICES=$(IFS=,; echo "${MIGS[*]}")
+  export CUDA_VISIBLE_DEVICES
 fi
-
-# Same mount point and variable as .github/actions/run-tests/run_tests.sh, so kernels the
-# single-GPU jobs compiled are reused here instead of rebuilt per shard.
-warp_args=()
 if [ -n "${WARP_CACHE_HOST_DIR:-}" ]; then
   mkdir -p "$WARP_CACHE_HOST_DIR"
-  warp_args=(-v "${WARP_CACHE_HOST_DIR}:/tmp/isaaclab-warp-cache:rw" -e WARP_CACHE_PATH=/tmp/isaaclab-warp-cache)
+  export WARP_CACHE_PATH="$WARP_CACHE_HOST_DIR"
 fi
+export PYTHONUNBUFFERED=1 PYTHONIOENCODING=utf-8
+export ISAACLAB_TEST_QUEUE="$queue_root" TEST_INCLUDE_FILES="$INCLUDE_FILES"
+export MGPU_RUNTIME_DIR="$runtime_dir"
+shard_rc=0
+bash .github/actions/multi-gpu/multi_gpu_shard_runner.sh || shard_rc=$?
 
-# "${cvd_args[@]}" expands to the CUDA_VISIBLE_DEVICES flag on MIG hosts, nothing otherwise.
-# .git is hidden as the images do: the checkout's config requires Git LFS, which they do not ship.
-docker run --rm --gpus all --network=host \
-  --entrypoint bash \
-  --user "${host_uid}:${host_gid}" \
-  --group-add 1000 \
-  --name "isaac-lab-mgpu-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-  -v "$PWD:/workspace/isaaclab:rw" \
-  --tmpfs /workspace/isaaclab/.git \
-  -v "$queue_root:/mgpu:rw" \
-  -v "$logs_dir:/shard-logs:rw" \
-  -e USER="${host_user}" \
-  -e LOGNAME="${host_user}" \
-  -e PYTHONUNBUFFERED=1 \
-  -e PYTHONIOENCODING=utf-8 \
-  -e ISAACLAB_TEST_QUEUE=/mgpu \
-  -e TEST_INCLUDE_FILES="$INCLUDE_FILES" \
-  -e TEST_JOBS="${TEST_JOBS:-}" \
-  -e HOME=/tmp/mgpu-base-home \
-  -e PYTHONUSERBASE=/tmp/mgpu-pyuserbase \
-  "${cvd_args[@]}" \
-  "${warp_args[@]}" \
-  -v "$PWD/.github/actions/multi-gpu/multi_gpu_shard_runner.sh:/multi_gpu_shard_runner.sh:ro" \
-  "$IMAGE_TAG" \
-  /multi_gpu_shard_runner.sh
-docker_rc=$?  # $? = exit code of the docker run above
-
-# Grouped re-print of per-shard logs (preserved across the host).
+shopt -s nullglob
 for log in "$logs_dir"/cuda-*.log; do
   cuda=$(basename "$log" .log | sed s/cuda-//)  # extract N from "cuda-N.log"
   echo "::group::shard cuda:${cuda} log"
@@ -125,7 +59,7 @@ done
 # Reconciler — silent-drop guard. Anything left in queue/ was never claimed by
 # any shard (work-queue starvation). Anything still in inflight/<shard>/ was
 # claimed but never moved to done/ (shard crashed mid-test). Either is a
-# silent-drop signal that the docker exit alone can't surface. Fail the job and
+# silent-drop signal that the shard exit alone can't surface. Fail the job and
 # name the orphans.
 echo "::group::work-queue reconciler"
 unclaimed=$(ls -1 "$queue_root/queue" 2>/dev/null | wc -l)  # files still pending (never claimed)
@@ -150,11 +84,11 @@ echo "::endgroup::"
 # Treat reconciler signals as fatal even if all shards exited 0.
 if [ "$unclaimed" -gt 0 ] || [ "$orphans" -gt 0 ]; then
   echo "::error::silent-drop detected — see reconciler group above"
-  [ "$docker_rc" -eq 0 ] && docker_rc=2  # clean docker exit but drops found -> force a non-zero code
+  [ "$shard_rc" -eq 0 ] && shard_rc=2  # clean shard exit but drops found -> force a non-zero code
 fi
 
 # Export the runtime directory so the downstream "Aggregated test summary" step
 # can locate the done/<shard>/<slug> work distribution and the per-shard logs.
 echo "MGPU_RUNTIME_DIR=$runtime_dir" >> "$GITHUB_ENV"  # export to later workflow steps via GitHub's env file
 
-exit "$docker_rc"
+exit "$shard_rc"

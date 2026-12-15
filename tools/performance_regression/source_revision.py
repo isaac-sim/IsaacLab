@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -132,7 +134,21 @@ def prepare_manifest(
     return manifest
 
 
-def _inspect_modules(manifest: dict, root: Path) -> tuple[list[dict], list[dict]]:
+class _MeasurementFinder:
+    """Use the PR's measurement code for both runs without modifying either checkout."""
+
+    def __init__(self, root: Path):
+        self.root = root
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "isaaclab.benchmark":
+            return importlib.util.spec_from_file_location(fullname, self.root / MEASUREMENT_PATHS[0] / "__init__.py")
+        if fullname == "isaaclab.utils.timer":
+            return importlib.util.spec_from_file_location(fullname, self.root / MEASUREMENT_PATHS[1])
+        return None
+
+
+def _inspect_modules(manifest: dict, root: Path, measurement_root: Path | None = None) -> tuple[list[dict], list[dict]]:
     records, mismatches = [], []
     measurement_files = manifest.get("measurement", {}).get("files", {})
     files = set(manifest["files"]) | measurement_files.keys()
@@ -143,7 +159,11 @@ def _inspect_modules(manifest: dict, root: Path) -> tuple[list[dict], list[dict]
             continue
         path = Path(filename).resolve()
         try:
-            relative = path.relative_to(root).as_posix()
+            is_measurement = name in {"isaaclab.utils.timer", "isaaclab.benchmark"} or name.startswith(
+                "isaaclab.benchmark."
+            )
+            origin = measurement_root if measurement_root and is_measurement else root
+            relative = path.relative_to(origin).as_posix()
         except ValueError:
             relative = None
         if name.partition(".")[0] not in manifest["namespaces"] and relative not in files:
@@ -178,6 +198,9 @@ def run_benchmark(manifest: dict, root: Path, output_dir: Path, argv: list[str])
     before = _output_state(output_dir)
     with tempfile.TemporaryDirectory(prefix="isaaclab-source-pycache-") as pycache:
         sys.pycache_prefix = pycache
+        measurement_root = Path(os.environ.get("PERF_MEASUREMENT_ROOT", root)).resolve()
+        if manifest.get("measurement"):
+            sys.meta_path.insert(0, _MeasurementFinder(measurement_root))
         try:
             sys.argv = ["isaaclab", *argv]
             from isaaclab.cli import cli
@@ -186,7 +209,7 @@ def run_benchmark(manifest: dict, root: Path, output_dir: Path, argv: list[str])
         except SystemExit as exc:
             if exc.code not in (0, None):
                 raise
-        modules, mismatches = _inspect_modules(manifest, root)
+        modules, mismatches = _inspect_modules(manifest, root, measurement_root)
         if RUNTIME_MODULE not in sys.modules:
             mismatches.append(
                 {"module": RUNTIME_MODULE, "reason": "Runtime entrypoint was not imported in this process."}
@@ -197,7 +220,7 @@ def run_benchmark(manifest: dict, root: Path, output_dir: Path, argv: list[str])
                 mismatches.append({"reason": "Measurement manifest digest does not match its files."})
             for relative, expected in measurement["files"].items():
                 try:
-                    if _digest((root / relative).read_bytes()) == expected:
+                    if _digest((measurement_root / relative).read_bytes()) == expected:
                         continue
                     reason = "Measurement source differs from the selected manifest."
                 except OSError as exc:

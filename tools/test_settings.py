@@ -82,8 +82,7 @@ CUROBO_PLANNER_TESTS = [
 ]
 """Tests for the cuRobo motion planner.
 
-These tests are skipped in the base image CI jobs and run in the dedicated
-``test-curobo`` CI job which uses the cuRobo Docker image.
+These run in the dedicated ``test-curobo`` job.
 """
 
 CUROBO_TESTS = [
@@ -91,8 +90,7 @@ CUROBO_TESTS = [
 ]
 """A list of tests that require cuRobo installation.
 
-These tests are skipped in the base image CI jobs and run separately in the
-dedicated ``test-curobo`` CI job which uses the cuRobo Docker image.
+The default test jobs skip these tests. The ``test-curobo`` job installs cuRobo and runs them.
 """
 
 CONTRIB_ENVIRONMENT_TESTS = [

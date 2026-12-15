@@ -3,8 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-name: 'Run Tests in Docker Container'
-description: 'Runs pytest tests in a Docker container with GPU support and result collection'
+name: 'Run native tests'
+description: 'Runs pytest with GPU support and result collection'
 
 inputs:
   test-path:
@@ -13,11 +13,8 @@ inputs:
   result-file:
     description: 'Name of the result XML file'
     required: true
-  container-name:
-    description: 'Name for the Docker container'
-    required: true
-  image-tag:
-    description: 'Docker image tag to use'
+  report-name:
+    description: 'Name for the test report artifacts'
     required: true
   reports-dir:
     description: 'Directory to store test results'
@@ -56,7 +53,7 @@ inputs:
     default: ''
     required: false
   curobo-only:
-    description: 'Run only cuRobo and SkillGen tests (requires the cuRobo Docker image)'
+    description: 'Run only cuRobo and SkillGen tests (requires the cuRobo environment)'
     default: 'false'
     required: false
   quarantined-only:
@@ -83,35 +80,24 @@ inputs:
     description: 'Total number of shards (used with shard-index to split tests across parallel jobs)'
     default: ''
     required: false
-  volume-mount-source:
-    description: 'Host path to bind-mount at /workspace/isaaclab (for deps-cache-hit mode)'
-    default: ''
-    required: false
   extra-pip-packages:
-    description: 'Space-separated pip packages to install inside the Docker container before pytest starts'
+    description: 'Space-separated pip packages to install in the job environment before pytest starts'
     default: ''
     required: false
   extra-uv-packages:
-    description: 'Space-separated packages to install with uv inside the Docker container before pytest starts'
+    description: 'Space-separated packages to install with uv in the job environment before pytest starts'
     default: ''
     required: false
-  wheelhouse-host-dir:
-    description: 'Host directory containing wheelhouse/ and manifest.json for offline pip installs'
-    default: ''
-    required: false
-  wheelhouse-packages:
-    description: 'Space-separated packages to install from /tmp/ovphysx-wheelhouse with pip --no-index'
-    default: ''
   warp-cache-host-dir:
-    description: 'Host Warp kernel cache directory bind-mounted into the container as WARP_CACHE_PATH'
+    description: 'Host Warp kernel cache directory used as WARP_CACHE_PATH'
     default: ''
     required: false
   ovrtx-shader-cache-host-dir:
-    description: 'Host OVRTX shader cache directory bind-mounted into the container as OVRTX_SHADER_CACHE_PATH'
+    description: 'Host OVRTX shader cache directory used as OVRTX_SHADER_CACHE_PATH'
     default: ''
     required: false
   ci-marker:
-    description: 'CI_MARKER value forwarded to the container (read by tools/conftest.py to select test files by pytest marker)'
+    description: 'CI_MARKER value forwarded to pytest (read by tools/conftest.py to select test files by pytest marker)'
     default: ''
     required: false
   standalone-script-scope:
@@ -130,47 +116,32 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Run Tests in Docker Container
+    - name: Run native tests
       shell: bash
       env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-        CUROBO_ONLY: ${{ inputs.curobo-only }}
-        EXCLUDE_PATTERN: ${{ inputs.exclude-pattern }}
+        TEST_CUROBO_ONLY: ${{ inputs.curobo-only }}
+        TEST_EXCLUDE_PATTERN: ${{ inputs.exclude-pattern }}
         EXTRA_PIP_PACKAGES: ${{ inputs.extra-pip-packages }}
         EXTRA_UV_PACKAGES: ${{ inputs.extra-uv-packages }}
-        FILTER_PATTERN: ${{ inputs.filter-pattern }}
-        IMAGE_TAG: ${{ inputs.image-tag }}
-        INCLUDE_FILES: ${{ inputs.include-files }}
-        OVRTX_SHADER_CACHE_HOST_DIR: ${{ inputs.ovrtx-shader-cache-host-dir }}
+        TEST_FILTER_PATTERN: ${{ inputs.filter-pattern }}
+        TEST_INCLUDE_FILES: ${{ inputs.include-files }}
+        OVRTX_SHADER_CACHE_PATH: ${{ inputs.ovrtx-shader-cache-host-dir }}
         PYTEST_OPTIONS: ${{ inputs.pytest-options }}
-        QUARANTINED_ONLY: ${{ inputs.quarantined-only }}
+        TEST_QUARANTINED_ONLY: ${{ inputs.quarantined-only }}
         REPORTS_DIR: ${{ inputs.reports-dir }}
-        RESULT_FILE: ${{ inputs.result-file }}
-        SHARD_COUNT: ${{ inputs.shard-count }}
-        SHARD_INDEX: ${{ inputs.shard-index }}
-        STANDALONE_SCRIPT_SCOPE: ${{ inputs.standalone-script-scope }}
-        STANDALONE_SCRIPT_VISUALIZER: ${{ inputs.standalone-script-visualizer }}
+        TEST_RESULT_FILE: ${{ inputs.result-file }}
+        TEST_SHARD_COUNT: ${{ inputs.shard-count }}
+        TEST_SHARD_INDEX: ${{ inputs.shard-index }}
+        ISAACLAB_STANDALONE_SCRIPT_SCOPE: ${{ inputs.standalone-script-scope }}
+        ISAACLAB_STANDALONE_VISUALIZER: ${{ inputs.standalone-script-visualizer }}
         TEST_NODE_IDS_FILE: ${{ inputs.test-node-ids-file }}
         TEST_NODE_IDS_KEY: ${{ inputs.test-node-ids-key }}
         TEST_PATH: ${{ inputs.test-path }}
-        TEST_K_EXPR_INPUT: ${{ inputs.test-k-expr }}
-        TEST_JOBS_INPUT: ${{ inputs.test-jobs }}
-        CI_MARKER_INPUT: ${{ inputs.ci-marker }}
-        VOLUME_MOUNT_SOURCE: ${{ inputs.volume-mount-source }}
-        WARP_CACHE_HOST_DIR: ${{ inputs.warp-cache-host-dir }}
-        WHEELHOUSE_HOST_DIR: ${{ inputs.wheelhouse-host-dir }}
-        WHEELHOUSE_PACKAGES: ${{ inputs.wheelhouse-packages }}
-      run: |
-        bash .github/actions/run-tests/run_tests.sh "$TEST_PATH" "$RESULT_FILE" "$CONTAINER_NAME" "$IMAGE_TAG" "$REPORTS_DIR" "$PYTEST_OPTIONS" "$FILTER_PATTERN" "$EXCLUDE_PATTERN" "$CUROBO_ONLY" "$INCLUDE_FILES" "$QUARANTINED_ONLY" "$SHARD_INDEX" "$SHARD_COUNT" "$VOLUME_MOUNT_SOURCE" "$EXTRA_PIP_PACKAGES" "$TEST_NODE_IDS_FILE" "$TEST_NODE_IDS_KEY" "$WHEELHOUSE_HOST_DIR" "$WHEELHOUSE_PACKAGES" "$TEST_K_EXPR_INPUT" "$CI_MARKER_INPUT" "$STANDALONE_SCRIPT_SCOPE" "$STANDALONE_SCRIPT_VISUALIZER" "$WARP_CACHE_HOST_DIR" "$EXTRA_UV_PACKAGES" "$OVRTX_SHADER_CACHE_HOST_DIR" "$TEST_JOBS_INPUT"
-    - name: Kill container on cancellation
-      if: cancelled()
-      shell: bash
-      env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-      run: |
-        echo "::warning::Job cancelled - force-killing container"
-        docker kill "$CONTAINER_NAME" 2>/dev/null || true
-        docker rm -f "$CONTAINER_NAME" 2>/dev/null || true
+        TEST_K_EXPR: ${{ inputs.test-k-expr }}
+        TEST_JOBS: ${{ inputs.test-jobs }}
+        CI_MARKER: ${{ inputs.ci-marker }}
+        WARP_CACHE_PATH: ${{ inputs.warp-cache-host-dir }}
+      run: bash "$GITHUB_ACTION_PATH/run_tests.sh"
 
     - name: Write job summary
       if: always()
@@ -187,7 +158,7 @@ runs:
 
         # Emit ::error:: annotations so failures appear as highlighted lines in
         # the log view and as PR check annotations, without requiring users to
-        # scroll through the full Docker output to find what failed.
+        # scroll through the full test output to find what failed.
         python3 - "$report" <<'PY'
         import sys
         import xml.etree.ElementTree as ET
@@ -221,7 +192,7 @@ runs:
       id : upload-comparison-images
       uses: actions/upload-artifact@v7
       with:
-        name: comparison-images-${{ inputs.container-name }}
+        name: comparison-images-${{ inputs.report-name }}
         path: ${{ inputs.reports-dir }}/comparison-images/
         if-no-files-found: ignore
         retention-days: 7
@@ -232,7 +203,7 @@ runs:
       id: upload-ovrtx-logs
       uses: actions/upload-artifact@v7
       with:
-        name: ovrtx-logs-${{ inputs.container-name }}
+        name: ovrtx-logs-${{ inputs.report-name }}
         path: ${{ inputs.reports-dir }}/ovrtx-logs/
         if-no-files-found: ignore
         retention-days: 7
@@ -244,7 +215,7 @@ runs:
       id: upload-hang-dumps
       uses: actions/upload-artifact@v7
       with:
-        name: hang-dumps-${{ inputs.container-name }}
+        name: hang-dumps-${{ inputs.report-name }}
         path: ${{ inputs.reports-dir }}/hang-dumps/
         if-no-files-found: ignore
         retention-days: 7
@@ -254,7 +225,7 @@ runs:
       id: upload-junit-report
       uses: actions/upload-artifact@v7
       with:
-        name: junit-${{ inputs.container-name }}
+        name: junit-${{ inputs.report-name }}
         path: ${{ inputs.reports-dir }}/${{ inputs.result-file }}
         if-no-files-found: ignore
         retention-days: 7
@@ -266,15 +237,5 @@ runs:
         junit-file: ${{ inputs.reports-dir }}/${{ inputs.result-file }}
         junit-log-url: ${{ steps.upload-junit-report.outputs.artifact-url }}
         comparison-images-url: ${{ steps.upload-comparison-images.outputs.artifact-url }}
-        artifact-prefix: pytest-results-${{ github.job }}-${{ inputs.container-name }}
+        artifact-prefix: pytest-results-${{ github.job }}-${{ inputs.report-name }}
         test-type: ${{ inputs.omni-github-test-type }}
-
-    - name: Clean up Docker container
-      if: always() && !cancelled()
-      shell: bash
-      env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-      run: |
-        echo "🔵 Cleaning up Docker container..."
-        docker kill "$CONTAINER_NAME" 2>/dev/null || true
-        docker rm -f "$CONTAINER_NAME" 2>/dev/null || true

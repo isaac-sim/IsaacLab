@@ -18,6 +18,7 @@ import re
 import socket
 import statistics
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.parse
@@ -518,7 +519,7 @@ def restore_baseline(args: argparse.Namespace, event: dict, measurement_manifest
     protocol = _benchmark_protocol(args.legs, measurement_manifest)
     prefix = f"performance-pr-baseline-{pr_number}-{base_commit}-"
     try:
-        runner_gpu_devices = _runner_gpu_devices(args.image)
+        runner_gpu_devices = _runner_gpu_devices()
         workflow_id = client.run_attempt(run_id, run_attempt).get("workflow_id")
         if not isinstance(workflow_id, int) or workflow_id <= 0:
             raise EvidenceError("identity_mismatch", "The producing workflow identity is unavailable.")
@@ -622,9 +623,7 @@ def capture_context(args: argparse.Namespace, event: dict, measurement_manifest:
             "event_base_commit": pr.get("base", {}).get("sha"),
             "pull_request_number": pr.get("number"),
             "benchmark_role": args.role,
-            "image_ref": args.image,
-            "image_digest": None,
-            "image_id": None,
+            "lock_digest": None,
         },
         "execution": {
             "run_id": int(os.environ["GITHUB_RUN_ID"]),
@@ -643,10 +642,8 @@ def capture_context(args: argparse.Namespace, event: dict, measurement_manifest:
         context["measurement"] = {key: measurement_manifest[key] for key in ("commit", "digest")}
         context["metric_definition"]["total_fps"] = f"measurement-v1:{measurement_manifest['digest']}"
     try:
-        inspected = subprocess.run(["docker", "image", "inspect", args.image], capture_output=True, text=True)
-        image = json.loads(inspected.stdout)[0] if inspected.returncode == 0 else {}
-        context["source"].update(image_digest=next(iter(image.get("RepoDigests", [])), None), image_id=image.get("Id"))
-    except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError, subprocess.SubprocessError) as exc:
+        context["source"]["lock_digest"] = hashlib.sha256((args.checkout_root / "uv.lock").read_bytes()).hexdigest()
+    except OSError as exc:
         reason = f"Optional build provenance capture failed: {exc}"
         context["metric_definition"]["reason"] = reason
         print(f"::warning::{reason}")
@@ -983,8 +980,7 @@ def _context(evidence: Evidence | None, group: dict | None) -> dict:
         ),
     )
     source = _object(evidence.context.get("source")) if evidence else {}
-    for field in ("image_ref", "image_digest", "image_id"):
-        observed["source." + field] = [source.get(field)]
+    observed["source.lock_digest"] = [source.get("lock_digest")]
     return observed
 
 
@@ -1007,30 +1003,12 @@ def _hardware(bundle: dict) -> dict:
     return identity
 
 
-def _runner_gpu_devices(image: str | None) -> list[str]:
-    """Read CUDA-visible GPU models in the image used for the upcoming PR benchmark."""
-    if not image:
-        raise EvidenceError("gpu_unavailable", "The PR benchmark image was not provided for the GPU check.")
+def _runner_gpu_devices() -> list[str]:
+    """Probe CUDA devices in the native environment used for the PR benchmark."""
     try:
         result = subprocess.run(
             [
-                "docker",
-                "run",
-                "--rm",
-                "--gpus",
-                "all",
-                "--user",
-                f"{os.getuid()}:{os.getgid()}",
-                "-e",
-                "HOME=/tmp/isaaclab-ci-home",
-                "-e",
-                "UV_CACHE_DIR=/tmp/isaaclab-ci-home/.cache/uv",
-                "--entrypoint",
-                "uv",
-                image,
-                "run",
-                "--no-sync",
-                "python",
+                sys.executable,
                 "-c",
                 "import json, torch; print(json.dumps(["
                 "{'name': torch.cuda.get_device_properties(i).name} "
@@ -1044,7 +1022,7 @@ def _runner_gpu_devices(image: str | None) -> list[str]:
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise EvidenceError("gpu_unavailable", f"Runner GPU check failed ({type(exc).__name__}).") from None
     if devices is None:
-        raise EvidenceError("gpu_unavailable", "Runner GPU identity is unavailable in the PR benchmark image.")
+        raise EvidenceError("gpu_unavailable", "Runner GPU identity is unavailable in the PR benchmark environment.")
     return devices
 
 
@@ -1112,8 +1090,8 @@ def _row(
             "Execution context differs or varies; this observed build comparison does not isolate a commit effect."
         )
     for side, evidence in (("Baseline", a), ("Candidate", b)):
-        if evidence and not _object(evidence.context.get("source")).get("image_digest"):
-            notes.append(f"{side} image digest is not recorded.")
+        if evidence and not _object(evidence.context.get("source")).get("lock_digest"):
+            notes.append(f"{side} dependency lock digest is not recorded.")
     return {
         "workload_key": None if key.startswith("unknown:") else key,
         "label": _label(key),
@@ -1300,7 +1278,6 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--selection", type=Path, required=True)
         if name in ("restore", "capture"):
             command.add_argument("--legs", type=Path, required=True)
-            command.add_argument("--image", required=name == "capture")
             command.add_argument(
                 "--measurement_manifest", type=Path, default=os.environ.get("PERF_MEASUREMENT_MANIFEST")
             )
@@ -1340,7 +1317,6 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 
-import sys
 
 # Load the tests only when pytest is running.
 if "pytest" in sys.modules:
@@ -1398,7 +1374,7 @@ if "pytest" in sys.modules:
         return Evidence(
             {"repository": REPO, "run_id": 1, "run_attempt": 1, "source_commit": HEAD},
             {
-                "source": {"image_digest": "sha256:fixture"},
+                "source": {"lock_digest": "sha256:fixture"},
                 "execution": {"expected_samples": expected},
                 "metric_definition": {"total_fps": "measurement-v1:" + "a" * 64},
             },
@@ -1505,7 +1481,6 @@ if "pytest" in sys.modules:
             legs=tmp_path / "legs.tsv",
             controller=tmp_path / "controller",
             client=FixtureClient(),
-            image='[{"Id":"fixture","RepoDigests":[]}]',
             gpu_probe='[{"name":"H100"}]',
         )
 
@@ -1565,13 +1540,7 @@ if "pytest" in sys.modules:
         original_run = subprocess.run
 
         def run(command, **kwargs):
-            if command[:3] == ["docker", "image", "inspect"]:
-                return subprocess.CompletedProcess(command, 0, pair.image, "")
-            if command[:2] == ["docker", "run"]:
-                assert "fixture" in command
-                assert "--gpus=all" in command or any(
-                    command[index : index + 2] == ["--gpus", "all"] for index in range(len(command) - 1)
-                )
+            if command[:2] == [sys.executable, "-c"] and "torch.cuda.device_count" in command[2]:
                 if isinstance(pair.gpu_probe, Exception):
                     raise pair.gpu_probe
                 return subprocess.CompletedProcess(command, 0, pair.gpu_probe, "")
@@ -1581,8 +1550,8 @@ if "pytest" in sys.modules:
         paths = dict(checkout_root=pair.root, output_dir=pair.output, legs=pair.legs)
         defaults = {
             "resolve": dict(checkout_root=pair.root),
-            "capture": paths | dict(image="fixture", role="current"),
-            "restore": paths | dict(selection=pair.selection, image="fixture"),
+            "capture": paths | dict(role="current"),
+            "restore": paths | dict(selection=pair.selection),
             "bind": dict(selection=pair.selection, output_dir=pair.output),
             "report": dict(repository=REPO, run_id=20, run_attempt=1, output_dir=pair.output),
         }
@@ -1803,10 +1772,10 @@ if "pytest" in sys.modules:
             sample["bundle"]["hardware"]["hostname"] = "other"
             sample["bundle"]["hardware"]["gpu_devices"][0].update(uuid="other", index=7, driver_version="other")
             sample["bundle"]["versions"]["warp"] = "2.0"
-        b.context["source"]["image_digest"] = "changed"
+        b.context["source"]["lock_digest"] = "changed"
         report = compare_evidence(a, b)
         fields = {item["field"] for item in report["rows"][0]["context_differences"]}
-        assert {"hardware.hostname", "versions.warp", "source.image_digest"}.issubset(fields)
+        assert {"hardware.hostname", "versions.warp", "source.lock_digest"}.issubset(fields)
         assert report["rows"][0]["change_pct"] == 10 and "does not isolate a commit effect" in render_build_comparison(
             report
         )
@@ -1882,7 +1851,7 @@ if "pytest" in sys.modules:
         updated = restore(pair)
         assert updated["baseline_reused"] and updated["requested_head_commit"] == HEAD
         assert updated["baseline_origin"]["artifact_id"] == baseline["id"]
-        assert pair.invoke("bind", baseline_issue="Base image configuration failed.") == 0
+        assert pair.invoke("bind", baseline_issue="Base environment setup failed.") == 0
         pin = json.loads((pair.output / "pr-comparison.json").read_text())
         assert_fields(pin, baseline_origin=selection["baseline_origin"], issues=updated["issues"])
         assert pin["reason"] == updated["reason"]
@@ -2328,7 +2297,7 @@ if "pytest" in sys.modules:
 
     @pytest.mark.parametrize(
         "probe",
-        [FileNotFoundError(), subprocess.CalledProcessError(1, "docker"), "not JSON", "[]", '[{"name":"unknown"}]'],
+        [FileNotFoundError(), subprocess.CalledProcessError(1, "python"), "not JSON", "[]", '[{"name":"unknown"}]'],
     )
     def test_gpu_probe_failure_keeps_fresh_baseline(pair, probe):
         pair.client.publish(10, baseline_name(42, pair.base), artifact_files(pair))
@@ -2464,10 +2433,9 @@ if "pytest" in sys.modules:
         monkeypatch.setenv("PERF_BASE_COMMIT", "")
         assert pair.invoke("bind") == 1 and failure_path.read_bytes() == before
 
-    @pytest.mark.parametrize("case", ["image", "image_shape", "context_write", "non_pr"])
+    @pytest.mark.parametrize("case", ["missing_lock", "context_write", "non_pr"])
     def test_capture_without_optional_provenance(pair, case):
         pair.checkout(pair.merge)
-        pair.image = {"image": "not JSON", "image_shape": "{}"}.get(case, pair.image)
         if case == "context_write":
             (pair.output / "build-context.json").mkdir(parents=True)
         elif case == "non_pr":
@@ -2477,7 +2445,7 @@ if "pytest" in sys.modules:
         assert manifest["commit"] == pair.merge and RUNTIME in manifest["files"]
         assert not (pair.output / "paired-failure.json").exists()
         context = pair.output / "build-context.json"
-        if case.startswith("image"):
+        if case == "missing_lock":
             definition = json.loads(context.read_text())["metric_definition"]
             assert definition["total_fps"] is None and "provenance capture failed" in definition["reason"]
         elif case == "non_pr":
