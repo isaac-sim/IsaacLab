@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -163,22 +164,19 @@ def test_spawn_mesh_from_triangle_data(sim):
     assert list(UsdGeom.Mesh(mesh_prim).GetDisplayColorAttr().Get()[0]) == [1.0, 0.0, 0.0]
 
 
-@pytest.mark.isaacsim_ci
 def test_spawn_mesh_from_file(sim, tmp_path):
-    """Test that a mesh file with two placed parts is converted into one colored, collidable rigid body."""
+    """A textured GLB keeps its placement, collision and texture when other conversions share its directory."""
     scene = trimesh.Scene()
-    red_box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
+    red_box = trimesh.creation.box()
     red_box.visual.vertex_colors = (255, 0, 0, 255)
     scene.add_geometry(red_box)
-    # glTF stores the texture as a PBR base color
-    blue_box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
-    # A detail away from the vertices must survive conversion, even when every vertex samples blue.
+    # A detail away from the vertices must survive even when every vertex samples blue.
     image = Image.new("RGB", (5, 5), (0, 0, 255))
     image.putpixel((2, 2), (0, 255, 0))
-    uv = blue_box.vertices[:, :2] + 0.5
-    blue_box.visual = trimesh.visual.TextureVisuals(uv=uv, image=image)
+    blue_box = trimesh.creation.box()
+    blue_box.visual = trimesh.visual.TextureVisuals(uv=blue_box.vertices[:, :2] + 0.5, image=image)
     scene.add_geometry(blue_box, transform=trimesh.transformations.translation_matrix((2.0, 0.0, 0.0)))
-    mesh_path = str(tmp_path / "two_boxes.glb")
+    mesh_path = str(tmp_path / "model.glb")
     scene.export(mesh_path)
 
     cfg = sim_utils.MeshFileCfg(
@@ -188,13 +186,45 @@ def test_spawn_mesh_from_file(sim, tmp_path):
         **_CONVEX_HULL_COLLIDER,
     )
     prim = cfg.func("/World/Object", cfg)
-
     assert prim.HasAPI(UsdPhysics.RigidBodyAPI)
     assert UsdPhysics.MassAPI(prim).GetMassAttr().Get() == pytest.approx(2.0)
-    meshes = [p for p in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()) if p.IsA(UsdGeom.Mesh)]
-    assert len(meshes) == 1
-    mesh = UsdGeom.Mesh(meshes[0])
-    # both boxes are merged, with the second one's placement baked into its points
+    (mesh_prim,) = (p for p in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()) if p.IsA(UsdGeom.Mesh))
+    assert mesh_prim.HasAPI(UsdPhysics.CollisionAPI)
+    assert UsdPhysics.MeshCollisionAPI(mesh_prim).GetApproximationAttr().Get() == "convexHull"
+
+    # The first two outputs share a prototype directory. The last two differ only in their extension.
+    (reference,) = prim.GetMetadata("references").GetAddedOrExplicitItems()
+    original = Path(reference.assetPath)
+    siblings = [("other.usd", True, 2.0, (0, 255, 0)), ("other.usda", False, 3.0, (255, 0, 0))]
+    for name, instanceable, width, rgb in siblings:
+        src = tmp_path / name / "model.glb"
+        src.parent.mkdir()
+        box = trimesh.creation.box(extents=(width, 1.0, 1.0))
+        box.visual = trimesh.visual.TextureVisuals(uv=box.vertices[:, :2] + 0.5, image=Image.new("RGB", (4, 4), rgb))
+        box.export(str(src))
+        sim_utils.MeshConverter(
+            sim_utils.MeshConverterCfg(
+                asset_path=str(src), usd_dir=str(original.parent), usd_file_name=name, make_instanceable=instanceable
+            )
+        )
+
+    # Reopen all outputs after the last write to catch overwritten prototypes and textures.
+    for name, _, width, rgb in siblings:
+        stage = Usd.Stage.Open(str(original.parent / name))
+        (box_prim,) = (p for p in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()) if p.IsA(UsdGeom.Mesh))
+        points = np.asarray(UsdGeom.Mesh(box_prim).GetPointsAttr().Get())
+        np.testing.assert_allclose(np.ptp(points, axis=0), (width, 1.0, 1.0))
+        material, _ = UsdShade.MaterialBindingAPI(box_prim).ComputeBoundMaterial()
+        surface, _, _ = material.ComputeSurfaceSource()
+        sampler, _, _ = surface.GetInput("diffuseColor").GetConnectedSource()
+        with Image.open(sampler.GetInput("file").Get().resolvedPath) as texture:
+            assert texture.convert("RGB").getpixel((0, 0)) == rgb
+
+    stage = Usd.Stage.Open(str(original))
+    stage.Reload()
+    (mesh_prim,) = (p for p in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()) if p.IsA(UsdGeom.Mesh))
+    mesh = UsdGeom.Mesh(mesh_prim)
+    # The second box's placement is baked into the merged points.
     assert len(mesh.GetPointsAttr().Get()) == 16
     assert [list(corner) for corner in mesh.GetExtentAttr().Get()] == [[-0.5, -0.5, -0.5], [2.5, 0.5, 0.5]]
     assert {tuple(color) for color in mesh.GetDisplayColorAttr().Get()} == {(1.0, 0.0, 0.0), (0.0, 0.0, 1.0)}
@@ -213,48 +243,6 @@ def test_spawn_mesh_from_file(sim, tmp_path):
     np.testing.assert_allclose(np.asarray(st.Get())[indices], points[..., :2] - [1.5, -0.5])
     with Image.open(sampler.GetInput("file").Get().resolvedPath) as texture:
         np.testing.assert_array_equal(np.asarray(texture.convert("RGB")), np.asarray(image))
-
-    assert meshes[0].HasAPI(UsdPhysics.CollisionAPI)
-    assert UsdPhysics.MeshCollisionAPI(meshes[0]).GetApproximationAttr().Get() == "convexHull"
-
-
-@pytest.mark.isaacsim_ci
-def test_mesh_outputs_share_directory_without_overwriting_assets(tmp_path):
-    """Reopening one output must still resolve its original prototype and texture."""
-    out_dir = tmp_path / "shared_out"
-    outputs = [
-        ("first.usd", True, (255, 0, 0)),
-        ("second.usd", True, (0, 255, 0)),
-        ("first.usda", False, (0, 0, 255)),
-    ]
-    for width, (usd_name, instanceable, rgb) in enumerate(outputs, start=1):
-        src_dir = tmp_path / str(width)
-        src_dir.mkdir()
-        box = trimesh.creation.box(extents=(width, 1.0, 1.0))
-        tex = Image.new("RGB", (4, 4), rgb)
-        box.visual = trimesh.visual.TextureVisuals(uv=box.vertices[:, :2] + 0.5, image=tex)
-        src_mesh = src_dir / "model.glb"
-        box.export(str(src_mesh))
-        sim_utils.MeshConverter(
-            sim_utils.MeshConverterCfg(
-                asset_path=str(src_mesh),
-                usd_dir=str(out_dir),
-                usd_file_name=usd_name,
-                make_instanceable=instanceable,
-            )
-        )
-
-    for width, (usd_name, _, expected_rgb) in enumerate(outputs, start=1):
-        stage = Usd.Stage.Open(str(out_dir / usd_name))
-        prims = Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies())
-        mesh = next(prim for prim in prims if prim.IsA(UsdGeom.Mesh))
-        points = np.asarray(UsdGeom.Mesh(mesh).GetPointsAttr().Get())
-        np.testing.assert_allclose(np.ptp(points, axis=0), (width, 1.0, 1.0))
-        mat, _ = UsdShade.MaterialBindingAPI(mesh).ComputeBoundMaterial()
-        surf, _, _ = mat.ComputeSurfaceSource()
-        tex_shader, _, _ = surf.GetInput("diffuseColor").GetConnectedSource()
-        with Image.open(tex_shader.GetInput("file").Get().resolvedPath) as loaded:
-            np.testing.assert_array_equal(np.asarray(loaded.convert("RGB"))[0, 0], expected_rgb)
 
 
 @pytest.mark.isaacsim_ci
