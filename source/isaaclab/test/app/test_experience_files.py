@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for the shipped experience files. These inspect the files and do not launch the simulator."""
+"""Tests for the base experience file without launching the simulator."""
 
 import re
 from pathlib import Path
@@ -17,12 +17,18 @@ _SECTION_RE = re.compile(r"^\s*\[+(?P<name>[^\[\]]+)\]+\s*$")
 _DEPENDENCY_RE = re.compile(r'^\s*"(?P<name>[^"]+)"\s*=')
 
 
-def _kit_dependencies(apps_dir: Path, experience: str) -> set[str]:
-    """Collect the extension names declared in an experience file's dependency sections."""
+@pytest.fixture
+def base_experience(source_checkout_root: Path) -> str:
+    """Read the experience file that supplies the default asset root."""
+    return (source_checkout_root / "apps" / "isaaclab.python.kit").read_text(encoding="utf-8")
+
+
+def test_base_experience_enables_native_storage(base_experience: str):
+    """The base experience declares the extension that applies ``ISAACSIM_ASSET_ROOT``."""
     dependencies: set[str] = set()
     in_dependencies = False
 
-    for line in (apps_dir / experience).read_text(encoding="utf-8").splitlines():
+    for line in base_experience.splitlines():
         section = _SECTION_RE.match(line)
         if section is not None:
             in_dependencies = section.group("name").strip() == "dependencies"
@@ -32,22 +38,16 @@ def _kit_dependencies(apps_dir: Path, experience: str) -> set[str]:
             if dependency is not None:
                 dependencies.add(dependency.group("name"))
 
-    return dependencies
+    assert "isaacsim.storage.native" in dependencies
 
 
-@pytest.mark.parametrize("experience", ["isaaclab.python.kit", "isaaclab.python.headless.kit"])
-def test_base_experiences_enable_native_storage(source_checkout_root: Path, experience: str):
-    """Test the base experiences load the extension that applies ``ISAACSIM_ASSET_ROOT``."""
-    assert "isaacsim.storage.native" in _kit_dependencies(source_checkout_root / "apps", experience)
-
-
-@pytest.mark.parametrize(
-    "experience, base",
-    [
-        ("isaaclab.python.rendering.kit", "isaaclab.python"),
-        ("isaaclab.python.headless.rendering.kit", "isaaclab.python.headless"),
-    ],
-)
-def test_derived_experiences_inherit_native_storage(source_checkout_root: Path, experience: str, base: str):
-    """Test the derived experiences inherit native storage from a base experience."""
-    assert base in _kit_dependencies(source_checkout_root / "apps", experience)
+def test_base_kit_omits_high_fidelity_defaults(base_experience: str):
+    """The base experience omits high-fidelity RTX settings."""
+    for key in (
+        "rtx.rtpt.maxBounces",
+        "rtx.shadows.enabled",
+        "rtx.ambientOcclusion.enabled",
+        "rtx.raytracing.cached.enabled",
+        "rtx.viewTile.limit",
+    ):
+        assert not re.search(rf"^\s*{re.escape(key)}\s*=", base_experience, re.MULTILINE), key

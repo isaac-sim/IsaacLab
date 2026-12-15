@@ -8,26 +8,11 @@
 Isaac Sim PhysX
 ===============
 
-The PhysX backend runs inside Isaac Sim through the ``isaaclab_isaacsim`` package.
-See :ref:`physx-solver-tuning` for solver settings and tuning, or
-:ref:`ovphysx-backend` for PhysX without Kit.
+.. note::
 
-
-Selecting the backend
----------------------
-
-Configure the backend with :class:`~isaaclab_isaacsim.physics.PhysxCfg` on
-:attr:`isaaclab.sim.SimulationCfg.physics`:
-
-.. code-block:: python
-
-   from isaaclab.sim import SimulationCfg
-   from isaaclab_isaacsim.physics import PhysxCfg
-
-   sim_cfg = SimulationCfg(physics=PhysxCfg())
-
-Select OvPhysX (:class:`~isaaclab_ov.physics.OvPhysxCfg`) with ``physics=ovphysx``. A task's ``physx`` preset
-selects OvPhysX when the task offers it, and this backend otherwise.
+   This page describes the Isaac Sim PhysX backend in Isaac Lab 3.1.
+   Kit startup is disabled in this version of Isaac Lab. Use :ref:`ovphysx-backend`
+   for standalone PhysX simulation.
 
 
 Scene configuration
@@ -70,24 +55,6 @@ slower for large scenes.
 
 Runtime: Isaac Sim and Kit
 --------------------------
-
-Launch
-^^^^^^
-
-``PhysxCfg`` names its launcher through the ``launcher_type`` class attribute,
-which is ``isaaclab_isaacsim.app:KitLauncher``.
-:func:`~isaaclab.app.launch_simulation` scans the resolved configuration,
-collects the launchers that the physics and renderer configurations name, and
-starts them. Kit starts first. Scripts do not construct the launcher
-themselves.
-
-:class:`~isaaclab_isaacsim.app.KitLauncher` creates the Isaac Sim
-``SimulationApp``. Unless ``--experience`` is passed, it selects an Isaac Lab
-experience file from the repository ``apps/`` directory based on the camera-rendering setting, for example
-``isaaclab.python.headless.kit`` or ``isaaclab.python.headless.rendering.kit``. After
-startup it publishes Isaac Lab settings such as ``/isaaclab/has_gui`` that the
-simulation context and renderers read. The launcher's environment variables
-and arguments are documented in :mod:`isaaclab_isaacsim.app`.
 
 Stage
 ^^^^^
