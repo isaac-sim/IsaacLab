@@ -45,6 +45,15 @@ if TYPE_CHECKING:
 _SEAL_GAP = 0.006
 _BREAK_DISTANCE = 0.025
 _PAD_FORCE_LIMIT = 4.0
+# Single-cup values in Newton's set_stiffness_damping order at the default force limit.
+# fmt: off
+_PAD_GAINS = (
+    120.0, 0.6, _PAD_FORCE_LIMIT,  # normal
+    50.0, 0.4, 50.0, 0.4, _PAD_FORCE_LIMIT,  # shear
+    0.001, 0.00003, 0.001, 0.00003, 0.15,  # peel
+    0.0005, 0.00002, 0.08,  # torsion
+)
+# fmt: on
 # Rotation that turns a cup's +Z grip axis onto an Isaac Sim attachment joint's forward axis.
 _FORWARD_AXIS_ROTATION = {
     "X": Gf.Matrix4d().SetRotate(Gf.Rotation(Gf.Vec3d(0.0, 1.0, 0.0), 90.0)),
@@ -515,29 +524,12 @@ class SurfaceGripper(BaseSurfaceGripper):
         # At the default 4 N limit they keep the 30 g / 40 mm parcel stable at 120 Hz; the 200 g parcel's static
         # deflection is about 4 mm (m*g / (4*120 N/m)). Other force limits scale the stiffness and damping. The
         # upstream damper still uses each actual body's mass and inertia every step.
-        share = 1.0 / len(cups)
-        gain = (self.cfg.pad_force_limit / _PAD_FORCE_LIMIT) * share
+        gain = self.cfg.pad_force_limit / (_PAD_FORCE_LIMIT * len(cups))
+        pad_gains = tuple(value * gain for value in _PAD_GAINS)
         builder = SurfaceGripperBuilder()
         for world, bodies in enumerate(tool_bodies):
             gripper = NewtonSurfaceGripper(bodies[0], wp.transform_identity(), world=world)
-            gripper.set_stiffness_damping(
-                120.0 * gain,
-                0.6 * gain,
-                self.cfg.pad_force_limit * share,
-                50.0 * gain,
-                0.4 * gain,
-                50.0 * gain,
-                0.4 * gain,
-                self.cfg.pad_force_limit * share,
-                0.001 * gain,
-                0.00003 * gain,
-                0.001 * gain,
-                0.00003 * gain,
-                0.15 * share,
-                0.0005 * gain,
-                0.00002 * gain,
-                0.08 * share,
-            )
+            gripper.set_stiffness_damping(*pad_gains)
             for pad in pads:
                 gripper.add_pad(pad, self.cfg.pad_radius, 0.0)
             builder.add_gripper(gripper)

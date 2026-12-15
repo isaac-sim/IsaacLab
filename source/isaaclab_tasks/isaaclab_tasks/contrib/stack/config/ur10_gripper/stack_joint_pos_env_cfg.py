@@ -29,18 +29,6 @@ from isaaclab_assets.robots.universal_robots import (  # isort: skip
 from isaaclab.markers.config import FRAME_MARKER_CFG  # isort: skip
 
 
-def _cube_spawn_cfg(color: tuple[float, float, float], rigid_props: list[PhysxRigidBodyCfg]) -> sim_utils.CuboidCfg:
-    """Return the spawn config of a 4.7 cm, 20 g stacking cube."""
-    return sim_utils.CuboidCfg(
-        size=(0.047, 0.047, 0.047),
-        rigid_props=rigid_props,
-        mass_props=sim_utils.MassCfg(mass=0.02),
-        collision_props=sim_utils.UsdPhysicsCollisionCfg(),
-        physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=0.8, dynamic_friction=1.0),
-        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=color),
-    )
-
-
 @configclass
 class EventCfgLongSuction:
     """Configuration for events."""
@@ -119,20 +107,28 @@ class UR10CubeStackEnvCfg(StackEnvCfg):
 
         # Set each stacking cube deterministically. The cubes are plain boxes rather than the block USDs, whose
         # bounding-cube colliders Newton fits as a rotated box, so a block rests tilted and cannot be stacked.
+        cube = sim_utils.CuboidCfg(
+            size=(0.047, 0.047, 0.047),
+            rigid_props=self.cube_properties,
+            mass_props=sim_utils.MassCfg(mass=0.02),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+            physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=0.8, dynamic_friction=1.0),
+            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 0.0, 1.0)),
+        )
         self.scene.cube_1 = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/Cube_1",
             init_state=RigidObjectCfg.InitialStateCfg(pos=[0.4, 0.0, 0.0203], rot=[0, 0, 0, 1]),
-            spawn=_cube_spawn_cfg((0.0, 0.0, 1.0), self.cube_properties),
+            spawn=cube,
         )
         self.scene.cube_2 = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/Cube_2",
             init_state=RigidObjectCfg.InitialStateCfg(pos=[0.55, 0.05, 0.0203], rot=[0, 0, 0, 1]),
-            spawn=_cube_spawn_cfg((1.0, 0.0, 0.0), self.cube_properties),
+            spawn=replace(cube, visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.0, 0.0))),
         )
         self.scene.cube_3 = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/Cube_3",
             init_state=RigidObjectCfg.InitialStateCfg(pos=[0.60, -0.1, 0.0203], rot=[0, 0, 0, 1]),
-            spawn=_cube_spawn_cfg((0.0, 1.0, 0.0), self.cube_properties),
+            spawn=replace(cube, visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 1.0, 0.0))),
         )
 
         self.decimation = 5
