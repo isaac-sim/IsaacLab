@@ -8,7 +8,7 @@
 import numpy as np
 import pytest
 import warp as wp
-from isaaclab_visualizers.newton.newton_overlay_meshes import (
+from isaaclab_visualizers.overlay_meshes import (
     DEFAULT_COLOR,
     OverlayMeshPublisher,
     build_segment_meshes,

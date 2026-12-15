@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Draw Newton's line and arrow overlays in the OVRTX view as thin meshes.
+"""Draw line and arrow overlays in an OVRTX scene as thin meshes.
 
 Newton's viewer builds its debug overlays (joints, contacts, springs, centers of mass, inertia boxes) from
 :meth:`log_lines` and :meth:`log_arrows` calls that only the OpenGL viewer draws. :class:`OverlayMeshPublisher`
