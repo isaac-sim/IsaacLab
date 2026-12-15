@@ -106,7 +106,7 @@ GALBOT_ONE_CHARLIE_CFG = ArticulationCfg(
 # turning a straight end-effector command into lateral drift.
 GALBOT_ONE_CHARLIE_HIGH_PD_CFG = replace(
     GALBOT_ONE_CHARLIE_CFG,
-    soft_joint_pos_limit_factor=0.98,
+    soft_joint_pos_limit_factor=0.99,
     actuators={
         **GALBOT_ONE_CHARLIE_CFG.actuators,
         "left_arm": replace(GALBOT_ONE_CHARLIE_CFG.actuators["left_arm"], stiffness=20000.0, damping=1000.0),
