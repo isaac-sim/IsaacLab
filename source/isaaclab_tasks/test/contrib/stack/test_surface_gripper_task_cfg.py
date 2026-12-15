@@ -22,10 +22,11 @@ _NEWTON_SURFACE_GRIPPER_TASKS = [
 
 
 @pytest.mark.parametrize("task_name", _SURFACE_GRIPPER_TASKS)
-def test_surface_gripper_tasks_default_to_cpu(task_name: str) -> None:
-    """Surface-gripper tasks select their only supported simulation device and reject a GPU override."""
+def test_surface_gripper_tasks_require_cpu_and_scene_queries(task_name: str) -> None:
+    """Suction tasks enable attachment queries without a Kit GUI and reject unsupported GPU simulation."""
     env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
 
+    assert env_cfg.sim.enable_scene_query_support
     assert env_cfg.sim.device == "cpu"
     validate(env_cfg)
 
