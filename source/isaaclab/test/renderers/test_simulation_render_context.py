@@ -304,7 +304,6 @@ class _CpuCamera(Camera):
         self._is_visualizing = False
         self._renderer = renderer
         self._render_data = SimpleNamespace(name=name, pose=None)
-        self._capture_pose_version = 0
         self._tensor_processors = []
         self._data = CameraData.allocate([], 1, 1, 2, "cpu", {})
         self._data.create_buffers(2, "cpu")
