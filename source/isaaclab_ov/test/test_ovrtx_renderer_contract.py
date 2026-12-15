@@ -1010,9 +1010,7 @@ def _author_lidar_scan(
     prim.CreateAttribute("omni:sensor:LidarWpm:validStartAzimuthDeg", Sdf.ValueTypeNames.Float).Set(
         valid_start_azimuth_deg
     )
-    prim.CreateAttribute("omni:sensor:LidarWpm:validEndAzimuthDeg", Sdf.ValueTypeNames.Float).Set(
-        valid_end_azimuth_deg
-    )
+    prim.CreateAttribute("omni:sensor:LidarWpm:validEndAzimuthDeg", Sdf.ValueTypeNames.Float).Set(valid_end_azimuth_deg)
     prim.CreateAttribute("omni:sensor:LidarWpm:rotPatternFiringResDeg", Sdf.ValueTypeNames.Float).Set(
         rot_pattern_firing_res_deg
     )
