@@ -3,6 +3,20 @@ Changelog
 
 .. towncrier release notes start
 
+4.2.6 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the Newton visualizer's RTX view showing a frozen frame in scripts that never call
+  :meth:`~isaaclab.scene.InteractiveScene.update`. The window now renders its own OVRTX viewer camera for each
+  presented frame; scene sensors keep the scene's cadence.
+* Fixed scene-camera views freezing in loops that render without stepping physics, such as
+  ``examples/demos/microduck_warehouse.py``. The view cached its image by physics step, which such loops never
+  advance.
+
+
 4.2.5 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~
 

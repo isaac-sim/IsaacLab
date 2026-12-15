@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+52.1.2 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.envs.mdp.randomize_rigid_body_inertia` modifying its cached default inertia when called
+  for all environments and bodies, which made repeated randomizations accumulate instead of starting from the defaults.
+
+
 52.1.1 (2026-12-14)
 ~~~~~~~~~~~~~~~~~~~
 

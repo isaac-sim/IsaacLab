@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+33.0.3 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Enabled PhysX scene queries for Galbot and UR10 suction stacking tasks so cups can attach without the Kit GUI.
+
+
 33.0.2 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 
