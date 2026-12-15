@@ -167,6 +167,7 @@ class OVRTXLidar(SensorBase):
     """
 
     cfg: OVRTXLidarCfg
+    _requires_host_step = True
 
     def __init__(self, cfg: OVRTXLidarCfg, sim: SimulationContext):
         """Spawn the lidar prims and register the shared renderer.
@@ -214,12 +215,14 @@ class OVRTXLidar(SensorBase):
         return self._data
 
     def update(self, dt: float, force_recompute: bool = False):
-        """Advance the sensor clock.
+        """Sample the shared engine after a physics tick and advance this lidar's publication clock.
 
         Args:
             dt: Time elapsed since the previous sensor update, in seconds.
             force_recompute: When True, publish the newest scan even if the sampling period has not expired.
         """
+        if self._is_initialized and dt > 0.0:
+            self._renderer.sample_lidars()
         self._force_capture = force_recompute
         try:
             if force_recompute and self._is_initialized:

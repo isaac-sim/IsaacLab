@@ -1082,21 +1082,17 @@ class OVRTXRenderer(BaseRenderer):
 
         self.scene.next_camera_id += 1
         self._lidars.append(render_data)
-        if not self.backend.render_products and not self.backend.lidars:
-            # An idle engine starts counting time when its first sensor registers.
+        if not self.backend.lidars:
             self.backend.rendered_step = self._sim.get_physics_step_count()
         self.backend.lidars[render_data] = self
         render_data.resources.callback(self.backend.lidars.pop, render_data, None)
-        from isaaclab.physics import PhysicsEvent
-
-        handle = self._sim.backend_manager.register_callback(
-            self._sample_lidars, PhysicsEvent.AFTER_STEP, owner=render_data
-        )
-        render_data.resources.callback(handle.deregister)
         return render_data
 
-    def _sample_lidars(self, physics_step_count: int) -> None:
-        """Sample the scene at a physics boundary, once for every lidar sharing the native engine."""
+    def sample_lidars(self) -> None:
+        """Sample all lidars sharing this engine once per physics tick, regardless of update order."""
+        if self._warp_device.is_capturing:
+            raise RuntimeError("Lidar updates must run outside CUDA graph capture, once per physics tick.")
+        physics_step_count = self._sim.get_physics_step_count()
         if physics_step_count > self.backend.rendered_step:
             self._sim.render_context.update_scene_state(physics_step_count)
             self._render_with_retry(())
@@ -2190,6 +2186,8 @@ class OVRTXRenderer(BaseRenderer):
         A failed step has already spent its simulated time, so the retry steps by zero, and the lidars on the engine
         keep their previous scans for that step.
         """
+        if self.backend.lidars and self._sim.get_physics_step_count() > self.backend.rendered_step + 1:
+            raise RuntimeError("Lidar sampling missed a physics tick. Call scene.update(dt) after every sim.step().")
         # TODO: Remove the split search once OVRTX renders a tiled image of any size.
         # After _MAX_SMALLER_LAYOUTS smaller layouts, the plan halves no sensor, so the loop ends.
         for num_smaller_layouts in itertools.count():

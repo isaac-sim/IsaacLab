@@ -216,8 +216,6 @@ def _simulation_registry(monkeypatch):
             backend=None,
             _clone_recipes=[],
             apply_collision_filter=lambda plan, groups: None,
-            register_callback=MagicMock(),
-            has_callbacks=lambda event: False,
         ),
         clone_contexts={},
         stage=Usd.Stage.CreateInMemory(),
@@ -620,7 +618,8 @@ def test_first_sensor_after_idle_starts_at_registration_step(monkeypatch, first_
     assert renderer.backend.rendered_step == 5
     # Registering another sensor later must preserve the existing sensor's unspent physics time.
     submissions = native.step_async.call_count
-    sim._physics_step_count += 3
+    ticks = 3 if first_sensor == "camera" else 1
+    sim._physics_step_count += ticks
     if first_sensor == "camera":
         path_other = "/Render/OtherCamera"
         renderer.create_render_data(spec, data_path=path_other)
@@ -638,9 +637,13 @@ def test_first_sensor_after_idle_starts_at_registration_step(monkeypatch, first_
     if first_sensor == "camera":
         renderer.render(path)
     else:
-        renderer._sample_lidars(sim.get_physics_step_count())
+        renderer.sample_lidars()
         renderer.render_lidar(lidar, output, env_mask=lidar.all_envs)
-    _assert_stepped(native, {product, other_product}, 3 * _PHYSICS_DT)
+    _assert_stepped(native, {product, other_product}, ticks * _PHYSICS_DT)
+    if first_sensor == "lidar":
+        sim._physics_step_count += 2
+        with pytest.raises(RuntimeError, match="missed a physics tick"):
+            renderer.sample_lidars()
 
 
 def test_step_claims_elapsed_time_once_submitted(monkeypatch):

@@ -16,7 +16,6 @@ import torch
 import warp as wp
 
 from isaaclab.actuators import ActuatorBase
-from isaaclab.physics import PhysicsEvent
 from isaaclab.scene import InteractiveScene
 from isaaclab.sensors import BaseContactSensor, BaseJointWrenchSensor, Camera, SensorBase
 from isaaclab.sensors.ray_caster import BaseRayCaster, BaseRayCasterCamera
@@ -337,11 +336,11 @@ class InteractiveSceneData:
 
     @property
     def physics_capturable(self) -> bool:
-        """Whether a CUDA graph can capture :meth:`simulate`: the backend captures its step and every actuator."""
+        """Whether physics, actuators and sensor updates can run inside the same CUDA graph."""
         return (
             self.sim.backend_manager.supports_step_capture()
             and self.actuators_capturable
-            and not self.sim.backend_manager.has_callbacks(PhysicsEvent.AFTER_STEP)
+            and not any(sensor._requires_host_step for sensor in self._sensors.values())
         )
 
     def capture(

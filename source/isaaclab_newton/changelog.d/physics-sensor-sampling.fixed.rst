@@ -1,2 +1,2 @@
-* Preserved intermediate sensor samples during native decimation by replaying physics one tick at a time when
-  host sampling callbacks were registered.
+* Left decimation to the environment when a sensor needed a host update between physics ticks, preserving
+  intermediate samples while retaining Newton's per-tick graphs.

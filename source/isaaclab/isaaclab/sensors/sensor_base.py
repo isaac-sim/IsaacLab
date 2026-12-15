@@ -54,6 +54,9 @@ class SensorBase(ABC):
     they must not repeat reset-readiness checks or introduce class-level reset policies.
     """
 
+    _requires_host_step = False
+    """Whether update must run on the host between consecutive physics ticks."""
+
     def __init__(self, cfg: SensorBaseCfg, sim: SimulationContext):
         """Initialize the sensor class.
 

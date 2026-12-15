@@ -213,17 +213,6 @@ class NewtonManager(PhysicsManager):
         steps = self.after_replay(1)
         return 0 if self.backend.device.is_capturing else steps
 
-    def step_with_callback(self, after_step: Callable[[int], None]) -> None:
-        """Replay one physics tick at a time so host sensors observe every intermediate state."""
-        decimation = self.backend.decimation
-        steps = decimation if self.backend.handles_decimation() else 1
-        try:
-            self.backend.set_decimation(1)
-            for _ in range(steps):
-                after_step(self.step())
-        finally:
-            self.backend.set_decimation(decimation)
-
     def after_replay(self, num_steps: int) -> int:
         """Publish that the bodies moved, and return the physics steps of the decimation loops the calls ran."""
         self._mark_transforms_changed()
@@ -492,7 +481,7 @@ class NewtonManager(PhysicsManager):
             self.backend = sim.get_or_create_backend(cfg, builder=builder, dt=self.get_physics_dt())
             self.backend.model.set_gravity(sim.cfg.gravity)
 
-        self.backend.decimation = self._decimation
+        self.set_decimation(self._decimation)
         if clone is not None:
             self.backend.particle_ranges = clone.particle_ranges
         self._scene_data_backend.initialize_geometry(
@@ -772,11 +761,13 @@ class NewtonManager(PhysicsManager):
         """
         self._decimation = max(1, decimation)
         if self.backend is not None:
-            self.backend.set_decimation(self._decimation)
+            scene = self._sim.get_scene_data_provider().get_interactive_scene()
+            host_step = scene is not None and any(sensor._requires_host_step for sensor in scene.sensors.values())
+            self.backend.set_decimation(1 if host_step else self._decimation)
 
     def handles_decimation(self) -> bool:
         """Whether :meth:`step` executes the full decimation loop; see :meth:`NewtonBackend.handles_decimation`."""
-        return self.backend.handles_decimation()
+        return self.backend.decimation == self._decimation and self.backend.handles_decimation()
 
     def handle_actions(self, actions: ActionManager, scene: InteractiveScene) -> bool:
         """Run the environment's actions and asset writes as pre-actuator callbacks of every physics step.

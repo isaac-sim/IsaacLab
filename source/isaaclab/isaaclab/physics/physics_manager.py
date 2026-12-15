@@ -58,13 +58,6 @@ class PhysicsEvent(Enum):
     STOP = "stop"
     """Simulation is stopping."""
 
-    AFTER_STEP = "after_step"
-    """A physics tick completed and its time and scene state are available on the host.
-
-    The payload is the physics step count. Accumulating sensors sample here independently of data reads.
-    These callbacks require a host boundary between physics ticks and cannot run inside an outer CUDA graph.
-    """
-
 
 class CallbackHandle:
     """Handle for a registered callback, allowing deregistration."""
@@ -497,11 +490,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
     def _note_owner_freed(self, _owner_ref: weakref.ref) -> None:
         self._owners_freed = True
 
-    def has_callbacks(self, event: PhysicsEvent) -> bool:
-        """Whether live consumers require an event."""
-        self.end_freed_owners()
-        return any(ev == event for ev, *_ in self._callbacks.values())
-
     def dispatch_event(self, event: PhysicsEvent, payload: Any = None) -> None:
         """Dispatch an event to all registered callbacks.
 
@@ -612,14 +600,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
     def get_scene_data_backend(self) -> SceneDataBackend:
         """Return the SceneDataBackend for the SceneDataProvider."""
         pass
-
-    def step_with_callback(self, after_step: Callable[[int], None]) -> None:
-        """Step physics, calling ``after_step`` with each completed tick count before the next tick.
-
-        Backends that fold decimation into one step must split that work when host consumers need intermediate
-        states. The default backend integrates one tick per call.
-        """
-        after_step(self.step())
 
     @abstractmethod
     def step(self) -> int:

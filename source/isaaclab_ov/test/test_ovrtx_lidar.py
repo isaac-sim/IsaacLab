@@ -351,7 +351,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment(lazy):
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
 @pytest.mark.parametrize(("lazy", "asynchronous"), [(True, False), (False, True)], ids=["lazy-sync", "eager-async"])
 def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monkeypatch, lazy, asynchronous):
-    """Physics samples a shared engine before reads; reads and eager publication do not add native steps."""
+    """Sensor updates sample a shared engine once per tick; subsequent reads add no native steps."""
     import ovrtx
     from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_ov.renderers import OVRTXRendererCfg
@@ -413,7 +413,9 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
         advances = (1, 3, 1)
         for count, order in zip(advances, orders):
             for _ in range(count):
-                sim.step()
+                before_step = len(steps)
+                sim.step(render=False)
+                assert len(steps) == before_step
                 scene.update(dt)
             before_read = len(steps)
             assert len([delta for delta, _ in steps if delta > 0.0]) == sim.get_physics_step_count()
@@ -434,7 +436,11 @@ def test_camera_and_lidars_on_one_engine_advance_its_clock_by_physics_time(monke
             lidar._renderer.cleanup_lidar(lidar._render_data)
         before_cleanup = len(steps)
         sim.step(render=False)
+        camera.update(dt)
         assert len(steps) == before_cleanup
+        camera.data
+        assert steps[-1][0] == pytest.approx(dt)
+        assert steps[-1][1] == set(camera._renderer._camera_render_data[camera._render_data].render_product_paths)
 
 
 @pytest.mark.integration

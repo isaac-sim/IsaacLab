@@ -597,23 +597,10 @@ class SimulationContext:
         # Block while the GUI timeline is paused so the entire training loop freezes.
         # See: https://github.com/isaac-sim/IsaacLab/issues/4279
         self._wait_while_paused()
-        if self.backend_manager.has_callbacks(PhysicsEvent.AFTER_STEP):
-            if wp.get_device(self.device).is_capturing:
-                raise RuntimeError("Physics-step sensor sampling requires a host boundary between physics ticks.")
-            self.backend_manager.step_with_callback(self._after_physics_step)
-        else:
-            self._physics_step_count += self.backend_manager.step()
-            self.backend_manager.check_step()
+        self._physics_step_count += self.backend_manager.step()
+        self.backend_manager.check_step()
         if render and self.is_rendering:
             self.render()
-
-    def _after_physics_step(self, steps: int) -> None:
-        if steps > 1:
-            raise RuntimeError("The physics backend skipped intermediate sensor samples during decimation.")
-        self._physics_step_count += steps
-        self.backend_manager.check_step()
-        if steps:
-            self.backend_manager.dispatch_event(PhysicsEvent.AFTER_STEP, self._physics_step_count)
 
     def _wait_while_paused(self) -> None:
         """Block while the timeline or a visualizer is paused, keeping the visualizers responsive."""
@@ -638,8 +625,6 @@ class SimulationContext:
         Args:
             num_steps: Calls of :meth:`step` that the graph recorded.
         """
-        if self.backend_manager.has_callbacks(PhysicsEvent.AFTER_STEP):
-            raise RuntimeError("Replay must preserve a host boundary for each physics-step sensor sample.")
         self._wait_while_paused()
         self._physics_step_count += self.backend_manager.after_replay(num_steps)
         self.backend_manager.check_step()

@@ -50,8 +50,9 @@ The default renderer configuration sets ``motion_bvh="auto"``. If you supply an 
 Read the point cloud
 --------------------
 
-In a standalone simulation loop, advance physics and the scene's sensor clocks before reading
-the measurement. Reading ``data`` captures the scan when it is due.
+In a standalone simulation loop, call ``scene.update(dt)`` after every physics step, even if
+you read the point cloud less often. For a sensor outside a scene, call ``lidar.update(dt)``
+instead. Reading ``data`` publishes the latest completed scan when it is due.
 :ref:`Sampling and the frame rate <lidar-sampling>` covers ``update_period`` and ``frame_rate``.
 
 .. code-block:: python
@@ -96,8 +97,8 @@ These are separate schedules using the same physics time reference.
 once that much simulated time has elapsed since the previous sample. Reading ``data`` fills the
 buffer when the sensor is due. A read that is not due keeps the previous cloud. Set it to how
 often the task reads the cloud. It does not suppress the intermediate scene samples needed by a sweep.
-Calling ``sensor.update(dt)`` advances the publication clock. Reading ``sensor.data`` does not advance
-the simulation or force an early publication.
+Calling ``sensor.update(dt)`` samples the current scene and advances the publication clock.
+Reading ``sensor.data`` does not advance the simulation or force an early publication.
 
 ``frame_rate`` is a ``(numerator, denominator)`` pair in hertz.
 ``numerator / denominator`` is the number of scans per second. The default
