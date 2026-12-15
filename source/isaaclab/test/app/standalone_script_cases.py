@@ -229,7 +229,6 @@ OVERRIDES = {
         visualizers=(None, "newton"),
     ),
     "examples/sharpa_rj45.py": ScriptOverride(
-        args=("--max_steps", "1800"),
         startup_timeout=600.0,
         fixed_physics_backend="newton_coupler",
         visualizers=(None, "newton"),
