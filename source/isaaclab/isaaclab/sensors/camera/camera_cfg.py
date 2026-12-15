@@ -36,15 +36,16 @@ class ExposureCfg:
     """Camera exposure.
 
     OVRTX applies the exposure authored on the camera prim to every color output of the camera. Newton renderers
-    ignore it: they scale scene-authored dome and distant lights by RTX's default exposure (1/1250), or not at all with
-    ``"neutral"``, and never scale their own fallback light. Color cameras sharing a Newton renderer need one mode.
+    scale scene-authored dome and distant lights by RTX's default exposure (1/1250), or not at all when the camera
+    prim has neutral exposure, and read no other authored exposure. They never scale their own fallback light. Color
+    cameras sharing a Newton renderer need one exposure.
     """
 
     mode: Literal["default", "neutral"] = "default"
     """Exposure behavior. Defaults to ``"default"``.
 
     - ``"default"``: keep the exposure authored on the camera prim, or the renderer's own default. Newton renderers
-      apply RTX's default exposure to scene-authored lights.
+      apply RTX's default exposure to scene-authored lights unless the prim is already neutral.
     - ``"neutral"``: disable automatic exposure and author unit exposure on the camera prims, so color outputs keep
       the scene's linear radiance. Image processors that apply their own exposure, such as PPISP, require it.
     """

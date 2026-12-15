@@ -67,6 +67,9 @@ def _render_center_pixels(
             scene_cfg.depth_camera = scene_cfg.camera.replace(
                 prim_path="{ENV_REGEX_NS}/DepthCamera", data_types=["depth"], exposure=ExposureCfg(mode="neutral")
             )
+        else:
+            # A default-mode camera on the neutral camera's prim renders neutral, as on OVRTX and as PPISP checks.
+            scene_cfg.default_mode_camera = scene_cfg.camera.replace(spawn=None, exposure=ExposureCfg())
         if lighting != "authored":
             scene_cfg.sun = None
             scene_cfg.dome = (
@@ -76,7 +79,7 @@ def _render_center_pixels(
             )
         scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
-        camera = scene["camera"]
+        camera = scene["camera" if exposure != "neutral" else "default_mode_camera"]
         camera.update(cfg.dt, force_recompute=True)
         return camera.data.output["rgb"].torch.cpu().numpy()[:, 8, 8, :].copy()
 

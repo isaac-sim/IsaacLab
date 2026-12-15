@@ -20,7 +20,7 @@ import warp as wp
 from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataFormat
-from isaaclab.sensors.camera.camera_exposure import DEFAULT_EXPOSURE
+from isaaclab.sensors.camera.camera_exposure import DEFAULT_EXPOSURE, has_neutral_exposure
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp.warp_math import replace_background_depth_wp
@@ -368,7 +368,10 @@ class NewtonWarpRenderer(BaseRenderer):
         render_data.render_config = dataclasses.replace(self.newton_sensor.default_render_config, max_distance=far_clip)
         # Exposure only scales lit colour outputs, so cameras without them don't constrain the shared lights.
         if self._scene_lighting is not None and any(t in spec.cfg.data_types for t in ("rgb", "rgba", "rgb_hdr")):
-            self._set_scene_lights(1.0 if spec.cfg.exposure.mode == "neutral" else DEFAULT_EXPOSURE)
+            # As on OVRTX, the camera prim decides: a sensor sharing a neutral prim renders neutral whatever its mode.
+            stage = self._sim.stage
+            neutral = all(has_neutral_exposure(stage.GetPrimAtPath(path)) for path in spec.camera_prim_paths)
+            self._set_scene_lights(1.0 if neutral else DEFAULT_EXPOSURE)
         self._camera_render_data[data_path] = render_data
 
     def _set_scene_lights(self, exposure: float) -> None:
@@ -380,8 +383,9 @@ class NewtonWarpRenderer(BaseRenderer):
             if exposure != self._light_exposure:
                 modes = {1.0: "neutral", DEFAULT_EXPOSURE: "default"}
                 raise ValueError(
-                    f"Newton cameras sharing a renderer must use one ExposureCfg.mode: got {modes[exposure]!r} after"
-                    f" {modes[self._light_exposure]!r}. Use one mode, or give the cameras different renderer configs."
+                    f"Newton cameras sharing a renderer must share one exposure: got {modes[exposure]!r} after"
+                    f" {modes[self._light_exposure]!r}. Use one ExposureCfg.mode, or give the cameras different"
+                    " renderer configs."
                 )
             return
         self._light_exposure = exposure
