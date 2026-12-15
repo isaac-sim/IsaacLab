@@ -188,3 +188,32 @@ def test_remove_camera_configs_keeps_selected_sensors_but_drops_their_observatio
     for name in ("robot_pov_cam", "left_wrist_cam", "right_wrist_cam"):
         assert not hasattr(cfg.observations.policy, name)
     assert hasattr(cfg.observations.policy, "robot_joint_pos")
+
+
+@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
+def test_ovxr_recording_keeps_task_cameras_except_ovrtx_ones_on_a_cpu_device(device, caplog):
+    """Recorded demonstrations keep camera observations; a CPU device drops only the OVRTX cameras, with a warning."""
+    import logging
+
+    from isaaclab_newton.renderers import NewtonWarpRendererCfg
+    from isaaclab_teleop.entrypoints._ovxr_launch import prepare_ovxr_launch
+
+    import isaaclab_tasks  # noqa: F401
+    from isaaclab_tasks.utils import parse_env_cfg
+
+    cfg = parse_env_cfg(
+        "IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", device=device, num_envs=1, overrides=["presets=rgb"]
+    )
+    # The task's cameras render with OVRTX; this one renders on a CPU device as well.
+    cfg.scene.right_wrist_cam.renderer_cfg = NewtonWarpRendererCfg()
+    with caplog.at_level(logging.WARNING):
+        prepare_ovxr_launch(cfg, 1, keep=("robot_pov_cam",), recording_device=device)
+
+    # The panel camera stays for the OVXR renderer, without an observation.
+    assert hasattr(cfg.scene, "robot_pov_cam") and not hasattr(cfg.observations.policy, "robot_pov_cam")
+    assert hasattr(cfg.scene, "right_wrist_cam") and hasattr(cfg.observations.policy, "right_wrist_cam")
+    on_cuda = device.startswith("cuda")
+    assert hasattr(cfg.scene, "left_wrist_cam") is on_cuda
+    assert hasattr(cfg.observations.policy, "left_wrist_cam") is on_cuda
+    assert ("left_wrist_cam" in caplog.text) is not on_cuda
+    assert hasattr(cfg.observations.policy, "robot_joint_pos")

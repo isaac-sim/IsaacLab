@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -18,17 +19,29 @@ if TYPE_CHECKING:
     from ..ovxr_cfg import OvLibrariesXrCameraFeedCfg
     from ..ovxr_renderer import OvxrRendererCfg
 
+logger = logging.getLogger(__name__)
 
-def prepare_ovxr_launch(env_cfg: Any, num_envs: int, *, keep: tuple[str, ...] = ()) -> Any:
-    """Check an OVXR launch before runtime startup and remove the task's camera sensors.
+
+def prepare_ovxr_launch(
+    env_cfg: Any, num_envs: int, *, keep: tuple[str, ...] = (), recording_device: str | None = None
+) -> Any:
+    """Check an OVXR launch before runtime startup and remove the camera sensors the session does not use.
+
+    Live teleoperation and replay need no camera observations, so every task camera other than
+    ``keep`` is removed. A recording launch keeps the task's cameras and their observation terms, so
+    the recorded demonstrations include camera data, except cameras that render with OVRTX on a
+    non-CUDA simulation device: OVRTX cameras need a CUDA device, so those are removed with a
+    warning. Cameras in ``keep`` render as OVXR panels and never feed observations.
 
     Args:
         env_cfg: Resolved environment configuration.
         num_envs: Requested number of environments.
         keep: Camera sensor names to retain for the OVXR camera panels.
+        recording_device: Simulation device of a recording launch, such as ``"cuda:0"``. Defaults to
+            None, which removes every camera other than ``keep``.
 
     Returns:
-        The configuration without camera sensors other than ``keep``.
+        The configuration without the removed camera sensors.
 
     Raises:
         ValueError: If ``num_envs`` is not 1.
@@ -45,7 +58,29 @@ def prepare_ovxr_launch(env_cfg: Any, num_envs: int, *, keep: tuple[str, ...] = 
         for backend in (viewer.backend if isinstance(viewer.backend, list) else [viewer.backend])
     ]
     reject_ovxr_runtime_conflicts(backends, ())
-    return remove_camera_configs(env_cfg, keep=keep)
+    if recording_device is None:
+        return remove_camera_configs(env_cfg, keep=keep)
+
+    from isaaclab.sensors import CameraCfg
+
+    unsupported = []
+    if not recording_device.startswith("cuda"):
+        for name in dir(env_cfg.scene):
+            camera = getattr(env_cfg.scene, name)
+            if (
+                name not in keep
+                and isinstance(camera, CameraCfg)
+                and getattr(camera.renderer_cfg, "renderer_type", None) == "ovrtx"
+            ):
+                unsupported.append(name)
+    if unsupported:
+        logger.warning(
+            "OVRTX cameras need a CUDA simulation device, so --device %s records without %s. Record with"
+            " --device cuda:0 to include them.",
+            recording_device,
+            ", ".join(unsupported),
+        )
+    return remove_camera_configs(env_cfg, keep=keep, cameras=(*unsupported, *keep))
 
 
 def add_ovxr_presentation_args(parser: argparse.ArgumentParser) -> None:

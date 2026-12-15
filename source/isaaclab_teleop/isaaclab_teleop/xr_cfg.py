@@ -99,10 +99,11 @@ class XrCfg:
     """
 
 
+from collections.abc import Sequence
 from typing import Any
 
 
-def remove_camera_configs(env_cfg: Any, *, keep: tuple[str, ...] = ()) -> Any:
+def remove_camera_configs(env_cfg: Any, *, keep: tuple[str, ...] = (), cameras: Sequence[str] | None = None) -> Any:
     """Removes cameras from environments when using XR devices.
 
     Having additional cameras cause operation performance issues. This function scans the environment
@@ -114,6 +115,8 @@ def remove_camera_configs(env_cfg: Any, *, keep: tuple[str, ...] = ()) -> Any:
         keep: Camera attribute names to retain for the OVXR renderer.
             Observation terms are removed for retained cameras as well, so the
             application loop never requests a second camera render.
+        cameras: Camera attribute names to process. Defaults to None, which processes every camera
+            in the scene; cameras not listed keep their sensors and observation terms.
 
     Returns:
         The modified environment configuration with cameras removed.
@@ -127,8 +130,8 @@ def remove_camera_configs(env_cfg: Any, *, keep: tuple[str, ...] = ()) -> Any:
     from isaaclab.managers import SceneEntityCfg
     from isaaclab.sensors import CameraCfg
 
-    for attr_name in dir(env_cfg.scene):
-        attr = getattr(env_cfg.scene, attr_name)
+    for attr_name in dir(env_cfg.scene) if cameras is None else cameras:
+        attr = getattr(env_cfg.scene, attr_name, None)
         if isinstance(attr, CameraCfg):
             if attr_name not in keep:
                 delattr(env_cfg.scene, attr_name)

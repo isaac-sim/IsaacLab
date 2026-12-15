@@ -227,13 +227,46 @@ def test_recording_ovxr_checks_launch_before_preparing_and_owns_context_cleanup(
 
 
 @pytest.mark.parametrize(
+    ("flags", "recording_device"),
+    [(["--device", "cpu"], "cpu"), (["--device", "cpu", "--disable_external_cameras"], None)],
+)
+def test_recording_ovxr_camera_decision_uses_the_requested_device(monkeypatch, tmp_path, flags, recording_device):
+    """``--device`` reaches the OVXR camera decision before the launch applies it to the simulation config.
+
+    ``--disable_external_cameras`` records without cameras, as a live session runs.
+    """
+    from isaaclab_teleop.entrypoints import record_demos
+
+    monkeypatch.setattr(sys, "argv", ["record_demos.py"])
+    monkeypatch.setattr(record_demos, "args_cli", None, raising=False)
+    record_demos._parse_args([
+        "--task", "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0", "--physics", "ovphysx", "--ovxr",
+        "--dataset_file", str(tmp_path / "stack.hdf5"), *flags,
+    ])  # fmt: skip
+    received = []
+
+    class Prepared(RuntimeError):
+        pass
+
+    def prepare(_cfg, _num_envs, *, keep=(), recording_device=None):
+        received.append(recording_device)
+        raise Prepared
+
+    monkeypatch.setattr(record_demos, "prepare_ovxr_launch", prepare)
+    with pytest.raises(Prepared):
+        record_demos.main()
+    assert received == [recording_device]
+
+
+@pytest.mark.parametrize(
     "task", ["IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", "IsaacContrib-PickPlace-GR1T2-Abs"]
 )
 @pytest.mark.parametrize("pip_camera", [False, True])
 def test_recording_ovxr_presentation_options_reach_session_construction(monkeypatch, tmp_path, task, pip_camera):
-    """The recorder passes the live agent's PiP, mirror and GPU options to the OVXR session, keeping only PiP cameras.
+    """The recorder passes the live agent's PiP, mirror and GPU options to the OVXR session and keeps the task camera.
 
-    The GPU selection reaches the one renderer configuration shared by the stereo session and its PiP camera.
+    On the task's CUDA device the camera stays for the recorded observations; as a PiP panel it feeds none. The GPU
+    selection reaches the one renderer configuration shared by the stereo session and its PiP camera.
     """
     import contextlib
 
@@ -276,7 +309,9 @@ def test_recording_ovxr_presentation_options_reach_session_construction(monkeypa
         record_demos.main()
 
     [cfg] = launched
-    assert (getattr(cfg.scene, "robot_pov_cam", None) is not None) is pip_camera
+    assert getattr(cfg.scene, "robot_pov_cam", None) is not None
+    if pip_camera:
+        assert not hasattr(cfg.observations.policy, "robot_pov_cam")
     [(xr_cfg, renderer_cfg)] = prepared
     assert xr_cfg.desktop_mirror is not None and xr_cfg.desktop_mirror.max_fps == 20.0
     assert renderer_cfg.active_cuda_gpus == "1"
