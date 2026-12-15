@@ -43,7 +43,7 @@ from isaaclab.scene_data.deformable_discovery import (
     deformable_prototypes,
     expand_deformable_entries,
 )
-from isaaclab.sim.schemas.schemas import _setup_omniphysics_deformable_body
+from isaaclab.sim.schemas.schemas import _move_fixed_root_onto_world_joint, _setup_omniphysics_deformable_body
 from isaaclab.utils import to_dict
 from isaaclab.utils.buffers import TimestampedBuffer
 from isaaclab.utils.string import to_camel_case
@@ -379,17 +379,7 @@ class PhysxManager(PhysicsManager):
 
         The PhysX parser fixes the base only when the articulation root schema is on the world joint or above it.
         """
-        root = super().fix_articulation_root(articulation_prim, stage)
-        if root.HasAPI(UsdPhysics.RigidBodyAPI):
-            joint = sim_utils.find_global_fixed_joint_prim(root.GetPath(), stage=root.GetStage())
-            return cls.relocate_articulation_root(
-                root,
-                companion_schema="PhysxArticulationAPI",
-                companion_namespace="physxArticulation",
-                # a joint created above an instanceable root link is outside it, and its parent holds that joint
-                new_root=joint.GetPrim() if joint is not None else root.GetParent(),
-            )
-        return root
+        return _move_fixed_root_onto_world_joint(super().fix_articulation_root(articulation_prim, stage))
 
     @classmethod
     def setup_deformable_body(cls, prim: Any, deformable_type: str, sim_mesh_prim: Any, vis_mesh_prim: Any) -> None:
