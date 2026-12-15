@@ -227,17 +227,16 @@ def _run_hash(
     if not checkout.exists():
         checkout.mkdir()
         subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True)
-        (checkout / "Dockerfile").write_text("FROM scratch\n")
-        subprocess.run(["git", "add", "Dockerfile"], cwd=checkout, check=True, capture_output=True)
+        (checkout / "setup.sh").write_text("true\n")
+        subprocess.run(["git", "add", "setup.sh"], cwd=checkout, check=True, capture_output=True)
     script = tmp_path / "hash.sh"
     script.write_text(_step_body(_HASH_ACTION), encoding="utf-8")
     output = tmp_path / "github-output"
     output.write_text("")
     env = {
         "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
-        "DOCKERFILE_PATH": "Dockerfile",
-        "ISAACSIM_BASE_IMAGE": image,
-        "ISAACSIM_VERSION": version,
+        "BASE_IMAGE": image,
+        "BASE_TAG": version,
         "TARGET_PLATFORM": "linux/amd64",
         "GITHUB_OUTPUT": str(output),
     }
@@ -371,14 +370,14 @@ def _manifest_hash(tmp_path: Path, pyproject: str, lock: str) -> str:
     (repo / "source" / "isaaclab").mkdir(parents=True, exist_ok=True)
     (repo / "source" / "isaaclab" / "pyproject.toml").write_text(pyproject, encoding="utf-8")
     (repo / "uv.lock").write_text(lock, encoding="utf-8")
-    (repo / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    (repo / "setup.sh").write_text("true\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
     lines = _step_body(_HASH_ACTION).splitlines()
     pattern = next(line for line in lines if line.startswith("deps_manifest_pattern="))
     start = next(index for index, line in enumerate(lines) if line.startswith("mapfile -t manifest_files"))
     end = next(index for index, line in enumerate(lines) if line.startswith("deps_hash="))
-    script = "\n".join(["deps_files=(Dockerfile)", pattern, *lines[start:end], 'echo "${file_hash}"'])
+    script = "\n".join(["deps_files=(setup.sh)", pattern, *lines[start:end], 'echo "${file_hash}"'])
     result = subprocess.run(["bash", "-c", script], cwd=repo, capture_output=True, text=True, check=True)
     return result.stdout.strip()
 

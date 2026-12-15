@@ -103,7 +103,6 @@ jobs:
           ^tools/ :: Build tooling
           ^apps/ :: Standalone apps
           ^scripts/ :: Standalone scripts
-          ^\.dockerignore$ :: Docker build context filter
           ^conftest\.py$ :: Root pytest configuration
           ^uv\.lock$ :: Dependency lockfile
           ^pyproject\.toml$ :: Root Python project (Docker copy)
@@ -116,8 +115,8 @@ jobs:
     name: Load Config
     runs-on: ubuntu-latest
     outputs:
-      isaacsim_image_name: ${{ steps.load.outputs.isaacsim_image_name }}
-      isaacsim_image_tag: ${{ steps.load.outputs.isaacsim_image_tag }}
+      curobo_image_name: ${{ steps.load.outputs.curobo_image_name }}
+      curobo_image_tag: ${{ steps.load.outputs.curobo_image_tag }}
       ovphysx_wheelhouse_image: ${{ steps.load.outputs.ovphysx_wheelhouse_image }}
       ci_image_tag: ${{ steps.image_tag.outputs.ci_image_tag }}
       paired_base_commit: ${{ steps.perf_pair.outputs.base_commit }}
@@ -135,8 +134,8 @@ jobs:
       run: |
         set -euo pipefail
         f=.github/workflows/config.yaml
-        echo "isaacsim_image_name=$(yq -r .isaacsim_image_name "$f")" >> "$GITHUB_OUTPUT"
-        echo "isaacsim_image_tag=$(yq -r .isaacsim_image_tag "$f")" >> "$GITHUB_OUTPUT"
+        echo "curobo_image_name=$(yq -r .curobo_image_name "$f")" >> "$GITHUB_OUTPUT"
+        echo "curobo_image_tag=$(yq -r .curobo_image_tag "$f")" >> "$GITHUB_OUTPUT"
         echo "ovphysx_wheelhouse_image=$(yq -r '.ovphysx_wheelhouse_image // ""' "$f")" >> "$GITHUB_OUTPUT"
         echo "config_hash=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
     # NOTE: the default ci_image_tag formula is intentionally duplicated in
@@ -215,8 +214,8 @@ jobs:
           }
           return true;
 
-  test-dockerfile-contract:
-    name: dockerfile-contract
+  test-security-dependencies:
+    name: security-dependencies
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v6
@@ -226,7 +225,7 @@ jobs:
       with:
         enable-cache: true
 
-    - name: Run Dockerfile contract tests
+    - name: Run dependency checks
       shell: bash
       run: |
         set -euo pipefail
@@ -236,7 +235,7 @@ jobs:
           --python "${contract_env}/bin/python" docker/test/requirements.txt
         uv pip check --python "${contract_env}/bin/python"
         "${contract_env}/bin/python" -m pytest -q \
-          docker/test/test_dockerfile_nonroot.py docker/test/test_security_dependencies.py
+          docker/test/test_security_dependencies.py
 
   # Builds the kit-less CI image; repository ruleset 16056339 still requires this check name.
   build:
@@ -277,20 +276,12 @@ jobs:
         fetch-depth: 1
         lfs: true
 
-    - name: Set up uv for the Isaac Sim image checks
-      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
-      with:
-        enable-cache: false
-
     - name: Build and push to ECR
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        dockerfile-path: docker/Dockerfile.curobo
-        cache-tag: cache-curobo
-        verify-test-path: docker/test/test_image_invariants.py
+        base-image: ${{ needs.config.outputs.curobo_image_name }}
+        base-tag: ${{ needs.config.outputs.curobo_image_tag }}
 
   test-isaaclab-tasks:
     name: isaaclab_tasks [1/3]
@@ -692,10 +683,8 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        dockerfile-path: docker/Dockerfile.curobo
-        cache-tag: cache-curobo
+        base-image: ${{ needs.config.outputs.curobo_image_name }}
+        base-tag: ${{ needs.config.outputs.curobo_image_tag }}
         include-files: "test_curobo_planner_franka.py"
         warp-cache: restore
         test-jobs: "1"
@@ -946,13 +935,9 @@ jobs:
       continue-on-error: true
       if: steps.base_checkout.outcome == 'success' && steps.pr_baseline.outputs.reused != 'true'
       uses: ./.github/actions/ecr-build-push-pull
-      # The base checkout runs its own copy of the action, which may predate its kit-less defaults.
+      # Use the base checkout's own defaults, including its original build inputs.
       with:
         image-tag: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}
-        isaacsim-base-image: ubuntu
-        isaacsim-version: '24.04'
-        dockerfile-path: ${{ hashFiles('docker/Dockerfile.ci') != '' && 'docker/Dockerfile.ci' || 'docker/Dockerfile.kitless' }}
-        cache-tag: cache-kitless
         pull-on-deps-hit: 'true'
 
     - name: Benchmark the PR base

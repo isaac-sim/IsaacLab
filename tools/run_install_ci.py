@@ -4,51 +4,21 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Unified runner for Isaac Lab installation CI tests.
+"""Run Isaac Lab installation tests in fresh uv environments.
 
-Modes
+Examples:
 
-``docker``
-    Build a clean-room Docker container and execute pytest inside it.
-``native``
-    Run pytest directly on the host (no Docker).
-
-Examples
-
-.. code-block:: bash
-
-    # Run all tests inside Docker (Ubuntu 24.04)
-    tools/run_install_ci.py docker
-
-    # Run selected tests with a custom base image
-    tools/run_install_ci.py docker --base-image ubuntu:22.04 -- -vs -k "testname"
-
-    # Run with GPU support (passes --gpus all to Docker)
-    tools/run_install_ci.py docker --gpu
-
-    # Filter by contract or runtime cost
-    tools/run_install_ci.py docker -- -m resolve
-    tools/run_install_ci.py docker --gpu -- -m "slow and gpu"
-
-    # Drop into a shell for debugging
-    tools/run_install_ci.py docker --shell
-
-    # Run natively (no Docker)
-    tools/run_install_ci.py native -- -vs
-
-    # Pass a pre-built wheel
-    tools/run_install_ci.py docker --wheel /tmp/isaaclab-3.0.0-py3-none-any.whl
+    uv run --no-project --with pytest python tools/run_install_ci.py native -- -m resolve
+    uv run --no-project --with pytest python tools/run_install_ci.py native --build-wheel -- --run-gpu
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 import sys
 import time
-import uuid
 from pathlib import Path
 
 # Controls whether run_cmd() streams output by default.
@@ -173,84 +143,6 @@ def _build_isaaclab_wheel(repo_root: Path, debug: bool = False) -> Path:
     return wheels[0]
 
 
-# Docker mode
-
-
-def _build_image(
-    repo_root: Path,
-    dockerfile: Path,
-    image_tag: str,
-    build_args: dict[str, str],
-    no_cache: bool,
-) -> int:
-    """Build a Docker image, returning the exit code."""
-    build_cmd = ["docker", "build", "--progress=plain"]
-    for key, value in build_args.items():
-        build_cmd.extend(["--build-arg", f"{key}={value}"])
-    build_cmd.extend(["-f", str(dockerfile), "-t", image_tag])
-    if no_cache:
-        build_cmd.append("--no-cache")
-    build_cmd.append(str(repo_root))
-    result = run_cmd(build_cmd, check=False, stream=True)
-    return result.returncode
-
-
-def _prepare_results_dir(results_dir: str) -> Path:
-    """Prepare a host directory for Docker-copied test results.
-
-    Args:
-        results_dir: Host directory where the JUnit XML file should be copied.
-
-    Returns:
-        Path to the expected host JUnit XML file.
-    """
-    results_abs = Path(results_dir).resolve()
-    results_abs.mkdir(parents=True, exist_ok=True)
-
-    # Keep the directory writable across repeated self-hosted runner jobs. The
-    # actual XML is copied out with ``docker cp`` after the container exits, so
-    # pytest never has to open a bind-mounted host file from inside Docker.
-    try:
-        results_abs.chmod(0o777)
-    except OSError as exc:
-        print(f"Warning: could not chmod results directory {results_abs}: {exc}", file=sys.stderr)
-
-    results_xml = results_abs / "results.xml"
-    if results_xml.exists() or results_xml.is_symlink():
-        try:
-            if results_xml.is_dir():
-                shutil.rmtree(results_xml)
-            else:
-                results_xml.unlink()
-        except OSError as exc:
-            print(f"Warning: could not remove stale results file {results_xml}: {exc}", file=sys.stderr)
-
-    return results_xml
-
-
-def _copy_junit_xml(container_name: str, container_results_xml: str, host_results_xml: Path) -> None:
-    """Copy JUnit XML from a completed Docker container to the host.
-
-    Args:
-        container_name: Name of the Docker container to copy from.
-        container_results_xml: Path to the JUnit XML file inside the container.
-        host_results_xml: Host path where the JUnit XML file should be stored.
-    """
-    copy_cmd = ["docker", "cp", f"{container_name}:{container_results_xml}", str(host_results_xml)]
-    copy_result = run_cmd(copy_cmd, check=False, stream=True)
-    if copy_result.returncode != 0:
-        print(
-            f"Warning: could not copy JUnit XML from {container_name}:{container_results_xml} to {host_results_xml}.",
-            file=sys.stderr,
-        )
-        return
-
-    try:
-        host_results_xml.chmod(0o666)
-    except OSError as exc:
-        print(f"Warning: could not chmod results file {host_results_xml}: {exc}", file=sys.stderr)
-
-
 def _maybe_build_wheel(args: argparse.Namespace, repo_root: Path) -> None:
     """If ``--build-wheel`` was given, build the wheel and populate ``args.wheel``."""
     if not getattr(args, "build_wheel", False):
@@ -258,124 +150,6 @@ def _maybe_build_wheel(args: argparse.Namespace, repo_root: Path) -> None:
     if args.wheel:
         raise SystemExit("--build-wheel is mutually exclusive with --wheel")
     args.wheel = str(_build_isaaclab_wheel(repo_root, debug=getattr(args, "debug", False)))
-
-
-def _cmd_docker(args: argparse.Namespace) -> int:
-    """Build the Docker image and run tests inside the container based on *args*."""
-
-    repo_root = _find_repo_root()
-
-    _maybe_build_wheel(args, repo_root)
-
-    _install_ci_dir = repo_root / "source" / "isaaclab" / "test" / "install_ci"
-    dockerfile = _install_ci_dir / "Dockerfile.installci"
-    image_tag = f"isaaclab-installci:{args.base_image.replace(':', '-').replace('/', '-')}"
-
-    rc = _build_image(
-        repo_root,
-        dockerfile,
-        image_tag,
-        {"BASE_IMAGE": args.base_image},
-        args.no_cache,
-    )
-    if rc != 0:
-        print(f"Docker build failed (exit {rc})")
-        return rc
-    print(f"Docker image built: {image_tag}")
-
-    if args.gpu:
-        # Validate the runner/container boundary before spending tens of minutes
-        # creating fresh package environments. The NVIDIA runtime injects
-        # nvidia-smi when the image requests the ``utility`` driver capability.
-        preflight_cmd = [
-            "docker",
-            "run",
-            "--rm",
-            "--gpus",
-            "all",
-            "--entrypoint",
-            "nvidia-smi",
-            image_tag,
-            "-L",
-        ]
-        preflight = run_cmd(preflight_cmd, check=False, stream=True)
-        if preflight.returncode != 0:
-            print(f"Docker GPU preflight failed (exit {preflight.returncode})", file=sys.stderr)
-            return preflight.returncode
-
-    host_results_xml: Path | None = None
-    container_name: str | None = None
-    container_results_xml = "/tmp/isaaclab-installci-results.xml"
-    if args.results_dir:
-        host_results_xml = _prepare_results_dir(args.results_dir)
-        if not args.shell:
-            container_name = f"isaaclab-installci-{os.getpid()}-{uuid.uuid4().hex[:8]}"
-
-    # Run
-    docker_run_cmd: list[str] = ["docker", "run"]
-    if container_name:
-        docker_run_cmd.extend(["--name", container_name])
-    else:
-        docker_run_cmd.append("--rm")
-    docker_run_cmd.append("--network=host")
-
-    if args.gpu:
-        docker_run_cmd.extend(["--gpus", "all"])
-
-    # Persist pip and uv caches across runs via named Docker volumes.
-    # The container runs as the non-root 'isaaclab' user (uid 1000), so caches
-    # must live under /home/isaaclab rather than /root.
-    if not args.no_pip_cache:
-        docker_run_cmd.extend(["-v", "isaaclab-install-ci-pip-cache:/home/isaaclab/.cache/pip"])
-    if not args.no_uv_cache:
-        docker_run_cmd.extend(["-v", "isaaclab-install-ci-uv-cache:/home/isaaclab/.cache/uv"])
-
-    # Pass environment variables
-    docker_run_cmd.extend(["-e", "OMNI_KIT_ACCEPT_EULA=Y"])
-    docker_run_cmd.extend(["-e", "ACCEPT_EULA=Y"])
-
-    if args.results_dir and args.shell and host_results_xml is not None:
-        docker_run_cmd.extend(["-v", f"{host_results_xml.parent}:/tmp/results"])
-
-    if args.wheel:
-        wheel_abs = Path(args.wheel).resolve()
-        container_wheel = f"/tmp/wheels/{wheel_abs.name}"
-        docker_run_cmd.extend(["-v", f"{wheel_abs}:{container_wheel}:ro"])
-        docker_run_cmd.extend(["-e", f"ISAACLAB_WHEEL={container_wheel}"])
-
-    if args.shell:
-        # Interactive debugging mode
-        docker_run_cmd.extend(["-it", "--entrypoint", "bash", image_tag])
-    else:
-        # Test execution mode
-        pytest_args = args.pytest_args or ["--tb=short"]
-        if args.gpu:
-            pytest_args = ["--run-gpu", *pytest_args]
-        if args.results_dir:
-            pytest_args = [f"--junitxml={container_results_xml}"] + pytest_args
-        docker_run_cmd.extend([image_tag] + pytest_args)
-
-    print(f"[COMMAND] {' '.join(docker_run_cmd)}")
-
-    t0 = time.monotonic()
-    try:
-        ret = subprocess.call(docker_run_cmd, timeout=5400)
-    except subprocess.TimeoutExpired:
-        print("Docker run timed out after 90 minutes", file=sys.stderr)
-        if container_name:
-            run_cmd(["docker", "kill", container_name], check=False, stream=True)
-        ret = 124
-    finally:
-        if container_name:
-            if host_results_xml is not None:
-                _copy_junit_xml(container_name, container_results_xml, host_results_xml)
-            run_cmd(["docker", "rm", "-f", container_name], check=False, stream=True)
-    elapsed = time.monotonic() - t0
-    print(f"[{elapsed:.1f}s]")
-    return ret
-
-
-# Native mode
 
 
 def _cmd_native(args: argparse.Namespace) -> int:
@@ -406,78 +180,9 @@ def _cmd_native(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    """Parse CLI arguments and dispatch to the docker or native test runner.
-
-    Returns:
-        Exit code: 0 on success, non-zero on failure.
-    """
-    parser = argparse.ArgumentParser(
-        description="Isaac Lab Installation CI test runner",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""\
-docker options:
-  --base-image IMAGE   Docker base image (default: ubuntu:24.04)
-  --gpu                Pass --gpus all to docker run
-  --shell              Drop into interactive bash instead of running tests
-  --no-cache           Build Docker image without layer cache
-  --no-pip-cache       Disable persistent pip cache volume
-  --no-uv-cache        Disable persistent uv cache volume
-  --results-dir DIR    Host directory for test results (auto-adds --junitxml)
-  --wheel PATH         Path to pre-built isaaclab wheel file
-  --build-wheel        Build the isaaclab wheel and pass it to tests (mutually exclusive with --wheel)
-  --debug              Stream wheel-build output live (default: quiet, only dumped on failure)
-
-native options:
-  --wheel PATH         Path to pre-built isaaclab wheel file
-  --build-wheel        Build the isaaclab wheel and pass it to tests (mutually exclusive with --wheel)
-  --debug              Stream wheel-build output live (default: quiet, only dumped on failure)
-
-pytest arguments:
-  Pass pytest options after '--'. Without '--', defaults to '--tb=short'.
-
-  examples:
-    %(prog)s docker                                          # run all tests in Docker
-    %(prog)s docker --base-image ubuntu:22.04 -- -vs -k "testname"  # custom base image
-    %(prog)s docker --gpu                                    # GPU support (--gpus all)
-    %(prog)s docker -- -m resolve                           # dependency resolution only
-    %(prog)s docker --gpu -- -m "slow and gpu"               # combine markers with GPU
-    %(prog)s docker --shell                                  # drop into shell for debugging
-    %(prog)s native -- -vs                                   # run natively (no Docker)
-    %(prog)s docker --wheel /tmp/isaaclab.whl                # pass a pre-built wheel
-    %(prog)s docker -- --collect-only                        # list tests without running
-""",
-    )
-    sub = parser.add_subparsers(dest="mode")
-
-    # docker subcommand
-    docker_p = sub.add_parser("docker", help="Build container and run tests inside Docker")
-    docker_p.add_argument(
-        "--base-image",
-        default="ubuntu:24.04",
-        help="Docker base image (default: ubuntu:24.04)",
-    )
-    docker_p.add_argument("--gpu", action="store_true", help="Pass --gpus all to docker run")
-    docker_p.add_argument(
-        "--shell", action="store_true", help="Drop into an interactive bash shell instead of running tests"
-    )
-    docker_p.add_argument("--no-cache", action="store_true", help="Build Docker image without cache")
-    docker_p.add_argument("--no-pip-cache", action="store_true", help="Disable persistent pip cache volume")
-    docker_p.add_argument("--no-uv-cache", action="store_true", help="Disable persistent uv cache volume")
-    docker_p.add_argument(
-        "--results-dir", type=str, default=None, help="Host directory for test results (auto-adds --junitxml)"
-    )
-    docker_p.add_argument("--wheel", type=str, default=None, help="Path to pre-built isaaclab wheel file")
-    docker_p.add_argument(
-        "--build-wheel",
-        action="store_true",
-        help="Build the isaaclab wheel via tools/wheel_builder/build.sh and pass it to tests (sets --wheel)",
-    )
-    docker_p.add_argument(
-        "--debug",
-        action="store_true",
-        help="Stream wheel-build output live instead of capturing it silently (default: quiet)",
-    )
-    docker_p.add_argument("pytest_args", nargs="*", help="Arguments forwarded to pytest (use -- to separate)")
+    """Run the installation tests with optional arguments forwarded to pytest after ``--``."""
+    parser = argparse.ArgumentParser(description="Isaac Lab installation CI test runner")
+    sub = parser.add_subparsers(dest="mode", required=True)
 
     # native subcommand
     native_p = sub.add_parser("native", help="Run tests directly on the host OS")
@@ -510,16 +215,7 @@ pytest arguments:
     if pytest_extra:
         args.pytest_args = (args.pytest_args or []) + pytest_extra
 
-    if args.mode == "docker":
-        if not shutil.which("docker"):
-            print("Error: docker is not available on PATH", file=sys.stderr)
-            return 1
-        return _cmd_docker(args)
-    elif args.mode == "native":
-        return _cmd_native(args)
-    else:
-        parser.print_help()
-        return 1
+    return _cmd_native(args)
 
 
 if __name__ == "__main__":

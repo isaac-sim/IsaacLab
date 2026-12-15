@@ -25,10 +25,10 @@ installed wheel. Existing architecture jobs retain runtime and training coverage
 The isolated installation suite remains available for packaging and release work:
 
 ```bash
-uv run --no-project --with pytest python tools/run_install_ci.py docker --build-wheel --gpu
+uv run --no-project --with pytest python tools/run_install_ci.py native --build-wheel -- --run-gpu
 ```
 
-For native runs and narrower selections, see the
+For narrower selections, see the
 [installation test instructions](../../source/isaaclab/test/install_ci/README.md).
 The architecture jobs still run the Cartpole probes from that directory in their
 prepared environments, so keep the suite out of the general test orchestrator.
@@ -46,7 +46,7 @@ Omniverse Kit-only tests, orphan fixtures, Kit golden assets, Isaac Sim-only wor
 - `test-contrib-environments` (`continue-on-error: true`) runs contributed-environment smoke coverage (`test_contrib_environments_kitless.py`) and Newton video-output coverage (`test_video_recording.py`), `warm-warp-cache` includes `test_environment_determinism.py`, and `isaaclab_visualizers` runs rendering-architecture and golden-image helper tests alongside the standalone visualizer suite.
 - Windows CI syncs standalone `importers`, `ov`, and `newton-neural` and runs the standalone Cartpole smoke pairings.
 - The `*_kitless*` test files and internal `kitless` job, container, test-subset, and cache names remain until follow-up cleanup changes.
-- Linux package jobs, multi-GPU tests and ARM CI use `docker/Dockerfile.ci`. The x86 build keeps the `Build Base Docker Image` check name required by ruleset `16056339`. The license check compares this image with Ubuntu. The cuRobo job builds the remaining Isaac Sim image and verifies its prebundled libraries before pushing to ECR.
+- Linux package jobs, multi-GPU tests and ARM CI use a stock Ubuntu base. The cuRobo job uses the CUDA development base pinned in `config.yaml`. Both install the locked workspace with `uv` and cache the resulting test environment privately. The x86 job retains the `Build Base Docker Image` name required by ruleset `16056339`.
 - The images on `main` are for CI only. `publish-images.yaml` builds the original Dockerfiles from the 3.0 and 3.1 release branches.
 
 Temporary minimal `if: false` stubs remain only for retired checks still listed in repository ruleset `16056339`:

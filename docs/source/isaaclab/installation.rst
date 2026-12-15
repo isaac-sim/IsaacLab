@@ -608,7 +608,7 @@ directory for logs and checkpoints.
 
 Before switching from ``docker/container.py`` or ``isaaclab --docker``, copy any logs and data
 you want to keep from the old volumes. The original helpers and image instructions are available
-on the corresponding release branch. The Dockerfiles on ``main`` serve the repository's CI jobs.
+on the corresponding release branch.
 
 .. _installation-method-cloud:
 

@@ -4,8 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 # Image config loaded by the config job in build.yaml.
-# Follow the Isaac Sim 6.3 release stream.
-isaacsim_image_name: nvcr.io/0947644777160149/internal/isaac-sim
-# Pin the manifest list digest for the cuRobo CI build.
-isaacsim_image_tag: latest-release-6-3@sha256:c5369b71a49157450c318d58803b275704c34931de08abc1516ab0a233eb56d2
+# The cuRobo job builds CUDA extensions against the same CUDA major/minor as Torch.
+curobo_image_name: nvidia/cuda
+curobo_image_tag: 13.0.3-devel-ubuntu24.04@sha256:b7ae301dea2c162444795462ce17a05f6a516e5a75944b57af5b88540a1a2266
 ovphysx_wheelhouse_image: ""

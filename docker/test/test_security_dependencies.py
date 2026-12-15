@@ -86,13 +86,6 @@ class TestSecurityDependencies(unittest.TestCase):
                 self.assertNotIn("--with pytest", text)
                 self.assertIn('"${contract_env}/bin/python" -m pytest', text)
 
-    def test_curobo_avoids_get_pip_bootstrap(self):
-        text = (REPO_ROOT / "docker/Dockerfile.curobo").read_text(encoding="utf-8")
-        self.assertNotIn("raw.githubusercontent.com/pypa/get-pip", text)
-        self.assertNotIn('python3 "${bootstrap_dir}/get-pip.py"', text)
-        self.assertNotIn("site-packages/pip*", text)
-        self.assertIn("uv sync --frozen --inexact", text)
-
 
 if __name__ == "__main__":
     unittest.main()

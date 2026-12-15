@@ -93,7 +93,7 @@ repos:
         entry: python tools/pre_commit/check_uv_version.py
         language: python
         additional_dependencies: [pyyaml]
-        files: ^(uv\.lock|docker/.*|source/isaaclab/test/install_ci/Dockerfile\.installci|\.github/.*\.ya?ml)$
+        files: ^(uv\.lock|\.github/actions/docker-build/prepare\.sh|\.github/.*\.ya?ml)$
         pass_filenames: false
       - id: no-print-warnings
         name: use logger.warning or warnings.warn instead of print for warnings

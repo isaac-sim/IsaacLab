@@ -9,9 +9,7 @@ Run inside the test container when ``WARP_CACHE_PATH`` is set. A Warp that
 silently ignores the mount is indistinguishable from a working cache that never
 gets a hit, so this fails the job loudly instead.
 
-Lives under ``tools/`` rather than beside the action because ``.dockerignore``
-excludes ``.github/``, so a copy there would be missing from any container that
-is not bind-mounted.
+The CI environment includes ``tools/`` even when the checkout is not mounted.
 """
 
 import os

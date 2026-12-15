@@ -5,7 +5,7 @@
 
 name: 'ECR Build-Push-Pull'
 description: >
-  Builds a Docker image and pushes it to ECR, using ECR as the layer cache.
+  Caches the prepared CI environment in ECR by commit and dependency hash.
   If the image already exists in ECR (same tag), pulls it instead of building.
   Drop-in replacement for docker-build/action.yml with ECR-backed caching.
 
@@ -13,19 +13,14 @@ inputs:
   image-tag:
     description: 'Tag for the Docker image (e.g. my-image:latest).'
     required: true
-  isaacsim-base-image:
+  base-image:
     description: >
-      Base image repository. Dockerfile.ci builds from it joined with isaacsim-version
-      (BASE_IMAGE_ARG); the cuRobo Dockerfile takes it as ISAACSIM_BASE_IMAGE_ARG.
+      Base image repository for the CI environment.
     default: 'ubuntu'
     required: false
-  isaacsim-version:
-    description: 'Base image tag (passed as ISAACSIM_VERSION_ARG build-arg).'
+  base-tag:
+    description: 'Base image tag or digest-pinned tag.'
     default: '24.04'
-    required: false
-  dockerfile-path:
-    description: 'Path to Dockerfile, relative to the repository root'
-    default: 'docker/Dockerfile.ci'
     required: false
   platform:
     description: 'Target platform for the build and its dependency-cache identity'
@@ -39,20 +34,6 @@ inputs:
       2. ECR_CACHE_URL environment variable on the runner.
       3. SSM parameter /github-runner/<instance-id>/ecr-cache-url.
       4. If still empty, ECR cache is skipped and the image is built locally.
-    required: false
-    default: ''
-  cache-tag:
-    description: Tag used for the ECR layer cache image (e.g. "cache-kitless", "cache-curobo").
-    required: false
-    default: 'cache-kitless'
-  verify-test-path:
-    description: >
-      Path to a test file or directory asserted against a freshly built image, before it is
-      tagged or pushed. Tests run with IMAGE_TAG set; a failure fails the action with nothing
-      published, so the next run rebuilds instead of inheriting the bad image from the cache.
-
-      Not run on an exact-tag or deps-cache hit: those serve an image that already passed when it
-      was built.
     required: false
     default: ''
   pull-on-deps-hit:
@@ -83,7 +64,7 @@ runs:
     - name: Setup docker config and login to nvcr.io
       uses: ./.github/actions/_lib/setup-docker-config
       with:
-        base-image-ref: ${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}
+        base-image-ref: ${{ inputs.base-image }}:${{ inputs.base-tag }}
 
     ##### 2: Resolve ECR URL #####
 
@@ -155,10 +136,8 @@ runs:
 
         ECR_TAG=$(echo "${{ inputs.image-tag }}" | tr ':/' '--')
         ECR_IMAGE="${ECR_URL}:${ECR_TAG}"
-        CACHE_IMAGE="${ECR_URL}:${{ inputs.cache-tag }}"
 
         echo "ECR_IMAGE=${ECR_IMAGE}"     >> "$GITHUB_ENV"
-        echo "CACHE_IMAGE=${CACHE_IMAGE}" >> "$GITHUB_ENV"
 
         echo "🔵 Logging into ECR registry..."
         aws ecr get-login-password --region "${AWS_REGION}" | \
@@ -213,9 +192,8 @@ runs:
       if: steps.resolve-ecr.outputs.available == 'true' && steps.pull-exact.outputs.hit != 'true'
       uses: ./.github/actions/_lib/compute-deps-hash
       with:
-        dockerfile-path: ${{ inputs.dockerfile-path }}
-        isaacsim-base-image: ${{ inputs.isaacsim-base-image }}
-        isaacsim-version: ${{ inputs.isaacsim-version }}
+        base-image: ${{ inputs.base-image }}
+        base-tag: ${{ inputs.base-tag }}
         platform: ${{ inputs.platform }}
 
     - name: Check deps cache
@@ -246,39 +224,15 @@ runs:
     ##### 6: Full build (delegated to docker-build) #####
 
     # Runs when neither the exact image nor the deps cache was available.
-    # docker-build does the actual buildx invocation; we pass ECR layer-cache
-    # refs and the ECR-prefixed tag so the push steps below have something to
-    # push.
-
     - name: Full build
       if: steps.pull-exact.outputs.hit != 'true' && steps.deps-cache.outputs.deps-cache-hit != 'true'
       uses: ./.github/actions/docker-build
       with:
         image-tag: ${{ inputs.image-tag }}
-        isaacsim-base-image: ${{ inputs.isaacsim-base-image }}
-        isaacsim-version: ${{ inputs.isaacsim-version }}
-        dockerfile-path: ${{ inputs.dockerfile-path }}
+        base-image: ${{ inputs.base-image }}
+        base-tag: ${{ inputs.base-tag }}
         platform: ${{ inputs.platform }}
-        cache-from: ${{ steps.resolve-ecr.outputs.available == 'true' && format('type=registry,ref={0}', env.CACHE_IMAGE) || '' }}
-        cache-to: ${{ steps.resolve-ecr.outputs.available == 'true' && format('type=registry,ref={0},mode=max', env.CACHE_IMAGE) || '' }}
         deps-hash: ${{ steps.deps-hash.outputs.hash }}
-
-    # Assert against the image while it is only local: the push steps below publish under both
-    # the commit tag and the deps tag, and a deps-cache hit later serves that image without
-    # rebuilding it, so anything published unverified stays unverified.
-    - name: Verify freshly built image
-      if: >
-        inputs.verify-test-path != '' &&
-        steps.pull-exact.outputs.hit != 'true' &&
-        steps.deps-cache.outputs.deps-cache-hit != 'true'
-      shell: bash
-      env:
-        IMAGE_TAG: ${{ inputs.image-tag }}
-        TEST_PATH: ${{ inputs.verify-test-path }}
-      run: |
-        set -euo pipefail
-        uv run --no-project --with pytest \
-          python -m pytest -q "${TEST_PATH}"
 
     - name: Tag built image with ECR-prefixed name
       if: >

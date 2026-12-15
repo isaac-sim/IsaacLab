@@ -23,7 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 LOCK_REVISION = {"0.12.9": 3}
 """The ``uv.lock`` revision each pinned uv writes. Add the new entry when changing the pin."""
 
-IMAGE_FILES = ("docker/Dockerfile.*", "docker/test/*.py", "source/isaaclab/test/install_ci/Dockerfile.installci")
+IMAGE_FILES = (".github/actions/docker-build/prepare.sh",)
 IMAGE_PIN = re.compile(r"ghcr\.io/astral-sh/uv:(\d+\.\d+\.\d+)")
 
 

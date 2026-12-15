@@ -175,8 +175,8 @@ jobs:
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ env.IMAGE_TAG }}
-        isaacsim-base-image: ${{ env.BASE_IMAGE }}
-        isaacsim-version: ${{ env.BASE_TAG }}
+        base-image: ${{ env.BASE_IMAGE }}
+        base-tag: ${{ env.BASE_TAG }}
         pull-on-deps-hit: "true"
 
     - name: Pull the matching base image

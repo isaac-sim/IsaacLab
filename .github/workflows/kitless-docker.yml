@@ -38,9 +38,6 @@ jobs:
         triggered-jobs-push: kit-less image build and validation
         triggered-jobs-pr: kit-less image build and validation
         patterns: |
-          ^\.dockerignore$ :: Docker build context definition
-          ^docker/Dockerfile\.ci$ :: Kit-less image definition
-          ^docker/test/test_dockerfile_nonroot\.py$ :: Dockerfile contract tests
           ^docker/test/test_security_dependencies\.py$ :: Container dependency tests
           ^docker/test/requirements\.txt$ :: Locked container test dependencies
           ^isaaclab\.sh$ :: Install CLI wrapper
@@ -68,7 +65,7 @@ jobs:
       with:
         enable-cache: true
 
-    - name: Check CI Dockerfiles
+    - name: Check CI dependencies
       if: steps.detect.outputs.should_run == 'true'
       shell: bash
       run: |
@@ -79,7 +76,6 @@ jobs:
           --python "${contract_env}/bin/python" docker/test/requirements.txt
         uv pip check --python "${contract_env}/bin/python"
         "${contract_env}/bin/python" -m pytest -q \
-          docker/test/test_dockerfile_nonroot.py \
           docker/test/test_security_dependencies.py
 
   build-kitless:
@@ -117,16 +113,10 @@ jobs:
         echo "image_tag=isaac-lab-ci:${sanitized_ref}-${SHA}-kitless" >> "$GITHUB_OUTPUT"
         echo "CI image tag: isaac-lab-ci:${sanitized_ref}-${SHA}-kitless"
 
-    # Same ECR cache as build.yaml. The isaacsim-* inputs name this image's ubuntu:24.04 base:
-    # docker-build passes them joined as BASE_IMAGE_ARG, and their digest feeds the deps hash.
     - name: Build and push to ECR
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ steps.tag.outputs.image_tag }}
-        isaacsim-base-image: ubuntu
-        isaacsim-version: "24.04"
-        dockerfile-path: docker/Dockerfile.ci
-        cache-tag: cache-kitless
         # Validation below docker-runs the image in this same job, and the
         # ECR login only exists while the action runs, so the action itself
         # must pull on a deps-cache hit.

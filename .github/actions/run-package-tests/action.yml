@@ -13,21 +13,13 @@ inputs:
   image-tag:
     description: 'Docker image tag'
     required: true
-  isaacsim-base-image:
-    description: 'Base image repository of the Dockerfile; Dockerfile.ci builds from it joined with isaacsim-version'
+  base-image:
+    description: 'Base image repository'
     default: 'ubuntu'
     required: false
-  isaacsim-version:
+  base-tag:
     description: 'Base image tag'
     default: '24.04'
-    required: false
-  dockerfile-path:
-    description: 'Path to Dockerfile'
-    default: 'docker/Dockerfile.ci'
-    required: false
-  cache-tag:
-    description: 'ECR cache tag'
-    default: 'cache-kitless'
     required: false
   ci-marker:
     description: 'Optional pytest -m marker expression applied to every test file (e.g. arm_ci)'
@@ -182,11 +174,11 @@ runs:
       shell: bash
       env:
         CONTAINER_NAME: ${{ inputs.container-name }}
-        ISAACSIM_BASE_IMAGE: ${{ inputs.isaacsim-base-image }}
-        ISAACSIM_VERSION: ${{ inputs.isaacsim-version }}
+        BASE_IMAGE: ${{ inputs.base-image }}
+        BASE_TAG: ${{ inputs.base-tag }}
       run: |
         bash .github/actions/run-package-tests/cleanup_docker_storage.sh \
-          "${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION}" \
+          "${BASE_IMAGE}:${BASE_TAG}" \
           "isaacsim-pin-${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}-pre" \
           "pre-test-cleanup" \
           "true"
@@ -200,10 +192,8 @@ runs:
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ inputs.image-tag }}
-        isaacsim-base-image: ${{ inputs.isaacsim-base-image }}
-        isaacsim-version: ${{ inputs.isaacsim-version }}
-        dockerfile-path: ${{ inputs.dockerfile-path }}
-        cache-tag: ${{ inputs.cache-tag }}
+        base-image: ${{ inputs.base-image }}
+        base-tag: ${{ inputs.base-tag }}
         platform: ${{ inputs.platform }}
 
     - name: Report pull duration
@@ -490,11 +480,11 @@ runs:
       shell: bash
       env:
         CONTAINER_NAME: ${{ inputs.container-name }}
-        ISAACSIM_BASE_IMAGE: ${{ inputs.isaacsim-base-image }}
-        ISAACSIM_VERSION: ${{ inputs.isaacsim-version }}
+        BASE_IMAGE: ${{ inputs.base-image }}
+        BASE_TAG: ${{ inputs.base-tag }}
       run: |
         bash .github/actions/run-package-tests/cleanup_docker_storage.sh \
-          "${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION}" \
+          "${BASE_IMAGE}:${BASE_TAG}" \
           "isaacsim-pin-${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}-post" \
           "post-job-cleanup" \
           "false"
