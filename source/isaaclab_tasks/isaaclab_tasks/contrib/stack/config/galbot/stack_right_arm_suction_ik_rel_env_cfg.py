@@ -5,18 +5,16 @@
 
 """Galbot right-arm suction cube stacking on Newton with differential IK."""
 
-from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg, NewtonArticulationCfg
-
 import isaaclab.sim as sim_utils
 from isaaclab.assets import SurfaceGripperCfg
 from isaaclab.controllers import DifferentialIKControllerCfg
-from isaaclab.devices.device_base import DevicesCfg
-from isaaclab.devices.keyboard import Se3KeyboardCfg
-from isaaclab.devices.spacemouse import Se3SpaceMouseCfg
 from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg, SurfaceGripperBinaryActionCfg
 from isaaclab.utils import configclass, replace
 
+from isaaclab_assets.robots.galbot import GALBOT_ONE_CHARLIE_NEWTON_CFG
+
 from ...stack_env_cfg import PhysicsCfg
+from .stack_ik_rel_env_cfg import configure_relative_teleop
 from .stack_joint_pos_env_cfg import GalbotLeftArmCubeStackEnvCfg
 
 
@@ -29,29 +27,12 @@ class IKRelGalbotRightArmSuctionCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
         physics = PhysicsCfg().newton_mjwarp
         self.sim.physics = replace(physics, num_substeps=4, solver_cfg=replace(physics.solver_cfg, ls_iterations=50))
 
-        # PhysX disables gravity on Galbot's bodies, and its Gain Tuner authors 1e15 stiffness on several joints,
-        # which swamps float32 implicit integration in MuJoCo Warp. Use gravity compensation, finite PD gains, and
-        # rotor armature so the lightweight wrist joints track differential IK smoothly.
-        actuators = self.scene.robot.actuators
+        configure_relative_teleop(self)
         self.scene.robot = replace(
-            self.scene.robot,
-            body_ordering=None,
+            GALBOT_ONE_CHARLIE_NEWTON_CFG,
+            prim_path=self.scene.robot.prim_path,
             # Keep the far edge of the randomized workspace reachable with the cup facing down.
-            init_state=replace(self.scene.robot.init_state, pos=(-0.54, 0.0, -0.8)),
-            spawn=replace(
-                self.scene.robot.spawn,
-                rigid_props=[self.scene.robot.spawn.rigid_props, MujocoRigidBodyCfg(gravcomp=1.0)],
-                articulation_props=NewtonArticulationCfg(self_collision_enabled=False),
-            ),
-            actuators={
-                "head": replace(actuators["head"], stiffness=400.0, damping=40.0, armature=0.05),
-                "leg": replace(actuators["leg"], stiffness=2000.0, damping=200.0, armature=0.1),
-                "left_arm": replace(actuators["left_arm"], stiffness=400.0, damping=40.0, armature=0.05),
-                "right_arm": replace(
-                    actuators["right_arm"], stiffness=800.0, damping=80.0, joint_effort_limit=100.0, armature=0.05
-                ),
-                "left_gripper": replace(actuators["left_gripper"], stiffness=200.0, damping=20.0, armature=0.01),
-            },
+            init_state=replace(GALBOT_ONE_CHARLIE_NEWTON_CFG.init_state, pos=(-0.54, 0.0, -0.8)),
         )
 
         # Move cube randomization to the area below the right arm (invert y-axis).
@@ -59,9 +40,23 @@ class IKRelGalbotRightArmSuctionCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
         self.events.randomize_cube_positions.params["pose_range"]["y"] = (-right, -left)
 
         # Newton fits the original USD colliders as rotated boxes, so use axis-aligned cubes.
-        self.scene.cube_1 = replace(self.scene.cube_1, spawn=_cube_spawn_cfg((0.0, 0.0, 1.0)))
-        self.scene.cube_2 = replace(self.scene.cube_2, spawn=_cube_spawn_cfg((1.0, 0.0, 0.0)))
-        self.scene.cube_3 = replace(self.scene.cube_3, spawn=_cube_spawn_cfg((0.0, 1.0, 0.0)))
+        cube = sim_utils.CuboidCfg(
+            size=(0.047, 0.047, 0.047),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            mass_props=sim_utils.MassCfg(mass=0.02),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+            physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0),
+            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 0.0, 1.0)),
+        )
+        self.scene.cube_1 = replace(self.scene.cube_1, spawn=cube)
+        self.scene.cube_2 = replace(
+            self.scene.cube_2,
+            spawn=replace(cube, visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.0, 0.0))),
+        )
+        self.scene.cube_3 = replace(
+            self.scene.cube_3,
+            spawn=replace(cube, visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 1.0, 0.0))),
+        )
 
         self.actions.arm_action = DifferentialInverseKinematicsActionCfg(
             asset_name="robot",
@@ -70,7 +65,8 @@ class IKRelGalbotRightArmSuctionCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
             controller=DifferentialIKControllerCfg(
                 command_type="pose", use_relative_mode=True, ik_method="adaptive_dls", joint_limit_avoidance_gain=0.01
             ),
-            joint_limit_margin=0.012,
+            clip={"pos_.*": (-0.018, 0.018)},
+            clip_to_soft_joint_limits=True,
         )
 
         self.scene.surface_gripper = SurfaceGripperCfg(
@@ -84,29 +80,3 @@ class IKRelGalbotRightArmSuctionCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
         )
 
         self.scene.ee_frame.target_frames[0].prim_path = "{ENV_REGEX_NS}/Robot/right_suction_cup_tcp_link"
-
-        # Relative commands come from the keyboard or SpaceMouse instead of the XR pipeline.
-        self.isaac_teleop = None
-        self.teleop_devices = DevicesCfg(
-            devices={
-                "keyboard": Se3KeyboardCfg(pos_sensitivity=0.05, rot_sensitivity=0.05, sim_device=self.sim.device),
-                "spacemouse": Se3SpaceMouseCfg(pos_sensitivity=0.05, rot_sensitivity=0.05, sim_device=self.sim.device),
-            }
-        )
-
-        self.sim.dt = 1 / 60
-        self.sim.render_interval = 6
-        self.decimation = 3
-        self.episode_length_s = 30.0
-
-
-def _cube_spawn_cfg(color: tuple[float, float, float]) -> sim_utils.CuboidCfg:
-    """Return the spawn config of a 4.7 cm, 20 g stacking cube."""
-    return sim_utils.CuboidCfg(
-        size=(0.047, 0.047, 0.047),
-        rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
-        mass_props=sim_utils.MassCfg(mass=0.02),
-        collision_props=sim_utils.UsdPhysicsCollisionCfg(),
-        physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0),
-        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=color),
-    )
