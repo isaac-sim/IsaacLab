@@ -275,9 +275,18 @@ class SceneCfg(PresetCfg):
 @configclass
 class TaskCfg(PresetCfg):
     default = TASK
-    # OVPhysX has no BAM drive and can only randomize materials for the entire articulation.
     ovphysx = replace(
         TASK,
+        rewards={
+            **REWARDS,
+            # Air time alone let the robot hop with one foot permanently in front.
+            "air_time": mdp2.Reward(
+                mdp2.Term(torch=servo.supported_swing),
+                inputs={"air": q.air, "contact": q.contact, "moving": q.moving},
+                weight=3.0,
+            ),
+        },
+        # OVPhysX has no BAM drive and can only randomize materials for the entire articulation.
         events={
             name: event for name, event in EVENTS.items() if name not in ("randomize_joint_friction", "foot_friction")
         },

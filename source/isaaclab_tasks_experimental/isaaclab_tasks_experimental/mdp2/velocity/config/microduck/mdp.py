@@ -255,6 +255,11 @@ def dof_pos_limits(cache):
     return ((lower - pos).relu() + (pos - upper).relu()).sum(dim=1).nan_to_num(posinf=0.0)
 
 
+def supported_swing(air, contact, moving):
+    """Reward a swing only while the opposite foot has sustained ground contact."""
+    return ((air > 0.125) & (air < 0.3) & (contact.flip(1) > 0.125)).any(1).float() * moving
+
+
 def air_time(air, moving):
     return ((air > 0.125) & (air < 0.3)).float().sum(1) * moving
 
