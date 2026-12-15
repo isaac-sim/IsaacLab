@@ -23,8 +23,6 @@ clone count and hardware. Timing alone does not confirm which USD prims are inst
 import argparse
 import contextlib
 
-from isaaclab_ov.physics import OvPhysxCfg
-
 import isaaclab.sim as sim_utils
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.assets import AssetBaseCfg
@@ -45,6 +43,9 @@ def main() -> None:
 
     if not check_file_path(args_cli.input):
         raise ValueError(f"Invalid file path: {args_cli.input}")
+    # Let --help work without the optional OVPhysX package.
+    from isaaclab_ov.physics import OvPhysxCfg
+
     sim_cfg = SimulationCfg(dt=0.01, physics=OvPhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
         sim = SimulationContext(sim_cfg)
@@ -68,7 +69,7 @@ def main() -> None:
                 sim.reset()
 
         # Simulate scene (if a GUI is open)
-        if sim.has_gui:
+        if sim.visualizers:
             with contextlib.suppress(KeyboardInterrupt):
                 while sim.is_running():
                     # perform step
