@@ -8,7 +8,6 @@
 from types import SimpleNamespace
 
 import pytest
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import (
     FeatherstoneSolverCfg,
     KaminoPADMMSolverCfg,

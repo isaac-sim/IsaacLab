@@ -3659,7 +3659,20 @@ Isaac Sim and Kit have been removed. ``isaaclab_isaacsim`` stays installed as an
 * G1 locomanipulation data generation and its scripts under ``scripts/imitation_learning/locomanipulation_sdg``
 * The ``run_surface_gripper.py`` tutorial; :doc:`/source/how-to/run_surface_gripper` shows the Newton surface
   gripper
-* The ``convert_mesh.py``, ``convert_instanceable.py`` and ``check_instanceable.py`` tools
+* The ``check_instanceable.py`` tool
+
+Several tasks and tools remain available without Kit.
+
+* For Galbot stacking, use ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel``,
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel`` or
+  ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel``. These tasks use relative pose commands and
+  differential IK. Update the task ID and check the action mapping before replaying RMPflow demonstrations.
+  The right-arm task uses Newton surface grippers.
+* The H2 Sharpa tasks ``IsaacContrib-Pick-And-Place-Apple-H2-Sharpa`` and ``IsaacContrib-Pack-AGX-Orin-H2-Sharpa``
+  keep their IDs, including the ``-Eval`` variants. They use OVPhysX for physics and OVRTX for the cameras.
+* ``scripts/tools/convert_mesh.py`` and ``scripts/tools/convert_instanceable.py`` still work without Kit.
+  Mesh conversion uses trimesh.
+* The tactile example ``examples/sensors/tacsl_sensor.py`` uses OVPhysX.
 
 
 Getting Help
