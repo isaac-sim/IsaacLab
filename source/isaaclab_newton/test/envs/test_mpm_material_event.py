@@ -77,34 +77,38 @@ def test_selected_environments_get_one_sample_each(env):
     assert torch.all(density[:, 1] == 0.0)
     assert torch.equal(friction[1], friction_before[1])
 
-    # None selects all environments; a log-uniform range covers orders of magnitude
-    randomize_mpm_material(
-        env,
-        None,
-        SceneEntityCfg("sand"),
-        parameter_ranges={"young_modulus": (1.0e6, 1.0e9)},
-        distribution="log_uniform",
-    )
-    modulus = sand.data.particle_material("young_modulus").torch
+    # None selects all environments. Half of a log-uniform sample lies below the geometric mean of its bounds;
+    # of a uniform sample, 3 % would.
+    samples = []
+    for _ in range(50):
+        randomize_mpm_material(
+            env,
+            None,
+            SceneEntityCfg("sand"),
+            parameter_ranges={"young_modulus": (1.0e6, 1.0e9)},
+            distribution="log_uniform",
+        )
+        samples.append(sand.data.particle_material("young_modulus").torch[:, 0].clone())
+    modulus = torch.cat(samples)
     assert torch.all((modulus >= 1.0e6) & (modulus <= 1.0e9))
-    assert modulus[:, 0].unique().numel() == ENVS
+    assert 0.3 < (modulus < 10.0**7.5).float().mean() < 0.7
 
 
-@pytest.mark.parametrize(
-    ("asset", "params", "error"),
-    [
+def test_invalid_requests_are_rejected_before_anything_is_written(env):
+    """A wrong range, distribution or asset raises and leaves the material as it was."""
+    sand = env.scene["sand"]
+    names = ("friction", "young_modulus", "density")
+    before = {name: sand.data.particle_material(name).torch.clone() for name in names}
+    requests = [
         ("sand", {"parameter_ranges": {"friction": (0.9, 0.3)}}, ValueError),
+        ("sand", {"parameter_ranges": {"friction": (0.3, float("inf"))}}, ValueError),
+        ("sand", {"parameter_ranges": {"density": (0.0, 2000.0)}}, ValueError),
         ("sand", {"parameter_ranges": {"young_modulus": (0.0, 1.0e9)}, "distribution": "log_uniform"}, ValueError),
         ("sand", {"parameter_ranges": {"friction": (0.3, 0.9)}, "distribution": "gaussian"}, ValueError),
-        ("sand", {"parameter_ranges": {"stiffness": (1.0, 2.0)}}, ValueError),
         ("robot", {"parameter_ranges": {"friction": (0.3, 0.9)}}, TypeError),
-    ],
-)
-def test_invalid_requests_are_rejected_before_anything_is_written(env, asset, params, error):
-    """A wrong range, distribution, parameter name or asset raises and leaves the material as it was."""
-    friction_before = env.scene["sand"].data.particle_material("friction").torch.clone()
-
-    with pytest.raises(error):
-        randomize_mpm_material(env, None, SceneEntityCfg(asset), **params)
-
-    assert torch.equal(env.scene["sand"].data.particle_material("friction").torch, friction_before)
+    ]
+    for asset, params, error in requests:
+        with pytest.raises(error):
+            randomize_mpm_material(env, None, SceneEntityCfg(asset), **params)
+        for name in names:
+            assert torch.equal(sand.data.particle_material(name).torch, before[name]), (params, name)

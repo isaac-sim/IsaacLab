@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Literal
 
@@ -382,8 +383,9 @@ def randomize_mpm_material(
 
     Raises:
         TypeError: If the asset is not an MPM object.
-        ValueError: If the distribution is unknown, a lower bound exceeds its upper bound, a bound of a
-            log-uniform range is not positive, or a name is not a material parameter.
+        ValueError: If the distribution is unknown, a bound is not finite, a lower bound exceeds its upper bound,
+            a bound of a density or of a log-uniform range is not positive, or a name is not a material parameter.
+            Nothing is written.
     """
     asset = env.scene[asset_cfg.name]
     if not isinstance(asset, assets.MPMObject):
@@ -391,13 +393,15 @@ def randomize_mpm_material(
     if distribution not in ("uniform", "log_uniform"):
         raise ValueError(f"Unknown distribution {distribution!r}; expected 'uniform' or 'log_uniform'.")
     for name, (low, high) in parameter_ranges.items():
-        if low > high or (distribution == "log_uniform" and low <= 0.0):
+        positive = distribution == "log_uniform" or name == "density"
+        if not (math.isfinite(low) and math.isfinite(high)) or low > high or (positive and low <= 0.0):
             raise ValueError(f"Invalid {distribution} range for MPM material parameter {name!r}: {(low, high)}.")
-    env_ids = torch.arange(env.num_envs, device=env.device)[slice(None) if env_ids is None else env_ids]
+    if isinstance(env_ids, slice):
+        env_ids = torch.arange(env.num_envs, device=env.device)[env_ids]
+    count = env.num_envs if env_ids is None else len(env_ids)
     sample = math_utils.sample_uniform if distribution == "uniform" else math_utils.sample_log_uniform
-    # one column gives all particles of an environment the same value
     material = {
-        name: sample(low, high, (len(env_ids), 1), device=env.device) for name, (low, high) in parameter_ranges.items()
+        name: sample(low, high, (count, 1), device=env.device) for name, (low, high) in parameter_ranges.items()
     }
     asset.set_material_index(material=material, env_ids=env_ids)
 
