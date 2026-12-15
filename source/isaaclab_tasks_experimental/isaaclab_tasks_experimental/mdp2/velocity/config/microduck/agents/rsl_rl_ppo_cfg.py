@@ -17,7 +17,7 @@ class MicroDuckPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     """PPO runner for the MicroDuck velocity-tracking tasks."""
 
     num_steps_per_env = MICRODUCK_STEPS_PER_ITERATION
-    max_iterations = 5000
+    max_iterations = 3500
     save_interval = 250
     experiment_name = "microduck_mdp2"
     obs_groups = {"actor": ["policy"], "critic": ["critic"]}

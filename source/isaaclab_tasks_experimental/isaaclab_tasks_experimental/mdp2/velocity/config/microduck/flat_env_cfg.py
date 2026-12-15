@@ -277,6 +277,16 @@ class TaskCfg(PresetCfg):
     default = TASK
     ovphysx = replace(
         TASK,
+        # OVPhysX refreshes link poses and velocities on the host, including after resets.
+        quantities={
+            **QUANTITIES,
+            "height": mdp2.Quantity(_vector(servo.foot_height, 2, servo.feet, capturable=False)),
+            "speed": mdp2.Quantity(_vector(servo.foot_speed, 2, servo.feet, capturable=False)),
+        },
+        terminations={
+            **TASK.terminations,
+            "nan_state": mdp2.Termination(mdp2.Term(torch=servo.nan_state, init=servo.bind, capturable=False)),
+        },
         rewards={
             **REWARDS,
             # Air time alone let the robot hop with one foot permanently in front.
@@ -323,17 +333,9 @@ class MicroDuckPhysicsCfg(PresetCfg):
 
 
 @configclass
-class CaptureCfg(PresetCfg):
-    # OVPhysX link velocity reads synchronize with the host inside the reward and termination terms.
-    default = True
-    ovphysx = False
-
-
-@configclass
 class MicroDuckVelocityFlatEnvCfg(MDP2RLEnvCfg):
     sim: SimulationCfg = MicroDuckPhysicsCfg()
     scene: MicroDuckSceneCfg = SceneCfg()
     decimation: int = 4
     task: mdp2.TaskCfg = TaskCfg()
     backend: mdp2.Backend = mdp2.Backend.TORCH
-    capture: bool = CaptureCfg()
