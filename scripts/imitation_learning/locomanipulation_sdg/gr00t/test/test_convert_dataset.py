@@ -7,6 +7,7 @@
 
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -39,14 +40,21 @@ def test_video_matches_lerobot_metadata(tmp_path: Path) -> None:
     assert decoded[0][0] > 240 and decoded[0][2] < 15
 
 
-def test_incomplete_encode_preserves_existing_video(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("failure", ["encoder", "frame_count"])
+def test_failed_encode_preserves_existing_video(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
     """An incomplete stream must fail validation before it replaces an existing recording."""
     imageio_ffmpeg = pytest.importorskip("imageio_ffmpeg", reason="requires the GR00T video encoder")
     from scripts.imitation_learning.locomanipulation_sdg.gr00t.convert_dataset import extract_video_from_images
 
     output = tmp_path / "episode.mp4"
     output.write_bytes(b"previous recording")
-    monkeypatch.setattr(imageio_ffmpeg, "count_frames_and_secs", lambda path: (1, 0.05))
-    with pytest.raises(RuntimeError, match="Incomplete video export"):
+    if failure == "encoder":
+        monkeypatch.setattr(imageio_ffmpeg, "write_frames", Mock(side_effect=RuntimeError("Encoder failed")))
+        message = "Encoder failed"
+    else:
+        monkeypatch.setattr(imageio_ffmpeg, "count_frames_and_secs", lambda path: (1, 0.05))
+        message = "Incomplete video export"
+    with pytest.raises(RuntimeError, match=message):
         extract_video_from_images(np.zeros((2, 16, 16, 3), dtype=np.uint8), str(output))
     assert output.read_bytes() == b"previous recording"
+    assert list(tmp_path.iterdir()) == [output]
