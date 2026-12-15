@@ -397,8 +397,8 @@ The workflow is:
 #. For XR tasks, connect your headset and press **Play**. For keyboard or SpaceMouse, click the
    viewer window and use the device directly.
 #. Successful demonstrations are written to the HDF5 file. OVXR recordings include the task's
-   camera observations on a CUDA device and are state-only with ``--device cpu`` (see
-   :ref:`ovxr-teleoperation-record`).
+   camera observations; cameras that render with OVRTX need a CUDA device, so ``--device cpu``
+   records without them (see :ref:`ovxr-teleoperation-record`).
 #. Generate more demonstrations and train a policy with :ref:`teleoperation-imitation-learning`.
 
 

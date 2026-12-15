@@ -218,10 +218,11 @@ Camera recording has these limits:
 
 * OVRTX cameras, which GR1T2 and G1 use by default, need a CUDA simulation device. With
   ``--device cpu`` the session removes them, logs a warning naming them, and records without them.
-* Recording with cameras on a CUDA device runs noticeably slower than state-only recording with
-  ``--device cpu``. Use ``--device cpu`` when the demonstrations do not need camera data.
+* OVRTX cameras also need the session to render on the simulation GPU alone. When
+  ``--ovrtx_active_cuda_gpus`` selects other GPUs, the session removes them the same way.
+* Rendering the cameras every step slows recording. When the demonstrations do not need camera
+  data, record with ``--device cpu`` or ``--disable_external_cameras``.
 * A camera selected with ``--ovxr_camera_feed`` renders as a headset panel and is not recorded.
-* ``--disable_external_cameras`` records without cameras on any device.
 
 Add ``--mcap_record_path`` to also capture the session's tracker and control input for MCAP replay.
 Replay the HDF5 file with ``isaaclab teleop replay`` and the same ``physics=`` selector. Replay keeps

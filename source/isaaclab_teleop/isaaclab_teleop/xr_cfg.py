@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import enum
+from collections.abc import Sequence
 
 from isaaclab.utils import configclass
 
@@ -99,7 +100,6 @@ class XrCfg:
     """
 
 
-from collections.abc import Sequence
 from typing import Any
 
 
