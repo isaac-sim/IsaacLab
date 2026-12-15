@@ -44,7 +44,9 @@ implementation the scene creates.
              )
 
       The example models four suction pads. Contact must be within 6 mm to acquire and
-      breaks at 25 mm. Each pad has a maximum force of 4 N.
+      breaks at 25 mm. A single cup has four pads with a default limit of 4 N each.
+      With multiple cups, each pad's limit is ``pad_force_limit`` divided by the number of cups.
+      Increasing the limit for heavier payloads also increases pad stiffness and damping.
 
    .. tab-item:: PhysX
 
