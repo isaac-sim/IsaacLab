@@ -2784,13 +2784,17 @@ class OVRTXMarkers:
                 self._prototype_transforms[list(indices)], dtype=wp.mat44d, device=renderer._device
             )
             paths = []
-            for index, prototype in enumerate(indices):
-                path = f"/Markers/Instances/marker_{index}"
-                prim = self._stage.DefinePrim(path)
-                prim.GetReferences().AddInternalReference(self._prototypes[prototype])
-                prim.SetInstanceable(True)
-                prim.CreateAttribute("omni:resetXformStack", Sdf.ValueTypeNames.Bool).Set(True)
-                paths.append(self._path + path[len("/Markers") :])
+            # Author the instances as layer specs in one change block: Usd-level authoring recomposes the growing
+            # ``Instances`` children on every prim, which is quadratic and never finishes for dense ray-hit markers.
+            with Sdf.ChangeBlock():
+                parent = Sdf.CreatePrimInLayer(self._stage.GetRootLayer(), "/Markers/Instances")
+                parent.specifier = Sdf.SpecifierDef
+                for index, prototype in enumerate(indices):
+                    spec = Sdf.PrimSpec(parent, f"marker_{index}", Sdf.SpecifierDef)
+                    spec.referenceList.Prepend(Sdf.Reference(primPath=self._prototypes[prototype]))
+                    spec.instanceable = True
+                    Sdf.AttributeSpec(spec, "omni:resetXformStack", Sdf.ValueTypeNames.Bool).default = True
+                    paths.append(f"{self._path}/Instances/marker_{index}")
             if indices:
                 usd = self._stage.GetRootLayer().ExportToString()
                 with self._resources:

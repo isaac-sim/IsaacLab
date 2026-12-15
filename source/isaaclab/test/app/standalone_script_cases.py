@@ -386,7 +386,7 @@ OVERRIDES = {
         fixed_physics_backend="ovphysx", visualizers=(None, "newton")
     ),
     "scripts/tutorials/01_assets/run_surface_gripper.py": ScriptOverride(
-        args=("--device", "cpu"), visualizers=(None, "newton")
+        fixed_physics_backend="newton_mjwarp", visualizers=(None, "newton")
     ),
     "scripts/tutorials/03_envs/create_cartpole_base_env.py": ScriptOverride(
         readiness_pattern=r"Resetting environment", fixed_physics_backend="ovphysx", visualizers=(None, "newton")
