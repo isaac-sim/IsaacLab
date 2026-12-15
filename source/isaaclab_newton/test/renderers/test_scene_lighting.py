@@ -17,7 +17,8 @@ from pxr import Sdf, Usd, UsdGeom, UsdLux
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
-from isaaclab.sensors import CameraCfg
+from isaaclab.sensors import CameraCfg, ExposureCfg
+from isaaclab.sensors.camera.camera_exposure import DEFAULT_EXPOSURE
 from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
@@ -44,17 +45,25 @@ class LightingSceneCfg(InteractiveSceneCfg):
         width=16,
         data_types=["rgb"],
         renderer_cfg=NewtonWarpRendererCfg(use_cuda_graph=False),
+        exposure=ExposureCfg(mode="neutral"),
         spawn=sim_utils.PinholeCameraCfg(focal_length=24.0, horizontal_aperture=20.0),
         offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 2.0), convention="opengl"),
     )
 
 
-def _render_center_pixels(device, num_envs, rotation=(0.0, 0.0, 0.0, 1.0), visible=True, lighting="authored"):
+def _render_center_pixels(
+    device, num_envs, rotation=(0.0, 0.0, 0.0, 1.0), visible=True, lighting="authored", exposure="neutral"
+):
     cfg = SimulationCfg(physics=NewtonCfg(solver_cfg=XPBDSolverCfg(), num_substeps=1), device=device)
     with build_simulation_context(sim_cfg=cfg) as sim:
         scene_cfg = LightingSceneCfg(num_envs=num_envs, env_spacing=3.0)
         scene_cfg.sun.init_state.rot = rotation
         scene_cfg.sun.spawn.visible = scene_cfg.dome.spawn.visible = visible
+        if exposure != "neutral":
+            # RTX-scale intensities under RTX's default exposure give the same radiance as the neutral scene.
+            scene_cfg.camera.exposure = ExposureCfg(mode=exposure)
+            scene_cfg.sun.spawn.intensity /= DEFAULT_EXPOSURE
+            scene_cfg.dome.spawn.intensity /= DEFAULT_EXPOSURE
         if lighting != "authored":
             scene_cfg.sun = None
             scene_cfg.dome = (
@@ -71,8 +80,10 @@ def _render_center_pixels(device, num_envs, rotation=(0.0, 0.0, 0.0, 1.0), visib
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_authored_lighting_changes_pixels_without_scaling_with_world_count(device):
-    """Exposure scales ambient radiance; rotating the sun removes blue; cloning preserves brightness."""
+    """Exposure scales ambient radiance; rotating the sun removes blue; cloning preserves brightness; the camera's
+    exposure scales RTX-scale lights."""
     single = _render_center_pixels(device, 1)
+    rtx_scale = _render_center_pixels(device, 1, exposure="default")
     cloned = _render_center_pixels(device, 4)
     away = _render_center_pixels(device, 4, (1.0, 0.0, 0.0, 0.0))
     dark = _render_center_pixels(device, 1, visible=False)
@@ -82,6 +93,7 @@ def test_authored_lighting_changes_pixels_without_scaling_with_world_count(devic
     assert native.any(), "Unsupported lights must retain native illumination."
     # White albedo under 0.25 red ambient + 0.25 blue direct light, converted to sRGB bytes.
     np.testing.assert_allclose(single, [[136, 0, 136]], atol=1)
+    np.testing.assert_array_equal(rtx_scale, single)
     np.testing.assert_array_equal(cloned, np.repeat(single, 4, axis=0))
     np.testing.assert_allclose(away, np.tile([136, 0, 0], (4, 1)), atol=1)
     np.testing.assert_array_equal(dark, [[0, 0, 0]])

@@ -36,7 +36,7 @@ class ExposureCfg:
     """Camera exposure.
 
     OVRTX applies the exposure authored on the camera prim to every color output of the camera.
-    The Newton Warp renderer applies no exposure, so it ignores this setting.
+    Newton renderers apply the same exposure to scene-authored lights.
     """
 
     mode: Literal["default", "neutral"] = "default"

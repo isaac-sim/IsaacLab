@@ -20,11 +20,13 @@ import warp as wp
 from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataFormat
+from isaaclab.sensors.camera.camera_exposure import DEFAULT_EXPOSURE
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp.warp_math import replace_background_depth_wp
 
 from ..physics import NewtonBackendCfg, newton_backend
+from . import newton_exposure  # noqa: F401  # Provides RenderConfig.exposure until Newton ships it.
 from .newton_warp_renderer_cfg import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 from .segmentation import _NEWTON_NO_HIT_SHAPE_ID, NewtonSegmentationMapper, NewtonSegmentationMapping
 
@@ -309,7 +311,8 @@ class NewtonWarpRenderer(BaseRenderer):
             ),
         )
         lighting = getattr(self.backend.model, "isaaclab_lighting", None)
-        if lighting is not None and lighting.authored.numpy()[0]:
+        self._scene_lit = lighting is not None and bool(lighting.authored.numpy()[0])
+        if self._scene_lit:
             self.newton_sensor.set_ambient_light(lighting.ambient.numpy()[0])
             direction = lighting.distant_direction.numpy()[0]
             if any(direction):
@@ -371,7 +374,11 @@ class NewtonWarpRenderer(BaseRenderer):
 
         render_data = RenderData(self.backend.model, spec, seg_mapper=self._seg_mapper, renderer_cfg=self.cfg)
         far_clip = render_data.far_clip if render_data.far_clip is not None else self.cfg.max_distance
-        render_data.render_config = dataclasses.replace(self.newton_sensor.default_render_config, max_distance=far_clip)
+        # Scene lights carry USD radiance and need the camera's exposure; Newton's own light needs none.
+        exposure = DEFAULT_EXPOSURE if self._scene_lit and spec.cfg.exposure.mode != "neutral" else 1.0
+        render_data.render_config = dataclasses.replace(
+            self.newton_sensor.default_render_config, max_distance=far_clip, exposure=exposure
+        )
         self._camera_render_data[data_path] = render_data
 
     def set_camera_rays(self, render_data: str, rays: wp.array) -> None:
