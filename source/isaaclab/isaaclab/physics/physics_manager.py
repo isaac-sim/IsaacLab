@@ -323,13 +323,16 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         companion_namespace: str,
         new_root: Any | None = None,
     ) -> Any:
-        """Move root-bearing schemas and authored properties to another prim, by default the root link's parent.
+        """Move root-bearing schemas and authored properties to another prim.
+
+        By default they move onto the root link's world fixed joint, where the PhysX parser fixes the base, or onto
+        the root link's parent if it has none.
 
         Args:
             articulation_prim: The root link whose articulation schemas must move.
             companion_schema: The backend's articulation-root schema.
             companion_namespace: The attribute namespace owned by that schema.
-            new_root: The prim to move them to. Defaults to the root link's parent.
+            new_root: The prim to move them to. Defaults to the root link's world fixed joint, or its parent.
 
         Returns:
             The prim carrying the relocated root schemas and properties.
@@ -339,7 +342,13 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         # starts.
         from pxr import Usd, UsdPhysics  # noqa: PLC0415
 
-        new_root = articulation_prim.GetParent() if new_root is None else new_root
+        if new_root is None:
+            # Keep this import local for the same reason as the pxr imports above.
+            from ..sim.utils import find_global_fixed_joint_prim  # noqa: PLC0415
+
+            # a joint created above an instanceable root link is outside it, and its parent holds that joint
+            joint = find_global_fixed_joint_prim(articulation_prim.GetPath(), stage=articulation_prim.GetStage())
+            new_root = joint.GetPrim() if joint is not None else articulation_prim.GetParent()
         if new_root.HasAPI(UsdPhysics.ArticulationRootAPI):
             raise RuntimeError(
                 f"Cannot relocate '{articulation_prim.GetPath()}' to existing articulation root '{new_root.GetPath()}'."

@@ -473,32 +473,6 @@ def create_world_fixed_joint(articulation_prim: Usd.Prim, stage: Usd.Stage) -> N
     joint.CreateBreakTorqueAttr().Set(max_break)
 
 
-def _move_fixed_root_onto_world_joint(root: Usd.Prim) -> Usd.Prim:
-    """Move a fixed root link's articulation root schemas onto its world joint, where the PhysX parser fixes the base.
-
-    Shared by the PhysX and OVPhysX ``fix_articulation_root``, after the world joint is enabled or created.
-
-    Args:
-        root: The articulation root prim.
-
-    Returns:
-        The articulation root prim after the move, or ``root`` if it is not a rigid body.
-    """
-    if not root.HasAPI(UsdPhysics.RigidBodyAPI):
-        return root
-    # the physics package imports this module
-    from ...physics import PhysicsManager  # noqa: PLC0415
-
-    joint = find_global_fixed_joint_prim(root.GetPath(), stage=root.GetStage())
-    return PhysicsManager.relocate_articulation_root(
-        root,
-        companion_schema="PhysxArticulationAPI",
-        companion_namespace="physxArticulation",
-        # a joint created above an instanceable root link is outside it, and its parent holds that joint
-        new_root=joint.GetPrim() if joint is not None else root.GetParent(),
-    )
-
-
 _JOINT_AXES = ("transX", "transY", "transZ", "rotX", "rotY", "rotZ")
 
 
@@ -704,7 +678,10 @@ def modify_articulation_root_properties(
 
             articulation_prim.AddAppliedSchema("PhysxArticulationAPI")
             articulation_prim = PhysicsManager.relocate_articulation_root(
-                articulation_prim, companion_schema="PhysxArticulationAPI", companion_namespace="physxArticulation"
+                articulation_prim,
+                companion_schema="PhysxArticulationAPI",
+                companion_namespace="physxArticulation",
+                new_root=articulation_prim.GetParent(),
             )
 
     # mirrored after any root relocation so the Newton API does not recreate a root on the former root link
