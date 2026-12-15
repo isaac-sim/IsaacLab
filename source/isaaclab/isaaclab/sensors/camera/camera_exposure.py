@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Neutral camera exposure, authored on the camera prims before the scene is cloned."""
+"""Camera exposure: RTX's default exposure, and neutral exposure authored on the camera prims before cloning."""
 
 from __future__ import annotations
 
