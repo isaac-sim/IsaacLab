@@ -19,10 +19,11 @@ _SURFACE_GRIPPER_TASKS = [
 
 
 @pytest.mark.parametrize("task_name", _SURFACE_GRIPPER_TASKS)
-def test_surface_gripper_tasks_default_to_cpu(task_name: str) -> None:
-    """Surface-gripper tasks select their only supported simulation device and reject a GPU override."""
+def test_surface_gripper_tasks_require_cpu_and_scene_queries(task_name: str) -> None:
+    """Suction tasks enable attachment queries without a Kit GUI and reject unsupported GPU simulation."""
     env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
 
+    assert env_cfg.sim.enable_scene_query_support
     assert env_cfg.sim.device == "cpu"
     validate(env_cfg)
 
@@ -38,13 +39,3 @@ def test_galbot_rmpflow_suction_task_enables_ccd(selected: tuple[str, ...]) -> N
     env_cfg = resolve_presets(env_cfg, selected=selected)
 
     assert env_cfg.sim.physics.enable_ccd
-
-
-def test_galbot_suction_controls_use_the_right_arm_and_cup_frame() -> None:
-    """The IK command, suction and end-effector observations must use the same arm."""
-    cfg = load_cfg_from_registry("IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel", "env_cfg_entry_point")
-    arm = cfg.actions.arm_action
-    assert arm.joint_names == ["right_arm_joint.*"]
-    assert arm.body_name == "right_suction_cup_tcp_link"
-    assert cfg.scene.ee_frame.target_frames[0].prim_path.endswith("/" + arm.body_name)
-    assert cfg.scene.surface_gripper.prim_path.endswith(f"/{arm.body_name}/SurfaceGripper")

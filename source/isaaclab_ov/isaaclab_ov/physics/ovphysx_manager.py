@@ -54,7 +54,7 @@ from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 
 from .ovphysx_manager_cfg import DEFAULT_COOKED_COLLIDER_CACHE_DIR, OvPhysxBackendCfg
-from .schemas import PHYSX_INVERT_COLLISION_GROUPS, physx_schema_paths
+from .schemas import physx_schema_paths
 
 if TYPE_CHECKING:
     from isaaclab.scene_data.deformable_discovery import DeformableStageEntry
@@ -530,21 +530,16 @@ class OvPhysxManager(PhysicsManager):
     def apply_collision_filter(self, plan, policy) -> None:
         from isaaclab.physics import usd_collision_filter  # noqa: PLC0415
 
-        stage = self._sim.stage
         self._collision_filter = policy
-        cause = usd_collision_filter.requires_collider_groups(stage, plan, policy)
+        cause = usd_collision_filter.requires_collider_groups(self._sim.stage, plan, policy)
+        # Otherwise the export groups only the original worlds it imports (all native ID zero). Native IDs isolate
+        # their copies without quadratic broadphase work for overlapping environments.
         self._compiles_collision_filter = cause is not None
-        if cause is None:
-            # USD groups separate original worlds (all native ID zero). Native IDs isolate
-            # their copies without quadratic broadphase work for overlapping environments.
-            usd_collision_filter.author_environment_isolation(
-                stage, self._sim.cfg.physics_prim_path, plan, PHYSX_INVERT_COLLISION_GROUPS
+        if cause is not None:
+            logger.warning(
+                "%s requires full-stage OVPhysX import, which slows startup and disables shared rendering.", cause
             )
-            return
-        logger.warning(
-            "%s requires full-stage OVPhysX import, which slows startup and disables shared rendering.", cause
-        )
-        self.require_full_stage()
+            self.require_full_stage()
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the physics manager with simulation context.
@@ -796,9 +791,9 @@ class OvPhysxManager(PhysicsManager):
             plan,
             filter_render_only=shared_scene is not None,
             preserve_physics_ancestors=shared_scene is not None,
-            # The live stage already isolates worlds unless the policy must be compiled into the export.
-            physics_scene_path=sim.cfg.physics_prim_path if self._compiles_collision_filter else None,
+            physics_scene_path=sim.cfg.physics_prim_path,
             collision_filter=self._collision_filter,
+            compile_collision_filter=self._compiles_collision_filter,
         )
         self._stage_usda = stage_usda
 
