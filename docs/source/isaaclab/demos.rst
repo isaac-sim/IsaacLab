@@ -181,7 +181,7 @@ List all demos or focused API examples:
    uv run isaaclab example list
 
 Run a focused example with ``isaaclab example <name>``. In the Newton viewer, the
-**Isaac Lab Programs** panel lets you switch between available demos and examples.
+**Examples** tab lets you switch between available demos and examples under **Isaac Lab**.
 
 MicroDuck Warehouse rendering
 -----------------------------

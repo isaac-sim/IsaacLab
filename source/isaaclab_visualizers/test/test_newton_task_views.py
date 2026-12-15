@@ -59,7 +59,7 @@ def _visualizer(views) -> NewtonVisualizerBase:
     def set_camera(pos, pitch, yaw):
         camera.pos, camera.pitch, camera.yaw = pos, pitch, yaw
 
-    viz._viewer = SimpleNamespace(camera=camera, set_camera=set_camera)
+    viz._viewer = SimpleNamespace(camera=camera, set_camera=set_camera, _workspace_enabled=False)
     viz._sim = SimpleNamespace(get_physics_step_count=lambda: 10, get_physics_dt=lambda: 0.1)
     viz._image_views = list(views)
     viz._followers = {view: CameraFollower(view.cfg.source, _Scene()) for view in views if viz._is_tracking_view(view)}
@@ -252,9 +252,10 @@ def test_a_request_made_while_drawing_the_hud_survives_to_the_next_frame():
         viz._rtx_switch = "requested"
 
     viz._viewer = SimpleNamespace(
+        _workspace_enabled=False,
         begin_frame=lambda t: None,
         end_frame=end_frame,
-        is_paused=lambda: True,
+        is_rendering_paused=lambda: True,
         is_running=lambda: True,
     )
 

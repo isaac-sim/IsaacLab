@@ -152,7 +152,7 @@ def main() -> None:
             started = time.perf_counter()
             last_log = started
             for step in range(num_steps):
-                if env.sim.is_stopped():
+                if not env.sim.is_running():
                     break
                 t = step * env.step_dt
                 quat = robot.data.root_quat_w.torch.cpu().numpy()[0]
