@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import glob
 import logging
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -48,6 +50,7 @@ class NewtonVideoCard:
         self._recorder: VideoRecorder | None = None
         self._env: Any = None
         self._steps = 0
+        self._started_at = 0.0
         self.message = ""
         """Outcome of the latest start or stop, shown under the buttons."""
 
@@ -82,6 +85,7 @@ class NewtonVideoCard:
             logger.warning("[NewtonVideoCard] %s", self.message)
             return
         self._steps = 0
+        self._started_at = time.time()
         self.message = "Recording..."
 
     def stop(self) -> None:
@@ -99,7 +103,13 @@ class NewtonVideoCard:
         if self._recorder is None:
             return
         self._env.step_dt = dt
-        self._recorder.step()
+        try:
+            self._recorder.step()
+        except Exception as error:  # noqa: BLE001 - a capture failure is shown in the card, not raised into the sim
+            logger.exception("[NewtonVideoCard] Capturing a frame failed.")
+            self._finish()
+            self.message = f"Recording stopped: {error}"
+            return
         self._steps += 1
         if self._steps >= self._recorder.cfg.video_length:
             self._finish()
@@ -120,8 +130,13 @@ class NewtonVideoCard:
         self.message = f"Saved {latest}" if latest else "No frames were captured."
 
     def latest_clip(self) -> str:
-        """Return the newest clip with this prefix, or an empty string."""
-        clips = sorted(Path(self.output_dir).glob(f"{self.prefix}_*.mp4"), key=lambda path: path.stat().st_mtime)
+        """Return the newest clip with this prefix written since the recording started, or an empty string."""
+        clips = [
+            path
+            for path in Path(self.output_dir).glob(f"{glob.escape(self.prefix)}_*.mp4")
+            if path.stat().st_mtime >= self._started_at
+        ]
+        clips.sort(key=lambda path: path.stat().st_mtime)
         return str(clips[-1]) if clips else ""
 
     def draw(self, imgui: Any) -> None:

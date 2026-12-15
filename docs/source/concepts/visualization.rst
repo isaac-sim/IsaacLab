@@ -293,7 +293,7 @@ Visualizer Overview
 
       **RTX rendering**
 
-      The **Renderer** selector in the Rendering Options section switches the main view to the OVRTX path tracer for
+      The **Renderer** selector at the top of the Camera section switches the main view to the OVRTX path tracer for
       photorealistic rendering without a Kit process. It is available when the scene has the OVRTX viewer camera, which
       is off by default because it adds startup time and some frame time. Launch with ``--viz newton_rtx`` (or set
       ``NewtonGLBackendCfg(rtx_camera=True)``) to add it (``ovrtx`` installed, physics not Kit-based PhysX); without it

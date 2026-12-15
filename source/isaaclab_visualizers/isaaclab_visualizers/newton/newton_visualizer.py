@@ -508,11 +508,13 @@ class NewtonViewerGL(ViewerGL):
         if following:
             imgui.end_disabled()
             imgui.text_disabled("Showing only the tracking camera's env")
+            self._pending_env_count = None
             return
         if changed:
             self._pending_env_count = new_count
         if imgui.is_item_deactivated_after_edit() and self._pending_env_count is not None:
-            owner.set_visible_env_count(self._pending_env_count)
+            if self._pending_env_count != owner.visible_env_count:
+                owner.set_visible_env_count(self._pending_env_count)
             self._pending_env_count = None
         if imgui.is_item_hovered():
             imgui.set_tooltip("Number of environments drawn in the viewer; simulation is unaffected")
@@ -1724,9 +1726,13 @@ class NewtonVisualizerBase(BaseVisualizer):
         changed, speed = imgui.slider_float(
             "Camera Speed", speed, 0.1, 50.0, "%.1f m/s", imgui.SliderFlags_.logarithmic
         )
-        hover_tooltip(imgui, "How fast the WASD keys move the camera; Shift doubles it")
+        hover_tooltip(imgui, "How fast the WASD keys move the camera")
         if changed:
             self._viewer.camera_speed = speed
+        changed, boost = imgui.slider_float("Shift Boost", float(self._viewer.camera_speed_boost), 1.0, 10.0, "%.1fx")
+        hover_tooltip(imgui, "How much faster the camera moves while Shift is held")
+        if changed:
+            self._viewer.camera_speed_boost = boost
 
     def _draw_tracking_camera_controls(self, imgui, follower: CameraFollower) -> None:
         """Edit the selected Tracking Camera: what it follows, where it sits, and where it looks."""
