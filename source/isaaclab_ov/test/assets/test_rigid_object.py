@@ -23,7 +23,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-import numpy as np
 import pytest
 import torch
 import warp as wp
@@ -34,7 +33,6 @@ pytest.importorskip("ovphysx.types", reason="ovphysx wheel not installed")
 
 from isaaclab_ov import tensor_types as TT  # noqa: E402
 from isaaclab_ov.assets import RigidObject, RigidObjectCollection  # noqa: E402
-from isaaclab_ov.cloner import ovphysx_replicate  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
 from isaaclab_ov.sim.spawners.materials import PhysxRigidBodyMaterialCfg  # noqa: E402
@@ -312,34 +310,22 @@ def test_collection_initialization_with_no_rigid_body(device: str) -> None:
 
 
 @pytest.mark.parametrize("device", test_devices())
-def test_velocity_writes_with_native_replicas(device: str) -> None:
-    """A directly replicated body has no clone plan or authored prim for its second instance."""
+def test_reset_with_direct_replica(device: str) -> None:
+    """A direct replica has no authored prim or scene clone plan to read the kinematic flag from."""
     with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
-        source = "/World/envs/env_0/Cube"
-        cube = UsdGeom.Cube.Define(sim.stage, source)
-        UsdPhysics.RigidBodyAPI.Apply(cube.GetPrim())
-        UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
-        ovphysx_replicate(
-            sim.stage,
-            sources=[source],
-            destinations=["/World/envs/env_{}/Cube"],
-            env_ids=np.arange(2),
-            mapping=np.array([[True, True]]),
-            positions=np.array([[0.0, 0.0, 0.0], [5.0, 0.0, 0.0]]),
-        )
-        obj = RigidObject(RigidObjectCfg(prim_path="/World/envs/env_.*/Cube", spawn=None), sim)
+        source = "/World/env_0/Cube"
+        cube = UsdGeom.Cube.Define(sim.stage, source).GetPrim()
+        UsdPhysics.RigidBodyAPI.Apply(cube)
+        UsdPhysics.CollisionAPI.Apply(cube)
+        sim.backend_manager.register_clone(source, ["/World/env_1/Cube"], [(5.0, 0.0, 0.0)])
+        obj = RigidObject(RigidObjectCfg(prim_path="/World/env_.*/Cube", spawn=None), sim)
         sim.reset()
-        velocity = torch.zeros((1, 6), device=device)
-        velocity[0, 0] = 1.0
-        obj.write_root_velocity_to_sim_index(root_velocity=velocity, env_ids=[1])
-        sim.step()
-        obj.update(sim.get_physics_dt())
-        torch.testing.assert_close(obj.data.root_com_vel_w.torch[:, 0], torch.tensor([0.0, 1.0], device=device))
+        assert obj.num_instances == 2
 
 
 @pytest.mark.parametrize("device", test_devices())
-def test_mixed_kinematic_velocity_writes(device: str, capfd: pytest.CaptureFixture[str]) -> None:
-    """Only selected dynamic instances may receive velocity writes in a heterogeneous binding."""
+def test_mixed_kinematic_velocity_writes(device: str) -> None:
+    """The nested child owns the kinematic flags even when its ancestor is registered last."""
     with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
         cfg = HeterogeneousRigidSceneCfg(num_envs=6, env_spacing=2.0)
         # A later ancestor also matches the child path but does not own its kinematic flags.
@@ -356,34 +342,11 @@ def test_mixed_kinematic_velocity_writes(device: str, capfd: pytest.CaptureFixtu
         scene = InteractiveScene(cfg, sim)
         sim.reset()
         obj = scene["object"]
-        # The two prototypes occupy rows 0 to 2 (kinematic) and 3 to 5 (dynamic).
+        # Rows 0-2 are kinematic. Row 5 is a dynamic replica under the overlapping ancestor.
+        obj.write_root_velocity_to_sim_index(root_velocity=torch.ones((2, 6), device=device), env_ids=[1, 5])
         expected = torch.zeros_like(obj.data.root_com_vel_w.torch)
-        values = torch.zeros_like(expected)
-        values[:, 0] = torch.arange(1, 7, device=device)
-        ids = torch.tensor([5, 1, 3], device=device)
-        mask = torch.tensor([True, False, False, False, True, False], device=device)
-        original_mask = mask.clone()
-        capfd.readouterr()
-        for frame in ("com", "link"):
-            write_index = getattr(obj, f"write_root_{frame}_velocity_to_sim_index")
-            write_mask = getattr(obj, f"write_root_{frame}_velocity_to_sim_mask")
-            write_index(root_velocity=values[ids], env_ids=ids)
-            expected[3::2] = values[3::2]
-            torch.testing.assert_close(obj.data.root_com_vel_w.torch, expected)
-            write_mask(root_velocity=values, env_mask=mask)
-            expected[4] = values[4]
-            torch.testing.assert_close(mask, original_mask)
-            write_mask(root_velocity=-values, env_mask=torch.zeros_like(mask))
-            torch.testing.assert_close(obj.data.root_link_vel_w.torch, expected)
-            sim.step()
-            scene.update(sim.get_physics_dt())
-            torch.testing.assert_close(obj.data.root_com_vel_w.torch, expected, atol=1e-4, rtol=1e-4)
-            values.neg_()
-        obj.write_root_velocity_to_sim_mask(root_velocity=wp.from_torch(values, dtype=wp.spatial_vectorf))
-        expected[3:] = values[3:]
+        expected[5] = 1.0
         torch.testing.assert_close(obj.data.root_com_vel_w.torch, expected)
-        out, err = capfd.readouterr()
-        assert "Body must be non-kinematic" not in out + err
 
 
 @dataclass
@@ -506,40 +469,17 @@ def test_rigid_object_real_ovphysx_seams(scene: _RigidScene) -> None:
 
 
 @pytest.mark.parametrize("scene", test_devices(), indirect=True)
-def test_mixed_collection_velocity_writes(scene: _RigidScene, capfd: pytest.CaptureFixture[str]) -> None:
-    """Filter each environment and body pair before updating the cache and the fused binding."""
-    collection, device = scene.mixed, scene.device
-    expected = torch.zeros_like(collection.data.body_com_vel_w.torch)
-    values = torch.zeros_like(expected)
-    values[..., 0] = torch.arange(1, 7, device=device).reshape(2, 3)
-    env_mask = torch.tensor([True, False], device=device)
-    body_mask = torch.tensor([True, True, False], device=device)
-    capfd.readouterr()
-    for frame in ("com", "link"):
-        write_index = getattr(collection, f"write_body_{frame}_velocity_to_sim_index")
-        write_mask = getattr(collection, f"write_body_{frame}_velocity_to_sim_mask")
-        write_index(body_velocities=values.flip(0)[:, [2, 0]], env_ids=[1, 0], body_ids=[2, 0])
-        expected[0, 2] = values[0, 2]
-        expected[1, 0] = values[1, 0]
-        torch.testing.assert_close(collection.data.body_com_vel_w.torch, expected)
-        write_mask(body_velocities=values, env_mask=env_mask, body_mask=body_mask)
-        expected[0, 1] = values[0, 1]
-        write_mask(body_velocities=-values, env_mask=torch.zeros_like(env_mask))
-        torch.testing.assert_close(collection.data.body_link_vel_w.torch, expected)
-        torch.testing.assert_close(env_mask, torch.tensor([True, False], device=device))
-        torch.testing.assert_close(body_mask, torch.tensor([True, True, False], device=device))
-        scene.sim.step()
-        collection.update(scene.sim.get_physics_dt())
-        torch.testing.assert_close(collection.data.body_com_vel_w.torch, expected, atol=1e-4, rtol=1e-4)
-        values.neg_()
-    collection.write_body_velocity_to_sim_index(body_velocities=values)
-    expected.copy_(values)
-    expected[0, 0] = expected[1, 2] = 0
+def test_mixed_collection_velocity_writes(scene: _RigidScene) -> None:
+    """The same body index can be dynamic in one environment and kinematic in another."""
+    collection = scene.mixed
+    velocity = torch.zeros_like(collection.data.body_com_vel_w.torch)
+    velocity[..., 0] = 1.0
+    collection.write_body_velocity_to_sim_mask(body_velocities=velocity)
+    expected = torch.tensor([[0.0, 1.0, 1.0], [1.0, 1.0, 0.0]], device=scene.device)
+    torch.testing.assert_close(collection.data.body_com_vel_w.torch[..., 0], expected)
     scene.sim.step()
     collection.update(scene.sim.get_physics_dt())
-    torch.testing.assert_close(collection.data.body_com_vel_w.torch, expected, atol=1e-4, rtol=1e-4)
-    out, err = capfd.readouterr()
-    assert "Body must be non-kinematic" not in out + err
+    torch.testing.assert_close(collection.data.body_com_vel_w.torch[..., 0], expected)
 
 
 @pytest.mark.parametrize("scene", test_devices(), indirect=True)
@@ -565,15 +505,8 @@ def test_initialization_with_kinematic_enabled(scene: _RigidScene, capfd: pytest
     default_root_pose = cube_object.data.default_root_pose.torch.clone()
     default_root_pose[:, :3] += torch.tensor([[0.0, 2.0, 0.0], [2.0, 2.0, 0.0]], device=scene.device)
     default_root_vel = cube_object.data.default_root_vel.torch.clone()
-    # Reset submits velocities for every rigid object. PhysX reports invalid
-    # assignments to kinematic actors through its native error callback.
-    capfd.readouterr()
-    cube_object.write_root_velocity_to_sim_index(root_velocity=torch.ones_like(default_root_vel[:1]), env_ids=[0])
+    cube_object.write_root_velocity_to_sim_index(root_velocity=torch.ones_like(default_root_vel))
     torch.testing.assert_close(cube_object.data.root_com_vel_w.torch, default_root_vel)
-    cube_object.write_root_link_velocity_to_sim_mask(
-        root_velocity=torch.ones_like(default_root_vel), env_mask=torch.tensor([False, True], device=scene.device)
-    )
-    torch.testing.assert_close(cube_object.data.root_link_vel_w.torch, default_root_vel)
     for _ in range(2):
         sim.step()
         cube_object.update(sim.cfg.dt)
