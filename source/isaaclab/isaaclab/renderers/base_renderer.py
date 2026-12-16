@@ -11,8 +11,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from .camera_render_spec import CameraRenderSpec
 from .output_contract import RenderBufferKind, RenderBufferSpec
+from .sensor_render_spec import SensorRenderSpec
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -94,16 +94,17 @@ class BaseRenderer(ABC):
         pass
 
     @abstractmethod
-    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
-        """Create render data for the given camera :class:`CameraRenderSpec`.
+    def create_render_data(self, spec: SensorRenderSpec, *, data_path: str) -> None:
+        """Create render data for the given sensor specification.
 
         Args:
-            spec: Immutable description of the tiled camera (paths, config, device).
+            spec: Immutable description of the tiled sensor (paths, config, device).
             data_path: Absolute path to register on this renderer, such as ``/Sensor/Wrist``.
-                Pass it to subsequent camera operations. Cleanup makes it available for reuse.
+                Pass it to subsequent sensor operations. Cleanup makes it available for reuse.
 
         Raises:
             FileExistsError: If the path is already registered on this renderer.
+            TypeError: If this renderer does not support the sensor configuration type.
         """
         pass
 
@@ -199,7 +200,7 @@ class BaseRenderer(ABC):
 
         Args:
             render_data: Distinct capture paths registered with this renderer.
-                Pass one positional argument per camera. Calling without arguments performs no work.
+                Pass one positional argument per camera.
         """
         pass
 

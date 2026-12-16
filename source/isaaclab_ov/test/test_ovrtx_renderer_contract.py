@@ -24,7 +24,7 @@ import warp as wp
 from packaging.version import Version
 
 from isaaclab.assets import AssetBaseCfg
-from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sensors.camera.camera_data import CameraData, RenderBufferKind, RenderBufferSpec
 from isaaclab.sim import PinholeCameraCfg, SimulationContext
@@ -110,11 +110,11 @@ def _make_camera_cfg(data_types: list[str]) -> CameraCfg:
 
 
 def _make_ovrtx_camera_render_data(render_scope_name: str = "RenderCamera_0") -> OVRTXCameraRenderData:
-    spec = CameraRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 2, ("/World/envs/env_0/Camera",), 2)
+    spec = SensorRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 2, ("/World/envs/env_0/Camera",), 2)
     return OVRTXCameraRenderData(spec, render_scope_name, [f"/World/envs/env_{i}/Camera" for i in range(2)], "auto")
 
 
-def _register_camera(renderer: OVRTXRenderer, spec: CameraRenderSpec) -> OVRTXCameraRenderData:
+def _register_camera(renderer: OVRTXRenderer, spec: SensorRenderSpec) -> OVRTXCameraRenderData:
     path = f"/Render/Camera_{renderer.scene.next_camera_id}"
     renderer.create_render_data(spec, data_path=path)
     return renderer._camera_render_data[path]
@@ -444,11 +444,11 @@ def test_minimal_only_engine_rejects_incompatible_late_cameras(monkeypatch):
     settings = dict(cfg.render_settings)
     paths = ("/World/envs/env_0/Late",)
     with pytest.raises(ValueError, match="Declare every camera in the launch configuration"):
-        _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1))
+        _register_camera(renderer, SensorRenderSpec(cfg, "cpu", 1, paths, 1))
     assert cfg.render_settings == settings
     assert not renderer._camera_render_data
     OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
-    assert _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
+    assert _register_camera(renderer, SensorRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
 
 
 # Each missing output runs with and without batching; ``use_ovstage`` only changes the ordinal bookkeeping.
@@ -551,10 +551,10 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
         prim_path="/Lidar", update_period=0.1, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
     )
     renderer._sim.stage.DefinePrim(cfg.prim_path)
-    lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
+    lidar_path = _register_lidar(renderer, cfg, [cfg.prim_path], 1)
     other = replace(cfg, prim_path="/OtherLidar", update_period=0.2)
     renderer._sim.stage.DefinePrim(other.prim_path)
-    renderer.create_lidar_render_data(other, [other.prim_path], 1)
+    _register_lidar(renderer, other, [other.prim_path], 1)
     native = renderer.backend.renderer
     native.step.return_value = {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
     monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
@@ -566,7 +566,8 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
 
     data = LidarData(1, 1, "cpu")
     env_mask = wp.ones(1, dtype=wp.bool, device="cpu")
-    renderer.render_lidar(lidar, data, env_mask=env_mask)
+    renderer.render_lidar(lidar_path, data, env_mask=env_mask)
+    lidar = renderer._lidar_render_data[lidar_path]
     native.step.assert_called_with(render_products=set(lidar.render_product_paths), delta_time=0.1)
     publish.assert_called_once_with(lidar, native.step.return_value, data, env_mask=env_mask)
 
@@ -777,16 +778,16 @@ def test_lidar_capture_fails_when_unavailable(monkeypatch, missing, message):
         prim_path="/Lidar", update_period=0.1, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
     )
     renderer._sim.stage.DefinePrim(cfg.prim_path)
-    lidar = renderer.create_lidar_render_data(cfg, [cfg.prim_path], 1)
+    lidar_path = _register_lidar(renderer, cfg, [cfg.prim_path], 1)
     if missing == "product":
-        renderer.cleanup_lidar(lidar)
+        renderer.cleanup(lidar_path)
     elif missing == "renderer":
         renderer.backend.renderer = None
     else:
         renderer.backend = None
 
     with pytest.raises(RuntimeError, match=message):
-        renderer.render_lidar(lidar, LidarData(1, 1, "cpu"), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
+        renderer.render_lidar(lidar_path, LidarData(1, 1, "cpu"), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
 
 
 def _lidar_cfg(prim_path: str):
@@ -797,10 +798,34 @@ def _lidar_cfg(prim_path: str):
     )
 
 
-def _register_lidar(renderer, prim_path: str, num_envs: int):
-    paths = [f"{prim_path}_{index}" for index in range(num_envs)]
-    renderer._sim.stage.DefinePrim(paths[0])
-    return renderer.create_lidar_render_data(_lidar_cfg(prim_path), paths, num_envs)
+def _register_lidar(renderer, cfg, paths, num_envs):
+    spec = SensorRenderSpec(cfg, renderer._device, num_envs, tuple(paths), num_envs)
+    data_path = f"/Render/Lidar_{renderer.scene.next_camera_id}"
+    renderer.create_render_data(spec, data_path=data_path)
+    return data_path
+
+
+def test_render_data_registration_dispatch_and_path_reuse(monkeypatch):
+    from isaaclab.sensors import SensorBaseCfg
+
+    env_paths = ["/World/envs/env_0", "/World/envs/env_1"]
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=env_paths)
+    path = "/Render/Shared"
+    cfg = _lidar_cfg("/World/envs/env_0/Lidar")
+    renderer._sim.stage.DefinePrim(cfg.prim_path)
+    spec = SensorRenderSpec(cfg, "cpu", 2, (cfg.prim_path,), 2)
+    with pytest.raises(TypeError, match="SensorBaseCfg"):
+        renderer.create_render_data(replace(spec, cfg=SensorBaseCfg()), data_path=path)
+    renderer.create_render_data(spec, data_path=path)
+    assert renderer.get_lidar_prim_paths(path) == ("/World/envs/env_0/Lidar", "/World/envs/env_1/Lidar")
+    camera_cfg = _make_camera_cfg(["rgb"])
+    camera = replace(spec, cfg=camera_cfg, prim_paths=(camera_cfg.prim_path,))
+    with pytest.raises(FileExistsError):
+        renderer.create_render_data(camera, data_path=path)
+    renderer.cleanup(path)
+    renderer.create_render_data(camera, data_path=path)
+    with pytest.raises(FileExistsError):
+        renderer.create_render_data(spec, data_path=path)
 
 
 def _lidar_camera_lists(renderer, scope: str) -> list[list[str]]:
@@ -962,18 +987,19 @@ def _install_lidar_step(renderer, fail: Callable[[set[str], float], bool], messa
     return submissions
 
 
-def _assert_lidar_capture_submits_every_product(renderer, lidar_render_data) -> None:
+def _assert_lidar_capture_submits_every_product(renderer, data_path: str) -> None:
     """A capture submits every product of one lidar, and a failed frame leaves that layout in place.
 
     The step fails before any point cloud is published. Submitting only the first product would leave the
     later environments unrendered, and a smaller split would replace ``render_product_paths``.
 
     Args:
-        renderer: Renderer that captures ``lidar_render_data``.
-        lidar_render_data: Split lidar whose products are already registered.
+        renderer: Renderer that owns the registered lidar.
+        data_path: Registration path of the split lidar.
     """
     from isaaclab.sensors import LidarData
 
+    lidar_render_data = renderer._lidar_render_data[data_path]
     lidar_layout = lidar_render_data.render_product_paths
     num_envs = sum(product.num_envs for product in lidar_render_data.products)
     lidar_data = LidarData(num_envs, 1, "cpu")
@@ -982,7 +1008,7 @@ def _assert_lidar_capture_submits_every_product(renderer, lidar_render_data) -> 
     submissions = _install_lidar_step(renderer, lambda products, delta_time: True, message)
 
     with pytest.raises(RuntimeError, match=message):
-        renderer.render_lidar(lidar_render_data, lidar_data, env_mask=env_mask)
+        renderer.render_lidar(data_path, lidar_data, env_mask=env_mask)
 
     assert submissions == [(lidar_render_data.sample_dt, set(lidar_layout))]
     assert lidar_render_data.render_product_paths == lidar_layout
@@ -1057,7 +1083,7 @@ def test_ovrtx_lidar_direct_return_modes(monkeypatch, caplog, return_processing_
     # for the source lidar to workaround an ovrtx bug (NVBUG-7220107), so it holds at most 2 envs.
     # Therefore, 8 environments become 4 products: 3, 2, 2, and 1.
     with caplog.at_level(logging.WARNING):
-        lidar_render_data = renderer.create_lidar_render_data(cfg, paths, 8)
+        data_path = _register_lidar(renderer, cfg, paths, 8)
 
     assert any(
         record.levelno == logging.WARNING
@@ -1066,9 +1092,10 @@ def test_ovrtx_lidar_direct_return_modes(monkeypatch, caplog, return_processing_
         for record in caplog.records
     )
 
+    lidar_render_data = renderer._lidar_render_data[data_path]
     _assert_lidar_product_layout(renderer, lidar_render_data, paths, [3, 2, 2, 1], max_tiles=3)
     _assert_repeated_source_tile_is_dropped(renderer, lidar_render_data)
-    _assert_lidar_capture_submits_every_product(renderer, lidar_render_data)
+    _assert_lidar_capture_submits_every_product(renderer, data_path)
 
 
 def test_ovrtx_lidar_waveform_return_mode(monkeypatch, caplog):
@@ -1100,7 +1127,7 @@ def test_ovrtx_lidar_waveform_return_mode(monkeypatch, caplog):
     # for the source lidar to workaround an ovrtx bug (NVBUG-7220107), so it holds at most 2 envs.
     # Therefore, 8 environments become 4 products: 3, 2, 2, and 1.
     with caplog.at_level(logging.WARNING):
-        lidar_render_data = renderer.create_lidar_render_data(cfg, paths, 8)
+        data_path = _register_lidar(renderer, cfg, paths, 8)
 
     assert any(
         record.levelno == logging.WARNING
@@ -1109,9 +1136,10 @@ def test_ovrtx_lidar_waveform_return_mode(monkeypatch, caplog):
         for record in caplog.records
     )
 
+    lidar_render_data = renderer._lidar_render_data[data_path]
     _assert_lidar_product_layout(renderer, lidar_render_data, paths, [3, 2, 2, 1], max_tiles=3)
     _assert_repeated_source_tile_is_dropped(renderer, lidar_render_data)
-    _assert_lidar_capture_submits_every_product(renderer, lidar_render_data)
+    _assert_lidar_capture_submits_every_product(renderer, data_path)
 
 
 def test_ovrtx_lidar_huge_tile(monkeypatch):
@@ -1133,7 +1161,7 @@ def test_ovrtx_lidar_huge_tile(monkeypatch):
     )
 
     with pytest.raises(RuntimeError, match="A group below 2 cannot reserve the source lidar"):
-        renderer.create_lidar_render_data(huge, ["/World/Huge_0", "/World/Huge_1"], 2)
+        _register_lidar(renderer, huge, ["/World/Huge_0", "/World/Huge_1"], 2)
 
 
 @pytest.mark.parametrize(
@@ -1161,7 +1189,7 @@ def test_ovrtx_lidar_tile_override(monkeypatch, caplog, value, groups):
     )
 
     with caplog.at_level(logging.WARNING):
-        lidar_render_data = renderer.create_lidar_render_data(_lidar_cfg("/World/Lidar"), paths, 8)
+        data_path = _register_lidar(renderer, _lidar_cfg("/World/Lidar"), paths, 8)
 
     assert not any(
         record.levelno == logging.WARNING and "/World/Lidar" in record.getMessage() and "at most" in record.getMessage()
@@ -1171,6 +1199,7 @@ def test_ovrtx_lidar_tile_override(monkeypatch, caplog, value, groups):
     # The override replaces the 3-tile byte budget. all keeps every environment in one product.
     num_envs = len(paths)
     max_tiles = num_envs if value == "all" else min(num_envs, int(value))
+    lidar_render_data = renderer._lidar_render_data[data_path]
     _assert_lidar_product_layout(renderer, lidar_render_data, paths, groups, max_tiles)
 
 
@@ -1198,7 +1227,7 @@ def test_ovrtx_failed_frame_error_names_the_render_product_split(mode, failed_fr
     wrist_paths = [f"/World/envs/env_{i}/Wrist" for i in range(2)]
     wrist_cfg = _make_camera_cfg(["rgb"])
     wrist_cfg.prim_path = "/World/envs/env_.*/Wrist"
-    wrist_spec = CameraRenderSpec(wrist_cfg, "cpu", 2, tuple(wrist_paths), 2)
+    wrist_spec = SensorRenderSpec(wrist_cfg, "cpu", 2, tuple(wrist_paths), 2)
     split = OVRTXCameraRenderData(wrist_spec, "RenderCamera_1", wrist_paths, 1)
     renderer._camera_render_data = {"/Render/Unsplit": unsplit, "/Render/Split": split}
     for camera in renderer._camera_render_data.values():
@@ -1295,7 +1324,7 @@ def _add_search_camera(
     cfg.prim_path = f"/World/envs/env_.*/{name}"
     cfg.width = cfg.height = width
     paths = tuple(f"/World/envs/env_{i}/{name}" for i in range(num_envs))
-    return _register_camera(renderer, CameraRenderSpec(cfg, "cpu", num_envs, paths, num_envs))
+    return _register_camera(renderer, SensorRenderSpec(cfg, "cpu", num_envs, paths, num_envs))
 
 
 def _make_search_cameras(
@@ -1518,7 +1547,7 @@ def test_ovrtx_split_search_names_an_auto_sensor_without_one_camera_path_per_env
     # The camera is not below an environment root, so the renderer cannot complete its camera paths.
     cfg.prim_path = "/World/Camera"
     with caplog.at_level(logging.WARNING):
-        camera = _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 8, ("/World/Camera",), 8))
+        camera = _register_camera(renderer, SensorRenderSpec(cfg, "cpu", 8, ("/World/Camera",), 8))
     assert not camera.searches_split
     assert [record.levelno for record in caplog.records] == [logging.WARNING]
     for text in ("/World/Camera", "1 camera prim", "8 environments"):
@@ -2035,7 +2064,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
     from pxr import Gf, UsdGeom, UsdLux
 
     from isaaclab.cloner import make_clone_plan, replicate
-    from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+    from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
     from isaaclab.scene_data import SceneDataFormat, SceneDataProvider
     from isaaclab.utils.math import convert_camera_frame_orientation_convention
     from isaaclab.utils.warp import ProxyArray
@@ -2153,14 +2182,12 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
             # each sensor its own value.
             split = asynchronous and index == 1
             renderer._max_cameras_per_render_product = 1 if split else "auto"
-            spec = CameraRenderSpec(
+            spec = SensorRenderSpec(
                 cfg=cfg,
                 device="cuda:0",
                 num_instances=2,
                 view_count=2,
-                camera_prim_paths=tuple(
-                    env_template.format(i) + f"/cam{index}" for i in range(1 if use_ovstage else 2)
-                ),
+                prim_paths=tuple(env_template.format(i) + f"/cam{index}" for i in range(1 if use_ovstage else 2)),
             )
             path = f"/Render/Camera_{index}"
             renderer.create_render_data(spec, data_path=path)
@@ -2365,12 +2392,12 @@ def _add_live_camera(
     from isaaclab.utils.math import convert_camera_frame_orientation_convention
 
     num_envs = len(positions)
-    spec = CameraRenderSpec(
+    spec = SensorRenderSpec(
         cfg=camera_cfg,
         device="cuda:0",
         num_instances=num_envs,
         view_count=num_envs,
-        camera_prim_paths=camera_prim_paths,
+        prim_paths=camera_prim_paths,
     )
     path = f"/Render/Camera_{renderer.scene.next_camera_id}"
     renderer.create_render_data(spec, data_path=path)
@@ -2902,12 +2929,12 @@ def test_ovrtx_process_frame_reads_authored_camera_render_vars(monkeypatch, use_
         cfg = _make_camera_cfg(list(outputs))
         render_data = _register_camera(
             renderer,
-            CameraRenderSpec(
+            SensorRenderSpec(
                 cfg=cfg,
                 device="cpu",
                 num_instances=num_envs,
                 view_count=num_envs,
-                camera_prim_paths=[f"/World/envs/env_{i}/cam{camera_id}" for i in range(num_envs)],
+                prim_paths=[f"/World/envs/env_{i}/cam{camera_id}" for i in range(num_envs)],
             ),
         )
         product = _single_render_product(render_data)
@@ -2961,7 +2988,7 @@ def test_ovrtx_process_frame_writes_each_render_product_into_its_environment_ran
 
     renderer._max_cameras_per_render_product = 3
     cfg = _make_camera_cfg(["rgba", "depth", "semantic_segmentation"])
-    render_data = _register_camera(renderer, CameraRenderSpec(cfg, "cpu", num_envs, tuple(camera_paths), num_envs))
+    render_data = _register_camera(renderer, SensorRenderSpec(cfg, "cpu", num_envs, tuple(camera_paths), num_envs))
     paths = render_data.render_product_paths
     assert paths == ("/RenderCamera_0/RenderProduct_0", "/RenderCamera_0/RenderProduct_1")
     assert renderer.backend.render_products == set(paths)
@@ -3330,12 +3357,12 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     cameras = [
         _register_camera(
             renderer,
-            CameraRenderSpec(
+            SensorRenderSpec(
                 cfg=_make_camera_cfg(["depth"]),
                 device="cpu",
                 num_instances=len(paths[index]),
                 view_count=len(paths[index]),
-                camera_prim_paths=camera_paths,
+                prim_paths=camera_paths,
             ),
         )
         for index, camera_paths in enumerate((paths[0], paths[1][1:], paths[2], paths[3]))
@@ -3744,12 +3771,12 @@ def test_ovrtx_callback_particles_render_their_current_positions(monkeypatch):
         renderer.prepare_stage(stage, 2)
         cfg = _make_camera_cfg(["distance_to_image_plane"])
         cfg.height = cfg.width = 64
-        spec = CameraRenderSpec(
+        spec = SensorRenderSpec(
             cfg=cfg,
             device="cuda:0",
             num_instances=2,
             view_count=2,
-            camera_prim_paths=(env_template.format(0) + "/cam",),
+            prim_paths=(env_template.format(0) + "/cam",),
         )
 
         rd = "/Render/CallbackCamera"

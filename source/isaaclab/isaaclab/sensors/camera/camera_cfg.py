@@ -35,17 +35,19 @@ _DEPRECATED_RENDERER_FIELD_DEFAULTS: dict = {
 class ExposureCfg:
     """Camera exposure.
 
-    OVRTX applies the exposure authored on the camera prim to every color output of the camera.
-    The Newton Warp renderer applies no exposure, so it ignores this setting.
+    OVRTX applies the exposure authored on the camera prim to every color output of the camera. Newton renderers
+    scale scene-authored dome and distant lights by RTX's default exposure (1/1250), or not at all when the camera
+    prim has neutral exposure, and read no other authored exposure. They never scale their own fallback light. Color
+    cameras sharing a Newton renderer need one exposure.
     """
 
     mode: Literal["default", "neutral"] = "default"
     """Exposure behavior. Defaults to ``"default"``.
 
-    - ``"default"``: keep the exposure authored on the camera prim, or the renderer's own default.
+    - ``"default"``: keep the exposure authored on the camera prim, or the renderer's own default. Newton renderers
+      apply RTX's default exposure to scene-authored lights unless the prim is already neutral.
     - ``"neutral"``: disable automatic exposure and author unit exposure on the camera prims, so color outputs keep
-      the scene's linear radiance. Image processors that apply their own exposure, such as PPISP, require it on
-      OVRTX.
+      the scene's linear radiance. Image processors that apply their own exposure, such as PPISP, require it.
     """
 
 
@@ -244,8 +246,8 @@ class CameraCfg(SensorBaseCfg):
     """
 
     exposure: ExposureCfg = ExposureCfg()
-    """Camera exposure, authored on the camera prims before the scene is cloned. Defaults to the renderer's
-    exposure."""
+    """Camera exposure, authored on the camera prims before the scene is cloned and applied by Newton renderers to
+    scene-authored lights. Defaults to the renderer's exposure."""
 
     def __post_init__(self):
         self._forward_deprecated_renderer_fields()

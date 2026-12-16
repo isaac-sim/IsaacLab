@@ -3,6 +3,18 @@ Changelog
 
 .. towncrier release notes start
 
+4.0.3 (2026-12-16)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** :data:`~isaaclab_assets.robots.universal_robots.UR10_LONG_SUCTION_CFG` and
+  :data:`~isaaclab_assets.robots.universal_robots.UR10_SHORT_SUCTION_CFG` now compensate gravity on Newton.
+  Their ``spawn.rigid_props`` is a list. Apply overrides to the corresponding ``PhysxRigidBodyCfg`` or
+  ``MujocoRigidBodyCfg`` entry.
+
+
 4.0.2 (2026-12-15)
 ~~~~~~~~~~~~~~~~~~
 
