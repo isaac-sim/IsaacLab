@@ -38,10 +38,9 @@ Surface grippers require CPU simulation
 
 **Affects:** Isaac Sim PhysX surface-gripper tasks.
 
-Surface grippers require CPU simulation. This includes the UR10 Long/Short Suction stacking tasks,
-the Galbot Right Arm Suction stacking task, and its relative and absolute Mimic variants.
-These tasks select CPU simulation themselves, so every workflow runs them on the CPU when ``--device``
-is omitted; an explicit GPU override is unsupported.
+The Galbot right-arm RMPflow suction task and its relative and absolute Mimic variants
+select CPU simulation when ``--device`` is omitted. Isaac Sim PhysX surface grippers do not
+support an explicit GPU override. The Newton UR10 suction tasks can run on the GPU.
 
 GPU articulation solver partition aliasing
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

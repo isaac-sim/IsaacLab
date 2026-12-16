@@ -92,7 +92,6 @@ def create_sim_cfg() -> SimulationCfg:
 
     return sim_utils.SimulationCfg(
         dt=1.0 / FPS,
-        device=args_cli.device,
         visualizer_cfgs=VisualizerCfg(
             backend=MultiBackendVisualizerCfg(newton_gl=NewtonGLBackendCfg(particle_color=(0.76, 0.48, 0.18)))
         ),

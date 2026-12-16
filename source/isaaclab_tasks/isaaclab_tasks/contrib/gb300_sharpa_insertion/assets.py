@@ -20,12 +20,6 @@ from pathlib import Path
 
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
-RIZON_SHARPA_REPOSITORY = "https://gitlab-master.nvidia.com/dex/fabrics-sim.git"
-RIZON_SHARPA_REVISION = "d0dbd1ddaefc4996db546949a7dfb37e39afcbeb"
-RIZON_SHARPA_RELATIVE_PATH = (
-    "src/fabrics_sim/models/robots/urdf/rizon4s_sharpa/"
-    "rizon4s_sharpa_no_spheres/rizon4s_sharpa_no_spheres_generated.usd"
-)
 RIZON_SHARPA_USD_NAME = "rizon4s_sharpa_no_spheres_generated.usd"
 RIZON_SHARPA_USD_PATH = (
     f"{ISAACLAB_NUCLEUS_DIR}/Environments/RizonSharpaRJ45/Robots/Rizon4sSharpa/{RIZON_SHARPA_USD_NAME}"
@@ -156,10 +150,9 @@ def configured_rizon_sharpa_usd() -> str:
     candidate = root.parent if root.suffix.lower() in (".usd", ".usda", ".usdc") else root
     if not (candidate / RIZON_SHARPA_USD_NAME).is_file():
         raise FileNotFoundError(
-            "The Rizon Sharpa task needs the pinned Fabrics-Sim bundle. "
-            f"Check out {RIZON_SHARPA_REPOSITORY} at {RIZON_SHARPA_REVISION}, copy "
-            f"{RIZON_SHARPA_RELATIVE_PATH} and its sibling textures to {candidate}, "
-            f"or set {RIZON_SHARPA_ASSET_ROOT_ENV}."
+            f"Missing {RIZON_SHARPA_USD_NAME} in {candidate}. "
+            f"Unset {RIZON_SHARPA_ASSET_ROOT_ENV} to use the public asset, "
+            "or point it to the directory containing the USD file and its textures."
         )
     return str(verify_rizon_sharpa_bundle(candidate))
 
