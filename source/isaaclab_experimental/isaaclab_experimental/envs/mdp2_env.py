@@ -453,7 +453,7 @@ class MDP2Env:
             for camera in self._cameras:
                 camera.update(self.step_dt, force_recompute=True)
         for data in self._camera_data:
-            data.wait_for_output()
+            _ = data.output
 
     def _views(self, buffers: dict[str, ProxyArray]) -> VecEnvObs:
         """Return Torch views of observation buffers, grouped: a tensor per group, in its shape, or a dict of term

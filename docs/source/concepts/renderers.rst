@@ -381,7 +381,7 @@ pose or calibration, as in this depth example.
    intrinsics, frame = capture["intrinsic_matrices"], capture["frame"]
 
 The saved ``capture`` dictionary remains unchanged on later captures. If you keep an output
-dictionary, buffer or tensor across captures, call ``camera.data.wait_for_output()`` before
+dictionary, buffer or tensor across captures, access ``camera.data.output`` before
 reusing it. Reading a cached view directly bypasses the camera's accessors. GPU extraction
 is ordered on the reader's current Warp and Torch streams.
 
@@ -450,11 +450,11 @@ Callers using plain buffers can register and read them directly.
    renderer.set_outputs(path, buffers, output_info=info)
    renderer.render(path)
    # Other work can run here.
-   renderer.wait_for_output(path)
+   renderer.read_output(path)
    depth = buffers["depth"]
 
 Newton Warp enqueues writes directly into the registered buffers. Work on the same Warp stream
-follows those writes automatically, so ``wait_for_output()`` has no extra work to do.
+follows those writes automatically, so ``read_output(path)`` has no extra work to do.
 
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera
@@ -509,7 +509,7 @@ a unique path for each registration, even when multiple sensors observe the same
 
 Accept the keyword-only ``output_info`` mapping in ``set_outputs`` and update it in place with
 metadata matching the registered pixels. If reading requires additional work, implement
-``wait_for_output(self, render_data: str) -> None`` to complete only that camera's observation.
+``read_output(self, render_data: str, camera_data=None) -> None`` to complete only that camera's observation.
 Repeated calls must reuse the selected frame. Renderers that already order their writes on
 the consuming stream can use the default implementation.
 

@@ -1215,7 +1215,7 @@ class OvxrRenderer(BaseRenderer):
         if render_data:
             raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
-    def read_output(self, render_data: str, camera_data: Any) -> None:
+    def read_output(self, render_data: str, camera_data: Any = None) -> None:
         raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
     def cleanup(self, render_data: str) -> None:

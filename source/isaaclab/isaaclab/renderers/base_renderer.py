@@ -131,17 +131,6 @@ class BaseRenderer(ABC):
         """
         pass
 
-    def wait_for_output(self, render_data: str) -> None:
-        """Make the selected observation available on the caller's stream before reading it.
-
-        Renderers that enqueue writes on the caller's stream need no additional work.
-        Other renderers complete only this camera's observation, once per selected frame.
-        Consumers may call this repeatedly, including before reusing a cached view.
-
-        Args:
-            render_data: The capture data path from :meth:`create_render_data`.
-        """
-
     def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:
         """Snapshot metadata for the next capture when its image will be delivered asynchronously.
 
@@ -217,15 +206,25 @@ class BaseRenderer(ABC):
     def render(self, *render_data: str) -> None:
         """Submit captures after all camera poses and shared scene state have been prepared.
 
-        Render into the registered destinations. Consumers call :meth:`wait_for_output`
-        before reading the observation. Asynchronous renderers may
-        publish an earlier capture with matching metadata for each requested camera.
+        Consumers access the registered destinations through the camera's output or metadata
+        properties. Direct buffer users call :meth:`read_output` before reading.
 
         Args:
             render_data: Distinct capture paths registered with this renderer.
                 Pass one positional argument per camera.
         """
         pass
+
+    def read_output(self, render_data: str, camera_data: CameraData | None = None) -> None:
+        """Complete the selected observation on first use without submitting another capture.
+
+        Reading one camera leaves other cameras' outputs unchanged. Repeated reads reuse the
+        same frame. Renderers that already order writes on the caller's stream need no work.
+
+        Args:
+            render_data: The capture data path from :meth:`create_render_data`.
+            camera_data: Optional metadata destination for callers without registered metadata.
+        """
 
     @abstractmethod
     def cleanup(self, render_data: str) -> None:

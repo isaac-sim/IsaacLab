@@ -90,7 +90,7 @@ class OVRTXRendererCfg(RendererCfg):
     Camera submission is asynchronous in both modes, including on OVStage. When enabled,
     readers can consume the previous capture while the next image renders. The first read of
     ``camera.data.output`` or ``camera.data.info`` waits for the selected capture and starts extraction.
-    Call ``camera.data.wait_for_output()`` before reusing a cached buffer. The first read after
+    Access ``camera.data.output`` before reusing a cached buffer. The first read after
     startup or reset gets a fresh image. Live pose and calibration fields stay current.
     ``camera.data.info[output_name]["capture"]`` carries the image's matching
     ``pos_w``, ``quat_w_world``, ``intrinsic_matrices``, and per-environment ``frame`` indices.

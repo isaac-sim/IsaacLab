@@ -1563,7 +1563,7 @@ class OVRTXRenderer(BaseRenderer):
         the underlying warp array directly. ``rgb`` is excluded because it is a
         non-contiguous strided view into ``rgba`` and is updated automatically.
 
-        Call :meth:`wait_for_output` before reading either destination.
+        Direct buffer users call :meth:`read_output` before reading either destination.
         """
         data = get_camera_capture_data(self._camera_render_data, render_data)
         data.warp_buffers = {
@@ -1589,16 +1589,7 @@ class OVRTXRenderer(BaseRenderer):
         render_data: str,
         camera_data: CameraData | None = None,
     ) -> None:
-        """Publish the pixels of the render products of this sensor, and copy matching metadata when requested."""
-        self.wait_for_output(render_data)
-        if camera_data is not None:
-            data = get_camera_capture_data(self._camera_render_data, render_data)
-            output_info = camera_data.info
-            assert output_info is not None, "CameraData.info should be created in CameraData.allocate"
-            self._copy_output_info(data, output_info)
-
-    def wait_for_output(self, render_data: str) -> None:
-        """Extract a selected observation once and order reads of its registered buffers."""
+        """Extract the selected observation once and optionally copy metadata for a manual reader."""
         data = get_camera_capture_data(self._camera_render_data, render_data)
         # Order both reads and subsequent writes if the active Warp stream changed.
         if data.output_event is not None and self._warp_device.stream.cuda_stream != data.output_stream:
@@ -1629,6 +1620,10 @@ class OVRTXRenderer(BaseRenderer):
             if caller.cuda_stream != (data.output_stream or 0) and caller.cuda_stream != data.torch_reader:
                 wp.stream_from_torch(caller).wait_event(data.output_event)
                 data.torch_reader = caller.cuda_stream
+        if camera_data is not None:
+            output_info = camera_data.info
+            assert output_info is not None, "CameraData.info should be created in CameraData.allocate"
+            self._copy_output_info(data, output_info)
 
     @staticmethod
     def _copy_output_info(data: OVRTXCameraRenderData, output_info: dict[str, Any]) -> None:

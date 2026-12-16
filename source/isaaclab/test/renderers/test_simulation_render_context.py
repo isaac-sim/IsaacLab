@@ -632,7 +632,7 @@ def test_eager_camera_completes_only_when_a_processor_or_reader_uses_its_outputs
         pixels[path.name] = buffers["depth"] = ProxyArray(wp.zeros(2, dtype=wp.float32, device="cpu"))
 
     renderer.set_outputs.side_effect = register
-    renderer.wait_for_output.side_effect = lambda path: pixels[path.name].warp.fill_(3.0)
+    renderer.read_output.side_effect = lambda path: pixels[path.name].warp.fill_(3.0)
     renderer.render.side_effect = None
 
     def process(buffers, env_mask):
@@ -643,8 +643,9 @@ def test_eager_camera_completes_only_when_a_processor_or_reader_uses_its_outputs
     raw = _CpuCamera(renderer, "raw", async_rendering=True)
     InteractiveScene.update(_camera_scene([processed, raw]), 0.01)
     np.testing.assert_array_equal(pixels["raw"].warp.numpy(), 0.0)
-    raw.data.wait_for_output()
+    _ = raw.data.info
     np.testing.assert_array_equal(pixels["raw"].warp.numpy(), 3.0)
+    renderer.render.assert_called_once_with(processed._render_data, raw._render_data)
 
 
 def test_processor_outputs_carry_capture_metadata_and_match_their_configuration(camera_batch_context):

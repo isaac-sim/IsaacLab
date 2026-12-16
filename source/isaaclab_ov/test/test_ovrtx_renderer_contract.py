@@ -516,7 +516,7 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
     assert not processed
     if missing_output is None:
         for path in paths:
-            renderer.wait_for_output(path)
+            renderer.read_output(path)
         operation.wait.assert_called_once_with()
         operation.wait.return_value.fetch.assert_called_once_with()
         assert processed == [
@@ -525,7 +525,7 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         ]
     else:
         with pytest.raises(RuntimeError, match=_single_render_product(cameras[-1]).path):
-            renderer.wait_for_output(paths[0])
+            renderer.read_output(paths[0])
         assert not processed
 
     assert len(submissions) == 1
@@ -2841,7 +2841,7 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
     monkeypatch.setattr(renderer, "_process_render_frame", MagicMock(side_effect=RuntimeError("output extraction")))
     capture(8, (1,))
     with pytest.raises(RuntimeError, match="output extraction"):
-        camera_data[1].wait_for_output()
+        _ = camera_data[1].output
     renderer.cleanup(paths[1])
     assert all(operation.wait.called for operation in operations)
     assert not renderer._camera_render_data

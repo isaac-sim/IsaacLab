@@ -555,10 +555,10 @@ class NewtonWarpRenderer(BaseRenderer):
         for dest, seg_mapping in render_data._seg_dests.values():
             seg_mapping.convert_shape_index_to_output(outputs.shape_index_image, dest)
 
-    def read_output(self, render_data: str, camera_data: CameraData) -> None:
-        """Publish segmentation metadata; pixel outputs alias the camera buffers bound in :meth:`set_outputs`.
-        Legacy callers can publish metadata separately when no destination was registered."""
-        camera_data.info.update(get_camera_capture_data(self._camera_render_data, render_data).segmentation_info())
+    def read_output(self, render_data: str, camera_data: CameraData | None = None) -> None:
+        """Publish labels only for legacy callers. Same-stream reads already follow the render kernels."""
+        if camera_data is not None:
+            camera_data.info.update(get_camera_capture_data(self._camera_render_data, render_data).segmentation_info())
 
     def cleanup(self, render_data: str) -> None:
         """Release the camera's buffers and captured query.

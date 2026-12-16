@@ -56,16 +56,6 @@ class CameraData:
         renderer.set_outputs(render_data, buffers, output_info=self._info)
         self._output_source = (renderer, render_data)
 
-    def wait_for_output(self) -> None:
-        """Complete the current observation before using a previously acquired buffer or metadata view.
-
-        Reading :attr:`output` or :attr:`info` does this automatically. GPU writes can still be
-        queued on the consuming stream when this method returns.
-        """
-        if self._output_source is not None:
-            renderer, path = self._output_source
-            renderer.wait_for_output(path)
-
     @property
     def info(self) -> dict[str, Any] | None:
         """The retrieved sensor info with sensor types as key.
@@ -76,7 +66,8 @@ class CameraData:
         ``intrinsic_matrices``, and per-environment ``frame`` indices matching the returned pixels.
         Live pose and calibration fields are unchanged. Other outputs may have empty info.
         """
-        self.wait_for_output()
+        # A metadata-only read must select the same frame as an image read.
+        _ = self.output
         return self._info
 
     @info.setter
@@ -145,7 +136,9 @@ class CameraData:
 
         .. _Replicator Documentation: https://docs.omniverse.nvidia.com/prod_extensions/prod_extensions/ext_replicator/annotators_details.html#annotator-output
         """
-        self.wait_for_output()
+        if self._output_source is not None:
+            renderer, path = self._output_source
+            renderer.read_output(path)
         return self._output
 
     def create_buffers(self, num_views: int, device: str) -> None:

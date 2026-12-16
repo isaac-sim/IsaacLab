@@ -342,7 +342,7 @@ class Camera(SensorBase):
         finally:
             render_path = getattr(self, "_render_data", None)
             if render_path is not None:
-                if self._data is not None:
+                if getattr(self, "_data", None) is not None:
                     self._data._output_source = None
                 self._renderer.cleanup(render_path)
 
@@ -827,7 +827,8 @@ class Camera(SensorBase):
         """Run the processors in order on the capture and publish their outputs."""
         if not self.cfg.tensor_processors:
             return
-        self._data.wait_for_output()
+        # Access the current observation before processors read the original, cached render buffers.
+        published = self._data.output
         # The current mask cannot describe an earlier asynchronous request's image.
         if getattr(self.cfg.renderer_cfg, "async_rendering", False):
             env_mask = None
@@ -844,7 +845,7 @@ class Camera(SensorBase):
                     f" {sorted(outputs)}, but its configuration lists the outputs {sorted(processor_cfg.outputs)}."
                 )
             buffers.update(outputs)
-        self._data.output.update(buffers)
+        published.update(buffers)
         # Processor outputs enter info at their first publication. Renderers fill only existing info keys, so a new
         # output takes the capture metadata of the render outputs it was computed from; later captures fill it.
         new_names = buffers.keys() - self._data.info.keys()
@@ -1105,7 +1106,7 @@ class Camera(SensorBase):
             self._close_tensor_processors()
         finally:
             if self._render_data is not None:
-                if self._data is not None:
+                if getattr(self, "_data", None) is not None:
                     self._data._output_source = None
                 self._renderer.cleanup(self._render_data)
             self._render_data = None
