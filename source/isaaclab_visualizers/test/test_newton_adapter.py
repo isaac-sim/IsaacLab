@@ -142,6 +142,42 @@ def test_particle_surface_renderer_stages_latest_mesh_and_hides_empty_surface(mo
     assert viewer.logged_mesh[2].shape[0] == 0
 
 
+def test_particle_surface_renderer_reconstructs_only_the_masked_particles():
+    """A particle mask clears the flags of the other particles before every extraction."""
+    device = wp.get_device("cpu")
+    model = SimpleNamespace(
+        device=device,
+        particle_radius=object(),
+        particle_flags=wp.array([1, 1, 0, 1], dtype=wp.int32, device=device),
+        particle_world=object(),
+    )
+    backend_manager = SimpleNamespace(
+        backend=SimpleNamespace(model=model, state_0=SimpleNamespace(particle_q=object()))
+    )
+    visualizer = _make_newton_visualizer(
+        _Viewer(), cfg=VisualizerCfg(enable_markers=False, backend=NewtonGLBackendCfg())
+    )
+    surface = Mock(world_count=1)
+    surface.extract.return_value.to_arrays.return_value = (None, None, None)
+    renderer = ParticleSurfaceRenderer(
+        [visualizer],
+        surface,
+        path="/sand",
+        color=(0.5, 0.5, 0.5),
+        opacity=1.0,
+        use_cuda_graph=False,
+        backend_manager=backend_manager,
+        particle_mask=wp.array([True, False, True, True], dtype=wp.bool, device=device),
+    )
+
+    renderer.update()
+    np.testing.assert_array_equal(surface.extract.call_args.kwargs["particle_flags"].numpy(), [1, 0, 0, 1])
+    # the model's flags are read again on every update
+    model.particle_flags.assign([0, 1, 1, 1])
+    renderer.update()
+    np.testing.assert_array_equal(surface.extract.call_args.kwargs["particle_flags"].numpy(), [0, 0, 1, 1])
+
+
 class _MarkerRegistry:
     def __init__(self) -> None:
         self.groups: dict[str, object] = {}

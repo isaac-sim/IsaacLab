@@ -253,7 +253,7 @@ class MPMObject(BaseDeformableObject):
         self._surface_renderer = None
         if self.cfg.spawn.visible and self.cfg.spawn.visual_surface is not None:
             self._sim.add_pre_render_callback(
-                "mpm_particle_surface", OwnedCallback(self._update_surface, weakref.ref(self))
+                f"mpm_particle_surface:{self.cfg.prim_path}", OwnedCallback(self._update_surface, weakref.ref(self))
             )
 
     def _update_surface(self, _event=None) -> None:
@@ -275,10 +275,14 @@ class MPMObject(BaseDeformableObject):
                 world_count=max(model.world_count, 1),
                 device=model.device,
             )
+            # the surface is reconstructed from this object's particles only
+            mask = np.zeros(model.particle_count, dtype=bool)
+            mask[(self._particle_offsets.numpy()[:, None] + np.arange(self._particles_per_object)).ravel()] = True
             self._surface_renderer = ParticleSurfaceRenderer(
                 self._sim.visualizers,
                 surface,
-                path=f"/Visuals/particle_surface_{len(self.cfg.prim_path)}",
+                path="/Visuals/particle_surface" + re.sub(r"[^A-Za-z0-9_]", "_", self.cfg.prim_path),
+                particle_mask=wp.array(mask, dtype=wp.bool, device=model.device),
                 color=tuple(self.cfg.spawn.visual_surface.color),
                 opacity=self.cfg.spawn.visual_surface.opacity,
                 roughness=self.cfg.spawn.visual_surface.roughness,
