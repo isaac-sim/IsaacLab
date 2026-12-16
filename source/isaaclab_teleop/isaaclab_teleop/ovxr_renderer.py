@@ -49,6 +49,7 @@ from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.scene_data import SceneDataFormat
+from isaaclab.sensors import CameraCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.renderers import find_camera_capture_path
 
@@ -1162,6 +1163,8 @@ class OvxrRenderer(BaseRenderer):
             ValueError: If the camera does not use the simulation device.
             RuntimeError: If the camera is not a selected camera panel, or its render data already exists.
         """
+        if not isinstance(spec.cfg, CameraCfg):
+            raise TypeError(f"{type(self).__name__} requires CameraCfg, got {type(spec.cfg).__name__}.")
         if data_path in self._camera_render_data:
             raise FileExistsError(f"Capture data path {data_path!r} already exists.")
         if str(wp.get_device(spec.device)) != self._device:

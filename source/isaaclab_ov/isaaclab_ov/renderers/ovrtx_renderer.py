@@ -63,6 +63,7 @@ from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
 from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers.rtx_renderer_cfg import SIMPLE_SHADING_MODES, resolve_rtx_render_mode
 from isaaclab.scene_data import SceneDataFormat
+from isaaclab.sensors import CameraCfg, LidarCfg
 from isaaclab.sensors.camera.camera_data import CameraData
 from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, create_new_stage, use_stage
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
@@ -119,7 +120,6 @@ if TYPE_CHECKING:
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
     from isaaclab.sensors import LidarData
 
-    from isaaclab_ov.renderers.ovrtx_lidar_cfg import OVRTXLidarCfg
     from isaaclab_ov.stage import OvstageBackend
 
 from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
@@ -703,7 +703,7 @@ class OVRTXRenderer(BaseRenderer):
         )
         self._warp_device = wp.get_device(self._sim.device)
         self._device = str(self._warp_device)
-        self._lidars: list[OVRTXLidarRenderData] = []
+        self._lidar_render_data: dict[str, OVRTXLidarRenderData] = {}
         self._camera_render_data: dict[str, OVRTXCameraRenderData] = {}
         self.meshes: dict[str, OVRTXMesh] = {}
         self.markers: dict[Any, OVRTXMarkers] = {}
@@ -998,11 +998,11 @@ class OVRTXRenderer(BaseRenderer):
         ]
         return prim_paths, partitions
 
-    def create_lidar_render_data(
-        self, cfg: OVRTXLidarCfg, lidar_paths: list[str], num_envs: int
-    ) -> OVRTXLidarRenderData:
+    def _create_lidar_render_data(self, spec: SensorRenderSpec) -> OVRTXLidarRenderData:
         """Register a tiled lidar product with one prim per environment."""
-        prim_path = cfg.prim_path
+        prim_path = spec.cfg.prim_path
+        lidar_paths = list(spec.prim_paths)
+        num_envs = spec.num_instances
         if not lidar_paths:
             raise RuntimeError(f"OVRTX lidar '{prim_path}' expected {num_envs} prims in environment order, found 0.")
 
@@ -1016,7 +1016,7 @@ class OVRTXRenderer(BaseRenderer):
             )
 
         scope = f"RenderLidar_{self.scene.next_camera_id}"
-        update_period = float(cfg.update_period)
+        update_period = float(spec.cfg.update_period)
 
         lidar_prim = self._sim.stage.GetPrimAtPath(lidar_paths[0])
         if not lidar_prim.IsValid():
@@ -1129,7 +1129,6 @@ class OVRTXRenderer(BaseRenderer):
             raise
 
         self.scene.next_camera_id += 1
-        self._lidars.append(render_data)
         return render_data
 
     @contextlib.contextmanager
@@ -1161,7 +1160,7 @@ class OVRTXRenderer(BaseRenderer):
         finally:
             mapping.unmap(stream=stream)
 
-    def render_lidar(self, render_data: OVRTXLidarRenderData, lidar_data: LidarData, *, env_mask: wp.array) -> None:
+    def render_lidar(self, data_path: str, lidar_data: LidarData, *, env_mask: wp.array) -> None:
         """Capture one tiled lidar product and publish its point cloud.
 
         The capture submits only this lidar. Another lidar's pose is written when that lidar
@@ -1172,17 +1171,16 @@ class OVRTXRenderer(BaseRenderer):
         if not self._initialized_scene:
             raise RuntimeError("Scene not initialized. Call initialize() first.")
 
-        lidars = self._lidars
         if self.backend is None or self.backend.renderer is None:
-            raise RuntimeError(f"Cannot capture {render_data.render_product_paths!r}: OvRTX renderer is unavailable.")
-        if render_data not in lidars:
-            raise RuntimeError(f"OvRTX lidar product {render_data.render_product_paths!r} is not registered.")
+            raise RuntimeError(f"Cannot capture {data_path!r}: OvRTX renderer is unavailable.")
+        render_data = self._lidar_render_data.get(data_path)
+        if render_data is None:
+            raise RuntimeError(f"OvRTX lidar {data_path!r} is not registered.")
 
         delta_time = render_data.sample_dt
 
         # The first step initializes GPU transforms from authored poses and must not advance any
         # lidar clock. The capture itself includes only the lidar whose pose was just written.
-        products = {path for data in lidars for path in data.render_product_paths}
         requested = set(render_data.render_product_paths)
 
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
@@ -1190,6 +1188,7 @@ class OVRTXRenderer(BaseRenderer):
             if material_writer is not None:
                 material_writer.publish()
             if self._needs_transform_initialization:
+                products = {path for lidar in self._lidar_render_data.values() for path in lidar.render_product_paths}
                 self.backend.renderer.step(render_products=products, delta_time=0.0)
                 self._needs_transform_initialization = False
             if self.backend.cfg.use_ovstage:
@@ -1373,11 +1372,12 @@ class OVRTXRenderer(BaseRenderer):
 
     def update_lidar(
         self,
-        render_data: OVRTXLidarRenderData,
+        data_path: str,
         positions: ProxyArray,
         orientations: ProxyArray,
     ) -> None:
         """Update lidar poses using the lidar's reusable conversion buffers."""
+        render_data = self._lidar_render_data[data_path]
         binding = render_data.xform_binding
         if binding is None:
             return
@@ -1401,18 +1401,25 @@ class OVRTXRenderer(BaseRenderer):
             if not self.cfg.async_rendering:
                 operation.wait()
 
-    def cleanup_lidar(self, render_data: OVRTXLidarRenderData | None) -> None:
-        """Release one lidar's native resources."""
-        if render_data in self._lidars:
-            self._lidars.remove(render_data)
-            render_data.cleanup()
-
     def create_render_data(self, spec: SensorRenderSpec, *, data_path: str) -> None:
-        """Register the render products and bindings of a camera sensor in the prepared scene."""
-        if data_path in self._camera_render_data:
+        """Register camera or lidar resources under a unique capture path."""
+        if data_path in self._camera_render_data or data_path in self._lidar_render_data:
             raise FileExistsError(f"Capture data path {data_path!r} already exists.")
+        if not isinstance(spec.cfg, (CameraCfg, LidarCfg)):
+            raise TypeError(f"OVRTXRenderer requires CameraCfg or LidarCfg, got {type(spec.cfg).__name__}.")
         if str(wp.get_device(spec.device)) != self._device:
-            raise ValueError("Cameras sharing an OVRTX renderer must use the simulation device.")
+            raise ValueError("Sensors sharing an OVRTX renderer must use the simulation device.")
+        if isinstance(spec.cfg, LidarCfg):
+            self._lidar_render_data[data_path] = self._create_lidar_render_data(spec)
+        else:
+            self._create_camera_render_data(spec, data_path=data_path)
+
+    def get_lidar_prim_paths(self, data_path: str) -> tuple[str, ...]:
+        """Return the resolved lidar prim paths in render tile order."""
+        return tuple(self._lidar_render_data[data_path].lidar_paths)
+
+    def _create_camera_render_data(self, spec: SensorRenderSpec, *, data_path: str) -> None:
+        """Register the render products and bindings for a tiled camera."""
         if self.backend.cfg._minimal_only and (
             resolve_rtx_render_mode(spec.cfg.render_settings, spec.cfg.data_types)[0] != RtxRenderMode.MINIMAL
         ):
@@ -2437,9 +2444,12 @@ class OVRTXRenderer(BaseRenderer):
     def cleanup(self, render_data: str) -> None:
         """Release the render data's buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`.
 
-        Each camera owns its render products and pose binding. Scene and physics bindings remain alive
-        until :meth:`close`, so other cameras can continue rendering.
+        Each sensor owns its render products and pose binding. Scene and physics bindings remain alive
+        until :meth:`close`, so other sensors can continue rendering.
         """
+        if isinstance(render_data, str) and render_data in self._lidar_render_data:
+            self._lidar_render_data.pop(render_data).cleanup()
+            return
         path = find_camera_capture_path(self._camera_render_data, render_data)
         if path is None:
             return
@@ -2515,9 +2525,7 @@ class OVRTXRenderer(BaseRenderer):
                 resources.callback(self.geometry_resources.close)
                 for geometry in (*self.meshes.values(), *self.markers.values()):
                     resources.callback(geometry.close)
-                for lidar in tuple(self._lidars):
-                    resources.callback(self.cleanup_lidar, lidar)
-                for render_data in tuple(self._camera_render_data):
+                for render_data in (*self._lidar_render_data, *self._camera_render_data):
                     resources.callback(self.cleanup, render_data)
         finally:
             self._object_xform_binding = self._geometry_points_binding = None
