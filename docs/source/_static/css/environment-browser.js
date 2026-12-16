@@ -119,6 +119,7 @@
             ["IsaacContrib-Multitask-Manipulation", "rsl_rl", "", "", "", "environment-previews/multitask_manipulation.jpg", {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-NIST-Franka", "rsl_rl", "", "", "", "environment-previews/nist_franka.jpg", {}, {}, {"||": []}],
             ["IsaacContrib-Navigation-Flat-AnymalC", "rsl_rl,skrl", "", "", "", "environment-previews/anymal_c_nav.jpg", {}, {}, {"||": ["ovphysx"]}],
+            ["IsaacContrib-Nut-Threading-Sharpa", "rsl_rl", "", "", "hydroelastic,no_tactile,point,privileged,tactile", "", {}, {}, {"||": [], "||hydroelastic": [], "||no_tactile": [], "||point": [], "||privileged": [], "||tactile": []}],
             ["IsaacContrib-NutPour-GR1T2-Pink-IK-Abs", "", "", "", "", "environment-previews/gr1_nut_pour.jpg", {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-Open-Drawer-Franka-IK-Abs", "rsl_rl", "newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/franka_open_drawer.jpg", {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["IsaacContrib-Open-Drawer-Franka-IK-Rel", "rsl_rl", "newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/franka_open_drawer.jpg", {}, {}, {"newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
