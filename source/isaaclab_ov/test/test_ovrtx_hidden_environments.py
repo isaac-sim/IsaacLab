@@ -136,6 +136,28 @@ def test_hidden_environments_move_only_their_bodies_and_markers(monkeypatch):
     np.testing.assert_array_equal(grown[-5:, 3, :3], other.translations.numpy())
     np.testing.assert_array_equal(grown[-2, :3, :3], np.diag([-2, -3, 4]))
     np.testing.assert_array_equal(grown[-1, :3, :3], np.eye(3))
+
+    # Body paths may exist before SDP publishes their matrices. Other poses must still reach capture.
+    bodies.matrices = wp.empty(0, dtype=wp.mat44d, device="cpu")
+    backend.transforms_timestamp += 1
+    write.reset_mock()
+    renderer.update_camera("/Render/Camera", camera_position, orientation, None)
+    renderer.update_lidar("/Render/Lidar", lidar_position, orientation)
+    context.update_scene_state(physics_step_count=0)
+    renderer.render("/Render/Camera")
+    write.assert_called_once()
+    remaining_paths = native.bind_attribute.call_args.kwargs["prim_paths"]
+    assert not set(paths).intersection(remaining_paths)
+    remaining = write.call_args.args[0].numpy()
+    np.testing.assert_array_equal(remaining[remaining_paths.index(camera_cfg.prim_path)], camera_pose)
+    np.testing.assert_array_equal(remaining[remaining_paths.index(lidar.lidar_paths[0])], lidar_pose)
+    np.testing.assert_array_equal(remaining[-5:, 3, :3], other.translations.numpy())
+
+    # With no other pending poses, the unavailable body publication produces no transform write.
+    renderer.marker_groups = ()
+    context.update_scene_state(physics_step_count=0)
+    renderer.render("/Render/Camera")
+    write.assert_called_once()
     renderer.close()
 
 

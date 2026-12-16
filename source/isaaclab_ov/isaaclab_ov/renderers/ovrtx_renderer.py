@@ -2351,34 +2351,35 @@ class OVRTXRenderer(BaseRenderer):
     def _flush_transforms(self) -> None:
         """Publish all pending transforms in one launch and one native write."""
         pending = self._pending_transforms
-        if not pending:
+        while pending:
+            sources = tuple(pending)
+            batch = self._transform_batches.get(sources)
+            if batch is None:
+                self._release_transforms()
+                batch = self._transform_batches[sources] = _TransformBatch(self)
+            stream = self._warp_device.stream
+            producers = {producer for _, producer, _ in pending.values() if producer != stream}
+            for producer in producers:
+                stream.wait_stream(producer)
+            if batch.stream != stream:
+                stream.wait_stream(batch.stream)
+                batch.stream = stream
+            output = batch.writes.acquire(stream)
+            has_bodies = self._body_transforms in pending
+            direct_bodies = has_bodies and len(pending) == 1 and self._hidden_envs is None
+            if has_bodies:
+                asynchronous = self.cfg.async_rendering and not self.backend.cfg.use_ovstage
+                body_output = output if direct_bodies and asynchronous else batch.body_output
+                if not self._sdp.get_transforms(
+                    body_output, allow_passthrough=body_output is not output, scales=self._object_scales
+                ):
+                    pending.pop(self._body_transforms)
+                    continue
+                self._body_transforms.matrices = body_output.matrices
+                timestamp = self._sdp.backend.transforms_timestamp
+            break
+        else:
             return
-        sources = tuple(pending)
-        batch = self._transform_batches.get(sources)
-        if batch is None:
-            self._release_transforms()
-            batch = self._transform_batches[sources] = _TransformBatch(self)
-        stream = self._warp_device.stream
-        producers = {producer for _, producer, _ in pending.values() if producer != stream}
-        for producer in producers:
-            stream.wait_stream(producer)
-        if batch.stream != stream:
-            stream.wait_stream(batch.stream)
-            batch.stream = stream
-        output = batch.writes.acquire(stream)
-        has_bodies = self._body_transforms in pending
-        direct_bodies = has_bodies and len(pending) == 1 and self._hidden_envs is None
-        if has_bodies:
-            asynchronous = self.cfg.async_rendering and not self.backend.cfg.use_ovstage
-            body_output = output if direct_bodies and asynchronous else batch.body_output
-            if not self._sdp.get_transforms(
-                body_output, allow_passthrough=body_output is not output, scales=self._object_scales
-            ):
-                pending.pop(self._body_transforms)
-                self._flush_transforms()
-                return
-            self._body_transforms.matrices = body_output.matrices
-            timestamp = self._sdp.backend.transforms_timestamp
         if direct_bodies:
             matrices = self._body_transforms.matrices
         else:
