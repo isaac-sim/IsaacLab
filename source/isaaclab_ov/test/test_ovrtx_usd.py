@@ -385,16 +385,19 @@ def test_render_product_initially_targets_only_the_resolvable_source_camera(came
     assert "uniform int2 resolution = (32, 16)" in render_product
 
 
-def test_render_product_pins_device_ids_to_the_requested_cuda_device(camera_spec, render_data):
-    """``device_id`` is authored as ``deviceIds`` so OVRTX allocates buffers on the reader's device."""
-    render_product = build_render_product_as_string(camera_spec, render_data, device_id=1)
+@pytest.mark.parametrize("device_id", [1, None], ids=["cuda", "cpu-readback"])
+def test_render_product_pins_only_a_requested_cuda_device(camera_spec, render_data, device_id):
+    """CPU consumers let OVRTX select a GPU. CUDA consumers read on the requested GPU."""
+    render_product = build_render_product_as_string(camera_spec, render_data, device_id=device_id)
 
     layer = Sdf.Layer.CreateAnonymous(".usda")
     assert layer.ImportFromString(render_product)
     device_ids = layer.GetAttributeAtPath("/RenderCamera_0/RenderProduct.deviceIds")
-    assert device_ids is not None
-    assert device_ids.typeName == Sdf.ValueTypeNames.UIntArray
-    assert list(device_ids.default) == [1]
+    if device_id is None:
+        assert device_ids is None
+    else:
+        assert device_ids.typeName == Sdf.ValueTypeNames.UIntArray
+        assert list(device_ids.default) == [device_id]
 
 
 def test_ovrtx_rgb_and_rgb_hdr_author_both_render_vars(camera_spec, render_data):
