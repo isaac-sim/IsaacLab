@@ -12,6 +12,8 @@ import warp as wp
 # Segmentation colorization is shared across renderer backends to keep colors visually consistent.
 from isaaclab.renderers.segmentation_colors import random_color_from_id_wp
 
+CAMERA_BASIS = wp.constant(wp.quatf(0.5, -0.5, -0.5, 0.5))  # World camera axes to OpenGL.
+
 
 @wp.kernel(enable_backward=False)
 def remap_semantic_colors_kernel(
@@ -84,6 +86,18 @@ def create_transforms_kernel(
     if env >= 0 and hidden_envs[env] != wp.uint8(0):
         matrix[3, 2] = matrix[3, 2] - drop
     transforms[i] = matrix
+
+
+@wp.kernel(enable_backward=False)
+def create_camera_transforms_kernel(
+    positions: wp.array(dtype=wp.vec3f),
+    orientations: wp.array(dtype=wp.quatf),
+    transforms: wp.array(dtype=wp.mat44d),
+) -> None:
+    """Convert world-frame camera poses to OVRTX's OpenGL row-vector matrices in one pass."""
+    i = wp.tid()
+    orientation = orientations[i] * CAMERA_BASIS
+    transforms[i] = wp.mat44d(wp.transpose(wp.transform_to_matrix(wp.transformf(positions[i], orientation))))
 
 
 @wp.kernel
@@ -236,3 +250,13 @@ def copy_dense_lidar_points_kernel(
         points[i] = wp.vec3f(wp.inf, wp.inf, wp.inf)
         intensity_out[i] = 0.0
     valid[i] = hit
+
+
+@wp.kernel
+def create_lidar_transforms_kernel(
+    positions: wp.array(dtype=wp.vec3),
+    orientations: wp.array(dtype=wp.quatf),
+    transforms: wp.array(dtype=wp.mat44d),
+):
+    i = wp.tid()
+    transforms[i] = wp.mat44d(wp.transpose(wp.transform_to_matrix(wp.transformf(positions[i], orientations[i]))))

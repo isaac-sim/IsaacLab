@@ -3404,10 +3404,12 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     bind = renderer.backend.renderer.bind_attribute
     bind.side_effect = None
     write = renderer.scene.stage.write_attribute if use_ovstage else bind.return_value.write
+    monkeypatch.setattr(wp, "launch", MagicMock(wraps=wp.launch))
     renderer.update_camera(second_path, positions, quats, None)
     _install_step(renderer, lambda _: False)
     monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
     renderer.render(second_path)
+    assert wp.launch.call_args.args[2][:2] == [positions, quats]
     matrices = write.call_args.kwargs["tensors"] if use_ovstage else write.call_args.args[0]
     from pxr import Gf
 
@@ -3415,8 +3417,9 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     basis = np.eye(4)
     basis[:3, :3] = [[0, -1, 0], [0, 0, 1], [-1, 0, 0]]
     world_rotations = [Gf.Quatd(float(q[3]), Gf.Vec3d(*map(float, q[:3]))) for q in rotations]
-    expected = np.array([basis @ np.array(Gf.Matrix4d().SetRotate(q)) for q in world_rotations])
-    expected[:, 3, :3] = positions.numpy()
+    world = np.array([np.array(Gf.Matrix4d().SetRotate(q)) for q in world_rotations])
+    world[:, 3, :3] = positions.numpy()
+    expected = basis @ world
     np.testing.assert_allclose(matrices.numpy(), expected, atol=1e-6, rtol=0)
     parameters = wp.zeros((5, 2), dtype=wp.float32, device="cpu")
     renderer.update_camera_intrinsics(second_path, wp.zeros(2, dtype=wp.mat33f, device="cpu"), parameters)
@@ -3436,19 +3439,26 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         for row, binding in enumerate(cameras[1].intrinsic_bindings):
             assert binding.write_async.call_args.args[0].ptr == parameters[row].ptr
 
-    # Queue independent poses, replacing the lidar input between captures.
+    # Each sensor alone reads its pose arrays directly. Together they still submit one write.
     path_ids["/Scan_0"] = 12
     renderer._sim.stage.DefinePrim("/Scan_0")
     lidar_path = _register_lidar(renderer, _lidar_cfg("/Scan_0"), ["/Scan_0"], 1)
     _install_step(renderer, lambda _: write.call_count != 1, "Expected one pose write before capture")
-    monkeypatch.setattr(wp, "launch", MagicMock(wraps=wp.launch))
-    for frame, row in enumerate((1, 0), start=1):
+    write.reset_mock()
+    renderer.update_lidar(lidar_path, positions, quats)
+    renderer.render(second_path)
+    assert wp.launch.call_args.args[2][:2] == [positions, quats]
+    matrices = write.call_args.kwargs["tensors"] if use_ovstage else write.call_args.args[0]
+    np.testing.assert_allclose(matrices.numpy(), world[:1], atol=1e-6, rtol=0)
+
+    for row in (1, 0):
+        wp.launch.reset_mock()
         write.reset_mock()
         renderer.update_camera(second_path, positions, quats, None)
         renderer.update_lidar(lidar_path, positions, quats[1:])
         renderer.update_lidar(lidar_path, positions[row:], quats[1:])
         renderer.render(second_path)
-        assert wp.launch.call_count == frame
+        wp.launch.assert_called_once()
         write.assert_called_once()
         matrices = (write.call_args.kwargs["tensors"] if use_ovstage else write.call_args.args[0]).numpy()
         np.testing.assert_allclose(matrices[:2], expected, atol=1e-6, rtol=0)
