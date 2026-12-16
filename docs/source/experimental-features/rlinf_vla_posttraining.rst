@@ -382,9 +382,6 @@ are converted to GR00T format:
        prefix_pad: 15
        suffix_pad: 0
 
-The trocar recipe uses ``install trocar from tray`` for both training and evaluation,
-including the environment's ``init_params.task_description`` and the policy observation mapping.
-
 Action chunks across resets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
