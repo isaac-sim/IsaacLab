@@ -21,6 +21,15 @@ if TYPE_CHECKING:
     from isaaclab.visualizers.base_visualizer import BaseVisualizer
 
 
+@wp.kernel
+def _mask_particle_flags(
+    flags: wp.array(dtype=wp.int32), mask: wp.array(dtype=wp.bool), masked_flags: wp.array(dtype=wp.int32)
+):
+    """Keep the flags of the selected particles and clear those of the others."""
+    i = wp.tid()
+    masked_flags[i] = wp.where(mask[i], flags[i], 0)
+
+
 class ParticleSurfaceRenderer:
     """Extract one particle surface and stage its latest mesh for active viewers.
 
@@ -41,6 +50,7 @@ class ParticleSurfaceRenderer:
         use_cuda_graph: bool = True,
         backend_manager: NewtonManager | None = None,
         static_surface: ParticleSurface | None = None,
+        particle_mask: wp.array | None = None,
     ) -> None:
         """Allocate reusable extraction storage and optionally capture its CUDA graph.
 
@@ -56,6 +66,8 @@ class ParticleSurfaceRenderer:
                 simulation's manager (deprecated; pass it explicitly).
             static_surface: Separate one-world extractor for :meth:`update_static`. The extractor of the
                 moving particles cannot serve both: its storage is bound to the captured graph.
+            particle_mask: Particles to reconstruct, one boolean per particle of the model. None reconstructs
+                all particles.
 
         Raises:
             RuntimeError: If no Newton GL or RTX visualizer is active.
@@ -73,6 +85,8 @@ class ParticleSurfaceRenderer:
         self._model = backend_manager.backend.model
         self._state = backend_manager.backend.state_0
         self._surface = surface
+        self._particle_mask = particle_mask
+        self._masked_flags = None if particle_mask is None else wp.zeros_like(self._model.particle_flags)
         self._path = path
         self._color = color
         self._opacity = opacity
@@ -176,9 +190,19 @@ class ParticleSurfaceRenderer:
 
     def _extract_surface(self):
         """Extract the surface from the current Newton particle state."""
+        flags = self._model.particle_flags
+        if self._particle_mask is not None:
+            wp.launch(
+                _mask_particle_flags,
+                dim=flags.shape[0],
+                inputs=[flags, self._particle_mask],
+                outputs=[self._masked_flags],
+                device=self._model.device,
+            )
+            flags = self._masked_flags
         return self._surface.extract(
             self._state.particle_q,
             self._model.particle_radius,
-            particle_flags=self._model.particle_flags,
+            particle_flags=flags,
             particle_world=self._model.particle_world if self._surface.world_count > 1 else None,
         )

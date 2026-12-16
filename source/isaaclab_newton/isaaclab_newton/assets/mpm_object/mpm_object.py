@@ -9,7 +9,6 @@ import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-import newton
 import numpy as np
 import torch
 import warp as wp
@@ -31,7 +30,6 @@ from .kernels import (
     vec6f,
 )
 from .mpm_object_data import MPMObjectData
-from .sand_ground import SandGround
 
 if TYPE_CHECKING:
     from .mpm_object_cfg import MPMObjectCfg
@@ -83,6 +81,11 @@ class MPMObject(BaseDeformableObject):
         The pool exists once the solver is initialized.
         """
         return self._streaming_pool
+
+    @property
+    def particle_mask(self) -> wp.array:
+        """Which particles of the Newton model belong to this object. Shape is (particle_count,), dtype bool."""
+        return self._particle_mask
 
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
         """Reset selected particle instances to their default particle state.
@@ -262,6 +265,9 @@ class MPMObject(BaseDeformableObject):
         )
 
         self._particle_offsets = wp.array(offsets, dtype=wp.int32, device=self.device)
+        mask = np.zeros(self._backend_manager.backend.model.particle_count, dtype=bool)
+        mask[(np.asarray(offsets)[:, None] + np.arange(self._particles_per_object)).ravel()] = True
+        self._particle_mask = wp.array(mask, dtype=wp.bool, device=self.device)
         self._data = MPMObjectData(
             particle_offsets=self._particle_offsets,
             particles_per_object=self._particles_per_object,
@@ -275,11 +281,6 @@ class MPMObject(BaseDeformableObject):
         if self.cfg.streaming is not None:
             # The solver is built after the assets; the pool is created once it exists.
             self._backend_manager.register_solver_init_callback(self._create_streaming_pool)
-        self._surface_renderer = None
-        self._sand_ground = None
-        self._resting_revision = None
-        if self.cfg.spawn.visual_surface is not None:
-            self._sim.add_render_callback("mpm_particle_surface", self._update_surface)
 
     def _create_streaming_pool(self) -> None:
         """Make the object's particles a pool that follows the anchor bodies of :attr:`MPMObjectCfg.streaming`.
@@ -388,93 +389,6 @@ class MPMObject(BaseDeformableObject):
                 raise ValueError(f"Expected one {name!r} body in environment {world}, got {matches}.")
             indices.append(matches[0])
         return indices
-
-    def _update_surface(self, _event=None) -> None:
-        """Reconstruct the material's surface and hand it to the visualizers, in place of its particles."""
-        if self._surface_renderer is None:
-            if not self._sim.visualizers:
-                return
-            from isaaclab_visualizers.newton import ParticleSurfaceRenderer  # noqa: PLC0415
-
-            cfg = self.cfg.spawn.visual_surface
-            model = self._backend_manager.backend.model
-            settings = dict(
-                voxel_size=cfg.voxel_size,
-                kernel_radius=cfg.kernel_radius,
-                threshold=cfg.threshold,
-                anisotropic=cfg.anisotropic,
-                field_smooth_iterations=cfg.field_smooth_iterations,
-                mesh_smooth_iterations=cfg.mesh_smooth_iterations,
-                device=model.device,
-            )
-            surface = newton.geometry.ParticleSurface(
-                max_grid_cells=cfg.max_grid_cells, world_count=max(model.world_count, 1), **settings
-            )
-            self._surface_renderer = ParticleSurfaceRenderer(
-                self._sim.visualizers,
-                surface,
-                path=f"/Visuals/particle_surface_{len(self.cfg.prim_path)}",
-                color=tuple(cfg.color),
-                opacity=cfg.opacity,
-                roughness=cfg.roughness,
-                use_cuda_graph=cfg.max_grid_cells is not None,
-                backend_manager=self._backend_manager,
-                # Sand that a streaming pool keeps but does not simulate is drawn apart.
-                static_surface=newton.geometry.ParticleSurface(**settings),
-            )
-            for visualizer in self._sim.visualizers:
-                if hasattr(visualizer, "set_particles_visible"):
-                    visualizer.set_particles_visible(False)
-        self._update_resting_surfaces()
-        self._surface_renderer.update()
-
-    def _finish_resting_surface(self, world: int, vertices: wp.array, indices: wp.array, normals: wp.array) -> None:
-        """Leave the pools' part to the live surface and join the rim to the ground sheet."""
-        self._sand_ground.cut(world, vertices, indices, keep_inside=False)
-        self._sand_ground.blend(world, vertices, normals)
-
-    def _update_resting_surfaces(self) -> None:
-        """Draw the sand that the object's cached streaming pool keeps but does not simulate, when it changed.
-
-        A cached pool saves the tiles it leaves, so that sand is not among the simulated particles. Its
-        surface is rebuilt only when a pool moves.
-        """
-        # Only a pool with a tile cache keeps sand outside the simulation.
-        pool = self._streaming_pool
-        if not hasattr(pool, "resting_particles"):
-            return
-        backend = self._backend_manager.backend
-        revision = pool.resting_revision
-        if revision == self._resting_revision:
-            return
-        self._resting_revision = revision
-        if self._sand_ground is None:
-            cfg = self.cfg.spawn.visual_surface
-            self._sand_ground = SandGround(
-                pool,
-                self._sim.visualizers,
-                path="/Visuals/particle_surface_ground",
-                # a band of a few surface cells, as wide as the surface needs to turn into the sheet
-                blend_width=max(3.0 * cfg.voxel_size, 2.0 * pool.tile_radius),
-                color=cfg.color,
-                opacity=cfg.opacity,
-                roughness=cfg.roughness,
-            )
-            # the live surface keeps the pools' part, the surface of the sand at rest the part around them
-            self._surface_renderer.finish = lambda vertices, indices, normals: self._sand_ground.cut(
-                -1, vertices, indices, keep_inside=True
-            )
-        # the sheet draws the ground no pool has reached; the sand surfaces are joined to it at their rim
-        self._sand_ground.update()
-        for world in range(max(backend.model.world_count, 1)):
-            self._surface_renderer.update_static(
-                world,
-                revision,
-                *pool.resting_particles(world),
-                finish=lambda vertices, indices, normals, world=world: self._finish_resting_surface(
-                    world, vertices, indices, normals
-                ),
-            )
 
     def _create_buffers(self):
         self._ALL_INDICES = wp.array(np.arange(self._num_instances, dtype=np.int32), device=self.device)

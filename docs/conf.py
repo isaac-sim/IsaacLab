@@ -346,6 +346,10 @@ html_last_updated_fmt = ""  # to reveal the build date in the pages meta
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ["source/_static"]
+# sphinx-multiversion uses the publishing checkout's conf.py for every version.
+# Overlay the selected version's assets so its task catalog matches its code.
+if version_confdir := os.getenv("SPHINX_MULTIVERSION_CONFDIR"):
+    html_static_path.append(os.path.join(version_confdir, "source", "_static"))
 html_css_files = [
     "css/custom.css",
     "css/environment-browser.css",
@@ -697,6 +701,9 @@ def skip_member(app, what, name, obj, skip, options):
 
 def update_environment_browser(app):
     """Regenerate the environment browser's task rows from the task registry, so they cannot go stale."""
+    # Multi-version archives contain documentation only; use their committed catalog.
+    if os.getenv("SPHINX_MULTIVERSION_CONFDIR"):
+        return
     tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "update_environments_rst.py")
     subprocess.run([sys.executable, tool], check=True)
 

@@ -156,8 +156,16 @@ class StateGenerator:
         startup(self.mdp, self.state, self._commit)
         self._scene_data, self._steps = scene_data, steps
         actions = ProxyArray(wp.zeros((self.mdp.num_worlds, self.mdp.action_dim), dtype=wp.float32, device=device))
-        self._actions = actions
-        self._apply_actions = functools.partial(apply_actions, self.mdp, self.state, actions)
+        # Stored roll callbacks must not retain the generator. Otherwise cyclic GC can destroy
+        # its CUDA memory pool during a later generator's graph capture.
+        mdp, state = self.mdp, self.state
+        apply = functools.partial(apply_actions, mdp, state, actions)
+
+        def simulate() -> None:
+            process_actions(mdp, state, actions)
+            scene_data.simulate(apply)
+
+        terminated = self.transition.terminated.torch
         self._rejected = torch.zeros(self.mdp.num_worlds, dtype=torch.bool, device=device)
 
         # The work of a roll, each item with whether a graph can capture it, as an environment steps.
@@ -172,13 +180,13 @@ class StateGenerator:
             *[(launch.capturable, functools.partial(launch, reset_call)) for launch in launches.reset],
             (capturable("writes_capturable", False), functools.partial(self._commit, self.mdp.final_reset_writes)),
             *evaluation,
-            (True, lambda: self._rejected.copy_(self.transition.terminated.torch)),
+            (True, functools.partial(self._rejected.copy_, terminated)),
         ]
         self._physics_capturable = capturable("physics_capturable", False) and actions_capturable(self.mdp)
         self._settle_step = [
-            (self._physics_capturable, self._simulate),
+            (self._physics_capturable, simulate),
             *evaluation,
-            (True, lambda: self._rejected.logical_or_(self.transition.terminated.torch)),
+            (True, functools.partial(self._rejected.logical_or_, terminated)),
         ]
         self._capture = capture and hasattr(scene_data, "capture") and wp.get_device(device).is_cuda
         self._pool = torch.cuda.MemPool() if self._capture else None  # Torch memory that the graphs use
@@ -213,11 +221,6 @@ class StateGenerator:
     def is_captured(self) -> bool:
         """Whether the rolls replay CUDA graphs, which they do from the second roll on where they capture."""
         return self._runs is not None
-
-    def _simulate(self) -> None:
-        """Step the simulation one control step with zero actions."""
-        process_actions(self.mdp, self.state, self._actions)
-        self._scene_data.simulate(self._apply_actions)
 
     def field(self, selector: Any) -> torch.Tensor:
         """Return the proposed values of a field of the MDP, such as a command that the generator samples. A command

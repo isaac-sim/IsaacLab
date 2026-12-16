@@ -104,8 +104,8 @@ class ActionTermCfg:
     clip: dict[str, tuple] | None = None
     """Clip range for the processed action (dict of regex expressions). Defaults to None.
 
-    The keys are matched against the joint names for joint action terms and against the action names
-    (:attr:`action_names`) for task-space and non-holonomic action terms.
+    The keys are matched against the term's :attr:`~isaaclab.managers.ActionTerm.action_names`. A binary joint
+    action, whose processed actions are per joint, matches them against the joints it commands.
     """
 
 
