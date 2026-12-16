@@ -152,7 +152,11 @@ def _camera_scope_exists(renderer: OVRTXRenderer, render_scope_name: str, use_ov
     if use_ovstage:
         import ovstage
 
-        camera_filter = ovstage.Filter([ovstage.Predicate("usd-path", ovstage.FilterOp.PREFIX, [scope])])
+        if ovrtx_compat.requires_ovstage():
+            predicate = ovstage.Predicate(ovstage.FilterOp.HAS_ANY_ANCESTOR, [scope.rstrip("/")])
+        else:
+            predicate = ovstage.Predicate("usd-path", ovstage.FilterOp.PREFIX, [scope])
+        camera_filter = ovstage.Filter([predicate])
         with renderer.scene.stage.query(filter=camera_filter) as query:
             return query.result().total_prim_count > 0
     return any(path.startswith(scope) for path in renderer.backend.renderer.query_prims())
@@ -2145,11 +2149,13 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
         transform_paths=[], geometry_timestamp=0, get_geometry_batches=lambda _format: batches
     )
     renderer._sdp = SceneDataProvider(publication)
+    ovstage_1_0 = use_ovstage and ovrtx_compat.requires_ovstage()
     plan = make_clone_plan(
         (AssetBaseCfg(prim_path=env_template.format("[^/]+"), cloning_contexts=renderer.cfg.cloning_contexts),),
         ((0,),),
         2,
-        positions=np.zeros((2, 3), dtype=np.float32),
+        # The cameras share an origin. Keep the cloned placement on OVStage 1.0.
+        positions=None if ovstage_1_0 else np.zeros((2, 3), dtype=np.float32),
         env_template=env_template,
     )
     sim = SimulationContext.instance()
@@ -2257,6 +2263,11 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
             torch.tensor([[0.0, 0, 0, 1.0]] * 2, device="cuda:0"), origin="opengl", target="world"
         )
         orientations = ProxyArray(wp.from_torch(quats, dtype=wp.quatf))
+        if ovstage_1_0:
+            # Two pose updates before one render must publish the latest pose, even across streams.
+            earlier_positions = ProxyArray(wp.array([[2.0, 0, 6]] * 2, dtype=wp.vec3f, device="cuda:0"))
+            with wp.ScopedStream(wp.Stream("cuda:0")):
+                renderer.update_camera(cameras[1][0], earlier_positions, orientations, cameras[1][1].intrinsic_matrices)
         with monkeypatch.context() as patches:
             patches.setattr(wp, "empty", MagicMock(side_effect=AssertionError("Camera updates must reuse GPU buffers")))
             renderer.update_camera(cameras[1][0], positions, orientations, cameras[1][1].intrinsic_matrices)
@@ -3320,6 +3331,8 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
 @pytest.mark.parametrize("stage_mode", ["legacy", "typed_handles"])
 def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_mode):
     """Distinct cameras, including a prototype-only wrist camera, bind every environment independently."""
+    from isaaclab_ov import stage as ovstage_support
+
     use_ovstage = stage_mode != "legacy"
 
     class Handle:
@@ -3394,7 +3407,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     monkeypatch.setattr(wp, "get_stream", lambda device: types.SimpleNamespace(cuda_stream=99))
     monkeypatch.setattr(wp, "synchronize_stream", lambda stream: None)
     renderer._warp_device = types.SimpleNamespace(stream=types.SimpleNamespace(cuda_stream=99))
-    monkeypatch.setattr(ovrtx_renderer_module, "xform_tensor_from_warp", lambda value: value)
+    monkeypatch.setattr(ovstage_support, "xform_tensor_from_warp", lambda value: value)
     positions = wp.array([[1, 2, 3], [4, 5, 6]], dtype=wp.vec3f, device="cpu")
     rotations = np.array([[1, 2, 3, 4], [0, 0, 0, 1]], dtype=np.float32)
     rotations /= np.linalg.norm(rotations, axis=1, keepdims=True)

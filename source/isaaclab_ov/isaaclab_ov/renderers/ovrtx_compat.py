@@ -19,8 +19,14 @@ from packaging.version import InvalidVersion, Version
 from ..ovstage_compat import check_wheel_requirements, installed_version, require_1_0, usd_population
 
 if TYPE_CHECKING:
+    import ovstage
+    import warp as wp
     from ovrtx import RendererConfig
 
+    from isaaclab.utils.warp import ProxyArray
+
+    from ..stage import OvstageBackend
+    from .ovrtx_renderer import OVRTXCameraRenderData
     from .ovrtx_renderer_cfg import OVRTXBackendCfg
 
 logger = logging.getLogger(__name__)
@@ -58,6 +64,80 @@ def uses_ovrtx_08() -> bool:
 def requires_ovstage() -> bool:
     """Return whether OVRTX only renders from an attached OVStage."""
     return OVRTX_VERSION is not None and OVRTX_VERSION.major >= 1
+
+
+class CameraPoseWriter:
+    """Publish camera poses through the installed OVRTX scene API."""
+
+    def __init__(self):
+        import warp
+        from ovstage import AttributeSemantic
+
+        from .. import stage
+        from .ovrtx_renderer_kernels import create_camera_transforms_kernel
+
+        self._warp = warp
+        self._stage_support = stage
+        self._matrix_semantic = AttributeSemantic.MATRIX
+        self._convert_pose = create_camera_transforms_kernel
+        self._coalesce = requires_ovstage()
+        self._pending: dict[OVRTXCameraRenderData, tuple[wp.array, wp.Stream]] = {}
+
+    def update(
+        self,
+        data: OVRTXCameraRenderData,
+        positions: ProxyArray,
+        orientations: ProxyArray,
+        *,
+        scene: OvstageBackend | None,
+        warp_device: wp.Device,
+        asynchronous: bool,
+    ) -> None:
+        """Convert a pose and publish immediately or queue it for the next OVStage render."""
+        binding = data.camera_xform_binding
+        if binding is None:
+            return
+        stream = warp_device.stream
+        matrices = data.camera_writes.acquire(stream)
+        if scene is not None and self._coalesce:
+            previous = self._pending.get(data)
+            if previous is not None and previous[1] != stream:
+                stream.wait_stream(previous[1])
+        self._warp.launch(
+            self._convert_pose, len(matrices), [positions, orientations, matrices], device=matrices.device
+        )
+        if scene is None:
+            operation = data.camera_writes.submit(binding, matrices, stream)
+            if not asynchronous:
+                operation.wait()
+        elif self._coalesce:
+            # OVStage 1.0 requires distinct ordinals for repeated writes to the same cell.
+            self._pending[data] = (matrices, stream)
+        else:
+            self._write(scene, binding, matrices, stream)
+
+    def flush(self, scene: OvstageBackend) -> None:
+        """Publish pending poses for all registered cameras before the stage commit."""
+        for data, (matrices, stream) in tuple(self._pending.items()):
+            self._write(scene, data.camera_xform_binding, matrices, stream)
+            del self._pending[data]
+
+    def discard(self, data: OVRTXCameraRenderData) -> None:
+        """Wait for a discarded pose's conversion before releasing its camera buffers."""
+        pending = self._pending.pop(data, None)
+        if pending is not None:
+            self._warp.synchronize_stream(pending[1])
+
+    def _write(self, scene: OvstageBackend, binding: ovstage.Query, matrices: wp.array, stream: wp.Stream) -> None:
+        scene.stage.write_attribute(
+            binding,
+            "omni:xform",
+            ordinal=scene.ordinal,
+            tensors=self._stage_support.xform_tensor_from_warp(matrices),
+            is_array=False,
+            semantic=self._matrix_semantic,
+            cuda_stream=stream.cuda_stream or 1,
+        ).wait()
 
 
 @contextmanager
