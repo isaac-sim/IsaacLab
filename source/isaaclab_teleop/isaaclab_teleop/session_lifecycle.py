@@ -17,6 +17,7 @@ import time
 import weakref
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
@@ -62,6 +63,38 @@ def cloudxr_eula_accepted() -> bool:
         Whether the CloudXR license has been accepted up front.
     """
     return os.environ.get(_CXR_ACCEPT_EULA_ENV, "").strip().lower() in _CXR_ACCEPT_EULA_VALUES
+
+
+def launch_cloudxr_runtime(env_config: str | None) -> tuple[CloudXRLauncher, bool]:
+    """Start a CloudXR runtime this process owns, or attach to one that is already serving.
+
+    Left to its default, Isaac Capture's launcher starts a detached service. That service
+    keeps serving after the script exits, where it holds the streaming ports and makes the
+    next OVXR session fail to start. A runtime started here is owned by the returned
+    launcher instead, so :meth:`~isaacteleop.cloudxr.CloudXRLauncher.stop` ends it.
+
+    A runtime that is already serving ``~/.cloudxr/run``, such as one started with
+    ``python -m isaaccapture.cloudxr.service start``, is attached to and keeps running
+    after the launcher stops.
+
+    Args:
+        env_config: Path to the CloudXR ``.env`` profile.
+
+    Returns:
+        The launcher, and whether it owns the runtime it is connected to.
+    """
+    from isaacteleop.cloudxr import CloudXRLauncher
+    from isaacteleop.cloudxr.runtime import is_runtime_live
+
+    install_dir = Path.home() / ".cloudxr"
+    owns_runtime = not is_runtime_live(str(install_dir / "run"))
+    launcher = CloudXRLauncher(
+        install_dir=str(install_dir),
+        env_config=env_config,
+        accept_eula=cloudxr_eula_accepted(),
+        run_embedded=owns_runtime,
+    )
+    return launcher, owns_runtime
 
 
 # The CloudXR runtime accepts at most one of these; setting both is rejected outright.
@@ -401,6 +434,8 @@ class TeleopSessionLifecycle:
 
         # CloudXR runtime launcher (created in start if configured, stopped in stop)
         self._cloudxr_launcher: CloudXRLauncher | None = None
+        # False while attached to a runtime another process started; stop() leaves that one serving.
+        self._owns_cloudxr_runtime = False
 
         # Retargeting tuning UI (created in start, closed in stop)
         self._retargeting_ui_ctx: MultiRetargeterTuningUIImGui | None = None
@@ -787,7 +822,10 @@ class TeleopSessionLifecycle:
                 logger.warning("CloudXR runtime process could not be terminated; handle retained for atexit cleanup")
             else:
                 self._cloudxr_launcher = None
-                logger.info("CloudXR runtime stopped")
+                if self._owns_cloudxr_runtime:
+                    logger.info("CloudXR runtime stopped")
+                else:
+                    logger.info("Left the CloudXR runtime as it was; this session did not start it")
 
         if exc_val is None and error is not None:
             raise error
@@ -1733,7 +1771,9 @@ class TeleopSessionLifecycle:
         Uses :class:`~isaacteleop.cloudxr.CloudXRLauncher` to set up the
         environment, spawn the native runtime process, and start the WSS
         TLS proxy in a background thread.  The launcher is stored in
-        ``self._cloudxr_launcher`` and shut down in :meth:`stop`.
+        ``self._cloudxr_launcher`` and shut down in :meth:`stop`, which ends
+        the runtime this session started. A runtime that was already serving
+        is attached to and left running (see :func:`launch_cloudxr_runtime`).
 
         Auto-launch is skipped when ``auto_launch_cloudxr`` is ``False``
         or the ``ISAACLAB_CXR_SKIP_AUTOLAUNCH=1`` environment variable is
@@ -1755,18 +1795,13 @@ class TeleopSessionLifecycle:
             logger.info("CloudXR auto-launch disabled (auto_launch_cloudxr=False)")
             return
 
-        from pathlib import Path
-
-        from isaacteleop.cloudxr import CloudXRLauncher as _CloudXRLauncher
-
         self._pin_cloudxr_to_render_device()
 
-        self._cloudxr_launcher = _CloudXRLauncher(
-            install_dir=str(Path.home() / ".cloudxr"),
-            env_config=self._cloudxr_env_file,
-            accept_eula=cloudxr_eula_accepted(),
-        )
-        logger.info("CloudXR runtime auto-launched")
+        self._cloudxr_launcher, self._owns_cloudxr_runtime = launch_cloudxr_runtime(self._cloudxr_env_file)
+        if self._owns_cloudxr_runtime:
+            logger.info("CloudXR runtime auto-launched")
+        else:
+            logger.info("Attached to the CloudXR runtime that was already serving")
 
     def _pin_cloudxr_to_render_device(self) -> None:
         """Point the CloudXR runtime at the GPU the frames are rendered on.

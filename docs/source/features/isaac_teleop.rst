@@ -929,6 +929,26 @@ Copy a shipped profile and edit it:
 Edit ``~/my-cloudxr.env`` to change any values (e.g. ``NV_CXR_ENABLE_PUSH_DEVICES=1`` for
 Manus gloves), then pass it via ``--cloudxr_env ~/my-cloudxr.env``.
 
+Keep the runtime running between sessions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The CloudXR runtime that a session starts stops when that session ends, so the headset connects
+again on the next run.
+
+Kit XR (``--xr``) sessions and keyboard, gamepad and SpaceMouse sessions can share one runtime
+instead, for example to leave the headset connected between runs or to run several sessions at
+once. Start the service yourself first; these sessions attach to a running service and leave it
+running:
+
+.. code-block:: bash
+
+   uv run --no-sync python -m isaaccapture.cloudxr.service start
+   # ... run any number of Kit XR or keyboard, gamepad and SpaceMouse sessions ...
+   uv run --no-sync python -m isaaccapture.cloudxr.service stop
+
+OVXR (``--ovxr``) sessions always start their own runtime and do not attach to a running service.
+Stop the service before you start one; see :ref:`cloudxr-teleoperation-troubleshooting`.
+
 Disable auto-launch
 ~~~~~~~~~~~~~~~~~~~
 
@@ -2043,7 +2063,7 @@ Known Issues
 
 * ``A CloudXR runtime is already serving ~/.cloudxr/run`` when starting OVXR
 
-  A CloudXR service from an earlier session is still running; see
+  Another teleoperation session or a CloudXR service is still running; see
   :ref:`cloudxr-teleoperation-troubleshooting`.
 
 * ``[omni.usd] TF_PYTHON_EXCEPTION`` when starting/stopping AR Mode (Kit XR)

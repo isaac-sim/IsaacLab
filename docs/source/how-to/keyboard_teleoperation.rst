@@ -40,9 +40,14 @@ Run the Session
 #. Press ``R`` to reset the scene. The reset also pauses teleoperation; press ``B`` to resume. To
    stop, close the viewer window or press Ctrl+C in the terminal.
 
-Each session starts a CloudXR runtime with a headset-free profile for Isaac Capture's OpenXR
-session. The runtime keeps running after the session ends; stop it before you start an
+When no CloudXR runtime is serving, a session starts one with a headset-free profile for Isaac
+Capture's OpenXR session and stops it when the session ends. If a CloudXR service is already
+running, the session uses that one and leaves it running; stop it before you start an
 :ref:`OVXR session <ovxr-teleoperation>` (see :ref:`cloudxr-teleoperation-troubleshooting`).
+
+A session started while another one is running uses that session's runtime and ends with it. To
+run several sessions at once, start the service first with
+``python -m isaaccapture.cloudxr.service start``; each session then leaves it running.
 
 
 .. _keyboard-teleoperation-controls:
