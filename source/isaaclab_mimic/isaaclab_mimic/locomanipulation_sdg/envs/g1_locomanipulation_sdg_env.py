@@ -35,8 +35,8 @@ class G1LocomanipulationSDGEnv(LocomanipulationSDGEnv):
             self._num_boxes = NUM_BOXES
             set_ground_invisible = False
 
-        camera_height, camera_width = (320, 512) if cfg.high_res_video else (160, 256)
-        cfg.scene.add_robot_pov_cam(camera_height, camera_width)
+        if cfg.high_res_video:
+            cfg.scene.robot_pov_cam = cfg.scene.robot_pov_cam.replace(height=320, width=512)
 
         cfg.scene.add_forklifts(self._num_forklifts)
         cfg.scene.add_boxes(self._num_boxes)
@@ -99,11 +99,11 @@ class G1LocomanipulationSDGEnv(LocomanipulationSDGEnv):
             [upper_body_dim:upper_body_dim+3]  base velocity (vx, vy, yaw_rate)
             [upper_body_dim+3]               base height
         """
-        action = torch.zeros(self.action_space.shape)
+        action = torch.zeros(self.action_space.shape, device=self.device)
 
         # Set base height
         lower_body_index_offset = self._upper_body_dim + self._waist_dim
-        action[0, lower_body_index_offset + 3 : lower_body_index_offset + 4] = torch.tensor([0.8])
+        action[0, lower_body_index_offset + 3 : lower_body_index_offset + 4] = 0.8
 
         # Left hand pose
         assert left_hand_pose_target.shape == (self._frame_pose_dim,), (
@@ -154,7 +154,7 @@ class G1LocomanipulationSDGEnv(LocomanipulationSDGEnv):
         return SceneBody(self.scene, "robot", "right_wrist_yaw_link")
 
     def get_object(self) -> HasPose:
-        return SceneBody(self.scene, "object", "sm_steeringwheel_a01_01")
+        return SceneBody(self.scene, "object", self.scene["object"].data.body_names[0])
 
     def get_start_fixture(self) -> SceneFixture:
         return SceneFixture.from_boundary(

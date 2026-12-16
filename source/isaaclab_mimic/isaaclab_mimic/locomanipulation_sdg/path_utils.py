@@ -4,11 +4,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 
+import heapq
 import logging
+import math
 
+import numpy as np
 import torch
-
-from isaaclab.sim.utils import enable_extension
 
 from .occupancy_map_utils import OccupancyMap
 from .scene_utils import HasPose2d
@@ -84,6 +85,9 @@ class ParameterizedPath:
         """
         return self.points[:, 1]
 
+    def _segment_start(self, distance: float | torch.Tensor) -> torch.Tensor:
+        return torch.searchsorted(self._point_distances[1:], distance, right=True).clamp(max=len(self.points) - 2)
+
     def get_segment_by_distance(self, distance: float) -> tuple[int, int]:
         """Find path segment containing given distance.
 
@@ -93,27 +97,40 @@ class ParameterizedPath:
         Returns:
             Tuple[int, int]: Indices of segment endpoints.
         """
-        i = int(torch.searchsorted(self._point_distances[1:], distance, right=True).clamp(max=len(self.points) - 2))
+        i = int(self._segment_start(distance))
         return (i, i + 1)
 
-    def get_point_by_distance(self, distance: float) -> torch.Tensor:
+    def get_point_by_distance(self, distance: float | torch.Tensor) -> torch.Tensor:
         """Sample point at specified arc length parameter.
 
         Args:
-            distance (float): Arc length parameter from start.
+            distance: Arc length parameter from start.
 
         Returns:
             torch.Tensor: Interpolated 2D coordinates.
         """
-        a_idx, b_idx = self.get_segment_by_distance(distance)
-        a, b = self.points[a_idx], self.points[b_idx]
-        a_dist, b_dist = self._point_distances[a_idx], self._point_distances[b_idx]
+        start = self._segment_start(distance)
+        indices = torch.stack((start, start + 1))
+        a, b = self.points.index_select(0, indices)
+        a_dist, b_dist = self._point_distances.index_select(0, indices)
         segment_length = b_dist - a_dist
         u = (distance - a_dist) / torch.where(segment_length > 0, segment_length, 1)
         u = torch.clip(u, 0.0, 1.0)
         return a + u * (b - a)
 
-    def find_nearest(self, point: torch.Tensor) -> tuple[torch.Tensor, float, tuple[int, int], float]:
+    def _project(self, point: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        nearest, distances = nearest_point_on_segment(self.points[:-1], self.points[1:], point)
+        squared_distances = (point - nearest).square().sum(dim=-1)
+        i = squared_distances.argmin()
+        along = (self._point_distances[:-1] + distances).gather(0, i)
+        return nearest, along, i, squared_distances
+
+    def lookahead_point(self, point: torch.Tensor, offset: float) -> torch.Tensor:
+        """Sample ahead of the nearest projection without reading a CUDA segment index on the host."""
+        _, distance, _, _ = self._project(point)
+        return self.get_point_by_distance(distance + offset)
+
+    def find_nearest(self, point: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, tuple[int, int], torch.Tensor]:
         """Find nearest point on path to query point.
 
         Args:
@@ -122,32 +139,35 @@ class ParameterizedPath:
         Returns:
             Tuple containing:
             - torch.Tensor: The nearest point on the path to the query point
-            - float: Distance along the path from the start to the nearest point
+            - torch.Tensor: Distance along the path from the start to the nearest point
             - Tuple[int, int]: Indices of the segment containing the nearest point
-            - float: Euclidean distance from the query point to the nearest point on path
+            - torch.Tensor: Euclidean distance from the query point to the nearest point on path
         """
-        nearest, distances = nearest_point_on_segment(self.points[:-1], self.points[1:], point)
-        squared_distances = (point - nearest).square().sum(dim=-1)
-        i = int(squared_distances.argmin())
-        return nearest[i], self._point_distances[i] + distances[i], (i, i + 1), squared_distances[i].sqrt()
+        nearest, distance, index, squared_distances = self._project(point)
+        i = int(index)
+        return nearest[i], distance, (i, i + 1), squared_distances[i].sqrt()
 
 
-def plan_path(start: HasPose2d, end: HasPose2d, occupancy_map: OccupancyMap) -> torch.Tensor | None:
+def plan_path(
+    start: HasPose2d, end: HasPose2d, occupancy_map: OccupancyMap, *, clearance: float = 0.0
+) -> torch.Tensor | None:
     """Plan collision-free path between start and end positions.
 
     Args:
         start (HasPose2d): Start entity with 2D pose.
         end (HasPose2d): Target entity with 2D pose.
         occupancy_map (OccupancyMap): Occupancy map defining obstacles.
+        clearance: Extra obstacle clearance in meters, except at the start and goal.
 
     Returns:
         torch.Tensor: A tensor of shape (N, 2) representing the planned path as a
-                     sequence of 2D waypoints from start to end.
+                     sequence of 2D waypoints, or None if no free path exists.
     """
 
-    # The planner consumes integer cells in (y, x) order.
-    start_yx_pixels = occupancy_map.world_to_pixel_indices(start.get_pose_2d()[:, :2].numpy())[0, ::-1]
-    end_yx_pixels = occupancy_map.world_to_pixel_indices(end.get_pose_2d()[:, :2].numpy())[0, ::-1]
+    # The NumPy occupancy grid is planned once per episode. Copy both endpoints
+    # together and keep the subsequent path-following calculations on the robot device.
+    poses = torch.cat((start.get_pose_2d()[:1, :2], end.get_pose_2d()[:1, :2]))
+    start_yx_pixels, end_yx_pixels = occupancy_map.world_to_pixel_indices(poses.detach().cpu().numpy())[:, ::-1]
 
     # Reject invalid endpoints before initializing the planner.
     map_height, map_width = occupancy_map.height_pixels(), occupancy_map.width_pixels()
@@ -167,15 +187,55 @@ def plan_path(start: HasPose2d, end: HasPose2d, occupancy_map: OccupancyMap) -> 
         )
         return None
 
-    enable_extension("isaacsim.replicator.experimental.mobility_gen")
+    free = occupancy_map.freespace_mask()
+    source = (int(start_y), int(start_x))
+    goal = (int(end_y), int(end_x))
+    if not free[source] or not free[goal] or source == goal:
+        return None
 
-    from isaacsim.replicator.experimental.mobility_gen.impl.path_planner import compress_path, generate_paths
+    if clearance > 0:
+        # Endpoints beside a table may be inside its clearance buffer. Relax only the added
+        # buffer around them, preserving the original obstacles and the input map.
+        buffered = occupancy_map.buffered_meters(clearance).freespace_mask()
+        radius = int(clearance / occupancy_map.resolution)
+        for y, x in (source, goal):
+            if not buffered[y, x]:
+                yy, xx = np.ogrid[:map_height, :map_width]
+                near = (xx - x) ** 2 + (yy - y) ** 2 <= radius**2
+                buffered[near] = free[near]
+        free = buffered
 
-    # Generate path using the mobility path planner
-    path_planner_output = generate_paths(start=start_yx_pixels, freespace=occupancy_map.freespace_mask())
+    # A* on the buffered grid. An occupied corner blocks a diagonal step even
+    # when the two diagonally adjacent cells are themselves traversable.
+    frontier = [(math.dist(source, goal), 0.0, source)]
+    costs = {source: 0.0}
+    parent = {}
+    while frontier:
+        _, cost, cell = heapq.heappop(frontier)
+        if cell == goal:
+            break
+        if cost > costs[cell]:
+            continue
+        y, x = cell
+        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            neighbor = (y + dy, x + dx)
+            if not occupancy_map.check_pixel_in_bounds(x + dx, y + dy) or not free[neighbor]:
+                continue
+            if dy and dx and not (free[y + dy, x] and free[y, x + dx]):
+                continue
+            candidate = cost + math.hypot(dy, dx)
+            if candidate < costs.get(neighbor, math.inf):
+                costs[neighbor] = candidate
+                parent[neighbor] = cell
+                heapq.heappush(frontier, (candidate + math.dist(neighbor, goal), candidate, neighbor))
+    else:
+        return None
 
-    # Extract and compress the path
-    path_yx_pixels = path_planner_output.unroll_path(end_yx_pixels)
-    path_yx_pixels, _ = compress_path(path_yx_pixels)
-
-    return torch.from_numpy(occupancy_map.pixel_to_world_numpy(path_yx_pixels[:, ::-1]))
+    # Keep only turns and endpoints. Travel through cell centers, away from occupied edges.
+    path = [goal]
+    while path[-1] != source:
+        path.append(parent[path[-1]])
+    pixels = np.array(path[::-1])[:, ::-1]
+    turns = np.any(np.diff(pixels, n=2, axis=0) != 0, axis=1)
+    waypoints = pixels[np.r_[True, turns, True]] + 0.5
+    return poses.new_tensor(occupancy_map.pixel_to_world_numpy(waypoints))

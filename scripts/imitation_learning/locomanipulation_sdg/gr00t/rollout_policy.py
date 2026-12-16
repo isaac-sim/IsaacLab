@@ -48,10 +48,6 @@ parser.add_argument(
 add_launcher_args(parser)
 # forward unrecognized args as Hydra-style task config overrides
 args_cli, hydra_overrides = parser.parse_known_args()
-# The environment creates its policy camera at runtime.
-args_cli.enable_cameras = True
-# The SDG environment uses Kit scene and occupancy-map APIs.
-args_cli.require_kit = True
 
 from typing import TYPE_CHECKING
 
@@ -255,7 +251,8 @@ def setup_navigation_scene(
     if randomize_placement:
         fixtures = [env.get_end_fixture()] + env.get_obstacle_fixtures()
         for fixture in fixtures:
-            place_randomly(fixture, occupancy_map.buffered_meters(1.0))
+            if not place_randomly(fixture, occupancy_map.buffered_meters(1.0)):
+                raise RuntimeError(f"Could not place {fixture.entity_name} in the navigation scene.")
             occupancy_map = merge_occupancy_maps([occupancy_map, fixture.get_occupancy_map()])
     else:
         fixtures = [env.get_end_fixture()] + env.get_obstacle_fixtures()
@@ -314,7 +311,7 @@ def build_model_input(env: LocomanipulationSDGEnv, base_goal: RelativePose, poli
         for key in _STATE_POSE_KEYS:
             model_input[key] = _convert_pose_quat(model_input[key], to_fmt="wxyz")
 
-    dummy_action = torch.zeros(1, 32)
+    dummy_action = torch.zeros(1, 32, device=env.device)
     dummy_action[:, :28] = torch.cat(
         [left_hand_pose, right_hand_pose, left_hand_joint_positions, right_hand_joint_positions], dim=1
     )
@@ -345,15 +342,15 @@ def eval_policy(
         policy_quat_format: Quaternion format expected by the policy ("xyzw" or "wxyz").
         max_steps: Optional limit on total simulation steps, including resets.
     """
-    initial_state = input_episode_data.get_initial_state()
-    obs, _ = env.reset_to(
-        state=initial_state,
-        env_ids=torch.tensor([0], device=env.device),
-        is_relative=False,
-    )
+    env.reset_to_recording(input_episode_data)
     occupancy_map, base_goal = setup_navigation_scene(
         env, input_episode_data, approach_distance=0.5, randomize_placement=randomize_placement
     )
+
+    if randomize_placement:
+        # The recorder captured the original tables during reset_to_recording, before the goal moved.
+        env.recorder_manager.reset(env_ids=[0])
+        env.recorder_manager.record_post_reset(env_ids=[0])
 
     step = 0
 
@@ -366,7 +363,7 @@ def eval_policy(
             model_input, dummy_action = build_model_input(env, base_goal, policy_quat_format)
             model_input = {key: value.detach().cpu().numpy() for key, value in model_input.items()}
             action_dict = policy.get_action(model_input)
-            action_buffer = torch.cat([torch.from_numpy(v) for v in action_dict.values()], dim=-1)
+            action_buffer = torch.cat([torch.from_numpy(v) for v in action_dict.values()], dim=-1).to(env.device)
             action_idx = 0
 
         if step < 0:
@@ -383,12 +380,11 @@ def eval_policy(
             _, _, reset_terminated, reset_time_outs, _ = env.step(
                 action[action_idx : action_idx + 1].mean(dim=0, keepdim=True)
             )
-            if reset_terminated.any():
-                print("Reset terminated")
+            if (reset_terminated | reset_time_outs).any():
+                # An automatic reset invalidates the remaining predictions for the previous episode.
+                total_steps += 1
                 step = 0
-                action_idx = 0
-            if reset_time_outs.any():
-                print("Reset timeouts")
+                continue
 
         step += 1
         total_steps += 1
@@ -400,6 +396,9 @@ if __name__ == "__main__":
     if env_name is None:
         raise ValueError("Task/env name was not specified nor found in the dataset.")
     env_cfg = parse_env_cfg(env_name, device=args_cli.device, num_envs=1, overrides=hydra_overrides)
+    env_cfg.env_name = env_name
+    if env_cfg.sim.device == "cpu":
+        parser.error("The OVRTX robot camera requires a CUDA device. Use --device cuda:0.")
     with ExitStack() as stack, torch.no_grad(), launch_simulation(env_cfg, args_cli):
         if args_cli.policy_host is not None:
             from policy_client import PolicyClient
@@ -423,7 +422,7 @@ if __name__ == "__main__":
 
         input_dataset_file_handler = HDF5DatasetFileHandler()
         input_dataset_file_handler.open(args_cli.dataset)
-        input_episode_data = input_dataset_file_handler.load_episode(args_cli.demo, args_cli.device)
+        input_episode_data = input_dataset_file_handler.load_episode(args_cli.demo, env.device)
 
         eval_policy(
             env=env,

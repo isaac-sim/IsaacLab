@@ -3,10 +3,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import AssetBaseCfg
+from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
@@ -22,35 +23,55 @@ from isaaclab_tasks.contrib.locomanip_pick_place.locomanipulation_g1_env_cfg imp
     LocomanipulationG1SceneCfg,
     ObservationsCfg,
     manip_mdp,
+    prepare_locomanipulation_g1_for_ovphysx,
 )
+from isaaclab_tasks.contrib.packing_table import configure_packing_table_collisions
 
 from .locomanipulation_sdg_env_cfg import LocomanipulationSDGEnvCfg, LocomanipulationSDGRecorderManagerCfg
 
 
+def _spawn_table(prim_path, cfg, *args, **kwargs):
+    """Move the bin and the table as one kinematic body when sampling a new layout."""
+    from pxr import UsdPhysics
+
+    prim = sim_utils.spawn_from_usd(prim_path, cfg, *args, **kwargs)
+    # The asset authors a rigid body on the bin alone. A child body would leave
+    # the support meshes static when the table is relocated between episodes.
+    container = prim.GetChild("container_h20")
+    if container and container.HasAPI(UsdPhysics.RigidBodyAPI):
+        container.RemoveAPI(UsdPhysics.RigidBodyAPI)
+    sim_utils.apply_rigid_body_properties(
+        str(prim.GetPath()),
+        [sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True)],
+        stage=prim.GetStage(),
+        create_if_missing=True,
+    )
+    return prim
+
+
 @configclass
 class G1LocomanipulationSDGSceneCfg(LocomanipulationG1SceneCfg):
-    packing_table_2 = AssetBaseCfg(
+    packing_table = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/PackingTable",
+        init_state=RigidObjectCfg.InitialStateCfg(pos=[0.0, 0.55, -0.3]),
+        spawn=UsdFileCfg(usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/PackingTable/packing_table.usd", func=_spawn_table),
+    )
+    packing_table_2 = packing_table.replace(
         prim_path="{ENV_REGEX_NS}/PackingTable2",
-        init_state=AssetBaseCfg.InitialStateCfg(
-            pos=[-2, -3.55, -0.3],
-            rot=[0, 0, -0.3826834, 0.9238795],
-        ),
-        spawn=UsdFileCfg(
-            usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/PackingTable/packing_table.usd",
-            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
-        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=[-2, -3.55, -0.3], rot=[0, 0, -0.3826834, 0.9238795]),
     )
 
-    def add_robot_pov_cam(self, height, width):
-        self.robot_pov_cam = CameraCfg(
-            prim_path="{ENV_REGEX_NS}/Robot/torso_link/d435_link/camera",
-            update_period=0.0,
-            height=height,
-            width=width,
-            data_types=["rgb"],
-            spawn=sim_utils.PinholeCameraCfg(focal_length=8.0, clipping_range=(0.1, 20.0)),
-            offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, -0.1736482, 0.0, 0.9848078), convention="world"),
-        )
+    robot_pov_cam = CameraCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/torso_link/d435_link/camera",
+        update_period=0.0,
+        update_latest_camera_pose=True,
+        height=160,
+        width=256,
+        renderer_cfg=OVRTXRendererCfg(),
+        data_types=["rgb"],
+        spawn=sim_utils.PinholeCameraCfg(focal_length=8.0, clipping_range=(0.1, 20.0)),
+        offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, -0.1736482, 0.0, 0.9848078), convention="world"),
+    )
 
     def add_background_asset(self, background_usd_path: str):
         self.background = AssetBaseCfg(
@@ -109,9 +130,7 @@ class G1LocomanipulationSDGEnvCfg(LocomanipulationG1EnvCfg, LocomanipulationSDGE
     """Configuration for the G1 29DoF environment."""
 
     class_type: type | str = "{DIR}.g1_locomanipulation_sdg_env:G1LocomanipulationSDGEnv"
-    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(physics=PhysxCfg())
-    """Isaac Sim PhysX only: the SDG environment does not run the teleoperation task's standalone
-    backend preparation, so the inherited ``ovphysx``/``newton_mjwarp`` selectors are not offered."""
+    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(physics=OvPhysxCfg())
 
     # Scene settings
     scene: G1LocomanipulationSDGSceneCfg = G1LocomanipulationSDGSceneCfg(num_envs=1, env_spacing=2.5)
@@ -127,6 +146,9 @@ class G1LocomanipulationSDGEnvCfg(LocomanipulationG1EnvCfg, LocomanipulationSDGE
         # This class overrides LocomanipulationG1EnvCfg.__post_init__, so preserve the
         # contact reporting required by the inherited per-hand contact sensors.
         self.scene.robot.spawn.activate_contact_sensors = True
+
+        prepare_locomanipulation_g1_for_ovphysx(self)
+        configure_packing_table_collisions(self.scene.packing_table_2, physx_offsets=True)
 
         # general settings
         self.decimation = 4

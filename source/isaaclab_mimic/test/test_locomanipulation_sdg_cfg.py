@@ -29,6 +29,7 @@ def test_sdg_config_loads_before_runtime():
                 assert cfg.scene.box_0.prim_path == "{ENV_REGEX_NS}/Box0"
                 assert cfg.scene.num_envs == 1
                 assert cfg.sim.device == "cpu"
+                assert cfg.scene.robot_pov_cam.update_latest_camera_pose is True
                 assert cfg.actions.upper_body_ik.controller.urdf_path.startswith(ISAACLAB_NUCLEUS_DIR + "/")
                 assert not {"pxr", "omni", "carb", "isaacsim", "scipy"}.intersection(sys.modules)
             """),
