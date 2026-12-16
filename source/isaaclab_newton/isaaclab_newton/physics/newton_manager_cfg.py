@@ -143,7 +143,7 @@ class NewtonCfg(PhysicsCfg):
     empty and the solver is MJWarp on the GPU; other solvers get no monitors."""
 
     use_cuda_graph: bool = True
-    """Whether to replay the physics step from a captured Warp graph.
+    """Whether to replay the physics step, and the masked reset of solvers that support it, from captured Warp graphs.
 
     Graphs are captured immediately after the first eager physics step, after reset and decimation
     setup. Capture does not advance physics. CUDA capture uses a nonblocking stream and

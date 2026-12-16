@@ -635,13 +635,13 @@ class NewtonBackend:
         self.notify_model_changes()
         if not (self.kinematics_dirty or self.transforms_may_change_on_graph_replay):
             return
-        ops, state = self.solver_ops, self.state_0
+        ops = self.solver_ops
         if ops is None:
             raise RuntimeError("Newton state was authored before the solver was initialized (init_solver).")
-        ops.reset(state, self.world_mask)
-        ops.eval_fk(state, self.world_mask, self.fk_mask)
-        self.fk_mask.zero_()
-        self.world_mask.zero_()
+        if ops.supports_reset_capture():
+            self._launch("forward", self._reset_flagged)
+        else:
+            self._reset_flagged()
         self.kinematics_dirty = False
         self.timestamp += 1
 
@@ -925,6 +925,14 @@ class NewtonBackend:
         if self.capture is not None:
             with Timer(name="newton_graph_capture", msg="Graph capture took:"):
                 self.graphs[key] = self.capture(partial(fn, *args) if args else fn)
+
+    def _reset_flagged(self) -> None:
+        """Reset solver internals and evaluate FK for the flagged worlds and articulations, then clear the flags."""
+        state = self.state_0
+        self.solver_ops.reset(state, self.world_mask)
+        self.solver_ops.eval_fk(state, self.world_mask, self.fk_mask)
+        self.fk_mask.zero_()
+        self.world_mask.zero_()
 
     def _simulate(self, steps: int) -> None:
         """Run ``steps`` physics steps with the Newton actuators, then finish the step."""

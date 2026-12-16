@@ -186,6 +186,15 @@ class NewtonSolver:
         """
         return True
 
+    def supports_reset_capture(self) -> bool:
+        """Whether a masked :meth:`reset` and :meth:`eval_fk` can be recorded into a graph and replayed.
+
+        The backend then replays them from a graph like the step, so they must meet the same requirements as
+        :meth:`supports_capture` and must not read the masks on the host. Few solvers gain from it, so it is off unless
+        a solver opts in.
+        """
+        return False
+
     # ----- Contacts -----
 
     def uses_collision_pipeline(self) -> bool:
