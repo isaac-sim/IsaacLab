@@ -7,10 +7,12 @@
 
 from __future__ import annotations
 
+import functools
 from typing import TYPE_CHECKING
 
 import torch
 from rsl_rl.algorithms import Distillation
+from rsl_rl.utils import resolve_callable
 from tensordict import TensorDict
 from torch import nn
 
@@ -51,7 +53,9 @@ class MirrorDistillation(Distillation):
         if alg.student.is_recurrent or alg.teacher.is_recurrent:
             raise ValueError("MirrorDistillation needs feed-forward student and teacher models.")
         # a runner that only loads a policy passes no symmetry, and never updates
-        alg.mirror = None if symmetry is None else symmetry["data_augmentation_func"]
+        alg.mirror = (
+            None if symmetry is None else functools.partial(resolve_callable(symmetry["data_augmentation_func"]), env)
+        )
         return alg
 
     def process_env_step(

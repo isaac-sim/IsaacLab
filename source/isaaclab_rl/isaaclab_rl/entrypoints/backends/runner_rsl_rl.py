@@ -121,6 +121,7 @@ def create_rsl_rl_runner(
     # function even with both symmetry losses off, to log the mirror loss; a loaded policy never does.
     if alg_cfg.get("symmetry_cfg") is not None:
         symmetry = agent_cfg.algorithm.symmetry_cfg
+        symmetry.validate()
         if inference:
             alg_cfg["symmetry_cfg"] = None
         else:
@@ -128,7 +129,8 @@ def create_rsl_rl_runner(
                 "use_data_augmentation": symmetry.use_data_augmentation,
                 "use_mirror_loss": symmetry.use_mirror_loss,
                 "mirror_loss_coeff": symmetry.mirror_loss_coeff,
-                "data_augmentation_func": symmetry.data_augmentation_func or compile_symmetry(symmetry, env),
+                "data_augmentation_func": symmetry.data_augmentation_func
+                or compile_symmetry(symmetry, env, agent_cfg.device),
             }
     if inference and "use_cuda_graph" in alg_cfg:
         alg_cfg["use_cuda_graph"] = False

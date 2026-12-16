@@ -40,8 +40,8 @@ TOLERANCE = 1e-3
 """Largest difference [m or rad] between a joint's screw axis or default position and its mirror joint's reflection."""
 
 
-def compile_symmetry(cfg: RslRlSymmetryCfg, env: ManagerBasedRLEnv) -> Callable:
-    """Compile the reflections of ``cfg`` into an RSL-RL data augmentation function for ``env``.
+def compile_symmetry(cfg: RslRlSymmetryCfg, env: ManagerBasedRLEnv, device: str) -> Callable:
+    """Compile the reflections of ``cfg`` into an RSL-RL data augmentation function for ``env`` on ``device``.
 
     The pattern of each observation and action term is one of:
 
@@ -62,13 +62,15 @@ def compile_symmetry(cfg: RslRlSymmetryCfg, env: ManagerBasedRLEnv) -> Callable:
     Args:
         cfg: Reflection planes and the data patterns of the environment's terms.
         env: Manager-based environment whose observations and actions are reflected.
+        device: Device of the observations and actions to augment, the learner's.
 
     Returns:
         A function ``(env, obs, actions)`` returning the observations and actions followed by their reflections under
         every combination of planes, the first plane varying fastest.
 
     Raises:
-        ValueError: If a term has no pattern, or its pattern does not describe the term's data.
+        ValueError: If a term has no pattern, its pattern does not describe the term's data, or a reflection is not its
+            own inverse.
     """
     env = env.unwrapped
     combinations = []
@@ -77,7 +79,7 @@ def compile_symmetry(cfg: RslRlSymmetryCfg, env: ManagerBasedRLEnv) -> Callable:
         combinations += [plane, *(_compose(first, plane) for first in combinations)]
 
     def prepare(index: torch.Tensor, negate: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
-        return index.to(env.device), negate.to(env.device) if negate.any() else None
+        return index.to(device), negate.to(device) if negate.any() else None
 
     group_maps = {
         group: [(groups[group][0], *prepare(*groups[group][1:])) for groups, _ in combinations]
@@ -109,9 +111,9 @@ def _reflection(cfg: RslRlSymmetryCfg, env: ManagerBasedRLEnv, normal: str) -> t
     actions = _action_maps(cfg, env, normal)
     names = list(env.observation_manager.active_terms)
     sources = {group: _mirror(cfg.reflections[normal], group) for group in names}
-    if missing := [group for group, source in sources.items() if source not in names]:
-        raise ValueError(f"The mirror images of observation groups {missing} are not among {names}.")
-    groups = {group: (sources[group], *_group_map(cfg, env, normal, group, actions)) for group in names}
+    if missing := [group for group, source in sources.items() if sources.get(source) != group]:
+        raise ValueError(f"The mirror images of observation groups {missing} are not among {names}, or not mutual.")
+    groups = {group: (sources[group], *_group_map(cfg, env, normal, group, sources[group], actions)) for group in names}
     return groups, _concatenate(list(actions.values()))
 
 
@@ -131,14 +133,18 @@ def _action_maps(cfg: RslRlSymmetryCfg, env: ManagerBasedRLEnv, normal: str) -> 
 
 
 def _group_map(
-    cfg: RslRlSymmetryCfg, env: ManagerBasedRLEnv, normal: str, group: str, actions: dict[str, tuple]
+    cfg: RslRlSymmetryCfg, env: ManagerBasedRLEnv, normal: str, group: str, source: str, actions: dict[str, tuple]
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Source feature and negation of every feature of an observation group, in its concatenated layout."""
+    """Feature of the ``source`` group, and negation, of every feature of an observation group, in their layouts."""
     observation_manager = env.observation_manager
     if not observation_manager.group_obs_concatenate[group]:
         raise ValueError(f"Observation group '{group}' must concatenate its terms to be reflected.")
     group_cfg = vars(observation_manager.cfg)[group]
     layouts = observation_manager.group_obs_term_layout[group]
+    source_layouts = observation_manager.group_obs_term_layout[source]
+    shapes = [{name: layout.shape for name, layout in terms.items()} for terms in (layouts, source_layouts)]
+    if shapes[0] != shapes[1]:
+        raise ValueError(f"Observation group '{group}' does not hold the same terms as its mirror image '{source}'.")
     size = sum(layout.numel() for layout in layouts.values())
     index, negate = torch.arange(size), torch.zeros(size, dtype=torch.bool)
     for name, layout in layouts.items():
@@ -158,9 +164,9 @@ def _group_map(
         feature_index, feature_negate = _term_map(
             cfg, env, normal, where, pattern, tuple(layout.shape[1:]), term_cfg.params, joints, last_action
         )
-        # every history sample of the term takes its values from the same sample's mirrored values
+        # every history sample of the term takes its values from the same sample's mirrored values in the source group
         rows = layout.flatten(1)
-        index[rows], negate[rows] = rows[:, feature_index], feature_negate.expand_as(rows)
+        index[rows], negate[rows] = source_layouts[name].flatten(1)[:, feature_index], feature_negate.expand_as(rows)
     return index, negate
 
 
@@ -316,9 +322,10 @@ def _negated(where: str, label: str | float, normal: str) -> bool:
 
 def _swap(where: str, names: list[str], rules: dict[str, str], width: int = 1) -> torch.Tensor:
     """Source feature of each of the ``width`` features of each named element, taken from its mirror element."""
-    if missing := [name for name in names if _mirror(rules, name) not in names]:
-        raise ValueError(f"{where}: the mirror images of {missing} are not among {names}.")
-    return torch.tensor([names.index(_mirror(rules, name)) * width + c for name in names for c in range(width)])
+    mirrors = {name: _mirror(rules, name) for name in names}
+    if missing := [name for name, mirror in mirrors.items() if mirrors.get(mirror) != name]:
+        raise ValueError(f"{where}: the mirror images of {missing} are not among {names}, or not mutual.")
+    return torch.tensor([names.index(mirrors[name]) * width + c for name in names for c in range(width)])
 
 
 def _compose(first: tuple[dict, tuple], second: tuple[dict, tuple]) -> tuple[dict, tuple]:

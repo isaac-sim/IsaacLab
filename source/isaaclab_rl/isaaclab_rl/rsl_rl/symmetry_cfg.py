@@ -34,15 +34,6 @@ class RslRlSymmetryCfg:
     use_mirror_loss: bool = False
     """Whether to use the symmetry-augmentation loss. Defaults to False."""
 
-    reflections: dict[str, dict[str, str]] = {}
-    """Rules naming the mirror images of joints, bodies, and observation groups, per reflection plane normal."""
-
-    observations: dict[str, tuple[str | float, ...]] = {}
-    """Data pattern of each observation term, by term name."""
-
-    actions: dict[str, tuple[str | float, ...]] = {}
-    """Data pattern of each action term, by term name."""
-
     data_augmentation_func: Callable | str | None = None
     """The symmetry data augmentation function, or None to compile :attr:`reflections`. Defaults to None.
 
@@ -61,3 +52,17 @@ class RslRlSymmetryCfg:
 
     mirror_loss_coeff: float = 0.0
     """The weight for the symmetry-mirror loss. Defaults to 0.0."""
+
+    reflections: dict[str, dict[str, str]] = {}
+    """Rules naming the mirror images of joints, bodies, and observation groups, per reflection plane normal."""
+
+    observations: dict[str, tuple[str | float, ...]] = {}
+    """Data pattern of each observation term, by term name."""
+
+    actions: dict[str, tuple[str | float, ...]] = {}
+    """Data pattern of each action term, by term name."""
+
+    def validate_config(self) -> None:
+        """Reject a configuration without reflections or an augmentation function, which has nothing to mirror."""
+        if self.data_augmentation_func is None and not self.reflections:
+            raise ValueError("A symmetry configuration needs reflections or a data_augmentation_func to augment with.")

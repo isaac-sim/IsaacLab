@@ -72,7 +72,7 @@ def test_paired_cameras_swap_flipped_images(channel_first: bool):
     obs = TensorDict({"left_cam": torch.randn(4, *shape), "right_cam": torch.randn(4, *shape)}, batch_size=[4])
     actions = torch.randn(4, 1)
 
-    augmented, augmented_actions = compile_symmetry(cfg, env)(obs=obs, actions=actions)
+    augmented, augmented_actions = compile_symmetry(cfg, env, "cpu")(obs=obs, actions=actions)
 
     width_axis = -1 if channel_first else -2
     assert torch.equal(augmented["left_cam"][4:], obs["right_cam"].flip(width_axis))
@@ -96,20 +96,51 @@ def test_rays_match_by_start_point_and_direction():
     cfg = RslRlSymmetryCfg(reflections={"y": {}}, observations={"scan": ("rays",)}, actions={"move": ("x",)})
     obs = TensorDict({"policy": torch.arange(5.0).unsqueeze(0)}, batch_size=[1])
 
-    augmented, _ = compile_symmetry(cfg, env)(obs=obs)
+    augmented, _ = compile_symmetry(cfg, env, "cpu")(obs=obs)
 
     assert torch.equal(augmented["policy"][1], torch.arange(5.0).flip(0))
 
 
-def test_empty_reflections_return_the_data():
-    """Without reflection planes the augmentation is the identity."""
-    env = _env({"policy": {"vel": ((3,), {}, 0)}})
-    cfg = RslRlSymmetryCfg(observations={"vel": ("x", "y", "z")}, actions={"move": ("x",)})
-    obs, actions = TensorDict({"policy": torch.randn(2, 3)}, batch_size=[2]), torch.randn(2, 1)
+def test_rejects_a_configuration_with_nothing_to_mirror():
+    """Without reflections or an augmentation function, the mirror loss would average over no mirrored samples."""
+    with pytest.raises(ValueError, match="needs reflections or a data_augmentation_func"):
+        RslRlSymmetryCfg(observations={"vel": ("x", "y", "z")}, actions={"move": ("x",)}).validate()
 
-    augmented, augmented_actions = compile_symmetry(cfg, env)(obs=obs, actions=actions)
 
-    assert torch.equal(augmented["policy"], obs["policy"]) and torch.equal(augmented_actions, actions)
+def test_keeps_positional_arguments():
+    """The fields added for reflections follow the ones existing configurations pass positionally."""
+    cfg = RslRlSymmetryCfg(True, False, print, 0.25)
+
+    assert cfg.data_augmentation_func is print and cfg.mirror_loss_coeff == 0.25
+
+
+def test_renamed_group_gathers_from_its_source_layout():
+    """A group takes its mirror image's terms from where they lie in that group, whatever its term order."""
+    env = _env({"left": {"x": ((1,), {}, 0), "y": ((1,), {}, 0)}, "right": {"y": ((1,), {}, 0), "x": ((1,), {}, 0)}})
+    cfg = RslRlSymmetryCfg(
+        reflections={"y": {"left": "right", "right": "left"}},
+        observations={"x": ("x",), "y": ("y",)},
+        actions={"move": ("x",)},
+    )
+    obs = TensorDict({"left": torch.tensor([[1.0, 2.0]]), "right": torch.tensor([[20.0, 10.0]])}, batch_size=[1])
+
+    augmented, _ = compile_symmetry(cfg, env, "cpu")(obs=obs)
+
+    assert torch.equal(augmented["left"][1], torch.tensor([10.0, -20.0]))
+    assert torch.equal(augmented["right"][1], torch.tensor([-2.0, 1.0]))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA learner device")
+def test_maps_live_on_the_learner_device():
+    """A CPU environment's augmentation reflects data on the learner's CUDA device."""
+    env = _env({"policy": VEL})
+    cfg = RslRlSymmetryCfg(reflections={"y": {}}, observations={"vel": ("x", "y", "z")}, actions={"move": ("y",)})
+    obs, actions = TensorDict({"policy": torch.ones(1, 3)}, batch_size=[1]).cuda(), torch.ones(1, 1, device="cuda")
+
+    augmented, augmented_actions = compile_symmetry(cfg, env, "cuda")(obs=obs, actions=actions)
+
+    assert torch.equal(augmented["policy"][1].cpu(), torch.tensor([1.0, -1.0, 1.0]))
+    assert torch.equal(augmented_actions[1].cpu(), torch.tensor([-1.0]))
 
 
 def _robot(screw_axes: dict[str, tuple[float, ...]], default_joint_pos: tuple[float, ...] | None = None):
@@ -144,6 +175,8 @@ SKEWED_LIDAR = {"lidar": _lidar([0.0, 30.0, 60.0])}
         ({"policy": JOINTS}, SKEWED_KNEES, {}, "joints \\['left_knee', 'right_knee'\\] do not move about"),
         ({"policy": JOINTS}, BENT_KNEES, {}, "default positions of joints \\['left_knee', 'right_knee'\\]"),
         ({"policy": JOINTS}, KNEES, {"reflections": {"y": {"left_(.*)": r"rear_\1"}}}, "mirror images of"),
+        ({"policy": JOINTS}, KNEES, {"reflections": {"y": {"left_(.*)": r"right_\1"}}}, "or not mutual"),
+        ({"a": VEL, "b": {"w": ((3,), {}, 0)}}, {}, {"reflections": {"y": {"a": "b", "b": "a"}}}, "same terms"),
         ({"cam": {"vel": ((6,), {}, 0)}}, {}, {"observations": {"vel": ("image",)}}, "images of three dimensions"),
         ({"policy": SCAN}, SKEWED_LIDAR, {"observations": {"scan": ("rays",)}}, "not symmetric about the y plane"),
     ],
@@ -157,7 +190,7 @@ def test_rejects_patterns_that_do_not_describe_the_terms(groups, scene, changes,
     ).replace(**changes)
 
     with pytest.raises(ValueError, match=message):
-        compile_symmetry(cfg, _env(groups, scene))
+        compile_symmetry(cfg, _env(groups, scene), "cpu")
 
 
 @pytest.mark.parametrize("inference", [False, True])
@@ -263,3 +296,12 @@ def test_mirror_distillation_rejects_symmetry_it_does_not_apply(changes: dict, m
     models, without the mirror loss."""
     with pytest.raises(ValueError, match=message):
         _mirror_distillation_runner(**changes)
+
+
+def test_mirror_distillation_passes_the_environment_to_a_custom_callback():
+    """A custom augmentation receives the environment, as RSL-RL's PPO and SAC pass it."""
+    runner = _mirror_distillation_runner(data_augmentation_func=lambda env, obs=None, actions=None: (env, actions))
+
+    env, _ = runner.alg.mirror(obs=None)
+
+    assert env is runner.env
