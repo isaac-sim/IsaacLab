@@ -67,22 +67,11 @@ def create_transforms_kernel(
         if hidden_envs.shape[0]:
             env = body_envs[row]
     elif source.local_transforms.shape[0]:
-        p = wp.vec3d(source.positions[row])
-        q = wp.quat_identity(dtype=wp.float64)
-        s = wp.vec3d(1.0)
-        if source.orientations.shape[0]:
-            q = wp.quatd(source.orientations[row])
-        if source.scales.shape[0]:
-            s = wp.vec3d(source.scales[row])
-        matrix = source.local_transforms[row] * wp.transpose(wp.transform_compose(p, q, s))
-        # Environment-major marker groups have equal counts. Other groups are global.
-        num_envs = hidden_envs.shape[0] - 1
-        count = source.positions.shape[0]
-        if num_envs > 0 and count % num_envs == 0:
-            env = row // (count // num_envs)
+        matrix = _marker_matrix(source, row)
+        # The last visibility entry is reserved for bodies outside any environment.
+        env = _marker_environment(row, source.positions.shape[0], hidden_envs.shape[0] - 1)
     else:
-        pose = wp.transformf(source.positions[row], source.orientations[row] * source.basis)
-        matrix = wp.mat44d(wp.transpose(wp.transform_to_matrix(pose)))
+        matrix = _pose_to_matrix(source.positions[row], source.orientations[row] * source.basis)
     if env >= 0 and hidden_envs[env] != wp.uint8(0):
         matrix[3, 2] = matrix[3, 2] - drop
     transforms[i] = matrix
@@ -96,8 +85,18 @@ def create_camera_transforms_kernel(
 ) -> None:
     """Convert world-frame camera poses to OVRTX's OpenGL row-vector matrices in one pass."""
     i = wp.tid()
-    orientation = orientations[i] * CAMERA_BASIS
-    transforms[i] = wp.mat44d(wp.transpose(wp.transform_to_matrix(wp.transformf(positions[i], orientation))))
+    transforms[i] = _pose_to_matrix(positions[i], orientations[i] * CAMERA_BASIS)
+
+
+@wp.kernel
+def create_lidar_transforms_kernel(
+    positions: wp.array(dtype=wp.vec3f),
+    orientations: wp.array(dtype=wp.quatf),
+    transforms: wp.array(dtype=wp.mat44d),
+) -> None:
+    """Convert lidar poses to OVRTX matrices in their original world orientation."""
+    i = wp.tid()
+    transforms[i] = _pose_to_matrix(positions[i], orientations[i])
 
 
 @wp.kernel
@@ -252,11 +251,29 @@ def copy_dense_lidar_points_kernel(
     valid[i] = hit
 
 
-@wp.kernel
-def create_lidar_transforms_kernel(
-    positions: wp.array(dtype=wp.vec3),
-    orientations: wp.array(dtype=wp.quatf),
-    transforms: wp.array(dtype=wp.mat44d),
-):
-    i = wp.tid()
-    transforms[i] = wp.mat44d(wp.transpose(wp.transform_to_matrix(wp.transformf(positions[i], orientations[i]))))
+@wp.func
+def _pose_to_matrix(position: wp.vec3f, orientation: wp.quatf) -> wp.mat44d:
+    """Convert a position [m] and xyzw quaternion to an OVRTX row-vector matrix."""
+    pose = wp.transformf(position, orientation)
+    return wp.mat44d(wp.transpose(wp.transform_to_matrix(pose)))
+
+
+@wp.func
+def _marker_matrix(source: TransformSource, row: int) -> wp.mat44d:
+    """Compose the prototype transform with the marker's world pose and optional scale in double precision."""
+    orientation = wp.quat_identity(dtype=wp.float64)
+    if source.orientations.shape[0]:
+        orientation = wp.quatd(source.orientations[row])
+    scale = wp.vec3d(1.0)
+    if source.scales.shape[0]:
+        scale = wp.vec3d(source.scales[row])
+    world = wp.transform_compose(wp.vec3d(source.positions[row]), orientation, scale)
+    return source.local_transforms[row] * wp.transpose(world)
+
+
+@wp.func
+def _marker_environment(row: int, count: int, num_envs: int) -> int:
+    """Map equal-sized blocks of markers to environments, returning -1 for global markers."""
+    if num_envs > 0 and count % num_envs == 0:
+        return row // (count // num_envs)
+    return -1
