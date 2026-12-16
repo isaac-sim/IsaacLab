@@ -144,6 +144,8 @@ def main() -> None:
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=(5.0, -8.0, 5.0), target=(0.0, 0.0, 1.5))
         scene = InteractiveScene(scene_cfg, sim)
+        # The visualizer finds the materials that ask for a surface through the registered scene.
+        sim.register_interactive_scene(scene)
         sim.reset()
         run_simulator(sim, scene)
 

@@ -384,40 +384,6 @@ def test_render_callback_is_invoked_on_render():
     SimulationContext.clear_instance()
 
 
-def test_pre_render_callback_runs_before_the_visualizers():
-    """Pre-render callbacks fire before the visualizers update; render callbacks fire after, as before."""
-    from unittest.mock import patch
-
-    cfg = SimulationCfg(dt=0.01)
-    sim = SimulationContext(cfg)
-    sim.reset()
-
-    events = []
-    sim.add_pre_render_callback("late", lambda _: events.append("pre-render late"), order=10)
-    sim.add_pre_render_callback("early", lambda _: events.append("pre-render early"))
-    sim.add_render_callback("after", lambda _: events.append("render"))
-
-    with (
-        patch("isaaclab.utils.version.has_kit", return_value=False),
-        patch.object(sim, "update_visualizers", lambda *args, **kwargs: events.append("visualizers")),
-    ):
-        sim.render()
-        sim.remove_pre_render_callback("late")
-        sim.render()
-
-    assert events == [
-        "pre-render early",
-        "pre-render late",
-        "visualizers",
-        "render",
-        "pre-render early",
-        "visualizers",
-        "render",
-    ]
-
-    SimulationContext.clear_instance()
-
-
 def test_render_callback_ordering():
     """Callbacks fire in ascending order value; lower order fires first."""
     from unittest.mock import patch

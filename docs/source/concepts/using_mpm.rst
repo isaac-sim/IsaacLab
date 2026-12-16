@@ -355,9 +355,11 @@ Tune reconstruction independently from the simulation:
 
 To render a surface in your own scene, set
 :attr:`~isaaclab_newton.sim.spawners.mpm.MPMParticleSpawnerCfg.visual_surface` on the material's spawner to a
-:class:`~isaaclab_newton.sim.spawners.mpm.ParticleSurfaceCfg`. The material's
-:class:`~isaaclab_newton.assets.MPMObject` then reconstructs the surface on every rendered frame and shows it
-in place of the particles:
+:class:`~isaaclab_newton.sim.spawners.mpm.ParticleSurfaceCfg`. The Newton GL and RTX visualizers then
+reconstruct the surface of the material's particles on every frame they draw and show it in place of the
+particles. They find the material through the scene: an environment registers its scene itself, and a script
+that builds its own :class:`~isaaclab.scene.InteractiveScene` calls
+:meth:`~isaaclab.sim.SimulationContext.register_interactive_scene` once:
 
 .. code-block:: python
 

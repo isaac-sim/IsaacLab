@@ -40,6 +40,7 @@ elif sys.platform not in ("win32", "darwin"):
         del _pyglet_xlib
 
 import newton
+from isaaclab_newton.assets import MPMObject
 from isaaclab_newton.physics import NewtonBackendCfg
 from newton.viewer import ViewerGL
 from pyglet.math import Vec3 as PygletVec3
@@ -1890,7 +1891,6 @@ class NewtonVisualizerBase(BaseVisualizer):
                 self._sim.forward()
                 if self.supports_markers():
                     self._sim.vis_marker_registry.dispatch_callbacks()
-                self._sim.dispatch_pre_render_callbacks()
             self._render_frame()
         if self.current_image_view.camera is None:
             return self._viewer.get_frame(output)
@@ -1990,6 +1990,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._visible_env_count: int | None = None
         self._num_envs = 0
         self._logged_lidar_names: list[str] = []
+        self._particle_surfaces: dict[str, Any] = {}
 
     # ------------------------------------------------------------------
     # GL lifecycle
@@ -2105,6 +2106,42 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             self._sim, self._env_ids, viewer, viewer.show_lidar_hits, self._logged_lidar_names
         )
 
+    def _log_particle_surfaces(self) -> None:
+        """Reconstruct and log the surface of every MPM material whose spawner asks for one."""
+        scene = self._sim.get_scene_data_provider().get_interactive_scene()
+        if scene is None:
+            return
+        from isaaclab_visualizers.newton.particle_surface import ParticleSurfaceRenderer  # noqa: PLC0415
+
+        model = self.backend.model
+        for name, asset in scene.deformable_objects.items():
+            if isinstance(asset, MPMObject) and asset.cfg.spawn.visible and asset.cfg.spawn.visual_surface is not None:
+                if name not in self._particle_surfaces:
+                    surface = newton.geometry.ParticleSurface(
+                        voxel_size=asset.cfg.spawn.visual_surface.voxel_size,
+                        kernel_radius=asset.cfg.spawn.visual_surface.kernel_radius,
+                        threshold=asset.cfg.spawn.visual_surface.threshold,
+                        anisotropic=asset.cfg.spawn.visual_surface.anisotropic,
+                        field_smooth_iterations=asset.cfg.spawn.visual_surface.field_smooth_iterations,
+                        mesh_smooth_iterations=asset.cfg.spawn.visual_surface.mesh_smooth_iterations,
+                        max_grid_cells=asset.cfg.spawn.visual_surface.max_grid_cells,
+                        world_count=max(model.world_count, 1),
+                        device=model.device,
+                    )
+                    self._particle_surfaces[name] = ParticleSurfaceRenderer(
+                        [self],
+                        surface,
+                        path=f"/Visuals/particle_surface/{name}",
+                        color=tuple(asset.cfg.spawn.visual_surface.color),
+                        opacity=asset.cfg.spawn.visual_surface.opacity,
+                        roughness=asset.cfg.spawn.visual_surface.roughness,
+                        use_cuda_graph=asset.cfg.spawn.visual_surface.max_grid_cells is not None,
+                        backend_manager=self._sim.backend_manager,
+                        particle_mask=asset.particle_mask,
+                    )
+                    self._viewer.show_particles = False
+                self._particle_surfaces[name].update()
+
     def _render_frame(self) -> None:
         """Render one GL frame for the window or an on-demand capture."""
         viewer = self._viewer
@@ -2131,6 +2168,8 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             # a paused scene is frozen, and so is its camera
             if self._is_tracking_view(pose_view) and not viewer.is_paused():
                 self._apply_view_pose(pose_view)
+            # before the state is logged, so that a material with a surface shows no particles in its first frame
+            self._log_particle_surfaces()
             if self.current_image_view.camera is not None:
                 self._navigate_scene_camera()
                 self._refresh_rtx_markers()
@@ -2342,14 +2381,6 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._visible_env_count = max(1, min(int(count), self.visible_env_limit))
         self._apply_visible_worlds()
 
-    def set_particles_visible(self, visible: bool) -> None:
-        """Show or hide the simulation particles, as the window's "Show Particles" control does.
-
-        Args:
-            visible: Whether the particles are drawn.
-        """
-        self._viewer.show_particles = visible
-
     def _select_visible_env_ids(self) -> list[int] | None:
         """Resolve the environments to show from the cfg, the HUD count, and the Tracking Camera."""
         if self.tracking_env_only:
@@ -2428,6 +2459,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         if backend is self.backend:
             return
         self.backend = backend
+        self._particle_surfaces.clear()
         self._transform_mapping = self._sim.get_scene_data_provider().create_mapping(list(backend.model.body_label))
         self._viewer.set_model(self.backend.model)
         self._geometry_change_version = self.backend.geometry_change_version
@@ -2468,6 +2500,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
                     # Release focus while pyglet's weak event handlers still have live targets.
                     window.set_visible(False)
         finally:
+            self._particle_surfaces.clear()
             self._viewer = self.backend = self._transform_mapping = None
             super().close()
 

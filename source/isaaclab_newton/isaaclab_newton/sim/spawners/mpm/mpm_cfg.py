@@ -133,9 +133,12 @@ class MPMParticleSpawnerCfg(SpawnerCfg):
     visual_surface: ParticleSurfaceCfg | None = None
     """Draw the material as a surface instead of individual particles. None draws the particles.
 
-    The material's :class:`~isaaclab_newton.assets.MPMObject` reconstructs the surface of its own particles
-    before every rendered frame and shows it in the Newton GL and RTX visualizers; other visualizers do not draw
-    the material. Each MPM material of a scene has its own surface, with its own settings. Set this on every
+    The Newton GL and RTX visualizers reconstruct the surface of the material's own particles on every frame
+    they draw; other visualizers do not draw the material. They find the material through the scene, so its
+    :class:`~isaaclab_newton.assets.MPMObject` has to be part of an :class:`~isaaclab.scene.InteractiveScene`
+    that is registered with :meth:`~isaaclab.sim.SimulationContext.register_interactive_scene`, as the
+    environments do for their scene.
+    Each MPM material of a scene has its own surface, with its own settings. Set this on every
     MPM material of a scene or on none: these visualizers show or hide all particles together, so a material
     without a surface is not drawn when another has one. A material that is not :attr:`visible` has no surface
     either.
