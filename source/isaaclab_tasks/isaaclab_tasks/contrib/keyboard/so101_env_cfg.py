@@ -74,6 +74,7 @@ class KeyboardAssetCfg(PresetCfg):
     )
     newton_steel = newton_mjwarp  # Both solvers consume the Newton-compatible keyboard assets.
     physx = default
+    ovphysx = physx
     default = newton_mjwarp
 
 
@@ -102,7 +103,7 @@ class SO101SceneCfg(InteractiveSceneCfg):
             variants={
                 "Robot": "robot",
                 "Sensor": "sensors",
-                "Physics": preset(default="physics", physx="physx", newton_mjwarp="physics"),
+                "Physics": preset(default="physics", physx="physx", ovphysx="physx", newton_mjwarp="physics"),
             },
         ),
     )
@@ -293,6 +294,7 @@ class PhysicsCfg(PresetCfg):
         gpu_found_lost_pairs_capacity=2**27,
         gpu_total_aggregate_pairs_capacity=2**27,
     )
+    ovphysx = physx
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             solver="newton",
