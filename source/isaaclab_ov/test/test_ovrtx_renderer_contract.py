@@ -2727,7 +2727,7 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
     for path, camera in renderer._camera_render_data.items():
         data = CameraData.allocate(["rgb"], 2, 2, 2, "cpu", renderer.supported_output_types())
         data.create_buffers(2, "cpu")
-        renderer.set_outputs(path, data.output)
+        renderer.set_outputs(path, data.output, camera_data=data)
         camera_data.append(data)
         renderer.backend.render_products.update(camera.render_product_paths)
     frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device="cpu"))
@@ -2769,8 +2769,6 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
         else:
             for index in indices:
                 renderer.render(paths[index])
-        for index in indices:
-            renderer.read_output(paths[index], camera_data[index])
 
     capture(1, (0, 1))
     capture(2, (0, 1))
@@ -2783,8 +2781,6 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
             np.testing.assert_array_equal(data.info["rgb"]["capture"][name].warp.numpy(), expected)
     np.testing.assert_array_equal(camera_data[0].pos_w.warp.numpy(), 3)
     saved_capture = camera_data[0].info["rgb"]["capture"]
-    renderer.read_output(paths[0], camera_data[0])
-    assert camera_data[0].info["rgb"]["capture"] is saved_capture
     assert renderer.drain_pending_renders() == []
     np.testing.assert_array_equal(camera_data[1].output["rgb"].warp.numpy(), 1)
 
@@ -3122,7 +3118,7 @@ def test_segmentation_outputs_share_metadata_and_clear_stale_labels(monkeypatch,
         device="cpu",
         supported_specs=renderer.supported_output_types(),
     )
-    renderer.set_outputs(path, camera_data.output)
+    renderer.set_outputs(path, camera_data.output, camera_data=camera_data)
     seeded_keys = tuple(camera_data.info)
     stable_id = (42, 0, 0, 0)
     maps = {
@@ -3149,8 +3145,15 @@ def test_segmentation_outputs_share_metadata_and_clear_stale_labels(monkeypatch,
     for key in ("SemanticSegmentation", "NonStableInstanceSegmentation"):
         frame.render_vars[render_data.render_var_keys[key]] = wp.full((8, 32, 1), 2, dtype=wp.uint32, device="cpu")
     monkeypatch.setattr(renderer, "_map_render_var_to_dlpack", contextlib.nullcontext)
-    renderer._process_render_frames(render_data, [frame], render_data.warp_buffers)
-    renderer.read_output(path, camera_data)
+    renderer._initialized_scene = True
+    renderer._visual_material_writer_ref = None
+    renderer.backend.render_products.update(render_data.render_product_paths)
+    renderer.backend.renderer = types.SimpleNamespace(
+        step=lambda **kwargs: {
+            product: types.SimpleNamespace(frames=[frame]) for product in render_data.render_product_paths
+        }
+    )
+    renderer.render(path)
     pixel = random_color_from_id(2) if colorized else 2
     semantic_pixel = palette.get("class:cone", pixel) if colorized else pixel
     for kind in kinds:

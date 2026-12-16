@@ -11,7 +11,7 @@ How it fits together
   bindings, and output buffers, borrowing native handles from OVRTXBackend. Each frame it:
   updates camera/object transforms (using kernels), steps the renderer, then extracts
   tiles from the tiled framebuffer (kernels). Under asynchronous rendering, each camera keeps
-  its own pending ``step_async`` render operation and publishes it at the next ``read_output``.
+  its own pending ``step_async`` render operation and publishes it on the next capture.
   The ovrtx binding write operations retain their input buffers until ovrtx has consumed them.
 
 - **ovrtx_renderer_kernels.py**: Warp GPU kernels for OVRTX rendering pipeline.
@@ -516,6 +516,7 @@ class OVRTXCameraRenderData:
         # "auto" and "all" both start with one render product for all environments.
         self._set_layout(render_scope_name, max_envs if isinstance(max_envs, int) else self.num_envs)
         self.warp_buffers: dict[str, wp.array] = {}
+        self.camera_data: CameraData | None = None
         self.intrinsic_bindings: list[AttributeBinding] = []
         self.camera_writes = _AsyncWriteBuffers[wp.array]()
         self.pending: tuple[Operation[PendingFetch[RenderProductSetOutputs]], dict | None] | None = None
@@ -1526,7 +1527,9 @@ class OVRTXRenderer(BaseRenderer):
             () if data.first_frame_error is not None or data in self.backend.unrendered else data.render_product_paths
         )
 
-    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
+    def set_outputs(
+        self, render_data: str, output_data: dict[str, ProxyArray], *, camera_data: CameraData | None = None
+    ) -> None:
         """Register pre-allocated warp output buffers for rendering.
 
         Each :class:`~isaaclab.utils.warp.ProxyArray` already carries the correct warp
@@ -1536,9 +1539,11 @@ class OVRTXRenderer(BaseRenderer):
 
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`.
         """
-        get_camera_capture_data(self._camera_render_data, render_data).warp_buffers = {
+        data = get_camera_capture_data(self._camera_render_data, render_data)
+        data.warp_buffers = {
             name: proxy.warp for name, proxy in output_data.items() if name != str(RenderBufferKind.RGB)
         }
+        data.camera_data = camera_data
 
     def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:
         """Snapshot delayed-image metadata without changing live camera state."""
@@ -2302,6 +2307,9 @@ class OVRTXRenderer(BaseRenderer):
                     data.num_envs_per_render_product,
                 )
         self.backend.unrendered.clear()
+        for path, data in zip(render_data, cameras, strict=True):
+            if data.camera_data is not None:
+                self.read_output(path, data.camera_data)
 
     def _apply_split_plan(self, plan: _SplitPlan, error: RuntimeError) -> None:
         """Move the camera sensors of ``plan`` to new render products, or end their search.

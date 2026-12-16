@@ -109,8 +109,13 @@ class BaseRenderer(ABC):
         pass
 
     @abstractmethod
-    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
-        """Store reference to output buffers for writing during render.
+    def set_outputs(
+        self, render_data: str, output_data: dict[str, ProxyArray], *, camera_data: CameraData | None = None
+    ) -> None:
+        """Register output buffers and a metadata destination for publication during render.
+
+        References remain bound until registration is replaced or the capture is cleaned up.
+        Renderers write only requested captures, including metadata matching delayed images.
 
         Args:
             render_data: The capture data path from :meth:`create_render_data`.
@@ -118,6 +123,9 @@ class BaseRenderer(ABC):
                 to pre-allocated :class:`~isaaclab.utils.warp.ProxyArray` wrappers where
                 rendered data will be written. Use ``.warp`` for the underlying warp array
                 or ``.torch`` for a zero-copy tensor view.
+            camera_data: Container whose ``info`` receives render metadata. Its output mapping may
+                differ from ``output_data`` when camera processors replace public outputs.
+                Omit only for legacy callers that publish metadata separately.
         """
         pass
 
@@ -196,25 +204,13 @@ class BaseRenderer(ABC):
     def render(self, *render_data: str) -> None:
         """Submit captures after all camera poses and shared scene state have been prepared.
 
-        Call :meth:`read_output` for each requested camera to publish its available observation.
+        Publish each requested camera's available observation into its registered destinations
+        before returning. Asynchronous renderers may publish an earlier capture with matching
+        metadata, without changing another camera's observations.
 
         Args:
             render_data: Distinct capture paths registered with this renderer.
                 Pass one positional argument per camera.
-        """
-        pass
-
-    @abstractmethod
-    def read_output(self, render_data: str, camera_data: CameraData) -> None:
-        """Read rendered outputs from the renderer into the camera data container.
-
-        Asynchronous renderers may return the previous capture with its matching metadata in
-        ``camera_data.info``. Publishing one camera must not change another camera's observations.
-
-        Args:
-            render_data: The capture data path from :meth:`create_render_data`.
-            camera_data: The :class:`~isaaclab.sensors.camera.camera_data.CameraData`
-                instance to populate.
         """
         pass
 

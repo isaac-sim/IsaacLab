@@ -1182,7 +1182,7 @@ class OvxrRenderer(BaseRenderer):
         camera.render_data = data
         self._camera_render_data[data_path] = data
 
-    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
+    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray], *, camera_data: Any = None) -> None:
         """Do nothing: this renderer writes no camera outputs."""
 
     def prepare_capture(self, render_data: str, camera_data: Any, frame: ProxyArray) -> None:

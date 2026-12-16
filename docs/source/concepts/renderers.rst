@@ -369,8 +369,9 @@ when deprojecting depth:
    intrinsics, frame = capture["intrinsic_matrices"], capture["frame"]
 
 Capture metadata remains unchanged on later captures. Direct renderer callers use
-:meth:`~isaaclab.renderers.BaseRenderer.prepare_capture` before submitting a capture and
-:meth:`~isaaclab.renderers.BaseRenderer.read_output` to publish it.
+:meth:`~isaaclab.renderers.BaseRenderer.prepare_capture` before submitting a capture.
+The renderer publishes the available image and matching metadata during
+:meth:`~isaaclab.renderers.BaseRenderer.render`.
 
 SDP fills renderer-owned transform and geometry buffers, including deformable meshes, particles,
 and cables. Two buffers alternate per write and are reused only after OVRTX consumes them.
@@ -412,13 +413,17 @@ Batching camera renders
 
 :meth:`~isaaclab.renderers.BaseRenderer.render` accepts zero or more capture paths
 registered with the same renderer. Prepare the camera poses, intrinsics, and shared scene state before
-rendering, then read each camera's output. Calling ``renderer.render()`` performs no rendering.
+rendering. Register output buffers and metadata destinations once after creating each capture;
+rendering then publishes the requested observations into those destinations.
+Calling ``renderer.render()`` performs no rendering.
 
 .. code-block:: python
 
+   renderer.set_outputs(first_path, first_camera_data.output, camera_data=first_camera_data)
+   renderer.set_outputs(second_path, second_camera_data.output, camera_data=second_camera_data)
+
+   # Each capture writes pixels and metadata into the registered destinations.
    renderer.render(first_path, second_path)
-   renderer.read_output(first_path, first_camera_data)
-   renderer.read_output(second_path, second_camera_data)
 
 Pass a single path with ``renderer.render(first_path)`` or unpack a collection with ``renderer.render(*paths)``.
 OVRTX steps all registered render products together and publishes the requested cameras' observations.

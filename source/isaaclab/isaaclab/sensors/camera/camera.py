@@ -780,7 +780,7 @@ class Camera(SensorBase):
         self._prepare_camera(env_mask)
 
         self._sim.render_context.render_into_camera(
-            self._renderer, self._render_data, self._data, self._sim.get_physics_step_count()
+            self._renderer, self._render_data, self._sim.get_physics_step_count()
         )
         self._apply_tensor_processors(env_mask)
 
@@ -799,7 +799,7 @@ class Camera(SensorBase):
 
         sim = ready[0]._sim
         sim.render_context.render_into_cameras(
-            [(camera._renderer, camera._render_data, camera._data) for camera in ready],
+            [(camera._renderer, camera._render_data) for camera in ready],
             sim.get_physics_step_count(),
         )
         for camera in ready:
@@ -923,7 +923,7 @@ class Camera(SensorBase):
         self._update_poses()
         # A processor may publish an output under the name of a render output that it reads.
         self._render_outputs = dict(self._data.output)
-        self._renderer.set_outputs(self._render_data, self._render_outputs)
+        self._renderer.set_outputs(self._render_data, self._render_outputs, camera_data=self._data)
 
     def _read_authored_opencv_intrinsics(
         self, prim: Usd.Prim, width: int, height: int, env_id: int

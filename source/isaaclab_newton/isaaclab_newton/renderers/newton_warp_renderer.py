@@ -127,6 +127,7 @@ class RenderData:
         self.camera_transforms: wp.array(dtype=wp.transformf) = None
         self._intrinsic_status = wp.zeros(1, dtype=wp.int32, device=self.device)
         self.graph = None
+        self.camera_data: CameraData | None = None
         self.outputs = RenderData.CameraOutputs()
         self._depth_dests: dict[str, wp.array] = {}
         self._seg_dests: dict[str, tuple[wp.array, NewtonSegmentationMapping]] = {}
@@ -420,9 +421,13 @@ class NewtonWarpRenderer(BaseRenderer):
         else:
             wp.copy(data.camera_rays, rays)
 
-    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]):
+    def set_outputs(
+        self, render_data: str, output_data: dict[str, ProxyArray], *, camera_data: CameraData | None = None
+    ) -> None:
         """Store output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`."""
-        get_camera_capture_data(self._camera_render_data, render_data).set_outputs(output_data)
+        data = get_camera_capture_data(self._camera_render_data, render_data)
+        data.set_outputs(output_data)
+        data.camera_data = camera_data
 
     def update_transforms(self) -> None:
         """No-op: the shared sensor pipeline refreshes transforms immediately before rendering."""
@@ -486,6 +491,8 @@ class NewtonWarpRenderer(BaseRenderer):
             backend.refit_optix(timestamp)
             for data in cameras:
                 self._launch_render(data)
+                if data.camera_data is not None:
+                    data.camera_data.info.update(data.segmentation_info())
             return
 
         # Native triangle-mesh updates read back indices and may allocate after pointer swaps.
@@ -500,6 +507,8 @@ class NewtonWarpRenderer(BaseRenderer):
                     graph = newton_backend.capture_graph(backend.device, partial(self._launch_render, data))
                     data.graph = pointers, graph
                 wp.capture_launch(data.graph[1])
+            if data.camera_data is not None:
+                data.camera_data.info.update(data.segmentation_info())
 
     def _launch_render(self, render_data: RenderData) -> None:
         """Render one camera and derive its depth aliases, HDR background and segmentation."""
@@ -548,7 +557,7 @@ class NewtonWarpRenderer(BaseRenderer):
 
     def read_output(self, render_data: str, camera_data: CameraData) -> None:
         """Publish segmentation metadata; pixel outputs alias the camera buffers bound in :meth:`set_outputs`.
-        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.read_output`."""
+        Legacy callers can publish metadata separately when no destination was registered."""
         camera_data.info.update(get_camera_capture_data(self._camera_render_data, render_data).segmentation_info())
 
     def cleanup(self, render_data: str) -> None:
