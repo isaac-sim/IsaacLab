@@ -3,7 +3,7 @@
 
 ## Overview
 
-The goal is for Isaac Sim Next and Isaac Lab to share simulators, renderers, and world models. The [OV Simulation Data API specification](https://github.com/NVIDIA-dev/isaac-ovlibs-apis/blob/main/topics/ov-sim-apis/specs/ov-sim-data-api-spec.md) defines how these components read and write simulation state.
+The goal is for Isaac Sim Next and Isaac Lab to share simulators, renderers, and world models. The OV Sim Data API specification defines how these components read and write simulation state.
 
 ## RenderData
 
@@ -12,7 +12,7 @@ The main design choice is what the path identifies. A camera prim defines a view
 
 ## Sensor pose and calibration writes
 
-`update_sensor(render_data, positions, orientations)` and `update_sensor_intrinsics(render_data, intrinsics, parameters)` are Isaac Lab migration operations. Both apply the requirement in §4.1 that an update identifies the attributes it writes and supplies aligned values for the affected prims. Pose and calibration can change independently. [OV Sim Data API draft 0.4.9, §4.1 at revision e44580bd](https://github.com/NVIDIA-dev/isaac-ovlibs-apis/blob/e44580bdb2506f89cf09384b4099694b961fc844/topics/ov-sim-apis/specs/ov-sim-data-api-spec.md#41-request)
+`update_sensor(render_data, positions, orientations)` and `update_sensor_intrinsics(render_data, intrinsics, parameters)` are Isaac Lab migration operations. The *OV Sim Data API — Implementation-Agnostic Specification* (draft 0.4.9, §4.1, revision `e44580bd`) requires each update to identify the attributes it writes and supply aligned values for the affected prims. The two operations apply that requirement to pose and calibration, which can change independently.
 
 | Operation | Observable acceptance criterion |
 | --- | --- |
