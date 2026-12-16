@@ -19,7 +19,7 @@ from isaaclab.utils import configclass
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 from isaaclab_experimental.mdp2 import MISSING, Backend, Observation, ObservationGroup, TaskCfg
-from isaaclab_experimental.mdp2.config import group_terms
+from isaaclab_experimental.mdp2.config import _fields
 
 
 class Step(enum.Enum):
@@ -120,10 +120,24 @@ def splits_by_count(task: TaskCfg) -> bool:
 def _without_observation_noise(task: TaskCfg) -> TaskCfg:
     """Return a copy of a task and its subtasks whose observations have no noise; the uses it shares with others are
     not changed."""
+
+    def update(group, changes):
+        return changes if isinstance(group, dict) else replace(group, **changes)
+
+    def without_noise(group):
+        return update(
+            group,
+            {
+                name: replace(use, noise=None) if isinstance(use, Observation) else use
+                for name, use in _fields(group).items()
+            },
+        )
+
     observations = {}
-    for group, uses in task.observations.items():
-        terms, _ = group_terms(uses)
-        terms = {name: replace(use, noise=None) if isinstance(use, Observation) else use for name, use in terms.items()}
-        observations[group] = replace(uses, terms=terms) if isinstance(uses, ObservationGroup) else terms
+    for name, group in _fields(task.observations).items():
+        clean = without_noise(group)
+        if isinstance(group, ObservationGroup):
+            clean.terms = without_noise(group.terms)
+        observations[name] = clean
     subtasks = {name: _without_observation_noise(subtask) for name, subtask in task.subtasks.items()}
-    return replace(task, observations=observations, subtasks=subtasks)
+    return replace(task, observations=update(task.observations, observations), subtasks=subtasks)

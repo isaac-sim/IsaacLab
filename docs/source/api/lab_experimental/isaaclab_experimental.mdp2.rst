@@ -29,6 +29,7 @@ Terms and task configuration
    ActionRate
    Observation
    ObservationGroup
+   ObservationGroupCfg
    Reward
    Termination
    TimeLimit
@@ -99,12 +100,14 @@ Scene data
 .. autoclass:: FieldSelector
 .. autoclass:: SubsetSelector
 .. autoclass:: TaskCfg
+   :members: to_task_cfg
 .. autoclass:: DirectAction
 .. autoclass:: Action
 .. autoclass:: ActionRate
    :members:
 .. autoclass:: Observation
 .. autoclass:: ObservationGroup
+.. autoclass:: ObservationGroupCfg
 .. autoclass:: Reward
 .. autoclass:: Termination
 .. autoclass:: TimeLimit

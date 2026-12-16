@@ -93,6 +93,73 @@ uses by role, and :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the ta
   still draw per world.
 
 
+Declaring a task with config classes
+------------------------------------
+
+For a task with several variants, give each group of terms a
+:func:`~isaaclab.utils.configclass` and use it as a field on a
+:class:`~isaaclab_experimental.mdp2.TaskCfg` subclass. For example, this locomotion
+component adds a policy, a critic with privileged velocity information, and a penalty
+to a robot task that supplies the actions and resets.
+
+.. code-block:: python
+
+    from isaaclab_experimental import mdp2
+    from isaaclab_experimental.mdp2 import mdp, uses
+    from isaaclab.utils import configclass
+
+    robot = mdp2.Entity("robot")
+
+
+    @configclass
+    class PolicyCfg(mdp2.ObservationGroupCfg):
+        joint_pos = uses.joint_pos_rel(robot)
+        joint_vel = uses.joint_vel_rel(robot)
+
+
+    @configclass
+    class CriticCfg(PolicyCfg):
+        base_velocity = mdp2.Observation(
+            mdp.base_lin_vel,
+            inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
+        )
+
+
+    @configclass
+    class ObservationsCfg:
+        policy: PolicyCfg = PolicyCfg()
+        critic: CriticCfg = CriticCfg()
+
+
+    @configclass
+    class RewardsCfg:
+        speed_cost = uses.joint_vel_l1(robot.joints(".*"), weight=-0.01)
+
+
+    @configclass
+    class LocomotionCfg(mdp2.TaskCfg):
+        observations: ObservationsCfg = ObservationsCfg()
+        rewards: RewardsCfg = RewardsCfg()
+
+
+    task = LocomotionCfg()
+    task.rewards.speed_cost.weight = -0.02
+    task.observations.policy.joint_vel.history_length = 3
+    task.observations.critic.joint_vel = None
+
+Assign the instance to ``env_cfg.task`` or pass it to ``mdp2.compose(robot_task, task)``.
+The builder and composition collect fields in declaration order, including inherited
+fields. Override a field in place or disable it with ``None``. A plain observation
+config concatenates its terms. Inherit from ``ObservationGroupCfg`` to also set
+``concatenate``, ``shape``, ``history_by_step``, or ``history_newest_first``.
+
+Each role can still be a dictionary. The functions in ``mdp2.uses`` construct ordinary
+term uses, so explicit bindings, tunables, noise and custom terms work in either style.
+Call ``task.to_task_cfg()`` to inspect the dictionary representation. It shares the term
+objects with the authoring config. Make edits before building the MDP. No config lookup
+runs on a simulation step.
+
+
 Building and inspecting
 -----------------------
 

@@ -438,6 +438,45 @@ class TaskCfg:
     # as drops of an object. Only a subtask of a task that runs its subtasks together can be tracked
     tracked: bool = False
 
+    def to_task_cfg(self) -> TaskCfg:
+        """Collect named config fields into ordered dictionaries, retaining the original term uses."""
+        groups = {}
+        for name, group in _fields(self.observations).items():
+            if isinstance(group, ObservationGroupCfg):
+                settings = {f.name: getattr(group, f.name) for f in dataclasses.fields(ObservationGroup)}
+                terms = {key: use for key, use in _fields(group).items() if key not in settings}
+                if overlap := group.terms.keys() & terms.keys():
+                    raise ValueError(f"Observation group '{name}' defines {sorted(overlap)} twice.")
+                settings["terms"] = {**_fields(group.terms), **terms}
+                groups[name] = ObservationGroup(**settings)
+            elif isinstance(group, ObservationGroup):
+                groups[name] = dataclasses.replace(group, terms=_fields(group.terms))
+            else:
+                groups[name] = _fields(group)
+        values = {f.name: getattr(self, f.name) for f in dataclasses.fields(TaskCfg)}
+        for role in ("actions", "commands", "quantities", "rewards", "terminations", "events"):
+            values[role] = _fields(values[role])
+        values["observations"] = groups
+        values["subtasks"] = {name: task.to_task_cfg() for name, task in self.subtasks.items()}
+        return TaskCfg(**values)
+
+
+def _fields(group: Any) -> dict[str, Any]:
+    """Keep selectors, term identities and disabled slots intact, unlike recursive dataclass serialization."""
+    if isinstance(group, dict):
+        items = group.items()
+    elif not isinstance(group, type) and dataclasses.is_dataclass(group):
+        items = ((f.name, getattr(group, f.name)) for f in dataclasses.fields(group))
+    else:
+        raise TypeError(f"Expected a dictionary or config instance, got {group!r}.")
+    # configclass deep-copies defaults, including dataclasses.MISSING. Composition checks identity.
+    return {name: MISSING if type(value) is type(MISSING) else value for name, value in items}
+
+
+@dataclass
+class ObservationGroupCfg(ObservationGroup):
+    """Declare observations alongside group settings on a configclass subclass."""
+
 
 @dataclass(init=False)
 class Milestone(TaskCfg):
@@ -510,6 +549,7 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
             owners[(*path, name)] = index
             target[name] = use
 
+    tasks = tuple(task.to_task_cfg() for task in tasks)
     for index, task in enumerate(tasks):
         merge(("actions",), composed.actions, task.actions, index)
         merge(("commands",), composed.commands, task.commands, index)

@@ -31,6 +31,7 @@ __all__ = [
     "Milestone",
     "Observation",
     "ObservationGroup",
+    "ObservationGroupCfg",
     "ObservationSlot",
     "Phase",
     "Quantity",
@@ -91,9 +92,10 @@ __all__ = [
     "tune",
     "uniform",
     "mdp",
+    "uses",
 ]
 
-from . import mdp
+from . import mdp, uses
 from .builder import MDPBuilder, ScheduleEntry
 from .capture import CapturedMDP
 from .compiled import MDP, Backend, Columns, MDPState, Spec, Transition, WorldConfig
@@ -111,6 +113,7 @@ from .config import (
     Milestone,
     Observation,
     ObservationGroup,
+    ObservationGroupCfg,
     Phase,
     Quantity,
     Reward,
