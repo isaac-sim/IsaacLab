@@ -380,21 +380,28 @@ def test_clone_export_preserves_sources_and_independent_assets(full_stage, env_t
         assert len(recipes) == 3
 
 
-@pytest.mark.kitless
-def test_native_clone_keeps_render_only_light_in_usd():
-    """Copy a light through USD and submit only the rigid body to native physics cloning."""
+@pytest.mark.parametrize("full_stage", [False, True])
+def test_native_clone_keeps_render_only_light_in_usd(full_stage):
+    """Copy lights through USD without recreating destinations owned by native physics cloning."""
     stage = Usd.Stage.CreateInMemory()
     body = "/World/env_0/Cube"
-    light = "/World/env_0/Light"
+    lights = ("/World/env_0/Light", body + "/Light")
     UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Cube.Define(stage, body).GetPrim())
-    UsdLux.SphereLight.Define(stage, light).CreateIntensityAttr(5000.0)
-    recipes = [(path, [path, path.replace("env_0", "env_1")], [], [0, 1], 0) for path in (body, light)]
+    for light in lights:
+        UsdLux.SphereLight.Define(stage, light).CreateIntensityAttr(5000.0)
+    paths = (body, *lights)
+    assets = tuple(AssetBaseCfg(prim_path=path.replace("env_0", "env_[^/]+")) for path in paths)
+    plan = make_clone_plan(assets, ((0, 1, 2),), 2, env_template="/World/env_{}")
+    recipes = [(path, [path, path.replace("env_0", "env_1")], [], [0, 1], 0) for path in paths]
 
-    serialized, native = _serialize_stage(stage, recipes, full_stage=False)
+    serialized, native = _serialize_stage(stage, recipes, full_stage=full_stage, plan=plan)
 
-    assert [source for source, *_ in native] == [body]
+    assert [source for source, *_ in native] == ([] if full_stage else [body])
     exported = Usd.Stage.CreateInMemory()
     assert exported.GetRootLayer().ImportFromString(serialized)
+    assert bool(exported.GetPrimAtPath("/World/env_1/Cube")) is full_stage
+    assert UsdLux.SphereLight.Get(exported, body + "/Light").GetIntensityAttr().Get() == 5000.0
+    assert bool(UsdLux.SphereLight.Get(exported, "/World/env_1/Cube/Light")) is full_stage
     cloned_light = UsdLux.SphereLight.Get(exported, "/World/env_1/Light")
     assert cloned_light
     assert cloned_light.GetIntensityAttr().Get() == 5000.0

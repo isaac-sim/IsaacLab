@@ -497,6 +497,7 @@ def _serialize_stage(
     exported = Usd.Stage.Open(layer)
     xforms = UsdGeom.XformCache()
     native = {}
+    native_targets = set()
     for recipe in sorted(recipes, key=lambda recipe: recipe[0].count("/")):
         source, targets, transforms, world_ids, source_world = recipe
         target_by_world = dict(zip(world_ids, targets, strict=True)) if world_ids is not None else {}
@@ -518,6 +519,9 @@ def _serialize_stage(
             if target != source and any(path.HasPrefix(target_path) for path in sources):
                 raise ValueError(f"OvPhysX clone target {target!r} overlaps a clone source.")
             world = world_ids[index] if world_ids is not None else None
+            # Do not recreate native destinations while copying render-only descendants.
+            if not physics_content(source)[0] and any(path in native_targets for path in target_path.GetPrefixes()):
+                continue
             # Render-only subtrees have no native physics object to clone. Copy them through USD.
             if full_stage or world in originals or target == source or not physics_content(source)[0]:
                 # References preserve joint relationships and any authored target opinions.
@@ -548,6 +552,7 @@ def _serialize_stage(
                 operation[2].append(transforms[index])
             if world_ids is not None:
                 operation[3].append(world)
+            native_targets.add(target_path)
             with Sdf.ChangeBlock():
                 if (spec := layer.GetPrimAtPath(target_path)) is not None:
                     del spec.nameParent.nameChildren[spec.name]
