@@ -12,7 +12,7 @@ It uses the `warp` library to run the state machine in parallel on the GPU.
 .. code-block:: bash
 
     # Kitless run with the Newton OpenGL viewer.
-    uv run python scripts/environments/state_machine/lift_franka_soft.py --viz newton_gl
+    uv run python scripts/environments/state_machine/lift_franka_soft.py --viz newton
 
     # Headless.
     uv run python scripts/environments/state_machine/lift_franka_soft.py
@@ -259,9 +259,8 @@ class PickAndLiftSm:
 
 
 def main():
-    # parse configuration via Hydra, so presets can be selected on the CLI (e.g. presets=isaacsim_physx)
+    # parse configuration via Hydra, so presets can be selected on the CLI (e.g. physics=ovphysx)
     env_cfg, _ = resolve_task_config(args_cli.task, "")
-    env_cfg.sim.device = args_cli.device
     env_cfg.scene.num_envs = args_cli.num_envs
     # Scripted demo: keep only the time-out, extended to 10 s so the slow low-PD Franka can finish a
     # pick-and-lift, and drop the failure terminations so a transient bound or velocity spike does

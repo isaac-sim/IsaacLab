@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import warp as wp
 from isaaclab_newton.physics.mpm_solver import implicit_mpm_solvers
-from isaaclab_visualizers.newton import NewtonGLVisualizer, NewtonRTXVisualizer
+from isaaclab_visualizers.newton import NewtonGLVisualizer
 from newton.geometry import ParticleSurface
 
 import isaaclab.sim as sim_utils
@@ -32,19 +32,7 @@ BREW_COLOR = (0.12, 0.041, 0.014)
 
 
 class CoffeeGLVisualizer(NewtonGLVisualizer):
-    """Publish task geometry while the native GL frame is active."""
-
-    rendering: CoffeeRendering | None = None
-
-    def _update_state(self):
-        state = super()._update_state()
-        if self.rendering is not None:
-            self.rendering.draw(self._viewer)
-        return state
-
-
-class CoffeeRTXVisualizer(NewtonRTXVisualizer):
-    """Publish task geometry into the camera's shared RTX scene."""
+    """Publish task geometry while the native GL frame is active, and into the RTX view's shared scene."""
 
     rendering: CoffeeRendering | None = None
 
@@ -53,14 +41,20 @@ class CoffeeRTXVisualizer(NewtonRTXVisualizer):
             return
         super().initialize(sim, cameras=cameras)
         self._geometry_queries = {}
-        for renderer in self._renderers:
+        for renderer in self._rtx_renderers:
             renderer.geometry_callbacks[self] = self._update_geometry
+
+    def _update_state(self):
+        state = super()._update_state()
+        if self.rendering is not None:
+            self.rendering.draw(self._viewer)
+        return state
 
     def _update_geometry(self, renderer) -> None:
         if self.rendering is not None:
             import ovstage
+            from isaaclab_ov.ovstage_compat import usd_population
             from isaaclab_ov.stage import OVSTAGE_POINT_DTYPE
-            from ovrtx import DataAccess
 
             from pxr import Usd, UsdGeom, UsdShade
 
@@ -69,6 +63,10 @@ class CoffeeRTXVisualizer(NewtonRTXVisualizer):
             errors = renderer.drain_pending_renders()
             if errors:
                 raise ExceptionGroup("RTX renders failed before coffee geometry update", errors)
+            use_ovstage = renderer.backend.cfg.use_ovstage
+            if not use_ovstage:
+                from ovrtx import DataAccess
+
             root = f"/Coffee_{id(self)}"
             attributes = {f"{root}/Grains": {"points": self.rendering._points}}
             if self.rendering._water is not None or not queries:
@@ -102,10 +100,11 @@ class CoffeeRTXVisualizer(NewtonRTXVisualizer):
                     UsdShade.MaterialBindingAPI.Apply(water.GetPrim()).Bind(material)
                 usd = stage.GetRootLayer().ExportToString()
                 renderer.geometry_resources.callback(self._geometry_queries.pop, renderer, None)
-                if renderer._use_ovstage:
-                    reference = ovstage.population.add_usd_reference_from_string(renderer.scene.stage, usd, root)
+                if use_ovstage:
+                    population = usd_population()
+                    reference = population.add_usd_reference_from_string(renderer.scene.stage, usd, root)
                     renderer.geometry_resources.callback(renderer._remove_usd_reference, reference)
-                    ovstage.population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
+                    population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
                     for path in attributes:
                         queries[path] = renderer.geometry_resources.enter_context(renderer.scene.query([path]))
                 else:
@@ -116,7 +115,7 @@ class CoffeeRTXVisualizer(NewtonRTXVisualizer):
             semantics = {"points": ovstage.AttributeSemantic.POINT, "normals": ovstage.AttributeSemantic.NORMAL}
             for path, values in attributes.items():
                 for name, array in values.items():
-                    if renderer._use_ovstage:
+                    if use_ovstage:
                         renderer.scene.stage.write_attribute(
                             queries[path], name, ordinal=renderer.scene.ordinal,
                             tensors=[ovstage.make_dltensor(array, dtype=OVSTAGE_POINT_DTYPE)
@@ -167,9 +166,7 @@ class CoffeeRendering:
         self._model = self._backend_manager.backend.model
         self._env = env
         self._visualizers = [
-            visualizer
-            for visualizer in env.sim.visualizers
-            if isinstance(visualizer, (CoffeeGLVisualizer, CoffeeRTXVisualizer))
+            visualizer for visualizer in env.sim.visualizers if isinstance(visualizer, CoffeeGLVisualizer)
         ]
         if any(visualizer.cfg.backend.visualizer_type == "kit" for visualizer in env.sim.visualizers):
             # Defer the optional runtime implementation until Kit has launched.

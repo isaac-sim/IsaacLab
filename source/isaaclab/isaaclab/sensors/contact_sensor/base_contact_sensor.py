@@ -5,13 +5,20 @@
 
 from __future__ import annotations
 
+import re
 import warnings
 from abc import abstractmethod
 from collections.abc import Sequence
+from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING
 
 import warp as wp
 
+from pxr import Usd, UsdPhysics
+
+from ... import cloner
+from ... import sim as sim_utils
+from ...cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE
 from ...utils import string as string_utils
 from ...utils.warp import ProxyArray
 from ..sensor_base import SensorBase
@@ -37,9 +44,7 @@ class BaseContactSensor(SensorBase):
     when you want to report the contact forces between the sensor bodies and a specific set of
     bodies in the scene. The data can be accessed using the :attr:`ContactSensorData.normal_force_matrix_w`.
 
-    The PhysX backend only supports one-to-many filtered contact reporting: a single sensor
-    body filtered against multiple partners. For many-to-many, create separate sensors per
-    body. The Newton backend supports many-to-many natively.
+    The force matrix reports each sensor body against each resolved filter body.
     """
 
     cfg: ContactSensorCfg
@@ -163,6 +168,78 @@ class BaseContactSensor(SensorBase):
             return abs_tol
         # An update period of 0.0 means the sensor is updated on every physics step.
         return 0.5 * max(self.cfg.update_period, self._sim_physics_dt)
+
+    def _resolve_prim_paths(self, *, stage_order: bool = False) -> tuple[list[str], list[str], list[list[str]]]:
+        """Resolve USD sensor bodies and explicit filter regexes before native view creation.
+
+        Sensor discovery retains its leaf-name convention. Filters full-match body paths: an
+        Xform or a collider inside a rigid body is not a body. Each filter body gets one column.
+        Planned instances are expanded once, in numeric or native PhysX stage order.
+        """
+        *parents, leaf = sim_utils.split_path_expr(self.cfg.prim_path)
+        name = re.compile(leaf)
+        bodies = sim_utils.resolve_matching_prims_from_source(
+            "/".join(parents),
+            lambda prim: bool(name.fullmatch(prim.GetName()))
+            and "PhysxContactReportAPI" in prim.GetPrimTypeInfo().GetAppliedAPISchemas(),
+            raise_if_no_matches=False,
+            traverse_instance_prims=False,
+        )
+        if not bodies:
+            raise RuntimeError(
+                f"Sensor at path '{self.cfg.prim_path}' could not find any bodies with contact reporter API."
+                "\nHINT: Make sure to enable 'activate_contact_sensors' in the corresponding asset spawn configuration."
+            )
+        plan = self._sim.get_clone_plan()
+        filters = {}
+        for expr in self.cfg.filter_prim_paths_expr:
+            expr = cloner.expand_env_regex_ns(expr)
+            matches = (
+                sim_utils.resolve_matching_prims_from_source(expr)
+                if cloner.path.match(expr, plan.env_template if plan is not None else DEFAULT_ENV_TEMPLATE) is not None
+                else [(prim, prim.GetPath().pathString) for prim in sim_utils.find_matching_prims(expr)]
+            )
+            partners = [
+                dest
+                for prim, dest in matches
+                if prim.HasAPI(UsdPhysics.RigidBodyAPI)
+                or (
+                    prim.HasAPI(UsdPhysics.CollisionAPI)
+                    and sim_utils.get_first_matching_ancestor_prim(
+                        prim.GetPath(), lambda parent: parent.HasAPI(UsdPhysics.RigidBodyAPI), self.stage
+                    )
+                    is None
+                )
+            ]
+            if not partners:
+                raise ValueError(f"Contact filter '{expr}' matches no rigid bodies or static colliders.")
+            filters.update(dict.fromkeys(sim_utils.path_expr_to_glob(dest) for dest in partners))
+        filter_worlds = [None if plan is None else cloner.path.match(expr, plan.env_template) for expr in filters]
+        stage_ranks = None
+        if stage_order and plan is not None:
+            stage_ranks = {}
+            prims = iter(Usd.PrimRange(self.stage.GetPseudoRoot()))
+            for prim in prims:
+                root = prim.GetPath().pathString
+                if (env := cloner.path.match(root, plan.env_template)) is not None:
+                    stage_ranks[env.instance] = len(stage_ranks)
+                    prims.PruneChildren()
+        sensors, filter_rows = [], []
+        for _, expr in bodies:
+            paths = cloner.path.expand_env_pattern(sim_utils.path_expr_to_glob(expr), plan, world_order=stage_ranks)
+            if filters:
+                for sensor in paths:
+                    env = None if plan is None else cloner.path.match(sensor, plan.env_template)
+                    filter_rows.append(
+                        [
+                            plan.env_template.format(env.instance) + partner.suffix
+                            if env is not None and partner is not None and fnmatchcase(env.instance, partner.instance)
+                            else pattern
+                            for pattern, partner in zip(filters, filter_worlds, strict=True)
+                        ]
+                    )
+            sensors.extend(paths)
+        return [prim.GetName() for prim, _ in bodies], sensors, filter_rows
 
     @abstractmethod
     def compute_first_contact(self, dt: float, abs_tol: float | None = None) -> ProxyArray:

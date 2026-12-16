@@ -26,8 +26,6 @@ from isaaclab_contrib.controllers.lee_attitude_control_cfg import LeeAttControll
 from isaaclab_contrib.controllers.lee_position_control_cfg import LeePosControllerCfg
 from isaaclab_contrib.controllers.lee_velocity_control_cfg import LeeVelControllerCfg
 
-pytestmark = pytest.mark.kitless
-
 
 class _DummyRobot:
     """Minimal multirotor stub exposing the attributes used by the controllers."""

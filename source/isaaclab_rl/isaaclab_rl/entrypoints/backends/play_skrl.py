@@ -78,11 +78,16 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 def _resolve_checkpoint(
-    args_cli: argparse.Namespace, env_cfg: object, log_root_path: str, algorithm: str, metadata: dict[str, str]
+    args_cli: argparse.Namespace,
+    env_cfg: object,
+    log_root_path: str,
+    agent: str,
+    algorithm: str,
+    metadata: dict[str, str],
 ) -> str | None:
     """Resolve the checkpoint to play, or None when no published checkpoint exists."""
     if args_cli.checkpoint == "pretrained":
-        return resolve_published_checkpoint("skrl", args_cli.task, env_cfg)
+        return resolve_published_checkpoint("skrl", args_cli.task, env_cfg, agent)
     if args_cli.checkpoint in CHECKPOINT_SELECTORS:
         return resolve_checkpoint_selector(
             log_root_path,
@@ -139,7 +144,9 @@ def _run(args_cli: argparse.Namespace) -> None:
                 "algorithm": algorithm,
                 "ml_framework": args_cli.ml_framework,
             }
-            resume_path = _resolve_checkpoint(args_cli, env_cfg, log_root_path, algorithm, manifest_metadata)
+            resume_path = _resolve_checkpoint(
+                args_cli, env_cfg, log_root_path, agent_cfg_entry_point, algorithm, manifest_metadata
+            )
             if resume_path is None:
                 return
             log_dir = os.path.dirname(os.path.dirname(resume_path))

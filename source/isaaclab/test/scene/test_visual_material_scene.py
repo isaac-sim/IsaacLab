@@ -5,10 +5,6 @@
 
 """Scene-level regression test for cloned visual materials and bindings."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import pytest
 import torch
 
@@ -17,10 +13,13 @@ from pxr import Sdf, UsdShade
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, VisualMaterial, VisualMaterialCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
-from isaaclab.sim import build_simulation_context
+from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.utils import configclass
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @configclass
@@ -84,8 +83,9 @@ def Xform "Robot"
 """
     )
 
+    sim_cfg = SimulationCfg(physics=OvPhysxCfg(), gravity=(0.0, 0.0, 0.0))
     with build_simulation_context(
-        device="cuda:0", gravity_enabled=False, add_ground_plane=False, auto_add_lighting=False
+        device="cuda:0", sim_cfg=sim_cfg, add_ground_plane=False, auto_add_lighting=False
     ) as sim:
         cfg = _VisualMaterialSceneCfg(num_envs=12, env_spacing=1.0, filter_collisions=False)
         for variant in cfg.robot.spawn.assets_cfg:

@@ -227,13 +227,12 @@ override is given:
     from isaaclab.sim import SimulationCfg
     from isaaclab.utils import configclass
     from isaaclab_newton.physics import NewtonCfg
-    from isaaclab_physx.physics import PhysxCfg
+    from isaaclab_isaacsim.physics import PhysxCfg
     from isaaclab_tasks.utils import PresetCfg
 
     @configclass
     class PhysicsPresetsCfg(PresetCfg):
-        isaacsim_physx: PhysxCfg = PhysxCfg()
-        default: PhysxCfg = isaacsim_physx
+        default: PhysxCfg = PhysxCfg()
         newton_mjwarp: NewtonCfg = NewtonCfg()
 
     @configclass
@@ -337,7 +336,7 @@ For simple values (scalars, lists) that don't warrant a full subclass, use the
 
     # Scalar preset -- no boilerplate subclass
     self.scene.robot.actuators["legs"].armature = preset(
-        default=0.0, isaacsim_physx=0.0, newton_mjwarp=0.01, physx=0.0
+        default=0.0, newton_mjwarp=0.01, physx=0.0
     )
 
 This creates the same fields as a ``PresetCfg`` subclass. The ``default`` argument
@@ -413,10 +412,8 @@ task-specific modes.
 
    * - Name
      - Backend
-   * - ``isaacsim_physx``
-     - Concrete Isaac Sim PhysX configuration
    * - ``physx``
-     - Automatic PhysX-family selection between configured alternatives
+     - OvPhysX configuration
    * - ``newton_mjwarp``
      - Newton physics with the MuJoCo-Warp solver
    * - ``newton_kamino``
@@ -433,19 +430,18 @@ task-specific modes.
 
    * - Name
      - Renderer
-   * - ``isaacsim_rtx``
-     - Concrete Isaac Sim RTX renderer
    * - ``rtx``
-     - Automatic RTX-family selection between configured alternatives
-   * - ``newton_renderer``
+     - OVRTX renderer
+   * - ``newton_warp``
      - Newton Warp renderer
+   * - ``newton_optix``
+     - Newton OptiX renderer for RTX GPUs; requires the ``optix`` extra
    * - ``ovrtx``
      - Concrete OVRTX renderer for supported kit-less tasks
 
 The implicit ``default`` field is task-specific and is intentionally omitted from
 ``--help``. Do not infer a task's default backend from these conventional names;
-inspect its help output or configuration. Automatic choices such as ``physics=physx``
-and ``renderer=rtx`` are opt-in, not universal defaults.
+inspect its help output or configuration.
 
 Domain presets (observation modes, camera configurations, etc.) are task-specific.
 Pass ``--task=<task-name> --help`` to a training command to see all presets available
@@ -484,9 +480,8 @@ discovery.
 .. note::
 
     Legacy aliases ``newton`` → ``newton_mjwarp`` and ``kamino`` → ``newton_kamino``
-    are still accepted but emit a :class:`FutureWarning`. The renderer aliases
-    ``isaacsim_rtx_renderer`` → ``isaacsim_rtx`` and ``ovrtx_renderer`` → ``ovrtx``
-    behave the same way. Prefer the canonical names.
+    are still accepted but emit a :class:`FutureWarning`. The renderer alias
+    ``ovrtx_renderer`` → ``ovrtx`` behaves the same way. Prefer the canonical names.
 
 
 Using Presets
@@ -502,12 +497,12 @@ Using Presets
 
     # Switch to Newton renderer for camera environments
     uv run isaaclab train --rl_library rsl_rl \
-        --task Isaac-Cartpole-Camera-Direct renderer=newton_renderer
+        --task Isaac-Cartpole-Camera-Direct renderer=newton_warp
 
     # Combine typed selectors with a task-specific observation preset
     uv run isaaclab train --rl_library rsl_rl \
         --task Isaac-Cartpole-Camera-Direct \
-        physics=newton_mjwarp renderer=newton_renderer presets=rgb
+        physics=newton_mjwarp renderer=newton_warp presets=rgb
 
 **Path presets** -- select a specific preset for one config path:
 
@@ -542,7 +537,7 @@ inputs; the critic continues to use state observations.
 
     uv run isaaclab train --rl_library rsl_rl \
         --task Isaac-Cartpole-Camera \
-        physics=newton_mjwarp renderer=newton_renderer presets=rgb \
+        physics=newton_mjwarp renderer=newton_warp presets=rgb \
         env.sim.dt=0.002
 
 
@@ -605,8 +600,8 @@ Summary
      - ``physics=newton_mjwarp``
      - Select a physics variant, update matching dependent presets, and require a typed match
    * - Typed renderer selector
-     - ``renderer=newton_renderer``
+     - ``renderer=newton_warp``
      - Select a renderer variant and require a typed match
    * - Combined
-     - ``physics=newton_mjwarp renderer=newton_renderer presets=rgb env.sim.dt=0.001``
+     - ``physics=newton_mjwarp renderer=newton_warp presets=rgb env.sim.dt=0.001``
      - Typed selectors + domain preset + scalar override

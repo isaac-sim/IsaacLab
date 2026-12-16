@@ -356,7 +356,7 @@ class SensorBase(ABC):
         def _invoke(callback_name, event):
             getattr(obj_ref, callback_name)(event)
 
-        # Backend-agnostic: PHYSICS_READY (init) and STOP (invalidate)
+        # Acquire native sensor resources once the runtime is ready.
         self._initialize_handle = physics_mgr.register_callback(
             lambda payload: PhysicsManager.safe_callback_invoke(
                 _invoke, "_initialize_callback", payload, backend_manager=physics_mgr
@@ -375,7 +375,7 @@ class SensorBase(ABC):
         # ``IsaacEvents``).
         self._prim_deletion_handle = None
         if physics_mgr.backend_name == "physx":
-            from isaaclab_physx.physics import IsaacEvents  # noqa: PLC0415
+            from isaaclab_isaacsim.physics import IsaacEvents  # noqa: PLC0415
 
             self._prim_deletion_handle = physics_mgr.register_callback(
                 lambda event: PhysicsManager.safe_callback_invoke(
@@ -388,8 +388,9 @@ class SensorBase(ABC):
         """Initializes the scene elements.
 
         .. note::
-            Physics handles are only valid once the simulation is ready. This callback runs when
-            :attr:`PhysicsEvent.PHYSICS_READY` is dispatched by the current backend.
+            The backend invokes this callback once this sensor's native resources are valid.
+            Ordinary sensors initialize on :attr:`PhysicsEvent.PHYSICS_READY`; a backend
+            may prepare its native physics sensors before publishing that event.
         """
         if not self._is_initialized:
             self._initialize_impl()

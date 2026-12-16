@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import tempfile
 import uuid
 import warnings
 from collections.abc import Iterator, Sequence
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +29,7 @@ from pxr import Sdf, Usd, UsdRender, UsdUtils
 from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
-from .ovstage_compat import OVSTAGE_REQUIRES_CPU_HIERARCHY_BEFORE_CLONE, populate_stage
+from . import ovstage_compat as _ovstage_compat
 
 logger = logging.getLogger(__name__)
 
@@ -40,13 +42,64 @@ OVSTAGE_XFORM_DTYPE = ovstage.DLDataType(code=ovstage.DLDataTypeCode.kDLFloat, b
 OVSTAGE_POINT_DTYPE = ovstage.DLDataType(code=ovstage.DLDataTypeCode.kDLFloat, bits=32, lanes=3)
 
 
-def _handle_raw_id(handle: object) -> int:
-    """Return a numeric ID from an OVStage integer or typed token/path handle.
+def populate_stage(
+    stage: ovstage.Stage,
+    usd_path: str | None = None,
+    *,
+    ordinal: int,
+    domains: int,
+    physics: bool = False,
+    usda: str | None = None,
+) -> None:
+    """Populate rendering and optional physics data using the installed OVStage and OvPhysX SDKs.
 
-    OVStage 0.4 handles reject implicit integer conversion. Extract the ID only at
-    numeric buffer boundaries; native OVStage calls should retain typed handles.
+    Description-based population selects physics properties through the OvPhysX SDK
+    alongside the requested domains. Custom USD properties outside those selections
+    are not copied to the native stage; the source USD scene is unchanged.
+
+    Args:
+        stage: Native stage to populate.
+        usd_path: Path to the exported binary USD scene. USDA text is deprecated.
+        ordinal: Population write ordinal, sealed by the caller after cloning.
+        domains: Native population domains, normally rendering.
+        physics: Whether an OVPhysX consumer also needs physics data.
+        usda: Deprecated text-input keyword. Use ``usd_path`` with a file path instead.
     """
-    return getattr(handle, "raw_id", handle)
+    if usd_path is not None and usda is not None:
+        raise TypeError("Specify only one of usd_path and usda.")
+    if usda is not None:
+        usd_path = usda
+    if usd_path is None:
+        raise TypeError("populate_stage requires a USD file path or deprecated USDA text.")
+    text_input = usda is not None or usd_path.lstrip().startswith("#usda")
+    if text_input:
+        warnings.warn(
+            "USDA text in populate_stage is deprecated and will be removed in Isaac Lab 4.0. "
+            "Pass usd_path with the path to a binary USD file instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+    if physics:
+        _ovstage_compat.require_legacy_ovstage_for_ovphysx()
+    population = _ovstage_compat.usd_population()
+    if not text_input and not hasattr(population, "open_usd"):
+        # The selected OVStage wheel has no file-based population entry point.
+        logger.warning("The installed OVStage population API cannot open USD files; falling back to USDA text.")
+        usd_path = Sdf.Layer.FindOrOpen(usd_path).ExportToString()
+        text_input = True
+    if physics:
+        descs = (population.Desc(domains=domains), _physics_population_desc())
+        if text_input:
+            population.open_usd_from_string_with_desc(
+                stage, usd_path, ordinal=ordinal, time=population.DEFAULT_TIME, descs=descs
+            )
+        else:
+            population.open_usd_with_desc(stage, usd_path, ordinal, math.nan, descs=descs)
+        return
+    if text_input:
+        population.open_usd_from_string(stage, usd_path, ordinal=ordinal, domains=domains)
+    else:
+        population.open_usd(stage, usd_path, ordinal=ordinal, domains=domains)
 
 
 def create_ovstage(name: str) -> ovstage.Stage:
@@ -148,7 +201,7 @@ def ovstage_replicate(
         ordinal: Input and output ordinal for hierarchy preparation, and write ordinal
             for the clones and environment placement.
     """
-    if OVSTAGE_REQUIRES_CPU_HIERARCHY_BEFORE_CLONE and any(targets for _, targets in copies):
+    if any(targets for _, targets in copies):
         # Propagate source transforms on CPU before cloning to avoid copying
         # GPU-resident transform columns per clone. Keep the runtime GPU default.
         # OVSTAGE tracking NVBUG 7027326, when fixed, we can remove this compute call.
@@ -157,25 +210,7 @@ def ovstage_replicate(
             output_ordinal=ordinal,
             model=ovstage.HierarchyComputationModel.CPU_INCREMENTAL,
         )
-    for source, targets in copies:
-        if targets:
-            stage.clone(source, targets, ordinal=ordinal)
-    if positions is not None and env_paths:
-        xforms = np.tile(np.eye(4, dtype=np.float64), (len(env_paths), 1, 1))
-        xforms[:, 3, :3] = positions
-        path_list = paths.create_path_list_from_strings(env_paths)
-        try:
-            with stage.query_from_path_list(path_list) as query:
-                stage.write_attribute(
-                    query,
-                    "omni:xform",
-                    ordinal=ordinal,
-                    tensors=xform_tensor_from_numpy(xforms),
-                    is_array=False,
-                    semantic=ovstage.AttributeSemantic.MATRIX,
-                ).wait()
-        finally:
-            paths.destroy_path_list(path_list)
+    _apply_ovstage_copies(stage, paths, copies, env_paths, positions, ordinal=ordinal)
 
 
 def export_stage_to_layer(
@@ -210,14 +245,7 @@ def export_stage_to_layer(
     export_session.subLayerPaths = [stage.GetSessionLayer().identifier]
     export_stage = Usd.Stage.Open(stage.GetRootLayer(), export_session)
     export_stage.SetEditTarget(export_session)
-    # Perspective cameras see every partition; sensor cameras retain their explicit partition.
-    settings_path = export_stage.GetMetadata("renderSettingsPrimPath") or "/Render/IsaacLabSettings"
-    settings = UsdRender.Settings.Define(export_stage, settings_path)
-    settings.GetPrim().AddAppliedSchema("OmniRtxSettingsGlobalCommonAPI_1")
-    settings.GetPrim().CreateAttribute(
-        "omni:rtx:scenePartitioning:showAllPartitionsByDefault", Sdf.ValueTypeNames.Bool
-    ).Set(True)
-    export_stage.SetMetadata("renderSettingsPrimPath", settings_path)
+    _author_render_settings(export_stage)
     prim_paths = []
     if len(clone_env_paths) > 1:
         source_path_set = frozenset(map(Sdf.Path, source_paths))
@@ -249,7 +277,7 @@ def export_stage_to_layer(
     # CPU hierarchy propagation requires USD-populated frames, including clone ancestors.
     # Author them only in the export; native cloning writes their poses from the plan.
     # The local layer stack is baked either way. External in-memory edits cannot be borrowed
-    # by a detached consumer; retain the fully composed export for those scenes.
+    # by a detached string; retain the fully composed export for those scenes and legacy callers.
     external_layers = set(export_stage.GetUsedLayers()) - set(export_stage.GetLayerStack())
     if preserve_references and all(not (layer.anonymous or layer.dirty) for layer in external_layers):
         # Keeping reference arcs avoids duplicating dense geometry and preserves material
@@ -334,10 +362,12 @@ class OvstageBackendCfg(BackendCfg):
     class_type: type[OvstageBackend] | str = "{DIR}.stage:OvstageBackend"
     scene_key: BackendCfg | int | None = None
     """None selects the simulation scene; isolated consumers use their configuration or instance identity."""
-    population_domains: ovstage.PopulationDomain = ovstage.PopulationDomain.RENDERING
+    population_domains: int = _ovstage_compat.rendering_domain()
     """Native USD domains to populate, independent of the physics population API."""
     populate_physics: bool = False
-    """Include physics data for OVPhysX, using the population API supported by the installed OVStage."""
+    """Include physics data for OVPhysX, using the OvPhysX population description."""
+    defer_render_copies: bool = False
+    """Populate physics originals first, completing render copies only after native physics bindings exist."""
 
 
 class OvstageBackend:
@@ -354,15 +384,24 @@ class OvstageBackend:
         self.clone_env_paths: list[str] = []
         self.population_env_paths: list[str] = []
         self.clone_positions: np.ndarray | None = None
+        self._deferred_render_copies: list[tuple[str, list[str]]] | None = None
+        self._render_copy_error: Exception | None = None
         self.resources = contextlib.ExitStack()
         """Release borrowers before paths and stage, in reverse registration order."""
+        self._usd_directory: str | None = None
         self.reset()
+
+    @property
+    def render_copies_pending(self) -> bool:
+        """Whether population reserved a render-copy commit that consumers have not completed."""
+        return self._deferred_render_copies is not None
 
     def populate(self, layer: Sdf.Layer | str | None = None, *, usda: str | None = None) -> None:
         """Import the exported prototypes and apply the clone context's prepared operations.
 
-        Population commits ordinal 1. Consumers may then author render products and poses
-        starting at ordinal 2, after every cloned camera path exists.
+        Population commits ordinal 1. With early physics attachment, ordinal 2 is reserved for
+        deferred render copies after native physics cloning and binding acquisition. Otherwise,
+        consumers may author render products and poses starting at ordinal 2.
 
         Args:
             layer: USD scene containing the routed prototypes and their materials. USDA text is deprecated.
@@ -388,18 +427,53 @@ class OvstageBackend:
         if self.ordinal:
             return
 
-        usd_path = str(Path(self._usd_directory) / f"scene-{uuid.uuid4().hex}.usdc")
-        if not layer.Export(usd_path):
-            raise RuntimeError(f"Failed to export the native USD scene to {usd_path}.")
+        if self.cfg.defer_render_copies:
+            self._populate_originals(layer)
+            return
+
         # Ordinal 0 is the empty state; population and cloning form the first committed write.
         populate_stage(
-            self.stage, usd_path, ordinal=1, domains=self.cfg.population_domains, physics=self.cfg.populate_physics
+            self.stage,
+            self._export_layer(layer),
+            ordinal=1,
+            domains=self.cfg.population_domains,
+            physics=self.cfg.populate_physics,
         )
         ovstage_replicate(
             self.stage, self.paths, self.clone_copies, self.clone_env_paths, self.clone_positions, ordinal=1
         )
         self.ordinal = 1
         self.commit()
+
+    def complete_render_copies(self) -> None:
+        """Seal render copies at ordinal 2 after physics cloning and binding acquisition.
+
+        This ordinal is rendering-only and must never be passed to OVPhysX's stage-update API.
+        Repeated calls after success do nothing. A failure requires a stage reset because native
+        copies may already have been applied; population then rebuilds the pending copies.
+        """
+        if self._deferred_render_copies is None:
+            return
+        if self._render_copy_error is not None:
+            raise RuntimeError(
+                "Render-copy preparation failed; reset the stage before retrying."
+            ) from self._render_copy_error
+        try:
+            if self.ordinal != 2:
+                raise RuntimeError(f"Expected reserved render-copy ordinal 2; found {self.ordinal}.")
+            _apply_ovstage_copies(
+                self.stage,
+                self.paths,
+                self._deferred_render_copies,
+                self.clone_env_paths,
+                self.clone_positions,
+                ordinal=2,
+            )
+            self.commit()
+        except Exception as exc:
+            self._render_copy_error = exc
+            raise
+        self._deferred_render_copies = None
 
     @contextlib.contextmanager
     def query(self, prim_paths: Sequence[str]) -> Iterator[ovstage.Query]:
@@ -427,6 +501,8 @@ class OvstageBackend:
 
     def close(self) -> None:
         """Release borrowers, then the path dictionary and stage."""
+        self._deferred_render_copies = None
+        self._render_copy_error = None
         self.resources.close()
         self.stage = self.paths = None
 
@@ -440,3 +516,98 @@ class OvstageBackend:
             self.stage = resources.enter_context(create_ovstage("isaaclab.scene"))
             self.paths = resources.enter_context(ovstage.PathDictionary(self.stage))
             self.resources = resources.pop_all()
+
+    def _export_layer(self, layer: Sdf.Layer) -> str:
+        """Write a layer to a unique binary file that lives until the native stage has closed."""
+        usd_path = str(Path(self._usd_directory) / f"scene-{uuid.uuid4().hex}.usdc")
+        if not layer.Export(usd_path):
+            raise RuntimeError(f"Failed to export the native USD scene to {usd_path}.")
+        return usd_path
+
+    def _populate_originals(self, source_layer: Sdf.Layer) -> None:
+        """Populate complete physics originals and retain the remaining render copies."""
+        # Pruning edits the opened layer; keep the caller's layer intact for later consumers.
+        layer = Sdf.Layer.CreateAnonymous()
+        layer.TransferContent(source_layer)
+        original_stage = Usd.Stage.Open(layer)
+        _author_render_settings(original_stage)
+        for path in self.clone_env_paths:
+            prim = original_stage.GetPrimAtPath(path)
+            if not prim or prim.GetAllChildren() or prim.GetAppliedSchemas() or prim.HasAuthoredMetadata("apiSchemas"):
+                continue
+            if any(prop.GetName().startswith(("physics:", "physx")) for prop in prim.GetAuthoredProperties()):
+                continue
+            original_stage.RemovePrim(path)
+        # Serialization may materialize additional assets in original-bearing worlds. Retain
+        # only missing destinations, including render-only descendants of complete originals.
+        copies = [
+            (source, [target for target in targets if target != source and not original_stage.GetPrimAtPath(target)])
+            for source, targets in self.clone_copies
+        ]
+        for source, targets in copies:
+            if targets and not original_stage.GetPrimAtPath(source):
+                raise ValueError(f"The original-world export omitted render clone source {source!r}.")
+        populate_stage(
+            self.stage,
+            self._export_layer(layer),
+            ordinal=1,
+            domains=self.cfg.population_domains,
+            physics=self.cfg.populate_physics,
+        )
+        if any(targets for _, targets in copies):
+            self.stage.compute_hierarchy(
+                input_ordinal=1, output_ordinal=1, model=ovstage.HierarchyComputationModel.CPU_INCREMENTAL
+            )
+        self.ordinal = 1
+        self.commit()
+        self._deferred_render_copies = copies
+
+
+@cache
+def _physics_population_desc() -> ovstage.population.Desc:
+    from ovphysx.population import physics_population_desc
+
+    return physics_population_desc()
+
+
+def _apply_ovstage_copies(
+    stage: ovstage.Stage,
+    paths: ovstage.PathDictionary,
+    copies: Sequence[tuple[str, Sequence[str]]],
+    env_paths: Sequence[str],
+    positions: np.ndarray | None,
+    *,
+    ordinal: int,
+) -> None:
+    """Apply prepared copies and placement after source hierarchy preparation."""
+    for source, targets in copies:
+        if targets:
+            stage.clone(source, targets, ordinal=ordinal)
+    if positions is not None and env_paths:
+        xforms = np.tile(np.eye(4, dtype=np.float64), (len(env_paths), 1, 1))
+        xforms[:, 3, :3] = positions
+        path_list = paths.create_path_list_from_strings(env_paths)
+        try:
+            with stage.query_from_path_list(path_list) as query:
+                stage.write_attribute(
+                    query,
+                    "omni:xform",
+                    ordinal=ordinal,
+                    tensors=xform_tensor_from_numpy(xforms),
+                    is_array=False,
+                    semantic=ovstage.AttributeSemantic.MATRIX,
+                ).wait()
+        finally:
+            paths.destroy_path_list(path_list)
+
+
+def _author_render_settings(stage: Usd.Stage) -> None:
+    """Preserve render settings and scene partition defaults in a private scene export."""
+    # Perspective cameras see every partition; sensor cameras retain their explicit partition.
+    settings_path = stage.GetMetadata("renderSettingsPrimPath") or "/Render/IsaacLabSettings"
+    settings = UsdRender.Settings.Define(stage, settings_path)
+    settings.GetPrim().AddAppliedSchema("OmniRtxSettingsGlobalCommonAPI_1")
+    settings.GetPrim().CreateAttribute(
+        "omni:rtx:scenePartitioning:showAllPartitionsByDefault", Sdf.ValueTypeNames.Bool
+    ).Set(True)
+    stage.SetMetadata("renderSettingsPrimPath", settings_path)

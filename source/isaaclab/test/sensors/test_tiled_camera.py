@@ -14,10 +14,6 @@ that the deprecation mechanism works correctly and that TiledCamera remains an
 initializable Camera alias.
 """
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(enable_cameras=True)
-
 import random
 import warnings
 
@@ -28,10 +24,33 @@ import torch
 from pxr import Gf, UsdGeom
 
 import isaaclab.sim as sim_utils
+from isaaclab.assets import RigidObjectCfg
+from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors.camera import Camera, CameraCfg, TiledCamera, TiledCameraCfg
-from isaaclab.test.utils import DeviceScope, test_devices
+from isaaclab.test.utils import DeviceScope, launch_test_simulation, test_devices
+from isaaclab.utils import configclass
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering]
+pytest.importorskip("ovphysx")
+pytest.importorskip("ovrtx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+from isaaclab_ov.renderers import OVRTXRendererCfg  # noqa: E402
+
+launch_test_simulation(cfg={"physics": OvPhysxCfg(), "renderer": OVRTXRendererCfg()})
+
+pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.ov]
+
+
+@configclass
+class _CameraSceneCfg(InteractiveSceneCfg):
+    cube: RigidObjectCfg = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.2, 0.2, 0.2),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+        ),
+    )
 
 
 @pytest.fixture(scope="function")
@@ -41,9 +60,10 @@ def setup_camera(device) -> tuple[sim_utils.SimulationContext, CameraCfg, float]
         height=128,
         width=256,
         offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 4.0), rot=(0.0, 1.0, 0.0, 0.0), convention="ros"),
-        prim_path="/World/Camera",
+        prim_path="/World/envs/env_0/Camera",
         update_period=0,
         data_types=["rgb", "distance_to_camera"],
+        renderer_cfg=OVRTXRendererCfg(),
         spawn=sim_utils.PinholeCameraCfg(
             focal_length=24.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(0.1, 1.0e5)
         ),
@@ -52,13 +72,14 @@ def setup_camera(device) -> tuple[sim_utils.SimulationContext, CameraCfg, float]
     sim_utils.create_new_stage()
     # Simulation time-step
     dt = 0.01
-    # Load kit helper
-    sim_cfg = sim_utils.SimulationCfg(dt=dt, device=device)
+    sim_cfg = sim_utils.SimulationCfg(dt=dt, device=device, physics=OvPhysxCfg())
     sim: sim_utils.SimulationContext = sim_utils.SimulationContext(sim_cfg)
-    # populate scene
+    # populate scene and declare a 1-env ClonePlan via InteractiveScene for OVRTXRenderer
     _populate_scene()
+    scene = InteractiveScene(_CameraSceneCfg(num_envs=1, env_spacing=2.0))
     yield sim, camera_cfg, dt
     # Teardown
+    del scene
     sim.stop()
     sim.clear_instance()
 

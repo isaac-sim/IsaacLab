@@ -272,13 +272,13 @@ def test_run_config_uses_concrete_backend_configuration(
 ):
     env_cfg = SimpleNamespace(
         sim=SimpleNamespace(physics=physics_cfg),
-        camera=SimpleNamespace(renderer_cfg=SimpleNamespace(renderer_type="isaac_rtx")),
+        camera=SimpleNamespace(renderer_cfg=SimpleNamespace(renderer_type="ovrtx")),
     )
     cfg = run_config_from_env_cfg(env_cfg)
     assert cfg.physics_backend == expected_backend
     assert cfg.physics_solvers == expected_solvers
     assert cfg.physics_coupling == expected_coupling
-    assert cfg.rendering_backend == "isaacsim_rtx"
+    assert cfg.rendering_backend == "ovrtx"
     assert cfg.presets == []
 
     if physics_cfg is not None:
@@ -345,3 +345,12 @@ def test_capture_resources_peak_clamped_to_mean_when_peak_row_absent():
     r = capture_resources(_Bm({"GPUInfo": gpu, "CPUInfo": cpu, "MemoryInfo": mem}))
     assert r.gpu_mem_gb.peak == pytest.approx(10.0)
     assert r.ram_gb.peak == pytest.approx(10.0)
+
+
+def test_capture_versions_reads_the_renamed_package_into_the_unchanged_record_field():
+    md = [
+        StringMetadata(name="isaaclab_version", data="4.6.8"),
+        StringMetadata(name="isaaclab_isaacsim_version", data="2.1.0"),
+    ]
+    bm = _Bm({"VersionInfo": _Rec(MeasurementData(measurements=[], metadata=md, artefacts=[]))})
+    assert capture_versions(bm).isaaclab_physx == "2.1.0"

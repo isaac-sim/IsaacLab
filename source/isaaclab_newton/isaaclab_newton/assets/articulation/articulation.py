@@ -19,6 +19,7 @@ import torch
 import warp as wp
 from newton import JointTargetMode, JointType, ModelFlags
 from newton.selection import ArticulationView
+from newton.solvers import SolverBase
 from prettytable import PrettyTable
 
 from pxr import UsdPhysics
@@ -34,6 +35,7 @@ from isaaclab.utils.string import resolve_matching_names, resolve_matching_names
 from isaaclab.utils.version import get_isaac_sim_version, has_kit
 from isaaclab.utils.warp import ProxyArray, memory
 from isaaclab.utils.warp import math as warp_math
+from isaaclab.utils.warp.memory import resolve_1d_mask, resolve_ids, write_2d_with_mask
 from isaaclab.utils.wrench_composer import WrenchComposer
 
 from isaaclab_newton.assets import kernels as shared_kernels
@@ -159,7 +161,7 @@ class Articulation(BaseArticulation):
         super().__init__(cfg)
 
         if cfg.enable_joint_wrench:
-            self._backend_manager.request_extended_state_attribute("body_parent_f")
+            self._backend_manager.request_solver_observables(SolverBase.ObservableKind.BODY_PARENT_F, owner=self)
 
         sim_ctx = SimulationContext.instance()
         self._sim_cfg = sim_ctx.cfg if sim_ctx is not None else None
@@ -1504,6 +1506,7 @@ class Articulation(BaseArticulation):
         value_name: str,
         user_buffer: wp.array2d(dtype=wp.float32),
         backend_buffer: wp.array2d(dtype=wp.float32),
+        model_flags: ModelFlags,
         joint_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
     ) -> None:
@@ -1531,7 +1534,7 @@ class Articulation(BaseArticulation):
             device=self.device,
         )
 
-        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_PROPERTIES)
+        self._backend_manager.add_model_change(model_flags)
 
     def _write_joint_float_property_to_sim_mask(
         self,
@@ -1540,6 +1543,7 @@ class Articulation(BaseArticulation):
         value_name: str,
         user_buffer: wp.array2d(dtype=wp.float32),
         backend_buffer: wp.array2d(dtype=wp.float32),
+        model_flags: ModelFlags,
         joint_mask: wp.array | None = None,
         env_mask: wp.array | None = None,
     ) -> None:
@@ -1566,7 +1570,7 @@ class Articulation(BaseArticulation):
             device=self.device,
         )
 
-        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_PROPERTIES)
+        self._backend_manager.add_model_change(model_flags)
 
     def write_joint_stiffness_to_sim_index(
         self,
@@ -1594,6 +1598,7 @@ class Articulation(BaseArticulation):
             value_name="stiffness",
             user_buffer=self.data._joint_stiffness_user,
             backend_buffer=self.data._sim_bind_joint_stiffness_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -1624,6 +1629,7 @@ class Articulation(BaseArticulation):
             value_name="stiffness",
             user_buffer=self.data._joint_stiffness_user,
             backend_buffer=self.data._sim_bind_joint_stiffness_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -1654,6 +1660,7 @@ class Articulation(BaseArticulation):
             value_name="damping",
             user_buffer=self.data._joint_damping_user,
             backend_buffer=self.data._sim_bind_joint_damping_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -1684,6 +1691,7 @@ class Articulation(BaseArticulation):
             value_name="damping",
             user_buffer=self.data._joint_damping_user,
             backend_buffer=self.data._sim_bind_joint_damping_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -1754,14 +1762,14 @@ class Articulation(BaseArticulation):
             ],
             device=self.device,
         )
-        self.data._joint_pos_limits.timestamp = self.data._state_version
+        self.data._joint_pos_limits.timestamp = self.data._timestamp
         if report_clamping and self._clamped_default_count.numpy()[0] > 0:
             logger.log(
                 log_level,
                 "Some default joint positions are outside of the range of the new joint limits. Default joint positions"
                 " will be clamped to be within the new joint limits.",
             )
-        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_PROPERTIES)
+        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_FORCE_PROPERTIES)
 
     def write_joint_position_limit_to_sim_mask(
         self,
@@ -1829,14 +1837,14 @@ class Articulation(BaseArticulation):
             ],
             device=self.device,
         )
-        self.data._joint_pos_limits.timestamp = self.data._state_version
+        self.data._joint_pos_limits.timestamp = self.data._timestamp
         if report_clamping and self._clamped_default_count.numpy()[0] > 0:
             logger.log(
                 log_level,
                 "Some default joint positions are outside of the range of the new joint limits. Default joint positions"
                 " will be clamped to be within the new joint limits.",
             )
-        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_PROPERTIES)
+        self._backend_manager.add_model_change(ModelFlags.JOINT_DOF_FORCE_PROPERTIES)
 
     def write_joint_velocity_limit_to_sim_index(
         self,
@@ -1868,6 +1876,7 @@ class Articulation(BaseArticulation):
             value_name="limits",
             user_buffer=self.data._joint_vel_limits_user,
             backend_buffer=self.data._sim_bind_joint_vel_limits_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -1902,6 +1911,7 @@ class Articulation(BaseArticulation):
             value_name="limits",
             user_buffer=self.data._joint_vel_limits_user,
             backend_buffer=self.data._sim_bind_joint_vel_limits_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -1935,6 +1945,7 @@ class Articulation(BaseArticulation):
             value_name="limits",
             user_buffer=self.data._joint_effort_limits_user,
             backend_buffer=self.data._sim_bind_joint_effort_limits_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -1968,6 +1979,7 @@ class Articulation(BaseArticulation):
             value_name="limits",
             user_buffer=self.data._joint_effort_limits_user,
             backend_buffer=self.data._sim_bind_joint_effort_limits_sim,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -2001,6 +2013,7 @@ class Articulation(BaseArticulation):
             value_name="armature",
             user_buffer=self.data._joint_armature_user,
             backend_buffer=self.data._sim_bind_joint_armature,
+            model_flags=ModelFlags.JOINT_DOF_INERTIAL_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -2034,6 +2047,7 @@ class Articulation(BaseArticulation):
             value_name="armature",
             user_buffer=self.data._joint_armature_user,
             backend_buffer=self.data._sim_bind_joint_armature,
+            model_flags=ModelFlags.JOINT_DOF_INERTIAL_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -2098,6 +2112,7 @@ class Articulation(BaseArticulation):
             value_name="joint_friction_coeff",
             user_buffer=self.data._joint_friction_coeff_user,
             backend_buffer=self.data._sim_bind_joint_friction_coeff,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -2141,6 +2156,7 @@ class Articulation(BaseArticulation):
             value_name="joint_friction_coeff",
             user_buffer=self.data._joint_friction_coeff_user,
             backend_buffer=self.data._sim_bind_joint_friction_coeff,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -2168,6 +2184,7 @@ class Articulation(BaseArticulation):
             value_name="joint_viscous_friction_coeff",
             user_buffer=self.data._joint_viscous_friction_user,
             backend_buffer=self.data._sim_bind_joint_viscous_friction_coeff,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -2195,6 +2212,7 @@ class Articulation(BaseArticulation):
             value_name="joint_viscous_friction_coeff",
             user_buffer=self.data._joint_viscous_friction_user,
             backend_buffer=self.data._sim_bind_joint_viscous_friction_coeff,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
@@ -2206,6 +2224,8 @@ class Articulation(BaseArticulation):
     def _env_ids_to_mask(self, env_ids: wp.array | torch.Tensor) -> wp.array:
         """Convert env_ids to a boolean Warp mask.
 
+        Needed because :func:`scatter_joint_coordinates` only takes a mask.
+
         Args:
             env_ids: Environment indices as returned by :meth:`_resolve_env_ids`, which may be a
                 warp array or a torch tensor of any integer width.
@@ -2213,8 +2233,9 @@ class Articulation(BaseArticulation):
         Returns:
             A per-environment boolean mask.
         """
-        mask = wp.zeros(self.num_instances, dtype=wp.bool, device=self.device)
-        return shared_kernels.mask_from_ids(env_ids, self._ALL_INDICES, self._ALL_ENV_MASK, mask)
+        if env_ids is self._ALL_INDICES:
+            return self._ALL_ENV_MASK
+        return resolve_1d_mask(ids=env_ids, all_mask=self._ALL_ENV_MASK, scratch_mask=self._scratch_env_mask)
 
     """
     Operations - Setters.
@@ -2573,8 +2594,8 @@ class Articulation(BaseArticulation):
             This method expects full data.
 
         .. tip::
-            For maximum performance we recommend using the index method. This is because in PhysX, the tensor API
-            is only supporting indexing, hence masks need to be converted to indices.
+            Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
+            However, to allow graphed pipelines, the mask method must be used.
 
         Args:
             stiffness: Fixed tendon stiffness. Shape is (num_instances, num_fixed_tendons).
@@ -2582,13 +2603,10 @@ class Articulation(BaseArticulation):
             env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
         """
         # Resolve masks.
-        env_ids = self._resolve_env_mask(env_mask)
-        fixed_tendon_ids = self._resolve_fixed_tendon_mask(fixed_tendon_mask)
-        self.set_fixed_tendon_stiffness_index(
-            stiffness=self._select_full_data(stiffness, env_ids, fixed_tendon_ids),
-            fixed_tendon_ids=fixed_tendon_ids,
-            env_ids=env_ids,
-        )
+        env_mask = self._resolve_mask(env_mask, self._ALL_ENV_MASK)
+        fixed_tendon_mask = self._resolve_mask(fixed_tendon_mask, self._ALL_FIXED_TENDON_MASK)
+        self.assert_shape_and_dtype_mask(stiffness, (env_mask, fixed_tendon_mask), wp.float32, "stiffness")
+        write_2d_with_mask(stiffness, env_mask, fixed_tendon_mask, self.data._fixed_tendon_stiffness)
 
     def set_fixed_tendon_damping_index(
         self,
@@ -2647,8 +2665,8 @@ class Articulation(BaseArticulation):
             This method expects full data.
 
         .. tip::
-            For maximum performance we recommend using the index method. This is because in PhysX, the tensor API
-            is only supporting indexing, hence masks need to be converted to indices.
+            Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
+            However, to allow graphed pipelines, the mask method must be used.
 
         Args:
             damping: Fixed tendon damping. Shape is (num_instances, num_fixed_tendons).
@@ -2656,13 +2674,10 @@ class Articulation(BaseArticulation):
             env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
         """
         # Resolve masks.
-        env_ids = self._resolve_env_mask(env_mask)
-        fixed_tendon_ids = self._resolve_fixed_tendon_mask(fixed_tendon_mask)
-        self.set_fixed_tendon_damping_index(
-            damping=self._select_full_data(damping, env_ids, fixed_tendon_ids),
-            fixed_tendon_ids=fixed_tendon_ids,
-            env_ids=env_ids,
-        )
+        env_mask = self._resolve_mask(env_mask, self._ALL_ENV_MASK)
+        fixed_tendon_mask = self._resolve_mask(fixed_tendon_mask, self._ALL_FIXED_TENDON_MASK)
+        self.assert_shape_and_dtype_mask(damping, (env_mask, fixed_tendon_mask), wp.float32, "damping")
+        write_2d_with_mask(damping, env_mask, fixed_tendon_mask, self.data._fixed_tendon_damping)
 
     def set_fixed_tendon_limit_stiffness_index(
         self,
@@ -2764,8 +2779,8 @@ class Articulation(BaseArticulation):
             This method expects full data.
 
         .. tip::
-            For maximum performance we recommend using the index method. This is because in PhysX, the tensor API
-            is only supporting indexing, hence masks need to be converted to indices.
+            Both the index and mask methods have dedicated optimized implementations. Performance is similar for both.
+            However, to allow graphed pipelines, the mask method must be used.
 
         Args:
             limit: Fixed tendon position limits ``[lower, upper]`` [m]. Shape is (num_instances, num_fixed_tendons)
@@ -2773,13 +2788,12 @@ class Articulation(BaseArticulation):
             fixed_tendon_mask: Fixed tendon mask. If None, then all fixed tendons are used.
             env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
         """
-        env_ids = self._resolve_env_mask(env_mask)
-        fixed_tendon_ids = self._resolve_fixed_tendon_mask(fixed_tendon_mask)
-        self.set_fixed_tendon_position_limit_index(
-            limit=self._select_full_data(limit, env_ids, fixed_tendon_ids),
-            fixed_tendon_ids=fixed_tendon_ids,
-            env_ids=env_ids,
-        )
+        env_mask = self._resolve_mask(env_mask, self._ALL_ENV_MASK)
+        fixed_tendon_mask = self._resolve_mask(fixed_tendon_mask, self._ALL_FIXED_TENDON_MASK)
+        self.assert_shape_and_dtype_mask(limit, (env_mask, fixed_tendon_mask), wp.vec2f, "limit")
+        if isinstance(limit, float):
+            raise ValueError("Fixed tendon position limits must be a tensor or array, not a float.")
+        write_2d_with_mask(limit, env_mask, fixed_tendon_mask, self.data._fixed_tendon_pos_limits)
 
     def set_fixed_tendon_rest_length_index(
         self,
@@ -2979,10 +2993,27 @@ class Articulation(BaseArticulation):
             fixed_tendon_mask: Fixed tendon mask. If None, then all fixed tendons are updated.
             env_mask: Environment mask. If None, then all the instances are updated. Shape is (num_instances,).
         """
-        self.write_fixed_tendon_properties_to_sim_index(
-            fixed_tendon_ids=self._resolve_fixed_tendon_mask(fixed_tendon_mask),
-            env_ids=self._resolve_env_mask(env_mask),
+        env_mask = self._resolve_mask(env_mask, self._ALL_ENV_MASK)
+        fixed_tendon_mask = self._resolve_mask(fixed_tendon_mask, self._ALL_FIXED_TENDON_MASK)
+        wp.launch(
+            articulation_kernels.copy_fixed_tendon_properties_with_mask,
+            dim=(env_mask.shape[0], fixed_tendon_mask.shape[0]),
+            inputs=[
+                env_mask,
+                fixed_tendon_mask,
+                self.data._fixed_tendon_stiffness,
+                self.data._fixed_tendon_damping,
+                self.data._fixed_tendon_pos_limits,
+            ],
+            outputs=[
+                self.data._sim_bind_fixed_tendon_stiffness,
+                self.data._sim_bind_fixed_tendon_damping,
+                self.data._sim_bind_fixed_tendon_pos_limits,
+            ],
+            device=self.device,
         )
+        # the solver keeps its own copy of the tendon properties and only re-reads them when notified
+        self._backend_manager.add_model_change(ModelFlags.TENDON_PROPERTIES)
 
     def set_spatial_tendon_stiffness_index(
         self,
@@ -3255,6 +3286,7 @@ class Articulation(BaseArticulation):
 
         # container for data access
         self._data = ArticulationData(self.root_view, self.device, backend_manager=self._backend_manager)
+        self._backend_manager.register_solver_init_callback(self._data._bind_solver)
 
         # create buffers
         self._create_buffers()
@@ -3288,6 +3320,7 @@ class Articulation(BaseArticulation):
     def _create_buffers(self):
         self._ALL_INDICES = wp.array(np.arange(self.num_instances, dtype=np.int32), device=self.device)
         self._ALL_ENV_MASK = wp.ones((self.num_instances,), dtype=wp.bool, device=self.device)
+        self._scratch_env_mask = wp.zeros((self.num_instances,), dtype=wp.bool, device=self.device)
         self._index_env_mask = wp.zeros((self.num_instances,), dtype=wp.bool, device=self.device)
         self._ALL_JOINT_INDICES = wp.array(np.arange(self.num_joints, dtype=np.int32), device=self.device)
         self._ALL_JOINT_MASK = wp.ones((self.num_joints,), dtype=wp.bool, device=self.device)
@@ -3399,9 +3432,6 @@ class Articulation(BaseArticulation):
         # call parent
         super()._invalidate_initialize_callback(event)
         self._root_view = None
-
-        if self.cfg.enable_joint_wrench:
-            self._backend_manager.request_extended_state_attribute("body_parent_f")
 
     """
     Internal helpers -- Actuators.
@@ -3575,15 +3605,7 @@ class Articulation(BaseArticulation):
         Returns:
             Environment indices.
         """
-        if isinstance(env_ids, ProxyArray):
-            raise TypeError("ProxyArray is output-only; pass .warp or .torch explicitly.")
-        if (env_ids is None) or (env_ids == slice(None)):
-            return self._ALL_INDICES
-        if isinstance(env_ids, slice):
-            return wp.from_torch(wp.to_torch(self._ALL_INDICES)[env_ids])
-        if isinstance(env_ids, list):
-            return wp.array(env_ids, dtype=wp.int32, device=self.device)
-        return env_ids
+        return resolve_ids(ids=env_ids, all_ids=self._ALL_INDICES)
 
     def _resolve_joint_ids(self, joint_ids: Sequence[int] | torch.Tensor | wp.array | None) -> wp.array | torch.Tensor:
         """Resolve joint indices to a warp array or tensor.
@@ -3594,13 +3616,7 @@ class Articulation(BaseArticulation):
         Returns:
             A warp array of joint indices or a tensor of joint indices.
         """
-        if isinstance(joint_ids, ProxyArray):
-            raise TypeError("ProxyArray is output-only; pass .warp or .torch explicitly.")
-        if isinstance(joint_ids, list):
-            return wp.array(joint_ids, dtype=wp.int32, device=self.device)
-        if (joint_ids is None) or (joint_ids == slice(None)):
-            return self._ALL_JOINT_INDICES
-        return joint_ids
+        return resolve_ids(ids=joint_ids, all_ids=self._ALL_JOINT_INDICES)
 
     def _resolve_body_ids(self, body_ids: Sequence[int] | torch.Tensor | wp.array | None) -> wp.array | torch.Tensor:
         """Resolve body indices to a warp array or tensor.
@@ -3611,13 +3627,7 @@ class Articulation(BaseArticulation):
         Returns:
             A warp array of body indices or a tensor of body indices.
         """
-        if isinstance(body_ids, ProxyArray):
-            raise TypeError("ProxyArray is output-only; pass .warp or .torch explicitly.")
-        if isinstance(body_ids, list):
-            return wp.array(body_ids, dtype=wp.int32, device=self.device)
-        if (body_ids is None) or (body_ids == slice(None)):
-            return self._ALL_BODY_INDICES
-        return body_ids
+        return resolve_ids(ids=body_ids, all_ids=self._ALL_BODY_INDICES)
 
     def _resolve_fixed_tendon_ids(
         self, tendon_ids: Sequence[int] | torch.Tensor | wp.array | None
@@ -3630,13 +3640,7 @@ class Articulation(BaseArticulation):
         Returns:
             A warp array of tendon indices or a tensor of tendon indices.
         """
-        if isinstance(tendon_ids, ProxyArray):
-            raise TypeError("ProxyArray is output-only; pass .warp or .torch explicitly.")
-        if isinstance(tendon_ids, list):
-            return wp.array(tendon_ids, dtype=wp.int32, device=self.device)
-        if (tendon_ids is None) or (tendon_ids == slice(None)):
-            return self._ALL_FIXED_TENDON_INDICES
-        return tendon_ids
+        return resolve_ids(ids=tendon_ids, all_ids=self._ALL_FIXED_TENDON_INDICES)
 
     def _resolve_spatial_tendon_ids(
         self, spatial_tendon_ids: Sequence[int] | torch.Tensor | wp.array | None
@@ -3649,27 +3653,7 @@ class Articulation(BaseArticulation):
         Returns:
             A warp array of spatial tendon indices or a tensor of spatial tendon indices.
         """
-        if isinstance(spatial_tendon_ids, ProxyArray):
-            raise TypeError("ProxyArray is output-only; pass .warp or .torch explicitly.")
-        if isinstance(spatial_tendon_ids, list):
-            return wp.array(spatial_tendon_ids, dtype=wp.int32, device=self.device)
-        if (spatial_tendon_ids is None) or (spatial_tendon_ids == slice(None)):
-            return self._ALL_SPATIAL_TENDON_INDICES
-        return spatial_tendon_ids
-
-    def _resolve_env_mask(self, env_mask: wp.array | torch.Tensor | None) -> wp.array | torch.Tensor:
-        """Resolve an environment mask to environment indices."""
-        return self._ALL_INDICES if env_mask is None else self._mask_to_ids(env_mask)
-
-    def _resolve_fixed_tendon_mask(self, fixed_tendon_mask: wp.array | torch.Tensor | None) -> wp.array | torch.Tensor:
-        """Resolve a fixed tendon mask to fixed tendon indices."""
-        return self._ALL_FIXED_TENDON_INDICES if fixed_tendon_mask is None else self._mask_to_ids(fixed_tendon_mask)
-
-    @staticmethod
-    def _mask_to_ids(mask: wp.array | torch.Tensor) -> torch.Tensor:
-        """Convert a boolean mask to int32 indices."""
-        mask = wp.to_torch(mask) if isinstance(mask, wp.array) else mask
-        return torch.nonzero(mask)[:, 0].to(torch.int32)
+        return resolve_ids(ids=spatial_tendon_ids, all_ids=self._ALL_SPATIAL_TENDON_INDICES)
 
     @staticmethod
     def _to_torch_ids(ids: wp.array | torch.Tensor) -> torch.Tensor:
@@ -3694,12 +3678,7 @@ class Articulation(BaseArticulation):
         Returns:
             A warp array of mask.
         """
-        if mask is None:
-            return full_mask
-
-        if isinstance(mask, torch.Tensor):
-            return wp.from_torch(mask, dtype=wp.bool)
-        return mask
+        return resolve_1d_mask(mask=mask, all_mask=full_mask)
 
     """
     Deprecated methods.

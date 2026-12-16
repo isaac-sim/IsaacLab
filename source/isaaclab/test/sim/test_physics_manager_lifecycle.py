@@ -135,8 +135,8 @@ class _TestManager(PhysicsManager):
     def get_scene_data_backend(self):
         return None
 
-    def step(self) -> None:
-        pass
+    def step(self) -> int:
+        return 1
 
 
 def test_physics_manager_close_only_clears_its_own_state():
@@ -149,15 +149,15 @@ def test_physics_manager_close_only_clears_its_own_state():
     assert active._sim is None
 
     active_sim = SimpleNamespace(backend_manager=active)
-    active._sim, active._cfg, active._sim_time = active_sim, "active-cfg", 1.25
+    active._sim, active._cfg = active_sim, "active-cfg"
 
     inactive._callbacks = {1: (None, lambda _: None, 0, "stale", None)}
     inactive.close()
     assert inactive._callbacks == {}
-    assert (active._sim, active._cfg, active._sim_time) == (active_sim, "active-cfg", 1.25)
+    assert (active._sim, active._cfg) == (active_sim, "active-cfg")
 
     active.close()
-    assert (active._sim, active._cfg, active._sim_time) == (None, "active-cfg", 0.0)
+    assert (active._sim, active._cfg) == (None, "active-cfg")
 
 
 def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
@@ -166,7 +166,6 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
     manager = _TestManager(None)
     events = []
     manager._sim = SimpleNamespace(backend_manager=manager)
-    manager._sim_time = 1.0
     manager.views["/World/Robot"] = object()
 
     manager.register_callback(
@@ -211,7 +210,6 @@ def test_close_runs_all_live_stop_listeners_and_aggregates_failures():
     assert events == ["first", "failed", "last"]
     assert manager._callbacks == {}
     assert manager._sim is None
-    assert manager._sim_time == 0.0
     assert manager.views == {}
 
 

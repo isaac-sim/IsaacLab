@@ -44,7 +44,7 @@ def test_training_request_builds_complete_cli() -> None:
         success_threshold=0.8,
         success_window=5,
         measure_synchronized_step_breakdown=True,
-        presets=("newton_mjwarp", "newton_renderer"),
+        presets=("newton_mjwarp", "newton_warp"),
         backend_args=("--resume",),
         hydra_args=("env.scene.num_envs=32",),
         output=BenchmarkOutputConfig(path=Path("/tmp/results"), formatters=("schema", "summary")),
@@ -100,7 +100,7 @@ def test_training_request_builds_complete_cli() -> None:
         "3.0",
         "--kit_args=--ext-folder=/tmp/extensions",
         "--resume",
-        "presets=newton_mjwarp,newton_renderer",
+        "presets=newton_mjwarp,newton_warp",
         "env.scene.num_envs=32",
     ]
 
@@ -156,6 +156,8 @@ def test_play_backend_configures_video_before_environment_creation(
 
     entrypoint = importlib.import_module(dispatch._workflow_module("play", "rsl_rl"))
     monkeypatch.setattr(entrypoint.common, "resolve_play_checkpoint", lambda *args: "/tmp/checkpoint")
+    monkeypatch.setattr(entrypoint.common, "check_video_extra_installed", lambda: None)  # moviepy is optional
+    monkeypatch.setattr(entrypoint.common, "check_video_extra_installed", lambda: None)  # moviepy is optional
 
     import isaaclab.app as app
 

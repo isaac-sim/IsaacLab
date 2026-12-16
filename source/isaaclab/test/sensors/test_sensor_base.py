@@ -3,10 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -22,7 +18,10 @@ from isaaclab.sensors import SensorBase, SensorBaseCfg
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @dataclass
@@ -124,8 +123,7 @@ def create_dummy_sensor(request, device):
 
     # Simulation time-step
     dt = 0.01
-    # Load kit helper
-    sim_cfg = sim_utils.SimulationCfg(device=device, dt=dt)
+    sim_cfg = sim_utils.SimulationCfg(device=device, dt=dt, physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)
 
     # create sensor

@@ -65,6 +65,12 @@ def test_multi_mesh_tracks_multiple_body_types(device):
             ray_alignment="world",
         )
 
+        fixed_scanner = scanner.replace(
+            prim_path="{ENV_REGEX_NS}",
+            offset=MultiMeshRayCasterCfg.OffsetCfg(pos=(-0.75, 0.0, 2.0)),
+            pattern_cfg=patterns.GridPatternCfg(resolution=1.0, size=(0.0, 0.0)),
+        )
+
     cfg = sim_utils.SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0.0, 0.0, 0.0))
     with sim_utils.build_simulation_context(sim_cfg=cfg) as sim:
         scene = instantiate(
@@ -90,6 +96,11 @@ def test_multi_mesh_tracks_multiple_body_types(device):
         )
         torch.testing.assert_close(
             sensor.data.quat_w.torch, torch.tensor([[0.0, 0.0, 1.0, 0.0]], device=sim.device).expand(16, -1)
+        )
+        fixed = scene["fixed_scanner"]
+        torch.testing.assert_close(fixed.data.pos_w.torch, scene.env_origins)
+        torch.testing.assert_close(
+            fixed.data.ray_hits_w.torch[:, 0], scene.env_origins + torch.tensor([-0.75, 0.0, 0.25], device=sim.device)
         )
         expected = torch.tensor([[[-0.75, 0.0, 0.25], [0.75, 0.0, 0.75]]], device=sim.device)
         expected = expected + scene.env_origins[:, None, :]

@@ -80,6 +80,9 @@ class DirectMARLEnvCfg:
         wrappers to determine what type of done signal to send to the corresponding learning agent.
     """
 
+    num_rerenders_on_reset: int = 0
+    """Number of RTX renders after reset state is forwarded, before observations. Defaults to zero."""
+
     compute_final_obs: bool = False
     """Whether to capture the per-agent terminal observation before a Same-Step autoreset and expose it.
 

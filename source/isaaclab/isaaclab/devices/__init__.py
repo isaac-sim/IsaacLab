@@ -7,7 +7,7 @@
 
 Currently, the following categories of devices are supported:
 
-* **OpenXR**: Uses hand tracking of index/thumb tip avg to drive the target pose. Gripping is done with pinching.
+* **Standalone teleoperation**: Keyboard, gamepad, SpaceMouse, and XR inputs through :mod:`isaaclab_teleop`.
 * **Haply**: Haptic device (Inverse3 + VerseGrip) with position, orientation tracking and force feedback.
 
 All device interfaces inherit from the :class:`DeviceBase` class, which provides a

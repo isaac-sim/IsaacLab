@@ -3,16 +3,12 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# note: need to enable cameras to be able to make replicator core available
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(enable_cameras=True)
-
 import pytest
 
-from pxr import Sdf, UsdPhysics
+from pxr import Sdf, Usd, UsdPhysics
 
 import isaaclab.sim as sim_utils
+from isaaclab.sim.utils import queries
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 
 pytestmark = pytest.mark.integration
@@ -138,6 +134,22 @@ def test_find_matching_prims_includes_inactive_and_undefined_prims():
     matches = sim_utils.find_matching_prims(r"/World/(Inactive|Undefined)")
 
     assert [prim.GetPath().pathString for prim in matches] == ["/World/Inactive", "/World/Undefined"]
+
+
+def test_resolve_prim_path_mapping_uses_selected_stage():
+    """Mapping returns eager root triples from the explicit stage or the current stage, without a clone plan."""
+    current_prim = sim_utils.get_current_stage().DefinePrim("/Source/Mount/Child", "Xform")
+    other_stage = Usd.Stage.CreateInMemory()
+    other_prim = other_stage.DefinePrim("/Source/Geometry/link/Mount/Child", "Xform")
+    source, destination = "/Source/(Geometry/.*/)?Mount", "/Target/env_{}/(Geometry/.*/)?Mount_1"
+
+    assert queries.resolve_prim_path_mapping(source, destination, suffix_regex="/Child") == [
+        (current_prim, "/Source/Mount", "/Target/env_{}/Mount_1")
+    ]
+    assert queries.resolve_prim_path_mapping(source, destination, other_stage, suffix_regex="/Child") == [
+        (other_prim, "/Source/Geometry/link/Mount", "/Target/env_{}/Geometry/link/Mount_1")
+    ]
+    assert queries.resolve_prim_path_mapping(source, destination, suffix_regex="/Missing") == []
 
 
 def test_get_all_matching_child_prims():

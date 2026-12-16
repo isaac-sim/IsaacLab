@@ -6,8 +6,9 @@
 from __future__ import annotations
 
 import logging
+import zlib
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import torch
@@ -21,7 +22,7 @@ from ...terrains.trimesh.utils import make_plane
 from ...utils import math as math_utils
 from ...utils.mesh import convert_faces_to_triangles
 from ...utils.warp import ProxyArray, convert_to_warp_mesh
-from ...utils.warp.kernels import raycast_mesh_masked_kernel
+from ...utils.warp.kernels import initialize_rng_state, raycast_mesh_masked_kernel
 from ..sensor_base import SensorBase
 from . import kernels as ray_caster_kernels
 from .ray_caster_data import RayCasterData
@@ -75,8 +76,11 @@ class BaseRayCaster(SensorBase):
         super().__init__(cfg)
         self._data = RayCasterData()
         self._drift_sampled = False
-        self._ray_cast_drift_range_list: tuple[tuple[float, float], ...] | None = None
-        self._ray_cast_drift_ranges: torch.Tensor | None = None
+        # Drift random states, allocated and seeded when the rays initialize.
+        self._drift_rng_state: wp.array | None = None
+        # A drift stream per prim and offset, so ray casters on one prim at different offsets draw different drift,
+        # and the same sensor draws the same drift in every process.
+        self._drift_stream = zlib.crc32(f"{self.cfg.prim_path}|{self.cfg.offset.pos}|{self.cfg.offset.rot}".encode())
 
     def __str__(self) -> str:
         """Returns: A string containing information about the instance."""
@@ -123,26 +127,22 @@ class BaseRayCaster(SensorBase):
         self._drift_sampled |= sample_drift or sample_ray_cast_drift
         if not self._drift_sampled:
             return
-        # resample drift for every sensor and keep it only where selected, so the selection stays on the device
-        selected = wp.to_torch(reset_mask)[:, None]
-        if sample_drift:
-            drift = torch.empty(self._view_count, 3, device=self.device).uniform_(*self.cfg.drift_range)
-            torch.where(selected, drift, self.drift.torch, out=self.drift.torch)
-        else:
-            self.drift.torch.masked_fill_(selected, 0.0)
-        # resample the ray cast drift
-        if sample_ray_cast_drift:
-            # Upload the ranges to the device only when the configuration changes.
-            if ray_cast_range_list != self._ray_cast_drift_range_list:
-                self._ray_cast_drift_range_list = ray_cast_range_list
-                self._ray_cast_drift_ranges = torch.tensor(ray_cast_range_list, device=self.device)
-            ranges = self._ray_cast_drift_ranges
-            ray_cast_drift = math_utils.sample_uniform(
-                ranges[:, 0], ranges[:, 1], (self._view_count, 3), device=self.device
-            )
-            torch.where(selected, ray_cast_drift, self.ray_cast_drift.torch, out=self.ray_cast_drift.torch)
-        else:
-            self.ray_cast_drift.torch.masked_fill_(selected, 0.0)
+        # Resample in a kernel from per-environment random states with the ranges as launch arguments, so the
+        # reset neither synchronizes nor allocates and can be captured. A zero range draws zero, which clears
+        # drift that was sampled before it was disabled.
+        wp.launch(
+            ray_caster_kernels.resample_drift_masked_kernel,
+            dim=self._view_count,
+            inputs=[
+                reset_mask,
+                wp.vec2f(*self.cfg.drift_range),
+                wp.vec3f(*(low for low, _ in ray_cast_range_list)),
+                wp.vec3f(*(high for _, high in ray_cast_range_list)),
+                self._drift_rng_state,
+            ],
+            outputs=[self.drift.warp, self.ray_cast_drift.warp],
+            device=self._device,
+        )
 
     """
     Implementation.
@@ -152,9 +152,7 @@ class BaseRayCaster(SensorBase):
         super()._initialize_impl()
         self._scene_data_provider = self._sim.get_scene_data_provider()
         self._initialize_pose_tracking()
-        if not hasattr(self, "_view_count"):
-            view: Any = self._view
-            self._view_count = view.count
+        self._view_count = self._view.count
         if self._view_count != self._num_envs:
             raise RuntimeError(
                 f"{type(self).__name__} at '{self.cfg.prim_path}' found {self._view_count} instances in"
@@ -173,15 +171,17 @@ class BaseRayCaster(SensorBase):
         self._invalidate_buffers(self._ALL_ENV_MASK)
 
     def _initialize_pose_tracking(self) -> None:
-        """Initialize backend-specific sensor pose tracking.
-
-        Backend subclasses must set ``_view_count`` and provide transforms
-        through either ``_view.get_world_poses(indices=None)`` or an override of
-        :meth:`_get_view_transforms_wp`. They must also set ``_offset_pos_wp``
-        and ``_offset_quat_wp`` to the sensor-frame offset relative to the
-        tracked backend body/site.
-        """
-        raise NotImplementedError(f"{self.__class__.__name__} must initialize backend pose tracking.")
+        """Resolve the configured mount through the backend frame view."""
+        try:
+            self._view = sim_utils.FrameView(self.cfg.prim_path, device=self._device)
+        except (RuntimeError, ValueError) as error:
+            raise RuntimeError(
+                f"{type(self).__name__} could not resolve its mount '{self.cfg.prim_path}': {error}"
+                " Ray casters spawn no prim and require an existing mount frame: set prim_path to that frame"
+                " (a rigid body, a static prim or the environment root) and place the sensor with offset."
+            ) from error
+        self._offset_pos_wp = wp.zeros(self._view.count, dtype=wp.vec3f, device=self._device)
+        self._offset_quat_wp = wp.full(self._view.count, wp.quatf(0.0, 0.0, 0.0, 1.0), device=self._device)
 
     def _initialize_warp_meshes(self):
         # check number of mesh prims provided
@@ -246,9 +246,20 @@ class BaseRayCaster(SensorBase):
         self.ray_starts = ProxyArray(wp.from_torch(ray_starts_torch, dtype=wp.vec3f))
         self.ray_directions = ProxyArray(wp.from_torch(ray_directions_torch, dtype=wp.vec3f))
 
-        # Drift buffers are warp-first; reset uses explicit .torch views for sampling.
+        # Drift buffers are warp-first; reset resamples them in a Warp kernel.
         self.drift = ProxyArray(wp.zeros(self._view_count, dtype=wp.vec3f, device=self._device))
         self.ray_cast_drift = ProxyArray(wp.zeros(self._view_count, dtype=wp.vec3f, device=self._device))
+        # Per-environment random states for drift resampling, seeded once from the environment seed (which
+        # configure_seed stores as torch's initial seed; reading it draws nothing) mixed with the drift stream;
+        # resets only draw from them.
+        self._drift_rng_state = wp.empty(self._view_count, dtype=wp.uint32, device=self._device)
+        wp.launch(
+            initialize_rng_state,
+            dim=self._view_count,
+            inputs=[(torch.initial_seed() ^ self._drift_stream) & 0x7FFFFFFF],
+            outputs=[self._drift_rng_state],
+            device=self._device,
+        )
 
         # World-frame ray buffers
         self._ray_starts_w = wp.empty((self._view_count, self.num_rays), dtype=wp.vec3f, device=self._device)
@@ -273,11 +284,7 @@ class BaseRayCaster(SensorBase):
             ``(tx, ty, tz, qx, qy, qz, qw)`` per element, matching the quaternion
             convention returned by the backend pose tracker.
         """
-        pos_w, quat_w = self._view.get_world_poses()
-        pos_torch = pos_w.torch.reshape(-1, 3)
-        quat_torch = quat_w.torch.reshape(-1, 4)
-        poses = torch.cat([pos_torch, quat_torch], dim=-1).contiguous()
-        return wp.from_torch(poses).view(wp.transformf)
+        return self._view.get_world_transforms().warp
 
     def _update_ray_infos(self, env_mask: wp.array):
         """Updates sensor poses and ray world-frame buffers via a single warp kernel."""

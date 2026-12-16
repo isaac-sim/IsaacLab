@@ -13,8 +13,8 @@ the control pipeline must be handed the same outbound queue that
 :meth:`send_client_message` enqueues into, since that queue is the only path
 host-originated messages take to the wire.
 
-No Omniverse/Isaac Sim stack is required: the lifecycle is constructed with
-``use_kit_xr_bridge=False`` so it never touches Kit, and no session is created.
+No Omniverse/Isaac Sim stack is required: the lifecycle never touches Kit, and no
+session is created.
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ def _make_lifecycle(teleop, control_channel_uuid: bytes | None = _UNSET):
         pipeline_builder=lambda: MagicMock(),
         control_channel_uuid=control_channel_uuid,
     )
-    return teleop.TeleopSessionLifecycle(cfg, cloudxr_env_file=None, use_kit_xr_bridge=False)
+    return teleop.TeleopSessionLifecycle(cfg, cloudxr_env_file=None)
 
 
 class TestConstructionWithoutAKitApp:
@@ -125,8 +125,8 @@ class TestConstructionWithoutAKitApp:
         assert lifecycle is not None
 
     def test_subscribes_when_a_dispatcher_exists(self, teleop, monkeypatch):
-        # The happy path must keep working: a real Kit app still gets the
-        # pre-shutdown observer that tears the session down before XRCore.
+        # The happy path must keep working: an app with an event dispatcher
+        # still gets the pre-shutdown observer that tears the session down.
         dispatcher = MagicMock()
         self._fake_kit_modules(monkeypatch, dispatcher=dispatcher)
 

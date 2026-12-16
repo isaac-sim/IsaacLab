@@ -99,7 +99,12 @@ class PinkIKController:
                 )
             else:
                 urdf_path = retrieve_file_path(cfg.urdf_path) if cfg.urdf_path else cfg.urdf_path
-                mesh_path = retrieve_file_path(cfg.mesh_path) if cfg.mesh_path else cfg.mesh_path
+                # retrieve_file_path raises FileNotFoundError for a local directory, so pass that to Pinocchio as is.
+                mesh_path = (
+                    retrieve_file_path(cfg.mesh_path)
+                    if cfg.mesh_path and not os.path.isdir(cfg.mesh_path)
+                    else cfg.mesh_path
+                )
 
             if urdf_path is None:
                 raise ValueError("Either urdf_path or usd_path must be provided in the controller configuration")
@@ -256,10 +261,6 @@ class PinkIKController:
                     f"\nError: {error}"
                 )
 
-            if self.cfg.xr_enabled:
-                from ...ui.xr_widgets import XRVisualization
-
-                XRVisualization.push_event("ik_error", {"error": error})
             return torch.tensor(curr_controlled_joint_pos, device=self.device, dtype=torch.float32)
 
         # Solve IK using Pink's solver

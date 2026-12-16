@@ -55,6 +55,7 @@ def sim():
         dt=1.0 / 200.0,
         physics=NewtonCfg(
             solver_cfg=MJWarpSolverCfg(),
+            deterministic_mode="run_to_run",
             num_substeps=1,
         ),
     )

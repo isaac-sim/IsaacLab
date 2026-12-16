@@ -24,8 +24,7 @@ after 50 warm-up steps and prints a summary:
        --warmup_steps 50 \
        --num_steps 1000 \
        --benchmark_formatter summary \
-       --output_path ./benchmark_results \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results
 
 Choose a workflow
 -----------------

@@ -31,21 +31,27 @@ _ENV_CFG_CLASSES = [
 @pytest.mark.parametrize("cfg_cls", _ENV_CFG_CLASSES)
 def test_newton_renderer_rejects_simple_shading(cfg_cls):
     """The Newton Warp renderer cannot shade, so this combination must not resolve."""
-    cfg = resolve_presets(cfg_cls(), {"newton_renderer", "simple_shading_full_mdl"})
+    cfg = resolve_presets(cfg_cls(), {"newton_warp", "simple_shading_full_mdl"})
     with pytest.raises(ValueError, match="simple_shading_full_mdl"):
         validate(cfg)
 
 
-@pytest.mark.parametrize("cfg_cls", _ENV_CFG_CLASSES)
-@pytest.mark.parametrize("renderer_preset", ["isaacsim_rtx", "ovrtx"])
-def test_rtx_renderers_accept_simple_shading(cfg_cls, renderer_preset):
-    """The RTX backends render every data type and must stay unaffected by the guard."""
-    cfg = resolve_presets(cfg_cls(), {renderer_preset, "simple_shading_full_mdl"})
-    validate(cfg)  # must not raise
+@pytest.mark.parametrize(
+    ("cfg_cls", "renderer_preset", "data_type"),
+    [
+        (CartpoleDirectCameraEnvCfg, "ovrtx", "simple_shading_diffuse_mdl"),
+        (CartpoleManagerCameraEnvCfg, "ovrtx", "simple_shading_full_mdl"),
+    ],
+)
+def test_rtx_renderers_accept_simple_shading(cfg_cls, renderer_preset, data_type):
+    """Simple-shading selectors retain their requested outputs with OVRTX."""
+    cfg = resolve_presets(cfg_cls(), {renderer_preset, data_type})
+    validate(cfg)
+    assert cfg.scene.tiled_camera.data_types == [data_type]
 
 
 @pytest.mark.parametrize("cfg_cls", _ENV_CFG_CLASSES)
 def test_newton_renderer_accepts_supported_data_types(cfg_cls):
     """The guard must not reject data types the Newton Warp renderer does publish."""
-    cfg = resolve_presets(cfg_cls(), {"newton_renderer", "rgb"})
+    cfg = resolve_presets(cfg_cls(), {"newton_warp", "rgb"})
     validate(cfg)  # must not raise

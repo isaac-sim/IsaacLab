@@ -23,14 +23,16 @@
 import argparse
 import logging
 import os
-import re
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from prettytable import PrettyTable
+from pytest import ExitCode
 
 # Local imports
 from test_settings import DEFAULT_TIMEOUT, ISAACLAB_PATH, PER_TEST_TIMEOUTS, TESTS_TO_SKIP
@@ -42,7 +44,7 @@ def parse_args() -> argparse.Namespace:
     # add arguments
     parser.add_argument(
         "--skip_tests",
-        default="",
+        default=[],
         help="Space separated list of tests to skip in addition to TESTS_TO_SKIP in test_settings.py.",
         type=str,
         nargs="*",
@@ -142,19 +144,21 @@ def test_all(
         logging.info("\n" + "-" * 60 + "\n")
         logging.info(f"[INFO] Running '{test_path}'\n")
         try:
-            completed_process = subprocess.run(
-                [sys.executable, test_path], check=True, capture_output=True, timeout=test_timeouts[test_path]
-            )
+            with TemporaryDirectory() as report_dir:
+                report = Path(report_dir) / "results.xml"
+                completed_process = subprocess.run(
+                    [sys.executable, "-m", "pytest", test_path, f"--junitxml={report}"],
+                    capture_output=True,
+                    timeout=test_timeouts[test_path],
+                )
+                result = "PASSED" if completed_process.returncode == ExitCode.OK else "FAILED"
+                if completed_process.returncode in (ExitCode.OK, ExitCode.NO_TESTS_COLLECTED) and report.is_file():
+                    cases = ET.parse(report).findall(".//testcase")
+                    if cases and all(case.find("skipped") is not None for case in cases):
+                        result = "SKIPPED"
         except subprocess.TimeoutExpired as e:
             logging.error(f"Timeout occurred: {e}")
             result = "TIMEDOUT"
-            stdout = e.stdout
-            stderr = e.stderr
-        except subprocess.CalledProcessError as e:
-            # When check=True is passed to subprocess.run() above, CalledProcessError is raised if the process returns a
-            # non-zero exit code. The caveat is returncode is not correctly updated in this case, so we simply
-            # catch the exception and set this test as FAILED
-            result = "FAILED"
             stdout = e.stdout
             stderr = e.stderr
         except Exception as e:
@@ -163,7 +167,6 @@ def test_all(
             stdout = None
             stderr = None
         else:
-            result = "COMPLETED"
             stdout = completed_process.stdout
             stderr = completed_process.stderr
 
@@ -173,14 +176,6 @@ def test_all(
         # Decode stdout and stderr
         stdout = stdout.decode("utf-8") if stdout is not None else ""
         stderr = stderr.decode("utf-8") if stderr is not None else ""
-
-        if result == "COMPLETED":
-            # Check for success message in the output
-            success_pattern = r"Ran \d+ tests? in [\d.]+s\s+OK"
-            if re.search(success_pattern, stdout) or re.search(success_pattern, stderr):
-                result = "PASSED"
-            else:
-                result = "FAILED"
 
         # Write to log file
         logging.info(stdout)
@@ -196,7 +191,7 @@ def test_all(
     num_passing = len([test_path for test_path in test_paths if results[test_path]["result"] == "PASSED"])
     num_failing = len([test_path for test_path in test_paths if results[test_path]["result"] == "FAILED"])
     num_timing_out = len([test_path for test_path in test_paths if results[test_path]["result"] == "TIMEDOUT"])
-    num_skipped = len(skipped_test_paths)
+    num_skipped = len(skipped_test_paths) + sum(result["result"] == "SKIPPED" for result in results.values())
 
     if num_tests == 0:
         passing_percentage = 100
@@ -275,7 +270,8 @@ def extract_tests_and_timeouts(
     """
 
     # Discover all tests under current directory
-    all_test_paths = [str(path) for path in Path(test_dir).resolve().rglob("*test_*.py")]
+    root = Path(test_dir).resolve()
+    all_test_paths = [str(path) for path in root.rglob("test_*.py") if "install_ci" not in path.relative_to(root).parts]
     skipped_test_paths = []
     test_paths = []
     # Check that all tests to skip are actually in the tests
@@ -285,6 +281,8 @@ def extract_tests_and_timeouts(
                 break
         else:
             raise ValueError(f"Test to skip '{test_to_skip}' not found in tests.")
+
+    tests_to_skip = [*TESTS_TO_SKIP, *tests_to_skip]
 
     # Filter tests by extension
     if extension is not None:
@@ -329,63 +327,14 @@ def extract_tests_and_timeouts(
     return all_test_paths, test_paths, skipped_test_paths, test_timeouts
 
 
-def warm_start_app():
-    """Warm start the app to compile shaders before running the tests."""
-
-    print("[INFO] Warm starting the simulation app before running tests.")
-    before = time.time()
-    # headless experience
-    warm_start_output = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "from isaaclab.test.utils import launch_test_simulation; launch_test_simulation()",
-        ],
-        capture_output=True,
-    )
-    if len(warm_start_output.stderr) > 0:
-        if "omni::fabric::IStageReaderWriter" not in str(warm_start_output.stderr) and "scaling_governor" not in str(
-            warm_start_output.stderr
-        ):
-            logging.error(f"Error warm starting the app: {str(warm_start_output.stderr)}")
-            exit(1)
-
-    # headless experience with rendering
-    warm_start_rendering_output = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            ("from isaaclab.test.utils import launch_test_simulation; launch_test_simulation(enable_cameras=True)"),
-        ],
-        capture_output=True,
-    )
-    if len(warm_start_rendering_output.stderr) > 0:
-        if "omni::fabric::IStageReaderWriter" not in str(
-            warm_start_rendering_output.stderr
-        ) and "scaling_governor" not in str(warm_start_output.stderr):
-            logging.error(f"Error warm starting the app with rendering: {str(warm_start_rendering_output.stderr)}")
-            exit(1)
-
-    after = time.time()
-    time_elapsed = after - before
-    print(f"[INFO] Warm start completed successfully in {time_elapsed:.2f} s")
-
-
 if __name__ == "__main__":
     # parse command line arguments
     args = parse_args()
 
-    # warm start the app
-    warm_start_app()
-
-    # add tests to skip to the list of tests to skip
-    tests_to_skip = TESTS_TO_SKIP
-    tests_to_skip += args.skip_tests
-
     # run all tests
     test_success = test_all(
         test_dir=args.test_dir,
-        tests_to_skip=tests_to_skip,
+        tests_to_skip=args.skip_tests,
         log_path=args.log_path,
         timeout=args.timeout,
         per_test_timeouts=PER_TEST_TIMEOUTS,

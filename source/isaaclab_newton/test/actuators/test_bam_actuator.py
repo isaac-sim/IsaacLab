@@ -10,7 +10,7 @@ test-supplied joint state and external load.
 """
 
 import sys
-from dataclasses import MISSING, fields
+from dataclasses import fields
 from types import SimpleNamespace
 
 import numpy as np
@@ -70,17 +70,9 @@ def make_cfg(goldens: dict[str, np.ndarray], **overrides) -> BamActuatorCfg:
     return BamActuatorCfg(**{"joint_names_expr": [".*"], "motor": motor, "vin": VIN, "kp_fw": KP_FW, **overrides})
 
 
-def make_stage(servo_usd: str, cfg: BamActuatorCfg | None = None) -> Usd.Stage:
-    """Open a fresh fixture layer, optionally authoring its actuators from *cfg*."""
-    stage = Usd.Stage.Open(Sdf.Layer.OpenAsAnonymous(servo_usd))
-    if cfg is not None:
-        author_actuator_prims(stage, "/Robot", {"servo": cfg})
-    return stage
-
-
 def make_actuator(servo_usd: str, num_envs: int, device: str, **drive_overrides: float | int) -> SimpleNamespace:
     """Build the fixture's BAM actuator with flat joint-state buffers the test writes into."""
-    stage = make_stage(servo_usd)
+    stage = Usd.Stage.Open(Sdf.Layer.OpenAsAnonymous(servo_usd))
     for joint_name in JOINT_NAMES:
         prim = stage.GetPrimAtPath(f"/Robot/servo_{joint_name}_actuator")
         for name, value in drive_overrides.items():
@@ -95,11 +87,11 @@ def make_actuator(servo_usd: str, num_envs: int, device: str, **drive_overrides:
     )
     (actuator,) = adapter.actuators
     # The adapter creates drive states, so rebuild it once the stride is set, as the articulation path does.
-    actuator.drive.env_dof_stride = len(JOINT_NAMES)
+    actuator.control.env_dof_stride = len(JOINT_NAMES)
     adapter = NewtonActuatorAdapter(
         actuators=[actuator], num_envs=num_envs, num_joints=len(JOINT_NAMES), dof_offset=0, device=device
     )
-    actuator.drive.external_torque = wp.zeros(actuator.num_actuators, dtype=wp.float32, device=device)
+    actuator.control.external_torque = wp.zeros(actuator.num_actuators, dtype=wp.float32, device=device)
 
     shape = (num_envs, len(JOINT_NAMES))
     state = PhysxActuatorWrapper.create(*shape, device)
@@ -116,7 +108,7 @@ def make_actuator(servo_usd: str, num_envs: int, device: str, **drive_overrides:
     return SimpleNamespace(
         adapter=adapter,
         actuator=actuator,
-        drive=actuator.drive,
+        drive=actuator.control,
         state=state,
         control=control,
         joint_pos=joint_pos,
@@ -152,14 +144,24 @@ def test_bam_requires_the_newton_backend(monkeypatch, goldens):
         define_actuator_properties("/Robot", {"servo": make_cfg(goldens)})
 
 
+def make_bare_stage(servo_usd: str) -> Usd.Stage:
+    """Open the fixture without its BAM actuator prims, so authoring defines new ones."""
+    stage = Usd.Stage.Open(Sdf.Layer.OpenAsAnonymous(servo_usd))
+    for name in JOINT_NAMES:
+        stage.RemovePrim(f"/Robot/servo_{name}_actuator")
+    return stage
+
+
 def test_authoring_rejects_incomplete_or_unsupported_settings(goldens, servo_usd):
-    """Authored USD values cannot fill a missing setting, and an unsupported model would author another friction law."""
-    with pytest.raises(TypeError, match="kp_fw"):
-        author_actuator_prims(make_stage(servo_usd), "/Robot", {"servo": make_cfg(goldens, kp_fw=MISSING)})
+    """A new actuator needs the complete fit, and an unsupported model would author another friction law."""
+    cfg = make_cfg(goldens)
+    cfg.motor.max_current = None
+    with pytest.raises(ValueError, match="does not set 'motor.max_current'"):
+        author_actuator_prims(make_bare_stage(servo_usd), "/Robot", {"servo": cfg})
     cfg = make_cfg(goldens)
     cfg.motor.model = "m3"
-    with pytest.raises(ValueError, match="model"):
-        author_actuator_prims(make_stage(servo_usd), "/Robot", {"servo": cfg})
+    with pytest.raises(ValueError, match="Unsupported BAM model"):
+        author_actuator_prims(make_bare_stage(servo_usd), "/Robot", {"servo": cfg})
 
 
 @pytest.mark.parametrize(
@@ -187,7 +189,10 @@ def test_authored_prim_resolves_to_the_bam_drive(goldens, servo_usd, model, flag
         delay_update_period=4,
     )
     cfg.motor.model = model
-    stage = make_stage(servo_usd, cfg)
+    # Unset fields take their documented defaults on a new actuator.
+    cfg.motor.max_pwm = cfg.motor.alpha = None
+    stage = make_bare_stage(servo_usd)
+    author_actuator_prims(stage, "/Robot", {"servo": cfg})
 
     voltage = max(voltage_range) if voltage_range is not None else VIN
     expected_limit = limit if limit is not None else voltage * cfg.motor.kt / cfg.motor.resistance
@@ -198,12 +203,12 @@ def test_authored_prim_resolves_to_the_bam_drive(goldens, servo_usd, model, flag
     }
     assert len(parsed) == len(JOINT_NAMES)
     for path, entry in parsed.items():
-        assert entry.drive_class is DriveBam
+        assert entry.control_class is DriveBam
         assert entry.component_specs == [], "the BAM delay and clamp are drive-internal, not components"
         # The unregistered token is dropped from the composed schemas, so read the authored opinion.
         spec = stage.GetRootLayer().GetPrimAtPath(path)
         assert list(spec.GetInfo("apiSchemas").GetAppliedItems()) == [BAM_DRIVE_API]
-        resolved = DriveBam.resolve_arguments(dict(entry.drive_kwargs))
+        resolved = DriveBam.resolve_arguments(dict(entry.control_kwargs))
         assert resolved["max_effort"] == pytest.approx(expected_limit)
         assert resolved["kp_fw"] == pytest.approx(KP_FW)
         assert resolved["vin"] == pytest.approx(VIN)
@@ -214,45 +219,57 @@ def test_authored_prim_resolves_to_the_bam_drive(goldens, servo_usd, model, flag
         assert resolved["delay_hold_prob"] == pytest.approx(0.25)
         assert resolved["delay_update_period"] == 4
         assert (resolved["stribeck"], resolved["load_dependent"], resolved["quadratic"]) == flags
+        assert (resolved["max_pwm"], resolved["alpha"]) == (1.0, 1.0)
 
 
-def test_configuration_replaces_existing_usd_values(tmp_path, goldens, servo_usd):
-    """A serialized asset's fit and joint friction seed are replaced, including runtime parameter values."""
-    # An int literal must not leave an int-typed attribute that truncates the replacement value.
-    cfg = make_cfg(goldens, kp_fw=200)
-    # Constraint allocation needs a positive seed even for a fit with zero Coulomb friction.
-    cfg.motor.friction_base = 0.0
-    stage = make_stage(servo_usd)
-    for name in JOINT_NAMES:
-        stage.RemovePrim(f"/Robot/servo_{name}_actuator")
-    author_actuator_prims(stage, "/Robot", {"servo": cfg})
-    seeds = []
+def test_configuration_overrides_only_the_values_it_sets(tmp_path, servo_usd, caplog):
+    """A partial configuration keeps the asset's fit and runtime values and overrides only what it sets."""
+    asset = Usd.Stage.Open(Sdf.Layer.OpenAsAnonymous(servo_usd))
     for index, name in enumerate(JOINT_NAMES):
-        prim = stage.GetPrimAtPath(f"/Robot/servo_{name}_actuator")
+        prim = asset.GetPrimAtPath(f"/Robot/servo_{name}_actuator")
+        # Integer-typed asset attributes must still accept fractional configuration overrides.
+        prim.RemoveProperty("newton:kpFw")
+        prim.CreateAttribute("newton:kpFw", Sdf.ValueTypeNames.Int).Set(200)
         prim.GetAttribute("newton:kt").Set(0.3 + index * 0.1)
         prim.GetAttribute("newton:frictionScale").Set(2.0)
-        friction = stage.GetPrimAtPath(f"/Robot/{name}").GetAttribute("newton:friction")
-        assert friction.Get() > 0.0
-        seeds.append(friction.Get())
-        friction.Set(2.0 * friction.Get())
+        prim.CreateAttribute("newton:hasBacklash", Sdf.ValueTypeNames.Int).Set(1)
+        # Removing this clamp must keep maxEffort, which the BAM drive also owns.
+        prim.AddAppliedSchema("NewtonMaxEffortClampingAPI")
+        # A sparse asset leaves the current limit to the drive's default; the config need not restate it.
+        prim.RemoveProperty("newton:maxCurrent")
+        asset.GetPrimAtPath(f"/Robot/{name}").GetAttribute("newton:friction").Set(0.0)
     path = tmp_path / "robot.usda"
-    stage.Export(str(path))
+    asset.Export(str(path))
+    asset_layer = Sdf.Layer.FindOrOpen(str(path))
+    asset_opinions = asset_layer.ExportToString()
     stage = Usd.Stage.CreateInMemory()
     stage.GetRootLayer().subLayerPaths.append(str(path))
-    cfg.kp_fw = 123.5
+    # Cover an existing edit-target opinion as well as one inherited from the asset layer.
+    stage.GetPrimAtPath(f"/Robot/servo_{JOINT_NAMES[0]}_actuator").GetAttribute("newton:kpFw").Set(201)
+    cfg = BamActuatorCfg(joint_names_expr=[".*"], kp_fw=123.5)
     cfg.motor.friction_base = 0.012
-    author_actuator_prims(stage, "/Robot", {"servo": cfg})
+    # Part of the stall torque inputs: the asset's torque limit stays, with a warning.
+    cfg.vin_range = (6.5, 8.2)
+    with caplog.at_level("WARNING"):
+        author_actuator_prims(stage, "/Robot", {"servo": cfg})
+    assert "actuator_effort_limit" in caplog.text
+    assert asset_layer.ExportToString() == asset_opinions
 
-    parsed = [entry for prim in Usd.PrimRange(stage.GetPrimAtPath("/Robot")) if (entry := parse_actuator_prim(prim))]
-    assert len(parsed) == len(JOINT_NAMES)
-    for entry in parsed:
-        resolved = DriveBam.resolve_arguments(dict(entry.drive_kwargs))
-        assert resolved["kt"] == pytest.approx(goldens["attr_kt"].item())
+    for index, name in enumerate(JOINT_NAMES):
+        entry = parse_actuator_prim(stage.GetPrimAtPath(f"/Robot/servo_{name}_actuator"))
+        resolved = DriveBam.resolve_arguments(dict(entry.control_kwargs))
+        assert resolved["kt"] == pytest.approx(0.3 + index * 0.1)
         assert resolved["kp_fw"] == pytest.approx(123.5)
         assert resolved["friction_base"] == pytest.approx(0.012)
-        assert resolved["friction_scale"] == 1.0
-    for name, seed in zip(JOINT_NAMES, seeds, strict=True):
-        assert stage.GetPrimAtPath(f"/Robot/{name}").GetAttribute("newton:friction").Get() == seed
+        assert resolved["friction_scale"] == pytest.approx(2.0)
+        assert resolved["vin"] == pytest.approx(VIN)
+        assert resolved["max_current"] == 0.0
+        assert resolved["max_effort"] == pytest.approx(0.963401595)
+        # The unset friction model and backlash template keep the asset's m6 and backlash flags.
+        assert (resolved["stribeck"], resolved["load_dependent"], resolved["quadratic"]) == (1, 1, 1)
+        assert resolved["has_backlash"] == 1
+        # Constraint allocation needs a positive friction seed; BAM overwrites it before each solve.
+        assert stage.GetPrimAtPath(f"/Robot/{name}").GetAttribute("newton:friction").Get() > 0.0
 
 
 """
@@ -266,7 +283,7 @@ def test_drive_matches_upstream_motor_and_friction_goldens(goldens, servo_usd, d
     bam = make_actuator(servo_usd, num_envs=len(goldens["q"]) // 2, device=device)
     # The previous applied torque is an independent golden input, not recomputed by the port.
     state_in, state_out = bam.actuator.state(), bam.actuator.state()
-    state_in.drive_state.prev_applied_torque.assign(goldens["prev_tau"].astype(np.float32))
+    state_in.control_state.prev_applied_torque.assign(goldens["prev_tau"].astype(np.float32))
     bam.drive.external_torque.assign(goldens["ext_tau"].astype(np.float32))
     for array, key in ((bam.joint_pos, "q"), (bam.joint_vel, "dq"), (bam.target_pos, "q_target")):
         array.assign(goldens[key].astype(np.float32).reshape(-1, 2))
@@ -325,7 +342,7 @@ def test_delay_matches_recorded_mjlab_sequence(goldens, servo_usd, device):
                 mask = wp.array(np.repeat(goldens["delay_resets"][index], shape[1]), dtype=wp.bool, device=device)
                 state_in.reset(mask)
                 state_out.reset(mask)
-            state_in.drive_state.delay_lag.assign(np.repeat(goldens["delay_lags"][index], shape[1]).astype(np.int32))
+            state_in.control_state.delay_lag.assign(np.repeat(goldens["delay_lags"][index], shape[1]).astype(np.int32))
             bam.target_pos.assign(command.astype(np.float32))
             bam.control.joint_f_2d.zero_()
             bam.actuator.step(bam.state, bam.control, state_in, state_out, dt=DT)

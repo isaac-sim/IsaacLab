@@ -135,7 +135,7 @@ def resolve_paths(
 
 
 def create_new_stage() -> Usd.Stage:
-    """Create a new in-memory USD stage.
+    """Create a new in-memory, Z-up USD stage in metres and kilograms.
 
     Creates a new stage using pure USD (``Usd.Stage.CreateInMemory()``).
 
@@ -154,9 +154,12 @@ def create_new_stage() -> Usd.Stage:
                        sessionLayer=Sdf.Find('anon:0x7fba6c01c5c0:World7-session.usda'),
                        pathResolverContext=<invalid repr>)
     """
-    from pxr import Usd, UsdUtils  # noqa: PLC0415
+    from pxr import Usd, UsdGeom, UsdPhysics, UsdUtils  # noqa: PLC0415
 
     stage: Usd.Stage = Usd.Stage.CreateInMemory()
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    UsdPhysics.SetStageKilogramsPerUnit(stage, 1.0)
     _context.stage = stage
     UsdUtils.StageCache.Get().Insert(stage)
     return stage

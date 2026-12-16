@@ -62,7 +62,7 @@ def test_teleop_workflow_help_exposes_task_preset_selectors(source_checkout_root
 @pytest.mark.parametrize(("command", "script_parts"), TELEOP_WORKFLOWS.items())
 def test_teleop_dispatches_to_its_workflow(source_checkout_root: Path, command, script_parts, monkeypatch):
     """``isaaclab teleop`` runs each workflow's entrypoint in process with the remaining arguments."""
-    args = [command, "--task", "IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "--xr"]
+    args = [command, "--task", "IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "--ovxr"]
     module_name, entrypoint = TELEOP_ENTRYPOINTS[command]
     workflow = mock.Mock(return_value=0)
     monkeypatch.setattr(importlib.import_module(module_name), entrypoint, workflow)
@@ -95,15 +95,15 @@ def test_teleop_callback_preserves_selector_aliases(source_checkout_root: Path, 
     script = source_checkout_root.joinpath(*script_parts)
     monkeypatch.setattr(sys, "argv", [
         str(script), "--task", "Isaac-Cartpole-Direct", "--external_callback", "_teleop_callback.register",
-        "--callback_option", "42", "--viz", "newton_gl", "--physics=newton_mjwarp", "--renderer", "newton_renderer",
+        "--callback_option", "42", "--viz", "newton", "--physics=newton_mjwarp", "--renderer", "newton_warp",
         "env.sim.dt=0.01",
     ])  # fmt: skip
     args_cli = importlib.import_module(TELEOP_ENTRYPOINTS[command][0])._parse_args()
     assert args_cli.task == "Isaac-Cartpole-Direct"
     assert set(sys.argv[1:]) == {
-        "visualizer=newton_gl",
+        "visualizer=newton",
         "physics=newton_mjwarp",
-        "renderer=newton_renderer",
+        "renderer=newton_warp",
         "env.sim.dt=0.01",
     }
 

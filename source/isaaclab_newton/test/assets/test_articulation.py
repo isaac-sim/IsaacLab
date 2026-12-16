@@ -49,7 +49,7 @@ from isaaclab_newton.assets.articulation.articulation_data import ArticulationDa
 from isaaclab_newton.controllers.ik import NewtonIKPoseObjectiveCfg
 from isaaclab_newton.envs.mdp.actions.newton_ik_actions import NewtonInverseKinematicsAction
 from isaaclab_newton.envs.mdp.actions.newton_ik_actions_cfg import NewtonInverseKinematicsActionCfg
-from isaaclab_physx.sim.schemas import PhysxJointCfg
+from isaaclab_ov.sim.schemas import PhysxJointCfg
 from newton import JointTargetMode, JointType, ModelBuilder, ModelFlags, ShapeFlags
 from newton.selection import ArticulationView
 from newton.solvers import SolverMuJoCo
@@ -84,7 +84,7 @@ from isaaclab.test.utils.articulation_ordering import (
 )
 from isaaclab.utils import replace
 
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 _GRAVITY = (0.0, 0.0, -9.81)
 
@@ -435,7 +435,7 @@ def test_task_space_allocation_and_capture(device, first_property):
         control=control,
         solver=None,
         kinematics_dirty=False,
-        state_version=0,
+        timestamp=0,
         device=model.device,
         transforms_may_change_on_graph_replay=False,
     )
@@ -489,7 +489,7 @@ def test_world_hinged_root_has_no_base_dofs(device):
         control=control,
         solver=None,
         kinematics_dirty=False,
-        state_version=0,
+        timestamp=0,
         device=model.device,
         transforms_may_change_on_graph_replay=False,
     )
@@ -780,6 +780,35 @@ def test_hard_reset_recreates_ordered_state_and_actuators(device: str) -> None:
                 assert torch.isfinite(articulation.data.body_link_pose_w.torch).all()
                 assert torch.isfinite(articulation.data.joint_vel.torch).all()
                 assert not torch.equal(articulation.data.joint_pos.torch, position)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_fixed_tendon_mask_writer_reaches_solver_on_every_replay(device: str) -> None:
+    """Each replay of a captured fixed-tendon mask write updates the masked cells and the solver's copy of them.
+
+    The values are filled only after capture, so each replay must read them at launch time; the solver keeps its own
+    copy of the tendon properties, so a refresh queued only while capturing would leave it on the first replay's.
+    """
+    with build_simulation_context(sim_cfg=newton_sim_cfg(device, use_newton_actuators=False)) as sim:
+        articulation = spawn_assets({"tendon": _island_cfgs()["tendon"]})["tendon"]
+        sim.reset()
+        env_mask = wp.array([False, True], dtype=wp.bool, device=device)
+        tendon_mask = wp.array([False, True], dtype=wp.bool, device=device)
+        stiffness = torch.zeros(articulation.num_instances, articulation.num_fixed_tendons, device=device)
+        expected = articulation.data.fixed_tendon_stiffness.torch.clone()
+        with wp.ScopedCapture(device) as capture:
+            articulation.set_fixed_tendon_stiffness_mask(
+                stiffness=stiffness, fixed_tendon_mask=tendon_mask, env_mask=env_mask
+            )
+            articulation.write_fixed_tendon_properties_to_sim_mask(fixed_tendon_mask=tendon_mask, env_mask=env_mask)
+        solver_model = sim.backend_manager.backend.solver.mjw_model
+        for value in (12.0, 34.0):
+            stiffness.fill_(value)
+            wp.capture_launch(capture.graph)
+            sim.step()
+            expected[1, 1] = value
+            torch.testing.assert_close(articulation.data.fixed_tendon_stiffness.torch, expected)
+            np.testing.assert_allclose(solver_model.tendon_stiffness.numpy(), expected.cpu().numpy())
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -1100,7 +1129,7 @@ def test_articulation_joint_and_body_properties_round_trip(scene: _Scene, monkey
     torch.testing.assert_close(articulation.data.joint_friction_coeff.torch[:1], initial_friction[:1])
     torch.testing.assert_close(_model_attribute(articulation, "joint_friction")[env_ids][:, joint_ids], friction)
     torch.testing.assert_close(_model_attribute(articulation, "joint_friction")[:1], initial_friction[:1])
-    assert notifications == [ModelFlags.JOINT_DOF_PROPERTIES]
+    assert notifications == [ModelFlags.JOINT_DOF_FORCE_PROPERTIES]
 
     notifications.clear()
     initial_mass = articulation.data.body_mass.torch.clone()
@@ -1463,7 +1492,7 @@ def test_floating_articulation_root_and_wrench_response(scene: _Scene, monkeypat
 def test_branching_fixture_physx_ordering_reorders_newton_to_bfs(scene: _Scene) -> None:
     """Resolve the documented Newton ``joint_ordering="physx"`` sim-to-sim workflow on a branching asset.
 
-    Mirrors :func:`isaaclab_physx.test.assets.test_articulation.test_branching_fixture_resolves_distinct_conventions`
+    Mirrors :func:`isaaclab_isaacsim.test.assets.test_articulation.test_branching_fixture_resolves_distinct_conventions`
     with the backend roles swapped: here the live backend is Newton (depth-first, so its native view is
     the MJWarp order), and the request is ``physx``/``body_ordering="physx"``. Cross-backend discovery must
     resolve the breadth-first PhysX order and reorder the public joint/body axes to it. This is the headline

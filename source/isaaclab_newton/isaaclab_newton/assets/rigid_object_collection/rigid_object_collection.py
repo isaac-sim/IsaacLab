@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -22,6 +22,8 @@ import isaaclab.utils.string as string_utils
 from isaaclab.assets.rigid_object_collection.base_rigid_object_collection import BaseRigidObjectCollection
 from isaaclab.utils import clone, validate
 from isaaclab.utils.warp import ProxyArray, memory
+from isaaclab.utils.warp.index_kernel import IndexKernelDispatcher
+from isaaclab.utils.warp.memory import resolve_ids
 from isaaclab.utils.wrench_composer import WrenchComposer
 
 from isaaclab_newton.assets import kernels as shared_kernels
@@ -30,6 +32,22 @@ from .rigid_object_collection_data import RigidObjectCollectionData
 
 if TYPE_CHECKING:
     from isaaclab.assets.rigid_object_collection.rigid_object_collection_cfg import RigidObjectCollectionCfg
+
+
+@wp.kernel(enable_backward=False)
+def _collection_variant_selection(
+    selections: wp.array(dtype=Any),
+    worlds: wp.array(dtype=Any),
+    bodies_by_world: wp.array2d(dtype=wp.int32),
+    bodies: wp.array2d(dtype=wp.int32),
+    variants: wp.array2d(dtype=wp.int32),
+):
+    row, column = wp.tid()
+    bodies[row, column] = bodies_by_world[wp.int32(worlds[row]), column]
+    variants[row, column] = wp.int32(selections[row * bodies.shape[1] + column])
+
+
+_COLLECTION_VARIANT_SELECTION = IndexKernelDispatcher(_collection_variant_selection, ("selections", "worlds"))
 
 
 class RigidObjectCollection(BaseRigidObjectCollection):
@@ -87,9 +105,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                     orientation=rigid_body_cfg.init_state.rot,
                 )
             # check that spawn was successful
-            matching_prims = sim_utils.find_matching_prims(rigid_body_cfg.prim_path)
-            if len(matching_prims) == 0:
-                raise RuntimeError(f"Could not find prim with path {rigid_body_cfg.prim_path}.")
+            sim_utils.resolve_matching_prims_from_source(rigid_body_cfg.prim_path)
         # stores object names
         self._body_names_list = []
 
@@ -118,6 +134,15 @@ class RigidObjectCollection(BaseRigidObjectCollection):
     def body_names(self) -> list[str]:
         """Ordered names of bodies in the rigid object collection."""
         return self._body_names_list
+
+    @property
+    def mesh_variant_ids(self) -> ProxyArray:
+        """Selected native mesh variant per environment and object."""
+        if not self.is_initialized:
+            raise RuntimeError("Mesh variant selection requires an initialized rigid object collection.")
+        if self._variant_body_indices is None:
+            raise NotImplementedError("Reset-time mesh selection requires variants for every collection member.")
+        return ProxyArray(self.root_view.get_attribute("body_variant", self._backend_manager.backend.model)[:, :, 0])
 
     @property
     def root_view(self) -> ArticulationView:
@@ -179,6 +204,38 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         # reset external wrench
         self._instantaneous_wrench_composer.reset(env_ids, env_mask)
         self._permanent_wrench_composer.reset(env_ids, env_mask)
+
+    def write_mesh_variant_to_sim(
+        self, variant_ids: torch.Tensor | wp.array, env_ids: Sequence[int] | torch.Tensor | wp.array | None = None
+    ) -> None:
+        """Select each member's native geometry and inertia, preserving environments outside the selection."""
+        if not self.is_initialized:
+            raise RuntimeError("Mesh variant selection requires an initialized rigid object collection.")
+        if self._variant_body_indices is None:
+            raise NotImplementedError("Reset-time mesh selection requires variants for every collection member.")
+        env_ids = self._resolve_env_ids(env_ids)
+        count = env_ids.shape[0]
+        if variant_ids.shape != (count, self.num_bodies):
+            raise ValueError("Mesh variants require one selection per environment and object.")
+        if not count:
+            return
+        bodies = self._variant_selection_bodies[:count]
+        variants = self._variant_selection_ids[:count]
+        wp.launch(
+            _COLLECTION_VARIANT_SELECTION.select(variant_ids, env_ids),
+            dim=(count, self.num_bodies),
+            inputs=[variant_ids.flatten(), env_ids, self._variant_body_indices],
+            outputs=[bodies, variants],
+            device=self.device,
+        )
+        model = self._backend_manager.backend.model
+        flags = model.select_body_variants(variants.flatten(), bodies=bodies.flatten())
+        self._backend_manager.add_model_change(flags)
+        env_mask = shared_kernels.mask_from_ids(
+            env_ids, self._ALL_ENV_INDICES, self._ALL_ENV_MASK, self._index_env_mask
+        )
+        self._backend_manager.invalidate_body_state(env_mask, consume_mask=env_mask is self._index_env_mask)
+        self.data._reset_body_com_pose_b_dependents()
 
     def write_data_to_sim(self) -> None:
         """Write external wrench to the simulation.
@@ -469,11 +526,11 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
         env_mask = self._ALL_ENV_MASK if env_mask is None else env_mask
-        self.assert_shape_and_dtype(body_poses, (self.num_instances, self.num_bodies), wp.transformf, "body_poses")
         body_mask = self._resolve_body_mask(body_mask, body_ids)
+        self.assert_shape_and_dtype_mask(body_poses, (env_mask, body_mask), wp.transformf, "body_poses")
         wp.launch(
             shared_kernels.set_body_link_pose_to_sim_mask,
-            dim=(self.num_instances, self.num_bodies),
+            dim=(env_mask.shape[0], body_mask.shape[0]),
             inputs=[body_poses, env_mask, body_mask],
             outputs=[self.data._sim_bind_body_link_pose_w],
             device=self.device,
@@ -570,11 +627,11 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
         env_mask = self._ALL_ENV_MASK if env_mask is None else env_mask
-        self.assert_shape_and_dtype(body_poses, (self.num_instances, self.num_bodies), wp.transformf, "body_poses")
         body_mask = self._resolve_body_mask(body_mask, body_ids)
+        self.assert_shape_and_dtype_mask(body_poses, (env_mask, body_mask), wp.transformf, "body_poses")
         wp.launch(
             shared_kernels.set_body_com_pose_to_sim_mask,
-            dim=(self.num_instances, self.num_bodies),
+            dim=(env_mask.shape[0], body_mask.shape[0]),
             inputs=[body_poses, self.data.body_com_pos_b, env_mask, body_mask],
             outputs=[self.data._sim_bind_body_link_pose_w],
             device=self.device,
@@ -679,13 +736,11 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
         env_mask = self._ALL_ENV_MASK if env_mask is None else env_mask
-        self.assert_shape_and_dtype(
-            body_velocities, (self.num_instances, self.num_bodies), wp.spatial_vectorf, "body_velocities"
-        )
         body_mask = self._resolve_body_mask(body_mask, body_ids)
+        self.assert_shape_and_dtype_mask(body_velocities, (env_mask, body_mask), wp.spatial_vectorf, "body_velocities")
         wp.launch(
             shared_kernels.set_body_com_velocity_to_sim_mask,
-            dim=(self.num_instances, self.num_bodies),
+            dim=(env_mask.shape[0], body_mask.shape[0]),
             inputs=[body_velocities, env_mask, body_mask],
             outputs=[self.data._sim_bind_body_com_vel_w, self.data.body_com_acc_w],
             device=self.device,
@@ -795,13 +850,11 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
         env_mask = self._ALL_ENV_MASK if env_mask is None else env_mask
-        self.assert_shape_and_dtype(
-            body_velocities, (self.num_instances, self.num_bodies), wp.spatial_vectorf, "body_velocities"
-        )
         body_mask = self._resolve_body_mask(body_mask, body_ids)
+        self.assert_shape_and_dtype_mask(body_velocities, (env_mask, body_mask), wp.spatial_vectorf, "body_velocities")
         wp.launch(
             shared_kernels.set_body_link_velocity_to_sim_mask,
-            dim=(self.num_instances, self.num_bodies),
+            dim=(env_mask.shape[0], body_mask.shape[0]),
             inputs=[
                 body_velocities,
                 self.data.body_com_pos_b,
@@ -1162,6 +1215,8 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         self._root_view = ArticulationView(
             self._backend_manager.backend.model,
             root_prim_path_exprs,
+            # Body state is rectangular even when collection members have different shape counts.
+            homogeneous=False,
             verbose=False,
         )
         # Newton matches each body once, so members whose prim paths alias the same prim come up short here.
@@ -1171,6 +1226,19 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 f"{self._root_view.count_per_world} objects per world, but the collection config contains "
                 f"{self.num_bodies}."
             )
+
+        self._variant_body_indices = None
+        if all(
+            not getattr(member.spawn, "static", True) and len(member.spawn.spawn_paths) > 1
+            for member in self.cfg.rigid_objects.values()
+        ):
+            model = self._backend_manager.backend.model
+            starts = model.articulation_start.numpy()
+            children = model.joint_child.numpy()
+            bodies = children[starts[self._root_view.articulation_ids.numpy()]]
+            self._variant_body_indices = wp.array(bodies, dtype=wp.int32, device=self.device)
+            self._variant_selection_bodies = wp.empty(bodies.shape, dtype=wp.int32, device=self.device)
+            self._variant_selection_ids = wp.empty(bodies.shape, dtype=wp.int32, device=self.device)
 
         # container for data access
         self._data = RigidObjectCollectionData(
@@ -1275,13 +1343,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         Returns:
             Environment indices.
         """
-        if (env_ids is None) or (env_ids == slice(None)):
-            return self._ALL_ENV_INDICES
-        if isinstance(env_ids, slice):
-            return wp.from_torch(wp.to_torch(self._ALL_ENV_INDICES)[env_ids])
-        if isinstance(env_ids, list):
-            return wp.array(env_ids, dtype=wp.int32, device=self.device)
-        return env_ids
+        return resolve_ids(ids=env_ids, all_ids=self._ALL_ENV_INDICES)
 
     def _resolve_body_ids(self, body_ids) -> wp.array | torch.Tensor:
         """Resolve body indices.
@@ -1292,17 +1354,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         Returns:
             Body indices.
         """
-        if isinstance(body_ids, ProxyArray):
-            raise TypeError("ProxyArray is output-only; pass .warp or .torch explicitly.")
-        if isinstance(body_ids, list):
-            return wp.array(body_ids, dtype=wp.int32, device=self.device)
-        if (body_ids is None) or (body_ids == slice(None)):
-            return self._ALL_BODY_INDICES
-        if isinstance(body_ids, slice):
-            return wp.from_torch(
-                torch.arange(self.num_bodies, dtype=torch.int32, device=self.device)[body_ids], dtype=wp.int32
-            )
-        return body_ids
+        return resolve_ids(ids=body_ids, all_ids=self._ALL_BODY_INDICES)
 
     """
     Internal simulation callbacks.
@@ -1314,23 +1366,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         super()._invalidate_initialize_callback(event)
         # set all existing views to None to invalidate them
         self._root_view = None
-
-    def _on_prim_deletion(self, prim_path: str) -> None:
-        """Invalidates and deletes the callbacks when the prim is deleted.
-
-        Args:
-            prim_path: The path to the prim that is being deleted.
-
-        .. note::
-            This function is called when the prim is deleted.
-        """
-        if prim_path == "/":
-            self._clear_callbacks()
-            return
-        for prim_path_expr in [obj.prim_path for obj in self.cfg.rigid_objects.values()]:
-            if sim_utils.matches_path_expr_prefix(prim_path_expr, prim_path):
-                self._clear_callbacks()
-                return
 
     """
     Deprecated properties and methods.

@@ -208,7 +208,7 @@ def test_creation_uses_the_resolved_config_for_both_implementations():
     def callback():
         pass
 
-    native = create_teleop_device(cfg, callbacks={"R": callback}, use_kit_xr_bridge=False)
+    native = create_teleop_device(cfg, callbacks={"R": callback})
     assert native.cfg is cfg and native.callbacks == {"R": callback}
 
     from isaaclab_teleop.isaac_teleop_device import IsaacTeleopDevice
@@ -216,7 +216,7 @@ def test_creation_uses_the_resolved_config_for_both_implementations():
     windows = []
     cfg = IsaacTeleopCfg(target_frame_prim_path="{ENV_REGEX_NS}/Robot")
     cfg.xr_cfg.anchor_prim_path = "{ENV_REGEX_NS}/Robot"
-    capture = create_teleop_device(cfg, visualizers=windows, env_prim_path="/Lab/Cells/Cell0", use_kit_xr_bridge=False)
+    capture = create_teleop_device(cfg, visualizers=windows, env_prim_path="/Lab/Cells/Cell0")
     assert isinstance(capture, IsaacTeleopDevice)
     assert capture._session_lifecycle._visualizers is windows
     assert capture._cfg.target_frame_prim_path == capture._cfg.xr_cfg.anchor_prim_path == "/Lab/Cells/Cell0/Robot"
@@ -265,3 +265,13 @@ def test_window_dependencies_and_device_creation_have_one_owner():
             assert sum(node.func.id == name for node in calls) == 1, (script, name)
         factory = next(node for node in calls if node.func.id == "create_teleop_device")
         assert {"visualizers", "env_prim_path"} <= {keyword.arg for keyword in factory.keywords}, script
+
+
+def test_device_factories_reject_missing_and_untyped_devices():
+    """The deprecated factory names a missing device; device creation rejects a config without ``class_type``."""
+    from isaaclab_teleop.deprecated.teleop_device_factory import create_teleop_device as create_deprecated_device
+
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="Device 'gamepad' not found"):
+        create_deprecated_device("gamepad", {"device": DeviceCfg()})
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="does not declare class_type"):
+        create_teleop_device(SimpleNamespace())

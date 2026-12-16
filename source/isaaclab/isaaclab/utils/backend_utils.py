@@ -15,35 +15,15 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_BACKEND_PACKAGES = {"ovphysx": "isaaclab_ov", "physx": "isaaclab_isaacsim"}
+"""Packages hosting backends whose name is not ``isaaclab_<backend>``."""
+
 
 def get_default_renderer_cfg() -> RendererCfg:
-    """Return the default :class:`~isaaclab.renderers.renderer_cfg.RendererCfg` for cameras.
+    """Return the default camera renderer configuration: Newton Warp."""
+    from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
-    Lazily imports :mod:`isaaclab_physx.renderers` and returns a new
-    :class:`~isaaclab_physx.renderers.IsaacRtxRendererCfg` instance.
-
-    Returns:
-        A new default Isaac RTX renderer configuration.
-
-    Raises:
-        ImportError: If :mod:`isaaclab_physx.renderers` cannot be imported or does not
-            expose ``IsaacRtxRendererCfg``.
-    """
-    try:
-        renderers_mod = importlib.import_module("isaaclab_physx.renderers")
-    except ImportError as e:
-        raise ImportError(
-            "The default camera renderer configuration requires the optional 'isaaclab_physx' "
-            "package (import 'isaaclab_physx.renderers'). Install isaaclab_physx or set "
-            "CameraCfg.renderer_cfg explicitly."
-        ) from e
-    try:
-        default_cls = renderers_mod.IsaacRtxRendererCfg
-    except AttributeError as e:
-        raise ImportError(
-            "Module 'isaaclab_physx.renderers' is available but does not define 'IsaacRtxRendererCfg'."
-        ) from e
-    return default_cls()
+    return NewtonWarpRendererCfg()
 
 
 class FactoryBase:
@@ -86,7 +66,7 @@ class FactoryBase:
     @classmethod
     def _get_package_name(cls, backend: str) -> str:
         """Return the package that hosts a given backend key."""
-        return "isaaclab_ov" if backend == "ovphysx" else f"isaaclab_{backend}"
+        return _BACKEND_PACKAGES.get(backend, f"isaaclab_{backend}")
 
     @classmethod
     def _get_module_name(cls, backend: str) -> str:

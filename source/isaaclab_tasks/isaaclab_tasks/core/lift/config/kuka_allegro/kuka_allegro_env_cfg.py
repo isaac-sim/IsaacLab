@@ -107,7 +107,7 @@ class KukaAllegroPhysicsCfg(lift.PhysicsCfg):
     """Lift physics presets with the Kuka-Allegro asset's friction migration profile."""
 
     ovphysx = replace(lift.PhysicsCfg().ovphysx, legacy_joint_friction_replacements=KUKA_ALLEGRO_FRICTION_REPLACEMENTS)
-    physx = replace(lift.PhysicsCfg().physx, ovphysx=ovphysx)
+    physx = ovphysx
 
 
 @configclass

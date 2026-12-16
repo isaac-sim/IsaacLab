@@ -9,11 +9,7 @@
 
     uv run isaaclab demo microduck-warehouse
     uv run isaaclab demo microduck-warehouse \\
-        renderer=isaacsim_rtx presets=minimal
-    uv run isaaclab demo microduck-warehouse \\
-        renderer=isaacsim_rtx presets=path_traced
-    uv run isaaclab demo microduck-warehouse \\
-        renderer=newton_renderer presets=depth
+        renderer=newton_warp presets=depth
 
 Use ``presets=aisle`` for the other saved camera. Resolution and renderer settings
 use normal overrides, e.g. ``env.scene.camera.width=1920 env.scene.camera.height=1080``.
@@ -35,16 +31,14 @@ parser.add_argument(
     "--max_steps", type=int, default=-1, help="Number of render frames; -1 runs until the viewer closes."
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_gl"])
+parser.set_defaults(visualizer=["newton"])
 args_cli, overrides = setup_preset_cli(parser)
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
 from isaaclab_newton.physics import NewtonCfg, XPBDSolverCfg
-from isaaclab_newton.renderers import NewtonWarpRendererCfg
+from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
-from isaaclab_physx.physics import PhysxCfg
-from isaaclab_physx.renderers import IsaacRtxRendererCfg, IsaacRtxRendererGlobalSettingsCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
@@ -85,15 +79,8 @@ class WarehouseSceneCfg(InteractiveSceneCfg):
         renderer_cfg=MultiBackendRendererCfg(
             default=OVRTXRendererCfg(enable_shadows=True),
             ovrtx=OVRTXRendererCfg(enable_shadows=True),
-            newton_renderer=NewtonWarpRendererCfg(enable_textures=True, enable_shadows=True),
-            isaacsim_rtx=IsaacRtxRendererCfg(
-                global_settings=preset(
-                    default=IsaacRtxRendererGlobalSettingsCfg(carb_settings={"/rtx/rendermode": "RealTimePathTracing"}),
-                    path_traced=IsaacRtxRendererGlobalSettingsCfg(
-                        carb_settings={"/rtx/rendermode": "PathTracing", "/rtx/pathtracing/spp": 128}
-                    ),
-                )
-            ),
+            newton_warp=NewtonWarpRendererCfg(enable_textures=True, enable_shadows=True),
+            newton_optix=NewtonOptixRendererCfg(enable_textures=True, enable_shadows=True),
         ),
     )
 
@@ -109,13 +96,10 @@ class WarehouseDemoCfg(ManagerBasedEnvCfg):
     ui_window_class_type = None
     scene: WarehouseSceneCfg = WarehouseSceneCfg(num_envs=1, env_spacing=0.0)
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
-        physics=preset(
-            default=NewtonCfg(solver_cfg=XPBDSolverCfg(), use_cuda_graph=False, load_visual_shapes=True),
-            isaacsim_rtx=PhysxCfg(),
-        ),
+        physics=NewtonCfg(solver_cfg=XPBDSolverCfg(), use_cuda_graph=False, load_visual_shapes=True),
         visualizer_cfgs=VisualizerCfg(cameras=[SceneCameraCfg(prim_path="{ENV_REGEX_NS}/Camera")]),
     )
-    camera_exposure_iso = preset(default=3200.0, isaacsim_rtx=None, newton_renderer=None)
+    camera_exposure_iso = preset(default=3200.0, newton_warp=None, newton_optix=None)
     camera_path = preset(
         default="/RoofReview/Cameras/duck_showcase_animation",
         poster="/RoofReview/Cameras/duck_showcase_animation",

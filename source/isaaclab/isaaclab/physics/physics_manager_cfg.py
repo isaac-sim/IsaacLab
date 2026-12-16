@@ -13,9 +13,6 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from ..utils import configclass
 
 if TYPE_CHECKING:
-    from isaaclab_ov.physics import OvPhysxCfg
-    from isaaclab_physx.physics import PhysxCfg
-
     from .physics_manager import PhysicsManager
 
 
@@ -37,6 +34,9 @@ class PhysicsCfg:
     launcher_type: ClassVar[str | None] = None
     """The launcher that starts the runtime this backend runs in, as ``"module:Class"``, or None if none is needed."""
 
+    mesh_variant_source_root: str | None = None
+    """USD source namespace for native mesh variants, when provided by the backend."""
+
     deterministic: bool = False
     """Whether to request reproducible physics from the backend. Defaults to False.
 
@@ -49,42 +49,3 @@ class PhysicsCfg:
 
     Deterministic execution can increase memory use and reduce simulation performance.
     """
-
-
-@configclass
-class PhysxAutoCfg(PhysicsCfg):
-    """PhysX configuration resolved to a concrete backend at launch."""
-
-    class_type: Any = None
-    """Unused because this configuration is resolved before simulation construction."""
-
-    isaacsim_physx: PhysxCfg | None = None
-    """Concrete Isaac Sim PhysX configuration, or ``None`` when unavailable."""
-
-    ovphysx: OvPhysxCfg | None = None
-    """Concrete OvPhysX configuration, or ``None`` when OvPhysX is unsupported."""
-
-
-def _resolve_physx_auto_cfg(physics_cfg: PhysicsCfg, use_isaac_sim: bool) -> PhysicsCfg:
-    """Resolve a :class:`PhysxAutoCfg` to a concrete backend."""
-    if not isinstance(physics_cfg, PhysxAutoCfg):
-        return physics_cfg
-
-    if not use_isaac_sim and physics_cfg.ovphysx is not None:
-        from isaaclab_ov.physics import OvPhysxCfg
-
-        selected = physics_cfg.ovphysx
-        expected_type = OvPhysxCfg
-        field_name = "ovphysx"
-    else:
-        from isaaclab_physx.physics import PhysxCfg
-
-        selected = physics_cfg.isaacsim_physx
-        expected_type = PhysxCfg
-        field_name = "isaacsim_physx"
-
-    if not isinstance(selected, expected_type):
-        raise ValueError(
-            f"Invalid PhysxAutoCfg.{field_name}: expected {expected_type.__name__}, got {type(selected).__name__}."
-        )
-    return selected

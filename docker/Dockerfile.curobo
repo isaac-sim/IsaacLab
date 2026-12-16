@@ -14,6 +14,10 @@ ARG ISAACSIM_VERSION_ARG=6.2.0
 # uv, pinned by digest. Declared after the ARGs so those stay global for the base FROM.
 FROM ghcr.io/astral-sh/uv:0.12.9@sha256:8b940d3a9d65bed080436972241af2e21c84b5e8c9193f7014ed71479ee795ff AS uv
 
+# Use the oldest supported Ubuntu toolchain build so its compiler binaries also
+# run on newer Isaac Sim bases without installing foreign-distribution packages.
+FROM nvidia/cuda:13.0.3-devel-ubuntu22.04@sha256:3869b846a8cc495ce11c172d87cfc0da8874b910d14a9810bec6b6182e9ee9f8 AS cuda
+
 FROM ${ISAACSIM_BASE_IMAGE_ARG}:${ISAACSIM_VERSION_ARG} AS base
 ARG ISAACSIM_VERSION_ARG
 ENV ISAACSIM_VERSION=${ISAACSIM_VERSION_ARG}
@@ -64,6 +68,7 @@ RUN apt-get update && \
     libglib2.0-0 \
     ncurses-term \
     cmake \
+    patch \
     git \
     curl \
     wget \
@@ -88,32 +93,19 @@ RUN if [ "$(dpkg --print-architecture)" = "arm64" ]; then \
         libx11-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev; \
     fi
 
-# Match the compiler toolkit to Torch's CUDA 13.0 build. Torch's runtime libraries
-# come from uv.lock; extra system cuDNN/NCCL packages would compete with those and Kit.
-RUN set -euo pipefail && \
-    . /etc/os-release && \
-    case "$ID" in \
-      ubuntu) \
-        case "$VERSION_ID" in \
-          "22.04") cuda_repo="ubuntu2204";; \
-          "24.04") cuda_repo="ubuntu2404";; \
-          *) echo "Unsupported Ubuntu $VERSION_ID"; exit 1;; \
-        esac ;; \
-      *) echo "Unsupported base OS: $ID"; exit 1 ;; \
-    esac && \
-    apt-get update && apt-get install -y --no-install-recommends wget gnupg ca-certificates && \
-    wget -q --max-redirect=0 https://developer.download.nvidia.com/compute/cuda/repos/${cuda_repo}/x86_64/cuda-keyring_1.1-1_all.deb && \
-    dpkg -i cuda-keyring_1.1-1_all.deb && \
-    rm -f cuda-keyring_1.1-1_all.deb && \
-    wget -q --max-redirect=0 https://developer.download.nvidia.com/compute/cuda/repos/${cuda_repo}/x86_64/cuda-${cuda_repo}.pin && \
-    mv cuda-${cuda_repo}.pin /etc/apt/preferences.d/cuda-repository-pin-600 && \
-    apt-get update && \
-    apt-get install -y --no-install-recommends cuda-toolkit-13-0 && \
-    apt-get -y autoremove && apt-get clean && rm -rf /var/lib/apt/lists/*
-
+# Match Torch's CUDA compiler version; runtime libraries stay owned by uv.lock.
+COPY --from=cuda /usr/local/cuda-13.0/ /usr/local/cuda-13.0/
 ENV CUDA_HOME=/usr/local/cuda-13.0
 ENV PATH=${CUDA_HOME}/bin:${PATH}
 ENV TORCH_CUDA_ARCH_LIST=8.0+PTX
+
+# glibc 2.43 adds noexcept rsqrt declarations, which CUDA 13.0 must match.
+COPY docker/patches/cuda-13.0-glibc-2.43.patch /tmp/cuda-glibc.patch
+RUN . /etc/os-release && \
+    if [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 26.04 ]; then \
+        patch --batch --fuzz=0 -p1 -d "${CUDA_HOME}" < /tmp/cuda-glibc.patch; \
+    fi && \
+    rm /tmp/cuda-glibc.patch
 
 # for singularity usage, have to create the directories that will binded
 RUN mkdir -p ${ISAACSIM_ROOT_PATH}/kit/cache && \
@@ -169,13 +161,15 @@ COPY --parents source/*/pyproject.toml ${ISAACLAB_PATH}/
 # ``_structures.py`` and forced a get-pip.py re-bootstrap). ``quadprog`` is not a lock entry,
 # so it is never installed and needs no uninstall. ``isaaclab_teleop`` (needed by the Pink IK
 # tests) is a workspace member and comes from the sync.
+# The venv is group-writable, not world-writable: CI runs the image as the runner's uid with
+# ``--group-add 1000`` (the isaaclab group) and installs test-only packages into the venv.
 RUN --mount=type=cache,target=/root/.cache/uv \
     cd ${ISAACLAB_PATH} && \
     uv venv --seed "${VIRTUAL_ENV}" && \
     uv sync --frozen --inexact ${IMAGE_EXTRAS} \
       --no-install-workspace --no-install-package imageio-ffmpeg && \
     chown -R isaaclab:isaaclab ${VIRTUAL_ENV} && \
-    chmod -R a+rwX ${VIRTUAL_ENV}/lib ${VIRTUAL_ENV}/bin
+    chmod -R g+rwX ${VIRTUAL_ENV}/lib ${VIRTUAL_ENV}/bin
 
 COPY source/ ${ISAACLAB_PATH}/source/
 COPY tools/ ${ISAACLAB_PATH}/tools/
@@ -195,7 +189,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --inexact ${IMAGE_EXTRAS} \
       --no-install-package imageio-ffmpeg && \
     find ${VIRTUAL_ENV} \! -user isaaclab \
-      -exec chown isaaclab:isaaclab {} + -exec chmod a+rwX {} +
+      -exec chown isaaclab:isaaclab {} + -exec chmod g+rwX {} +
 
 # Isaac Sim's prebundled packages sit on PYTHONPATH ahead of the venv for launch paths that
 # never import isaaclab (``runheadless.sh``, ``isaac-sim.streaming.sh``), so its torch would
@@ -224,7 +218,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --no-build-isolation /tmp/curobo && \
     rm -rf /tmp/curobo \
  && find ${VIRTUAL_ENV} \! -user isaaclab \
-      -exec chown isaaclab:isaaclab {} + -exec chmod a+rwX {} +
+      -exec chown isaaclab:isaaclab {} + -exec chmod g+rwX {} +
 
 # aliasing uv run isaaclab and python for convenience
 RUN echo "export ISAACLAB_PATH=${ISAACLAB_PATH}" >> ${DOCKER_USER_HOME}/.bashrc && \

@@ -28,16 +28,16 @@ class ViewerCfg:
     .. deprecated::
         :class:`ViewerCfg` is deprecated and will be removed in a future release.
         Configure the viewport camera via :class:`~isaaclab.visualizers.VisualizerCfg`
-        on :attr:`~isaaclab.sim.SimulationCfg.visualizer_cfgs` instead. Select its Kit backend:
+        on :attr:`~isaaclab.sim.SimulationCfg.visualizer_cfgs` instead. Select its Newton GL backend:
 
     .. code-block:: python
 
         from isaaclab.sim import SimulationCfg
         from isaaclab.visualizers import VisualizerCfg
-        from isaaclab_visualizers.kit import KitBackendCfg
+        from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
         sim_cfg = SimulationCfg(
-            visualizer_cfgs=VisualizerCfg(eye=(7.5, 7.5, 7.5), lookat=(0.0, 0.0, 0.0), backend=KitBackendCfg())
+            visualizer_cfgs=VisualizerCfg(eye=(7.5, 7.5, 7.5), lookat=(0.0, 0.0, 0.0), backend=NewtonGLBackendCfg())
         )
     """
 
@@ -48,7 +48,10 @@ class ViewerCfg:
     """Initial camera target position (in m). Default is (0.0, 0.0, 0.0)."""
 
     cam_prim_path: str = "/OmniverseKit_Persp"
-    """The camera prim path to record images from. Default is "/OmniverseKit_Persp"."""
+    """The camera prim path to record images from. Default is "/OmniverseKit_Persp".
+
+    This field has no :class:`~isaaclab.visualizers.VisualizerCfg` equivalent and is not forwarded.
+    """
 
     resolution: tuple[int, int] = (1280, 720)
     """The resolution (width, height) of the camera. Default is (1280, 720)."""
@@ -82,7 +85,8 @@ class ViewerCfg:
 def _apply_deprecated_viewer_cfg(env_cfg: object) -> None:
     """Forward the deprecated viewport declaration to configured visualizers before scene creation."""
     viewer = env_cfg.viewer
-    if viewer == ViewerCfg():
+    # cam_prim_path has no VisualizerCfg equivalent and is not forwarded.
+    if viewer == ViewerCfg(cam_prim_path=viewer.cam_prim_path):
         return
     configs = env_cfg.sim.visualizer_cfgs
     configs = configs if isinstance(configs, list) else [configs]

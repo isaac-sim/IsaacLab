@@ -52,13 +52,11 @@ class _FakeScene(dict):
         self.env_origins = torch.zeros((len(environment_ids), 3))
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize(
     ("env_cfg_cls", "selected_presets", "expected_physics"),
     [
         (FrankaSoftEnvCfg, (), "mujoco"),
         (FrankaSoftEnvCfg, ("newton_mjwarp_vbd_proxy",), "mujoco"),
-        (FrankaSoftEnvCfg, ("isaacsim_physx",), "physx"),
         (FrankaSoftEnvCfg, ("physx",), "physx"),
         (FrankaSoftCameraEnvCfg, (), "mujoco"),
     ],
@@ -141,19 +139,6 @@ def test_lift_bounds_terminate_nonfinite_object_states() -> None:
         True,
         True,
     ]
-
-
-def test_franka_lift_physx_runtimes_share_the_same_mdp() -> None:
-    """Isaac Sim PhysX and OvPhysX should differ only in runtime configuration."""
-    isaacsim_cfg = resolve_presets(FrankaLiftEnvCfg(), selected=("isaacsim_physx",))
-    ovphysx_cfg = resolve_presets(FrankaLiftEnvCfg(), selected=("ovphysx",))
-    assert isaacsim_cfg.sim.physics.enable_external_forces_every_iteration
-    assert ovphysx_cfg.sim.physics.enable_external_forces_every_iteration
-    isaacsim = isaacsim_cfg.to_dict()
-    ovphysx = ovphysx_cfg.to_dict()
-
-    for section in ("scene", "observations", "actions", "commands", "rewards", "terminations", "events", "curriculum"):
-        assert ovphysx[section] == isaacsim[section], section
 
 
 def test_franka_lift_retains_aligned_pregrasp_resets() -> None:
@@ -347,6 +332,7 @@ def _make_pose_command(
 
     robot = SimpleNamespace(
         is_initialized=True,
+        backend_body_names=["base"],
         data=SimpleNamespace(
             root_pos_w=SimpleNamespace(torch=root_pos_w),
             root_quat_w=SimpleNamespace(torch=identity_quat),
@@ -374,6 +360,7 @@ def _make_pose_command(
         position_only=True,
         cmd_kind=None,
         element_names=None,
+        axes=None,
     )
 
     def _initialize_command_term(command, command_cfg, command_env) -> None:

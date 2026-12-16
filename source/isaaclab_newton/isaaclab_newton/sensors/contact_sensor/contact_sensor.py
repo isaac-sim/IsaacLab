@@ -441,6 +441,7 @@ class ContactSensor(BaseContactSensor):
             f" track_contact_points: {self._track_contact_points}, track_air_time: {self.cfg.track_air_time},"
             f" track_pose: {self.cfg.track_pose}, device: {self._device}"
         )
+        self._data._body_names = self.sensor_names
         self._data.create_buffers(
             self._num_envs,
             self._num_sensors,
@@ -501,7 +502,7 @@ class ContactSensor(BaseContactSensor):
         # Update history and air/contact time tracking
         wp.launch(
             update_contact_sensor_kernel,
-            dim=(self._num_envs, self._num_sensors),
+            dim=(self._num_envs, self._num_sensors, max(self._num_filter_objects, 1)),
             inputs=[
                 self._history_length,
                 self._num_filter_objects,

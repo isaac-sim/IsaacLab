@@ -6,27 +6,21 @@
 # ignore private usage of variables warning
 # pyright: reportPrivateUsage=none
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(enable_cameras=True)
-
 import copy
-import os
 
 import numpy as np
 import pytest
 import torch
 
-from pxr import Gf
-
 import isaaclab.sim as sim_utils
-from isaaclab.sensors.camera import Camera, CameraCfg
 from isaaclab.sensors.ray_caster import RayCasterCamera, RayCasterCameraCfg, patterns
-from isaaclab.sim import PinholeCameraCfg
 from isaaclab.terrains.trimesh.utils import make_plane
 from isaaclab.terrains.utils import create_prim_from_mesh
 
-pytestmark = [pytest.mark.integration, pytest.mark.rendering]
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.rendering, pytest.mark.ov]
 
 # sample camera poses
 POSITION = [2.5, 2.5, 2.5]
@@ -75,8 +69,7 @@ def setup() -> tuple[sim_utils.SimulationContext, RayCasterCameraCfg, float]:
     sim_utils.create_prim("/World/Camera", "Xform")
     # Simulation time-step
     dt = 0.01
-    # Load kit helper
-    sim_cfg = sim_utils.SimulationCfg(dt=dt)
+    sim_cfg = sim_utils.SimulationCfg(dt=dt, physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)
     # Ground-plane with visual material for RTX rendering compatibility
     mesh = make_plane(size=(100, 100), height=0.0, center_zero=True)
@@ -218,53 +211,17 @@ def test_depth_clipping(setup_sim):
     camera_none.update(dt)
     camera_max.update(dt)
 
-    # none clipping should contain inf values
-    assert torch.isinf(camera_none.data.output["distance_to_camera"].torch).any()
-    assert torch.isnan(camera_none.data.output["distance_to_image_plane"].torch).any()
-    assert (
-        camera_none.data.output["distance_to_camera"]
-        .torch[~torch.isinf(camera_none.data.output["distance_to_camera"].torch)]
-        .max()
-        > camera_cfg_zero.max_distance
-    )
-    assert (
-        camera_none.data.output["distance_to_image_plane"]
-        .torch[~torch.isnan(camera_none.data.output["distance_to_image_plane"].torch)]
-        .max()
-        > camera_cfg_zero.max_distance
-    )
-
-    # zero clipping should result in zero values
-    assert torch.all(
-        camera_zero.data.output["distance_to_camera"].torch[
-            torch.isinf(camera_none.data.output["distance_to_camera"].torch)
-        ]
-        == 0.0
-    )
-    assert torch.all(
-        camera_zero.data.output["distance_to_image_plane"].torch[
-            torch.isnan(camera_none.data.output["distance_to_image_plane"].torch)
-        ]
-        == 0.0
-    )
-    assert camera_zero.data.output["distance_to_camera"].torch.max() <= camera_cfg_zero.max_distance
-    assert camera_zero.data.output["distance_to_image_plane"].torch.max() <= camera_cfg_zero.max_distance
-
-    # max clipping should result in max values
-    assert torch.all(
-        camera_max.data.output["distance_to_camera"].torch[
-            torch.isinf(camera_none.data.output["distance_to_camera"].torch)
-        ]
-        == camera_cfg_zero.max_distance
-    )
-    assert torch.all(
-        camera_max.data.output["distance_to_image_plane"].torch[
-            torch.isnan(camera_none.data.output["distance_to_image_plane"].torch)
-        ]
-        == camera_cfg_zero.max_distance
-    )
-    assert camera_max.data.output["distance_to_camera"].torch.max() <= camera_cfg_zero.max_distance
-    assert camera_max.data.output["distance_to_image_plane"].torch.max() <= camera_cfg_zero.max_distance
+    for data_type in camera_cfg_zero.data_types:
+        unclipped = camera_none.data.output[data_type].torch
+        assert not torch.isnan(unclipped).any()
+        missed = torch.isinf(unclipped)
+        assert missed.any()
+        assert unclipped[torch.isfinite(unclipped)].max() > camera_cfg_zero.max_distance
+        for camera, fill in ((camera_zero, 0.0), (camera_max, camera_cfg_zero.max_distance)):
+            clipped = camera.data.output[data_type].torch
+            assert torch.isfinite(clipped).all()
+            assert (clipped[missed] == fill).all()
+            assert clipped.max() <= camera_cfg_zero.max_distance
 
 
 @pytest.mark.isaacsim_ci
@@ -402,323 +359,6 @@ def test_camera_set_world_poses(setup_sim):
     # check if transform correctly set in output
     torch.testing.assert_close(camera.data.pos_w.torch, eyes)
     _assert_quat_close(camera.data.quat_w_ros, quat_ros_gt)
-
-
-@pytest.mark.isaacsim_ci
-def test_output_equal_to_usdcamera(setup_sim):
-    sim, camera_cfg, dt = setup_sim
-    camera_pattern_cfg = patterns.PinholeCameraPatternCfg(
-        focal_length=24.0,
-        horizontal_aperture=20.955,
-        height=240,
-        width=320,
-    )
-    sim_utils.create_prim("/World/Camera_warp", "Xform")
-    camera_cfg_warp = RayCasterCameraCfg(
-        prim_path="/World/Camera",
-        mesh_prim_paths=["/World/defaultGroundPlane"],
-        update_period=0,
-        offset=RayCasterCameraCfg.OffsetCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, 0.0, 0.0, 1.0)),
-        debug_vis=False,
-        pattern_cfg=camera_pattern_cfg,
-        data_types=["distance_to_image_plane", "distance_to_camera", "normals"],
-    )
-
-    camera_warp = RayCasterCamera(camera_cfg_warp)
-
-    # create usd camera
-    camera_cfg_usd = CameraCfg(
-        height=240,
-        width=320,
-        prim_path="/World/Camera_usd",
-        update_period=0,
-        data_types=["distance_to_image_plane", "distance_to_camera", "normals"],
-        spawn=PinholeCameraCfg(
-            focal_length=24.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(1e-4, 1.0e5)
-        ),
-        offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, 0.0, 0.0, 1.0)),
-    )
-    camera_usd = Camera(camera_cfg_usd)
-
-    # play sim
-    sim.reset()
-    sim.play()
-
-    eyes_np = np.asarray([[2.5, 2.5, 4.5]], dtype=np.float32)
-    targets_np = np.asarray([[0.0, 0.0, 0.0]], dtype=np.float32)
-    eyes = torch.tensor(eyes_np, dtype=torch.float32, device=camera_warp.device)
-    targets = torch.tensor(targets_np, dtype=torch.float32, device=camera_warp.device)
-    # set views
-    camera_warp.set_world_poses_from_view(eyes, targets)
-    camera_usd.set_world_poses_from_view(eyes_np, targets_np)
-
-    # perform steps
-    for _ in range(5):
-        sim.step()
-
-    # update camera
-    camera_usd.update(dt)
-    camera_warp.update(dt)
-
-    # check the intrinsic matrices
-    torch.testing.assert_close(
-        camera_usd.data.intrinsic_matrices.torch,
-        camera_warp.data.intrinsic_matrices.torch,
-    )
-
-    # check the apertures
-    torch.testing.assert_close(
-        camera_usd._sensor_prims[0].GetHorizontalApertureAttr().Get(),
-        camera_cfg_warp.pattern_cfg.horizontal_aperture,
-    )
-    torch.testing.assert_close(
-        camera_usd._sensor_prims[0].GetVerticalApertureAttr().Get(),
-        (
-            camera_cfg_warp.pattern_cfg.horizontal_aperture
-            * camera_cfg_warp.pattern_cfg.height
-            / camera_cfg_warp.pattern_cfg.width
-        ),
-    )
-
-    # check image data
-    torch.testing.assert_close(
-        camera_usd.data.output["distance_to_image_plane"].torch,
-        camera_warp.data.output["distance_to_image_plane"].torch,
-        rtol=1e-5,
-        atol=1e-4,
-    )
-    torch.testing.assert_close(
-        camera_usd.data.output["distance_to_camera"].torch,
-        camera_warp.data.output["distance_to_camera"].torch,
-        atol=5e-5,
-        rtol=5e-6,
-    )
-
-    # check normals
-    # NOTE: floating point issues of ~1e-5, so using atol and rtol in this case
-    torch.testing.assert_close(
-        camera_usd.data.output["normals"].torch[..., :3],
-        camera_warp.data.output["normals"].torch,
-        rtol=1e-5,
-        atol=1e-4,
-    )
-
-
-@pytest.mark.isaacsim_ci
-def test_output_equal_to_usdcamera_prim_offset(setup_sim):
-    """Test that the output of the ray caster camera is equal to the output of the usd camera when both are placed
-    under an XForm prim that is translated and rotated from the world origin
-    ."""
-    sim, camera_cfg, dt = setup_sim
-    offset_rot = (0.3617, 0.8731, -0.3020, -0.1251)
-
-    # gf quat
-    gf_quatf = Gf.Quatd()
-    gf_quatf.SetReal(QUAT_OPENGL[3])
-    gf_quatf.SetImaginary(tuple(QUAT_OPENGL[:3]))
-
-    camera_pattern_cfg = patterns.PinholeCameraPatternCfg(
-        focal_length=24.0,
-        horizontal_aperture=20.955,
-        height=240,
-        width=320,
-    )
-    prim_raycast_cam = sim_utils.create_prim("/World/Camera_warp", "Xform")
-    prim_raycast_cam.GetAttribute("xformOp:translate").Set(tuple(POSITION))
-    prim_raycast_cam.GetAttribute("xformOp:orient").Set(gf_quatf)
-
-    camera_cfg_warp = RayCasterCameraCfg(
-        prim_path="/World/Camera_warp",
-        mesh_prim_paths=["/World/defaultGroundPlane"],
-        update_period=0,
-        offset=RayCasterCameraCfg.OffsetCfg(pos=(0, 0, 2.0), rot=offset_rot, convention="ros"),
-        debug_vis=False,
-        pattern_cfg=camera_pattern_cfg,
-        data_types=["distance_to_image_plane", "distance_to_camera", "normals"],
-    )
-
-    camera_warp = RayCasterCamera(camera_cfg_warp)
-
-    # create usd camera
-    camera_cfg_usd = CameraCfg(
-        height=240,
-        width=320,
-        prim_path="/World/Camera_usd/camera",
-        update_period=0,
-        data_types=["distance_to_image_plane", "distance_to_camera", "normals"],
-        spawn=PinholeCameraCfg(
-            focal_length=24.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(1e-6, 1.0e5)
-        ),
-        offset=CameraCfg.OffsetCfg(pos=(0, 0, 2.0), rot=offset_rot, convention="ros"),
-        update_latest_camera_pose=True,
-    )
-    prim_usd = sim_utils.create_prim("/World/Camera_usd", "Xform")
-    prim_usd.GetAttribute("xformOp:translate").Set(tuple(POSITION))
-    prim_usd.GetAttribute("xformOp:orient").Set(gf_quatf)
-
-    camera_usd = Camera(camera_cfg_usd)
-
-    # play sim
-    sim.reset()
-    sim.play()
-
-    # perform steps
-    for _ in range(5):
-        sim.step()
-
-    # update camera
-    camera_usd.update(dt)
-    camera_warp.update(dt)
-
-    # check if pos and orientation are correct
-    torch.testing.assert_close(camera_warp.data.pos_w.torch[0], camera_usd.data.pos_w.torch[0])
-    _assert_quat_close(camera_warp.data.quat_w_ros.torch[0], camera_usd.data.quat_w_ros.torch[0])
-
-    # check image data
-    torch.testing.assert_close(
-        camera_usd.data.output["distance_to_image_plane"].torch,
-        camera_warp.data.output["distance_to_image_plane"].torch,
-        rtol=1e-3,
-        atol=1e-5,
-    )
-    torch.testing.assert_close(
-        camera_usd.data.output["distance_to_camera"].torch,
-        camera_warp.data.output["distance_to_camera"].torch,
-        rtol=4e-6,
-        atol=2e-5,
-    )
-
-    # check normals
-    # NOTE: floating point issues of ~1e-5, so using atol and rtol in this case
-    torch.testing.assert_close(
-        camera_usd.data.output["normals"].torch[..., :3],
-        camera_warp.data.output["normals"].torch,
-        rtol=1e-5,
-        atol=1e-4,
-    )
-
-
-@pytest.mark.isaacsim_ci
-def test_output_equal_to_usd_camera_intrinsics(setup_sim):
-    """
-    Test that the output of the ray caster camera and usd camera are the same when both are
-    initialized with the same intrinsic matrix.
-    """
-
-    sim, camera_cfg, dt = setup_sim
-    # the focal length only scales the apertures (same K), so one value covers the ray pattern
-    focal_length = 19.3
-    # create cameras
-    offset_rot = (0.3617, 0.8731, -0.3020, -0.1251)
-    offset_pos = (2.5, 2.5, 4.0)
-    intrinsics = [380.0831, 0.0, 480.0, 0.0, 380.0831, 270.0, 0.0, 0.0, 1.0]
-    sim_utils.create_prim("/World/Camera_warp", "Xform")
-    # get camera cfgs
-    camera_warp_cfg = RayCasterCameraCfg(
-        prim_path="/World/Camera_warp",
-        mesh_prim_paths=["/World/defaultGroundPlane"],
-        offset=RayCasterCameraCfg.OffsetCfg(pos=offset_pos, rot=offset_rot, convention="ros"),
-        debug_vis=False,
-        pattern_cfg=patterns.PinholeCameraPatternCfg.from_intrinsic_matrix(
-            intrinsic_matrix=intrinsics,
-            height=540,
-            width=960,
-            focal_length=focal_length,
-        ),
-        depth_clipping_behavior="max",
-        max_distance=20.0,
-        data_types=["distance_to_image_plane"],
-    )
-    camera_usd_cfg = CameraCfg(
-        prim_path="/World/Camera_usd",
-        offset=CameraCfg.OffsetCfg(pos=offset_pos, rot=offset_rot, convention="ros"),
-        spawn=PinholeCameraCfg.from_intrinsic_matrix(
-            intrinsic_matrix=intrinsics,
-            height=540,
-            width=960,
-            clipping_range=(0.01, 20),
-            focal_length=focal_length,
-        ),
-        height=540,
-        width=960,
-        depth_clipping_behavior="max",
-        data_types=["distance_to_image_plane"],
-    )
-
-    # set aperture offsets to 0, as currently not supported for usd camera
-    camera_warp_cfg.pattern_cfg.horizontal_aperture_offset = 0
-    camera_warp_cfg.pattern_cfg.vertical_aperture_offset = 0
-    camera_usd_cfg.spawn.horizontal_aperture_offset = 0
-    camera_usd_cfg.spawn.vertical_aperture_offset = 0
-    # init cameras
-    camera_warp = RayCasterCamera(camera_warp_cfg)
-    camera_usd = Camera(camera_usd_cfg)
-
-    # play sim
-    sim.reset()
-    sim.play()
-
-    # perform steps
-    for _ in range(5):
-        sim.step()
-
-    # update camera
-    camera_usd.update(dt)
-    camera_warp.update(dt)
-
-    # filter nan and inf from output
-    cam_warp_output = camera_warp.data.output["distance_to_image_plane"].torch.clone()
-    cam_usd_output = camera_usd.data.output["distance_to_image_plane"].torch.clone()
-    cam_warp_output[torch.isnan(cam_warp_output)] = 0
-    cam_warp_output[torch.isinf(cam_warp_output)] = 0
-    cam_usd_output[torch.isnan(cam_usd_output)] = 0
-    cam_usd_output[torch.isinf(cam_usd_output)] = 0
-
-    # check that both have the same intrinsic matrices
-    torch.testing.assert_close(
-        camera_warp.data.intrinsic_matrices.torch[0], camera_usd.data.intrinsic_matrices.torch[0]
-    )
-
-    # check the apertures
-    torch.testing.assert_close(
-        camera_usd._sensor_prims[0].GetHorizontalApertureAttr().Get(),
-        camera_warp_cfg.pattern_cfg.horizontal_aperture,
-    )
-    torch.testing.assert_close(
-        camera_usd._sensor_prims[0].GetVerticalApertureAttr().Get(),
-        camera_warp_cfg.pattern_cfg.vertical_aperture,
-    )
-
-    if DEBUG_PLOTS:
-        # plot both images next to each other plus their difference in a 1x3 grid figure
-        import matplotlib.pyplot as plt
-
-        fig, axs = plt.subplots(1, 3, figsize=(15, 5))
-        usd_plt = axs[0].imshow(cam_usd_output[0].cpu().numpy())
-        fig.colorbar(usd_plt, ax=axs[0])
-        axs[0].set_title("USD")
-        warp_plt = axs[1].imshow(cam_warp_output[0].cpu().numpy())
-        fig.colorbar(warp_plt, ax=axs[1])
-        axs[1].set_title("WARP")
-        diff_plt = axs[2].imshow(torch.abs(cam_usd_output - cam_warp_output)[0].cpu().numpy())
-        fig.colorbar(diff_plt, ax=axs[2])
-        axs[2].set_title("Difference")
-        # save figure
-        plt.tight_layout()
-        plt.savefig(
-            f"{os.path.dirname(os.path.abspath(__file__))}/output/test_output_equal_to_usd_camera_intrinsics_{focal_length}.png"
-        )
-        plt.close()
-
-    # check image data
-    torch.testing.assert_close(
-        cam_warp_output,
-        cam_usd_output,
-        atol=5e-5,
-        rtol=1e-5,
-    )
-
-    del camera_warp, camera_usd
 
 
 @pytest.mark.isaacsim_ci

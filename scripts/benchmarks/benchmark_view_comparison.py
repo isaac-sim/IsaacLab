@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import argparse
 
-from isaaclab_physx.physics import PhysxCfg
+from isaaclab_isaacsim.physics import PhysxCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
@@ -447,7 +447,6 @@ if __name__ == "__main__":
     sim_cfgs = {
         name: sim_utils.SimulationCfg(
             dt=1.0 / 60.0 if name == "newton" else 0.01,
-            device=args_cli.device,
             use_fabric=name == "fabric",
             physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()) if name == "newton" else PhysxCfg(),
         )

@@ -5,192 +5,18 @@
 
 from __future__ import annotations
 
-import re
-from typing import Any
-
 import newton
 import numpy as np
 import warp as wp
 
-import isaaclab.sim as sim_utils
-from isaaclab import cloner
-from isaaclab.cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors.ray_caster.base_ray_caster import BaseRayCaster
-from isaaclab.sensors.ray_caster.kernels import ALIGNMENT_BASE, update_ray_caster_kernel
 from isaaclab.utils.version import has_kit
 from isaaclab.utils.warp import ProxyArray
 
-from isaaclab_newton.physics import NewtonBackendCfg, NewtonBuilderCfg, newton_backend
-
+from ...physics import NewtonBuilderCfg, newton_backend
 from .newton_raycast_sensor_cfg import NewtonRaycastSensorCfg
 from .newton_raycast_sensor_data import NewtonRaycastSensorData
-
-
-@wp.kernel(enable_backward=False)
-def _newton_site_world_poses_kernel(
-    site_indices: wp.array(dtype=wp.int32),
-    shape_body: wp.array(dtype=wp.int32),
-    shape_transform: wp.array(dtype=wp.transform),
-    body_q: wp.array(dtype=wp.transform),
-    out_pose: wp.array(dtype=wp.transformf),
-    out_pos: wp.array(dtype=wp.vec3f),
-    out_quat: wp.array(dtype=wp.quatf),
-):
-    """Write world poses for Newton sites."""
-    index = wp.tid()
-    site_index = site_indices[index]
-    body_index = shape_body[site_index]
-    site_transform = shape_transform[site_index]
-    if body_index == -1:
-        world_transform = site_transform
-    else:
-        world_transform = wp.transform_multiply(body_q[body_index], site_transform)
-    out_pose[index] = world_transform
-    out_pos[index] = wp.transform_get_translation(world_transform)
-    out_quat[index] = wp.transform_get_rotation(world_transform)
-
-
-@wp.kernel(enable_backward=False)
-def _gather_pose_by_index_kernel(
-    indices: wp.array(dtype=wp.int32),
-    pos_src: wp.array(dtype=wp.vec3f),
-    quat_src: wp.array(dtype=wp.quatf),
-    pos_dst: wp.array(dtype=wp.vec3f),
-    quat_dst: wp.array(dtype=wp.quatf),
-):
-    """Gather poses using an index array."""
-    index = wp.tid()
-    source_index = indices[index]
-    pos_dst[index] = pos_src[source_index]
-    quat_dst[index] = quat_src[source_index]
-
-
-# the clone slot, spelled the way every other destination expression spells it, so patterns
-# built here compare equal to ones built from the destination template.
-_ENV_SLOT_NS = DEFAULT_ENV_TEMPLATE.format("[^/]+")
-_CONCRETE_ENV_NS = re.compile(rf"^{re.escape(DEFAULT_ENV_TEMPLATE.format(''))}\d+/")
-
-
-class _NewtonRayCasterPoseMixin:
-    """Register Newton sensor sites and update ray poses from a shared backend."""
-
-    @property
-    def count(self: Any) -> int:
-        """Number of resolved Newton sites tracked as sensor frames."""
-        return self._view_count
-
-    def __init__(self: Any, cfg):
-        """Register the sensor site before Newton model finalization."""
-        super().__init__(cfg)  # pyright: ignore[reportCallIssue]
-        self.newton_cfg = NewtonBackendCfg(physics_cfg=self._sim.cfg.physics, device=self._sim.device)
-        plan = self._sim.get_clone_plan()
-        matched = cloner.path.match(self.cfg.prim_path, plan.env_template) if plan is not None else None
-        if matched is not None and not matched.suffix:
-            self._sensor_site_label = self._backend_manager.register_site(None, wp.transform(), per_world=True)
-            return
-
-        try:
-            body_expr, fixed_pos, fixed_quat = self._resolve_rigid_body_ancestor_expr()
-        except RuntimeError:
-            # Preserve support for sensor paths registered before their USD prim
-            # exists. Known camera/raycaster child names attach to their parent.
-            body_expr = self.cfg.prim_path
-            *parent_segments, leaf_segment = sim_utils.split_path_expr(body_expr)
-            if leaf_segment.lower() in ("camera", "raycaster"):
-                body_expr = "/".join(parent_segments)
-            fixed_pos = None
-            fixed_quat = None
-
-        body_expr = _CONCRETE_ENV_NS.sub(_ENV_SLOT_NS + "/", body_expr.replace("{}", "[^/]+"))
-        site_transform = wp.transform(fixed_pos or (0.0, 0.0, 0.0), fixed_quat or (0.0, 0.0, 0.0, 1.0))
-        self._sensor_site_label = self._backend_manager.register_site(body_expr, site_transform)
-
-    def _initialize_pose_tracking(self: Any) -> None:
-        """Resolve registered site labels and allocate pose buffers."""
-        self.backend = self._sim.get_or_create_backend(self.newton_cfg)
-        self._transform_mapping = self._scene_data_provider.create_mapping(list(self.backend.model.body_label))
-        site_map = self._backend_manager.get_site_index_map()
-        if self._sensor_site_label not in site_map:
-            raise ValueError(
-                f"RayCaster target '{self.cfg.prim_path}' site label '{self._sensor_site_label}'"
-                " was not found in the Newton site map."
-            )
-        global_index, per_world = site_map[self._sensor_site_label]
-        site_indices = (
-            [global_index] * self._num_envs if per_world is None else [site for sites in per_world for site in sites]
-        )
-        self._view = self
-        self._view_count = len(site_indices)
-        self._sensor_site_indices = wp.array(site_indices, dtype=wp.int32, device=self._device)
-        self._newton_pose_w = wp.empty(self._view_count, dtype=wp.transformf, device=self._device)
-        self._newton_pos_w = ProxyArray(wp.empty(self._view_count, dtype=wp.vec3f, device=self._device))
-        self._newton_quat_w = ProxyArray(wp.empty(self._view_count, dtype=wp.quatf, device=self._device))
-        self._offset_pos_wp = wp.zeros(self._view_count, dtype=wp.vec3f, device=self._device)
-        self._offset_quat_wp = wp.full(self._view_count, wp.quatf(0.0, 0.0, 0.0, 1.0), device=self._device)
-
-    def _update_ray_infos(self: Any, env_mask: wp.array) -> None:
-        """Update site poses and transform local rays into world space."""
-        self.get_world_poses()
-        pos_w = self._data.pos_w.warp
-        quat_w = self._data.quat_w_world.warp if hasattr(self._data, "quat_w_world") else self._data.quat_w.warp
-        ray_starts = self.ray_starts.warp if hasattr(self.ray_starts, "warp") else self._ray_starts_local
-        ray_directions = (
-            self.ray_directions.warp if hasattr(self.ray_directions, "warp") else self._ray_directions_local
-        )
-        alignment_mode = int(ALIGNMENT_BASE) if hasattr(self._data, "quat_w_world") else self._alignment_mode
-        wp.launch(
-            update_ray_caster_kernel,
-            dim=(self._num_envs, self.num_rays),
-            inputs=[
-                self._newton_pose_w,
-                env_mask,
-                self._offset_pos_wp,
-                self._offset_quat_wp,
-                self.drift.warp,
-                self.ray_cast_drift.warp,
-                ray_starts,
-                ray_directions,
-                alignment_mode,
-            ],
-            outputs=[pos_w, quat_w, self._ray_starts_w, self._ray_directions_w],
-            device=self._device,
-        )
-
-    def get_world_poses(self: Any, indices=None) -> tuple[ProxyArray, ProxyArray]:
-        """Return current world poses after resolving pending FK."""
-        backend = self.backend
-        poses = SceneDataFormat.Transform()
-        if self._scene_data_provider.get_transforms(
-            poses, mapping=self._transform_mapping, count=backend.model.body_count
-        ):
-            backend.state_0.body_q = poses.transforms
-        wp.launch(
-            _newton_site_world_poses_kernel,
-            dim=self._sensor_site_indices.shape[0],
-            inputs=[
-                self._sensor_site_indices,
-                backend.model.shape_body,
-                backend.model.shape_transform,
-                backend.state_0.body_q,
-            ],
-            outputs=[self._newton_pose_w, self._newton_pos_w.warp, self._newton_quat_w.warp],
-            device=self._device,
-        )
-        if indices is None:
-            return self._newton_pos_w, self._newton_quat_w
-        if not isinstance(indices, wp.array):
-            indices = wp.array(indices, dtype=wp.int32, device=self._device)
-        pos_w = wp.empty(indices.shape[0], dtype=wp.vec3f, device=self._device)
-        quat_w = wp.empty(indices.shape[0], dtype=wp.quatf, device=self._device)
-        wp.launch(
-            _gather_pose_by_index_kernel,
-            dim=indices.shape[0],
-            inputs=[indices, self._newton_pos_w.warp, self._newton_quat_w.warp],
-            outputs=[pos_w, quat_w],
-            device=self._device,
-        )
-        return ProxyArray(pos_w), ProxyArray(quat_w)
 
 
 @wp.kernel(enable_backward=False)
@@ -230,7 +56,7 @@ def _resolve_bvh_hits_kernel(
         ray_normals_w[env, ray] = inf_vec
 
 
-class NewtonRaycastSensor(_NewtonRayCasterPoseMixin, BaseRayCaster):
+class NewtonRaycastSensor(BaseRayCaster):
     """Ray-cast sensor that queries the whole Newton scene through the model's shape BVH.
 
     Rays are cast with :func:`newton.intersect_ray` against every collision
@@ -279,12 +105,8 @@ class NewtonRaycastSensor(_NewtonRayCasterPoseMixin, BaseRayCaster):
 
     def _initialize_impl(self) -> None:
         super()._initialize_impl()
-        if self._view_count != self._num_envs:
-            raise RuntimeError(
-                f"NewtonRaycastSensor '{self.cfg.prim_path}' resolved {self._view_count} Newton sites"
-                f" for {self._num_envs} environments; exactly one site per environment is supported."
-                " Attach the sensor to a single rigid body per environment."
-            )
+        self.backend = self._backend_manager.backend
+        self._transform_mapping = self._scene_data_provider.create_mapping(list(self.backend.model.body_label))
         ray_count = self._num_envs * self.num_rays
         self._ray_starts_w_ta = ProxyArray(self._ray_starts_w)
         self._ray_directions_w_ta = ProxyArray(self._ray_directions_w)

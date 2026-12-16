@@ -7,7 +7,7 @@ import logging
 import math
 from dataclasses import MISSING
 
-from isaaclab_physx.physics import PhysxCfg
+from isaaclab_isaacsim.physics import PhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
@@ -85,7 +85,7 @@ class ArlNavigationSceneCfg(InteractiveSceneCfg):
             for i in range(OBSTACLE_SCENE_CFG.max_num_obstacles)
         ],
         offset=MultiMeshRayCasterCameraCfg.OffsetCfg(
-            pos=(0.15, 0.0, 0.04), rot=(1.0, 0.0, 0.0, 0.0), convention="world"
+            pos=(0.15, 0.0, 0.04), rot=(0.0, 0.0, 0.0, 1.0), convention="world"
         ),
         update_period=0.1,
         pattern_cfg=PinholeCameraPatternCfg(

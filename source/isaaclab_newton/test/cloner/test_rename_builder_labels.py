@@ -11,12 +11,13 @@ from unittest import mock
 
 import newton
 import numpy as np
+import pytest
 import warp as wp
 from isaaclab_newton.cloner import NewtonReplicateContext
 from isaaclab_newton.cloner import newton_clone_utils as newton_clone_utils_module
 from isaaclab_newton.cloner import replicate as replicate_module
 from isaaclab_newton.cloner.newton_clone_utils import replicate_builder_mapping
-from isaaclab_newton.physics import NewtonBackendCfg
+from isaaclab_newton.physics import NewtonBackendCfg, NewtonCfg
 
 from pxr import Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
@@ -60,7 +61,7 @@ class TestReplicateBuilderMapping(unittest.TestCase):
         self.assertIn("/World/envs/env_4/Franka_1", builder.body_label)
         self.assertIn("/World/envs/env_8/Banana_1", builder.body_label)
 
-    def test_local_and_env_root_sites_keep_indices_labels_and_world_positions(self):
+    def test_local_sites_keep_indices_and_labels(self):
         source_path = "/World/envs/env_0/Robot"
         source = newton.ModelBuilder()
         source.add_body(xform=wp.transform((2.0, 0.0, 0.0), wp.quat_identity()), label=source_path)
@@ -69,8 +70,7 @@ class TestReplicateBuilderMapping(unittest.TestCase):
         other = newton.ModelBuilder()
         other.add_body(xform=wp.transform((2.0, 0.0, 1.0), wp.quat_identity()), label=other_path)
         other.add_shape_box(body=0, label=other_path + "/shape")
-        root_site_idx = source.shape_count + other.shape_count
-        shape_stride = root_site_idx + 1
+        shape_stride = source.shape_count + other.shape_count
 
         # Non-zero base so site indices are not trivially zero-based.
         builder = newton.ModelBuilder()
@@ -81,7 +81,6 @@ class TestReplicateBuilderMapping(unittest.TestCase):
         quaternions = np.array([[0.0, 0.0, 0.0, 1.0]] * 3, dtype=np.float32)
         assets = {source_path: source, other_path: other}
         sites = dict(source_site_indices={id(source): {"ee": [site_idx]}})
-        sites["env_root_sites"] = {"origin": wp.transform((0.1, 0.0, 0.0), wp.quat_identity())}
 
         plan = make_clone_plan(tuple(AssetBaseCfg(prim_path=path) for path in (source_path, other_path)), ((0, 1),), 3)
         with mock.patch.object(builder, "replicate", wraps=builder.replicate) as replicate:
@@ -92,13 +91,10 @@ class TestReplicateBuilderMapping(unittest.TestCase):
             )  # fmt: skip
 
         replicate.assert_called_once()
-        for name, index in (("ee", site_idx), ("origin", root_site_idx)):
-            self.assertEqual(local_site_map[name], [[base_shape + world * shape_stride + index] for world in range(3)])
-            for world, (index,) in enumerate(local_site_map[name]):
-                self.assertEqual(builder.shape_label[index], f"/World/envs/env_{world}/{name}")
-        site_positions = [tuple(builder.shape_transform[index].p) for (index,) in local_site_map["origin"]]
-        np.testing.assert_allclose(site_positions, positions + [0.1, 0.0, 0.0], atol=1e-6)
-        self.assertEqual(source.shape_count + other.shape_count, root_site_idx)
+        self.assertEqual(local_site_map["ee"], [[base_shape + world * shape_stride + site_idx] for world in range(3)])
+        for world, (index,) in enumerate(local_site_map["ee"]):
+            self.assertEqual(builder.shape_label[index], f"/World/envs/env_{world}/ee")
+        self.assertEqual(source.shape_count + other.shape_count, shape_stride)
         self.assertEqual(
             builder.body_label[1:],
             [f"/World/envs/env_{world}/{name}" for world in range(3) for name in ("Robot", "Box")],
@@ -204,6 +200,7 @@ class TestVisualizationClonePlan(unittest.TestCase):
         self.assertEqual(builder.body_world, [-1, 0, 0, 1, 1])
         self.assertEqual(len(set(builder.body_label)), 5)
 
+    @pytest.mark.kitless
     def test_cable_import_keeps_physics_bindings_without_destination_prims(self):
         stage = self.sim.stage = Usd.Stage.CreateInMemory()
         source = "/Scene/copy_7/Rope"
@@ -238,6 +235,23 @@ class TestVisualizationClonePlan(unittest.TestCase):
             self.assertTrue(all(f"{path}_edge_capsule_{index}" in builder.shape_label for index in range(2)))
         self.assertFalse(any("OtherRope" in path for path in builder.shape_label))
         self.assertFalse(stage.GetPrimAtPath("/Scene/copy_1/Rope"))
+
+        # Physics replication must retain periodic topology and offset native shape ids for each clone.
+        self.sim.cfg.physics = NewtonCfg(load_visual_shapes=True)
+        self.sim.cfg.physics_prim_path = "/physicsScene"
+        self.sim.backend_manager.inject_sites = mock.Mock(return_value=({}, {}))
+        self.sim.backend_manager.record_clone = mock.Mock()
+        builder, _, _ = NewtonReplicateContext(self.sim).replicate(plan, (0, *range(2, len(shared) + 2)))
+        record = self.sim.backend_manager.record_clone.call_args.args[0]
+        expected = {"/Scene/PeriodicRope": (3, True), "/Scene/SharedRope": (2, False)}
+        expected.update((f"/Scene/copy_{index}/Rope", (2, False)) for index in range(2))
+        self.assertEqual(set(record.cable_bindings), set(expected))
+        expected_scales = {}
+        for path, (count, closed) in expected.items():
+            shapes = [builder.shape_label.index(f"{path}_edge_capsule_{index}") for index in range(count)]
+            self.assertEqual(record.cable_bindings[path], (shapes, closed))
+            expected_scales.update((index, builder.shape_scale[index]) for index in shapes)
+        self.assertEqual(record.cable_scales, expected_scales)
 
     def test_visualization_builder_preserves_nested_attachment_and_disables_collision_pairs(self):
         stage = Usd.Stage.CreateInMemory()
