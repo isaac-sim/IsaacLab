@@ -1174,7 +1174,7 @@ class OVRTXRenderer(BaseRenderer):
         if render_data is None:
             raise RuntimeError(f"OvRTX lidar {data_path!r} is not registered.")
 
-        self._flush_transforms()
+        self.flush_transforms()
         delta_time = render_data.sample_dt
 
         # The first step initializes GPU transforms from authored poses and must not advance any
@@ -1989,8 +1989,7 @@ class OVRTXRenderer(BaseRenderer):
             return
         stream = self._warp_device.stream
         # Only direct async writes outlive the borrowed SDP matrices. A batch owns its output.
-        defer_write = bool(self._pending_transforms or self.marker_groups)
-        needs_kernel = defer_write or self._hidden_envs is not None
+        needs_kernel = bool(self._pending_transforms or self.marker_groups) or self._hidden_envs is not None
         direct_async = not needs_kernel and self.cfg.async_rendering and not self.backend.cfg.use_ovstage
         output = self._transform_writes.acquire(stream) if direct_async else self._body_output
         if not self._sdp.get_transforms(output, allow_passthrough=not direct_async, scales=self._object_scales):
@@ -2002,14 +2001,12 @@ class OVRTXRenderer(BaseRenderer):
                 stream,
                 create_transforms_kernel,
             )
-            if not defer_write:
-                self._flush_transforms()
         else:
             self._write_xforms(binding, output.matrices, stream, self._transform_writes)
         self._transforms_timestamp = timestamp
 
     def update_geometries(self) -> None:
-        """Finish scene synchronization by publishing the queued transforms and changed geometry."""
+        """Update geometry and queue marker poses for the next transform submission."""
         for callback in self.geometry_callbacks.values():
             callback(self)
         for marker in tuple(self.markers):
@@ -2024,8 +2021,6 @@ class OVRTXRenderer(BaseRenderer):
                 marker.translations, marker.orientations, marker.scales, marker.marker_indices,
                 visible=marker.is_visible(),
             )  # fmt: skip
-        # Marker updates complete the transform batch for RenderContext.update_scene_state().
-        self._flush_transforms()
         binding = self._geometry_points_binding
         if binding is None:
             return
@@ -2057,6 +2052,41 @@ class OVRTXRenderer(BaseRenderer):
         else:
             binding.write(points, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
         self._geometry_timestamp = timestamp
+
+    def flush_transforms(self) -> None:
+        """Publish all pending transforms in one launch and one native write."""
+        pending = self._pending_transforms
+        if not pending:
+            return
+        sources = tuple(pending)
+        batch = self._transform_batches.get(sources)
+        if batch is None:
+            self._release_transforms()
+            batch = self._transform_batches[sources] = _TransformBatch(self)
+        stream = self._warp_device.stream
+        producers = {producer for _, producer, _ in pending.values() if producer != stream}
+        for producer in producers:
+            stream.wait_stream(producer)
+        if batch.stream != stream:
+            stream.wait_stream(batch.stream)
+            batch.stream = stream
+        matrices = batch.writes.acquire(stream)
+        if batch.kernel is create_transforms_kernel:
+            # Warp stores array pointers in the device descriptors. Refresh them when inputs change.
+            arrays = tuple((s.positions, s.orientations, s.scales, s.matrices) for s in sources)
+            if batch.arrays != arrays:
+                batch.inputs = wp.array(list(sources), dtype=TransformSource, device=self._device)
+                batch.arrays = arrays
+            hide_bodies = self._hidden_envs is not None and self._body_transforms in pending
+            body_envs = self._body_environment_ids() if hide_bodies else None
+            inputs = [batch.inputs, batch.rows, body_envs, self._hidden_envs, _HIDDEN_DROP]
+        else:
+            inputs = [sources[0].positions, sources[0].orientations]
+        wp.launch(batch.kernel, len(matrices), inputs, [matrices], device=self._device)
+        for producer in producers:
+            producer.wait_stream(stream)
+        self._write_xforms(batch.binding, matrices, stream, batch.writes)
+        pending.clear()
 
     def update_camera(
         self,
@@ -2139,7 +2169,7 @@ class OVRTXRenderer(BaseRenderer):
             ) from failed.first_frame_error
         if self.backend.renderer is None or not self._camera_render_data:
             return
-        self._flush_transforms()
+        self.flush_transforms()
         # TODO: Remove the split search once OVRTX renders a tiled image of any size.
         # After _MAX_SMALLER_LAYOUTS smaller layouts, the plan halves no sensor, so the loop ends.
         for num_smaller_layouts in itertools.count():
@@ -2387,41 +2417,6 @@ class OVRTXRenderer(BaseRenderer):
         for group in tuple(self._transform_batches):
             if not affected.isdisjoint(group):
                 self._transform_batches.pop(group).resources.close()
-
-    def _flush_transforms(self) -> None:
-        """Publish all pending transforms in one launch and one native write."""
-        pending = self._pending_transforms
-        if not pending:
-            return
-        sources = tuple(pending)
-        batch = self._transform_batches.get(sources)
-        if batch is None:
-            self._release_transforms()
-            batch = self._transform_batches[sources] = _TransformBatch(self)
-        stream = self._warp_device.stream
-        producers = {producer for _, producer, _ in pending.values() if producer != stream}
-        for producer in producers:
-            stream.wait_stream(producer)
-        if batch.stream != stream:
-            stream.wait_stream(batch.stream)
-            batch.stream = stream
-        matrices = batch.writes.acquire(stream)
-        if batch.kernel is create_transforms_kernel:
-            # Warp stores array pointers in the device descriptors. Refresh them when inputs change.
-            arrays = tuple((s.positions, s.orientations, s.scales, s.matrices) for s in sources)
-            if batch.arrays != arrays:
-                batch.inputs = wp.array(list(sources), dtype=TransformSource, device=self._device)
-                batch.arrays = arrays
-            hide_bodies = self._hidden_envs is not None and self._body_transforms in pending
-            body_envs = self._body_environment_ids() if hide_bodies else None
-            inputs = [batch.inputs, batch.rows, body_envs, self._hidden_envs, _HIDDEN_DROP]
-        else:
-            inputs = [sources[0].positions, sources[0].orientations]
-        wp.launch(batch.kernel, len(matrices), inputs, [matrices], device=self._device)
-        for producer in producers:
-            producer.wait_stream(stream)
-        self._write_xforms(batch.binding, matrices, stream, batch.writes)
-        pending.clear()
 
     def _write_xforms(
         self, binding: _XformBinding, matrices: wp.array, stream: wp.Stream, writes: _AsyncWriteBuffers

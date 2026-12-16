@@ -3322,6 +3322,8 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     """Camera calibration stays per sensor while camera and lidar poses share one write before capture."""
     from pxr import Gf
 
+    from isaaclab.sensors import LidarData
+
     use_ovstage = stage_mode != "legacy"
 
     class Handle:
@@ -3452,7 +3454,8 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     # A rejected replacement must leave the previous position and orientation together.
     with pytest.raises(TypeError):
         renderer.update_lidar(lidar_path, positions[1:], positions)
-    renderer.render(second_path)
+    monkeypatch.setattr(renderer, "_publish_lidar_output", MagicMock())
+    renderer.render_lidar(lidar_path, LidarData(1, 1, "cpu"), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
     np.testing.assert_allclose(written_matrices(), world[:1], atol=1e-6, rtol=0)
     assert wp.launch.call_args.args[2][:2] == [positions, quats]
 
@@ -3460,8 +3463,12 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         wp.launch.reset_mock()
         write.reset_mock()
         renderer.update_camera(second_path, positions, quats, None)
+        renderer.update_geometries()
+        write.assert_not_called()
         renderer.update_lidar(lidar_path, positions, quats[1:])
         renderer.update_lidar(lidar_path, positions[row:], quats[1:])
+        renderer.flush_transforms()
+        write.assert_called_once()
         renderer.render(second_path)
         wp.launch.assert_called_once()
         write.assert_called_once()

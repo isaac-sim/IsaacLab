@@ -23,6 +23,7 @@ from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer
 from pxr import Usd
 
 from isaaclab.markers import VisualizationMarkersCfg
+from isaaclab.renderers import RenderContext
 from isaaclab.scene_data import SceneDataFormat, SceneDataProvider
 from isaaclab.sim import CuboidCfg
 
@@ -61,12 +62,12 @@ def test_hidden_environments_move_only_their_bodies_and_markers(monkeypatch):
     other.orientations = torch.tensor([[0.0, 0.0, 1.0, 0.0]]).repeat(5, 1)[:4]
     other.scales = torch.tensor([[2.0, 3.0, 4.0]]).repeat(5, 1)[:4]
     renderer.marker_groups = (markers, other)
+    context = RenderContext([(renderer.cfg, renderer)])
     write = native.bind_attribute.return_value.write_async
     monkeypatch.setattr(wp, "launch", MagicMock(wraps=wp.launch))
     for visible in (False, True, False):
         renderer.set_environment_visibility([True, visible, True])
-        renderer.update_transforms()
-        renderer.update_geometries()
+        context.update_scene_state(physics_step_count=0)
 
     assert wp.launch.call_count == write.call_count == 3
     first, shown, hidden = [call.args[0] for call in write.call_args_list]
@@ -84,7 +85,11 @@ def test_hidden_environments_move_only_their_bodies_and_markers(monkeypatch):
 
     # Growing the group with translations alone retains existing poses and uses defaults for the new row.
     other.translations = torch.full((5, 3), 7.0)
+    write.reset_mock()
     renderer.update_geometries()
+    write.assert_not_called()
+    renderer.flush_transforms()
+    write.assert_called_once()
     grown = write.call_args.args[0].numpy()
     np.testing.assert_array_equal(grown[-5:, 3, :3], other.translations.numpy())
     np.testing.assert_array_equal(grown[-2, :3, :3], np.diag([-2, -3, 4]))
