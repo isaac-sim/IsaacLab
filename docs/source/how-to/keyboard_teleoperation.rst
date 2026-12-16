@@ -45,6 +45,10 @@ session and stops it when the session ends. If a CloudXR service is already runn
 uses that one and leaves it running; stop it before you start an
 :ref:`OVXR session <ovxr-teleoperation>` (see :ref:`cloudxr-teleoperation-troubleshooting`).
 
+A session started while another one is running uses that session's runtime and ends with it. To
+run several sessions at once, start the service first with
+``python -m isaaccapture.cloudxr.service start``; each session then leaves it running.
+
 
 .. _keyboard-teleoperation-controls:
 
