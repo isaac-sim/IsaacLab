@@ -399,6 +399,7 @@ html_sidebars = {
 
 # Keep published links working after guide consolidation.
 isaaclab_doc_redirects = {
+    "source/experimental-features/rlinf_vla_posttraining": "source/experimental-features/rl_post_training",
     "source/how-to/train_model_based": "source/experimental-features/model_based",
     "source/how-to/kitless_xr": "source/how-to/ovxr_teleoperation",
     "source/how-to/kitless_xr_source": "source/how-to/ovxr_teleoperation",

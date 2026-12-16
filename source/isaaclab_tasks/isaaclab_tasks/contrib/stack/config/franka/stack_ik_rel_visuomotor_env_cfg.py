@@ -17,7 +17,7 @@ from isaaclab.sensors import CameraCfg, FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
 from isaaclab.utils import clone, configclass, replace
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, NVIDIA_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 from isaaclab_tasks.contrib.stack import mdp
 from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
@@ -75,17 +75,17 @@ class EventCfg:
             "intensity_range": (1500.0, 10000.0),
             "color_variation": 0.4,
             "textures": [
-                f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Cloudy/abandoned_parking_4k.hdr",
-                f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Cloudy/evening_road_01_4k.hdr",
-                f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Cloudy/lakeside_4k.hdr",
-                f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Indoor/autoshop_01_4k.hdr",
-                f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Indoor/carpentry_shop_01_4k.hdr",
-                f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Indoor/hospital_room_4k.hdr",
-                f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Indoor/hotel_room_4k.hdr",
-                f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Indoor/old_bus_depot_4k.hdr",
-                f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Indoor/small_empty_house_4k.hdr",
-                f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Indoor/surgery_4k.hdr",
-                f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Studio/photo_studio_01_4k.hdr",
+                f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Cloudy/abandoned_parking_4k.hdr",
+                f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Evening/evening_road_01_4k.hdr",
+                f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Cloudy/lakeside_4k.hdr",
+                f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Indoor/autoshop_01_4k.hdr",
+                f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Indoor/carpentry_shop_01_4k.hdr",
+                f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Indoor/hospital_room_4k.hdr",
+                f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Indoor/hotel_room_4k.hdr",
+                f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Indoor/old_bus_depot_4k.hdr",
+                f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Indoor/small_empty_house_4k.hdr",
+                f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Indoor/surgery_4k.hdr",
+                f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Studio/photo_studio_01_4k.hdr",
             ],
             "default_intensity": 3000.0,
             "default_color": (0.75, 0.75, 0.75),
