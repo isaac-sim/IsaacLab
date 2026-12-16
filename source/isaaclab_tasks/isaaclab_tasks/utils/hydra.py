@@ -32,6 +32,7 @@ import enum
 import sys
 import warnings
 from collections.abc import Callable, Collection, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import is_dataclass
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -530,6 +531,11 @@ def resolve_task_config(
     env_cfg, agent_cfg, hydra_args = register_task(
         task, agent_cfg_entry_point, play_mode=play_mode, overrides=overrides, env_cfg_entry_point=env_cfg_entry_point
     )
+    return _compose_task_config(task, env_cfg, agent_cfg, hydra_args)
+
+
+def _compose_task_config(task, env_cfg, agent_cfg, hydra_args):
+    """Apply remaining Hydra overrides to an already registered task configuration."""
     if not hydra_args:
         return replace_strings_with_env_cfg_spaces(env_cfg), agent_cfg
 
@@ -578,6 +584,14 @@ def register_task(
 
     env_cfg = load_cfg_from_registry(task_name, env_cfg_entry_point)
     agent_cfg = load_cfg_from_registry(task_name, agent_entry) if agent_entry else None
+    return _register_task_config(task_name, env_cfg, agent_cfg, agent_entry, play_mode, overrides)
+
+
+def _register_task_config(
+    task_name, env_cfg, agent_cfg, agent_entry=None, play_mode=False, overrides=None, unresolved_env_cfg=None
+):
+    """Resolve and register freshly loaded or copied configurations without reconstructing their defaults."""
+    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
     # CLI preset tokens: ``presets=NAME[,...]`` broadcasts (no typing claim),
     # while ``physics=NAME`` / ``renderer=NAME`` are typed selectors that must
@@ -639,7 +653,11 @@ def register_task(
         # selected name applies only to inactive branches and therefore has no
         # effect in the active-tree walk.
         all_presets = {
-            "env": collect_presets(load_cfg_from_registry(task_name, "env_cfg_entry_point")),
+            "env": collect_presets(
+                unresolved_env_cfg
+                if unresolved_env_cfg is not None
+                else load_cfg_from_registry(task_name, "env_cfg_entry_point")
+            ),
             "agent": collect_presets(load_cfg_from_registry(task_name, agent_entry)) if agent_entry else {},
         }
         available = {
@@ -919,6 +937,11 @@ def _enumerate_variants(task_name: str) -> dict[PresetTarget, list[str]]:
     from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
     env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
+    return _enumerate_config_variants(env_cfg)
+
+
+def _enumerate_config_variants(env_cfg) -> dict[PresetTarget, list[str]]:
+    """Bucket preset alternatives from a loaded configuration by target."""
     typed_targets = [t for t in PresetTarget if t.base_classes]
     result: dict[PresetTarget, set[str]] = {target: set() for target in PresetTarget}
     for path_dict in collect_presets(env_cfg).values():
@@ -948,13 +971,20 @@ def task_run_overrides(run: tuple[str | None, str | None, str | None]) -> list[s
     return [f"{selector}={name}" for selector, name in zip(_SELECTORS, run) if name is not None]
 
 
-def _launchable_env_cfg(task_name: str, run: tuple[str | None, str | None, str | None]):
+def _launchable_env_cfg(task_name: str, run: tuple[str | None, str | None, str | None], env_cfg=None):
     """Return the resolved and launch-scanned env config of *run*, or ``None`` if it is rejected."""
     try:
         with warnings.catch_warnings():
             # Enumerating every backend is not a user selecting the deprecated ones.
             warnings.filterwarnings("ignore", message="Selecting '.*' runs on Isaac Sim")
-            env_cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
+            if env_cfg is None:
+                env_cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
+            else:
+                task = task_name.split(":")[-1]
+                configs = _register_task_config(
+                    task, deepcopy(env_cfg), None, overrides=task_run_overrides(run), unresolved_env_cfg=env_cfg
+                )
+                env_cfg, _ = _compose_task_config(task, *configs)
         validate(env_cfg)
         validate_launch(env_cfg)
     except ValueError:
@@ -984,6 +1014,7 @@ def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str 
     Only one domain preset is applied per run, so a task with several independent domain
     presets supports more combinations than are listed. A rejected combination is one whose
     resolution or validation raises :class:`ValueError`; any other error propagates.
+    The unresolved task configuration is constructed once per call and copied for each candidate.
 
     Args:
         task_name: Gymnasium task ID (e.g. ``"Isaac-Cartpole-Camera-Direct"``).
@@ -993,8 +1024,12 @@ def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str 
         first run is the one the task uses when no names are passed, unless that run cannot launch.
         ``None`` if the task's env config cannot be loaded.
     """
-    preset_map = enumerate_task_presets(task_name)
-    if preset_map is None:
+    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
+
+    try:
+        env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
+        preset_map = _enumerate_config_variants(env_cfg)
+    except Exception:
         return None
     typed = {*preset_map[PresetTarget.PHYSICS], *preset_map[PresetTarget.RENDERER]}
     domains = [name for name in preset_map[PresetTarget.DOMAIN] if name not in typed]
@@ -1008,11 +1043,11 @@ def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str 
     runs: dict[str, tuple[str | None, str | None, str | None]] = {}
     default_key = None
     for run in candidates:
-        env_cfg = _launchable_env_cfg(task_name, run)
-        if env_cfg is None:
+        resolved_cfg = _launchable_env_cfg(task_name, run, env_cfg)
+        if resolved_cfg is None:
             continue
         # Fingerprint after launch validation resolves automatic selectors to concrete configs.
-        key = repr(to_dict(env_cfg))
+        key = repr(to_dict(resolved_cfg))
         if run == (None, None, None):
             default_key = key
         if key not in runs or len(task_run_overrides(run)) > len(task_run_overrides(runs[key])):
