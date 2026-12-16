@@ -40,6 +40,7 @@ elif sys.platform not in ("win32", "darwin"):
         del _pyglet_xlib
 
 import newton
+from isaaclab_newton.assets import MPMObject
 from isaaclab_newton.physics import NewtonBackendCfg
 from newton.viewer import ViewerGL
 from pyglet.math import Vec3 as PygletVec3
@@ -61,6 +62,7 @@ from isaaclab_visualizers.newton.newton_visualization_markers import render_newt
 
 from .newton_key_event_source import NewtonKeyEventSource
 from .newton_rtx_appearance import SKY_TEXTURES, RtxAppearance
+from .sand_ground import SandGround
 
 logger = logging.getLogger(__name__)
 
@@ -819,6 +821,8 @@ class NewtonVisualizerBase(BaseVisualizer):
         self._runtime_headless = cfg.headless
         self._last_present_time = -math.inf
         self._last_render_step = -1
+        self._last_render_generation = -1
+        self._presented_capture_count = -1
         self._borrowing_view = False
         self._pending_mesh_submissions: dict[str, dict[str, Any]] = {}
         self._camera_keys_enabled = True
@@ -1875,9 +1879,17 @@ class NewtonVisualizerBase(BaseVisualizer):
 
     def _log_streaming_image(self) -> None:
         """Present sensor pixels directly; paused rendering retains the last displayed image."""
-        composite = self.current_image_view.frame.data
+        view = self.current_image_view
+        composite = view.frame.data
         if composite is None or not self._viewer.is_paused():
-            composite = self.current_image_view.read(self._sim.get_physics_step_count())
+            generation = self._sim.render_generation
+            if view.camera is not None and generation != self._last_render_generation:
+                # A render without a physics step, as in a render-only loop, can still bring new sensor data.
+                view.invalidate()
+            self._last_render_generation = generation
+            composite = view.read(self._sim.get_physics_step_count())
+            if view.camera is not None:
+                self._presented_capture_count = view.camera._capture_count
         if composite is not None:
             self._viewer.log_image("Streaming View", composite, fullscreen=True)
 
@@ -1890,9 +1902,6 @@ class NewtonVisualizerBase(BaseVisualizer):
                 self._sim.forward()
                 if self.supports_markers():
                     self._sim.vis_marker_registry.dispatch_callbacks()
-                # The simulation's render step does not run in this mode, so what its callbacks hand to the
-                # viewer, such as the surface of an MPM material, is brought up to date for this frame here.
-                self._sim.dispatch_render_callbacks()
             self._render_frame()
         if self.current_image_view.camera is None:
             return self._viewer.get_frame(output)
@@ -1992,6 +2001,8 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._visible_env_count: int | None = None
         self._num_envs = 0
         self._logged_lidar_names: list[str] = []
+        self._particle_surfaces: dict[str, Any] = {}
+        self._sand_grounds: dict[str, SandGround] = {}
 
     # ------------------------------------------------------------------
     # GL lifecycle
@@ -2107,13 +2118,88 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             self._sim, self._env_ids, viewer, viewer.show_lidar_hits, self._logged_lidar_names
         )
 
-    def set_particles_visible(self, visible: bool) -> None:
-        """Show or hide the simulation particles, as the window's "Show Particles" control does.
+    def _log_particle_surfaces(self) -> None:
+        """Reconstruct and log the surface of every MPM material whose spawner asks for one."""
+        scene = self._sim.get_scene_data_provider().get_interactive_scene()
+        if scene is None:
+            return
+        from isaaclab_visualizers.newton.particle_surface import ParticleSurfaceRenderer  # noqa: PLC0415
 
-        Args:
-            visible: Whether the particles are drawn.
+        model = self.backend.model
+        for name, asset in scene.deformable_objects.items():
+            if isinstance(asset, MPMObject) and asset.cfg.spawn.visible and asset.cfg.spawn.visual_surface is not None:
+                if name not in self._particle_surfaces:
+                    settings = dict(
+                        voxel_size=asset.cfg.spawn.visual_surface.voxel_size,
+                        kernel_radius=asset.cfg.spawn.visual_surface.kernel_radius,
+                        threshold=asset.cfg.spawn.visual_surface.threshold,
+                        anisotropic=asset.cfg.spawn.visual_surface.anisotropic,
+                        field_smooth_iterations=asset.cfg.spawn.visual_surface.field_smooth_iterations,
+                        mesh_smooth_iterations=asset.cfg.spawn.visual_surface.mesh_smooth_iterations,
+                        device=model.device,
+                    )
+                    surface = newton.geometry.ParticleSurface(
+                        max_grid_cells=asset.cfg.spawn.visual_surface.max_grid_cells,
+                        world_count=max(model.world_count, 1),
+                        **settings,
+                    )
+                    self._particle_surfaces[name] = ParticleSurfaceRenderer(
+                        [self],
+                        surface,
+                        path=f"/Visuals/particle_surface/{name}",
+                        color=tuple(asset.cfg.spawn.visual_surface.color),
+                        opacity=asset.cfg.spawn.visual_surface.opacity,
+                        roughness=asset.cfg.spawn.visual_surface.roughness,
+                        use_cuda_graph=asset.cfg.spawn.visual_surface.max_grid_cells is not None,
+                        backend_manager=self._sim.backend_manager,
+                        particle_mask=asset.particle_mask,
+                        # Sand that a cached streaming pool keeps but does not simulate is drawn apart.
+                        static_surface=newton.geometry.ParticleSurface(**settings),
+                    )
+                    self._viewer.show_particles = False
+                self._log_resting_sand(name, asset)
+                self._particle_surfaces[name].update()
+
+    def _log_resting_sand(self, name: str, asset: MPMObject) -> None:
+        """Log the sand that a material's cached streaming pool keeps but does not simulate, when a pool moved.
+
+        A cached pool saves the tiles it leaves, so that sand is not among the simulated particles. Its surface
+        is rebuilt only when a pool moves. Ground that no pool has reached has no particles; a sheet at the
+        height of untouched sand stands in for it, and the sand's surfaces are joined to the sheet at their rim.
         """
-        self._viewer.show_particles = visible
+        pool = asset.streaming_pool
+        if pool is None or asset.cfg.streaming.particle_cache is None:
+            return
+        renderer = self._particle_surfaces[name]
+        revision = pool.resting_revision
+        if renderer.static_revision(0) == revision:
+            return
+        if name not in self._sand_grounds:
+            self._sand_grounds[name] = SandGround(
+                pool,
+                [self],
+                path=f"/Visuals/particle_surface_ground/{name}",
+                # a band of a few surface cells, as wide as the surface needs to turn into the sheet
+                blend_width=max(3.0 * asset.cfg.spawn.visual_surface.voxel_size, 2.0 * pool.tile_radius),
+                color=asset.cfg.spawn.visual_surface.color,
+                opacity=asset.cfg.spawn.visual_surface.opacity,
+                roughness=asset.cfg.spawn.visual_surface.roughness,
+            )
+            # the live surface keeps the pools' part, the surface of the sand at rest the part around them
+            renderer.finish = lambda vertices, indices, normals: self._sand_grounds[name].cut(
+                -1, vertices, indices, keep_inside=True
+            )
+        sand_ground = self._sand_grounds[name]
+
+        def finish_resting(world: int, vertices: wp.array, indices: wp.array, normals: wp.array) -> None:
+            sand_ground.cut(world, vertices, indices, keep_inside=False)
+            sand_ground.blend(world, vertices, normals)
+
+        sand_ground.update()
+        for world in range(max(self.backend.model.world_count, 1)):
+            renderer.update_static(
+                world, revision, *pool.resting_particles(world), finish=partial(finish_resting, world)
+            )
 
     def _render_frame(self) -> None:
         """Render one GL frame for the window or an on-demand capture."""
@@ -2141,9 +2227,12 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             # a paused scene is frozen, and so is its camera
             if self._is_tracking_view(pose_view) and not viewer.is_paused():
                 self._apply_view_pose(pose_view)
+            # before the state is logged, so that a material with a surface shows no particles in its first frame
+            self._log_particle_surfaces()
             if self.current_image_view.camera is not None:
                 self._navigate_scene_camera()
                 self._refresh_rtx_markers()
+                self._refresh_live_rtx_view()
                 self._refresh_paused_rtx_view(self._log_rtx_overlays())
                 self._log_streaming_image()
             elif not viewer.is_paused():
@@ -2238,6 +2327,15 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             if view.camera is not None:
                 view.camera._invalidate_buffers()
                 view.invalidate()
+
+    def _refresh_live_rtx_view(self) -> None:
+        """Render this window's OVRTX viewer camera for each presented frame; the scene owns every other sensor."""
+        if not self.rtx_rendering or self._viewer.is_paused() or self.is_training_paused():
+            return
+        view = self.current_image_view
+        if view.camera._capture_count == self._presented_capture_count:  # the scene did not capture it since
+            view.camera._invalidate_buffers()
+        view.invalidate()
 
     def _refresh_paused_rtx_view(self, arrows_changed: bool) -> None:
         """Render the OVRTX camera again while the simulation is paused, which does not render it by itself.
@@ -2430,6 +2528,8 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         if backend is self.backend:
             return
         self.backend = backend
+        self._particle_surfaces.clear()
+        self._sand_grounds.clear()
         self._transform_mapping = self._sim.get_scene_data_provider().create_mapping(list(backend.model.body_label))
         self._viewer.set_model(self.backend.model)
         self._geometry_change_version = self.backend.geometry_change_version
@@ -2470,6 +2570,8 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
                     # Release focus while pyglet's weak event handlers still have live targets.
                     window.set_visible(False)
         finally:
+            self._particle_surfaces.clear()
+            self._sand_grounds.clear()
             self._viewer = self.backend = self._transform_mapping = None
             super().close()
 

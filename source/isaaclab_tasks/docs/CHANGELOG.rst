@@ -3,6 +3,54 @@ Changelog
 
 .. towncrier release notes start
 
+37.1.1 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the lights of ``IsaacContrib-TableTop-PickPlace-Franka`` to RTX-scale intensities, which Newton cameras
+  now expose like RTX, so its images stay as before.
+* **Breaking:** ``IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel`` and
+  ``IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel`` now require Newton and run on the default device.
+  The tasks use 4.7 cm boxes to avoid tilted block colliders. To resize the cubes, set
+  ``scene.cube_1.spawn.size`` and the equivalent fields for cubes 2 and 3. The ``cube_scale`` field was removed.
+
+Fixed
+^^^^^
+
+* Fixed ``Isaac-Lift-Soft-Franka`` and ``Isaac-Lift-Cloth-Franka`` diverging to NaN mid-grasp, which crashed the
+  soft-lift state machine and was silent in multi-environment runs. The passive mimic finger was undamped and capped
+  at 1 N, so it rang against the soft-body contact feedback; it now has damping and the asset's default effort limit.
+* Fixed the packing table missing from the Newton visualizer in the GR1T2 pick-place and G1 pick-place tasks on
+  OVPhysX and Newton. The table's meshes stay visual-only, and guide-purpose copies of them carry the collision,
+  because the Newton visualizer hides colliders on bodies that also have visual geometry.
+* Fixed the missing Rizon Sharpa bundle error to explain how to use the public asset or a local bundle.
+* Fixed the SO-101 leader-arm task ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` keeping the follower's gripper
+  closed for half of the leader's travel and never opening it fully. The leader is now calibrated with its gripper
+  fully closed, and the task maps that zero onto the follower's -10 deg closed stop. Recalibrate a leader whose
+  calibration was taken with the gripper at mid travel.
+
+
+37.1.0 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added the ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel`` and
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel`` tasks. They drive the Galbot left arm with
+  relative end-effector pose commands through differential IK, so they run without Isaac Sim, unlike the RMPflow
+  variants. Both IK tasks keep commanded arm positions within Galbot's soft joint limits.
+* Added ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel``, a Newton differential-IK variant of the
+  Galbot right-arm suction cube-stacking task that uses the Newton surface gripper and runs without Isaac Sim.
+
+Fixed
+^^^^^
+
+* Enabled PhysX scene queries for Galbot and UR10 suction stacking tasks so cups can attach without the Kit GUI.
+
+
 37.0.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 

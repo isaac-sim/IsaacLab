@@ -369,7 +369,7 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
         builder, plan, positions, quaternions, source_builders, source_inverse=source_inverse, **options
     )
     if collision_filter is not None:
-        collision_filter.apply_to_replicated_builder(builder)
+        collision_filter.apply_to_replicated_builder(builder, particle_ranges)
     if load_visual_shapes:
         import_builder_lights(builder, stage, global_paths=global_paths, source_paths=source_paths)
     site_index_map = {label: (idx, None) for label, idx in global_sites.items()}

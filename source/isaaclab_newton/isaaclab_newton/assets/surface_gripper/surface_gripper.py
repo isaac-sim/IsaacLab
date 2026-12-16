@@ -11,7 +11,7 @@ import math
 import posixpath
 import re
 from collections.abc import Sequence
-from functools import cache, partial
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -44,7 +44,16 @@ if TYPE_CHECKING:
 
 _SEAL_GAP = 0.006
 _BREAK_DISTANCE = 0.025
-_PAD_FORCE_LIMIT = 4.0
+_TUNED_PAD_FORCE_LIMIT = 4.0  # [N]
+# Single-cup values in Newton's set_stiffness_damping order at the default force limit.
+# fmt: off
+_PAD_GAINS = (
+    120.0, 0.6, _TUNED_PAD_FORCE_LIMIT,  # normal
+    50.0, 0.4, 50.0, 0.4, _TUNED_PAD_FORCE_LIMIT,  # shear
+    0.001, 0.00003, 0.001, 0.00003, 0.15,  # peel
+    0.0005, 0.00002, 0.08,  # torsion
+)
+# fmt: on
 # Rotation that turns a cup's +Z grip axis onto an Isaac Sim attachment joint's forward axis.
 _FORWARD_AXIS_ROTATION = {
     "X": Gf.Matrix4d().SetRotate(Gf.Rotation(Gf.Vec3d(0.0, 1.0, 0.0), 90.0)),
@@ -126,122 +135,110 @@ def _box_seal_fits(seal: wp.transform, box: wp.transform, half_extents: wp.vec3,
     return fits
 
 
-@cache
-def make_reset_pads() -> wp.Kernel:
-    @wp.kernel(module="unique")
-    def reset_pads(
-        mask: wp.array[wp.bool],
-        pad_world_start: wp.array[wp.int32],
-        enabled: wp.array[wp.bool],
-        targets: wp.array[wp.int32],
-        command: wp.array[wp.float32],
-        state: wp.array[wp.float32],
-        previous: wp.array[wp.vec2i],
-        current: wp.array[wp.vec2i],
-        vacuum: wp.array[wp.float32],
-        load: wp.array[wp.vec4],
-        unclamped_load: wp.array[wp.vec4],
-    ):
-        world = wp.tid()
-        if not mask[world]:
-            return
+@wp.kernel
+def reset_pads(
+    mask: wp.array[wp.bool],
+    pad_world_start: wp.array[wp.int32],
+    enabled: wp.array[wp.bool],
+    targets: wp.array[wp.int32],
+    command: wp.array[wp.float32],
+    state: wp.array[wp.float32],
+    previous: wp.array[wp.vec2i],
+    current: wp.array[wp.vec2i],
+    vacuum: wp.array[wp.float32],
+    load: wp.array[wp.vec4],
+    unclamped_load: wp.array[wp.vec4],
+):
+    world = wp.tid()
+    if not mask[world]:
+        return
+    enabled[world] = False
+    targets[world] = -1
+    command[world] = 0.0
+    state[world] = -1.0
+    for pad in range(pad_world_start[world], pad_world_start[world + 1]):
+        previous[pad] = wp.vec2i(-1, -1)
+        current[pad] = wp.vec2i(-1, -1)
+        vacuum[pad] = 0.0
+        load[pad] = wp.vec4(0.0)
+        unclamped_load[pad] = wp.vec4(0.0)
+
+
+@wp.kernel
+def apply_commands(mask: wp.array[wp.bool], command: wp.array[wp.float32], enabled: wp.array[wp.bool]):
+    world = wp.tid()
+    if not mask[world]:
+        return
+    if command[world] > 0.3:
+        enabled[world] = True
+    elif command[world] < -0.3:
         enabled[world] = False
-        targets[world] = -1
-        command[world] = 0.0
-        state[world] = -1.0
-        for pad in range(pad_world_start[world], pad_world_start[world + 1]):
-            previous[pad] = wp.vec2i(-1, -1)
-            current[pad] = wp.vec2i(-1, -1)
-            vacuum[pad] = 0.0
-            load[pad] = wp.vec4(0.0)
-            unclamped_load[pad] = wp.vec4(0.0)
-
-    return reset_pads
 
 
-@cache
-def make_apply_commands() -> wp.Kernel:
-    @wp.kernel(module="unique")
-    def apply_commands(mask: wp.array[wp.bool], command: wp.array[wp.float32], enabled: wp.array[wp.bool]):
-        world = wp.tid()
-        if not mask[world]:
-            return
-        if command[world] > 0.3:
-            enabled[world] = True
-        elif command[world] < -0.3:
-            enabled[world] = False
-
-    return apply_commands
-
-
-@cache
-def make_update_engagement() -> wp.Kernel:
-    @wp.kernel(module="unique")
-    def update_engagement(
-        mask: wp.array[wp.bool],
-        enabled: wp.array[wp.bool],
-        target_ids: wp.array[wp.int32],
-        target_body: wp.array2d[wp.int32],
-        target_shape: wp.array2d[wp.int32],
-        tool_body: wp.array[wp.int32],
-        tool_transform: wp.array[wp.transform],
-        pad_transform: wp.array[wp.transform],
-        pad_world_start: wp.array[wp.int32],
-        body_q: wp.array[wp.transform],
-        shape_transform: wp.array[wp.transform],
-        shape_scale: wp.array[wp.vec3],
-        anchor: wp.array[wp.transform],
-        previous: wp.array[wp.vec2i],
-        radius: wp.float32,
-        gap: wp.float32,
-        break_distance: wp.float32,
-        current: wp.array[wp.vec2i],
-        vacuum: wp.array[wp.float32],
-        gripper_state: wp.array[wp.float32],
-    ):
-        world = wp.tid()
-        if mask and not mask[world]:
-            return
-        first, end = pad_world_start[world], pad_world_start[world + 1]
-        body = previous[first][0]
-        shape = previous[first][1]
-        active = enabled[world]
-        error = float(0.0)
-        tool = body_q[tool_body[world]] * tool_transform[world]
-        if body >= 0:
-            for pad in range(first, end):
-                expected = body_q[body] * anchor[pad]
-                actual = tool * pad_transform[pad]
-                error = wp.max(
-                    error, wp.length(wp.transform_get_translation(expected) - wp.transform_get_translation(actual))
-                )
-            active = active and error <= break_distance
-        else:
-            requested = target_ids[world]
-            for target in range(target_body.shape[1]):
-                if active and (requested == -1 or requested == target):
-                    candidate_body = target_body[world, target]
-                    candidate_shape = target_shape[world, target]
-                    box = body_q[candidate_body] * shape_transform[candidate_shape]
-                    fits = bool(True)
-                    for pad in range(first, end):
-                        fits = fits and _box_seal_fits(
-                            tool * pad_transform[pad], box, shape_scale[candidate_shape], radius, gap
-                        )
-                    if fits:
-                        body = candidate_body
-                        shape = candidate_shape
-                        break
-            active = active and body >= 0
-        gripper_state[world] = wp.where(active, 1.0, wp.where(enabled[world], 0.0, -1.0))
+@wp.kernel
+def update_engagement(
+    mask: wp.array[wp.bool],
+    enabled: wp.array[wp.bool],
+    target_ids: wp.array[wp.int32],
+    target_body: wp.array2d[wp.int32],
+    target_shape: wp.array2d[wp.int32],
+    tool_body: wp.array[wp.int32],
+    tool_transform: wp.array[wp.transform],
+    pad_transform: wp.array[wp.transform],
+    pad_world_start: wp.array[wp.int32],
+    body_q: wp.array[wp.transform],
+    shape_transform: wp.array[wp.transform],
+    shape_scale: wp.array[wp.vec3],
+    anchor: wp.array[wp.transform],
+    previous: wp.array[wp.vec2i],
+    radius: wp.float32,
+    gap: wp.float32,
+    break_distance: wp.float32,
+    current: wp.array[wp.vec2i],
+    vacuum: wp.array[wp.float32],
+    gripper_state: wp.array[wp.float32],
+):
+    world = wp.tid()
+    if mask and not mask[world]:
+        return
+    first, end = pad_world_start[world], pad_world_start[world + 1]
+    body = previous[first][0]
+    shape = previous[first][1]
+    active = enabled[world]
+    error = float(0.0)
+    tool = body_q[tool_body[world]] * tool_transform[world]
+    if body >= 0:
         for pad in range(first, end):
-            pair = wp.vec2i(-1, -1)
-            if active:
-                pair = wp.vec2i(body, shape)
-            current[pad] = pair
-            vacuum[pad] = float(active)
-
-    return update_engagement
+            expected = body_q[body] * anchor[pad]
+            actual = tool * pad_transform[pad]
+            error = wp.max(
+                error, wp.length(wp.transform_get_translation(expected) - wp.transform_get_translation(actual))
+            )
+        active = active and error <= break_distance
+    else:
+        requested = target_ids[world]
+        for target in range(target_body.shape[1]):
+            if active and (requested == -1 or requested == target):
+                candidate_body = target_body[world, target]
+                candidate_shape = target_shape[world, target]
+                box = body_q[candidate_body] * shape_transform[candidate_shape]
+                fits = bool(True)
+                for pad in range(first, end):
+                    fits = fits and _box_seal_fits(
+                        tool * pad_transform[pad], box, shape_scale[candidate_shape], radius, gap
+                    )
+                if fits:
+                    body = candidate_body
+                    shape = candidate_shape
+                    break
+        active = active and body >= 0
+    gripper_state[world] = wp.where(active, 1.0, wp.where(enabled[world], 0.0, -1.0))
+    for pad in range(first, end):
+        pair = wp.vec2i(-1, -1)
+        if active:
+            pair = wp.vec2i(body, shape)
+        current[pad] = pair
+        vacuum[pad] = float(active)
 
 
 class SurfaceGripper(BaseSurfaceGripper):
@@ -279,6 +276,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         for name, value in (
             ("pad_spacing", cfg.pad_spacing),
             ("pad_radius", cfg.pad_radius),
+            ("pad_force_limit", cfg.pad_force_limit),
         ):
             if not math.isfinite(value) or value <= 0:
                 raise ValueError(f"Surface-gripper {name} must be finite and positive.")
@@ -390,7 +388,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         """Release selected tools without changing physical poses or unselected worlds."""
         mask = resolve_1d_mask(ids=env_ids, mask=env_mask, all_mask=self._all_mask, scratch_mask=self._selection_mask)
         wp.launch(
-            make_reset_pads(),
+            reset_pads,
             dim=self._num_envs,
             inputs=[mask, self._gripper.pad_world_start],
             outputs=[
@@ -410,7 +408,7 @@ class SurfaceGripper(BaseSurfaceGripper):
     def write_data_to_sim(self) -> None:
         """Apply staged close/open commands; values inside [-0.3, 0.3] retain the current vacuum."""
         wp.launch(
-            make_apply_commands(),
+            apply_commands,
             dim=self._num_envs,
             inputs=[self._all_mask, self._command.warp],
             outputs=[self._enabled.warp],
@@ -431,7 +429,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         self._manager.forward()
         mask = resolve_1d_mask(ids=env_ids, all_mask=self._all_mask, scratch_mask=self._selection_mask)
         wp.launch(
-            make_apply_commands(),
+            apply_commands,
             dim=self._num_envs,
             inputs=[mask, self._command.warp],
             outputs=[self._enabled.warp],
@@ -510,32 +508,16 @@ class SurfaceGripper(BaseSurfaceGripper):
             for cup in cups
             for x, y in corners
         ]
-        # Each cup is four compliant pads. A tool's cups share these fixed hardware gains, since all of its pads
-        # seal together. They keep the 30 g / 40 mm parcel stable at 120 Hz; the 200 g parcel's static deflection
-        # is about 4 mm (m*g / (4*120 N/m)). The upstream damper still uses each actual body's mass and inertia
-        # every step.
-        share = 1.0 / len(cups)
+        # Each cup is four compliant pads. A tool's cups share these gains, since all of its pads seal together.
+        # At the default 4 N limit they keep the 30 g / 40 mm parcel stable at 120 Hz; the 200 g parcel's static
+        # deflection is about 4 mm (m*g / (4*120 N/m)). Other force limits scale the stiffness and damping. The
+        # upstream damper still uses each actual body's mass and inertia every step.
+        gain = self.cfg.pad_force_limit / (_TUNED_PAD_FORCE_LIMIT * len(cups))
+        pad_gains = tuple(value * gain for value in _PAD_GAINS)
         builder = SurfaceGripperBuilder()
         for world, bodies in enumerate(tool_bodies):
             gripper = NewtonSurfaceGripper(bodies[0], wp.transform_identity(), world=world)
-            gripper.set_stiffness_damping(
-                120.0 * share,
-                0.6 * share,
-                _PAD_FORCE_LIMIT * share,
-                50.0 * share,
-                0.4 * share,
-                50.0 * share,
-                0.4 * share,
-                _PAD_FORCE_LIMIT * share,
-                0.001 * share,
-                0.00003 * share,
-                0.001 * share,
-                0.00003 * share,
-                0.15 * share,
-                0.0005 * share,
-                0.00002 * share,
-                0.08 * share,
-            )
+            gripper.set_stiffness_damping(*pad_gains)
             for pad in pads:
                 gripper.add_pad(pad, self.cfg.pad_radius, 0.0)
             builder.add_gripper(gripper)
@@ -554,14 +536,13 @@ class SurfaceGripper(BaseSurfaceGripper):
         self._command = ProxyArray(wp.zeros(self._num_envs, dtype=wp.float32, device=model.device))
         self._state = ProxyArray(wp.full(self._num_envs, -1.0, dtype=wp.float32, device=model.device))
         # Solver and environment captures may first encounter different operations.
-        for kernel in (make_reset_pads(), make_apply_commands(), make_update_engagement()):
-            wp.load_module(module=kernel.module, device=model.device)
+        wp.load_module(module=reset_pads.module, device=model.device)
         self._manager.register_state_force_callback(self._apply, owner=self)
 
     def _update_seals(self, state: State, mask: wp.array | None = None) -> None:
         gripper = self._gripper
         wp.launch(
-            make_update_engagement(),
+            update_engagement,
             dim=self._num_envs,
             inputs=[
                 mask,

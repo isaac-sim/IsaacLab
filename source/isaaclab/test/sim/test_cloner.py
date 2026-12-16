@@ -302,7 +302,10 @@ def test_resolve_matching_prims_from_source(sim, with_clone_plan):
 
 @pytest.mark.parametrize("authored_group", [False, True])
 def test_ovphysx_keeps_native_cloning_unless_isolation_meets_authored_groups(authored_group):
-    """Isolation alone keeps native clone IDs; authored groups that isolation would change select the full stage."""
+    """Isolation alone keeps native clone IDs; authored groups that isolation would change select the full stage.
+
+    Neither case authors groups on the live stage: the export groups the worlds OVPhysX imports.
+    """
     stage = Usd.Stage.CreateInMemory()
     UsdPhysics.Scene.Define(stage, "/physicsScene")
     for env_id in (0, 1):
@@ -316,7 +319,7 @@ def test_ovphysx_keeps_native_cloning_unless_isolation_meets_authored_groups(aut
     manager.apply_collision_filter(plan, None)
 
     assert manager._requires_full_stage == authored_group
-    assert stage.GetPrimAtPath("/World/collisions").IsValid() != authored_group
+    assert not stage.GetPrimAtPath("/World/collisions")
 
 
 @pytest.mark.parametrize(

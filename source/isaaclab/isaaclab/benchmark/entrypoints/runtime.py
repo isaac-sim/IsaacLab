@@ -287,7 +287,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                 extra=extra or None,
             )
 
-            benchmark.attach_bundle(bundle)
+            bundle = benchmark.attach_bundle(bundle, camera_env=env)
 
             output_paths = benchmark.finalize()
             if profile_render or profile_physics:

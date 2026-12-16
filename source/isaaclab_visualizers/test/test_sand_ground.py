@@ -10,9 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import warp as wp
-from isaaclab_newton.assets.mpm_object.sand_ground import SandGround
-
-pytestmark = pytest.mark.kitless
+from isaaclab_visualizers.newton.sand_ground import SandGround
 
 TILE = 0.5
 LEVEL = 0.1

@@ -315,6 +315,7 @@ def _replicate(
     source_builders: dict[str, newton.ModelBuilder],
     builder: newton.ModelBuilder | None = None,
     uniform_worlds: bool = False,
+    particles: dict[str, tuple[int, int]] | None = None,
 ) -> tuple[newton.ModelBuilder, dict[tuple[int, int], int]]:
     builder = newton.ModelBuilder() if builder is None else builder
     num_worlds = mapping.shape[1]
@@ -346,10 +347,12 @@ def _replicate(
         source_shapes,
         uniform_worlds=uniform_worlds,
     )
-    offsets = {}
+    offsets, particle_ranges = {}, {}
 
     def record(source, destination, shape_offset, particle_offset):
         collision_filter.record_copy(source, destination, shape_offset)
+        for path, (start, count) in (particles or {}).items():
+            particle_ranges[path.replace(source, destination)] = (particle_offset + start, count)
         world = int(destination.split("env_")[1].split("/")[0])
         offsets[sources.index(source), world] = shape_offset
 
@@ -363,7 +366,7 @@ def _replicate(
         env_ids=np.arange(num_worlds),
         source_builder_added=record,
     )
-    collision_filter.apply_to_replicated_builder(builder)
+    collision_filter.apply_to_replicated_builder(builder, particle_ranges)
     return builder, offsets
 
 
@@ -445,6 +448,38 @@ def test_inverted_group_filters_unmatched_local_and_global_shapes():
         selected, unmatched = offsets[0, world], offsets[0, world] + 1
         expected.update({(0, selected), (min(selected, unmatched), max(selected, unmatched))})
     assert set(builder.shape_collision_filter_pairs) == expected
+
+
+def test_groups_filter_particle_contact_of_shapes():
+    source = "/World/envs/env_0"
+    names = ("Robot", "Cup", "Table")
+    source_builder = _builder_with_colliders(*(f"{source}/{name}/collider" for name in names))
+    source_builder.add_particle((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1.0)
+    source_builder.add_particle((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1.0)
+    groups = {
+        "robot": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Robot/.*",), filtered_groups=("media",)),
+        "cup": CollisionGroupCfg(
+            prim_path_exprs=(r"{ENV_REGEX_NS}/Cup/.*",), filtered_groups=("media",), invert_filtered_groups=True
+        ),
+        "media": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Media/.*",)),
+    }
+    mapping = np.ones((1, 2), dtype=np.bool_)
+    particles = {f"{source}/Media/points": (0, 2)}
+    builder, offsets = _replicate(groups, (source,), mapping, {source: source_builder}, particles=particles)
+
+    collide_particles = int(newton.ShapeFlags.COLLIDE_PARTICLES)
+    for world in range(2):
+        flags = [builder.shape_flags[offsets[0, world] + index] & collide_particles for index in range(len(names))]
+        assert flags == [0, collide_particles, collide_particles]
+
+    # Newton enables particle contact per shape, so a shape cannot filter only some of the particle prims it reaches.
+    groups["water"] = CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Water/.*",))
+    particles = {f"{source}/Media/points": (0, 1), f"{source}/Water/points": (1, 1)}
+    source_builder = _builder_with_colliders(*(f"{source}/{name}/collider" for name in names))
+    source_builder.add_particle((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1.0)
+    source_builder.add_particle((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1.0)
+    with pytest.raises(ValueError, match="some particle prims but not others"):
+        _replicate(groups, (source,), mapping, {source: source_builder}, particles=particles)
 
 
 def test_importer_filtered_pairs_remain_replicated_alongside_declarative_policy():

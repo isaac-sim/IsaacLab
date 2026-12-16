@@ -347,7 +347,7 @@ A spawner box above zero rests the sand on the surface; a box below zero fills t
 tile keeps, for example ``["particle_qd", "particle_stress"]``. Properties that are left out take no
 memory in the store, and returning sand gets their default material state.
 
-With ``visual_surface`` set on the pool's spawner, the material's asset draws the pool as a surface and,
+With ``visual_surface`` set on the pool's spawner, the Newton visualizers draw the pool as a surface and,
 for a cached pool, also the sand it has left behind, so tracks stay visible after the pool moves on. The
 surface of that sand is rebuilt only when the pool moves. Ground that no pool has reached yet has no
 particles; it is drawn as a sheet that follows the surface at the height of untouched sand, and the rim of
@@ -458,9 +458,11 @@ Tune reconstruction independently from the simulation:
 
 To render a surface in your own scene, set
 :attr:`~isaaclab_newton.sim.spawners.mpm.MPMParticleSpawnerCfg.visual_surface` on the material's spawner to a
-:class:`~isaaclab_newton.sim.spawners.mpm.ParticleSurfaceCfg`. The material's
-:class:`~isaaclab_newton.assets.MPMObject` then reconstructs the surface on every rendered frame and shows it
-in place of the particles:
+:class:`~isaaclab_newton.sim.spawners.mpm.ParticleSurfaceCfg`. The Newton GL and RTX visualizers then
+reconstruct the surface of the material's particles on every frame they draw and show it in place of the
+particles. They find the material through the scene: an environment registers its scene itself, and a script
+that builds its own :class:`~isaaclab.scene.InteractiveScene` calls
+:meth:`~isaaclab.sim.SimulationContext.register_interactive_scene` once:
 
 .. code-block:: python
 
@@ -471,6 +473,11 @@ in place of the particles:
            visual_surface=ParticleSurfaceCfg(voxel_size=0.05, max_grid_cells=1 << 20),
        ),
    )
+
+Each material has its own surface, drawn with its own settings, so a scene can hold several materials of
+different colors. Set ``visual_surface`` on every MPM material of a scene or on none: the Newton visualizers
+show or hide all particles together, so a material without a surface is not drawn when another has one. The
+example drops two blocks of sand of different colors onto a box:
 
 .. code-block:: bash
 

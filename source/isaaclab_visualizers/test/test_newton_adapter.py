@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
+from isaaclab_newton.assets import MPMObject
 from isaaclab_newton.physics import NewtonCfg, NewtonManager
 from isaaclab_visualizers.newton import (
     NewtonGLBackendCfg,
@@ -178,6 +179,203 @@ def test_particle_surface_renderer_stages_latest_mesh_and_hides_empty_surface(mo
     assert viewer.logged_mesh[3]["hidden"]
     assert viewer.logged_mesh[1].shape[0] == 0
     assert viewer.logged_mesh[2].shape[0] == 0
+
+
+def test_newton_visualizer_draws_one_surface_per_mpm_material(monkeypatch: pytest.MonkeyPatch):
+    """The viewer builds a surface for each visible MPM material that asks for one and updates it on every frame."""
+    renderers = []
+
+    class _Renderer:
+        def __init__(self, visualizers, surface, **settings):
+            self.surface, self.settings, self.updates = surface, settings, 0
+            renderers.append(self)
+
+        def update(self):
+            self.updates += 1
+
+    monkeypatch.setattr("isaaclab_visualizers.newton.particle_surface.ParticleSurfaceRenderer", _Renderer)
+    monkeypatch.setattr(newton_visualizer_module.newton.geometry, "ParticleSurface", lambda **settings: settings)
+
+    def material(visual_surface, visible=True):
+        asset = object.__new__(MPMObject)
+        asset.cfg = SimpleNamespace(spawn=SimpleNamespace(visible=visible, visual_surface=visual_surface))
+        asset._particle_mask = object()
+        asset._streaming_pool = None
+        return asset
+
+    surface_cfg = SimpleNamespace(
+        voxel_size=0.05,
+        kernel_radius=None,
+        threshold=0.25,
+        anisotropic=False,
+        field_smooth_iterations=0,
+        mesh_smooth_iterations=1,
+        max_grid_cells=1 << 20,
+        color=(0.1, 0.2, 0.3),
+        opacity=0.5,
+        roughness=0.4,
+    )
+    materials = {
+        "sand": material(surface_cfg),
+        "sand_light": material(surface_cfg),
+        "particles": material(None),
+        "hidden": material(surface_cfg, visible=False),
+        "cloth": object(),
+    }
+    viewer = _Viewer()
+    viewer.show_particles = True
+    provider = _SceneDataProvider(scene=SimpleNamespace(deformable_objects=materials))
+    visualizer = _make_newton_visualizer(viewer, provider)
+    visualizer.backend.model.world_count, visualizer.backend.model.device = 2, "cpu"
+
+    visualizer._log_particle_surfaces()
+    visualizer._log_particle_surfaces()
+
+    assert len(renderers) == 2 and [renderer.updates for renderer in renderers] == [2, 2]
+    assert renderers[0].surface["voxel_size"] == 0.05 and renderers[0].surface["world_count"] == 2
+    settings = renderers[0].settings
+    # every material has a mesh of its own, named after the material's unique name in the scene
+    assert settings["path"] == "/Visuals/particle_surface/sand"
+    assert renderers[1].settings["path"] == "/Visuals/particle_surface/sand_light"
+    assert renderers[1].settings["particle_mask"] is materials["sand_light"].particle_mask
+    assert settings["color"] == (0.1, 0.2, 0.3) and settings["opacity"] == 0.5 and settings["use_cuda_graph"]
+    assert settings["particle_mask"] is materials["sand"].particle_mask
+    assert viewer.show_particles is False
+
+    # the surfaces are built again for a new viewer
+    visualizer.close()
+    assert visualizer._particle_surfaces == {}
+
+
+def test_newton_visualizer_draws_the_sand_a_cached_streaming_pool_left(monkeypatch: pytest.MonkeyPatch):
+    """The sand a cached pool keeps is drawn again only when a pool moved, joined to one ground sheet."""
+    events = []
+
+    class _Renderer:
+        finish = None
+
+        def __init__(self, visualizers, surface, **settings):
+            self.settings, self.revision = settings, None
+
+        def update(self):
+            events.append("live")
+
+        def static_revision(self, world):
+            return self.revision
+
+        def update_static(self, world, revision, positions, radii, finish):
+            self.revision = revision
+            events.append(("resting", world, revision, positions))
+            finish("vertices", "indices", "normals")
+
+    class _SandGround:
+        def __init__(self, pool, visualizers, **settings):
+            self.settings = settings
+            events.append(("ground", settings["path"]))
+
+        def update(self):
+            events.append("sheet")
+
+        def cut(self, world, vertices, indices, keep_inside):
+            events.append(("cut", world, keep_inside))
+
+        def blend(self, world, vertices, normals):
+            events.append(("blend", world))
+
+    monkeypatch.setattr("isaaclab_visualizers.newton.particle_surface.ParticleSurfaceRenderer", _Renderer)
+    monkeypatch.setattr(newton_visualizer_module, "SandGround", _SandGround)
+    monkeypatch.setattr(newton_visualizer_module.newton.geometry, "ParticleSurface", lambda **settings: settings)
+
+    pool = SimpleNamespace(resting_revision=3, tile_radius=0.04, resting_particles=lambda world: (f"q{world}", "r"))
+    asset = object.__new__(MPMObject)
+    surface_cfg = SimpleNamespace(
+        voxel_size=0.05,
+        kernel_radius=None,
+        threshold=0.25,
+        anisotropic=False,
+        field_smooth_iterations=0,
+        mesh_smooth_iterations=0,
+        max_grid_cells=None,
+        color=(0.1, 0.2, 0.3),
+        opacity=1.0,
+        roughness=0.4,
+    )
+    asset.cfg = SimpleNamespace(
+        spawn=SimpleNamespace(visible=True, visual_surface=surface_cfg),
+        streaming=SimpleNamespace(particle_cache=object()),
+    )
+    asset._particle_mask = object()
+    asset._streaming_pool = pool
+    provider = _SceneDataProvider(scene=SimpleNamespace(deformable_objects={"sand": asset}))
+    visualizer = _make_newton_visualizer(_Viewer(), provider)
+    visualizer.backend.model.world_count, visualizer.backend.model.device = 2, "cpu"
+
+    visualizer._log_particle_surfaces()
+    renderer = visualizer._particle_surfaces["sand"]
+    # the extractor of the sand at rest covers one world and is not captured
+    assert "world_count" not in renderer.settings["static_surface"]
+    assert visualizer._sand_grounds["sand"].settings["blend_width"] == pytest.approx(0.15)
+    assert events == [
+        ("ground", "/Visuals/particle_surface_ground/sand"),
+        "sheet",
+        ("resting", 0, 3, "q0"),
+        ("cut", 0, False),
+        ("blend", 0),
+        ("resting", 1, 3, "q1"),
+        ("cut", 1, False),
+        ("blend", 1),
+        "live",
+    ]
+    # the live surface keeps the part inside the pools of all worlds
+    renderer.finish("vertices", "indices", "normals")
+    assert events[-1] == ("cut", -1, True)
+
+    # nothing but the live surface is rebuilt until a pool moves
+    events.clear()
+    visualizer._log_particle_surfaces()
+    assert events == ["live"]
+    pool.resting_revision = 4
+    visualizer._log_particle_surfaces()
+    assert events[1:3] == ["sheet", ("resting", 0, 4, "q0")] and len(visualizer._sand_grounds) == 1
+
+    visualizer.close()
+    assert visualizer._sand_grounds == {}
+
+
+def test_particle_surface_renderer_reconstructs_only_the_masked_particles():
+    """A particle mask clears the flags of the other particles before every extraction."""
+    device = wp.get_device("cpu")
+    model = SimpleNamespace(
+        device=device,
+        particle_radius=object(),
+        particle_flags=wp.array([1, 1, 0, 1], dtype=wp.int32, device=device),
+        particle_world=object(),
+    )
+    backend_manager = SimpleNamespace(
+        backend=SimpleNamespace(model=model, state_0=SimpleNamespace(particle_q=object()))
+    )
+    visualizer = _make_newton_visualizer(
+        _Viewer(), cfg=VisualizerCfg(enable_markers=False, backend=NewtonGLBackendCfg())
+    )
+    surface = Mock(world_count=1)
+    surface.extract.return_value.to_arrays.return_value = (None, None, None)
+    renderer = ParticleSurfaceRenderer(
+        [visualizer],
+        surface,
+        path="/sand",
+        color=(0.5, 0.5, 0.5),
+        opacity=1.0,
+        use_cuda_graph=False,
+        backend_manager=backend_manager,
+        particle_mask=wp.array([True, False, True, True], dtype=wp.bool, device=device),
+    )
+
+    renderer.update()
+    np.testing.assert_array_equal(surface.extract.call_args.kwargs["particle_flags"].numpy(), [1, 0, 0, 1])
+    # the model's flags are read again on every update
+    model.particle_flags.assign([0, 1, 1, 1])
+    renderer.update()
+    np.testing.assert_array_equal(surface.extract.call_args.kwargs["particle_flags"].numpy(), [0, 0, 1, 1])
 
 
 class _MarkerRegistry:
@@ -687,11 +885,15 @@ class _ContactSensor:
 
 
 class _SceneDataProvider:
-    def __init__(self, contact_sensors=None):
+    def __init__(self, contact_sensors=None, scene=None):
         self._contact_sensors = contact_sensors or {}
+        self._scene = scene
 
     def get_contact_sensors(self):
         return self._contact_sensors
+
+    def get_interactive_scene(self):
+        return self._scene
 
     def create_mapping(self, paths):
         return None
@@ -727,6 +929,7 @@ def _make_newton_visualizer(viewer, scene_data_provider=None, state=None, *, cfg
         get_scene_data_provider=lambda: provider,
         get_physics_step_count=lambda: visualizer._sim_time,
         is_rendering=True,
+        render_generation=0,
         backend_manager=NewtonManager(NewtonCfg()),
     )
     from isaaclab.visualizers import ImageView, ImageViewCfg
@@ -930,6 +1133,52 @@ def test_newton_gl_visualizer_logs_staged_mesh_while_paused(monkeypatch):
     assert viewer.logged_state is None
 
 
+def test_newton_scene_camera_view_refreshes_when_rendering_without_physics_step():
+    """A render-only loop, which never advances the physics step, still shows the scene camera's new pixels."""
+    viewer = _Viewer()
+    cameras = [SceneCameraCfg(prim_path="/Camera"), PerspectiveCameraCfg()]
+    visualizer = _make_newton_visualizer(
+        viewer, cfg=VisualizerCfg(cameras=cameras, enable_markers=False, backend=NewtonGLBackendCfg())
+    )
+    pixels = wp.zeros((1, 4, 6, 3), dtype=wp.uint8, device="cpu")
+    view = visualizer.current_image_view
+    view.cfg.source = "/Camera"
+    view.camera = Mock(
+        cfg=SimpleNamespace(height=4, data_types=["rgb"]),
+        _data=SimpleNamespace(intrinsic_matrices=SimpleNamespace(torch=torch.eye(3)[None])),
+        data=SimpleNamespace(output={"rgb": SimpleNamespace(warp=pixels)}),
+    )
+    visualizer._select_camera(0)
+
+    visualizer._render_frame()
+    pixels.fill_(200)  # the camera rendered again; the physics step count did not move
+    visualizer._sim.render_generation += 1
+    visualizer._render_frame()
+    assert viewer.logged_image[1].numpy()[0, 0, 0] == 200
+
+
+def test_newton_rtx_viewer_camera_renders_unless_the_scene_captured_it(monkeypatch):
+    """The window renders its own viewer camera each frame, except after a scene capture or while paused."""
+    visualizer = _make_newton_visualizer(_Viewer())
+    monkeypatch.setattr(type(visualizer), "rtx_rendering", property(lambda self: True))
+    monkeypatch.setattr(visualizer, "is_training_paused", lambda: False)
+    camera = visualizer.current_image_view.camera = Mock(_capture_count=3)
+    visualizer._presented_capture_count = 3
+
+    visualizer._refresh_live_rtx_view()  # nothing captured it since the last presented frame
+    camera._invalidate_buffers.assert_called_once()
+
+    camera._invalidate_buffers.reset_mock()
+    camera._capture_count = 4  # an eager scene update already rendered it
+    visualizer._refresh_live_rtx_view()
+    camera._invalidate_buffers.assert_not_called()
+
+    monkeypatch.setattr(visualizer, "is_training_paused", lambda: True)
+    visualizer._presented_capture_count = 4
+    visualizer._refresh_live_rtx_view()
+    camera._invalidate_buffers.assert_not_called()
+
+
 def test_newton_scene_camera_replaces_perspective_rendering(monkeypatch):
     """Image mode bypasses scene uploads, preserves pause, and can return to perspective."""
     viewer = _Viewer()
@@ -1116,7 +1365,6 @@ def test_newton_visualizer_headless_renders_frame_on_demand(monkeypatch):
     visualizer._sim.is_rendering = False
     visualizer._sim.forward = lambda: setattr(provider, "poses", fresh_poses)
     visualizer._sim.vis_marker_registry = SimpleNamespace(dispatch_callbacks=lambda: events.append("update-markers"))
-    visualizer._sim.dispatch_render_callbacks = lambda: events.append("render-callbacks")
     provider.get_transforms = Mock(wraps=provider.get_transforms)
     provider.get_geometry_points = Mock()
     visualizer.backend.geometry_offsets = {"/Cloth": 0}
@@ -1128,8 +1376,7 @@ def test_newton_visualizer_headless_renders_frame_on_demand(monkeypatch):
     assert visualizer.render_rgb_array().shape == (4, 6, 3)
     assert viewer.logged_state is state
     assert state.body_q is fresh_poses
-    # the render callbacks run before the frame is drawn, although the simulation's render step does not run
-    assert events == ["update-markers", "render-callbacks", "render-markers"]
+    assert events == ["update-markers", "render-markers"]
     assert viewer.events == ["begin_frame", "log_state", "end_frame"]
     assert markers.call_count == 1
     provider.get_geometry_points.assert_called_once_with(output=state.particle_q, offsets={"/Cloth": 0})
