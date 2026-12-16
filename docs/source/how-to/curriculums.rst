@@ -118,3 +118,34 @@ syntax. It otherwise behaves identically to :class:`modify_env_param`.
            }
        }
    )
+
+
+Terrain Levels for Velocity Tracking
+------------------------------------
+
+The velocity-tracking locomotion tasks move each robot between the difficulty levels of a generated terrain when
+its episode ends. Two terms in ``isaaclab_tasks.core.velocity.mdp`` do this; both promote a robot that walked far
+enough from its terrain origin to leave the sub-terrain and differ in when they demote it:
+
+* ``terrain_levels_vel`` demotes a robot that is closer to its origin than half of its last command times the
+  maximum episode length. The task configurations use it by default.
+* ``terrain_levels_commanded_distance`` demotes a robot whose path during the episode is shorter than a fraction of
+  the distance its commands asked for. The velocity command term integrates both distances every step
+  (:attr:`~isaaclab.envs.mdp.commands.UniformVelocityCommand.commanded_distance` and
+  :attr:`~isaaclab.envs.mdp.commands.UniformVelocityCommand.traveled_distance`), so the comparison follows every
+  command resampled during the episode, stops when the episode ends early, and does not penalize a robot for
+  turning while it tracks a yaw-rate command.
+
+**Usage example**:
+
+.. code-block:: python
+
+   from isaaclab.managers import CurriculumTermCfg
+
+   import isaaclab_tasks.core.velocity.mdp as mdp
+
+   # demote robots that covered less than half of the distance their commands asked for
+   terrain_levels = CurriculumTermCfg(
+       func=mdp.terrain_levels_commanded_distance,
+       params={"command_name": "base_velocity", "demotion_ratio": 0.5},
+   )

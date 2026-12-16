@@ -13,6 +13,7 @@ __all__ = [
     "feet_support_edge_distance",
     "stance_knee_flexion_l2",
     "stand_still_joint_deviation_l1",
+    "terrain_levels_commanded_distance",
     "terrain_levels_vel",
     "terrain_out_of_bounds",
     "track_ang_vel_z_world_exp",
@@ -20,7 +21,7 @@ __all__ = [
     "walking_yaw_momentum_l2",
 ]
 
-from .curriculums import terrain_levels_vel
+from .curriculums import terrain_levels_commanded_distance, terrain_levels_vel
 from .rewards import (
     feet_air_time,
     feet_air_time_positive_biped,

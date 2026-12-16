@@ -135,6 +135,7 @@ Guidelines for modifications:
 * Ji Yuan Feng
 * Jia Lin Yuan
 * Jiakai Zhang
+* Jian Yan
 * Jichuan Hu
 * jih0
 * Jinghuan Shang

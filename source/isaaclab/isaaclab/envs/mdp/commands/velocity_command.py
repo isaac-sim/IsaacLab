@@ -96,6 +96,8 @@ class UniformVelocityCommand(CommandTerm):
         self._error_xy_sum = torch.zeros(self.num_envs, device=self.device)
         self._error_yaw_sum = torch.zeros(self.num_envs, device=self.device)
         self._step_count = torch.zeros(self.num_envs, device=self.device)
+        self._commanded_distance = torch.zeros(self.num_envs, device=self.device)
+        self._traveled_distance = torch.zeros(self.num_envs, device=self.device)
 
         # adds (optional) cmd kind and element names for leapp export
         # during export, semantic data about this command will be used to annotate the command input
@@ -122,6 +124,25 @@ class UniformVelocityCommand(CommandTerm):
         """The desired base velocity command in the base frame. Shape is (num_envs, 3)."""
         return self.vel_command_b
 
+    @property
+    def commanded_distance(self) -> torch.Tensor:
+        """Planar distance the commands asked the robot to cover in the current episode [m]. Shape is (num_envs,).
+
+        The norm of the commanded planar velocity, integrated once per environment step together with the tracking
+        error metrics. Unlike the last command times the episode length, it follows every resampled command and stops
+        when the episode ends early.
+        """
+        return self._commanded_distance
+
+    @property
+    def traveled_distance(self) -> torch.Tensor:
+        """Planar path length the robot covered in the current episode [m]. Shape is (num_envs,).
+
+        The norm of the robot's planar root velocity in the world frame, integrated over the same environment steps
+        as :attr:`commanded_distance`, so the two can be compared directly.
+        """
+        return self._traveled_distance
+
     """
     Implementation specific functions.
     """
@@ -135,6 +156,10 @@ class UniformVelocityCommand(CommandTerm):
         self._error_xy_sum += error_xy
         self._error_yaw_sum += error_yaw
         self._step_count += 1.0
+        # integrate the planar distances over the step that was just simulated (before resampling the command)
+        step_dt = self._env.step_dt
+        self._commanded_distance += torch.linalg.norm(self.vel_command_b[:, :2], dim=-1) * step_dt
+        self._traveled_distance += torch.linalg.norm(self.robot.data.root_lin_vel_w.torch[:, :2], dim=-1) * step_dt
 
     def reset(self, env_ids: Sequence[int] | None = None) -> dict[str, torch.Tensor]:
         # Finalize the just-ended episode's metrics into ``self.metrics`` BEFORE the base
@@ -159,6 +184,8 @@ class UniformVelocityCommand(CommandTerm):
         index_fill_(self._error_xy_sum, env_ids, 0.0)
         index_fill_(self._error_yaw_sum, env_ids, 0.0)
         index_fill_(self._step_count, env_ids, 0.0)
+        index_fill_(self._commanded_distance, env_ids, 0.0)
+        index_fill_(self._traveled_distance, env_ids, 0.0)
         return extras
 
     def _resample_command(self, env_ids: Sequence[int]):
