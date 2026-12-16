@@ -15,6 +15,7 @@ import shutil
 import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Collection
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 import numpy as np
@@ -522,10 +523,11 @@ class BaseUsdExporter(ABC):
         temporary = os.path.realpath(tempfile.gettempdir())
         folder = os.path.splitext(os.path.abspath(export_path))[0] + "_files"
         source = os.path.realpath(asset) if os.path.isabs(asset) else None
-        if source is None or not os.path.isfile(source) or os.path.commonpath([source, temporary]) != temporary:
+        # Path.is_relative_to, unlike os.path.commonpath, accepts paths on different Windows drives.
+        if source is None or not os.path.isfile(source) or not Path(source).is_relative_to(temporary):
             return asset
         # Files already next to the export, such as downloads of remote assets, stay where they are.
-        if os.path.commonpath([source, os.path.realpath(folder)]) == os.path.realpath(folder):
+        if Path(source).is_relative_to(os.path.realpath(folder)):
             return asset
         if Sdf.FileFormat.FindByExtension(source):
             # Default output folder of AssetConverterBase, and retrieve_file_path's rewritten layer copies.
