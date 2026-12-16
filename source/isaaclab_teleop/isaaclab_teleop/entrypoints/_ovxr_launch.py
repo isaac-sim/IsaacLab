@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -18,18 +19,39 @@ if TYPE_CHECKING:
     from ..ovxr_cfg import OvLibrariesXrCameraFeedCfg
     from ..ovxr_renderer import OvxrRendererCfg
 
+logger = logging.getLogger(__name__)
 
-def prepare_ovxr_launch(env_cfg: Any, task: str, num_envs: int, *, keep: tuple[str, ...] = ()) -> Any:
-    """Check an OVXR launch before runtime startup and remove the task's camera sensors.
+
+def prepare_ovxr_launch(
+    env_cfg: Any,
+    task: str,
+    num_envs: int,
+    *,
+    keep: tuple[str, ...] = (),
+    recording_device: str | None = None,
+    active_cuda_gpus: str | None = None,
+) -> Any:
+    """Check an OVXR launch before runtime startup and remove the camera sensors the session does not use.
+
+    Live teleoperation and MCAP replay need no camera observations, so every task camera other than
+    ``keep`` is removed. A recording launch keeps the task's cameras and their observation terms, so
+    the recorded demonstrations include camera data, except cameras that render with OVRTX when the
+    simulation device is not a CUDA device, or when the OVXR session renders on GPUs other than the
+    simulation GPU, which OVRTX cameras cannot share. Those are removed with a warning. Cameras in
+    ``keep`` render as OVXR panels and never feed observations.
 
     Args:
         env_cfg: Resolved environment configuration.
         task: Task name, for the error message.
         num_envs: Requested number of environments.
         keep: Camera sensor names to retain for the OVXR camera panels.
+        recording_device: Simulation device of a recording launch, such as ``"cuda:0"``. Defaults to
+            None, which removes every camera other than ``keep``.
+        active_cuda_gpus: GPUs the OVXR session renders on (``--ovrtx_active_cuda_gpus``). Defaults to
+            None, which renders on the simulation GPU.
 
     Returns:
-        The configuration without camera sensors other than ``keep``.
+        The configuration without the removed camera sensors.
 
     Raises:
         ValueError: If ``num_envs`` is not 1, or the task needs Kit physics
@@ -52,7 +74,45 @@ def prepare_ovxr_launch(env_cfg: Any, task: str, num_envs: int, *, keep: tuple[s
         xr_cfg = env_cfg.isaac_teleop.xr_cfg
         if xr_cfg.anchor_prim_path is not None and xr_cfg.anchor_rotation_mode == XrAnchorRotationMode.CUSTOM:
             raise ValueError("OVXR dynamic CUSTOM anchors are unsupported: the callback requires a previous head pose")
-    return remove_camera_configs(env_cfg, keep=keep)
+    if recording_device is None:
+        return remove_camera_configs(env_cfg, keep=keep)
+
+    from isaaclab.sensors import CameraCfg
+
+    on_cuda = recording_device.startswith("cuda")
+    split_gpus = False
+    if on_cuda and active_cuda_gpus is not None:
+        from ..ovxr_gpu_publication import parse_active_cuda_gpus
+
+        # The OVXR renderer rejects ordinary OVRTX cameras when it renders on other GPUs than the simulation.
+        split_gpus = parse_active_cuda_gpus(active_cuda_gpus) != (int(recording_device.partition(":")[2] or 0),)
+    unsupported = []
+    if not on_cuda or split_gpus:
+        for name in dir(env_cfg.scene):
+            camera = getattr(env_cfg.scene, name)
+            if (
+                name not in keep
+                and isinstance(camera, CameraCfg)
+                # Automatic RTX cameras resolve to OVRTX when this kitless session launches.
+                and getattr(camera.renderer_cfg, "renderer_type", None) in ("ovrtx", "auto_rtx")
+            ):
+                unsupported.append(name)
+    if unsupported and not on_cuda:
+        logger.warning(
+            "OVRTX cameras need a CUDA simulation device, so --device %s records without %s. Record with"
+            " --device cuda:0 to include them.",
+            recording_device,
+            ", ".join(unsupported),
+        )
+    elif unsupported:
+        logger.warning(
+            "OVRTX cameras cannot share the simulation with an OVXR session that renders on GPUs %s, so"
+            " --device %s records without %s. Render the session on the simulation GPU alone to include them.",
+            active_cuda_gpus,
+            recording_device,
+            ", ".join(unsupported),
+        )
+    return remove_camera_configs(env_cfg, keep=keep, cameras=(*unsupported, *keep))
 
 
 def require_kitless_physics(env_cfg: Any, task: str) -> None:

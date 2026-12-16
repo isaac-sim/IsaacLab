@@ -116,7 +116,8 @@ video = ["moviepy>=1.0.3,<2.0.0.dev0"]
 
 optix = ["newton[optix]"]
 
-# Learned robot dynamics models and solvers backing the ``newton_nerd`` and ``newton_mjwarp_nerd`` physics presets.
+# Learned robot dynamics: ``newton_nerd`` for Franka Reach and ANYmal-D Flat Velocity,
+# and ``newton_mjwarp_nerd`` for Allegro Reorient.
 newton-neural = ["newton-neural==0.1.0rc1"]
 
 importers = [
@@ -431,7 +432,7 @@ explicit = true
 index-strategy = "unsafe-first-match"
 prerelease = "allow"
 # Platforms Isaac Lab supports (docs/source/isaaclab/installation.rst and the
-# install CI matrix): Ubuntu 22.04 x86_64, Linux aarch64 (DGX Spark / Jetson), and
+# install CI matrix): Ubuntu 24.04 x86_64, Linux aarch64 (DGX Spark / Jetson), and
 # Windows 11 x86_64. Restricting the resolution universe keeps macOS and other
 # unsupported wheels out of uv.lock.
 environments = [

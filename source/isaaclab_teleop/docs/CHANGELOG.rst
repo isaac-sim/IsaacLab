@@ -3,6 +3,37 @@ Changelog
 
 .. towncrier release notes start
 
+0.13.0 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added the ``cameras`` argument to :func:`~isaaclab_teleop.remove_camera_configs` to process only the named cameras.
+
+Changed
+^^^^^^^
+
+* Changed ``isaaclab teleop record --ovxr`` to keep the task's camera sensors and record their observations on a
+  CUDA device, for example for VLA training. It removes the cameras that render with OVRTX, and logs a warning naming
+  them, when the simulation runs on the CPU or the session renders on other GPUs than the simulation.
+  ``--disable_external_cameras`` records without cameras.
+
+
+0.12.4 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed ``isaaclab teleop record`` resetting the environment endlessly after a successful
+  demonstration with ``--ovxr``. The success reset now only notifies the Isaac Capture device,
+  as ``isaaclab teleop run`` does, instead of sending a reset through the control channel that
+  returned as an operator reset.
+* Restored keyboard and SpaceMouse startup control instructions for resolved device defaults,
+  including viewer focus and reset/pause behavior, without window guidance in OVXR sessions.
+
+
 0.12.3 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 

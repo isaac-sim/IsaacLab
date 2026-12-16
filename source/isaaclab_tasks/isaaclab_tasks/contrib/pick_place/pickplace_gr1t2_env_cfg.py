@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import MISSING, field
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
+from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.envs.mdp as base_mdp
 import isaaclab.sim as sim_utils
@@ -806,15 +808,6 @@ def _use_bounded_pink_action_term(env_cfg: ManagerBasedRLEnvCfg) -> GR1T2Bounded
 
 def _stabilize_gr1t2_for_newton_mjwarp(env_cfg: ManagerBasedRLEnvCfg) -> None:
     """Apply Newton actuator, allocation-budget, and wheel-collision preparation."""
-    from isaaclab_newton.sim.schemas import NewtonArticulationCfg
-
-    # Match the OVPhysX task: internal finger contacts must not force
-    # compliant thumb drives away from their commands. Object contacts remain.
-    fragments = env_cfg.scene.robot.spawn.articulation_props
-    for fragment in fragments if isinstance(fragments, list) else [fragments]:
-        if isinstance(fragment, NewtonArticulationCfg):
-            fragment.self_collision_enabled = False
-
     groups = env_cfg.scene.robot.actuators
     contracts = {
         "head": (["head_.*"], 80.0, 8.0, 0.03, 80.0),
@@ -879,12 +872,6 @@ def apply_ovphysx_drive_gains(robot_cfg: ArticulationCfg) -> None:
         actuator.armature = armature
         actuator.joint_effort_limit = effort_limit
 
-    if robot_cfg.spawn is not None and robot_cfg.spawn.articulation_props is not None:
-        fragments = robot_cfg.spawn.articulation_props
-        for fragment in fragments if isinstance(fragments, list) else [fragments]:
-            if isinstance(fragment, PhysxArticulationCfg):
-                fragment.enabled_self_collisions = False
-
 
 def condition_ovphysx_robot_spawn_properties(robot_cfg: ArticulationCfg) -> None:
     """Limit robot contact depenetration for OVPhysX."""
@@ -914,6 +901,29 @@ def _author_standalone_contact_offsets(prim) -> bool:
     prim.CreateAttribute("physxCollision:contactOffset", Sdf.ValueTypeNames.Float).Set(0.001)
     prim.CreateAttribute("physxCollision:restOffset", Sdf.ValueTypeNames.Float).Set(0.0)
     return True
+
+
+def _filter_adjacent_gr1t2_fingers(robot_prim: Usd.Prim) -> None:
+    """Filter same-hand contacts between neighboring digits before importing the links."""
+    from pxr import Usd, UsdPhysics
+
+    fingers: dict[tuple[str, str], list[Usd.Prim]] = defaultdict(list)
+    digit_order = ("thumb", "index", "middle", "ring", "pinky")
+    for link in Usd.PrimRange(robot_prim):
+        side, _, name = link.GetName().partition("_")
+        digit = name.partition("_")[0]
+        if side in ("L", "R") and digit in digit_order and link.HasAPI(UsdPhysics.RigidBodyAPI):
+            fingers[side, digit].append(link)
+
+    # Neighboring finger colliders can overlap at rest and push the compliant hand drives off target.
+    for side in ("L", "R"):
+        for digit, neighbor in pairwise(digit_order):
+            other_paths = [link.GetPath() for link in fingers[side, neighbor]]
+            if other_paths:
+                for link in fingers[side, digit]:
+                    relationship = UsdPhysics.FilteredPairsAPI.Apply(link).CreateFilteredPairsRel()
+                    for path in other_paths:
+                        relationship.AddTarget(path)
 
 
 def _spawn_and_condition(prim_path: str, cfg: GR1T2ConditionedUsdFileCfg, *args, **kwargs) -> Usd.Prim:
@@ -976,6 +986,7 @@ def _spawn_and_condition(prim_path: str, cfg: GR1T2ConditionedUsdFileCfg, *args,
                 if cfg.widen_hand_limits:
                     lower.Set(-720.0)
                     upper.Set(720.0)
+    _filter_adjacent_gr1t2_fingers(prim)
     return prim
 
 
@@ -1006,6 +1017,7 @@ def condition_standalone_gr1t2_stage(robot_cfg: ArticulationCfg, *, widen_hand_l
     - floors every diagonal inertia component below 1e-4 [kg·m²] on every body,
       which in this asset affects the finger links;
     - removes the hard mimic constraints that conflict with direct hand drives;
+    - filters collisions between neighboring fingers of the same hand;
     - optionally widens the hand joint limits (``widen_hand_limits``, used for
       OVPhysX). Newton retains the anatomical limits because bounding drive
       targets alone does not bound simulated positions.

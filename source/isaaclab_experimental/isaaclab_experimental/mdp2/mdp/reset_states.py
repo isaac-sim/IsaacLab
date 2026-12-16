@@ -104,7 +104,7 @@ class FromFile:
     path: str | Path
 
     def __call__(self, ctx: TermContext, groups: torch.Tensor | None) -> dict[str, torch.Tensor]:
-        saved = torch.load(self.path, map_location=ctx.rng.device)
+        saved = torch.load(self.path, map_location=ctx.rng.device, weights_only=True)
         # The labels the groups were numbered from, such as prototype IDs, so that states fit the same objects.
         held, labels = saved["groups"], ctx.cache.get("group_labels")
         if (held is None) != (groups is None) or groups is not None and not torch.equal(held, groups):

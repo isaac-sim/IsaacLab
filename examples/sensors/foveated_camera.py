@@ -278,16 +278,7 @@ class FoveatedSceneCfg(InteractiveSceneCfg):
     """The cluttered fisheye scene from the foveated camera docs."""
 
     ground = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane")
-    # Newton cameras read a dome's intensity as linear radiance, while the RTX renderers expect hundreds.
-    light = AssetBaseCfg(
-        prim_path="/World/Light",
-        spawn=preset(
-            default=sim_utils.DomeLightCfg(intensity=1.0),
-            newton_warp=sim_utils.DomeLightCfg(intensity=1.0),
-            ovrtx=sim_utils.DomeLightCfg(intensity=900.0),
-            isaacsim_rtx=sim_utils.DomeLightCfg(intensity=900.0),
-        ),
-    )
+    light = AssetBaseCfg(prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=900.0))
     # Keep one body below the ground for Newton's model.
     anchor = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Anchor",
