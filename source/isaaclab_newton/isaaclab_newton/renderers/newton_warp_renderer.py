@@ -461,10 +461,10 @@ class NewtonWarpRenderer(BaseRenderer):
         get_camera_capture_data(self._camera_render_data, render_data).update_pose(positions, orientations)
 
     def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:
-        """Build the shared ray field from the first view unless calibration or custom rays already supplied it."""
+        """Initialize the shared ray field, validating pinhole calibration across views."""
         data = get_camera_capture_data(self._camera_render_data, render_data)
         if data.camera_rays is None:
-            data.update_intrinsics(camera_data.intrinsic_matrices.warp[:1])
+            data.update_intrinsics(camera_data.intrinsic_matrices.warp)
 
     def update_sensor_intrinsics(self, render_data: str, intrinsics: ProxyArray, parameters: ProxyArray) -> None:
         """Regenerate the shared native ray field in place, preserving captured render pointers."""

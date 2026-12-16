@@ -20,6 +20,7 @@ import warp as wp
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
 
+from isaaclab.sensors.camera.camera_data import CameraData
 from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils.warp import ProxyArray
@@ -60,7 +61,10 @@ def test_intrinsic_updates_preserve_shared_ray_storage(device):
     renderer = NewtonWarpRenderer.__new__(NewtonWarpRenderer)
     renderer._camera_render_data = {"/Render/Camera": data}
     matrix = np.array([[20.0, 0, 8], [0, 20.0, 4], [0, 0, 1]], dtype=np.float32)
-    matrices = ProxyArray(wp.array([matrix, matrix], dtype=wp.mat33f, device=device))
+    camera = CameraData()
+    camera.create_buffers(2, device)
+    matrices = camera.intrinsic_matrices
+    frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device=device))
     parameters = ProxyArray(wp.empty((5, 2), dtype=wp.float32, device=device))
     # A calibration change can precede the first capture and must still validate every view.
     different = np.stack([matrix, matrix])
@@ -68,9 +72,11 @@ def test_intrinsic_updates_preserve_shared_ray_storage(device):
     matrices.warp.assign(different)
     with pytest.raises(ValueError, match="identical camera intrinsics"):
         renderer.update_sensor_intrinsics("/Render/Camera", matrices, parameters)
+    with pytest.raises(ValueError, match="identical camera intrinsics"):
+        renderer.prepare_capture("/Render/Camera", camera, frame)
     assert data.camera_rays is None
     matrices.warp.assign(np.stack([matrix, matrix]))
-    renderer.update_sensor_intrinsics("/Render/Camera", matrices, parameters)
+    renderer.prepare_capture("/Render/Camera", camera, frame)
     pointer = data.camera_rays.ptr
     before = data.camera_rays.numpy().copy()
     matrix[0, 0] *= 0.5
