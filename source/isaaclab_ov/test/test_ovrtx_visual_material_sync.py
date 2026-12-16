@@ -54,9 +54,9 @@ class _NativeRecorder:
         self.bindings.append(binding)
         return binding
 
-    def step(self, **kwargs):
+    def step_async(self, **kwargs):
         self.events.append("step")
-        return {path: SimpleNamespace(frames=[object()]) for path in kwargs["render_products"]}
+        return _Completion(lambda: self.events.append("wait:step"))
 
 
 class _NativeBinding:
@@ -231,7 +231,10 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
     renderer, events = _renderer(use_ovstage=use_ovstage)
     paths = ("/Render/Product0", "/Render/Product1")
     renderer._camera_render_data = {
-        path: SimpleNamespace(render_product_paths=(path,), warp_buffers={}, first_frame_error=None) for path in paths
+        path: SimpleNamespace(
+            render_product_paths=(path,), first_frame_error=None, pending=None, ready=None, capture={}
+        )
+        for path in paths
     }
     renderer.backend.render_products = set(paths)
     renderer._process_render_frames = lambda *args: None
@@ -248,6 +251,11 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
     renderer.render(*paths)
 
     assert events == expected_events
+    if use_ovstage:
+        # The ordinal is only a lower bound. No writer may change the stage until
+        # the step has consumed it, even if nobody reads either image.
+        assert renderer.scene.ordinal == 8
+        assert events == [*expected_events, "wait:step"]
 
 
 @pytest.mark.parametrize(

@@ -10,8 +10,8 @@ How it fits together
 - **ovrtx_renderer.py** (this file): Orchestrates USD loading/cloning, camera and object
   bindings, and output buffers, borrowing native handles from OVRTXBackend. Each frame it:
   updates camera/object transforms (using kernels), steps the renderer, then extracts
-  tiles from the tiled framebuffer (kernels). Under asynchronous rendering, each camera keeps
-  its own pending ``step_async`` render operation and publishes it on the next capture.
+  tiles from the tiled framebuffer (kernels). Cameras in a batch share a ``step_async``
+  operation. The first consumer of each camera extracts its selected frame.
   The ovrtx binding write operations retain their input buffers until ovrtx has consumed them.
 
 - **ovrtx_renderer_kernels.py**: Warp GPU kernels for OVRTX rendering pipeline.
@@ -471,6 +471,25 @@ class OVRTXRenderProduct:
     """
 
 
+@dataclasses.dataclass
+class _CameraSubmission:
+    """One native step shared by the cameras that requested it."""
+
+    operation: Operation[PendingFetch[RenderProductSetOutputs]]
+    paths: tuple[str, ...]
+    products: RenderProductSetOutputs | None = None
+
+    def fetch(self) -> RenderProductSetOutputs:
+        """Validate the whole batch before writing any camera, even if only one is read."""
+        if self.products is None:
+            products = self.operation.wait().fetch()
+            for path in self.paths:
+                if path not in products or not products[path].frames:
+                    raise RuntimeError(f"OVRTX returned no frame for render product {path!r}.")
+            self.products = products
+        return self.products
+
+
 class OVRTXCameraRenderData:
     """Owns one camera sensor's native resources and borrowed output buffers."""
 
@@ -516,14 +535,18 @@ class OVRTXCameraRenderData:
         # "auto" and "all" both start with one render product for all environments.
         self._set_layout(render_scope_name, max_envs if isinstance(max_envs, int) else self.num_envs)
         self.warp_buffers: dict[str, wp.array] = {}
-        # Caller-owned metadata destination registered with warp_buffers; updated in place during render().
+        # Caller-owned metadata destination updated in place with warp_buffers.
         self.output_info: dict[str, Any] | None = None
         self.intrinsic_bindings: list[AttributeBinding] = []
         self.camera_writes = _AsyncWriteBuffers[wp.array]()
-        self.pending: tuple[Operation[PendingFetch[RenderProductSetOutputs]], dict | None] | None = None
-        self.ready: tuple[Operation[PendingFetch[RenderProductSetOutputs]], dict | None] | None = None
+        self.pending: tuple[_CameraSubmission, dict | None] | None = None
+        self.ready: tuple[_CameraSubmission, dict | None] | None = None
+        self.output_event: wp.Event | None = None
+        self.output_stream: int | None = None
+        self.torch_reader: int | None = None
         self.capture: dict[str, ProxyArray] = {}
-        # Per-output metadata collected during render() and copied into the registered output_info.
+        self.published_capture: dict[str, ProxyArray] = {}
+        # Per-output metadata collected during extraction and copied into the registered output_info.
         # Populated for "semantic_segmentation" (with an "idToLabels" mapping) and
         # "instance_segmentation" (with "idToLabels" and "idToSemantics" mappings).
         self.renderer_info: dict[str, Any] = {}
@@ -550,7 +573,9 @@ class OVRTXCameraRenderData:
                 self.camera_writes.close()
         finally:
             self.pending = self.ready = None
+            self.output_event = None
             self.capture = {}
+            self.published_capture = {}
             self.camera_xform_binding = None
             self.intrinsic_bindings.clear()
             self.warp_buffers.clear()
@@ -802,8 +827,6 @@ class OVRTXRenderer(BaseRenderer):
             )
         self.backend = self._sim.get_or_create_backend(backend_cfg)
         self.scene = scene if use_ovstage else self.backend
-        if self.cfg.async_rendering and use_ovstage:
-            logger.warning("Asynchronous OVRTX rendering is unsupported with ovstage; rendering synchronously.")
 
     def prepare_stage(self, stage: Usd.Stage, num_envs: int) -> None:
         """Load, clone, and bind the shared scene before any camera products are registered."""
@@ -1540,7 +1563,7 @@ class OVRTXRenderer(BaseRenderer):
         the underlying warp array directly. ``rgb`` is excluded because it is a
         non-contiguous strided view into ``rgba`` and is updated automatically.
 
-        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`.
+        Call :meth:`wait_for_output` before reading either destination.
         """
         data = get_camera_capture_data(self._camera_render_data, render_data)
         data.warp_buffers = {
@@ -1550,7 +1573,7 @@ class OVRTXRenderer(BaseRenderer):
 
     def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:
         """Snapshot delayed-image metadata without changing live camera state."""
-        if self.cfg.async_rendering and not self.backend.cfg.use_ovstage:
+        if self.cfg.async_rendering:
             get_camera_capture_data(self._camera_render_data, render_data).capture = {
                 name: ProxyArray(wp.clone(value.warp))
                 for name, value in (
@@ -1567,35 +1590,53 @@ class OVRTXRenderer(BaseRenderer):
         camera_data: CameraData | None = None,
     ) -> None:
         """Publish the pixels of the render products of this sensor, and copy matching metadata when requested."""
+        self.wait_for_output(render_data)
         if camera_data is not None:
-            assert camera_data.info is not None, "CameraData.info should be created in CameraData.allocate"
-        self._publish(render_data, None if camera_data is None else camera_data.info)
+            data = get_camera_capture_data(self._camera_render_data, render_data)
+            output_info = camera_data.info
+            assert output_info is not None, "CameraData.info should be created in CameraData.allocate"
+            self._copy_output_info(data, output_info)
 
-    def _publish(self, render_data: str, output_info: dict[str, Any] | None) -> None:
-        """Publish this sensor's available pixels, and its matching metadata into ``output_info`` when given."""
+    def wait_for_output(self, render_data: str) -> None:
+        """Extract a selected observation once and order reads of its registered buffers."""
         data = get_camera_capture_data(self._camera_render_data, render_data)
-        if self.cfg.async_rendering and not self.backend.cfg.use_ovstage and data.ready is None:
-            return
-        capture = {}
-        if data.ready is not None:
-            operation, capture = data.ready
-            if capture is None:
-                data.ready = None
-                return
+        # Order both reads and subsequent writes if the active Warp stream changed.
+        if data.output_event is not None and self._warp_device.stream.cuda_stream != data.output_stream:
+            self._warp_device.stream.wait_event(data.output_event)
+        if data.ready is not None and data.ready[1] is not None:
+            submission, capture = data.ready
             try:
-                result = operation.wait().fetch()
+                result = submission.fetch()
             except Exception as error:
                 self._note_failed_frame(error)
                 raise
-            self._process_render_products((data,), result)
+            self._process_render_products(data, result)
+            if self._warp_device.is_cuda:
+                stream = self._warp_device.stream
+                data.output_event = stream.record_event(data.output_event)
+                data.output_stream = stream.cuda_stream
+                data.torch_reader = None
+            data.published_capture = capture
+            if data.output_info is not None:
+                self._copy_output_info(data, data.output_info)
             if data.ready is data.pending:
                 # Retain the native operation, but do not publish this priming image twice.
-                data.pending = (operation, None)
-            data.ready = None
-        if output_info is not None:
-            for output_name in output_info:
-                info = data.renderer_info.get(output_name)
-                output_info[output_name] = {**(info or {}), "capture": capture} if capture else info
+                data.pending = (submission, None)
+        data.ready = None
+        if data.output_event is not None:
+            # A metadata read and a later use of a cached view can occur on different streams.
+            caller = torch.cuda.current_stream(self._device)
+            if caller.cuda_stream != (data.output_stream or 0) and caller.cuda_stream != data.torch_reader:
+                wp.stream_from_torch(caller).wait_event(data.output_event)
+                data.torch_reader = caller.cuda_stream
+
+    @staticmethod
+    def _copy_output_info(data: OVRTXCameraRenderData, output_info: dict[str, Any]) -> None:
+        """Update the registered or explicitly supplied metadata destination in place."""
+        capture = data.published_capture
+        for output_name in output_info:
+            info = data.renderer_info.get(output_name)
+            output_info[output_name] = {**(info or {}), "capture": capture} if capture else info
 
     @contextlib.contextmanager
     def _map_render_var_to_dlpack(self, render_var: RenderVarOutput) -> Iterator[wp.array]:
@@ -1920,7 +1961,9 @@ class OVRTXRenderer(BaseRenderer):
                     stacklevel=2,
                 )
             products = (self._camera_render_data[camera] if isinstance(camera, str) else camera for camera in cameras)
-        operations = {frame[0] for data in products for frame in (data.pending, data.ready) if frame is not None}
+        operations = {
+            frame[0].operation for data in products for frame in (data.pending, data.ready) if frame is not None
+        }
         errors = []
         for operation in operations:
             try:
@@ -1992,22 +2035,15 @@ class OVRTXRenderer(BaseRenderer):
         if errors:
             raise ExceptionGroup("OVRTX renders failed during camera reset", errors)
 
-    def _process_render_products(
-        self, render_data: Sequence[OVRTXCameraRenderData], products: RenderProductSetOutputs
-    ) -> None:
-        """Populate camera outputs only after every requested product returned a frame."""
-        for data in render_data:
-            for path in data.render_product_paths:
-                if path not in products or not products[path].frames:
-                    raise RuntimeError(f"OVRTX returned no frame for render product {path!r}.")
-        for data in render_data:
-            frames = []
-            for path in data.render_product_paths:
-                # DLSS-generated images have earlier capture times than the real frame. Keep all
-                # camera outputs on the latest capture without assuming the returned list's order.
-                captures = products[path].frames
-                frames.append(captures[0] if len(captures) == 1 else max(captures, key=lambda frame: frame.end_time))
-            self._process_render_frames(data, frames, data.warp_buffers)
+    def _process_render_products(self, data: OVRTXCameraRenderData, products: RenderProductSetOutputs) -> None:
+        """Extract one camera from the validated batch."""
+        frames = []
+        for path in data.render_product_paths:
+            # DLSS-generated images have earlier capture times than the real frame. Keep all
+            # camera outputs on the latest capture without assuming the returned list's order.
+            captures = products[path].frames
+            frames.append(captures[0] if len(captures) == 1 else max(captures, key=lambda frame: frame.end_time))
+        self._process_render_frames(data, frames, data.warp_buffers)
 
     def set_environment_visibility(self, visible: Sequence[bool]) -> None:
         """Show or hide whole cloned environments' bodies and markers in every camera that renders the scene.
@@ -2242,8 +2278,9 @@ class OVRTXRenderer(BaseRenderer):
 
         Every registered render product is submitted, not just the requested ones: OVRTX
         batches products within a step, and naming only a subset makes each product that
-        re-enters the set on a later step far more expensive. Only ``render_data`` is read
-        back, so products left out of the request keep their previous outputs.
+        re-enters the set on a later step far more expensive. Only the requested cameras
+        advance. The first reader extracts each camera's selected frame into its registered
+        buffers and reports missing frames.
 
         If the first frame fails, the renderer can move a camera sensor to smaller render products and render again.
 
@@ -2251,8 +2288,7 @@ class OVRTXRenderer(BaseRenderer):
             render_data: Cameras whose poses and output buffers have been prepared. Omit all paths to skip rendering.
 
         Raises:
-            RuntimeError: If the scene is uninitialized, if a requested product returns no frame, or if the
-                first frame fails and the search gives up.
+            RuntimeError: If the scene is uninitialized or the first frame fails and the search gives up.
             Exception: If a scene write of the search fails.
         """
         if not render_data:
@@ -2315,9 +2351,6 @@ class OVRTXRenderer(BaseRenderer):
                     data.num_envs_per_render_product,
                 )
         self.backend.unrendered.clear()
-        for path, data in zip(render_data, cameras, strict=True):
-            if data.output_info is not None:
-                self._publish(path, data.output_info)
 
     def _apply_split_plan(self, plan: _SplitPlan, error: RuntimeError) -> None:
         """Move the camera sensors of ``plan`` to new render products, or end their search.
@@ -2417,7 +2450,7 @@ class OVRTXRenderer(BaseRenderer):
                     )
 
     def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
-        """Render one step with every registered render product, and read back the images of ``render_data``."""
+        """Submit all products and select a frame for each requested camera's next read."""
         products = self.backend.render_products.copy()
         # OVRTX uses the step delta only for temporal effects such as motion blur and motion
         # vectors, so it must match the simulated time between rendered frames.
@@ -2434,23 +2467,8 @@ class OVRTXRenderer(BaseRenderer):
                 self._needs_transform_initialization = False
             if self.backend.cfg.use_ovstage:
                 ordinal = self.scene.commit()
-            elif self.cfg.async_rendering:
-                unread = {data.ready[0] for data in render_data if data.ready is not None}
-                operation = self.backend.renderer.step_async(render_products=products, delta_time=delta_time)
-                if self.backend.unrendered:
-                    # While a sensor has no rendered frame, the step waits for its frame, so a failed frame raises
-                    # where the search can act.
-                    operation.wait()
-                for data in render_data:
-                    previous = data.pending
-                    data.pending = (operation, data.capture)
-                    data.ready = previous if previous is not None else data.pending
-                # Repeated submissions may replace unread results, but must still complete them.
-                for previous in unread:
-                    previous.wait().fetch()
             else:
-                result = self.backend.renderer.step(render_products=products, delta_time=delta_time)
-                self._process_render_products(render_data, result)
+                operation = self.backend.renderer.step_async(render_products=products, delta_time=delta_time)
         finally:
             if material_writer is not None:
                 # When another exception is already propagating, log the drain failure instead of
@@ -2464,10 +2482,35 @@ class OVRTXRenderer(BaseRenderer):
                     logger.warning("Error draining material writes after a failed render: %s", e, exc_info=True)
 
         if self.backend.cfg.use_ovstage:
-            # Stage writes and material reads finish before rendering. Consume only after advancing
-            # the ordinal so a failed readback cannot leave later writes at the sealed floor.
-            result = self.backend.renderer.step(render_products=products, delta_time=delta_time, ordinal=ordinal)
-            self._process_render_products(render_data, result)
+            # Commit and release material inputs before submitting the attached stage.
+            operation = self.backend.renderer.step_async(
+                render_products=products, delta_time=delta_time, ordinal=ordinal
+            )
+        if self.backend.unrendered:
+            # An initial layout failure must surface here so the split search can retry.
+            operation.wait()
+        elif self.backend.cfg.use_ovstage:
+            # Protect this ordinal until OVRTX consumes it, without keeping the images alive.
+            self.scene.pending_reader = weakref.ref(operation)
+
+        submission = _CameraSubmission(
+            operation, tuple(path for data in render_data for path in data.render_product_paths)
+        )
+        unread = set()
+        for data in render_data:
+            # A delayed camera's first frame is both ready and pending. Keep it available
+            # if the caller submits twice before looking at the outputs.
+            if data.ready is not None and data.ready is not data.pending and data.ready[1] is not None:
+                if data.ready[0].products is None:
+                    unread.add(data.ready[0].operation)
+            current = (submission, data.capture)
+            data.ready = data.pending or current
+            if self.cfg.async_rendering:
+                data.pending = current
+        # OVRTX requires a fetch before releasing superseded operations. Discard their
+        # native results without mapping or copying any render variables.
+        for previous in unread:
+            previous.wait().fetch()
 
     def cleanup(self, render_data: str) -> None:
         """Release the render data's buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`.

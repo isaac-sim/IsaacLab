@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import warp as wp
 
@@ -14,6 +14,9 @@ from ...renderers.output_contract import RenderBufferKind, RenderBufferSpec
 from ...utils.leapp import QUAT_XYZW_COMPONENT_AXIS, XYZ_COMPONENT_AXIS, Axis, AxisKind, Kind, leapp_tensor_semantics
 from ...utils.warp import ProxyArray
 from ...utils.warp.warp_math import convert_camera_frame_orientation_convention_wp
+
+if TYPE_CHECKING:
+    from ...renderers.base_renderer import BaseRenderer
 
 __all__ = ["CameraData", "RenderBufferKind", "RenderBufferSpec"]
 
@@ -36,11 +39,35 @@ class CameraData:
 
         # Output image buffers — allocated in allocate()
         self._output: dict[str, ProxyArray] | None = None
+        self._info: dict[str, Any] | None = None
+        self._output_source: tuple[BaseRenderer, str] | None = None
 
         self.image_shape: tuple[int, int] | None = None
         """A tuple containing (height, width) of the camera sensor."""
 
-        self.info: dict[str, Any] | None = None
+    def bind_outputs(self, renderer: BaseRenderer, render_data: str, buffers: dict[str, ProxyArray]) -> None:
+        """Register the original image buffers and remember which capture to complete on access.
+
+        Args:
+            renderer: Renderer that owns the capture.
+            render_data: Capture path registered with the renderer.
+            buffers: Render destinations before any processor replaces public outputs.
+        """
+        renderer.set_outputs(render_data, buffers, output_info=self._info)
+        self._output_source = (renderer, render_data)
+
+    def wait_for_output(self) -> None:
+        """Complete the current observation before using a previously acquired buffer or metadata view.
+
+        Reading :attr:`output` or :attr:`info` does this automatically. GPU writes can still be
+        queued on the consuming stream when this method returns.
+        """
+        if self._output_source is not None:
+            renderer, path = self._output_source
+            renderer.wait_for_output(path)
+
+    @property
+    def info(self) -> dict[str, Any] | None:
         """The retrieved sensor info with sensor types as key.
 
         This contains extra information provided by the sensor such as semantic segmentation label mapping, prim paths.
@@ -49,6 +76,12 @@ class CameraData:
         ``intrinsic_matrices``, and per-environment ``frame`` indices matching the returned pixels.
         Live pose and calibration fields are unchanged. Other outputs may have empty info.
         """
+        self.wait_for_output()
+        return self._info
+
+    @info.setter
+    def info(self, value: dict[str, Any] | None) -> None:
+        self._info = value
 
     ##
     # Frame state.
@@ -112,6 +145,7 @@ class CameraData:
 
         .. _Replicator Documentation: https://docs.omniverse.nvidia.com/prod_extensions/prod_extensions/ext_replicator/annotators_details.html#annotator-output
         """
+        self.wait_for_output()
         return self._output
 
     def create_buffers(self, num_views: int, device: str) -> None:

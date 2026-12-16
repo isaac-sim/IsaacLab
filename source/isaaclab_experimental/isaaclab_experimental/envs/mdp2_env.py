@@ -147,6 +147,8 @@ class MDP2Env:
         transition = self._transition(mdp)
         # The environment takes the new MDP only once it is valid, so that a rejected task leaves it as it was.
         self.mdp, self.state, self._cameras = mdp, state, cameras
+        # MDP terms retain the views bound by InteractiveSceneData and bypass CameraData.output on later steps.
+        self._camera_data = [camera.data for camera in cameras]
         # The external terms that both tasks have keep their workers; those of the uses that are gone stop.
         workers = mdp2.external_workers(mdp, state, idle=self._idle, post=self.post)
         for worker in self._external:
@@ -447,9 +449,11 @@ class MDP2Env:
             return
         if all(camera.supports_batch_update for camera in self._cameras):
             SensorBase.update_batch(self._cameras, self.step_dt)
-            return
-        for camera in self._cameras:
-            camera.update(self.step_dt, force_recompute=True)
+        else:
+            for camera in self._cameras:
+                camera.update(self.step_dt, force_recompute=True)
+        for data in self._camera_data:
+            data.wait_for_output()
 
     def _views(self, buffers: dict[str, ProxyArray]) -> VecEnvObs:
         """Return Torch views of observation buffers, grouped: a tensor per group, in its shape, or a dict of term

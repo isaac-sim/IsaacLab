@@ -291,7 +291,7 @@ class _CpuCamera(Camera):
         self._data = CameraData.allocate([], 1, 1, 2, "cpu", {})
         self._data.create_buffers(2, "cpu")
         self._render_outputs = {}
-        self._renderer.set_outputs(self._render_data, self._render_outputs, output_info=self._data.info)
+        self._data.bind_outputs(self._renderer, self._render_data, self._render_outputs)
         self._frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device="cpu"))
         self._pose_pending = wp.zeros(2, dtype=wp.bool, device="cpu")
         self._has_pending_poses = False
@@ -621,6 +621,30 @@ def test_camera_processors_receive_the_due_environments(camera_batch_context, la
 
     # Only the reset environment is due for the second capture.
     assert masks == ([None, None] if async_rendering else [[True, True], [False, True]])
+
+
+def test_eager_camera_completes_only_when_a_processor_or_reader_uses_its_outputs(camera_batch_context):
+    """A processor consuming cached buffers must see the new frame without forcing readback for its peers."""
+    _, renderer, _ = camera_batch_context
+    pixels = {}
+
+    def register(path, buffers, *, output_info):
+        pixels[path.name] = buffers["depth"] = ProxyArray(wp.zeros(2, dtype=wp.float32, device="cpu"))
+
+    renderer.set_outputs.side_effect = register
+    renderer.wait_for_output.side_effect = lambda path: pixels[path.name].warp.fill_(3.0)
+    renderer.render.side_effect = None
+
+    def process(buffers, env_mask):
+        np.testing.assert_array_equal(buffers["depth"].warp.numpy(), 3.0)
+        return {}
+
+    processed = _CpuCamera(renderer, "processed", processors=[process], async_rendering=True)
+    raw = _CpuCamera(renderer, "raw", async_rendering=True)
+    InteractiveScene.update(_camera_scene([processed, raw]), 0.01)
+    np.testing.assert_array_equal(pixels["raw"].warp.numpy(), 0.0)
+    raw.data.wait_for_output()
+    np.testing.assert_array_equal(pixels["raw"].warp.numpy(), 3.0)
 
 
 def test_processor_outputs_carry_capture_metadata_and_match_their_configuration(camera_batch_context):

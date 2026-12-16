@@ -169,13 +169,13 @@ def test_shared_stage_isolates_contacts_and_interleaves_rendering_with_gravity(m
         )
 
     submissions = []
-    native_step = ovrtx.Renderer.step
+    native_step = ovrtx.Renderer.step_async
 
     def record_products(renderer, **kwargs):
         submissions.append(set(kwargs["render_products"]))
         return native_step(renderer, **kwargs)
 
-    monkeypatch.setattr(ovrtx.Renderer, "step", record_products)
+    monkeypatch.setattr(ovrtx.Renderer, "step_async", record_products)
     cfg = SimulationCfg(device="cuda:0", dt=1 / 60, gravity=(0.0, 0.0, 0.0), physics=OvPhysxCfg())
     with build_simulation_context(sim_cfg=cfg) as sim:
         sim._app_control_on_stop_handle = None

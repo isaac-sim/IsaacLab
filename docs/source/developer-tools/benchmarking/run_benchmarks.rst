@@ -62,8 +62,8 @@ From a source installation, run:
        --benchmark_formatter schema,summary \
        --output_path ./benchmark_results
 
-OVRTX camera tasks can compare synchronous against asynchronous (pipelined) rendering through a
-Hydra override on the camera's renderer configuration:
+OVRTX camera tasks can compare current-frame and previous-frame observations through a
+Hydra override on the camera's renderer configuration.
 
 .. code-block:: bash
 
@@ -77,7 +77,7 @@ Hydra override on the camera's renderer configuration:
        physics=newton_mjwarp renderer=ovrtx presets=rgb \
        env.scene.tiled_camera.renderer_cfg.async_rendering=True
 
-Only the OVRTX renderer implements asynchronous rendering.
+OVRTX submits both modes asynchronously. The override selects the previous capture for reading.
 See :ref:`renderers-async-data-flow` for how states, observations, and frames line up in each mode.
 
 Read the result

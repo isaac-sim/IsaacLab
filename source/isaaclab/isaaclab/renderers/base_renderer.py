@@ -112,7 +112,7 @@ class BaseRenderer(ABC):
     def set_outputs(
         self, render_data: str, output_data: dict[str, ProxyArray], *, output_info: dict[str, Any] | None = None
     ) -> None:
-        """Register output buffers and a metadata destination for publication during render.
+        """Register output buffers and a metadata destination for subsequent captures.
 
         The destinations are plain containers, so any sensor can register them.
 
@@ -125,11 +125,22 @@ class BaseRenderer(ABC):
                 to pre-allocated :class:`~isaaclab.utils.warp.ProxyArray` wrappers where
                 rendered data will be written. Use ``.warp`` for the underlying warp array
                 or ``.torch`` for a zero-copy tensor view.
-            output_info: Mapping from output name to metadata, updated in place during render.
+            output_info: Mapping from output name to metadata, updated in place with the pixels.
                 Its keys may differ from ``output_data`` when camera processors replace public
                 outputs. Omit only for legacy callers that publish metadata separately.
         """
         pass
+
+    def wait_for_output(self, render_data: str) -> None:
+        """Make the selected observation available on the caller's stream before reading it.
+
+        Renderers that enqueue writes on the caller's stream need no additional work.
+        Other renderers complete only this camera's observation, once per selected frame.
+        Consumers may call this repeatedly, including before reusing a cached view.
+
+        Args:
+            render_data: The capture data path from :meth:`create_render_data`.
+        """
 
     def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:
         """Snapshot metadata for the next capture when its image will be delivered asynchronously.
@@ -206,9 +217,9 @@ class BaseRenderer(ABC):
     def render(self, *render_data: str) -> None:
         """Submit captures after all camera poses and shared scene state have been prepared.
 
-        Publish each requested camera's available observation into its registered destinations
-        before returning. Asynchronous renderers may publish an earlier capture with matching
-        metadata, without changing another camera's observations.
+        Render into the registered destinations. Consumers call :meth:`wait_for_output`
+        before reading the observation. Asynchronous renderers may
+        publish an earlier capture with matching metadata for each requested camera.
 
         Args:
             render_data: Distinct capture paths registered with this renderer.

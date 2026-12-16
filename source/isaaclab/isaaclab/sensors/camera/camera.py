@@ -342,6 +342,8 @@ class Camera(SensorBase):
         finally:
             render_path = getattr(self, "_render_data", None)
             if render_path is not None:
+                if self._data is not None:
+                    self._data._output_source = None
                 self._renderer.cleanup(render_path)
 
     def __str__(self) -> str:
@@ -825,6 +827,7 @@ class Camera(SensorBase):
         """Run the processors in order on the capture and publish their outputs."""
         if not self.cfg.tensor_processors:
             return
+        self._data.wait_for_output()
         # The current mask cannot describe an earlier asynchronous request's image.
         if getattr(self.cfg.renderer_cfg, "async_rendering", False):
             env_mask = None
@@ -923,7 +926,7 @@ class Camera(SensorBase):
         self._update_poses()
         # A processor may publish an output under the name of a render output that it reads.
         self._render_outputs = dict(self._data.output)
-        self._renderer.set_outputs(self._render_data, self._render_outputs, output_info=self._data.info)
+        self._data.bind_outputs(self._renderer, self._render_data, self._render_outputs)
 
     def _read_authored_opencv_intrinsics(
         self, prim: Usd.Prim, width: int, height: int, env_id: int
@@ -1102,6 +1105,8 @@ class Camera(SensorBase):
             self._close_tensor_processors()
         finally:
             if self._render_data is not None:
+                if self._data is not None:
+                    self._data._output_source = None
                 self._renderer.cleanup(self._render_data)
             self._render_data = None
             # call parent

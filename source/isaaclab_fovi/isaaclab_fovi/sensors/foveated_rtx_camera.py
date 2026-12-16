@@ -136,6 +136,7 @@ class FoveatedRTXCamera(FoveatedCamera):
         """Mask and publish the frame of the environments that scalar or batched rendering updated."""
         if not self._env_mask_has_any(self._is_outdated):
             return
+        self._data.wait_for_output()
         if self._grid_publish:
             self._publish_grid(self._is_outdated)
             return
