@@ -405,13 +405,13 @@ configuration and discovered USD attributes are fixed for the camera lifetime.
 
 .. important::
 
-   PPISP applies its own exposure, so with Isaac RTX and OVRTX the camera needs
+   PPISP applies its own exposure, so the camera needs
    ``exposure=ExposureCfg(mode="neutral")``; otherwise camera construction raises an error rather than
    change the exposure. Neutral exposure disables RTX auto-exposure, authors unit ``exposure:*`` values,
    and applies the ``OmniRtxCameraAutoExposureAPI_1`` and ``OmniRtxCameraExposureAPI_1`` schemas on every
    matched camera prim, so RTX does not expose the image a second time. It applies to every color output
-   of the camera. Do not combine PPISP with separately authored RTX tonemapping settings. The Newton Warp
-   and OptiX renderers apply no exposure, so they do not need the setting.
+   of the camera, and Newton Warp and OptiX then hand the scene lights to Newton unscaled. Do not combine PPISP
+   with separately authored RTX tonemapping settings.
 
 Run the ``ppisp-camera`` example for a complete PPISP workflow. It supports
 ``--renderer newton_warp`` (Newton Warp, the default) and ``--renderer isaac_rtx`` (Isaac RTX).

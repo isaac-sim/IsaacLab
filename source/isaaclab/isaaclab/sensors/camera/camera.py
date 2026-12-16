@@ -277,15 +277,13 @@ class Camera(SensorBase):
                     "CameraCfg.isp_cfg and a PpispProcessorCfg in tensor_processors both configure PPISP, which"
                     " would run twice. Remove isp_cfg."
                 )
-            # PPISP applies its own exposure, so where it applies, the renderers that apply the camera's exposure
-            # (Isaac RTX and OVRTX) get neutral exposure.
+            # PPISP applies its own exposure, and every renderer applies the camera's exposure, so make it neutral.
             first_prim = sim_utils.find_first_matching_prim(self.cfg.prim_path, self.stage)
             first_path = str(first_prim.GetPath()) if first_prim else None
             isp_cfg = resolve_and_normalize(self.cfg.isp_cfg, self.stage, first_path)
             if isp_cfg is not None:
                 self.cfg.tensor_processors = [PpispProcessorCfg(isp_cfg=isp_cfg), *self.cfg.tensor_processors]
-                if self.cfg.renderer_cfg.renderer_type in ("isaac_rtx", "ovrtx"):
-                    self.cfg.exposure = ExposureCfg(mode="neutral")
+                self.cfg.exposure = ExposureCfg(mode="neutral")
             # The processor now owns the value, so a camera built from this cfg does not forward it again.
             self.cfg.isp_cfg = None
         # Complete camera authoring before cloning or importing the scene into a native backend.
