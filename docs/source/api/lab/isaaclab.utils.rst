@@ -10,6 +10,7 @@
       io
       array
       assets
+      asset_cache
       buffers
       datasets
       dict
@@ -65,6 +66,17 @@ Asset operations
 ~~~~~~~~~~~~~~~~
 
 .. automodule:: isaaclab.utils.assets
+   :members:
+   :show-inheritance:
+
+Asset cache
+~~~~~~~~~~~
+
+.. automodule:: isaaclab.utils.asset_cache
+
+.. autofunction:: isaaclab.utils.asset_cache.cache_directory
+
+.. autoclass:: isaaclab.utils.asset_cache.AssetLease
    :members:
    :show-inheritance:
 

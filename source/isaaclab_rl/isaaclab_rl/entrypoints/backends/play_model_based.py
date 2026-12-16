@@ -7,6 +7,7 @@
 
 import argparse
 import copy
+import os
 from pathlib import Path
 
 import torch
@@ -25,6 +26,7 @@ from ..common import (
     add_common_play_args,
     apply_env_overrides,
     apply_video_recording,
+    checkpoint_log_dir,
     create_isaaclab_env,
     enable_cameras_for_video,
     pre_launch_video_config,
@@ -54,7 +56,7 @@ def run(argv: list[str]) -> None:
         parser.error("Playback restores the saved configuration; use explicit relocation/device/seed options.")
     cfg, agent, checkpoint, checkpoint_path = load_legacy_task(args)
     apply_env_overrides(args, cfg)
-    output = str(Path(checkpoint_path).parent)
+    output = checkpoint_log_dir(checkpoint_path, os.path.join("logs", "rsl_rl", agent.experiment_name))
     enable_cameras_for_video(args)
     pre_launch_video_config(cfg, args)
     with launch_simulation(cfg, args):
@@ -83,8 +85,9 @@ def load_legacy_task(args):
     if args.task is not None and args.task != task:
         raise ValueError("The task must match the saved checkpoint.")
     args.task = task
-    cfg, _ = resolve_task_config("Isaac-Motion-Tracking-G1", "rsl_rl_cfg_entry_point", overrides=[])
+    cfg, task_agent = resolve_task_config("Isaac-Motion-Tracking-G1", "rsl_rl_cfg_entry_point", overrides=[])
     agent = legacy_agent_cfg(checkpoint)
+    agent.experiment_name = task_agent.experiment_name
     _restore_environment(cfg, checkpoint["env_cfg"])
 
     cfg.episode_length_s = 1.0e9

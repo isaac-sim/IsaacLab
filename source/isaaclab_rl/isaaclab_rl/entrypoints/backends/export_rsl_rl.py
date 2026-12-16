@@ -28,7 +28,7 @@ from isaaclab.utils.assets import retrieve_file_path
 import isaaclab_tasks  # noqa: F401
 
 from ...rsl_rl import RslRlBaseRunnerCfg, RslRlDistillationRunnerCfg, RslRlSacRunnerCfg, RslRlSuperMimicRunnerCfg
-from ..common import resolve_published_checkpoint, resolve_seed
+from ..common import checkpoint_log_dir, resolve_published_checkpoint, resolve_seed
 from .export_common import (
     add_common_export_args,
     finalize_export_args,
@@ -148,7 +148,7 @@ def export_rsl_rl_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: R
     if not resume_path:
         logger.info(f"No checkpoint found for task: {args_cli.task} in directory: {log_root_path}")
         return False
-    log_dir = os.path.dirname(resume_path)
+    log_dir = checkpoint_log_dir(resume_path, log_root_path)
     env_cfg.log_dir = log_dir
 
     configure_rsl_rl_env_cfg(env_cfg, agent_cfg, inference=True)

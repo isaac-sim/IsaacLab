@@ -22,7 +22,7 @@ import numpy as np
 from pxr import Gf, Plug, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdUtils
 
 from ... import cloner
-from ...utils.assets import check_file_path, retrieve_file_path, unmirror_file_path
+from ...utils.assets import check_file_path, get_asset_source, retrieve_file_path, unmirror_file_path
 
 if TYPE_CHECKING:
     from ...scene import InteractiveScene
@@ -479,9 +479,12 @@ class BaseUsdExporter(ABC):
         return result
 
     def _make_asset_paths_portable(self, layer: Sdf.Layer, export_path: str):
-        """Reference the source of cached remote assets, and keep files the run wrote to the temporary directory."""
-        # Cached copies of remote assets exist only on this machine; reference their source instead.
-        UsdUtils.ModifyAssetPaths(layer, lambda asset: unmirror_file_path(asset) or asset)
+        """Reference the source of retrieved assets, and keep files the run wrote to the temporary directory."""
+        # Lent files are removed when the process exits, and copies of remote assets exist only on this machine;
+        # reference their source instead.
+        UsdUtils.ModifyAssetPaths(
+            layer, lambda asset: get_asset_source(asset, leased_only=True) or unmirror_file_path(asset) or asset
+        )
         UsdUtils.ModifyAssetPaths(layer, functools.partial(self._copy_temporary_file, export_path=export_path))
         remote = sorted({asset for asset in layer.GetCompositionAssetDependencies() if "://" in asset})
         if remote:
@@ -503,7 +506,7 @@ class BaseUsdExporter(ABC):
         if source is None or not os.path.isfile(source) or os.path.commonpath([source, temporary]) != temporary:
             return asset
         if Sdf.FileFormat.FindByExtension(source):
-            # Default output folder of AssetConverterBase, and retrieve_file_path's rewritten layer copies.
+            # Default output folder of AssetConverterBase, and layers retrieve_file_path rewrote into this directory.
             converted = os.path.join(temporary, "IsaacLab")
             rewritten = os.path.relpath(source, temporary).split(os.sep)[0].startswith("isaaclab_usd_")
             if os.path.commonpath([source, converted]) != converted and not rewritten:

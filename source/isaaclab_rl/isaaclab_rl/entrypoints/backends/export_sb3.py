@@ -31,6 +31,7 @@ import isaaclab_tasks  # noqa: F401
 
 from ..common import (
     CHECKPOINT_SELECTORS,
+    checkpoint_log_dir,
     normalize_task_name,
     resolve_checkpoint_selector,
     resolve_published_checkpoint,
@@ -150,12 +151,11 @@ def _load_agent(checkpoint_path: str, device: str) -> PPO:
     return PPO.load(checkpoint_path, device=device, print_system_info=True)
 
 
-def _resolve_checkpoint(args_cli: argparse.Namespace, env_cfg: Any) -> str | None:
+def _resolve_checkpoint(args_cli: argparse.Namespace, env_cfg: Any, log_root_path: str) -> str | None:
     """Resolve the checkpoint to export, or None when no published checkpoint exists."""
     task_name = normalize_task_name(args_cli.task)
     if args_cli.checkpoint == "pretrained":
         return resolve_published_checkpoint("sb3", args_cli.task, env_cfg, args_cli.agent)
-    log_root_path = os.path.abspath(os.path.join("logs", "sb3", task_name))
     if args_cli.checkpoint in CHECKPOINT_SELECTORS:
         return resolve_checkpoint_selector(
             log_root_path,
@@ -181,14 +181,15 @@ def export_sb3_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: dict
 
     from isaaclab.envs import ManagerBasedRLEnv
 
-    checkpoint_path = _resolve_checkpoint(args_cli, env_cfg)
+    log_root_path = os.path.abspath(os.path.join("logs", "sb3", normalize_task_name(args_cli.task)))
+    checkpoint_path = _resolve_checkpoint(args_cli, env_cfg, log_root_path)
     if not checkpoint_path:
         logger.info(f"No checkpoint found for task: {args_cli.task}")
         return False
 
     env_cfg.scene.num_envs = 1
     env_cfg.seed = agent_cfg["seed"]
-    log_dir = os.path.dirname(checkpoint_path)
+    log_dir = checkpoint_log_dir(checkpoint_path, log_root_path)
     env_cfg.log_dir = log_dir
 
     # SB3 constructs torch.distributions.Normal even for deterministic PPO inference. Its eager argument

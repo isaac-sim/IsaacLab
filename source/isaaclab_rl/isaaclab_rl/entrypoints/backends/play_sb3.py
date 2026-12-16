@@ -29,6 +29,7 @@ from ..common import (
     add_common_play_args,
     apply_env_overrides,
     apply_video_recording,
+    checkpoint_log_dir,
     close_env,
     create_isaaclab_env,
     enable_cameras_for_video,
@@ -113,7 +114,7 @@ def run(argv: list[str]) -> None:
             checkpoint_path = _resolve_checkpoint(args_cli, env_cfg, log_root_path)
             if checkpoint_path is None:
                 return
-            log_dir = os.path.dirname(checkpoint_path)
+            log_dir = checkpoint_log_dir(checkpoint_path, log_root_path)
             env_cfg.log_dir = log_dir
             apply_video_recording(env_cfg, log_dir, args_cli, subdir="play")
 

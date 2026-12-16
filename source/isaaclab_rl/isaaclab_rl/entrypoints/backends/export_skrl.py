@@ -29,7 +29,7 @@ from isaaclab.utils.seed import configure_seed
 import isaaclab_tasks  # noqa: F401
 
 from ...skrl import SkrlVecEnvWrapper, check_skrl_version, import_skrl_runner, resolve_skrl_algorithm
-from ..common import resolve_published_checkpoint
+from ..common import checkpoint_log_dir, resolve_published_checkpoint
 from .export_common import (
     add_common_export_args,
     finalize_export_args,
@@ -110,7 +110,7 @@ def export_skrl_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: dic
     if not resume_path:
         logger.info(f"No checkpoint found for task: {args_cli.task} in directory: {log_root_path}")
         return False
-    log_dir = os.path.dirname(os.path.dirname(resume_path))
+    log_dir = checkpoint_log_dir(resume_path, log_root_path, nested=True)
     env_cfg.log_dir = log_dir
 
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode=None)
