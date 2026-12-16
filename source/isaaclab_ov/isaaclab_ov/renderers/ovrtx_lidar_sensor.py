@@ -217,9 +217,8 @@ class OVRTXLidar(SensorBase):
             self._parent_view = None
 
         renderer = getattr(self, "_renderer", None)
-        data_path = getattr(self, "_data_path", None)
-        if renderer is not None and data_path is not None:
-            renderer.cleanup(data_path)
+        if renderer is not None and self._data_path is not None:
+            renderer.cleanup(self._data_path)
 
     @property
     def data(self) -> LidarData:
