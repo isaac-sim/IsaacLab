@@ -222,8 +222,9 @@ def configure_scene(cfg: CoffeeDemoEnvCfg) -> None:
 
     if not math.isfinite(cfg.voxel_size) or not 0.001 <= cfg.voxel_size <= 0.010:
         raise ValueError("voxel_size must be between 1 and 10 mm.")
-    if not math.isfinite(cfg.spoon_margin_voxels) or cfg.spoon_margin_voxels < 0.0:
-        raise ValueError("spoon_margin_voxels must be finite and nonnegative.")
+    for name in ("container_margin_voxels", "spoon_margin_voxels"):
+        if not math.isfinite(getattr(cfg, name)) or getattr(cfg, name) < 0.0:
+            raise ValueError(f"{name} must be finite and nonnegative.")
     if not math.isfinite(cfg.spoon_rim_margin_scale) or not 0.0 <= cfg.spoon_rim_margin_scale <= 1.0:
         raise ValueError("spoon_rim_margin_scale must be between zero and one.")
     if not math.isfinite(cfg.bowl_scale) or cfg.bowl_scale < 0.4:
