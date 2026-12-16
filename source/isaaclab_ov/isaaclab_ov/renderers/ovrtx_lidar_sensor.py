@@ -16,6 +16,7 @@ A renderer that implements lidar capture reads those attributes.
 from __future__ import annotations
 
 import sys
+import uuid
 from typing import TYPE_CHECKING
 
 import torch
@@ -23,6 +24,7 @@ import warp as wp
 
 from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 
+from isaaclab.renderers import SensorRenderSpec
 from isaaclab.sensors import LidarData, SensorBase
 from isaaclab.sim.utils.prims import clone, get_current_stage
 from isaaclab.sim.views import FrameView
@@ -177,7 +179,7 @@ class OVRTXLidar(SensorBase):
         super().__init__(cfg, sim)
 
         self._data: LidarData | None = None
-        self._render_data = None
+        self._data_path: str | None = None
         self._local_pos: torch.Tensor | None = None
         self._local_quat: torch.Tensor | None = None
         self._pos_w: ProxyArray | None = None
@@ -215,8 +217,8 @@ class OVRTXLidar(SensorBase):
             self._parent_view = None
 
         renderer = getattr(self, "_renderer", None)
-        if renderer is not None:
-            renderer.cleanup_lidar(getattr(self, "_render_data", None))
+        if renderer is not None and self._data_path is not None:
+            renderer.cleanup(self._data_path)
 
     @property
     def data(self) -> LidarData:
@@ -282,7 +284,16 @@ class OVRTXLidar(SensorBase):
         if not lidar_paths:
             raise RuntimeError(f"Lidar prim '{self.cfg.prim_path}' was not found after the scene was cloned.")
 
-        self._render_data = self._renderer.create_lidar_render_data(self.cfg, lidar_paths, self._num_envs)
+        spec = SensorRenderSpec(
+            cfg=self.cfg,
+            device=self._device,
+            num_instances=self._num_envs,
+            prim_paths=tuple(lidar_paths),
+            view_count=self._num_envs,
+        )
+        data_path = f"/LidarSensor/rp_{uuid.uuid4().hex}"
+        self._renderer.create_render_data(spec, data_path=data_path)
+        self._data_path = data_path
         if self.cfg.spawn is None:
             positions, rotations = self._read_authored_mounts(lidar_paths)
         else:
@@ -295,11 +306,11 @@ class OVRTXLidar(SensorBase):
         """Release the lidar product so the next initialization does not leave the previous one.
 
         A hard reset runs initialization again on this sensor. ``__del__`` is too late: replacing
-        ``_render_data`` would leave the previous product and its output buffers registered.
+        ``_data_path`` would leave the previous product and its output buffers registered.
         """
-        if self._render_data is not None:
-            self._renderer.cleanup_lidar(self._render_data)
-        self._render_data = None
+        if self._data_path is not None:
+            self._renderer.cleanup(self._data_path)
+        self._data_path = None
         super()._invalidate_initialize_callback(event)
         if self._parent_view is not None:
             self._parent_view.close()
@@ -319,16 +330,16 @@ class OVRTXLidar(SensorBase):
         self._push_renderer_pose()
         self._sim.render_context.update_scene_state(self._sim.get_physics_step_count())
         self._renderer.render_lidar(
-            self._render_data, self._data, env_mask=env_mask if due_envs_only else self._ALL_ENV_MASK
+            self._data_path, self._data, env_mask=env_mask if due_envs_only else self._ALL_ENV_MASK
         )
 
     def _push_renderer_pose(self) -> None:
         """Write the current world pose of every tile. Safe to call more than once per step."""
-        if self._render_data is None or self._pos_w is None:
+        if self._data_path is None or self._pos_w is None:
             return
 
         self._write_world_poses()
-        self._renderer.update_lidar(self._render_data, self._pos_w, self._quat_w)
+        self._renderer.update_lidar(self._data_path, self._pos_w, self._quat_w)
 
     def _read_authored_mounts(self, authored_paths: list[str]) -> tuple[list, list]:
         """Read local USD transforms once and order them like the tiled render product."""
@@ -350,7 +361,7 @@ class OVRTXLidar(SensorBase):
             for target in targets
         }
         positions, rotations = [], []
-        for tile_path in self._render_data.lidar_paths:
+        for tile_path in self._renderer.get_lidar_prim_paths(self._data_path):
             path = Sdf.Path(tile_path)
             if path not in mounts:
                 for prefix in reversed(path.GetPrefixes()):

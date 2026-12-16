@@ -5,8 +5,6 @@
 
 """Warp kernels for Newton deformable object gather/scatter operations."""
 
-from typing import Any
-
 import warp as wp
 
 vec6f = wp.types.vector(length=6, dtype=wp.float32)
@@ -14,9 +12,9 @@ vec6f = wp.types.vector(length=6, dtype=wp.float32)
 
 @wp.kernel
 def gather_particles(
-    src: wp.array(dtype=Any),
+    src: wp.array(dtype=wp.vec3f),
     offsets: wp.array(dtype=wp.int32),
-    dst: wp.array2d(dtype=Any),
+    dst: wp.array2d(dtype=wp.vec3f),
 ):
     """Gather particle data from a flat array into a per-instance 2D array.
 
@@ -72,6 +70,24 @@ def scatter_particles_vec3f_mask(
     i, j = wp.tid()
     if env_mask[i]:
         dst[offsets[i] + j] = src[i, j]
+
+
+@wp.kernel
+def scatter_particles_state_vec6f_index(
+    src: wp.array2d(dtype=vec6f),
+    env_ids: wp.array(dtype=wp.int32),
+    offsets: wp.array(dtype=wp.int32),
+    full_data: bool,
+    particle_q: wp.array(dtype=wp.vec3f),
+    particle_qd: wp.array(dtype=wp.vec3f),
+):
+    i, j = wp.tid()
+    env_id = env_ids[i]
+    src_id = env_id if full_data else i
+    state = src[src_id, j]
+    flat_idx = offsets[env_id] + j
+    particle_q[flat_idx] = wp.vec3f(state[0], state[1], state[2])
+    particle_qd[flat_idx] = wp.vec3f(state[3], state[4], state[5])
 
 
 @wp.kernel
@@ -142,43 +158,113 @@ def write_nodal_kinematic_target_index(
 
 
 @wp.kernel
-def compute_nodal_state_w(
-    nodal_pos: wp.array2d(dtype=wp.vec3f),
-    nodal_vel: wp.array2d(dtype=wp.vec3f),
-    nodal_state: wp.array2d(dtype=vec6f),
+def gather_particle_state(
+    positions: wp.array(dtype=wp.vec3f),
+    velocities: wp.array(dtype=wp.vec3f),
+    offsets: wp.array(dtype=wp.int32),
+    state: wp.array2d(dtype=vec6f),
 ):
-    """Concatenate nodal positions and velocities into a 6-element state vector.
-
-    Args:
-        nodal_pos: Input array of nodal positions. Shape is (num_instances, num_vertices).
-        nodal_vel: Input array of nodal velocities. Shape is (num_instances, num_vertices).
-        nodal_state: Output array where concatenated state vectors are written.
-            Shape is (num_instances, num_vertices).
-    """
+    """Gather both components directly from Newton's flat particle buffers."""
     i, j = wp.tid()
-    p = nodal_pos[i, j]
-    v = nodal_vel[i, j]
-    nodal_state[i, j] = vec6f(p[0], p[1], p[2], v[0], v[1], v[2])
+    index = offsets[i] + j
+    p = positions[index]
+    v = velocities[index]
+    state[i, j] = vec6f(p[0], p[1], p[2], v[0], v[1], v[2])
 
 
 @wp.kernel
-def compute_mean_vec3f_over_vertices(
-    data: wp.array2d(dtype=wp.vec3f),
-    num_vertices: int,
+def gather_deformable_defaults(
+    offsets: wp.array(dtype=wp.int32),
+    positions: wp.array(dtype=wp.vec3f),
+    inv_mass: wp.array(dtype=float),
+    flags: wp.array(dtype=wp.int32),
+    state: wp.array2d(dtype=vec6f),
+    default_inv_mass: wp.array2d(dtype=float),
+    default_flags: wp.array2d(dtype=wp.int32),
+):
+    """Deformable bodies reset to their initial positions with zero velocity."""
+    i, j = wp.tid()
+    index = offsets[i] + j
+    p = positions[index]
+    state[i, j] = vec6f(p[0], p[1], p[2], 0.0, 0.0, 0.0)
+    default_inv_mass[i, j] = inv_mass[index]
+    default_flags[i, j] = flags[index]
+
+
+@wp.kernel
+def _particle_mean(
+    data: wp.array(dtype=wp.vec3f), offsets: wp.array(dtype=wp.int32), count: int, result: wp.array(dtype=wp.vec3f)
+):
+    i = wp.tid()
+    acc = wp.vec3f(0.0)
+    for j in range(count):
+        acc += data[offsets[i] + j]
+    result[i] = acc / float(count)
+
+
+@wp.func
+def _reduce_particle_row(
+    i: int,
+    lane: int,
+    data: wp.array(dtype=wp.vec3f),
+    offsets: wp.array(dtype=wp.int32),
+    count: int,
     result: wp.array(dtype=wp.vec3f),
 ):
-    """Compute the mean of vec3f data over the vertex dimension.
+    """Reduce one object per block, including a partial last group of particles."""
+    acc = wp.vec3f(0.0)
+    for j in range(lane, count, wp.block_dim()):
+        acc += data[offsets[i] + j]
+    x = wp.tile_sum(wp.tile(acc[0]))
+    y = wp.tile_sum(wp.tile(acc[1]))
+    z = wp.tile_sum(wp.tile(acc[2]))
+    mean = wp.vec3f(x[0], y[0], z[0]) / float(count)
+    if lane == 0:
+        result[i] = mean
 
-    Args:
-        data: Input array of vec3f data. Shape is (num_instances, num_vertices).
-        num_vertices: Number of vertices per instance.
-        result: Output array where mean values are written. Shape is (num_instances,).
-    """
-    i = wp.tid()
-    acc = wp.vec3f(0.0, 0.0, 0.0)
-    for j in range(num_vertices):
-        acc = acc + data[i, j]
-    result[i] = acc / float(num_vertices)
+
+@wp.kernel
+def _particle_mean_tiled(
+    data: wp.array(dtype=wp.vec3f), offsets: wp.array(dtype=wp.int32), count: int, result: wp.array(dtype=wp.vec3f)
+):
+    i, lane = wp.tid()
+    _reduce_particle_row(i, lane, data, offsets, count, result)
+
+
+@wp.kernel
+def particle_root_means(
+    positions: wp.array(dtype=wp.vec3f),
+    velocities: wp.array(dtype=wp.vec3f),
+    offsets: wp.array(dtype=wp.int32),
+    count: int,
+    root_pos: wp.array(dtype=wp.vec3f),
+    root_vel: wp.array(dtype=wp.vec3f),
+):
+    """Each block reduces one field of one object so all lanes take the same branch."""
+    field, i, lane = wp.tid()
+    if field == 0:
+        _reduce_particle_row(i, lane, positions, offsets, count, root_pos)
+    else:
+        _reduce_particle_row(i, lane, velocities, offsets, count, root_vel)
+
+
+_TILE_THRESHOLD = 64
+
+
+def particle_mean(data: wp.array, offsets: wp.array, count: int, result: wp.array) -> None:
+    """Use a block reduction on CUDA when there is enough work to share."""
+    worlds = offsets.shape[0]
+    if data.device.is_cuda and count >= _TILE_THRESHOLD:
+        wp.launch_tiled(
+            _particle_mean_tiled,
+            dim=worlds,
+            inputs=[data, offsets, count],
+            outputs=[result],
+            block_dim=256,
+            device=data.device,
+        )
+    else:
+        wp.launch(_particle_mean, dim=worlds, inputs=[data, offsets, count], outputs=[result], device=data.device)
 
 
 @wp.kernel
