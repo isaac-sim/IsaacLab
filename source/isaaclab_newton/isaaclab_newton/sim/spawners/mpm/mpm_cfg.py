@@ -70,8 +70,7 @@ class ParticleSurfaceCfg:
     """Surface drawn in place of the individual particles of an MPM material.
 
     The surface is an isosurface of the particles' density, reconstructed on the device by
-    :class:`newton.geometry.ParticleSurface` on every rendered frame. The fields with the same names are
-    passed to it.
+    :class:`newton.geometry.ParticleSurface` on every rendered frame.
     """
 
     voxel_size: float = MISSING
@@ -134,9 +133,15 @@ class MPMParticleSpawnerCfg(SpawnerCfg):
     visual_surface: ParticleSurfaceCfg | None = None
     """Draw the material as a surface instead of individual particles. None draws the particles.
 
-    The material's :class:`~isaaclab_newton.assets.MPMObject` reconstructs the surface on every rendered frame
-    and shows it in the Newton and Kit visualizers. The surface covers all MPM particles of the scene, so one
-    material's setting applies to all of them.
+    The Newton GL and RTX visualizers reconstruct the surface of the material's own particles on every frame
+    they draw; other visualizers do not draw the material. They find the material through the scene, so its
+    :class:`~isaaclab_newton.assets.MPMObject` has to be part of an :class:`~isaaclab.scene.InteractiveScene`
+    that is registered with :meth:`~isaaclab.sim.SimulationContext.register_interactive_scene`, as the
+    environments do for their scene.
+    Each MPM material of a scene has its own surface, with its own settings. Set this on every
+    MPM material of a scene or on none: these visualizers show or hide all particles together, so a material
+    without a surface is not drawn when another has one. A material that is not :attr:`visible` has no surface
+    either.
     """
 
 

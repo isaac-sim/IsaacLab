@@ -20,7 +20,7 @@ from pxr import Usd, UsdGeom, UsdPhysics
 
 from ... import sim as sim_utils
 from ...app.logging_utils import force_log_level
-from ...renderers import BaseRenderer, CameraRenderSpec
+from ...renderers import BaseRenderer, SensorRenderSpec
 from ...sim.views import FrameView
 from ...utils import replace
 from ...utils.math import (
@@ -281,15 +281,13 @@ class Camera(SensorBase):
                     "CameraCfg.isp_cfg and a PpispProcessorCfg in tensor_processors both configure PPISP, which"
                     " would run twice. Remove isp_cfg."
                 )
-            # PPISP applies its own exposure, so where it applies, the renderers that apply the camera's exposure
-            # (Isaac RTX and OVRTX) get neutral exposure.
+            # PPISP applies its own exposure, and every renderer applies the camera's exposure, so make it neutral.
             first_prim = sim_utils.find_first_matching_prim(self.cfg.prim_path, self.stage)
             first_path = str(first_prim.GetPath()) if first_prim else None
             isp_cfg = resolve_and_normalize(self.cfg.isp_cfg, self.stage, first_path)
             if isp_cfg is not None:
                 self.cfg.tensor_processors = [PpispProcessorCfg(isp_cfg=isp_cfg), *self.cfg.tensor_processors]
-                if self.cfg.renderer_cfg.renderer_type == "ovrtx":
-                    self.cfg.exposure = ExposureCfg(mode="neutral")
+                self.cfg.exposure = ExposureCfg(mode="neutral")
             # The processor now owns the value, so a camera built from this cfg does not forward it again.
             self.cfg.isp_cfg = None
         # Complete camera authoring before cloning or importing the scene into a native backend.
@@ -714,11 +712,11 @@ class Camera(SensorBase):
         cam_paths = tuple(str(p.GetPath()) for p in sim_utils.find_matching_prims(self.cfg.prim_path, self.stage))
         # The renderer produces processor inputs instead of processor outputs.
         render_cfg = replace(self.cfg, data_types=self._render_data_types) if self.cfg.tensor_processors else self.cfg
-        render_spec = CameraRenderSpec(
+        render_spec = SensorRenderSpec(
             cfg=render_cfg,
             device=str(self._device),
             num_instances=self._num_envs,
-            camera_prim_paths=cam_paths,
+            prim_paths=cam_paths,
             view_count=self._num_envs,
         )
 

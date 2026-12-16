@@ -5,9 +5,10 @@
 
 """Draw MPM sand as a surface instead of individual particles.
 
-A block of sand is dropped onto a static box. The sand's spawner asks for a surface with
-:class:`~isaaclab_newton.sim.spawners.mpm.ParticleSurfaceCfg`; the Newton visualizer then reconstructs the
-surface of the particles on every frame it renders and shows it in place of the particles.
+Two blocks of sand of different colors are dropped onto a static box. Each block's spawner asks for a surface
+with :class:`~isaaclab_newton.sim.spawners.mpm.ParticleSurfaceCfg`; the Newton visualizer then reconstructs the
+surface of each block's particles on every frame it renders and shows it, in the block's color, in place of the
+particles.
 
 .. code-block:: bash
 
@@ -41,6 +42,7 @@ VOXEL_SIZE = 0.1
 PARTICLES_PER_VOXEL_AXIS = 2.0
 PARTICLE_SPACING = VOXEL_SIZE / PARTICLES_PER_VOXEL_AXIS
 SAND_COLOR = (0.56, 0.48, 0.33)
+DARK_SAND_COLOR = (0.34, 0.24, 0.18)
 
 
 def create_sim_cfg():
@@ -64,7 +66,7 @@ def create_sim_cfg():
 
 
 def create_scene_cfg():
-    """Create the ground, a static box and the block of sand that falls onto it."""
+    """Create the ground, a static box and the two blocks of sand that fall onto it."""
     from isaaclab_newton.assets import MPMObjectCfg
     from isaaclab_newton.sim.schemas import NewtonCollisionCfg
     from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, ParticleSurfaceCfg
@@ -73,6 +75,24 @@ def create_scene_cfg():
     from isaaclab.assets import AssetBaseCfg
     from isaaclab.scene import InteractiveSceneCfg
     from isaaclab.utils import configclass
+
+    def sand_block(lower_y: float, upper_y: float, color: tuple[float, float, float]) -> MPMGridCfg:
+        return MPMGridCfg(
+            lower=(-1.0, lower_y, 2.0),
+            upper=(1.0, upper_y, 3.5),
+            voxel_size=VOXEL_SIZE,
+            particles_per_cell=PARTICLES_PER_VOXEL_AXIS,
+            particle_placement="cell_center",
+            jitter=PARTICLE_SPACING,
+            visual_color=color,
+            # The surface replaces the particles in the viewer; None draws the particles. Every MPM material of
+            # a scene gets the setting, or none does.
+            visual_surface=None
+            if args_cli.particles
+            else ParticleSurfaceCfg(
+                voxel_size=PARTICLE_SPACING, mesh_smooth_iterations=1, max_grid_cells=1 << 20, color=color
+            ),
+        )
 
     @configclass
     class SurfaceSceneCfg(InteractiveSceneCfg):
@@ -90,24 +110,9 @@ def create_scene_cfg():
             ),
             init_state=AssetBaseCfg.InitialStateCfg(pos=(0.75, 0.0, 0.8)),
         )
-        sand = MPMObjectCfg(
-            prim_path="{ENV_REGEX_NS}/Sand",
-            spawn=MPMGridCfg(
-                lower=(-1.0, -1.0, 2.0),
-                upper=(1.0, 1.0, 3.5),
-                voxel_size=VOXEL_SIZE,
-                particles_per_cell=PARTICLES_PER_VOXEL_AXIS,
-                particle_placement="cell_center",
-                jitter=PARTICLE_SPACING,
-                visual_color=SAND_COLOR,
-                # The surface replaces the particles in the viewer; None draws the particles.
-                visual_surface=None
-                if args_cli.particles
-                else ParticleSurfaceCfg(
-                    voxel_size=PARTICLE_SPACING, mesh_smooth_iterations=1, max_grid_cells=1 << 20, color=SAND_COLOR
-                ),
-            ),
-        )
+        # Each material has its own surface, drawn with its own settings.
+        sand = MPMObjectCfg(prim_path="{ENV_REGEX_NS}/Sand", spawn=sand_block(-1.0, 0.0, SAND_COLOR))
+        dark_sand = MPMObjectCfg(prim_path="{ENV_REGEX_NS}/DarkSand", spawn=sand_block(0.0, 1.0, DARK_SAND_COLOR))
 
     return SurfaceSceneCfg(num_envs=1, env_spacing=0.0)
 
@@ -119,10 +124,10 @@ def run_simulator(sim, scene) -> None:
     while sim.is_running() and (args_cli.max_steps < 0 or count < args_cli.max_steps):
         sim.step(render=False)
         scene.update(sim_dt)
-        # Wait for the step on the device. The loop would otherwise queue many steps between two displayed
-        # frames, and the view would freeze and then jump.
-        wp.synchronize_device(sim.device)
         if sim.is_rendering:
+            # Wait for the step on the device. The loop would otherwise queue many steps between two displayed
+            # frames, and the view would freeze and then jump.
+            wp.synchronize_device(sim.device)
             sim.render()
         count += 1
 
@@ -139,6 +144,8 @@ def main() -> None:
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=(5.0, -8.0, 5.0), target=(0.0, 0.0, 1.5))
         scene = InteractiveScene(scene_cfg, sim)
+        # The visualizer finds the materials that ask for a surface through the registered scene.
+        sim.register_interactive_scene(scene)
         sim.reset()
         run_simulator(sim, scene)
 

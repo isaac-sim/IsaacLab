@@ -1,19 +1,35 @@
+.. _rl-post-training:
+
+RL Post-Training
+================
+
+`Isaac RL Post-Training (RLPT) <https://github.com/nvidia-isaac/isaac-rlpt>`__
+improves pretrained robot policies, such as GR00T, using reinforcement learning in
+simulation. It provides workflows for fine-tuning a policy and for adapting its
+behavior with residual or steering-based reinforcement learning.
+
+Start with the `RLPT getting started guide
+<https://github.com/nvidia-isaac/isaac-rlpt#getting-started>`__ for installation
+and the steps to a first run.
+
 .. _rlinf-post-training:
 
-RL Post-Training for VLA Models
-================================
+RLinf: An Alternative for VLA Post-Training
+-------------------------------------------
 
-`RLinf <https://github.com/RLinf/RLinf.git>`_ fine-tunes pretrained vision-language-action
-(VLA) models, such as GR00T and OpenVLA, with reinforcement learning on Isaac Lab tasks.
+`RLinf <https://github.com/RLinf/RLinf>`__ provides an alternative workflow for
+reinforcement learning post-training of vision-language-action (VLA) models on
+Isaac Lab tasks. The example below uses the released **GR00T N1.5 Assemble Trocar**
+checkpoint to fine-tune and evaluate a trocar assembly policy.
 
 The typical workflow follows three stages:
 
 1. **Data collection** — Collect demonstration data from the Isaac Lab environment (e.g., via teleoperation or scripted policy).
 2. **Base model training** — Train a VLA base model (e.g., GR00T) on the collected demonstrations using supervised learning.
-3. **RL fine-tuning** — Fine-tune the pretrained VLA model on the Isaac Lab task using RLinf with PPO / Actor-Critic / SAC.
+3. **RL fine-tuning** — Fine-tune the pretrained VLA model on the Isaac Lab task using reinforcement learning.
 
 Overview
---------
+~~~~~~~~
 
 The RLinf integration allows Isaac Lab users to:
 
@@ -23,7 +39,7 @@ The RLinf integration allows Isaac Lab users to:
 - Register Isaac Lab tasks into RLinf without modifying RLinf source code
 
 Prerequisites
--------------
+~~~~~~~~~~~~~
 
 .. important::
 
@@ -41,10 +57,9 @@ Prerequisites
 - Multi-GPU setup recommended (FSDP requires at least 1 GPU)
 
 Installation
-------------
+~~~~~~~~~~~~
 
-For GR00T N1.5, run the following from the Isaac Lab root directory. For N1.7, use
-the alternative model dependencies below.
+For the GR00T N1.5 trocar example, run the following from the Isaac Lab root directory.
 
 .. code-block:: bash
 
@@ -52,7 +67,7 @@ the alternative model dependencies below.
    # (interactive sessions prompt automatically; headless mode requires this)
    export OMNI_KIT_ACCEPT_EULA=yes
 
-   # Step 1: Install shared dependencies and RLinf for both GR00T generations
+   # Step 1: Install dependencies and RLinf for GR00T N1.5
    # --inexact retains packages outside the resolved dependency set while adding
    # the rlinf, video and standalone OV dependencies from the root pyproject.
    uv sync --inexact --extra rlinf --extra video --extra ov
@@ -80,8 +95,7 @@ the alternative model dependencies below.
    uv pip install ninja packaging psutil wheel
    uv pip install flash-attn==2.8.3 --no-build-isolation --no-deps
 
-Existing RLinf 0.2 installations must rerun Step 1 to use the shared RLinf revision above.
-Both GR00T generations use its per-generation model packages and action registries.
+Existing RLinf 0.2 installations must rerun Step 1 to use the pinned RLinf revision above.
 
 The ``assemble_trocar`` task defaults to standalone OvPhysX physics and OVRTX camera
 rendering. The ``ov`` extra installs both backends, their stage dependency and the
@@ -89,7 +103,7 @@ PhysX USD schemas. Installing Isaac Sim alone does not provide these standalone
 backends. Installing only the ``ovrtx`` extra leaves ``ovphysx`` missing.
 
 If you already completed installation without this extra, rerun the updated Step 1,
-then reapply Steps 2–4 for N1.5 (or the N1.7 alternative below). In N1.5 Step 3,
+then reapply Steps 2–4. In Step 3,
 skip ``git clone`` if the ``Isaac-GR00T`` checkout already exists; enter that checkout
 and rerun the remaining commands. ``--inexact`` preserves packages outside the resolved
 dependency set, but synchronization can still replace the manually installed
@@ -102,7 +116,7 @@ Isaac Lab lockfile. Use ``uv run --no-sync`` for the commands below so that
 .. _rlinf-assemble-trocar-checkpoint:
 
 Assemble Trocar checkpoint
-~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Download the pretrained GR00T N1.5 checkpoint for ``assemble_trocar`` after Step 2. With the
 ``huggingface-hub`` 1.x and ``typer`` 0.27 releases of the Isaac Lab lockfile, the ``hf`` command downloads
@@ -116,7 +130,7 @@ pinned ``huggingface-hub`` release:
 .. _rlinf-skipping-flash-attn:
 
 Skipping flash-attn for N1.5
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 If Step 4 fails, skip installation of flash-attn and apply this patch instead:
 
@@ -126,13 +140,12 @@ If Step 4 fails, skip installation of flash-attn and apply this patch instead:
    git apply /path/to/IsaacLab/scripts/imitation_learning/locomanipulation_sdg/gr00t/no_flash_attn.patch
 
 The patch switches GR00T to PyTorch SDPA, so flash-attn is no longer required.
-The training and evaluation commands below work unchanged. N1.7 has its own SDPA fallback
-and does not need this patch (see below).
+The training and evaluation commands below work unchanged.
 
 .. _rlinf-flash-attn-toolkit:
 
 CUDA Toolkit for optional flash-attn builds
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 PyTorch and Warp wheels provide CUDA runtime components, but do not provide the
 ``nvcc`` compiler needed to build ``flash-attn`` from source. The standard Isaac Lab
@@ -156,100 +169,12 @@ then install the toolkit and select its compiler:
 If the toolkit is installed elsewhere, set ``CUDA_HOME`` to that root directory;
 it must contain ``bin/nvcc``. A working driver or the CUDA version shown by
 ``nvidia-smi`` does not establish that the compiler is installed.
-Use the N1.5 patch above or the N1.7 fallback below when a toolkit is unavailable.
-
-GR00T N1.7
-~~~~~~~~~~
-
-Use a separate Python 3.12 Isaac Lab environment: N1.5 and N1.7 install the same ``gr00t``
-package with incompatible APIs. After Step 1 above, replace Steps 2–4 with:
-
-.. code-block:: bash
-
-   # Install the GR00T CLI dependency and its transitive dependencies explicitly.
-   uv pip install "tyro==0.9.17"
-   GIT_LFS_SKIP_SMUDGE=1 uv pip install --no-deps --no-sources \
-       "git+https://github.com/NVIDIA/Isaac-GR00T.git@1a1837f20538b7d7e21f977a11a5aee14f99803c" \
-       "transformers==4.57.3" "tokenizers>=0.22,<0.23" "huggingface-hub>=0.34,<1.0"
-
-``--no-sources`` ignores the upstream repository's wheel overrides, including its
-local aarch64 ``torchcodec`` wheel reference, which some uv versions reject when
-installing directly from Git. Isaac Lab supplies the shared runtime dependencies.
-``tyro`` and its dependencies are installed separately because N1.7 imports it
-when loading its model configuration.
-
-The ``flash-attn`` build is **optional for N1.7**. If the CUDA development toolkit
-is unavailable, skip the optional flash-attn installation below and continue to
-the model configuration. The pinned N1.7 Qwen3 backbone falls back to PyTorch SDPA
-when ``flash_attn`` cannot be imported; do not apply the N1.5 patch to N1.7.
-
-To enable flash attention, first install the toolkit and set ``CUDA_HOME`` as
-described in :ref:`rlinf-flash-attn-toolkit`, then run:
-
-.. code-block:: bash
-
-   uv pip install ninja packaging psutil wheel
-   uv pip install --no-deps --no-build-isolation "flash-attn==2.8.3"
-
-The Git install skips demo LFS assets and upstream uv source overrides. Runtime dependencies
-come from Step 1 and the explicit installation commands above. ``tyro`` is installed separately
-for GR00T N1.7 and is not part of Isaac Lab's ``rlinf`` extra. Existing installations missing
-``tyro`` should run the explicit ``tyro`` installation command above.
-
-Set ``actor.model.model_type: gr00t_n1d7`` in the task YAML. RLinf loads the model and
-processor from ``model_path``; ``data_config_class`` is only used for N1.5. The checkpoint
-must include ``processor_config.json``, ``statistics.json``, and ``embodiment_id.json``
-at its root or in a ``processor/`` subdirectory.
-
-Match the checkpoint's language key and the environment's action order explicitly. For example,
-these entries belong under ``env.train.isaaclab``:
-
-.. code-block:: yaml
-
-   gr00t_mapping:
-     language: annotation.human.task_description
-     # Keep the checkpoint's video and state mappings here as well.
-   action_mapping:
-     keys: [left_arm, right_arm, left_hand, right_hand]
-
-Without these entries, the language key remains ``annotation.human.action.task_description``
-and actions retain the model's dictionary order. When set, ``keys`` must list every action part
-to emit, in environment order. Use ``uv run --no-sync`` to preserve the pins.
-
-H2 + Sharpa checkpoints and assets
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The H2 examples use N1.7. Download the checkpoint for either task and the shared Cosmos backbone:
-
-.. code-block:: bash
-
-   uv run --no-sync hf download nvidia/GR00T-N1.7-3B_Pick_Place_Apple \
-       --local-dir .pretrained_checkpoints/rlinf/GR00T-N1.7-3B_Pick_Place_Apple
-   uv run --no-sync hf download nvidia/GR00T-N1.7-3B_Pack_AGX \
-       --local-dir .pretrained_checkpoints/rlinf/GR00T-N1.7-3B_Pack_AGX
-   uv run --no-sync hf download nvidia/Cosmos-Reason2-2B --local-dir .pretrained_checkpoints/rlinf/Cosmos-Reason2-2B
-
-Authenticate with ``uv run --no-sync hf auth login`` if required, using an account with access to the
-selected checkpoint repositories.
-
-The H2 + Sharpa robot, NuRec capture, and scene objects are hosted on the official Isaac asset server
-under :attr:`~isaaclab.utils.assets.ISAACLAB_NUCLEUS_DIR`. To use a local mirror, configure the shared
-Isaac asset root before launching:
-
-.. code-block:: bash
-
-   export ISAACSIM_ASSET_ROOT=/path/to/mirror
-
-The mirror must retain the ``Isaac/IsaacLab`` subtree, including ``Robots/Unitree/H2``,
-``Environments/Grid`` (the default ground plane), ``Environments/NuRec``, and ``Objects``.
-For example, the robot USD must be located at
-``/path/to/mirror/Isaac/IsaacLab/Robots/Unitree/H2/H2_with_sharpa_flat.usd``.
-
+Use the N1.5 patch above when a toolkit is unavailable.
 
 .. _rlinf-decord-aarch64:
 
 OpenMP preload on aarch64
-~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^
 
 This addresses OpenMP loading only. RLinf remains unsupported and unvalidated on
 DGX Spark; this page does not provide a complete aarch64 dependency build recipe.
@@ -266,7 +191,7 @@ previous setup, run ``unset LD_PRELOAD`` before launching Isaac Lab.
 
 
 External task recipes and policy inputs
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The CLI's ``--task`` overrides the task IDs in the recipe for both training and
 validation workers. Without it, each split retains its own task ID. Simulator
@@ -292,7 +217,7 @@ stays downstream; no context keywords are passed to Gym constructors.
 
 
 Episode success metrics
-~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^
 
 Tasks with both success and failure terminations can configure a Boolean
 observation under each split's ``isaaclab`` section:
@@ -316,7 +241,7 @@ replace matching recipe keys, including ``physics`` and ``renderer`` selectors.
 
 
 Quick Start
------------
+~~~~~~~~~~~
 
 **Training** — RL fine-tuning of a pretrained VLA model:
 
@@ -389,16 +314,6 @@ YAML, then select its directory:
        --config_name isaaclab_ppo_gr00t_assemble_trocar \
        --model_path /absolute/path/to/Assemble_Trocar
 
-Each H2 task registers its environment from ``<task>_env_cfg.py`` and keeps its RLinf recipe in ``agents/``.
-The recipe names include the task so that RLinf can find each one by name.
-Use ``rlinf_gr00t_pick_and_place_apple_ppo_cfg`` for Apple or ``rlinf_gr00t_pack_agx_ppo_cfg`` for AGX.
-Both recipes use the model download locations above.
-
-.. code-block:: bash
-
-   uv run --no-sync isaaclab train --rl_library rlinf --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg
-   uv run --no-sync isaaclab play --rl_library rlinf --config_name rlinf_gr00t_pick_and_place_apple_ppo_cfg --video
-
 Changing ``--num_envs`` alone can break RLinf's batch arithmetic:
 ``total_num_envs * max_steps_per_rollout_epoch / num_action_chunks`` must remain a multiple of
 ``actor.global_batch_size``. For a smaller smoke run, copy the YAML, reduce its batch sizes too,
@@ -407,7 +322,7 @@ and select its containing directory with ``--config_path`` as shown above.
 .. _rlinf-multi-gpu:
 
 Multi-GPU training with Ray
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 RLinf schedules actor, rollout and environment workers with Ray and uses FSDP for
 the actor. Launch it with ``isaaclab train``, not ``isaaclab train_multigpu`` or
@@ -446,7 +361,7 @@ the `RLinf cluster configuration
 The ``train_multigpu --nnodes`` launcher does not apply to RLinf.
 
 Physics Backend
-~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^
 
 The ``assemble_trocar`` task runs on PhysX by default. To use Newton (MuJoCo-Warp) instead,
 append ``physics=newton_mjwarp`` to the training or evaluation command:
@@ -468,7 +383,7 @@ environment worker, for training and evaluation alike. For example,
    succeeds less often on Newton than on PhysX until it is RL fine-tuned on Newton.
 
 Checkpoints
------------
+~~~~~~~~~~~
 
 Training writes ``run.json`` at startup under ``logs/rlinf/<timestamp>-<training_task>/``.
 Checkpoints are saved every ``runner.save_interval`` epochs beneath that run directory::
@@ -476,17 +391,12 @@ Checkpoints are saved every ``runner.save_interval`` epochs beneath that run dir
    logs/rlinf/<timestamp>-<training_task>/<experiment_name>/checkpoints/global_step_<N>/
 
 ``<training_task>`` is ``env.train.init_params.id`` (or the explicit ``--task`` override),
-and ``<experiment_name>`` is ``runner.logger.experiment_name``. The default paths for
-the documented recipes are:
+and ``<experiment_name>`` is ``runner.logger.experiment_name``. The default path for
+the Assemble Trocar recipe (``save_interval: 2``) is:
 
 .. code-block:: text
 
-   # Assemble Trocar (save_interval: 2)
    logs/rlinf/<timestamp>-IsaacContrib-Assemble-Trocar-G129-Dex3/test_gr00t/checkpoints/global_step_<N>/
-   # H2 + Sharpa: Pick and Place Apple (save_interval: 3)
-   logs/rlinf/<timestamp>-IsaacContrib-Pick-And-Place-Apple-H2-Sharpa/gr00t_pnp_apple_n17/checkpoints/global_step_<N>/
-   # H2 + Sharpa: Pack AGX (save_interval: 20)
-   logs/rlinf/<timestamp>-IsaacContrib-Pack-AGX-Orin-H2-Sharpa/gr00t_pack_agx_orin_n17/checkpoints/global_step_<N>/
 
 The run directory is printed at startup as ``[INFO] Logging to: ...``. To resume
 training, pass a ``global_step_<N>`` directory via ``--checkpoint``.
@@ -527,7 +437,7 @@ a compatible manifest, and keep ``--model_path`` set to the base model.
    intermediate checkpoints are saved during training.
 
 Configuration
--------------
+~~~~~~~~~~~~~
 
 All configuration lives in a **single YAML file** loaded by `Hydra <https://hydra.cc/>`_.
 The key configuration block is the ``env.train.isaaclab`` section, which defines how Isaac Lab observations
@@ -554,7 +464,7 @@ are converted to GR00T format:
        suffix_pad: 0
 
 Action chunks across resets
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Isaac Lab resets completed environments inside ``step()``. For absolute joint-position policies,
 set ``env.train.isaaclab.hold_pose_on_midchunk_reset: true`` to replace the remaining old-episode
@@ -563,7 +473,7 @@ must contain only those joint positions, in the same order and units as the envi
 This option defaults to false and does not apply to delta-position, velocity, or torque actions.
 
 Architecture
-------------
+~~~~~~~~~~~~
 
 .. code-block:: text
 
@@ -588,7 +498,7 @@ Architecture
 4. ``ActorWorker`` updates the VLA model with PPO/actor-critic loss via FSDP
 
 Key Files
----------
+~~~~~~~~~
 
 .. code-block:: text
 
@@ -606,10 +516,10 @@ use the unified ``uv run --no-sync isaaclab train --rl_library rlinf`` and
 ``uv run --no-sync isaaclab play --rl_library rlinf`` commands.
 
 Attribution and Citation
-------------------------
+~~~~~~~~~~~~~~~~~~~~~~~~
 
 SimReady Assets
-~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^
 
 The SimReady scene assets used by the post-training tasks are powered by
 `Lightwheel <https://lightwheel.ai/>`__.
@@ -621,7 +531,7 @@ The SimReady scene assets used by the post-training tasks are powered by
    ``docs/licenses/assets/lightwheel-license.txt``. Commercial use is not granted.
 
 RL Training Framework
-~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^
 
 The RL training framework is powered by `RLinf <https://github.com/RLinf/RLinf>`__. If you find the
 RL capabilities helpful, please cite:

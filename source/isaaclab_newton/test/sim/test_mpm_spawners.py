@@ -111,7 +111,7 @@ def test_mpm_grid_authors_explicit_particles(stage, visible):
 
 
 def test_mpm_surface_setting_replaces_the_particle_cloud(stage):
-    """A spawner that asks for a surface authors no point cloud; the asset draws the surface instead."""
+    """A spawner that asks for a surface authors no point cloud."""
     surface = ParticleSurfaceCfg(voxel_size=0.05, threshold=0.4, color=(0.1, 0.2, 0.3))
     cfg = MPMGridCfg(
         lower=(0.0, 0.0, 0.0),

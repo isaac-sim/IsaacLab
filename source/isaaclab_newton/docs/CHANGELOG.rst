@@ -3,6 +3,80 @@ Changelog
 
 .. towncrier release notes start
 
+25.0.0 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added support for :attr:`~isaaclab.assets.SurfaceGripperCfg.pad_force_limit` in
+  :class:`~isaaclab_newton.assets.SurfaceGripper`.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Consolidated camera submission into ``NewtonWarpRenderer.render(*paths)``.
+  Call ``render(path)`` for one camera and replace ``render_batch(paths)`` with ``render(*paths)`` for a collection.
+* Reduce Newton kernel launches for BAM actuators, contact sensors, joint coordinates and particle state.
+  Share particle kernels between MPM and deformable objects and parallelize large particle means on CUDA.
+* Added an explicit error for unsupported sensor configurations during Newton camera registration.
+* Updated Newton camera registration to use ``SensorRenderSpec`` and its ``prim_paths`` field.
+
+Fixed
+^^^^^
+
+* Fixed Newton Warp and Newton OptiX camera images saturating to white under scene-authored dome and distant lights
+  by scaling the lights by the camera's exposure when they are handed to Newton: RTX's default exposure unless the
+  camera prim has the neutral exposure :attr:`~isaaclab.sensors.ExposureCfg.mode` ``"neutral"`` authors. Newton's own default light is not scaled. Scenes
+  that authored dome or distant light intensities as Newton radiance (about 1) must use RTX-scale intensities
+  (multiply by 1250) or ``ExposureCfg(mode="neutral")``.
+
+
+24.1.0 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``action_names`` to :class:`~isaaclab_newton.envs.mdp.actions.NewtonDifferentialInverseKinematicsAction` and
+  :class:`~isaaclab_newton.envs.mdp.actions.NewtonInverseKinematicsAction`, the names their :attr:`clip` already
+  matches against, so the Newton IK presets report the same action names as the core task-space terms.
+
+
+24.0.0 (2026-12-14)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added support for Isaac Sim surface-gripper prims to :class:`~isaaclab_newton.assets.SurfaceGripper`. A ``prim_path``
+  that selects one places a cup at each of its attachment points and keeps those joints out of the Newton import.
+  The cups share the tool's seal gains, so a tool holds and stays stable the same way with any number of cups.
+* Added :meth:`~isaaclab_newton.physics.NewtonManager.register_import_exclusion` to keep an owner's prims out of the
+  Newton import.
+* Added :class:`~isaaclab_newton.sim.schemas.NewtonJointCfg` to set the stiffness and damping of Newton joint limits.
+
+Changed
+^^^^^^^
+
+* Deferred binding Newton step arguments until graph capture, avoiding temporary callables on replay.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed Kit-specific relaxed capture from Newton. CUDA graphs use Warp's thread-local capture mode.
+  Omit the ``relaxed_capture`` argument to ``NewtonBackend.init_solver()`` and the ``relaxed`` argument
+  to ``newton_backend.capture_graph()``.
+* **Breaking:** Removed ``NewtonManager.is_fabric_enabled()``. Newton does not use Fabric.
+* Removed the CUDA error drain at simulation startup and the garbage collection pause during graph capture.
+  Warp 1.20 retains parent graph allocations released inside conditional capture until the owning graph is destroyed.
+
+Fixed
+^^^^^
+
+* Fixed effort-only actuator commands overwriting position targets on articulations with ball joints.
+
+
 23.0.1 (2026-12-13)
 ~~~~~~~~~~~~~~~~~~~
 
