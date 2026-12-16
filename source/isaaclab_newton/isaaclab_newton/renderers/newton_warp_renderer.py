@@ -20,6 +20,7 @@ import warp as wp
 from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataFormat
+from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp.warp_math import replace_background_depth_wp
@@ -339,6 +340,8 @@ class NewtonWarpRenderer(BaseRenderer):
     def create_render_data(self, spec: SensorRenderSpec, *, data_path: str) -> None:
         """Create render data for the Newton tiled camera.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.create_render_data`."""
+        if not isinstance(spec.cfg, CameraCfg):
+            raise TypeError(f"{type(self).__name__} requires CameraCfg, got {type(spec.cfg).__name__}.")
         if data_path in self._camera_render_data:
             raise FileExistsError(f"Capture data path {data_path!r} already exists.")
         if spec.cfg.spawn is None or spec.cfg.spawn.distortion is None:
