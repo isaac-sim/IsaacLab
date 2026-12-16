@@ -55,14 +55,24 @@ def latch_state(env: GB300SharpaInsertionEnv) -> torch.Tensor:
     return torch.stack((angle, rate), dim=-1)
 
 
-def latch_metrics(env: GB300SharpaInsertionEnv) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+def latch_metrics(
+    env: GB300SharpaInsertionEnv, socket_position: torch.Tensor | None = None
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Return capture state and capture/release/exit margins from one measured latch pose.
+
+    Args:
+        env: Active workcell.
+        socket_position: Optional world-space socket origins [m], shape [N, 3].
 
     Returns:
         Captured flags, shape [N], capture margins [m], shape [N, 3], release
         margins [m], shape [N], and keeper-exit margins [m], shape [N].
     """
-    margins, release, exit_margin = socket_geometry.latch_geometry_margins(_latch_pose_in_socket(env))
+    latch, _ = _latch_body_state(env)
+    if socket_position is None:
+        socket_position = latch.new_tensor(env.cfg.target_socket_position_e) + env.scene.env_origins
+    pose = torch.cat((latch[:, :3] - socket_position, latch[:, 3:]), dim=-1)
+    margins, release, exit_margin = socket_geometry.latch_geometry_margins(pose)
     captured = (margins[:, 0] > -0.00005) & (margins[:, 1:] > 0.0).all(-1)
     return captured, margins, release, exit_margin
 
@@ -72,9 +82,3 @@ def _latch_body_state(env: GB300SharpaInsertionEnv) -> tuple[torch.Tensor, torch
     return connector.body_link_pose_w.torch[:, env.latch_body_id], connector.body_com_ang_vel_w.torch[
         :, env.latch_body_id
     ]
-
-
-def _latch_pose_in_socket(env: GB300SharpaInsertionEnv) -> torch.Tensor:
-    latch, _ = _latch_body_state(env)
-    socket_position = latch.new_tensor(env.cfg.target_socket_position_e) + env.scene.env_origins
-    return torch.cat((latch[:, :3] - socket_position, latch[:, 3:]), dim=-1)

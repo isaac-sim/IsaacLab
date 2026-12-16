@@ -60,8 +60,10 @@ def _cabinet_shell_boxes() -> tuple[tuple[str, tuple[float, float, float], tuple
     )
 
 
-def _service_face_boxes() -> tuple[tuple[str, tuple[float, float, float], tuple[float, float, float]], ...]:
-    """Cover the cabinet front except the two measured RJ45 openings [m]."""
+def _service_face_boxes(
+    offsets: tuple[float, ...] = (0.0,),
+) -> tuple[tuple[str, tuple[float, float, float], tuple[float, float, float]], ...]:
+    """Cover the cabinet front except the measured RJ45 openings [m]."""
     from .socket_geometry import SOCKET_CONTACT_BOUNDS_M
 
     x_min, x_max = GB300_CABINET_COLLISION_X_MIN_E, GB300_CABINET_COLLISION_X_MAX_E
@@ -89,7 +91,15 @@ def _service_face_boxes() -> tuple[tuple[str, tuple[float, float, float], tuple[
         bottom, top = z + socket_lower[2], z + socket_upper[2]
         add(f"Band{index}", x_min, x_max, lower, bottom)
         add(f"Left{index}", x_min, x + socket_lower[0], bottom, top)
-        add(f"Right{index}", x + socket_upper[0], x_max, bottom, top)
+        for column, offset in enumerate(offsets[1:], 1):
+            add(
+                f"Between{index}_{column}",
+                x + offsets[column - 1] + socket_upper[0],
+                x + offset + socket_lower[0],
+                bottom,
+                top,
+            )
+        add(f"Right{index}", x + offsets[-1] + socket_upper[0], x_max, bottom, top)
         lower = top
     add("BandTop", x_min, x_max, lower, z_max)
     return tuple(boxes)
@@ -119,8 +129,14 @@ def _tor_bezel_boxes() -> tuple[tuple[str, tuple[float, float, float], tuple[flo
     )
 
 
-def add_rack_colliders(builder: newton.ModelBuilder, body: int, env_position: wp.vec3, env_rotation: wp.quat) -> None:
-    """Add one simple cabinet shell and two CAD-measured socket SDFs to a rigid fixture."""
+def add_rack_colliders(
+    builder: newton.ModelBuilder,
+    body: int,
+    env_position: wp.vec3,
+    env_rotation: wp.quat,
+    offsets: tuple[float, ...] = (0.0,),
+) -> None:
+    """Add the cabinet and pairs of socket SDFs at lateral offsets [m] from the measured ports."""
     import newton
     import warp as wp
 
@@ -130,18 +146,21 @@ def add_rack_colliders(builder: newton.ModelBuilder, body: int, env_position: wp
     contact_cfg = newton.ModelBuilder.ShapeConfig(density=0, mu=0.5, ke=1.0e5, gap=0.002, is_visible=False)
     socket_cfg = newton.ModelBuilder.ShapeConfig(density=0, mu=0.8, ke=1.0e5, gap=0.0005, is_visible=False)
     mesh = local_socket_mesh()
-    for name, position in (("Lower", SOCKET_POSITION_E), ("Upper", UPPER_SOCKET_POSITION_E)):
-        builder.add_shape_mesh(
-            body=body,
-            xform=wp.transform_multiply(env_tf, wp.transform(position, wp.quat_identity())),
-            mesh=mesh,
-            cfg=socket_cfg,
-            color=(0.08, 0.75, 0.9),
-            label=f"{builder.body_label[body]}/GB300/Sockets/{name}",
-        )
+    for column, offset in enumerate(offsets):
+        for name, position in (("Lower", SOCKET_POSITION_E), ("Upper", UPPER_SOCKET_POSITION_E)):
+            builder.add_shape_mesh(
+                body=body,
+                xform=wp.transform_multiply(
+                    env_tf, wp.transform((position[0] + offset, *position[1:]), wp.quat_identity())
+                ),
+                mesh=mesh,
+                cfg=socket_cfg,
+                color=(0.08, 0.75, 0.9),
+                label=f"{builder.body_label[body]}/GB300/Sockets/{name}{column or ''}",
+            )
     boxes = [(f"GB300/Collision/{name}", center, size) for name, center, size in _cabinet_shell_boxes()]
     boxes.extend((*_front_header_boxes(), *_tor_bezel_boxes()))
-    boxes.extend((f"GB300/Housing/{name}", center, size) for name, center, size in _service_face_boxes())
+    boxes.extend((f"GB300/Housing/{name}", center, size) for name, center, size in _service_face_boxes(offsets))
     for name, center, size in boxes:
         builder.add_shape_box(
             body=body,

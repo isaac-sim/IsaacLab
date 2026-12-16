@@ -30,25 +30,11 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from isaaclab_tasks.contrib.gb300_sharpa_insertion.robot_cfg import OPEN_HAND_RAD
+
 logger = logging.getLogger(__name__)
 
 _TUCKED_FINGERS_RAD = (1.1, 0.0, 1.4, 1.0, 0.0, 1.1, 0.0, 1.4, 1.0)
-_OPEN_HAND_RAD = (
-    0.70216371,
-    -0.13133197,
-    0.77240945,
-    -0.17230791,
-    0.00004912,
-    0.78591669,
-    -0.03844880,
-    0.86681288,
-    0.12026159,
-    1.22023412,
-    -0.13107619,
-    0.37545449,
-    0.70664729,
-    *_TUCKED_FINGERS_RAD,
-)
 _SUPPORT_HAND_RAD = (
     0.84772129,
     -0.10509452,
@@ -102,7 +88,7 @@ class RemovalPostures:
 
     removal_tcp_offset_w: tuple[float, float, float] = (0.06986748, -0.11711917, 0.03615930)
     removal_tcp_orientation_w: tuple[float, float, float, float] = (0.64710128, 0.39442167, -0.52808549, -0.38316730)
-    removal_hand_open: tuple[float, ...] = _OPEN_HAND_RAD
+    removal_hand_open: tuple[float, ...] = OPEN_HAND_RAD
     removal_hand_support: tuple[float, ...] = _SUPPORT_HAND_RAD
     removal_hand_press: tuple[float, ...] = (
         0.9432912606,
