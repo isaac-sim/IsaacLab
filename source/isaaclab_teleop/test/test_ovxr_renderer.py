@@ -208,13 +208,12 @@ def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeyp
         renderer.update_camera(camera, None, None, None)
     for name, operation in {
         "render": lambda: renderer.render(camera),
-        "render_batch": lambda: renderer.render_batch((camera,)),
         "read_output": lambda: renderer.read_output(camera, None),
         "update_camera_intrinsics": lambda: renderer.update_camera_intrinsics(camera, None, None),
     }.items():
         with pytest.raises(RuntimeError, match="produces no camera images"):
             operation()
-    renderer.render_batch(())
+    renderer.render()
     assert renderer.set_outputs(camera, {}) is None
     assert renderer.prepare_capture(camera, None, frame) is None
     assert renderer.reset(camera) is None
