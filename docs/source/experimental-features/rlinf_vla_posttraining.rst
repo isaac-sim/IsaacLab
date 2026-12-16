@@ -32,12 +32,12 @@ Prerequisites
 
 - **Isaac Lab** installed and configured
 - **Isaac-GR00T** repo (for VLA inference and data transforms)
-- A **pretrained VLA checkpoint** in HuggingFace format. The ``assemble_trocar`` recipe
-  uses the updated GR00T N1.5
-  `100k SFT checkpoint <https://huggingface.co/nvidia/s2r_models_dev/tree/main/mingxinz/sft/g1/trocar_install_segfixed/rot_0_10_320ep_sim_78ep_real_8gpu_100k>`__.
-  Place its ``config.json``, model weights and ``experiment_cfg/`` directory directly in
-  ``.pretrained_checkpoints/rlinf/Assemble_Trocar_SFT_100k`` relative to the Isaac Lab root,
-  or pass the checkpoint directory with ``--model_path``.
+- A **pretrained VLA checkpoint** in HuggingFace format. A pretrained GR00T checkpoint for
+  ``assemble_trocar`` is available and can be downloaded via:
+
+  .. code-block:: bash
+
+     hf download --repo-type model nvidia/Assemble_Trocar --local-dir /path/to/local/models
 - Multi-GPU setup recommended (FSDP requires at least 1 GPU)
 
 Trocar task assets and policy compatibility
@@ -45,7 +45,6 @@ Trocar task assets and policy compatibility
 
 The updated ``assemble_trocar`` task also requires the matching
 `asset pack <https://drive.google.com/file/d/1EDkToctifZRvdCVy8lZyYBGauUn36i_w/view?usp=sharing>`__.
-The assets and checkpoint are currently shared privately; public release is pending.
 The revised robot, scene and instrument assets align the simulation with the real setup.
 Extract the ZIP and set ``ASSET_LOCAL`` before starting Isaac Lab to the extracted asset root, which must contain:
 
@@ -71,9 +70,8 @@ accepted.
 
 The existing task IDs and recipe now use the revised assets, robot reset poses and camera
 presets with 320-by-240 RGB observations, 30 Hz control, 25-second episodes and absolute
-joint-position actions. These settings are intended for the matching 100k SFT checkpoint;
-previously trained policies are not guaranteed to work with the updated task. To reproduce
-an older policy, retain the earlier Isaac Lab revision together with its assets and recipe.
+joint-position actions. Supply a policy compatible with these settings using ``--model_path``.
+To reproduce an older policy, retain the earlier Isaac Lab revision together with its assets and recipe.
 Both training and evaluation use ``install trocar from tray``.
 
 The lift stage requires the first trocar's world-space center-of-mass height and the second
@@ -278,9 +276,7 @@ Quick Start
              --video
 
 Here ``--model_path`` points to the HuggingFace-format base model (with
-``config.json``). For the trocar recipe, use the 100k SFT directory described in
-Prerequisites_, or omit ``--model_path`` to use its default location.
-``--checkpoint`` points to the RLinf checkpoint
+``config.json``), and ``--checkpoint`` points to the RLinf checkpoint
 directory (the ``global_step_<N>`` folder), a subdirectory containing exactly one
 ``full_weights.pt``, or that weights file. RLinf loads the base model, then applies the
 RL-finetuned weights through its native checkpoint hook. Relative model and checkpoint
