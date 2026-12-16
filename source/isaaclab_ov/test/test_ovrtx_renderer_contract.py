@@ -3290,7 +3290,12 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
         monkeypatch.setattr(renderer, "_render_batch_once", lambda cameras: None)
         monkeypatch.setattr(wp, "synchronize_stream", lambda stream: None)
         for _ in operations:
-            renderer.update_camera(path, wp.zeros(2, wp.vec3, device="cpu"), wp.zeros(2, wp.quat, device="cpu"), None)
+            renderer.update_camera(
+                path,
+                ProxyArray(wp.zeros(2, wp.vec3, device="cpu")),
+                ProxyArray(wp.zeros(2, wp.quat, device="cpu")),
+                None,
+            )
             renderer.render(path)
     if failure:
         with pytest.raises(ExceptionGroup if failure == "render" else RuntimeError):
@@ -3413,7 +3418,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         return matrices.numpy()
 
     monkeypatch.setattr(wp, "launch", MagicMock(wraps=wp.launch))
-    renderer.update_camera(second_path, positions, quats, None)
+    renderer.update_camera(second_path, ProxyArray(positions), ProxyArray(quats), None)
     _install_step(renderer, lambda _: False)
     monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
     renderer.render(second_path)
@@ -3451,10 +3456,10 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     lidar_path = _register_lidar(renderer, _lidar_cfg("/Scan_0"), ["/Scan_0"], 1)
     _install_step(renderer, lambda _: write.call_count != 1, "Expected one pose write before capture")
     write.reset_mock()
-    renderer.update_lidar(lidar_path, positions, quats)
+    renderer.update_lidar(lidar_path, ProxyArray(positions), ProxyArray(quats))
     # A rejected replacement must leave the previous position and orientation together.
     with pytest.raises(TypeError):
-        renderer.update_lidar(lidar_path, positions[1:], positions)
+        renderer.update_lidar(lidar_path, ProxyArray(positions[1:]), ProxyArray(positions))
     monkeypatch.setattr(renderer, "_publish_lidar_output", MagicMock())
     renderer.render_lidar(lidar_path, LidarData(1, 1, "cpu"), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
     np.testing.assert_allclose(written_matrices(), world[:1], atol=1e-6, rtol=0)
@@ -3462,11 +3467,11 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     for row in (1, 0):
         wp.launch.reset_mock()
         write.reset_mock()
-        renderer.update_camera(second_path, positions, quats, None)
+        renderer.update_camera(second_path, ProxyArray(positions), ProxyArray(quats), None)
         renderer.update_geometries()
         write.assert_not_called()
-        renderer.update_lidar(lidar_path, positions, quats[1:])
-        renderer.update_lidar(lidar_path, positions[row:], quats[1:])
+        renderer.update_lidar(lidar_path, ProxyArray(positions), ProxyArray(quats[1:]))
+        renderer.update_lidar(lidar_path, ProxyArray(positions[row:]), ProxyArray(quats[1:]))
         renderer.update_transforms()
         write.assert_not_called()
         renderer.render(second_path)

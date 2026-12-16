@@ -27,6 +27,7 @@ from isaaclab.renderers import RenderContext, SensorRenderSpec
 from isaaclab.scene_data import SceneDataFormat, SceneDataProvider
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import CuboidCfg
+from isaaclab.utils.warp import ProxyArray
 
 pytestmark = pytest.mark.ov
 
@@ -92,8 +93,8 @@ def test_hidden_environments_move_only_their_bodies_and_markers(monkeypatch):
     monkeypatch.setattr(wp, "launch", MagicMock(wraps=wp.launch))
     for index, visible in enumerate((False, True, False)):
         renderer.set_environment_visibility([True, visible, True])
-        renderer.update_camera("/Render/Camera", camera_position, orientation, None)
-        renderer.update_lidar("/Render/Lidar", lidar_position, orientation)
+        renderer.update_camera("/Render/Camera", ProxyArray(camera_position), ProxyArray(orientation), None)
+        renderer.update_lidar("/Render/Lidar", ProxyArray(lidar_position), ProxyArray(orientation))
         context.update_scene_state(physics_step_count=0)
         assert write.call_count == index
         renderer.render("/Render/Camera")
@@ -141,8 +142,8 @@ def test_hidden_environments_move_only_their_bodies_and_markers(monkeypatch):
     bodies.matrices = wp.empty(0, dtype=wp.mat44d, device="cpu")
     backend.transforms_timestamp += 1
     write.reset_mock()
-    renderer.update_camera("/Render/Camera", camera_position, orientation, None)
-    renderer.update_lidar("/Render/Lidar", lidar_position, orientation)
+    renderer.update_camera("/Render/Camera", ProxyArray(camera_position), ProxyArray(orientation), None)
+    renderer.update_lidar("/Render/Lidar", ProxyArray(lidar_position), ProxyArray(orientation))
     context.update_scene_state(physics_step_count=0)
     renderer.render("/Render/Camera")
     write.assert_called_once()

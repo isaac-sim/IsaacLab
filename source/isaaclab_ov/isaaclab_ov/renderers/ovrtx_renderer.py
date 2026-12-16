@@ -2322,8 +2322,8 @@ class OVRTXRenderer(BaseRenderer):
         self, source: TransformSource, paths: Sequence[str], pos: ProxyArray, quat: ProxyArray, kernel: wp.Kernel
     ) -> None:
         """Borrow world poses until submission. The last update wins for a shared prim."""
-        pos = pos.warp if isinstance(pos, ProxyArray) else pos
-        quat = quat.warp if isinstance(quat, ProxyArray) else quat
+        pos = pos.warp
+        quat = quat.warp
         if min(len(pos), len(quat)) < len(paths) or str(pos.device) != self._device or quat.device != pos.device:
             raise ValueError(f"Expected at least {len(paths)} sensor poses on {self._device}.")
         # Warp validates each field on assignment. Reject the entire pose if the second field fails.
