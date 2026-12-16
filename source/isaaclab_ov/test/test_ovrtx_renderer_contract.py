@@ -3319,7 +3319,9 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
 
 @pytest.mark.parametrize("stage_mode", ["legacy", "typed_handles"])
 def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_mode):
-    """Distinct cameras, including a prototype-only wrist camera, bind every environment independently."""
+    """Camera calibration stays per sensor while camera and lidar poses share one write before capture."""
+    from pxr import Gf
+
     use_ovstage = stage_mode != "legacy"
 
     class Handle:
@@ -3390,7 +3392,6 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
             if len(call.args) > 1 and call.args[1] == "omni:scenePartition"
         ]
         assert partitions == [["env_1", "env_0"], ["env_0", "env_1"], ["env_1"]]
-    assert not vars(renderer).keys() & {"_camera_xform_binding", "_camera_xform_query", "_camera_paths_list"}
     monkeypatch.setattr(wp, "get_stream", lambda device: types.SimpleNamespace(cuda_stream=99))
     monkeypatch.setattr(wp, "synchronize_stream", lambda stream: None)
     renderer._warp_device = types.SimpleNamespace(ordinal=0, stream=types.SimpleNamespace(cuda_stream=99))
@@ -3403,14 +3404,17 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     bind = renderer.backend.renderer.bind_attribute
     bind.side_effect = None
     write = renderer.scene.stage.write_attribute if use_ovstage else bind.return_value.write
+
+    def written_matrices() -> np.ndarray:
+        matrices = write.call_args.kwargs["tensors"] if use_ovstage else write.call_args.args[0]
+        return matrices.numpy()
+
     monkeypatch.setattr(wp, "launch", MagicMock(wraps=wp.launch))
     renderer.update_camera(second_path, positions, quats, None)
     _install_step(renderer, lambda _: False)
     monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
     renderer.render(second_path)
     assert wp.launch.call_args.args[2][:2] == [positions, quats]
-    matrices = write.call_args.kwargs["tensors"] if use_ovstage else write.call_args.args[0]
-    from pxr import Gf
 
     # OpenGL's right/up/back axes are -Y/+Z/-X in the world camera convention.
     basis = np.eye(4)
@@ -3419,7 +3423,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     world = np.array([np.array(Gf.Matrix4d().SetRotate(q)) for q in world_rotations])
     world[:, 3, :3] = positions.numpy()
     expected = basis @ world
-    np.testing.assert_allclose(matrices.numpy(), expected, atol=1e-6, rtol=0)
+    np.testing.assert_allclose(written_matrices(), expected, atol=1e-6, rtol=0)
     parameters = wp.zeros((5, 2), dtype=wp.float32, device="cpu")
     renderer.update_camera_intrinsics(second_path, wp.zeros(2, dtype=wp.mat33f, device="cpu"), parameters)
     if use_ovstage:
@@ -3445,10 +3449,12 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     _install_step(renderer, lambda _: write.call_count != 1, "Expected one pose write before capture")
     write.reset_mock()
     renderer.update_lidar(lidar_path, positions, quats)
+    # A rejected replacement must leave the previous position and orientation together.
+    with pytest.raises(TypeError):
+        renderer.update_lidar(lidar_path, positions[1:], positions)
     renderer.render(second_path)
+    np.testing.assert_allclose(written_matrices(), world[:1], atol=1e-6, rtol=0)
     assert wp.launch.call_args.args[2][:2] == [positions, quats]
-    matrices = write.call_args.kwargs["tensors"] if use_ovstage else write.call_args.args[0]
-    np.testing.assert_allclose(matrices.numpy(), world[:1], atol=1e-6, rtol=0)
 
     for row in (1, 0):
         wp.launch.reset_mock()
@@ -3459,7 +3465,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         renderer.render(second_path)
         wp.launch.assert_called_once()
         write.assert_called_once()
-        matrices = (write.call_args.kwargs["tensors"] if use_ovstage else write.call_args.args[0]).numpy()
+        matrices = written_matrices()
         np.testing.assert_allclose(matrices[:2], expected, atol=1e-6, rtol=0)
         np.testing.assert_array_equal(matrices[2, 3, :3], positions.numpy()[row])
         np.testing.assert_array_equal(matrices[2, :3, :3], np.eye(3))

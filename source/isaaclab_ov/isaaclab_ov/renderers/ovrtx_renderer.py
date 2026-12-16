@@ -7,10 +7,10 @@
 
 How it fits together
 --------------------
-- **ovrtx_renderer.py** (this file): Orchestrates USD loading/cloning, camera and object
-  bindings, and output buffers, borrowing native handles from OVRTXBackend. Each frame it:
-  updates camera/object transforms (using kernels), steps the renderer, then extracts
-  tiles from the tiled framebuffer (kernels). Under asynchronous rendering, each camera keeps
+- **ovrtx_renderer.py** (this file) manages USD loading and cloning, scene bindings, and
+  output buffers using native handles borrowed from OVRTXBackend. It publishes pending
+  camera, lidar, body and marker transforms together before capture, steps the renderer,
+  then extracts tiles from the framebuffer. Under asynchronous rendering, each camera keeps
   its own pending ``step_async`` render operation and publishes it at the next ``read_output``.
   The ovrtx binding write operations retain their input buffers until ovrtx has consumed them.
 
@@ -917,7 +917,7 @@ class OVRTXRenderer(BaseRenderer):
             prim_mode=PrimMode.EXISTING_ONLY,
         )
         if binding is None:
-            raise RuntimeError("Failed to create OVRTX object bindings")
+            raise RuntimeError("Failed to bind OVRTX transforms")
         resources.callback(binding.unbind)
         return binding
 
@@ -1374,7 +1374,7 @@ class OVRTXRenderer(BaseRenderer):
         positions: ProxyArray,
         orientations: ProxyArray,
     ) -> None:
-        """Queue world poses, borrowing the inputs until the next capture."""
+        """Queue lidar poses. Keep the input arrays unchanged until the renderer submits the transforms."""
         data = self._lidar_render_data[data_path]
         self._queue_poses(data.poses, data.lidar_paths, positions, orientations, create_lidar_transforms_kernel)
 
@@ -1980,7 +1980,7 @@ class OVRTXRenderer(BaseRenderer):
         return self._body_envs
 
     def update_transforms(self) -> None:
-        """Write changed SDP transforms to OVRTX."""
+        """Publish changed body matrices directly or queue them with pending poses and markers."""
         binding = self._object_xform_binding
         if binding is None:
             return
@@ -1988,28 +1988,28 @@ class OVRTXRenderer(BaseRenderer):
         if self._transforms_timestamp == timestamp:
             return
         stream = self._warp_device.stream
-        # A combined write owns its output. Only standalone async writes need private SDP buffers.
-        batch = bool(self._pending_transforms or self.marker_groups)
-        combine = batch or self._hidden_envs is not None
-        asynchronous = self.cfg.async_rendering and not self.backend.cfg.use_ovstage and not combine
-        output = self._transform_writes.acquire(stream) if asynchronous else self._body_output
-        if not self._sdp.get_transforms(output, allow_passthrough=not asynchronous, scales=self._object_scales):
+        # Only direct async writes outlive the borrowed SDP matrices. A batch owns its output.
+        defer_write = bool(self._pending_transforms or self.marker_groups)
+        needs_kernel = defer_write or self._hidden_envs is not None
+        direct_async = not needs_kernel and self.cfg.async_rendering and not self.backend.cfg.use_ovstage
+        output = self._transform_writes.acquire(stream) if direct_async else self._body_output
+        if not self._sdp.get_transforms(output, allow_passthrough=not direct_async, scales=self._object_scales):
             return
-        if combine:
+        if needs_kernel:
             self._body_transforms.matrices = output.matrices
             self._pending_transforms[self._body_transforms] = (
                 self._sdp.backend.transform_paths,
                 stream,
                 create_transforms_kernel,
             )
-            if not batch:
+            if not defer_write:
                 self._flush_transforms()
         else:
             self._write_xforms(binding, output.matrices, stream, self._transform_writes)
         self._transforms_timestamp = timestamp
 
     def update_geometries(self) -> None:
-        """Write changed SDP geometry to OVRTX."""
+        """Finish scene synchronization by publishing the queued transforms and changed geometry."""
         for callback in self.geometry_callbacks.values():
             callback(self)
         for marker in tuple(self.markers):
@@ -2024,6 +2024,7 @@ class OVRTXRenderer(BaseRenderer):
                 marker.translations, marker.orientations, marker.scales, marker.marker_indices,
                 visible=marker.is_visible(),
             )  # fmt: skip
+        # Marker updates complete the transform batch for RenderContext.update_scene_state().
         self._flush_transforms()
         binding = self._geometry_points_binding
         if binding is None:
@@ -2064,7 +2065,7 @@ class OVRTXRenderer(BaseRenderer):
         orientations: ProxyArray,
         intrinsics: ProxyArray,
     ) -> None:
-        """Queue world poses, borrowing the inputs until the next capture."""
+        """Queue camera poses. Keep the input arrays unchanged until the renderer submits the transforms."""
         data = get_camera_capture_data(self._camera_render_data, render_data)
         self._queue_poses(data.poses, data.camera_paths, positions, orientations, create_camera_transforms_kernel)
 
@@ -2339,8 +2340,8 @@ class OVRTXRenderer(BaseRenderer):
     def cleanup(self, render_data: str) -> None:
         """Release the render data's buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`.
 
-        Each sensor owns its render products and pose binding. Scene and physics bindings remain alive
-        until :meth:`close`, so other sensors can continue rendering.
+        Removing a sensor retires batches that reference its prims. Other sensors retain their
+        pending poses and render products.
         """
         if isinstance(render_data, str) and render_data in self._lidar_render_data:
             self._lidar_render_data.pop(render_data).cleanup()
@@ -2365,7 +2366,14 @@ class OVRTXRenderer(BaseRenderer):
         quat = quat.warp if isinstance(quat, ProxyArray) else quat
         if min(len(pos), len(quat)) < len(paths) or str(pos.device) != self._device or quat.device != pos.device:
             raise ValueError(f"Expected at least {len(paths)} sensor poses on {self._device}.")
-        source.positions, source.orientations = pos, quat
+        # Warp validates each field on assignment. Reject the entire pose if the second field fails.
+        previous_positions = source.positions
+        source.positions = pos
+        try:
+            source.orientations = quat
+        except TypeError:
+            source.positions = previous_positions
+            raise
         self._pending_transforms.pop(source, None)
         self._pending_transforms[source] = (paths, self._warp_device.stream, kernel)
 
