@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import re
+import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -15,6 +16,7 @@ import torch
 import warp as wp
 
 from isaaclab.assets.deformable_object.base_deformable_object import BaseDeformableObject
+from isaaclab.physics import OwnedCallback
 from isaaclab.utils.warp import ProxyArray
 from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_1d_mask, resolve_ids
 
@@ -249,26 +251,27 @@ class MPMObject(BaseDeformableObject):
         self._create_buffers()
         self.update(0.0)
         self._surface_renderer = None
-        if self.cfg.spawn.visual_surface is not None:
-            self._sim.add_render_callback("mpm_particle_surface", self._update_surface)
+        if self.cfg.spawn.visible and self.cfg.spawn.visual_surface is not None:
+            self._sim.add_pre_render_callback(
+                "mpm_particle_surface", OwnedCallback(self._update_surface, weakref.ref(self))
+            )
 
     def _update_surface(self, _event=None) -> None:
         """Reconstruct the material's surface and hand it to the visualizers, in place of its particles."""
         if self._surface_renderer is None:
-            if not self._sim.visualizers:
-                return
-            from isaaclab_visualizers.newton import ParticleSurfaceRenderer  # noqa: PLC0415
+            from isaaclab_visualizers.newton import NewtonGLVisualizer, ParticleSurfaceRenderer  # noqa: PLC0415
 
-            cfg = self.cfg.spawn.visual_surface
+            if not any(isinstance(visualizer, NewtonGLVisualizer) for visualizer in self._sim.visualizers):
+                return
             model = self._backend_manager.backend.model
             surface = newton.geometry.ParticleSurface(
-                voxel_size=cfg.voxel_size,
-                kernel_radius=cfg.kernel_radius,
-                threshold=cfg.threshold,
-                anisotropic=cfg.anisotropic,
-                field_smooth_iterations=cfg.field_smooth_iterations,
-                mesh_smooth_iterations=cfg.mesh_smooth_iterations,
-                max_grid_cells=cfg.max_grid_cells,
+                voxel_size=self.cfg.spawn.visual_surface.voxel_size,
+                kernel_radius=self.cfg.spawn.visual_surface.kernel_radius,
+                threshold=self.cfg.spawn.visual_surface.threshold,
+                anisotropic=self.cfg.spawn.visual_surface.anisotropic,
+                field_smooth_iterations=self.cfg.spawn.visual_surface.field_smooth_iterations,
+                mesh_smooth_iterations=self.cfg.spawn.visual_surface.mesh_smooth_iterations,
+                max_grid_cells=self.cfg.spawn.visual_surface.max_grid_cells,
                 world_count=max(model.world_count, 1),
                 device=model.device,
             )
@@ -276,10 +279,10 @@ class MPMObject(BaseDeformableObject):
                 self._sim.visualizers,
                 surface,
                 path=f"/Visuals/particle_surface_{len(self.cfg.prim_path)}",
-                color=tuple(cfg.color),
-                opacity=cfg.opacity,
-                roughness=cfg.roughness,
-                use_cuda_graph=cfg.max_grid_cells is not None,
+                color=tuple(self.cfg.spawn.visual_surface.color),
+                opacity=self.cfg.spawn.visual_surface.opacity,
+                roughness=self.cfg.spawn.visual_surface.roughness,
+                use_cuda_graph=self.cfg.spawn.visual_surface.max_grid_cells is not None,
                 backend_manager=self._backend_manager,
             )
             for visualizer in self._sim.visualizers:

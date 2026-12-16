@@ -206,6 +206,7 @@ class SimulationContext:
         # Must be set before backend_manager.initialize() so that any render callbacks
         # registered during initialize() (e.g. PhysxManager's headless video pump) succeed.
         self._render_callbacks: dict[str, tuple[int, Callable[[Any], None]]] = {}
+        self._pre_render_callbacks: dict[str, tuple[int, Callable[[Any], None]]] = {}
         self.backend_manager.initialize(self)
 
         # Construct visualizers before cloning; initialize their runtime bindings after physics is ready.
@@ -521,7 +522,7 @@ class SimulationContext:
             viz.set_camera_view(eye, target)
 
     def add_render_callback(self, name: str, fn: Callable[[Any], None], order: int = 0) -> None:
-        """Register a callback to fire after every render step, and before a frame that is drawn on demand.
+        """Register a callback to fire after every render step.
 
         Args:
             name: Unique identifier. Silently replaces any existing callback with the same name.
@@ -537,6 +538,34 @@ class SimulationContext:
             name: Identifier passed to :meth:`add_render_callback`. No-op if not found.
         """
         self._render_callbacks.pop(name, None)
+
+    def add_pre_render_callback(self, name: str, fn: Callable[[Any], None], order: int = 0) -> None:
+        """Register a callback to fire before the visualizers draw a frame.
+
+        Use it to stage what a visualizer draws from the current state, such as the surface of an MPM material.
+        :meth:`render` invokes the callbacks before it updates the visualizers. A visualizer that draws a frame
+        on demand, without :meth:`render` being called, such as a headless one that records a video, invokes
+        them with :meth:`dispatch_pre_render_callbacks` before it draws that frame.
+
+        Args:
+            name: Unique identifier. Silently replaces any existing callback with the same name.
+            fn: Callable invoked with a single ``None`` argument before each frame is drawn.
+            order: Execution order relative to other callbacks. Lower values fire first.
+        """
+        self._pre_render_callbacks[name] = (order, fn)
+
+    def remove_pre_render_callback(self, name: str) -> None:
+        """Unregister a previously registered pre-render callback.
+
+        Args:
+            name: Identifier passed to :meth:`add_pre_render_callback`. No-op if not found.
+        """
+        self._pre_render_callbacks.pop(name, None)
+
+    def dispatch_pre_render_callbacks(self) -> None:
+        """Invoke the callbacks of :meth:`add_pre_render_callback`, in their order."""
+        for _, callback in sorted(self._pre_render_callbacks.values(), key=lambda x: x[0]):
+            callback(None)
 
     def forward(self) -> None:
         """Update kinematics without stepping physics."""
@@ -653,20 +682,12 @@ class SimulationContext:
                 Used by environment ``step()`` when ``render_enabled`` is False.
         """
         self.backend_manager.pre_render()
+        self.dispatch_pre_render_callbacks()
         self.update_visualizers(self.get_rendering_dt(), skip_app_pumping=skip_app_pumping)
         self.backend_manager.after_visualizers_render()
-        self.dispatch_render_callbacks()
-        self._render_generation += 1
-
-    def dispatch_render_callbacks(self) -> None:
-        """Invoke the render callbacks, in their order.
-
-        :meth:`render` calls this after the visualizers have stepped. A visualizer that draws a frame on demand,
-        without :meth:`render` being called, such as a headless one that records a video, calls it before it
-        draws that frame.
-        """
         for _, callback in sorted(self._render_callbacks.values(), key=lambda x: x[0]):
             callback(None)
+        self._render_generation += 1
 
     def update_visualizers(self, dt: float, skip_app_pumping: bool = False) -> None:
         """Update visualizers without triggering renderer/GUI.

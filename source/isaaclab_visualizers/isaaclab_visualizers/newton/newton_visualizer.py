@@ -1890,9 +1890,7 @@ class NewtonVisualizerBase(BaseVisualizer):
                 self._sim.forward()
                 if self.supports_markers():
                     self._sim.vis_marker_registry.dispatch_callbacks()
-                # The simulation's render step does not run in this mode, so what its callbacks hand to the
-                # viewer, such as the surface of an MPM material, is brought up to date for this frame here.
-                self._sim.dispatch_render_callbacks()
+                self._sim.dispatch_pre_render_callbacks()
             self._render_frame()
         if self.current_image_view.camera is None:
             return self._viewer.get_frame(output)
@@ -2106,14 +2104,6 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._logged_lidar_names = sync_lidar_hits(
             self._sim, self._env_ids, viewer, viewer.show_lidar_hits, self._logged_lidar_names
         )
-
-    def set_particles_visible(self, visible: bool) -> None:
-        """Show or hide the simulation particles, as the window's "Show Particles" control does.
-
-        Args:
-            visible: Whether the particles are drawn.
-        """
-        self._viewer.show_particles = visible
 
     def _render_frame(self) -> None:
         """Render one GL frame for the window or an on-demand capture."""
@@ -2351,6 +2341,14 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         """
         self._visible_env_count = max(1, min(int(count), self.visible_env_limit))
         self._apply_visible_worlds()
+
+    def set_particles_visible(self, visible: bool) -> None:
+        """Show or hide the simulation particles, as the window's "Show Particles" control does.
+
+        Args:
+            visible: Whether the particles are drawn.
+        """
+        self._viewer.show_particles = visible
 
     def _select_visible_env_ids(self) -> list[int] | None:
         """Resolve the environments to show from the cfg, the HUD count, and the Tracking Camera."""

@@ -1078,7 +1078,7 @@ def test_newton_visualizer_headless_renders_frame_on_demand(monkeypatch):
     visualizer._sim.is_rendering = False
     visualizer._sim.forward = lambda: setattr(provider, "poses", fresh_poses)
     visualizer._sim.vis_marker_registry = SimpleNamespace(dispatch_callbacks=lambda: events.append("update-markers"))
-    visualizer._sim.dispatch_render_callbacks = lambda: events.append("render-callbacks")
+    visualizer._sim.dispatch_pre_render_callbacks = lambda: events.append("pre-render-callbacks")
     provider.get_transforms = Mock(wraps=provider.get_transforms)
     provider.get_geometry_points = Mock()
     visualizer.backend.geometry_offsets = {"/Cloth": 0}
@@ -1090,8 +1090,8 @@ def test_newton_visualizer_headless_renders_frame_on_demand(monkeypatch):
     assert visualizer.render_rgb_array().shape == (4, 6, 3)
     assert viewer.logged_state is state
     assert state.body_q is fresh_poses
-    # the render callbacks run before the frame is drawn, although the simulation's render step does not run
-    assert events == ["update-markers", "render-callbacks", "render-markers"]
+    # the pre-render callbacks run before the frame is drawn, although the simulation's render step does not run
+    assert events == ["update-markers", "pre-render-callbacks", "render-markers"]
     assert viewer.events == ["begin_frame", "log_state", "end_frame"]
     assert markers.call_count == 1
     provider.get_geometry_points.assert_called_once_with(output=state.particle_q, offsets={"/Cloth": 0})
