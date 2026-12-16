@@ -132,6 +132,24 @@ class TactileSensor(SensorBase):
     shapes. Both sensing shapes and readable counterpart shapes must have SDFs, hydroelastic
     contact enabled, and zero contact margin, and the active Newton solver must use Newton's
     collision pipeline.
+
+    Example::
+
+        sim_cfg = SimulationCfg(
+            physics=NewtonCfg(
+                solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False),
+                collision_cfg=NewtonCollisionPipelineCfg(
+                    sdf_hydroelastic_config=HydroelasticSDFCfg(),
+                ),
+            ),
+        )
+        tactile_cfg = TactileSensorCfg(
+            prim_path="{ENV_REGEX_NS}/Robot/elastomer/pad",
+            taxel_points=points,  # (T, 3) local frame [m]
+            taxel_normals=normals,  # (T, 3) outward unit normals
+        )
+        # Readings evaluate lazily on access:
+        # deform = scene["tactile"].data.deformation.torch  # (N, S, T)
     """
 
     cfg: TactileSensorCfg
