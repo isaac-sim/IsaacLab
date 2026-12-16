@@ -1118,6 +1118,8 @@ Kit XR presentation (deprecated)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Kit XR presents PiP through Kit Scene UI and adds placement, DLSS, and scene-partitioning options.
+Use OVXR for XR teleoperation; its camera panels are described in
+:ref:`ovxr-teleoperation-camera-panels`.
 
 To run fixed-base G1 upper-body teleoperation with its default head-locked PiP:
 
@@ -1530,19 +1532,18 @@ Optimize XR Performance
 .. dropdown:: Run headless (skip the local viewport)
    :open:
 
-   OVXR opens no local window unless you pass ``--ovxr_desktop_mirror``. With Kit XR, passing
-   ``--visualizer kit`` opens the local Kit viewport, which renders a window on the host
-   in addition to the XR view. On a server or cloud instance -- or whenever you do not need the
-   local window -- run headless so only the XR view is rendered, freeing GPU for the headset:
+   OVXR runs headless: it opens no local window unless you pass ``--ovxr_desktop_mirror``, so only
+   the XR view is rendered, which frees GPU for the headset. Use it on a server or cloud instance,
+   or whenever you do not need a local window:
 
    .. code-block:: bash
 
-      uv run --extra teleop,isaacsim isaaclab teleop run \
+      uv run --extra ovxr isaaclab teleop run \
           --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
-          --xr physics=isaacsim_physx
+          --device cpu physics=ovphysx --ovxr
 
-   In headless Kit XR the OpenXR/AR session **starts automatically** -- there is no local viewport to
-   click **Start XR**, so Isaac Lab begins streaming as soon as a CloudXR client connects.
+   With Kit XR (deprecated), omit ``--visualizer``: the OpenXR/AR session then **starts
+   automatically**, and Isaac Lab begins streaming as soon as a CloudXR client connects.
 
    .. note::
 
