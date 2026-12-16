@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 
 from isaaclab.renderers import RendererCfg
 from isaaclab.sensors import CameraCfg
@@ -167,6 +168,15 @@ def test_renderer_presets_resolve_to_expected_configs(shadow_hand_camera_presets
     )
     if preset_name == "newton_warp":
         assert resolved.renderer_type == "newton_warp"
+
+
+@pytest.mark.parametrize("renderer_preset", ["rtx", "ovrtx"])
+def test_rgb_preset_limits_initial_ovrtx_render_product_size(renderer_preset):
+    """Both names for OVRTX select the same initial limit for the RGB camera."""
+    cfg = resolve_presets(ShadowHandCameraManagerEnvCfg(), ("rgb", renderer_preset))
+    renderer = cfg.scene.tiled_camera.renderer_cfg
+    assert isinstance(renderer, OVRTXRendererCfg)
+    assert renderer.initial_max_envs_per_render_product == 4096
 
 
 # ---------------------------------------------------------------------------
