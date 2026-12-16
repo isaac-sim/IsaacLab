@@ -9,12 +9,12 @@ This script demonstrates the visualizer tiled camera panel.
 .. code-block:: bash
 
     # Newton visualizer with an RTX viewport and tiled camera panel
-    uv run python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py \
+    uv run --extra ov python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py \
         --task Isaac-Velocity-Rough-AnymalD --num_envs 256 --viz newton_rtx
 
     # Newton visualizer tiled camera panel
-    uv run python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py \
-        --task IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor --num_envs 25 --viz newton
+    uv run --extra ov python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py \
+        --task IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position --num_envs 25 --viz newton
 
 """
 
@@ -43,7 +43,7 @@ from isaaclab.visualizers import PerspectiveCameraCfg, SceneCameraCfg
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
 ANYMAL_TASK = "Isaac-Velocity-Rough-AnymalD"
-DEFAULT_TASK = "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor"
+DEFAULT_TASK = "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position"
 
 
 # add argparse arguments

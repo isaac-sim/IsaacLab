@@ -3,6 +3,17 @@ Changelog
 
 .. towncrier release notes start
 
+24.1.0 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``action_names`` to :class:`~isaaclab_newton.envs.mdp.actions.NewtonDifferentialInverseKinematicsAction` and
+  :class:`~isaaclab_newton.envs.mdp.actions.NewtonInverseKinematicsAction`, the names their :attr:`clip` already
+  matches against, so the Newton IK presets report the same action names as the core task-space terms.
+
+
 24.0.0 (2026-12-14)
 ~~~~~~~~~~~~~~~~~~~
 
