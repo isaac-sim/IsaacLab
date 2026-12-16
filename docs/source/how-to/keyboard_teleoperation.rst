@@ -41,7 +41,8 @@ Run the Session
    stop, close the viewer window or press Ctrl+C in the terminal.
 
 Each session starts a CloudXR runtime with a headset-free profile for Isaac Capture's OpenXR
-session. The runtime keeps running after the session ends; stop it before you start an
+session and stops it when the session ends. If a CloudXR service is already running, the session
+uses that one and leaves it running; stop it before you start an
 :ref:`OVXR session <ovxr-teleoperation>` (see :ref:`cloudxr-teleoperation-troubleshooting`).
 
 

@@ -2043,7 +2043,7 @@ Known Issues
 
 * ``A CloudXR runtime is already serving ~/.cloudxr/run`` when starting OVXR
 
-  A CloudXR service from an earlier session is still running; see
+  Another teleoperation session or a CloudXR service is still running; see
   :ref:`cloudxr-teleoperation-troubleshooting`.
 
 * ``[omni.usd] TF_PYTHON_EXCEPTION`` when starting/stopping AR Mode (Kit XR)
