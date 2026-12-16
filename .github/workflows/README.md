@@ -9,7 +9,7 @@ and `push:` triggers use the event branch normally.
 ## Installation coverage
 
 Installation checks use the environments already prepared by Docker + Tests,
-ARM CI, Windows CI, and Kit-less Docker Image. Build PIP Wheel checks workspace
+ARM CI, Windows CI, and Kit-less runtime. Build PIP Wheel checks workspace
 lock consistency and unlocked dependency resolution, dry-runs wheel extras
 resolution (including Isaac Sim on Windows and Linux aarch64), and installs the
 built base wheel into a fresh environment outside the checkout. It reuses the
@@ -25,10 +25,10 @@ installed wheel. Existing architecture jobs retain runtime and training coverage
 The isolated installation suite remains available for packaging and release work:
 
 ```bash
-uv run --no-project --with pytest python tools/run_install_ci.py docker --build-wheel --gpu
+uv run --no-project --with pytest python tools/run_install_ci.py native --build-wheel -- --run-gpu
 ```
 
-For native runs and narrower selections, see the
+For narrower selections, see the
 [installation test instructions](../../source/isaaclab/test/install_ci/README.md).
 The architecture jobs still run the Cartpole probes from that directory in their
 prepared environments, so keep the suite out of the general test orchestrator.
@@ -45,8 +45,10 @@ Omniverse Kit-only tests, orphan fixtures, Kit golden assets, Isaac Sim-only wor
 - `Build cuRobo Docker Image` and `test-curobo` run the Newton-backed cuRobo motion-planning suite (`test_curobo_planner_franka.py`).
 - `test-contrib-environments` (`continue-on-error: true`) runs contributed-environment smoke coverage (`test_contrib_environments_kitless.py`) and Newton video-output coverage (`test_video_recording.py`), `warm-warp-cache` includes `test_environment_determinism.py`, and `isaaclab_visualizers` runs rendering-architecture and golden-image helper tests alongside the standalone visualizer suite.
 - Windows CI syncs standalone `importers`, `ov`, and `newton-neural` and runs the standalone Cartpole smoke pairings.
-- The `*_kitless*` test files and internal `kitless` job, container, test-subset, and cache names remain until follow-up cleanup changes.
-- Linux package jobs in `.github/workflows/build.yaml` and every job in `.github/workflows/test-multi-gpu-pytest.yaml` run in the kit-less image, the default of the Docker CI actions, which `Build Base Docker Image` builds under the name repository ruleset `16056339` still requires. The cuRobo image, ARM CI, and the Docker license check stay on Isaac Sim; the license check, as the only x86 build of `Dockerfile.base`, also runs its image invariants. The default branch publishes only the `kitless` image; release branches publish both. Retiring public `base` / `kitless` image and Compose-profile naming is tracked as a separate follow-up change.
+- The `*_kitless*` test files and internal `kitless` job, test-subset, and cache names remain until follow-up cleanup changes.
+- Linux GPU jobs run as a non-root user on the x86, ARM and multi-GPU runners. Each job creates a Python 3.12 environment under `RUNNER_TEMP` and uses `uv sync --frozen`. Runners need the NVIDIA driver, system graphics libraries (EGL, OpenGL and Vulkan), Git LFS and a C++ build toolchain. ARM source builds also need the corresponding development headers. The jobs reuse uv downloads and retain the Warp and OVRTX caches.
+- The cuRobo jobs install NVIDIA's CUDA 13.0 compiler wheels into a job-local directory and compile against the locked Torch. Ruleset `16056339` still requires the names `Build Base Docker Image` and `Build cuRobo Docker Image` for these native installation checks.
+- `publish-images.yaml` builds the original Dockerfiles from the 3.0 and 3.1 release branches.
 
 Temporary minimal `if: false` stubs remain only for retired checks still listed in repository ruleset `16056339`:
 

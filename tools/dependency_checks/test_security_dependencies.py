@@ -76,22 +76,15 @@ class TestSecurityDependencies(unittest.TestCase):
                 self.assertGreaterEqual(tuple(map(int, packages[name].split("."))), tuple(map(int, version.split("."))))
 
     def test_contract_workflows_use_hash_locked_dependencies(self):
-        requirements = REPO_ROOT / "docker/test/requirements.txt"
+        requirements = REPO_ROOT / "tools/dependency_checks/requirements.txt"
         self.assertTrue(requirements.is_file())
-        for name in ("build.yaml", "kitless-docker.yml"):
+        for name in ("build.yaml", "kitless.yml"):
             with self.subTest(workflow=name):
                 text = (REPO_ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
                 self.assertIn("uv pip sync --require-hashes --only-binary :all:", text)
-                self.assertIn("docker/test/requirements.txt", text)
+                self.assertIn("tools/dependency_checks/requirements.txt", text)
                 self.assertNotIn("--with pytest", text)
                 self.assertIn('"${contract_env}/bin/python" -m pytest', text)
-
-    def test_curobo_avoids_get_pip_bootstrap(self):
-        text = (REPO_ROOT / "docker/Dockerfile.curobo").read_text(encoding="utf-8")
-        self.assertNotIn("raw.githubusercontent.com/pypa/get-pip", text)
-        self.assertNotIn('python3 "${bootstrap_dir}/get-pip.py"', text)
-        self.assertNotIn("site-packages/pip*", text)
-        self.assertIn("uv sync --frozen --inexact", text)
 
 
 if __name__ == "__main__":

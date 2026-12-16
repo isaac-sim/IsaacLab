@@ -3,60 +3,41 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-name: Publish Docker Images
+name: Publish Release Docker Images
 
 on:
-  # Build and publish the branches listed in CRON_BRANCHES nightly.
-  # workflow_dispatch also accepts any publishable branch.
   schedule:
     - cron: '0 2 * * *'  # 6pm PST / 7pm PDT
   workflow_dispatch:
     inputs:
       branch:
-        description: 'Branch to build and publish (e.g. main, release/3.0.0)'
+        description: 'Release branch to build and publish'
         required: true
-        type: string
+        type: choice
+        options:
+          - release/3.0.0
+          - release/3.1.0
 
 permissions:
   contents: read
 
 env:
   NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
-  CRON_BRANCHES: ${{ github.event.repository.default_branch }},release/3.0.0,release/3.1.0
 
 jobs:
-  resolve-branches:
-    name: Resolve publish branches
-    runs-on: ubuntu-latest
-    timeout-minutes: 1
-    outputs:
-      branches: ${{ steps.b.outputs.branches }}
-    steps:
-    - id: b
-      env:
-        # Schedule → the CRON_BRANCHES list. Manual → the single branch the
-        # maintainer entered (required input). Same pattern as nightly-changelog.yml.
-        BRANCHES: ${{ github.event_name == 'schedule' && env.CRON_BRANCHES || inputs.branch }}
-      run: |
-        # CSV → newline, trimming surrounding whitespace per entry, then to a
-        # compact JSON array. Manual produces a 1-element array; cron N elements.
-        arr=$(echo "$BRANCHES" | tr ',' '\n' | xargs -n1 | jq -R . | jq -s -c .)
-        if [ "$(echo "$arr" | jq 'length')" -eq 0 ]; then
-          echo "::error::No branches resolved for publishing"
-          exit 1
-        fi
-        echo "branches=$arr" >> "$GITHUB_OUTPUT"
-        echo "Resolved branches: $arr"
-
   build-and-push-images:
     name: Build and Push (${{ matrix.branch }} / ${{ matrix.image.key }})
-    needs: resolve-branches
+    if: github.event_name == 'schedule' || inputs.branch == 'release/3.0.0' || inputs.branch == 'release/3.1.0'
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        branch: ${{ fromJson(needs.resolve-branches.outputs.branches) }}
+        # Only these releases still ship the original Dockerfiles.
+        branch: >-
+          ${{ github.event_name == 'schedule'
+              && fromJSON('["release/3.0.0","release/3.1.0"]')
+              || fromJSON(format('[{0}]', toJSON(inputs.branch))) }}
         image:
         - key: base
           tag_suffix: ""
@@ -65,8 +46,6 @@ jobs:
           # Empty: follow whatever the Isaac Sim base image supports.
           platforms: ""
           build_args: --build-arg DOCKER_USER_HOME_ARG=/root
-          # Default-branch CI tests only the kit-less image.
-          branches: release/*
         - key: kitless
           # Same repository as the base image, distinguished by a tag suffix.
           tag_suffix: "-kitless"
@@ -76,7 +55,6 @@ jobs:
           # Ubuntu and the pinned build/runtime artifacts support both architectures.
           platforms: linux/amd64,linux/arm64
           build_args: --build-arg DOCKER_USER_HOME_ARG=/home/isaaclab
-          branches: "*"
     concurrency:
       group: publish-images-${{ matrix.branch }}-${{ matrix.image.key }}
       cancel-in-progress: true
@@ -151,59 +129,17 @@ jobs:
         DOCKERFILE="${{ matrix.image.dockerfile }}"
         SUFFIX="${{ matrix.image.tag_suffix }}"
 
-        # Not every publishable branch publishes every image: a branch outside the
-        # image's branches skips it, and so does a branch cut before the image was
-        # introduced, instead of failing the run.
-        if [[ "$BRANCH_NAME" != ${{ matrix.image.branches }} ]] || [ ! -f "$DOCKERFILE" ]; then
-          echo "🟠 '$BRANCH_NAME' does not publish $DOCKERFILE; nothing to publish."
+        # Older releases may predate one of the images.
+        if [ ! -f "$DOCKERFILE" ]; then
+          echo "$BRANCH_NAME does not contain $DOCKERFILE. Skipping."
           exit 0
         fi
 
-        # Use the SHA actually checked out for this branch (the matrix ref), not
-        # github.sha — on a scheduled run github.sha is the default branch HEAD,
-        # which would mis-tag every nightly image.
+        # Tag the release checkout, since github.sha is the default branch HEAD on a schedule.
         FULL_SHA="$(git rev-parse HEAD)"
-
-        echo "Branch: $BRANCH_NAME"
-        echo "Commit: $FULL_SHA"
-        echo "IsaacSim base image: ${{ steps.config.outputs.isaacsim_image_name }}:$IMAGE_BASE_VERSION"
-        echo "Target Isaac Lab image: $IMAGE"
-
-        # Build the tag list for the branch.
-        #
-        # Tagging scheme:
-        #   - default:    $IMAGE:latest-<branch>               (moves to newest default-branch build)
-        #                 $IMAGE:latest-<branch>-<full-sha>    (immutable per-commit)
-        #                 $IMAGE:latest-develop                (temporary compatibility tag on main)
-        #   - release/X:  $IMAGE:latest-release-X             (moves to newest build on that release branch)
-        #                 $IMAGE:latest-release-X-<full-sha>  (immutable per-commit)
-        #
-        # The immutable per-commit tag doubles as the "already published" marker:
-        # if it exists in the registry the branch has not advanced since the last
-        # publish, so the nightly build is skipped (see the guard below).
-        MOVING_TAG=""
-        IMMUTABLE_TAG=""
-        LEGACY_MOVING_TAG=""
-
-        case "$BRANCH_NAME" in
-          main|develop)
-            MOVING_TAG="$IMAGE:latest-$BRANCH_NAME$SUFFIX"
-            IMMUTABLE_TAG="$IMAGE:latest-$BRANCH_NAME-$FULL_SHA$SUFFIX"
-            if [ "$BRANCH_NAME" = "main" ]; then
-              LEGACY_MOVING_TAG="$IMAGE:latest-develop$SUFFIX"
-            fi
-            ;;
-          release/*)
-            # Sanitize the part after release/ for use as a Docker tag suffix.
-            RELEASE_SUFFIX=$(echo "${BRANCH_NAME#release/}" | sed 's/[^a-zA-Z0-9._-]/-/g')
-            MOVING_TAG="$IMAGE:latest-release-$RELEASE_SUFFIX$SUFFIX"
-            IMMUTABLE_TAG="$IMAGE:latest-release-$RELEASE_SUFFIX-$FULL_SHA$SUFFIX"
-            ;;
-          *)
-            echo "Branch '$BRANCH_NAME' is not configured for publishing; skipping."
-            exit 0
-            ;;
-        esac
+        RELEASE_SUFFIX="${BRANCH_NAME#release/}"
+        MOVING_TAG="$IMAGE:latest-release-$RELEASE_SUFFIX$SUFFIX"
+        IMMUTABLE_TAG="$IMAGE:latest-release-$RELEASE_SUFFIX-$FULL_SHA$SUFFIX"
 
         # Skip the (expensive) build when this exact commit was already published.
         # The immutable per-commit tag is the source of truth for "git advanced":
@@ -214,9 +150,6 @@ jobs:
         fi
 
         TAGS=("$MOVING_TAG" "$IMMUTABLE_TAG")
-        if [ -n "$LEGACY_MOVING_TAG" ]; then
-          TAGS+=("$LEGACY_MOVING_TAG")
-        fi
 
         EXPLICIT_PLATFORMS="${{ matrix.image.platforms }}"
 

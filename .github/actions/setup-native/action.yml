@@ -1,0 +1,22 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+name: Set up native Linux tests
+description: Install the locked workspace in a job-local Python environment
+inputs:
+  curobo:
+    description: Build the cuRobo extensions with the CUDA compiler matching Torch
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      with:
+        version: '0.12.9'
+        enable-cache: false
+    - shell: bash
+      env:
+        CUROBO: ${{ inputs.curobo }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh"

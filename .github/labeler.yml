@@ -19,7 +19,6 @@ infrastructure:
     - any-glob-to-any-file:
       - .github/**
       - docker/**
-      - .dockerignore
       - tools/**
       - .vscode/**
       - setup.py

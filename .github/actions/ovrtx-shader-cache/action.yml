@@ -37,7 +37,7 @@ inputs:
 
 outputs:
   host-dir:
-    description: 'Host directory holding the OVRTX shader cache; bind-mounted into the test container'
+    description: 'Host directory holding the OVRTX shader cache'
     value: ${{ steps.compute.outputs.host-dir }}
 
 runs:

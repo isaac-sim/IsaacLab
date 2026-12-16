@@ -1,0 +1,125 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Validate the Linux CI environment independently of the package test matrix in build.yaml.
+name: Kit-less runtime
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    outputs:
+      run_kitless_tests: ${{ steps.detect.outputs.should_run }}
+    steps:
+    # The build job skips via `if:` rather than a workflow-level `paths:` filter,
+    # so a required check is always created. Checked out in full (not sparse like
+    # arm-ci) because the steps below need the working tree.
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+    - id: detect
+      uses: ./.github/actions/detect-changes
+      with:
+        triggered-jobs-push: kit-less runtime validation
+        triggered-jobs-pr: kit-less runtime validation
+        patterns: |
+          ^tools/dependency_checks/test_security_dependencies\.py$ :: Native dependency tests
+          ^tools/dependency_checks/requirements\.txt$ :: Locked test dependencies
+          ^isaaclab\.sh$ :: Install CLI wrapper
+          ^pyproject\.toml$ :: Root dependency manifest
+          ^uv\.lock$ :: Locked dependency graph
+          ^source/[^/]+/pyproject\.toml$ :: Package manifests
+          ^source/isaaclab/isaaclab/cli/ :: Install CLI implementation
+          ^source/isaaclab/isaaclab/test/fixtures/ :: Isolated asset fixture implementation
+          ^source/isaaclab_(physx|newton|ov)/isaaclab_.*/test/fixtures/ :: Backend fixture implementation
+          ^source/isaaclab/test/benchmark/test_asset_suite_runtime_semantics\.py$ :: Kit-less pytest subset
+          ^source/isaaclab/(isaaclab/sim/converters/|test/sim/test_(urdf|mjcf)_converter\.py$) :: Standalone URDF and MJCF converters
+          ^source/isaaclab/isaaclab/__init__\.py$ :: USD schema exposure before the schema registry is built
+          ^source/isaaclab/test/sim/test_spawn_from_files\.py$ :: URDF spawn after other prims
+          ^tools/wheel_builder/uv-overrides\.txt$ :: Importer dependency overrides
+          ^\.github/workflows/kitless\.yml$ :: This workflow file
+          ^\.github/actions/setup-native/ :: Native installation
+
+    - name: Set up uv
+      if: steps.detect.outputs.should_run == 'true'
+      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      with:
+        enable-cache: true
+
+    - name: Check CI dependencies
+      if: steps.detect.outputs.should_run == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        contract_env="$(mktemp -d "${RUNNER_TEMP}/isaaclab-contract.XXXXXX")"
+        uv venv --python 3.12 "${contract_env}"
+        uv pip sync --require-hashes --only-binary :all: \
+          --python "${contract_env}/bin/python" tools/dependency_checks/requirements.txt
+        uv pip check --python "${contract_env}/bin/python"
+        # These isolated checks don't use the GPU suite's tools/conftest.py.
+        "${contract_env}/bin/python" -m pytest --noconftest -q \
+          tools/dependency_checks/test_security_dependencies.py
+
+  build-kitless:
+    name: Build Kit-less runtime
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 120
+    needs: [changes]
+    if: needs.changes.outputs.run_kitless_tests == 'true'
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+        lfs: true
+        persist-credentials: false
+
+    - uses: ./.github/actions/setup-native
+
+    - name: Validate the native kit-less environment
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$(uv run --no-sync python -c 'import sys; print(sys.prefix)')" = "$VIRTUAL_ENV"
+
+        python -c '
+        import importlib.util
+
+        modules = ("rl_games", "rsl_rl", "stable_baselines3", "skrl")
+        missing = [name for name in modules if importlib.util.find_spec(name) is None]
+        assert not missing, f"missing core RL frameworks: {missing}"
+        print("core RL frameworks available:", ", ".join(modules))
+        '
+
+        python -c '
+        from ovrtx import Renderer, RendererConfig
+
+        renderer = Renderer(RendererConfig(log_file_path="/tmp/ovrtx.log", keep_system_alive=True))
+        assert renderer, "ovrtx.Renderer construction returned a falsy value"
+        print("ovrtx renderer initialized")
+        '
+
+        python -m pytest \
+          source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py::test_train_cartpole_state_completes \
+          source/isaaclab/test/benchmark/test_asset_suite_runtime_semantics.py \
+          source/isaaclab/test/sim/test_urdf_converter.py \
+          source/isaaclab/test/sim/test_mjcf_converter.py \
+          -q -p no:cacheprovider
+        # A fresh process: a conversion above already registered the importer PhysX schemas, which
+        # would hide a URDF spawn failing once another prim has built the schema registry.
+        python -m pytest source/isaaclab/test/sim/test_spawn_from_files.py::test_spawn_urdf -q -p no:cacheprovider

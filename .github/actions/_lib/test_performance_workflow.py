@@ -136,7 +136,7 @@ def test_run_docker_ci_command_options(tmp_path: Path) -> None:
     workflow = yaml.safe_load(_RUN_CI_WORKFLOW.read_text(encoding="utf-8"))
     job = workflow["jobs"]["request-docker-ci"]
     authorize_script = next(step["run"] for step in job["steps"] if step.get("id") == "authorize")
-    trigger_script = next(step["run"] for step in job["steps"] if step.get("name") == "Trigger Docker CI")
+    trigger_script = next(step["run"] for step in job["steps"] if step.get("name") == "Trigger GPU CI")
 
     def gate_allows(is_pr: bool, body: str) -> bool:
         check = subprocess.run(
@@ -278,8 +278,8 @@ def test_benchmark_cancellation(tmp_path: Path) -> None:
     (controller / "benchmark-legs.tsv").write_text("fixture|Fixture-Task|1|600|\n", encoding="utf-8")
     executables = tmp_path / "bin"
     executables.mkdir()
-    docker = executables / "docker"
-    docker.write_text(
+    uv = executables / "uv"
+    uv.write_text(
         f"#!{sys.executable}\n"
         + textwrap.dedent(
             """
@@ -287,31 +287,14 @@ def test_benchmark_cancellation(tmp_path: Path) -> None:
             import os
             import sys
             import time
-            from pathlib import Path
 
-            workspace = Path(os.environ["GITHUB_WORKSPACE"])
-            marker = workspace / "running-container"
-            if sys.argv[1] == "run" and "--name" in sys.argv:
-                name = sys.argv[sys.argv.index("--name") + 1]
-                marker.write_text(name, encoding="utf-8")
-                print(json.dumps({"pid": os.getpid(), "argv": sys.argv[1:]}), flush=True)
-                while marker.exists():
-                    time.sleep(0.01)
-            elif sys.argv[1] == "rm" and marker.exists():
-                assert sys.argv[-1] == marker.read_text(encoding="utf-8")
-                marker.unlink()
+            print(json.dumps({"pid": os.getpid(), "argv": sys.argv[1:], "cwd": os.getcwd()}), flush=True)
+            time.sleep(60)
             """
         ),
         encoding="utf-8",
     )
-    docker.chmod(0o755)
-    # Exercise Bash cancellation and Docker cleanup; the timeout wrapper is replaced by exec.
-    timeout = executables / "timeout"
-    timeout.write_text('#!/bin/bash\nshift\nexec "$@"\n', encoding="utf-8")
-    timeout.chmod(0o755)
-    df = executables / "df"
-    df.write_text('#!/bin/bash\nprintf "Filesystem 1B-blocks\\nshm 1073741824\\n"\n', encoding="utf-8")
-    df.chmod(0o755)
+    uv.chmod(0o755)
     environment = {
         **os.environ,
         "PATH": f"{executables}{os.pathsep}{os.environ['PATH']}",
@@ -320,14 +303,7 @@ def test_benchmark_cancellation(tmp_path: Path) -> None:
         "PERF_MEASUREMENT_ROOT": str(controller / "measurement"),
         "GITHUB_RUN_ID": "123",
         "GITHUB_RUN_ATTEMPT": "2",
-        "CI_IMAGE_TAG": "fixture-image",
     }
-    expected_mounts = {
-        f"{tmp_path}/{path}:/workspace/isaaclab/{path}:{mode}"
-        for path, mode in (("source", "rw"), ("scripts", "ro"), ("apps", "ro"))
-    }
-    for path in ("source/isaaclab/isaaclab/benchmark", "source/isaaclab/isaaclab/utils/timer.py"):
-        expected_mounts.add(f"{controller}/measurement/{path}:/workspace/isaaclab/{path}:ro")
     for stop_signal in (signal.SIGINT, signal.SIGTERM):
         process = subprocess.Popen(
             ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", str(step_script)],
@@ -341,19 +317,13 @@ def test_benchmark_cancellation(tmp_path: Path) -> None:
         try:
             started = next((json.loads(line) for line in process.stdout if line.startswith("{")), None)
             assert started is not None, (stop_signal.name, process.stderr.read())
-            docker_args = started["argv"][: started["argv"].index(environment["CI_IMAGE_TAG"])]
-            assert "--ipc=private" in docker_args and "--ipc=host" not in docker_args
-            assert docker_args[docker_args.index("--shm-size") + 1] == "1073741824"
-            mounts = {docker_args[index + 1] for index, arg in enumerate(docker_args) if arg == "-v"}
-            assert expected_mounts <= mounts, (
-                f"Missing or incorrect Docker source mounts: {sorted(expected_mounts - mounts)};"
-                f" observed: {sorted(mounts)}"
-            )
+            assert started["cwd"] == str(tmp_path)
+            assert started["argv"][:5] == ["run", "--no-sync", "python", str(scripts / "source_revision.py"), "run"]
+            assert started["argv"][started["argv"].index("--checkout-root") + 1] == str(tmp_path)
             process.send_signal(stop_signal)
             # GitHub escalates cancellation after 7.5 s + 2.5 s, then kills the process tree.
             stdout, stderr = process.communicate(timeout=10)
             assert process.returncode == 128 + stop_signal, (stop_signal.name, stdout + stderr)
-            assert not (tmp_path / "running-container").exists(), stop_signal.name
             try:
                 os.kill(started["pid"], 0)
             except ProcessLookupError:

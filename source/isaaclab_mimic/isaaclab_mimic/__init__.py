@@ -23,7 +23,7 @@
 # top-level ``warp.*`` callables. Idempotent: a no-op once warp ships
 # ``wp.torch`` again or curobo migrates.
 #
-# TODO: remove this shim once the cuRobo pin in ``docker/Dockerfile.curobo``
+# TODO: remove this shim once the cuRobo pin in CI
 # bumps to a commit that uses ``wp.from_torch``/``wp.device_from_torch``/
 # etc. directly. Tracking upstream at https://github.com/NVlabs/curobo —
 # follow up on the open issue / PR there to confirm the migration landed

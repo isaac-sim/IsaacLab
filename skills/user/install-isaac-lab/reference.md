@@ -42,7 +42,7 @@ User-stated preferences override the routing and map directly:
 | External extension author, Isaac Lab wheel only | `docs/source/isaaclab/installation.rst` (`installation-method-wheel`) |
 | Newton-only workflow, no Isaac Sim | `docs/source/isaaclab/installation.rst` (`installation-method-uv`) |
 | Explicit uv environment | `docs/source/isaaclab/installation.rst` (`installation-method-python-env`) |
-| Containerized deployment | `docs/source/isaaclab/installation.rst` (`installation-method-container`) |
+| Migrating from a Docker image | `docs/source/isaaclab/installation.rst` (`installation-method-container`) |
 | Cloud-hosted GPU workstation | `docs/source/isaaclab/installation.rst` (`installation-method-cloud`) |
 
 ## Express Flow Rules
@@ -83,7 +83,6 @@ Read `docs/source/isaaclab/installation.rst` "System requirements" from the chec
 - GLIBC minimum for pip-based Isaac Sim install on Linux.
 - Ubuntu 22.04 or newer for the Isaac Sim source build (Linux only).
 - Windows long-path support for any Windows install path.
-- Docker Engine, Docker Compose, and NVIDIA Container Toolkit for the Docker path.
 
 ## Minimal Verification
 
@@ -91,7 +90,6 @@ Run the docs-defined minimal verification command after every install, before la
 
 - Automatic uv (`installation-method-uv`) uses the smallest workflow command documented in that section.
 - Isaac Sim source builds (`installation-method-source`) use the command documented for the selected source-build connection method. The recommended ``uv`` method runs through the live ``_isaac_sim`` release tree created by ``--isaacsim_source``.
-- Docker (`installation-method-container`) runs the documented verification inside the container.
 
 Do not copy a verification command from another route; read it from the selected section in the current checkout.
 
@@ -104,7 +102,6 @@ Apply at most one documented fix per failed step, retry once, then stop and hand
 | `nvidia-smi` missing or driver too old | `docs/source/isaaclab/installation.rst` ("System requirements" — driver minimums) |
 | Network timeout fetching wheels | Retry the step once; then check proxy/firewall for github.com, pypi.org, pypi.nvidia.com, download.pytorch.org |
 | Windows path-too-long errors | Windows tab of the chosen section (long-path support) |
-| Docker step fails with runtime error | `docs/source/isaaclab/installation.rst` (NVIDIA Container Toolkit setup) |
 | Import fails after install completes | Hand off to `isaaclab-setup-troubleshooting` |
 
 ## Cross-Skill Routing

@@ -1,73 +1,30 @@
 #!/usr/bin/env bash
-# Runs INSIDE the 1-docker container hosting the multi-GPU lane's pytest
-# shards. Mounted by the CI workflow (.github/workflows/test-multi-gpu-
-# pytest.yaml) so the logic lives in exactly one place and changes are
-# version-controlled + shellcheck-able. Lives under ``.github/actions/multi-gpu/``
-# so it sits next to the workflow that consumes it rather than alongside ``tools/``.
-#
-# Container expectations (set by the host launcher):
-#   --gpus all
-#   --user $host_uid:$host_gid
-#   --group-add 1000                   (the image's isaaclab group; owns the venv)
-#   -v <workspace>:/workspace/isaaclab:rw
-#   -v <queue_root>:/mgpu:rw           (subdirs queue/, inflight/, done/)
-#   -v <logs_dir>:/shard-logs:rw       (per-shard tee target)
-#   -e HOME=/tmp/mgpu-base-home        (writable tmpfs for pip --user)
-#   -e PYTHONUSERBASE=/tmp/mgpu-pyuserbase   (shared site-packages across shards)
-#   -e ISAACLAB_TEST_QUEUE=/mgpu       (conftest queue root)
-#   -e TEST_INCLUDE_FILES="<comma-sep basenames>"
-#   -e CUDA_VISIBLE_DEVICES="<MIG-UUID,...>"  (MIG hosts only; discrete = --gpus all)
-#
-# Behavior:
-#   1. Materializes HOME + PYTHONUSERBASE dirs (tmpfs, world-writable)
-#   2. Derives shard count from nvidia-smi -L (authoritative; torch.cuda.device_count
-#      under-counts MIG-on-same-parent unless CUDA_VISIBLE_DEVICES enumerates each)
-#   3. Cross-checks torch against the nvidia-smi count and caps shards to what torch
-#      can address (guards against CUDA_VISIBLE_DEVICES misconfig on a MIG host)
-#   4. Fans out 1 pytest subshell per non-default cuda:N with per-shard HOME +
-#      ISAACLAB_TEST_DEVICES; each shard tees its stdout to
-#      /shard-logs/cuda-N.log for the host's grouped re-print after the run
-#   5. Waits on every shard before aggregating exit codes — a fast failure doesn't
-#      tear down still-running siblings
-#
-# The pytest deps (pytest, junitparser et al.) are baked into the image by
-# .github/actions/docker-build, so this script no longer installs them.
-
+# Each worker has a private home and consumes files from the job's shared queue.
 set +e  # keep going on errors; per-shard exit codes are aggregated at the end
-cd /workspace/isaaclab
 unset DISPLAY  # prevent headless runs from connecting to an X11 display
 
-# Container-level HOME + PYTHONUSERBASE. The image runs as
-# --user $host_uid:$host_gid with no matching /etc/passwd entry, so HOME
-# defaults to /root which the user cannot write. /tmp/* is on tmpfs
-# (1777, world-writable).
-#
-# Both must exist before any shard starts: per-shard subshells below override
-# HOME (so .cache / .nvidia-omniverse are isolated) but inherit
-# PYTHONUSERBASE, so anything writing to the user site shares one directory.
-mkdir -p /tmp/mgpu-base-home /tmp/mgpu-pyuserbase
 
 # Shard count from nvidia-smi -L (truth; torch under-counts MIG).
 MIG_COUNT=$(nvidia-smi -L | grep -c "^  MIG ")  # grep -c = count of matching lines (MIG slices)
 GPU_COUNT=$(nvidia-smi -L | grep -c "^GPU ")    # count of whole GPUs
 if [ "$MIG_COUNT" -gt 0 ]; then
   DEV_COUNT=$MIG_COUNT
-  echo "::notice::container: MIG mode, $MIG_COUNT slices"
+  echo "::notice::runner: MIG mode, $MIG_COUNT slices"
 else
   DEV_COUNT=$GPU_COUNT
-  echo "::notice::container: discrete mode, $GPU_COUNT GPUs"
+  echo "::notice::runner: discrete mode, $GPU_COUNT GPUs"
 fi
 
 # Cross-check with torch and cap shard count to what torch can actually
 # address. Guards against a CUDA_VISIBLE_DEVICES misconfig silently fanning
 # out shards that crash on device access.
-# torch lives in the image's venv, so resolve it the way the shards do.
+# Use the same Torch installation as the shards.
 TORCH_COUNT=$(uv run --no-sync isaaclab -p -c "import torch; print(torch.cuda.device_count())" | tail -n1)
 if ! [[ "$TORCH_COUNT" =~ ^[0-9]+$ ]]; then
   echo "::error::Could not read torch.cuda.device_count(); got '$TORCH_COUNT'"
   exit 1
 fi
-echo "container: torch sees $TORCH_COUNT cuda devices (cross-check vs $DEV_COUNT)"
+echo "runner: torch sees $TORCH_COUNT cuda devices (cross-check vs $DEV_COUNT)"
 if [ "$TORCH_COUNT" -lt "$DEV_COUNT" ]; then
   echo "::warning::torch sees fewer devices than nvidia-smi — capping shards to $TORCH_COUNT"
   DEV_COUNT=$TORCH_COUNT
@@ -87,12 +44,12 @@ launch_shard() {
   for ((i = 0; i <= cuda; i++)); do zeros+="0"; done  # build the leading zeros of the device mask
   local runtime_devices="${zeros}1"  # e.g. cuda:2 -> "0001": only this GPU active in the ISAACLAB_TEST_DEVICES mask
 
-  local shard_home="/tmp/isaaclab-ci-home-${name}"
+  local shard_home="${MGPU_RUNTIME_DIR}/home-${name}"
   mkdir -p "${shard_home}/.cache" "${shard_home}/.local/share" \
            "${shard_home}/.nvidia-omniverse/config" \
            "${shard_home}/.nvidia-omniverse/logs"
 
-  local shard_log="/shard-logs/cuda-${name}.log"
+  local shard_log="${MGPU_RUNTIME_DIR}/logs/cuda-${name}.log"
 
   # each shard runs in its own subshell, backgrounded with '&' below, so all shards run in parallel
   (

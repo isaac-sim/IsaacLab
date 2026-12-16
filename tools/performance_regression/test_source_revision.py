@@ -17,6 +17,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 if __package__:
     from .source_revision import prepare_manifest
@@ -142,13 +143,6 @@ class SourceRevisionTests(unittest.TestCase):
         process = self._invoke("snapshot", "--output-dir", output)
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         return output / "measurement-manifest.json"
-
-    def _overlay(self, measurement):
-        shutil.rmtree(self.checkout / "source/isaaclab/isaaclab/benchmark")
-        for relative in json.loads(measurement.read_text())["files"]:
-            destination = self.checkout / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(measurement.parent / relative, destination)
 
     def _run(self, manifest, name, *, roots=None, success=True):
         output = self.directory / name
@@ -281,8 +275,9 @@ class SourceRevisionTests(unittest.TestCase):
                 with self.subTest(workload=marker):
                     self._git("checkout", "--force", "--detach", commit)
                     manifest, _ = self._prepare(f"manifest-{marker}", measurement=measurement)
-                    self._overlay(measurement)
-                    output, proof = self._run(manifest, f"result-{marker}", roots=[self.checkout, self.cached])
+                    with patch.dict(os.environ, PERF_MEASUREMENT_ROOT=str(measurement.parent)):
+                        output, proof = self._run(manifest, f"result-{marker}", roots=[self.checkout, self.cached])
+                    self.assertFalse(self._git("diff", "--name-only", "HEAD"))
                     result = self._assert_verified(output, proof, marker, commit)
                     self.assertEqual(result["runtime"]["total_fps"]["mean"], 300.0)
                     self.assertEqual(proof["measurement_digest"], expected["digest"])

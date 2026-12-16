@@ -17,7 +17,6 @@ on:
       # Shared CI action helpers and their co-located tests.
       - ".github/actions/_lib/**"
       - ".github/actions/upload-omni-github-test-results/**"
-      - ".github/actions/ecr-build-push-pull/**"
       - ".github/workflows/build.yaml"
       - ".github/workflows/run-docker-ci.yml"
       - ".github/workflows/tools-tests.yml"
@@ -56,7 +55,6 @@ jobs:
           PYTHONPATH: tools
         # Explicit files avoid tests that need Isaac Sim; --noconftest prevents the full-suite orchestrator from running.
         run: python3 -m pytest tools/test_crash_journal.py tools/test_file_scheduler.py
-          .github/actions/_lib/test_registry_credential_fallback.py
           .github/actions/_lib/test_performance_workflow.py
           .github/actions/upload-omni-github-test-results/test_junit_to_omni_github_results.py -v --noconftest
 

@@ -3,15 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Assert that the standalone OVRTX shader cache directory CI mounted is present and writable.
+"""Assert that the standalone OVRTX shader cache directory CI restored is present and writable.
 
-Run inside the test container before tests start. Unlike ``verify_warp_cache``,
+Run on the runner before tests start. Unlike ``verify_warp_cache``,
 this cannot confirm the redirect took effect - the settings extension has no
 read-back and the redirect happens in the pytest process - so it checks that
 ``OVRTX_SHADER_CACHE_PATH`` is mounted and writable.
 
-Lives under ``tools/`` like ``verify_warp_cache`` because ``.dockerignore``
-excludes ``.github/``.
 """
 
 from __future__ import annotations

@@ -4,38 +4,11 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 name: 'Run Package Tests'
-description: >
-  Pulls the Docker image from ECR, runs pytest inside the container, uploads
-  results as an artifact, and fails fork PRs on test failures.
-  NOTE: The calling job must check out the code before using this action.
-
+description: Run native GPU tests and publish reports and kernel caches.
 inputs:
-  image-tag:
-    description: 'Docker image tag'
-    required: true
-  isaacsim-base-image:
-    description: 'Base image repository of the Dockerfile; Dockerfile.kitless builds from it joined with isaacsim-version'
-    default: 'ubuntu'
-    required: false
-  isaacsim-version:
-    description: 'Base image tag'
-    default: '24.04'
-    required: false
-  dockerfile-path:
-    description: 'Path to Dockerfile'
-    default: 'docker/Dockerfile.kitless'
-    required: false
-  cache-tag:
-    description: 'ECR cache tag'
-    default: 'cache-kitless'
-    required: false
   ci-marker:
     description: 'Optional pytest -m marker expression applied to every test file (e.g. arm_ci)'
     default: ''
-    required: false
-  platform:
-    description: 'Target platform if the image has to be built'
-    default: 'linux/amd64'
     required: false
   filter-pattern:
     description: >-
@@ -96,20 +69,13 @@ inputs:
     default: ''
     required: false
   extra-pip-packages:
-    description: 'Space-separated pip packages to install inside the Docker container before pytest starts'
+    description: 'Space-separated pip packages to install in the job environment before pytest starts'
     default: ''
     required: false
   extra-uv-packages:
-    description: 'Space-separated packages to install with uv inside the Docker container before pytest starts'
+    description: 'Space-separated packages to install with uv in the job environment before pytest starts'
     default: ''
     required: false
-  wheelhouse-image:
-    description: 'Optional digest-pinned Docker image containing /wheelhouse and /manifest.json'
-    default: ''
-    required: false
-  wheelhouse-packages:
-    description: 'Space-separated packages to install from the wheelhouse with pip --no-index'
-    default: ''
   omni-github-test-type:
     description: 'Test type stored on each uploaded omni-github test row'
     default: 'pytest'
@@ -143,15 +109,15 @@ inputs:
     description: 'Optional JUnit result filename; defaults to the workflow job identifier'
     default: ''
     required: false
-  container-name:
-    description: 'Docker container name prefix (run-id is appended automatically)'
+  report-name:
+    description: 'Report name prefix (run-id is appended automatically)'
     required: true
 outputs:
   warp-cache-host-dir:
-    description: 'Host directory mounted as the Warp kernel cache; empty when the cache is disabled'
+    description: 'Directory used for the Warp kernel cache; empty when the cache is disabled'
     value: ${{ steps.warp-cache-key.outputs.host-dir }}
   ovrtx-shader-cache-host-dir:
-    description: 'Host directory mounted as the OVRTX shader cache; empty when the cache is disabled'
+    description: 'Directory used for the OVRTX shader cache; empty when the cache is disabled'
     value: ${{ steps.ovrtx-cache.outputs.host-dir }}
 runs:
   using: composite
@@ -178,46 +144,9 @@ runs:
           echo "🟠 Could not obtain IMDS token, probably not running on EC2"
         fi
 
-    - name: Prepare Docker disk space
-      shell: bash
-      env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-        ISAACSIM_BASE_IMAGE: ${{ inputs.isaacsim-base-image }}
-        ISAACSIM_VERSION: ${{ inputs.isaacsim-version }}
-      run: |
-        bash .github/actions/run-package-tests/cleanup_docker_storage.sh \
-          "${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION}" \
-          "isaacsim-pin-${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}-pre" \
-          "pre-test-cleanup" \
-          "true"
-
-    - name: Record pull start time
-      id: pull-start
-      shell: bash
-      run: echo "time=$(date +%s)" >> "$GITHUB_OUTPUT"
-
-    - name: Pull image from ECR
-      uses: ./.github/actions/ecr-build-push-pull
+    - uses: ./.github/actions/setup-native
       with:
-        image-tag: ${{ inputs.image-tag }}
-        isaacsim-base-image: ${{ inputs.isaacsim-base-image }}
-        isaacsim-version: ${{ inputs.isaacsim-version }}
-        dockerfile-path: ${{ inputs.dockerfile-path }}
-        cache-tag: ${{ inputs.cache-tag }}
-        platform: ${{ inputs.platform }}
-
-    - name: Report pull duration
-      if: always()
-      shell: bash
-      run: |
-        start_time="${{ steps.pull-start.outputs.time }}"
-        if [ -z "$start_time" ]; then
-          echo "🟠 Could not calculate pull duration (start time not recorded)" >> "$GITHUB_STEP_SUMMARY"
-          exit 0
-        fi
-        elapsed=$(( $(date +%s) - start_time ))
-        printf "🔵 Image pull took %dm %ds\n" $((elapsed/60)) $((elapsed%60))
-        echo "🔵 Docker Image Pulled in ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
+        curobo: ${{ inputs.curobo-only }}
 
     - name: Resolve Warp cache key
       if: inputs.warp-cache != ''
@@ -279,69 +208,12 @@ runs:
         mode: restore
         publishes: ${{ inputs.ovrtx-shader-cache == 'save' }}
 
-    - name: Setup wheelhouse registry authentication
-      if: inputs.wheelhouse-image != ''
-      uses: ./.github/actions/_lib/setup-docker-config
-
-    - name: Extract ovphysx wheelhouse
-      id: extract-wheelhouse
-      if: inputs.wheelhouse-image != ''
-      shell: bash
-      env:
-        WHEELHOUSE_IMAGE: ${{ inputs.wheelhouse-image }}
-      run: |
-        set -euo pipefail
-
-        if [[ "$WHEELHOUSE_IMAGE" != *@sha256:* ]]; then
-          echo "::error::wheelhouse-image must be pinned by digest"
-          exit 1
-        fi
-
-        wheelhouse_root="$(mktemp -d "${RUNNER_TEMP:-/tmp}/ovphysx-wheelhouse.XXXXXX")"
-        container_id=""
-        image_pulled=false
-        preserve_root=false
-        cleanup() {
-          if [ -n "$container_id" ]; then
-            docker rm -f "$container_id" >/dev/null 2>&1 || true
-          fi
-          if [ "$image_pulled" = "true" ]; then
-            docker image rm "$WHEELHOUSE_IMAGE" >/dev/null 2>&1 || true
-          fi
-          if [ "$preserve_root" != "true" ]; then
-            rm -rf "$wheelhouse_root"
-          fi
-        }
-        trap cleanup EXIT
-
-        docker pull "$WHEELHOUSE_IMAGE"
-        image_pulled=true
-        container_id="$(docker create "$WHEELHOUSE_IMAGE")"
-        docker cp "${container_id}:/wheelhouse" "$wheelhouse_root/wheelhouse"
-        docker cp "${container_id}:/manifest.json" "$wheelhouse_root/manifest.json"
-        docker rm "$container_id"
-        container_id=""
-        docker image rm "$WHEELHOUSE_IMAGE" >/dev/null 2>&1 || true
-        image_pulled=false
-
-        echo "wheelhouse_host_dir=$wheelhouse_root" >> "$GITHUB_OUTPUT"
-        preserve_root=true
-
-    - name: Cleanup wheelhouse registry authentication
-      if: always() && inputs.wheelhouse-image != ''
-      shell: bash
-      run: |
-        if [ -n "${DOCKER_CONFIG:-}" ] && [ -d "$DOCKER_CONFIG" ]; then
-          rm -rf "$DOCKER_CONFIG"
-        fi
-
     - name: Run Tests
       uses: ./.github/actions/run-tests
       with:
         test-path: "tools"
         result-file: "${{ inputs.result-file != '' && inputs.result-file || format('{0}-report.xml', github.job) }}"
-        container-name: "${{ inputs.container-name }}-${{ github.run_id }}-${{ github.run_attempt }}"
-        image-tag: ${{ inputs.image-tag }}
+        report-name: "${{ inputs.report-name }}-${{ github.run_id }}-${{ github.run_attempt }}"
         pytest-options: ${{ inputs.pytest-options }}
         filter-pattern: ${{ inputs.filter-pattern }}
         exclude-pattern: ${{ inputs.exclude-pattern }}
@@ -355,11 +227,8 @@ runs:
         test-node-ids-file: ${{ inputs.test-node-ids-file }}
         test-node-ids-key: ${{ inputs.test-node-ids-key }}
         ci-marker: ${{ inputs.ci-marker }}
-        volume-mount-source: ${{ github.workspace }}
         extra-pip-packages: ${{ inputs.extra-pip-packages }}
         extra-uv-packages: ${{ inputs.extra-uv-packages }}
-        wheelhouse-host-dir: ${{ steps.extract-wheelhouse.outputs.wheelhouse_host_dir }}
-        wheelhouse-packages: ${{ inputs.wheelhouse-packages }}
         omni-github-test-type: ${{ inputs.omni-github-test-type }}
         warp-cache-host-dir: ${{ steps.warp-cache-key.outputs.host-dir }}
         ovrtx-shader-cache-host-dir: ${{ steps.ovrtx-cache.outputs.host-dir }}
@@ -468,33 +337,3 @@ runs:
       uses: ./.github/actions/ovrtx-shader-cache
       with:
         mode: save
-
-    - name: Cleanup wheelhouse artifacts
-      if: always() && steps.extract-wheelhouse.outputs.wheelhouse_host_dir != ''
-      shell: bash
-      run: rm -rf "${{ steps.extract-wheelhouse.outputs.wheelhouse_host_dir }}"
-
-    - name: Kill container on cancellation
-      if: cancelled()
-      shell: bash
-      env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-      run: |
-        CONTAINER="${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}"
-        echo "🟠 Workflow cancelled, force-killing container ${CONTAINER}..."
-        docker kill "${CONTAINER}" 2>/dev/null || true
-        docker rm -f "${CONTAINER}" 2>/dev/null || true
-
-    - name: Cleanup old Docker images
-      if: always()
-      shell: bash
-      env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-        ISAACSIM_BASE_IMAGE: ${{ inputs.isaacsim-base-image }}
-        ISAACSIM_VERSION: ${{ inputs.isaacsim-version }}
-      run: |
-        bash .github/actions/run-package-tests/cleanup_docker_storage.sh \
-          "${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION}" \
-          "isaacsim-pin-${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}-post" \
-          "post-job-cleanup" \
-          "false"
