@@ -369,6 +369,11 @@ in place of the particles:
        ),
    )
 
+Each material has its own surface, drawn with its own settings, so a scene can hold several materials of
+different colors. Set ``visual_surface`` on every MPM material of a scene or on none: the Newton visualizers
+show or hide all particles together, so a material without a surface is not drawn when another has one. The
+example drops two blocks of sand of different colors onto a box:
+
 .. code-block:: bash
 
    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_isosurface_rendering.py
