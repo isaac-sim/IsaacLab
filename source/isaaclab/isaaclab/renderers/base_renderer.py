@@ -18,7 +18,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     import torch
-    import warp as wp
 
     from ..sensors.camera.camera_data import CameraData
     from ..sim import SimulationContext
@@ -152,17 +151,13 @@ class BaseRenderer(ABC):
         pass
 
     @abstractmethod
-    def update_camera(
+    def update_sensor(
         self,
         render_data: str,
         positions: ProxyArray,
         orientations: ProxyArray,
-        intrinsics: ProxyArray,
     ) -> None:
-        """Update camera poses and supply initial calibration for the next render.
-
-        Backends may use ``intrinsics`` to initialize projection state. Runtime calibration changes
-        are submitted separately through :meth:`update_camera_intrinsics`.
+        """Update sensor poses for the next render.
 
         Args:
             render_data: The capture data path from :meth:`create_render_data`.
@@ -170,18 +165,15 @@ class BaseRenderer(ABC):
                 Use ``.torch`` for a ``(N, 3)`` tensor view.
             orientations: Camera orientations as quaternions ``(x, y, z, w)``. Shape ``(N,)``,
                 dtype ``wp.quatf``. Use ``.torch`` for a ``(N, 4)`` tensor view.
-            intrinsics: Camera intrinsic matrices. Shape ``(N,)``, dtype ``wp.mat33f``.
-                Use ``.torch`` for a ``(N, 3, 3)`` tensor view.
         """
         pass
 
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
-        """Apply a proposed runtime calibration without accessing the authored USD stage.
+    def update_sensor_intrinsics(self, render_data: str, intrinsics: ProxyArray, parameters: ProxyArray) -> None:
+        """Apply sensor calibration from device buffers.
 
-        Called only for calibration changes, independently of pose updates. The camera commits its
-        public buffers after this succeeds. Backends validate restrictions before modifying runtime
-        state, and consume the arrays before returning or order their reads on the producing Warp
-        stream; the camera reuses their storage on the next call.
+        Called when calibration changes. The camera commits its public buffers after this succeeds. Backends validate
+        restrictions before modifying runtime state. They consume the arrays before returning or order their
+        reads on the producing Warp stream so the camera can reuse their storage on the next call.
 
         Args:
             render_data: The capture data path.

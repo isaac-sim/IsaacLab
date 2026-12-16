@@ -2259,7 +2259,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
         orientations = ProxyArray(wp.from_torch(quats, dtype=wp.quatf))
         with monkeypatch.context() as patches:
             patches.setattr(wp, "empty", MagicMock(side_effect=AssertionError("Camera updates must reuse GPU buffers")))
-            renderer.update_camera(cameras[1][0], positions, orientations, cameras[1][1].intrinsic_matrices)
+            renderer.update_sensor(cameras[1][0], positions, orientations)
         renderer.render(*(path for path, _ in cameras))
         for path, data in cameras:
             renderer.read_output(path, data)
@@ -2275,7 +2275,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
             for height in (6.0, 8.0, 9.0):
                 with wp.ScopedStream(wp.Stream("cuda:0")):
                     positions = ProxyArray(wp.array([[0.0, 0, height]] * 2, dtype=wp.vec3f, device="cuda:0"))
-                    renderer.update_camera(cameras[0][0], positions, orientations, cameras[0][1].intrinsic_matrices)
+                    renderer.update_sensor(cameras[0][0], positions, orientations)
                     renderer.render(cameras[0][0])
                     renderer.read_output(cameras[0][0], cameras[0][1])
                     wp.synchronize_stream()
@@ -2412,11 +2412,10 @@ def _add_live_camera(
     quats = convert_camera_frame_orientation_convention(
         torch.tensor([[0.0, 0, 0, 1.0]] * num_envs, device="cuda:0"), origin="opengl", target="world"
     )
-    renderer.update_camera(
+    renderer.update_sensor(
         path,
         ProxyArray(wp.from_torch(positions, dtype=wp.vec3f)),
         ProxyArray(wp.from_torch(quats, dtype=wp.quatf)),
-        None,
     )
     return path, data
 
@@ -3399,7 +3398,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     rotations = np.array([[1, 2, 3, 4], [0, 0, 0, 1]], dtype=np.float32)
     rotations /= np.linalg.norm(rotations, axis=1, keepdims=True)
     second_path = tuple(renderer._camera_render_data)[1]
-    renderer.update_camera(second_path, positions, wp.array(rotations, dtype=wp.quatf, device="cpu"), None)
+    renderer.update_sensor(second_path, positions, wp.array(rotations, dtype=wp.quatf, device="cpu"))
     matrices = (
         renderer.scene.stage.write_attribute.call_args.kwargs["tensors"]
         if use_ovstage
@@ -3415,7 +3414,9 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     expected[:, 3, :3] = positions.numpy()
     np.testing.assert_allclose(matrices.numpy(), expected, atol=1e-6, rtol=0)
     parameters = wp.zeros((5, 2), dtype=wp.float32, device="cpu")
-    renderer.update_camera_intrinsics(second_path, wp.zeros(2, dtype=wp.mat33f, device="cpu"), parameters)
+    renderer.update_sensor_intrinsics(
+        second_path, ProxyArray(wp.zeros(2, dtype=wp.mat33f, device="cpu")), ProxyArray(parameters)
+    )
     if use_ovstage:
         assert renderer.scene.stage.write_attributes.call_args.args[0] is cameras[1].camera_xform_binding
         bound_paths = [call.args[0] for call in renderer.scene.paths.create_path_list_from_strings.call_args_list]

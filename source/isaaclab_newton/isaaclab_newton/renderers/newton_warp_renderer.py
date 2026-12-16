@@ -217,7 +217,8 @@ class RenderData:
         """Per-output ``idToLabels`` / ``idToSemantics`` info for the requested segmentation outputs."""
         return {name: seg_mapping.info for name, (_dest, seg_mapping) in self._seg_dests.items()}
 
-    def update(self, positions: ProxyArray, orientations: ProxyArray, intrinsics: ProxyArray):
+    def update_pose(self, positions: ProxyArray, orientations: ProxyArray) -> None:
+        """Update world poses in the transform buffer used by captured renders."""
         # Allocated once, since captured renders read these buffers.
         if self.camera_transforms is None:
             self.camera_transforms = wp.empty(self.view_count, dtype=wp.transformf, device=self.device)
@@ -225,17 +226,33 @@ class RenderData:
             _update_transforms, self.view_count, [positions, orientations, self.camera_transforms], device=self.device
         )
 
-        if self.camera_rays is None:
-            if self._distortion is not None:
+    def update_intrinsics(self, intrinsics: wp.array) -> None:
+        """Build the initial ray field or recalibrate the existing storage in place."""
+        if self._distortion is not None:
+            if self.camera_rays is None:
                 self.camera_rays = self._build_distortion_rays()
-            else:
-                self.camera_rays = wp.empty((self.height, self.width, 1, 2), dtype=wp.vec3f, device=self.device)
-                wp.launch(
-                    _update_camera_rays,
-                    (self.height, self.width),
-                    [intrinsics.warp, self.camera_rays],
-                    device=self.device,
+            return  # The camera retains its fixed OpenCV calibration.
+        if intrinsics.shape[0] > 1:
+            self._intrinsic_status.zero_()
+            wp.launch(
+                _check_shared_intrinsics,
+                intrinsics.shape[0],
+                [intrinsics, self._intrinsic_status],
+                device=intrinsics.device,
+            )
+            if self._intrinsic_status.numpy()[0]:
+                raise ValueError(
+                    "Newton Warp requires identical camera intrinsics across environments: its native ray field "
+                    "is shared across worlds. Use a uniform calibration batch or a renderer with per-view intrinsics."
                 )
+        if self.camera_rays is None:
+            self.camera_rays = wp.empty((self.height, self.width, 1, 2), dtype=wp.vec3f, device=intrinsics.device)
+        wp.launch(
+            _update_camera_rays,
+            (self.height, self.width),
+            [intrinsics, self.camera_rays],
+            device=intrinsics.device,
+        )
 
     def _build_distortion_rays(self) -> wp.array(dtype=wp.vec3f, ndim=4):
         """Return the ``(H, W, 1, 2)`` rays of an OpenCV camera; coefficients are zero without lens distortion."""
@@ -433,41 +450,26 @@ class NewtonWarpRenderer(BaseRenderer):
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_geometries`."""
         pass
 
-    def update_camera(
+    def update_sensor(
         self,
         render_data: str,
         positions: ProxyArray,
         orientations: ProxyArray,
-        intrinsics: ProxyArray,
-    ):
-        """Update camera poses and initialize the ray field on first use.
-        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_camera`."""
-        get_camera_capture_data(self._camera_render_data, render_data).update(positions, orientations, intrinsics)
+    ) -> None:
+        """Update camera poses.
+        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_sensor`."""
+        get_camera_capture_data(self._camera_render_data, render_data).update_pose(positions, orientations)
 
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
+    def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:
+        """Build the shared ray field from the first view unless calibration or custom rays already supplied it."""
+        data = get_camera_capture_data(self._camera_render_data, render_data)
+        if data.camera_rays is None:
+            data.update_intrinsics(camera_data.intrinsic_matrices.warp[:1])
+
+    def update_sensor_intrinsics(self, render_data: str, intrinsics: ProxyArray, parameters: ProxyArray) -> None:
         """Regenerate the shared native ray field in place, preserving captured render pointers."""
         data = get_camera_capture_data(self._camera_render_data, render_data)
-        if data._distortion is not None:
-            return  # The camera retains its fixed OpenCV calibration.
-        if intrinsics.shape[0] > 1:
-            data._intrinsic_status.zero_()
-            wp.launch(
-                _check_shared_intrinsics,
-                intrinsics.shape[0],
-                [intrinsics, data._intrinsic_status],
-                device=intrinsics.device,
-            )
-            if data._intrinsic_status.numpy()[0]:
-                raise ValueError(
-                    "Newton Warp requires identical camera intrinsics across environments: its native ray field "
-                    "is shared across worlds. Use a uniform calibration batch or a renderer with per-view intrinsics."
-                )
-        wp.launch(
-            _update_camera_rays,
-            (data.height, data.width),
-            [intrinsics, data.camera_rays],
-            device=intrinsics.device,
-        )
+        data.update_intrinsics(intrinsics.warp)
 
     def render(self, *render_data: str) -> None:
         """Prepare shared scene state once and render each requested camera into its output buffers."""

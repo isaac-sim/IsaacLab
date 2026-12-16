@@ -513,18 +513,18 @@ class Camera(SensorBase):
                 focal_length is not None,
                 self._data.intrinsic_matrices.warp,
                 self._intrinsic_parameters,
-                self._intrinsic_pending,
-                self._intrinsic_parameters_pending,
+                self._intrinsic_pending.warp,
+                self._intrinsic_parameters_pending.warp,
             ],
             device=self._device,
         )
         # Let the backend validate its constraints before committing the public calibration buffers.
-        self._renderer.update_camera_intrinsics(
+        self._renderer.update_sensor_intrinsics(
             self._render_data, self._intrinsic_pending, self._intrinsic_parameters_pending
         )
         wp.launch(
             _camera_commit_intrinsics_kernel, self._view.count,
-            [self._intrinsic_rows, self._intrinsic_pending, self._intrinsic_parameters_pending,
+            [self._intrinsic_rows, self._intrinsic_pending.warp, self._intrinsic_parameters_pending.warp,
              self._data.intrinsic_matrices.warp, self._intrinsic_parameters, self._is_outdated], device=self._device,
         )  # fmt: skip
         self._data_dirty = True
@@ -1008,8 +1008,8 @@ class Camera(SensorBase):
         self._intrinsic_fixed = wp.array(fixed, dtype=wp.bool, device=device)
         self._intrinsic_rows = wp.empty(self._view.count, dtype=wp.int32, device=device)
         self._intrinsic_status = wp.zeros(1, dtype=wp.int32, device=device)
-        self._intrinsic_pending = wp.empty_like(self._data.intrinsic_matrices.warp)
-        self._intrinsic_parameters_pending = wp.empty_like(self._intrinsic_parameters)
+        self._intrinsic_pending = ProxyArray(wp.empty_like(self._data.intrinsic_matrices.warp))
+        self._intrinsic_parameters_pending = ProxyArray(wp.empty_like(self._intrinsic_parameters))
 
     def _update_poses(
         self, env_ids: Sequence[int] | wp.array | None = None, env_mask: wp.array | None = None, frame_op: int = 0
@@ -1036,9 +1036,7 @@ class Camera(SensorBase):
         )
         # notify renderer of updated poses (guarded in case called before initialization completes)
         if self._render_data is not None:
-            self._renderer.update_camera(
-                self._render_data, self._data.pos_w, self._data.quat_w_world, self._data.intrinsic_matrices
-            )
+            self._renderer.update_sensor(self._render_data, self._data.pos_w, self._data.quat_w_world)
 
     def _update_camera_state(
         self,
