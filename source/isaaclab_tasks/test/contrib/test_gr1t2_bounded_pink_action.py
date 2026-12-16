@@ -38,6 +38,7 @@ from isaaclab_tasks.contrib.pick_place.pickplace_gr1t2_env_cfg import (
 )
 from isaaclab_tasks.contrib.pick_place.pickplace_gr1t2_waist_enabled_env_cfg import PickPlaceGR1T2WaistEnabledEnvCfg
 from isaaclab_tasks.contrib.steering_wheel import SteeringWheelUsdFileCfg
+from isaaclab_tasks.contrib.teleop_physics_cfg import prepare_humanoid_teleop_environment
 from isaaclab_tasks.utils import parse_env_cfg
 
 
@@ -122,22 +123,16 @@ def test_newton_contract_is_backend_scoped_and_complete(config_type):
     assert "legs" not in default_cfg.scene.robot.actuators
 
 
-def test_newton_teleop_self_collision_matches_ovphysx_without_changing_asset_default():
+@pytest.mark.parametrize("backend", ("ovphysx", "newton_mjwarp"))
+def test_gr1t2_teleop_preserves_self_collision_for_each_backend(backend):
     from isaaclab_newton.sim.schemas import NewtonArticulationCfg
     from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
-    default_cfg = PickPlaceGR1T2EnvCfg()
-    for backend, fragment_type, attribute in (
-        ("newton_mjwarp", NewtonArticulationCfg, "self_collision_enabled"),
-        ("ovphysx", PhysxArticulationCfg, "enabled_self_collisions"),
-    ):
-        cfg = PickPlaceGR1T2EnvCfg()
-        cfg.sim.physics = OvPhysxCfg() if backend == "ovphysx" else NewtonCfg()
-        _PREPARE_GR1T2[backend](cfg)
-        fragment = next(p for p in cfg.scene.robot.spawn.articulation_props if isinstance(p, fragment_type))
-        original = next(p for p in default_cfg.scene.robot.spawn.articulation_props if isinstance(p, fragment_type))
-        assert getattr(fragment, attribute) is False
-        assert getattr(original, attribute) is True
+    cfg = parse_env_cfg("IsaacContrib-PickPlace-GR1T2-Abs", device="cpu", num_envs=1, overrides=[f"physics={backend}"])
+    prepare_humanoid_teleop_environment(cfg)
+    fragments = cfg.scene.robot.spawn.articulation_props
+    assert next(p for p in fragments if isinstance(p, PhysxArticulationCfg)).enabled_self_collisions is True
+    assert next(p for p in fragments if isinstance(p, NewtonArticulationCfg)).self_collision_enabled is True
 
 
 @pytest.mark.parametrize(
@@ -379,6 +374,48 @@ def test_robot_conditioning_authors_collision_offsets_and_deinstances_scopes():
     assert collision.GetAttribute("physxCollision:contactOffset").Get() == pytest.approx(0.001)
     assert collision.GetAttribute("physxCollision:restOffset").Get() == pytest.approx(0.0)
     assert spawn.rigid_props[0].max_depenetration_velocity == pytest.approx(0.1)
+
+
+def test_gr1t2_only_filters_neighboring_fingers_within_each_hand():
+    stage = Usd.Stage.CreateInMemory()
+
+    def spawn_robot(prim_path, _cfg):
+        robot = stage.DefinePrim(prim_path, "Xform")
+        for name in (
+            "L_thumb_proximal_link",
+            "L_index_proximal_link",
+            "L_index_distal_link",
+            "L_middle_proximal_link",
+            "L_pinky_proximal_link",
+            "R_thumb_proximal_link",
+            "R_index_proximal_link",
+            "left_hand_roll_link",
+            "left_elbow_pitch_link",
+        ):
+            UsdPhysics.RigidBodyAPI.Apply(stage.DefinePrim(f"{prim_path}/{name}", "Xform"))
+        palm = stage.GetPrimAtPath(f"{prim_path}/left_hand_roll_link")
+        thumb = stage.GetPrimAtPath(f"{prim_path}/L_thumb_proximal_link")
+        UsdPhysics.FilteredPairsAPI.Apply(thumb).CreateFilteredPairsRel().AddTarget(palm.GetPath())
+        return robot
+
+    robot_cfg = SimpleNamespace(spawn=SimpleNamespace(func=spawn_robot))
+    condition_standalone_gr1t2_stage(robot_cfg, widen_hand_limits=False)
+    robot = robot_cfg.spawn.func("/World/Robot", robot_cfg.spawn)
+
+    # A filter is symmetric, regardless of which link authors the relationship.
+    pairs = {
+        frozenset((link.GetName(), target.name))
+        for link in robot.GetChildren()
+        for target in UsdPhysics.FilteredPairsAPI(link).GetFilteredPairsRel().GetTargets()
+    }
+    assert pairs == {
+        frozenset(("L_thumb_proximal_link", "left_hand_roll_link")),
+        frozenset(("L_thumb_proximal_link", "L_index_proximal_link")),
+        frozenset(("L_thumb_proximal_link", "L_index_distal_link")),
+        frozenset(("L_index_proximal_link", "L_middle_proximal_link")),
+        frozenset(("L_index_distal_link", "L_middle_proximal_link")),
+        frozenset(("R_thumb_proximal_link", "R_index_proximal_link")),
+    }
 
 
 def test_wheel_mesh_collision_geometry_is_not_replaced():
