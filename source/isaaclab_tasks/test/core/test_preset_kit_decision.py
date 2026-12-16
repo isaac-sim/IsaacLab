@@ -108,7 +108,7 @@ def test_franka_deformable_ovphysx_requires_explicit_selection(task_id):
     assert explicit_cfg.sim.physics.disable_compiled_stage_cache
 
 
-def test_keyboard_so101_ovphysx_preset():
+def test_keyboard_so101_ovphysx_preset() -> None:
     """Verify OvPhysX selects the matching keyboard and robot assets."""
     cfg, _ = resolve_task_config("IsaacContrib-Keyboard-SO101", None, overrides=("presets=ovphysx",))
 
