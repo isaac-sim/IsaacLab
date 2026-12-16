@@ -10,6 +10,7 @@
 import csv
 import hashlib
 import json
+import math
 import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -27,6 +28,7 @@ from isaaclab.utils.math import (
     quat_from_euler_xyz,
     quat_from_matrix,
     quat_mul,
+    quat_slerp,
 )
 
 
@@ -161,11 +163,11 @@ def resample_motion(motion: dict[str, torch.Tensor], source_fps: float, target_f
     """
     if not all(np.isfinite(rate) and rate > 0 for rate in (source_fps, target_fps)):
         raise ValueError("Motion frame rates must be finite and positive.")
-    quat = motion["root_quat_w"]
+    quat = F.normalize(motion["root_quat_w"], dim=-1)
     if len(quat) < 2 or any(len(value) != len(quat) for value in motion.values()):
         raise ValueError("Motion arrays must share at least two frames.")
     if source_fps == target_fps:
-        return {**motion, "root_quat_w": F.normalize(quat, dim=-1)}
+        return {**motion, "root_quat_w": quat}
     dt = 1.0 / target_fps
     n = int(np.floor(((len(quat) - 1) / source_fps) / dt)) + 1
     if n < 2:
@@ -176,15 +178,7 @@ def resample_motion(motion: dict[str, torch.Tensor], source_fps: float, target_f
     result = {
         key: value[i0] * (1 - weight) + value[i0 + 1] * weight for key, value in motion.items() if key != "root_quat_w"
     }
-    # Batched shortest-arc SLERP; the native helper accepts a single interpolation pair.
-    q0, q1 = quat[i0], quat[i0 + 1]
-    dot = (q0 * q1).sum(-1, keepdim=True)
-    q1 = torch.where(dot < 0, -q1, q1)
-    theta = torch.acos(dot.abs().clamp(max=1.0))
-    sine = torch.sin(theta)
-    w0 = torch.where(sine < 1e-6, 1 - weight, torch.sin((1 - weight) * theta) / (sine + 1e-12))
-    w1 = torch.where(sine < 1e-6, weight, torch.sin(weight * theta) / (sine + 1e-12))
-    result["root_quat_w"] = F.normalize(w0 * q0 + w1 * q1, dim=-1)
+    result["root_quat_w"] = quat_slerp(quat[i0], quat[i0 + 1], weight)
     return result
 
 
@@ -402,7 +396,8 @@ class MotionLibrary:
                             if clip[key].ndim != 2 or clip[key].shape[1] != len(source_names):
                                 raise ValueError(f"Invalid {key} layout in {path}.")
                             clip[key] = clip[key][:, indices]
-                    if (float(data["fps"]) if "fps" in data else 50.0) != target_fps:
+                    clip_fps = float(data["fps"].item()) if "fps" in data else 50.0
+                    if not math.isclose(clip_fps, target_fps, rel_tol=1e-5):
                         raise ValueError(f"Reference clip {path} must be sampled at {target_fps} Hz.")
             else:
                 clip = {

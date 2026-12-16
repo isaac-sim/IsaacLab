@@ -16,7 +16,6 @@ from isaaclab.physics import PhysicsEvent
 from isaaclab.sim import SimulationCfg as _SimulationCfg
 from isaaclab.sim import SimulationContext
 from isaaclab.test.utils import test_devices
-from isaaclab.utils import clone, replace
 
 pytest.importorskip("ovphysx")
 from isaaclab_ov.physics import OvPhysxCfg, OvPhysxManager  # noqa: E402
@@ -118,34 +117,6 @@ def test_stop_is_dispatched_for_lazy_class_type(physics_cfg):
     SimulationContext.clear_instance()
 
     assert stopped, "PhysicsEvent.STOP was not dispatched at teardown"
-
-
-@pytest.mark.isaacsim_ci
-def test_singleton():
-    """Construction creates a context; only instance() retrieves the live context."""
-    sim = SimulationContext(SimulationCfg(dt=0.01))
-    live_device, live_dt = sim.cfg.device, sim.cfg.dt
-    other_device = "cpu" if live_device.startswith("cuda") else "cuda:0"
-    for args in (
-        (),
-        (None,),
-        (sim.cfg,),
-        (clone(sim.cfg),),
-        (replace(sim.cfg, dt=2.0 * live_dt),),
-        (replace(sim.cfg, device=other_device),),
-    ):
-        with pytest.raises(RuntimeError, match=r"SimulationContext\.instance\(\)"):
-            SimulationContext(*args)
-        assert SimulationContext.instance() is sim
-        assert sim.cfg.dt == live_dt
-        assert sim.cfg.device == sim.device == live_device
-
-    SimulationContext.clear_instance()
-    assert SimulationContext.instance() is None
-    replacement = SimulationContext(SimulationCfg(dt=2.0 * live_dt))
-    assert replacement is not sim
-    assert SimulationContext.instance() is replacement
-    assert replacement.cfg.dt == 2.0 * live_dt
 
 
 """

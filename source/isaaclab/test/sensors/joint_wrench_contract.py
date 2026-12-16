@@ -40,7 +40,7 @@ def assert_sensors_reject_partial_environment_coverage(sim, cfg) -> None:
     )
     cfg.anchor = replace(cfg.crate, prim_path="{ENV_REGEX_NS}/Anchor")
     cfg.clone_cfg.clone_combinations = [InclusionSet(assets=["robot", "crate"]), InclusionSet(assets=[])]
-    scene = InteractiveScene(cfg)
+    scene = InteractiveScene(cfg, sim)
     sim.reset()
     crate = f"{scene.env_regex_ns}/Crate"
     configs = [
@@ -54,7 +54,7 @@ def assert_sensors_reject_partial_environment_coverage(sim, cfg) -> None:
         ),
     ]
     for sensor_cfg in configs:
-        sensor = instantiate(sensor_cfg)
+        sensor = instantiate(sensor_cfg, sim)
         try:
             # Sensors added after reset have not received PHYSICS_READY; exercise real native initialization.
             with pytest.raises(RuntimeError, match=f"{type(sensor).__name__} .*requires .* of 4 environments") as error:
@@ -99,7 +99,7 @@ def test_joint_wrench_frame(sim, tmp_path: Path) -> None:
         init_state=ArticulationCfg.InitialStateCfg(pos=(0.0, 0.0, 1.0), rot=(0.0, 0.0, 2.0**-0.5, 2.0**-0.5)),
     )
     cfg.wrench = JointWrenchSensorCfg(prim_path="{ENV_REGEX_NS}/Robot")
-    scene = InteractiveScene(cfg)
+    scene = InteractiveScene(cfg, sim)
     sim.reset()
     for _ in range(20):
         sim.step()
@@ -158,7 +158,7 @@ def test_joint_wrench_body_ordering(sim, tmp_path: Path) -> None:
         enable_joint_wrench=True,
         actuators={"joints": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=0.0, damping=0.0)},
     )
-    scene = InteractiveScene(cfg)
+    scene = InteractiveScene(cfg, sim)
     sim.reset()
     robot = scene["robot"]
     assert robot.body_names == ["base", "right", "left"]

@@ -48,6 +48,8 @@ from .pooling import (
 )
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .foveated_camera_cfg import FoveatedCameraCfg
 
 MOUNT_TURN_TOLERANCE_RAD = 1e-5
@@ -136,7 +138,7 @@ class FoveatedCamera(Camera):
             f"Unsupported foveated renderer {renderer_type!r}; select 'newton_warp', 'newton_optix', or 'ovrtx'."
         )
 
-    def __init__(self, cfg: FoveatedCameraCfg, *, turns_pose_by_gaze: bool = False):
+    def __init__(self, cfg: FoveatedCameraCfg, sim: SimulationContext, *, turns_pose_by_gaze: bool = False):
         """Create the camera.
 
         Raises:
@@ -167,7 +169,7 @@ class FoveatedCamera(Camera):
         """How many times :meth:`set_world_poses` or :meth:`set_world_poses_from_view` has turned the camera's mount."""
         self._eyeball: ViewerEyeball | None = None
         """The eyeball the Newton viewer windows draw at the camera while it shows its debug visualization."""
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         # Each Newton viewer window draws the controls while it shows this camera.
         add_viewer_gaze_controls(self)
 
@@ -283,7 +285,7 @@ class FoveatedCamera(Camera):
     def _set_debug_vis_impl(self, debug_vis: bool) -> None:
         """Create the eyeball that marks the camera in the Newton viewer windows, or hide it."""
         if debug_vis and self._eyeball is None:
-            self._eyeball = ViewerEyeball(f"/isaaclab_fovi/eyeballs/{id(self)}")
+            self._eyeball = ViewerEyeball(f"/isaaclab_fovi/eyeballs/{id(self)}", self._sim)
         elif not debug_vis and self._eyeball is not None:
             self._eyeball.hide()
 

@@ -144,11 +144,7 @@ def main() -> None:
         try:
             env.reset()
             robot = env.scene["robot"]
-            kit_visualizer = next(
-                (visualizer for visualizer in env.sim.visualizers if visualizer.cfg.backend.visualizer_type == "kit"),
-                None,
-            )
-            env.prepare_view(kit_visualizer)
+            env.prepare_view()
             policy_ids = [robot.joint_names.index(name) for name in SonicPolicy.joint_names]
             policy = SonicPolicy(model_dir, robot.data.joint_pos.torch.cpu().numpy()[0, policy_ids])
             action = robot.data.default_joint_pos.torch.clone()

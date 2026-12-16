@@ -43,6 +43,7 @@ from .plan import (
     ObservationSlot,
     Segment,
     Step,
+    StepKind,
     TaskTree,
     TermOp,
     TunedValue,
@@ -252,6 +253,19 @@ class MDP:
     def reset_writes(self) -> frozenset[FieldSelector]:
         """Scene fields that the reset and start events write, which the scene commits after a reset."""
         return self._scene_writes(Phase.RESET_EVENTS)
+
+    @property
+    def final_reset_writes(self) -> frozenset[FieldSelector]:
+        """Scene fields that the reset and start events write after the last commit of a reset, which the scene
+        commits after it. A commit can reload what later writes changed, as a mesh variant reloads the masses of its
+        bodies, so the fields that an earlier commit took are not committed again."""
+        writes = set()
+        for step in self.plan.reset:
+            if step.kind is StepKind.COMMIT:
+                writes.clear()
+            elif step.kind is StepKind.COMPUTE and isinstance(step.op, TermOp):
+                writes.update(selector for selector in step.op.writes if selector.scene)
+        return frozenset(writes)
 
     @property
     def step_writes(self) -> frozenset[FieldSelector]:

@@ -75,7 +75,7 @@ def _build_g1_upper_body_pipeline():
     # -------------------------------------------------------------------------
     # SE3 Absolute Pose Retargeters (left and right wrists)
     # -------------------------------------------------------------------------
-    # Rotation offsets from G1TriHandUpperBodyRetargeter._retarget_abs:
+    # Wrist rotation offsets applied to the controller poses:
     #   Left:  (-0.2706, 0.6533, 0.2706, 0.6533) xyzw  -- 90 deg about Y then -45 deg about X
     #   Right: (-0.7071, 0, 0.7071, 0) xyzw
 
@@ -486,7 +486,6 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
                 ControllerHapticFeedbackCfg,
                 IsaacTeleopCfg,
                 XrCameraFeedCfg,
-                XrCameraFeedLayoutCfg,
                 XrCfg,
             )
 
@@ -500,8 +499,6 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
             head_feed = XrCameraFeedCfg(
                 camera_name="robot_pov_cam",
                 label="Head",
-                enable_dlss_ray_reconstruction=True,
-                dlss_exec_mode="quality",
                 offset_m=(0.0, -0.15),
                 max_update_hz=20.0,
             )
@@ -527,7 +524,6 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
                 # retargeters_to_tune=lambda: _build_g1_upper_body_pipeline()[1],
                 sim_device=self.sim.device,
                 xr_cfg=self.xr,
-                xr_camera_feed_layout=XrCameraFeedLayoutCfg(placement="head_locked"),
                 # Wrist panels follow the wrist cameras, which exist only with ``presets=rgb``.
                 xr_camera_feeds=preset(default=[head_feed], rgb=[head_feed, *wrist_feeds]),
             )

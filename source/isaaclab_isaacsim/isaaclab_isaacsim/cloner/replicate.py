@@ -15,6 +15,7 @@ from pxr import Sdf, Usd, UsdUtils
 
 from isaaclab import cloner
 from isaaclab.assets import DeformableObjectCfg
+from isaaclab.physics.usd_collision_filter import GENERATED_COLLISION_ROOT
 
 if TYPE_CHECKING:
     from isaaclab.cloner import ClonePlan
@@ -33,7 +34,10 @@ class PhysxReplicateContext(cloner.ReplicateContext):
         # PhysX's native replicator does not attach surface or volume deformables, even
         # when those assets are copied through USD. All spawned assets already have USD
         # copies, so let PhysX discover the complete scene without a replicator hook.
-        if any(isinstance(cfg, DeformableObjectCfg) for cfg in plan.asset_cfgs):
+        # Compiled profiles can differ per destination, so parse their USD filter assignments.
+        if self._sim.stage.GetPrimAtPath(GENERATED_COLLISION_ROOT) or any(
+            isinstance(cfg, DeformableObjectCfg) for cfg in plan.asset_cfgs
+        ):
             return
         sources = cloner.path.get_asset_prototype_paths(plan)
         templates, starts, world_ids, world_starts = cloner.path.get_world_prototype_asset_templates(

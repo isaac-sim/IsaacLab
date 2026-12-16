@@ -143,7 +143,7 @@ class BaseVisualizer(ABC):
                     depth_range=(self.cfg.streaming_depth_min, self.cfg.streaming_depth_max),
                 )  # fmt: skip
                 view = sim.get_or_create_backend(view_cfg, camera=camera)
-            if self.cfg.backend.visualizer_type in ("newton", "kit"):
+            if self.cfg.backend.visualizer_type == "newton":
                 view.aspect = self.cfg.window.size[0] / self.cfg.window.size[1]
             self._image_views.append(view)
         self.current_image_view = next((view for view in self._image_views if view.camera is not None), None)
@@ -333,7 +333,7 @@ class BaseVisualizer(ABC):
         self._live_plot_sources = [DirectScalarLivePlots(name, group) for name, group in (scalars or {}).items()]
         for name, mgr in managers.items():
             # Skip managers that have no active terms — they contribute nothing to plots
-            # and would create empty panels in Rerun, Viser, and the Kit live-plot window.
+            # and would create empty panels in Newton, Rerun, and Viser.
             active = mgr.active_terms
             if not (any(active.values()) if isinstance(active, dict) else active):
                 continue
@@ -361,7 +361,7 @@ class BaseVisualizer(ABC):
     def pumps_app_update(self) -> bool:
         """Whether this visualizer calls omni.kit.app.get_app().update() in step().
 
-        Returns True for visualizers (e.g. KitVisualizer) that already pump the Kit
+        Returns True for visualizers that already pump the Kit
         app loop, so SimulationContext.render() can skip its own app.update() call
         and avoid double-rendering.
         """

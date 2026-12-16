@@ -356,7 +356,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene) -> 
         count = 0
 
         step_count = 0
-        # Step while a visualizer window is still open (or none exist, e.g. headless); works for kit and newton.
+        # Step while a visualizer window is still open (or none exist, e.g. headless).
         while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
             if count % 250 == 0:
                 # reset counter
@@ -414,7 +414,7 @@ def main():
     Returns:
         None: The function drives the simulation for its side-effects.
     """
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005)
     scene_cfg = BinPackingSceneCfg(num_envs=args_cli.num_envs, env_spacing=1.0)
     with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
@@ -425,7 +425,7 @@ def main():
         layouts = [combination.assets for combination in scene_cfg.clone_cfg.clone_combinations]
         print(f"[INFO] Drawn bin layouts (objects per layout): {[len(layout) for layout in layouts]}")
         with Timer("[INFO] Time to create scene: "):
-            scene = instantiate(scene_cfg)
+            scene = instantiate(scene_cfg, sim)
 
         sim.reset()
         print("[INFO]: Setup complete...")

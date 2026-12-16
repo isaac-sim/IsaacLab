@@ -33,6 +33,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.app.logging_utils import configure_console_logging
 from isaaclab.utils import instantiate
 from isaaclab.visualizers import VisualizerCfg
+from isaaclab.visualizers.visualizer_cfg import VISUALIZER_ALIASES
 
 from isaaclab_tasks.utils import resolve_presets
 from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
@@ -182,10 +183,7 @@ if not 0.0 <= args_cli.surface_opacity <= 1.0:
 if not 0.0 <= args_cli.particle_jitter_fraction <= 0.5:
     parser.error("--particle_jitter_fraction must be in [0, 0.5].")
 if args_cli.fluid_render_mode != "particles":
-    requested_visualizers = set(args_cli.visualizer or [])
-    if "kit" in requested_visualizers:
-        parser.error("Surface reconstruction is available in the Newton visualizer, not Kit.")
-    if not {"newton", "newton_gl"}.intersection(requested_visualizers):
+    if "newton" not in {VISUALIZER_ALIASES.get(name, name) for name in args_cli.visualizer or []}:
         parser.error("Surface reconstruction requires the Newton visualizer.")
 
 _preset = SURFACE_PRESETS[args_cli.surface_preset]
@@ -237,9 +235,18 @@ def create_sim_cfg():
 
     import isaaclab.sim as sim_utils
 
+    newton_viewer = NewtonGLBackendCfg(
+        show_particles=SHOW_PARTICLES,
+        particle_color=WATER_COLOR,
+        initial_renderer=args_cli.initial_renderer,
+        rtx_render_settings={
+            "omni:rtx:quality": ("Int", args_cli.rtx_quality),
+            "omni:rtx:rt:reflections:enabled": ("Bool", True),
+            "omni:rtx:rt:reflections:maxBounces": ("Int", 2),
+        },
+    )
     return sim_utils.SimulationCfg(
         dt=1.0 / SIMULATION_HZ,
-        device=args_cli.device,
         gravity=(0.0, 0.0, -9.81),
         visualizer_cfgs=VisualizerCfg(
             eye=CAMERA_EYE,
@@ -247,16 +254,7 @@ def create_sim_cfg():
             focal_length=30.0,
             enable_live_plots=False,
             backend=MultiBackendVisualizerCfg(
-                newton_gl=NewtonGLBackendCfg(
-                    show_particles=SHOW_PARTICLES,
-                    particle_color=WATER_COLOR,
-                    initial_renderer=args_cli.initial_renderer,
-                    rtx_render_settings={
-                        "omni:rtx:quality": ("Int", args_cli.rtx_quality),
-                        "omni:rtx:rt:reflections:enabled": ("Bool", True),
-                        "omni:rtx:rt:reflections:maxBounces": ("Int", 2),
-                    },
-                ),
+                newton_gl=newton_viewer, newton_rtx=newton_viewer.replace(initial_renderer="rtx")
             ),
         ),
         physics=NewtonCfg(
@@ -539,7 +537,7 @@ def main() -> None:
         import isaaclab.sim as sim_utils
 
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
         surface_renderer = create_surface_renderer(sim) if SHOW_SURFACE else None

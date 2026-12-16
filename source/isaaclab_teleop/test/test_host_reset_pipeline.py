@@ -65,9 +65,7 @@ _ResetFixture = tuple[TeleopSessionLifecycle, OutputCombiner, _ResetProbe, dict[
 @pytest.fixture
 def reset_pipeline() -> tuple[TeleopSessionLifecycle, OutputCombiner, _ResetProbe, dict[str, RetargeterIO]]:
     probe = _ResetProbe()
-    lifecycle = TeleopSessionLifecycle(
-        IsaacTeleopCfg(pipeline_builder=lambda: probe, sim_device="cpu"), use_kit_xr_bridge=False
-    )
+    lifecycle = TeleopSessionLifecycle(IsaacTeleopCfg(pipeline_builder=lambda: probe, sim_device="cpu"))
     pipeline = lifecycle._build_combined_pipeline(probe)
     controller_inputs = {}
     for name, group_type in lifecycle._button_controllers.input_spec().items():
@@ -284,9 +282,7 @@ def test_reset_waits_for_post_notification_external_pose(monkeypatch: pytest.Mon
     probe = _PoseDeltaProbe()
     pose_source = ValueInput(TeleopSessionLifecycle.WORLD_T_ANCHOR_INPUT_NAME, TransformMatrix())
     graph = probe.connect({"pose": pose_source.output(ValueInput.VALUE)})
-    lifecycle = TeleopSessionLifecycle(
-        IsaacTeleopCfg(pipeline_builder=lambda: graph, sim_device="cpu"), use_kit_xr_bridge=False
-    )
+    lifecycle = TeleopSessionLifecycle(IsaacTeleopCfg(pipeline_builder=lambda: graph, sim_device="cpu"))
     pipeline = lifecycle._build_combined_pipeline(graph)
     controller_inputs = {}
     for name, group_type in lifecycle._button_controllers.input_spec().items():

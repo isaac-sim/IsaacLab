@@ -10,7 +10,7 @@ import math
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
-from isaaclab_newton.physics import KaminoPADMMSolverCfg, MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.physics import KaminoSCCSolverCfg, MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
@@ -48,7 +48,7 @@ class CartpolePhysicsCfg(PresetCfg):
         solver_cfg=MJWarpSolverCfg(njmax=5, nconmax=3, integrator="implicitfast"),
     )
     newton_kamino: NewtonCfg = NewtonCfg(
-        solver_cfg=KaminoPADMMSolverCfg(sparse_jacobian=True),
+        solver_cfg=KaminoSCCSolverCfg(integrator="euler", sparse_jacobian=True),
     )
     default: NewtonCfg = newton_mjwarp
 
@@ -70,6 +70,7 @@ def reset_joints(subset: mdp2.SubsetSelector, position_range: tuple, velocity_ra
 
 TASK = mdp2.TaskCfg(
     actions={"joint_effort": mdp2.DirectAction(robot.joint_effort_target, subset=cart, scale=100.0)},
+    quantities={"success_rate": mdp2.Quantity(mdp.survival, inputs={"time_out": mdp2.time_out}, record=True)},
     observations={
         "policy": {
             "joint_pos_rel": mdp2.Observation(

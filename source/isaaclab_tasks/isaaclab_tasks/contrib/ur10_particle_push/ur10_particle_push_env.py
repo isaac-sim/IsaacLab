@@ -380,7 +380,7 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
             frame = UsdGeom.XformCache().GetLocalToWorldTransform(anchor).RemoveScaleShear().GetInverse()
             rotation = frame.ExtractRotationQuat()
             prototype_xform = wp.transform(frame.ExtractTranslation(), (*rotation.GetImaginary(), rotation.GetReal()))
-        prototype_builder = copy_newton_clone_source(source_path, xform=prototype_xform)
+        prototype_builder = copy_newton_clone_source(source_path, xform=prototype_xform, sim=self.sim)
         model = prototype_builder.finalize(device=self.device)
 
         body_names = (str(label).rsplit("/", 1)[-1] for label in model.body_label)
