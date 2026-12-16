@@ -20,6 +20,7 @@ import warp as wp
 from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataFormat
+from isaaclab.sensors.camera.camera_exposure import DEFAULT_EXPOSURE, has_neutral_exposure
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp.warp_math import replace_background_depth_wp
@@ -309,16 +310,9 @@ class NewtonWarpRenderer(BaseRenderer):
             ),
         )
         lighting = getattr(self.backend.model, "isaaclab_lighting", None)
-        if lighting is not None and lighting.authored.numpy()[0]:
-            self.newton_sensor.set_ambient_light(lighting.ambient.numpy()[0])
-            direction = lighting.distant_direction.numpy()[0]
-            if any(direction):
-                self.newton_sensor.create_default_light(
-                    direction=wp.vec3(*direction),
-                    color=lighting.distant_color.numpy()[0],
-                    enable_shadows=self.cfg.enable_shadows and bool(lighting.shadows.numpy()[0]),
-                )
-        elif self.cfg.create_default_light:
+        self._scene_lighting = lighting if lighting is not None and lighting.authored.numpy()[0] else None
+        self._light_exposure = None
+        if self._scene_lighting is None and self.cfg.create_default_light:
             self.newton_sensor.create_default_light(enable_shadows=self.cfg.enable_shadows)
 
     @property
@@ -372,7 +366,38 @@ class NewtonWarpRenderer(BaseRenderer):
         render_data = RenderData(self.backend.model, spec, seg_mapper=self._seg_mapper, renderer_cfg=self.cfg)
         far_clip = render_data.far_clip if render_data.far_clip is not None else self.cfg.max_distance
         render_data.render_config = dataclasses.replace(self.newton_sensor.default_render_config, max_distance=far_clip)
+        # Exposure only scales lit colour outputs, so cameras without them don't constrain the shared lights.
+        if self._scene_lighting is not None and any(t in spec.cfg.data_types for t in ("rgb", "rgba", "rgb_hdr")):
+            # As on OVRTX, the camera prim decides: a sensor sharing a neutral prim renders neutral whatever its mode.
+            stage = self._sim.stage
+            neutral = all(has_neutral_exposure(stage.GetPrimAtPath(path)) for path in spec.camera_prim_paths)
+            self._set_scene_lights(1.0 if neutral else DEFAULT_EXPOSURE)
         self._camera_render_data[data_path] = render_data
+
+    def _set_scene_lights(self, exposure: float) -> None:
+        """Hand Newton the scene lights' USD radiance scaled by the camera exposure, which Newton does not apply.
+
+        Lights are shared by the renderer's cameras, so they must agree on the exposure.
+        """
+        if self._light_exposure is not None:
+            if exposure != self._light_exposure:
+                modes = {1.0: "neutral", DEFAULT_EXPOSURE: "default"}
+                raise ValueError(
+                    f"Newton cameras sharing a renderer must share one exposure: got {modes[exposure]!r} after"
+                    f" {modes[self._light_exposure]!r}. Use one ExposureCfg.mode, or give the cameras different"
+                    " renderer configs."
+                )
+            return
+        self._light_exposure = exposure
+        lighting = self._scene_lighting
+        self.newton_sensor.set_ambient_light(lighting.ambient.numpy()[0] * exposure)
+        direction = lighting.distant_direction.numpy()[0]
+        if any(direction):
+            self.newton_sensor.create_default_light(
+                direction=wp.vec3(*direction),
+                color=lighting.distant_color.numpy()[0] * exposure,
+                enable_shadows=self.cfg.enable_shadows and bool(lighting.shadows.numpy()[0]),
+            )
 
     def set_camera_rays(self, render_data: str, rays: wp.array) -> None:
         """Set the ray field shared by every environment of this capture.
@@ -533,4 +558,5 @@ class NewtonWarpRenderer(BaseRenderer):
     def close(self) -> None:
         """Release borrowed native handles and SDP bindings after camera cleanup."""
         self._camera_render_data.clear()
+        self._scene_lighting = self._light_exposure = None
         self.newton_sensor = self.backend = self._scene_data_provider = self._transform_mapping = None
