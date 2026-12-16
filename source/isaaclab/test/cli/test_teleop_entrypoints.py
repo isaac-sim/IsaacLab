@@ -218,7 +218,7 @@ def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
     import isaaclab_teleop
 
     script = source_checkout_root / "examples/demos/pick_and_place.py"
-    monkeypatch.setattr(sys, "argv", [str(script), "--max_steps", "1"])
+    monkeypatch.setattr(sys, "argv", [str(script), "--max_steps", "4"])
     run = runpy.run_path(str(script))["main"]
     closed = []
     keyboard = KeyEventSource() if has_keyboard else None
@@ -230,7 +230,13 @@ def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
     teleop = mock.MagicMock(last_control_events=SimpleNamespace(is_active=None))
     teleop.__enter__.return_value = teleop
     teleop.__exit__.side_effect = lambda *args: closed.append("capture")
-    commands = iter([(None, None), (torch.ones(7), False), (torch.tensor([0.25, -0.5, 1, 0, 0, 0, -1]), True)])
+    # Capture waits, pauses, then sends neutral, down, released and up.
+    commands = iter(
+        [(None, None), (torch.ones(7), False)]
+        + [(torch.tensor([0.25, -0.5, z, 0, 0, 0, -1]), True) for z in (0, -1, 0, 1)]
+    )
+    steps = []
+    env.step.side_effect = lambda actions: steps.append(actions.clone())
 
     def advance():
         action, active = next(commands)
@@ -244,7 +250,8 @@ def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
     instructions = capsys.readouterr().out
     assert ("W/S and A/D move the gantries" in instructions) == has_keyboard
     if has_keyboard:
-        torch.testing.assert_close(env.step.call_args.args[0], torch.tensor([[0.25, -0.5, -200.0, 1.0]]))
+        expected = torch.tensor([[0.25, -0.5, effort, 1.0] for effort in (100.0, 30.0, 30.0, 100.0)])
+        torch.testing.assert_close(torch.cat(steps), expected)
         assert sim.render.call_count == 2
         assert closed == ["capture", "environment"]
     else:

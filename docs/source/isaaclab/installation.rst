@@ -111,14 +111,9 @@ See :ref:`rlinf-flash-attn-toolkit` for CUDA 13.0 setup and the GR00T SDPA alter
    Warp's minimum is not enough for the default GPU training environment. See the
    `PyTorch CUDA 13.0 requirements <https://pytorch.org/blog/pytorch-2-12-release-blog/>`__.
 
-Optional Isaac Sim and rendering
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Optional rendering
+~~~~~~~~~~~~~~~~~~
 
-* **Isaac Sim:** Install the ``isaacsim`` extra for Isaac Sim 6.2 / PhysX workflows. On Linux,
-  its wheels require GLIBC 2.35+. For x86_64 workstations, plan for at least 32 GB RAM,
-  16 GB VRAM, and a supported RTX GPU; training and rendering may need more. Check the
-  `Isaac Sim requirements <https://docs.isaacsim.omniverse.nvidia.com/latest/installation/requirements.html>`__
-  for supported GPUs, tested drivers, and DGX Spark support. Isaac Sim 5.1 and older are unsupported.
 * **Rendering:** Headless Newton simulation does not require RTX hardware. Add the requirements
   of your chosen :doc:`renderer </source/concepts/renderers>` or
   :doc:`visualizer </source/concepts/visualization>` when you need camera images or an interactive
@@ -417,8 +412,8 @@ Optional extras
 
 Add extras only when your project needs them. Most extras work with
 ``uv pip install "isaaclab[<extra>]"`` in a standalone environment or
-``uv add "isaaclab[<extra>]"`` in a uv project. The ``importers`` and ``isaacsim`` extras
-have dedicated commands below.
+``uv add "isaaclab[<extra>]"`` in a uv project. The ``importers`` extra has a dedicated command
+below.
 
 .. list-table::
    :header-rows: 1
@@ -426,9 +421,6 @@ have dedicated commands below.
 
    * - Extra
      - What it installs
-   * - ``isaacsim``
-     - Isaac Sim (``isaacsim[all,extscache]`` version |isaacsim_version|) from
-       `pypi.nvidia.com <https://pypi.nvidia.com>`__.
    * - ``ov``
      - Both OV backends: OV PhysX and OV RTX.
    * - ``ovphysx`` / ``ovrtx``
@@ -493,17 +485,6 @@ Install this extra to convert URDF and MJCF files without Isaac Sim.
 
 .. isaaclab-uv-importers-wheel-install::
 
-Installing the ``isaacsim`` extra
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Isaac Sim 6.2 pins dependencies that conflict with Isaac Lab. Install the ``isaacsim`` extra with
-the tested overrides:
-
-.. isaaclab-uv-isaacsim-wheel-install::
-
-Add other extras inside the brackets when needed; for example, use
-``isaaclab[isaacsim,all]`` to include the curated ``all`` list.
-
 .. _installation-cuda-pytorch:
 
 Installing CUDA-enabled PyTorch
@@ -556,15 +537,7 @@ activate that environment and use the command for your platform:
             unset LD_PRELOAD
             export LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1
 
-If you installed the ``isaacsim`` extra, verify it before running your project:
-
-.. code-block:: bash
-
-   isaacsim
-
-The first launch downloads Isaac Sim extensions and can take more than ten minutes. It also asks
-you to accept the NVIDIA Omniverse EULA; set ``OMNI_KIT_ACCEPT_EULA=yes`` for a non-interactive
-environment. Run a project script with ``python my_script.py``.
+Run a project script with ``python my_script.py``.
 
 Generate VS Code or Cursor settings for the current workspace with:
 

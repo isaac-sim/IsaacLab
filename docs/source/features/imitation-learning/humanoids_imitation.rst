@@ -105,7 +105,7 @@ You can replay the collected demonstrations by running the following command:
 
 .. code:: bash
 
-   uv run --extra teleop,isaacsim isaaclab teleop replay \
+   uv run --extra teleop isaaclab teleop replay \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
    --visualizer newton \
    --device cpu \
@@ -134,7 +134,7 @@ Annotate the demonstrations by running the following command:
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+   uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
    --task Isaac-PickPlace-GR1T2-Abs-Mimic-v0 \
    --visualizer newton \
    --device cpu \
@@ -172,7 +172,7 @@ Place the file under ``IsaacLab/datasets`` and run the following command to gene
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+   uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
    --device cpu \
    --num_envs 20 \
    --generation_num_trials 1000 \
@@ -186,7 +186,7 @@ Use `Robomimic <https://robomimic.github.io/>`__ to train a policy for the gener
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
    --algo bc \
    --normalize_training_actions \
@@ -206,7 +206,7 @@ Visualize the results of the trained policy by running the following command, us
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
    --visualizer newton \
    --device cpu \
@@ -279,7 +279,7 @@ generated using Isaac Lab Mimic for the ``Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-
 
    .. code:: bash
 
-      uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+      uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
       --task Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-v0 \
       --visualizer newton \
       --device cpu \
@@ -295,7 +295,7 @@ generated using Isaac Lab Mimic for the ``Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-
 
    .. code:: bash
 
-      uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+      uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
       --task Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-v0 \
       --visualizer newton \
       --device cpu \
@@ -312,7 +312,7 @@ Use `Robomimic <https://robomimic.github.io/>`__ to train a visuomotor BC agent 
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
    --task IsaacContrib-NutPour-GR1T2-Pink-IK-Abs \
    --algo bc \
    --normalize_training_actions \
@@ -338,7 +338,7 @@ Visualize the results of the trained policy by running the following command, us
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
    --task IsaacContrib-NutPour-GR1T2-Pink-IK-Abs \
    --visualizer newton \
    --device cpu \
@@ -434,7 +434,7 @@ Follow the same data collection, annotation, and generation process as demonstra
 
    .. code:: bash
 
-      uv run --extra teleop,isaacsim isaaclab teleop replay \
+      uv run --extra teleop isaaclab teleop replay \
       --device cpu \
       --visualizer newton \
       --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
@@ -444,7 +444,7 @@ Follow the same data collection, annotation, and generation process as demonstra
 
    .. code:: bash
 
-      uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+      uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
       --device cpu \
       --visualizer newton \
       --task Isaac-Locomanipulation-G1-Abs-Mimic-v0 \
@@ -458,7 +458,7 @@ Place the file under ``IsaacLab/datasets`` and run the following command to gene
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+   uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
    --device cpu --num_envs 20 --generation_num_trials 1000 \
    --input_file ./datasets/dataset_annotated_g1_locomanip.hdf5 --output_file ./datasets/generated_dataset_g1_locomanip.hdf5
 
@@ -470,7 +470,7 @@ At this point you can train a policy that only performs manipulation tasks using
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
    --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs --algo bc \
    --normalize_training_actions \
    --dataset ./datasets/generated_dataset_g1_locomanip.hdf5
@@ -482,7 +482,7 @@ Visualize the trained policy performance:
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
    --device cpu \
    --visualizer newton \
    --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
@@ -671,7 +671,7 @@ pre-built wheels for both x86_64 and aarch64 systems, including DGX Spark.
    Run GR00T commands with ``uv run --no-project --python "$GR00T_PYTHON"`` as shown below.
    ``--no-sync`` alone does not select the GR00T interpreter or bypass install-time overrides.
    If an earlier shared installation changed Isaac Lab's dependencies, restore that
-   environment with ``uv sync --extra isaacsim --extra mimic`` before rollout.
+   environment with ``uv sync --extra mimic`` before rollout.
 
 The compiled PyTorch3D extension is intentionally disabled here because GR00T N1.5 uses only
 ``pytorch3d.transforms``. This avoids compiling unused CUDA renderers and supports systems where
@@ -753,7 +753,7 @@ not import GR00T, Transformers, or GR00T's dataset schema through the policy cli
 
 .. code:: bash
 
-   uv run --extra isaacsim --extra mimic --with msgpack==1.2.3 --with pyzmq==27.2.0 \
+   uv run --extra mimic --with msgpack==1.2.3 --with pyzmq==27.2.0 \
        python scripts/imitation_learning/locomanipulation_sdg/gr00t/rollout_policy.py \
        --policy_host 127.0.0.1 \
        --dataset ./datasets/generated_dataset_g1_locomanip.hdf5 \
@@ -863,7 +863,7 @@ Run the generation command:
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/locomanipulation_sdg/generate_data.py \
+   uv run --extra mimic python scripts/imitation_learning/locomanipulation_sdg/generate_data.py \
        --device cpu \
        --kit_args="--enable isaacsim.replicator.experimental.mobility_gen" \
        --task="Isaac-G1-SteeringWheel-Locomanipulation" \

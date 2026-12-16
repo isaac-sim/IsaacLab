@@ -18,9 +18,11 @@ if TYPE_CHECKING:
 class SurfaceGripperCfg(AssetBaseCfg):
     """Configure a surface gripper using the active physics backend.
 
-    On Newton, ``prim_path`` selects the rigid tool body and the tool geometry below
-    defines four compliant pads with fixed force and seal thresholds. Payloads must
-    have exactly one collider, of box type.
+    On Newton, each suction cup is four compliant pads, and a tool's cups share its seal
+    stiffness and force limits.
+    ``prim_path`` selects either an Isaac Sim surface-gripper prim, which places one cup at
+    each of its attachment points, or a rigid tool body with one cup at :attr:`tool_offset`.
+    Payloads must have exactly one collider, of box type.
     PhysX uses a surface-gripper prim and the four optional PhysX properties below.
     """
 
@@ -43,10 +45,17 @@ class SurfaceGripperCfg(AssetBaseCfg):
     """Newton payload-body expression. All eligible boxes are candidates by default."""
 
     tool_offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    """Newton pad-center translation in the tool frame [m]; local +Z points toward payloads."""
+    """Newton cup-center translation in the frame of a rigid tool body [m]; local +Z points toward payloads."""
 
     pad_spacing: float = 0.007
-    """Newton pad-center offsets from the tool center along local X and Y [m]."""
+    """Newton pad-center offsets from the cup center along the cup's local X and Y [m]."""
 
     pad_radius: float = 0.004
     """Newton pad radius [m]."""
+
+    pad_force_limit: float = 4.0
+    """Newton grip force limit per pad of a single-cup tool [N], shared across a tool's cups.
+
+    Normal, shear, peel and torsion gains and caps scale together to preserve deflection at each limit.
+    Raise it only for heavier payloads: the stiffer pads can make a light payload unstable.
+    """

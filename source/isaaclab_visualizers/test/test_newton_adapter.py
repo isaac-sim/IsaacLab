@@ -689,6 +689,7 @@ def _make_newton_visualizer(viewer, scene_data_provider=None, state=None, *, cfg
         get_scene_data_provider=lambda: provider,
         get_physics_step_count=lambda: visualizer._sim_time,
         is_rendering=True,
+        render_generation=0,
         backend_manager=NewtonManager(NewtonCfg()),
     )
     from isaaclab.visualizers import ImageView, ImageViewCfg
@@ -890,6 +891,52 @@ def test_newton_gl_visualizer_logs_staged_mesh_while_paused(monkeypatch):
 
     assert viewer.events == ["begin_frame", "log_mesh", "end_frame"]
     assert viewer.logged_state is None
+
+
+def test_newton_scene_camera_view_refreshes_when_rendering_without_physics_step():
+    """A render-only loop, which never advances the physics step, still shows the scene camera's new pixels."""
+    viewer = _Viewer()
+    cameras = [SceneCameraCfg(prim_path="/Camera"), PerspectiveCameraCfg()]
+    visualizer = _make_newton_visualizer(
+        viewer, cfg=VisualizerCfg(cameras=cameras, enable_markers=False, backend=NewtonGLBackendCfg())
+    )
+    pixels = wp.zeros((1, 4, 6, 3), dtype=wp.uint8, device="cpu")
+    view = visualizer.current_image_view
+    view.cfg.source = "/Camera"
+    view.camera = Mock(
+        cfg=SimpleNamespace(height=4, data_types=["rgb"]),
+        _data=SimpleNamespace(intrinsic_matrices=SimpleNamespace(torch=torch.eye(3)[None])),
+        data=SimpleNamespace(output={"rgb": SimpleNamespace(warp=pixels)}),
+    )
+    visualizer._select_camera(0)
+
+    visualizer._render_frame()
+    pixels.fill_(200)  # the camera rendered again; the physics step count did not move
+    visualizer._sim.render_generation += 1
+    visualizer._render_frame()
+    assert viewer.logged_image[1].numpy()[0, 0, 0] == 200
+
+
+def test_newton_rtx_viewer_camera_renders_unless_the_scene_captured_it(monkeypatch):
+    """The window renders its own viewer camera each frame, except after a scene capture or while paused."""
+    visualizer = _make_newton_visualizer(_Viewer())
+    monkeypatch.setattr(type(visualizer), "rtx_rendering", property(lambda self: True))
+    monkeypatch.setattr(visualizer, "is_training_paused", lambda: False)
+    camera = visualizer.current_image_view.camera = Mock(_capture_count=3)
+    visualizer._presented_capture_count = 3
+
+    visualizer._refresh_live_rtx_view()  # nothing captured it since the last presented frame
+    camera._invalidate_buffers.assert_called_once()
+
+    camera._invalidate_buffers.reset_mock()
+    camera._capture_count = 4  # an eager scene update already rendered it
+    visualizer._refresh_live_rtx_view()
+    camera._invalidate_buffers.assert_not_called()
+
+    monkeypatch.setattr(visualizer, "is_training_paused", lambda: True)
+    visualizer._presented_capture_count = 4
+    visualizer._refresh_live_rtx_view()
+    camera._invalidate_buffers.assert_not_called()
 
 
 def test_newton_scene_camera_replaces_perspective_rendering(monkeypatch):
