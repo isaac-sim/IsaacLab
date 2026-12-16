@@ -332,17 +332,6 @@ class OVRTXLidar(SensorBase):
             self._render_data, self._data, env_mask=env_mask if due_envs_only else self._ALL_ENV_MASK
         )
 
-    @staticmethod
-    def _update_buffers_batch_impl(sensors: Sequence[SensorBase]) -> None:
-        """Prepare all poses before the first scan, keeping a separate native step for each lidar."""
-        lidars = cast(Sequence[OVRTXLidar], sensors)
-        for lidar in lidars:
-            lidar._push_renderer_pose()
-        sim = lidars[0]._sim
-        sim.render_context.update_scene_state(sim.get_physics_step_count())
-        for lidar in lidars:
-            lidar._renderer.render_lidar(lidar._render_data, lidar._data, env_mask=lidar._ALL_ENV_MASK)
-
     def _push_renderer_pose(self) -> None:
         """Queue the current world pose of every tile for the next render."""
         if self._render_data is None or self._pos_w is None:
@@ -371,7 +360,7 @@ class OVRTXLidar(SensorBase):
             for target in targets
         }
         positions, rotations = [], []
-        for tile_path in self._render_data.lidar_paths:
+        for tile_path in self._render_data.prim_paths:
             path = Sdf.Path(tile_path)
             if path not in mounts:
                 for prefix in reversed(path.GetPrefixes()):
@@ -445,3 +434,14 @@ class OVRTXLidar(SensorBase):
         self._fallback_origins = origins
         self._fallback_quat = torch.zeros((self._num_envs, 4), dtype=torch.float32, device=self._device)
         self._fallback_quat[:, 3] = 1.0
+
+    @staticmethod
+    def _update_buffers_batch_impl(sensors: Sequence[SensorBase]) -> None:
+        """Prepare all poses before the first scan, keeping a separate native step for each lidar."""
+        lidars = cast(Sequence[OVRTXLidar], sensors)
+        for lidar in lidars:
+            lidar._push_renderer_pose()
+        sim = lidars[0]._sim
+        sim.render_context.update_scene_state(sim.get_physics_step_count())
+        for lidar in lidars:
+            lidar._renderer.render_lidar(lidar._render_data, lidar._data, env_mask=lidar._ALL_ENV_MASK)
