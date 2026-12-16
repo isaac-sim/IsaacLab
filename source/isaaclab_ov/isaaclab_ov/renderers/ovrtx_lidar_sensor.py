@@ -360,7 +360,7 @@ class OVRTXLidar(SensorBase):
             for target in targets
         }
         positions, rotations = [], []
-        for tile_path in self._render_data.prim_paths:
+        for tile_path in self._render_data.lidar_paths:
             path = Sdf.Path(tile_path)
             if path not in mounts:
                 for prefix in reversed(path.GetPrefixes()):
