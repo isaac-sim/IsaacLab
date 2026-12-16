@@ -3371,6 +3371,9 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     rotations /= np.linalg.norm(rotations, axis=1, keepdims=True)
     second_path = tuple(renderer._camera_render_data)[1]
     renderer.update_camera(second_path, positions, wp.array(rotations, dtype=wp.quatf, device="cpu"), None)
+    _install_step(renderer, lambda _: False)
+    monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
+    renderer.render(second_path)
     matrices = (
         renderer.scene.stage.write_attribute.call_args.kwargs["tensors"]
         if use_ovstage
@@ -3407,6 +3410,62 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         cameras[1].cleanup()
         assert all(binding.unbind.call_count == 1 for binding in bindings)
         assert all(not binding.unbind.called for binding in cameras[0].intrinsic_bindings)
+
+
+@pytest.mark.parametrize("use_ovstage", [False, True])
+def test_sensor_poses_share_one_write_before_capture(monkeypatch, use_ovstage):
+    """One write pairs each prim with its latest pose, preserving the camera and lidar frame conventions."""
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage, [])
+    monkeypatch.setattr(wp, "synchronize_stream", lambda stream: None)
+    monkeypatch.setattr(ovrtx_renderer_module, "xform_tensor_from_warp", lambda value: value)
+    writes = []
+
+    def record(paths, matrices, **kwargs):
+        writes.append((tuple(paths), matrices.numpy().copy()))
+        return MagicMock()
+
+    def bind(*, prim_paths, **kwargs):
+        binding = MagicMock()
+        binding.write_async.side_effect = functools.partial(record, prim_paths)
+        return binding
+
+    renderer.backend.renderer.bind_attribute.side_effect = bind
+    renderer.scene.stage.query_from_path_list.side_effect = contextlib.nullcontext
+    cameras = ("/Right", "/Left")
+    renderer.create_render_data(SensorRenderSpec(_make_camera_cfg(["depth"]), "cpu", 2, cameras, 2), data_path="/Cam")
+    lidar = _register_lidar(renderer, "/Scan", 1)
+    renderer._warp_device = types.SimpleNamespace(stream=types.SimpleNamespace(cuda_stream=99))
+    renderer.scene.stage.write_attribute.side_effect = lambda query, name, tensors, **kwargs: record(query, tensors)
+    _install_step(renderer, lambda _: False)
+    monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
+
+    rotations = wp.array([[0, 0, 0, 1]] * 2, dtype=wp.quatf, device="cpu")
+    positions = wp.array([[1, 2, 3], [4, 5, 6]], dtype=wp.vec3f, device="cpu")
+    renderer.update_camera("/Cam", positions, rotations, None)
+    renderer.update_lidar(lidar, positions[:1], rotations[:1])
+    renderer.update_lidar(lidar, positions[1:], rotations[1:])
+    renderer.render("/Cam")
+    renderer.render("/Cam")  # No new poses to publish.
+
+    ((paths, transforms),) = writes
+    assert paths == (*cameras, "/Scan_0")
+    np.testing.assert_array_equal(transforms[:, 3, :3], [[1, 2, 3], [4, 5, 6], [4, 5, 6]])
+    np.testing.assert_array_equal(transforms[0, :3, :3], [[0, -1, 0], [0, 0, 1], [-1, 0, 0]])
+    np.testing.assert_array_equal(transforms[2, :3, :3], np.eye(3))
+
+    # The binding can stay the same when a sensor replaces its source arrays.
+    renderer.update_camera("/Cam", positions, rotations, None)
+    renderer.update_lidar(lidar, positions[:1], rotations[:1])
+    renderer.render("/Cam")
+    np.testing.assert_array_equal(writes[-1][1][2, 3, :3], [1, 2, 3])
+
+    # Removing a queued sensor must leave its peer's pending update intact.
+    renderer.update_camera("/Cam", positions, rotations, None)
+    renderer.update_lidar(lidar, positions[:1], rotations[:1])
+    renderer.cleanup_lidar(lidar)
+    renderer.render("/Cam")
+    assert [paths for paths, _ in writes] == [(*cameras, "/Scan_0"), (*cameras, "/Scan_0"), cameras]
+    renderer.close()
 
 
 class _RecordingBinding:

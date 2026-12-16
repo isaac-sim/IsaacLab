@@ -257,6 +257,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
     import isaaclab.sim as sim_utils
     from isaaclab.assets import RigidObjectCfg
     from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.sensors import SensorBase
     from isaaclab.utils import configclass, instantiate, replace
     from isaaclab.visualizers import VisualizerCfg
 
@@ -305,8 +306,11 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         sim.register_interactive_scene(scene)
         sim.reset()
         sim.step(render=False)
-        scene.update(sim.get_physics_dt())
         lidar = scene["lidar"]
+        SensorBase.update_batch(
+            [lidar, scene["spherical"], scene["world"], scene["world_spherical"]], sim.get_physics_dt()
+        )
+        scene["periodic"].update(sim.get_physics_dt())
         data = lidar.data
         points, valid = data.points.torch, data.valid.torch
 
@@ -332,6 +336,12 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         assert not torch.isfinite(lidar.data.points.torch[0]).any()
         assert lidar.data.valid.torch[1].all()
         torch.testing.assert_close(lidar.data.points.torch[1], kept)
+
+        # An eager refresh can force a scan even when the simulation clock has not advanced.
+        scene.cfg.lazy_sensor_update = False
+        scene.update(0.0)
+        assert lidar.data.valid.torch[0].all()
+        scene.cfg.lazy_sensor_update = True
 
         # After a reset of environment 0, the periodic lidar captures again but writes only that
         # environment. Environment 1 is not due and keeps its scan although its target moved.

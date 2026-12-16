@@ -16,7 +16,8 @@ A renderer that implements lidar capture reads those attributes.
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, cast
 
 import torch
 import warp as wp
@@ -224,6 +225,15 @@ class OVRTXLidar(SensorBase):
         self._update_outdated_buffers()
         return self._data
 
+    @property
+    def supports_batch_update(self) -> bool:
+        """Batch every-step lidars. Periodic lidars keep their forced and per-environment capture rules."""
+        return (
+            self.cfg.update_period == 0.0
+            and type(self)._update_buffers_impl is OVRTXLidar._update_buffers_impl
+            and type(self)._update_outdated_buffers is SensorBase._update_outdated_buffers
+        )
+
     def update(self, dt: float, force_recompute: bool = False):
         """Advance the sensor clock.
 
@@ -322,8 +332,19 @@ class OVRTXLidar(SensorBase):
             self._render_data, self._data, env_mask=env_mask if due_envs_only else self._ALL_ENV_MASK
         )
 
+    @staticmethod
+    def _update_buffers_batch_impl(sensors: Sequence[SensorBase]) -> None:
+        """Prepare all poses before the first scan, keeping a separate native step for each lidar."""
+        lidars = cast(Sequence[OVRTXLidar], sensors)
+        for lidar in lidars:
+            lidar._push_renderer_pose()
+        sim = lidars[0]._sim
+        sim.render_context.update_scene_state(sim.get_physics_step_count())
+        for lidar in lidars:
+            lidar._renderer.render_lidar(lidar._render_data, lidar._data, env_mask=lidar._ALL_ENV_MASK)
+
     def _push_renderer_pose(self) -> None:
-        """Write the current world pose of every tile. Safe to call more than once per step."""
+        """Queue the current world pose of every tile for the next render."""
         if self._render_data is None or self._pos_w is None:
             return
 

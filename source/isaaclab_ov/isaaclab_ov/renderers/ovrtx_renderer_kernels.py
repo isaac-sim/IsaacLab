@@ -71,16 +71,42 @@ def hide_environment_bodies_kernel(
     out[i] = pose
 
 
-@wp.kernel
-def create_camera_transforms_kernel(
-    positions: wp.array(dtype=wp.vec3),  # type: ignore
-    orientations: wp.array(dtype=wp.quatf),  # type: ignore
-    transforms: wp.array(dtype=wp.mat44d),  # type: ignore
-):
-    """Convert world-frame camera poses to OVRTX's OpenGL row-vector matrices in one pass."""
+@wp.struct
+class SensorPoses:
+    """World poses of one sensor in prim order."""
+
+    positions: wp.array(dtype=wp.vec3f)
+    orientations: wp.array(dtype=wp.quatf)
+    is_camera: bool
+
+
+@wp.func
+def _sensor_transform(poses: SensorPoses, row: int):
+    orientation = poses.orientations[row]
+    if poses.is_camera:
+        # Only cameras need the world-to-OpenGL basis change.
+        orientation = orientation * wp.quatf(0.5, -0.5, -0.5, 0.5)
+    pose = wp.transformf(poses.positions[row], orientation)
+    return wp.mat44d(wp.transpose(wp.transform_to_matrix(pose)))
+
+
+@wp.kernel(enable_backward=False)
+def create_sensor_transforms_kernel(poses: SensorPoses, transforms: wp.array(dtype=wp.mat44d)):
+    """Convert a single sensor without uploading a row map."""
     i = wp.tid()
-    orientation = orientations[i] * wp.quatf(0.5, -0.5, -0.5, 0.5)
-    transforms[i] = wp.mat44d(wp.transpose(wp.transform_to_matrix(wp.transformf(positions[i], orientation))))
+    transforms[i] = _sensor_transform(poses, i)
+
+
+@wp.kernel(enable_backward=False)
+def create_batched_sensor_transforms_kernel(
+    poses: wp.array(dtype=SensorPoses),
+    rows: wp.array(dtype=wp.vec2i),
+    transforms: wp.array(dtype=wp.mat44d),
+):
+    """Gather each bound prim's sensor and environment into one native matrix array."""
+    i = wp.tid()
+    source = rows[i]
+    transforms[i] = _sensor_transform(poses[source[0]], source[1])
 
 
 @wp.kernel
@@ -233,13 +259,3 @@ def copy_dense_lidar_points_kernel(
         points[i] = wp.vec3f(wp.inf, wp.inf, wp.inf)
         intensity_out[i] = 0.0
     valid[i] = hit
-
-
-@wp.kernel
-def create_lidar_transforms_kernel(
-    positions: wp.array(dtype=wp.vec3),
-    orientations: wp.array(dtype=wp.quatf),
-    transforms: wp.array(dtype=wp.mat44d),
-):
-    i = wp.tid()
-    transforms[i] = wp.mat44d(wp.transpose(wp.transform_to_matrix(wp.transformf(positions[i], orientations[i]))))

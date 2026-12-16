@@ -543,8 +543,8 @@ class InteractiveScene:
         for sensor in self._sensors.values():
             if force_recompute and getattr(sensor.cfg, "render_on_demand", False) is True:
                 sensor.update(dt, force_recompute=False)  # rendered when its data is read, not on every update
-            elif force_recompute and sensor.supports_batch_update:
-                # Defer buffer refresh until all sensors have advanced.
+            elif force_recompute and dt > 0.0 and sensor.supports_batch_update:
+                # A zero-time update leaves clean sensors out of the batch even if they need a forced capture.
                 sensor.update(dt, force_recompute=False)
                 batched_sensors.append(sensor)
             else:

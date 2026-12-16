@@ -77,6 +77,11 @@ has non-finite coordinates and zero intensity, and has ``valid=False``. The buff
 the simulation device. Use ``.warp`` for a Warp view, or clone the Torch view to retain a scan
 across subsequent updates.
 
+With ``lazy_sensor_update=False``, lidars that sample every step (``update_period=0.0``) share
+one pose write per OVRTX renderer. Each lidar still captures its own scan. In a standalone
+loop, use :meth:`~isaaclab.sensors.SensorBase.update_batch` for these lidars in place of
+individual ``update()`` calls. Update periodic lidars individually.
+
 The scene key selects the sensor and the first tensor index selects the environment. To use
 front and rear sensors on one robot, declare two fields with distinct prim paths and read
 ``scene["front_lidar"].data`` and ``scene["rear_lidar"].data`` independently.
