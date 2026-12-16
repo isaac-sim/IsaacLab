@@ -160,10 +160,17 @@ config concatenates its terms. Inherit from ``ObservationGroup`` to also set
 
 Each role can still be a dictionary, and ``subtasks`` stays one. The functions in :mod:`~isaaclab_experimental.mdp2.uses`
 construct ordinary term uses, so explicit bindings, tunables, noise and custom terms work in
-either style. ``compose`` and the builder work on the dictionary form, which
-``task.to_task_cfg()`` returns: code that reads a task's roles should call it. It shares the
-term objects with the authoring config. Make edits before building the MDP. No config lookup
-runs on a simulation step.
+either style. For example, set ``env_cfg.task.events.reset_cart_position.params["offset"]`` on
+Cartpole to change the pair of position and velocity ranges. ``compose`` and the builder work
+on the dictionary form, which ``task.to_task_cfg()`` returns: code that reads a task's roles
+should call it. It shares the term objects with the authoring config. Make edits before
+building the MDP. No config lookup runs on a simulation step.
+
+The registered environments use these groups under ``env_cfg.task``. For example, edit
+``env_cfg.task.rewards.energy.weight`` on Ant or Humanoid. For the Go2 walk and stand split,
+edit ``env_cfg.task.subtasks["stand"].rewards.flat_orientation_l2.weight`` to change only
+the standing task. For a robot variant, see how ``velocity/config/anymal_d/trail_env_cfg.py``
+extends the flat policy with a height scan and disables one inherited reward.
 
 
 Building and inspecting

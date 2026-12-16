@@ -22,6 +22,7 @@ from isaaclab_tasks.utils import PresetCfg
 from isaaclab_assets.robots.anymal import ANYMAL_D_CFG
 
 from ... import mdp as velocity
+from ... import velocity_env_cfg as flat
 from ...velocity_env_cfg import (
     DECIMATION,
     GROUND_MATERIAL,
@@ -31,6 +32,7 @@ from ...velocity_env_cfg import (
     robot,
     scene,
 )
+from . import flat_env_cfg as anymal_d
 from .flat_env_cfg import TASK as FLAT_TASK
 from .flat_env_cfg import AnymalDFlatEnvCfg
 
@@ -42,84 +44,108 @@ GOAL_DISTANCE = (
 """Distance along +x from the spawn to a meter onto the goal platform [m]."""
 EPISODE_LENGTH_S = 45.0
 
-TASK = replace(
-    FLAT_TASK,
-    commands={
-        "base_velocity": replace(
-            FLAT_TASK.commands["base_velocity"],
-            params={
-                **FLAT_TASK.commands["base_velocity"].params,
-                "lin_vel_x": (0.7, 1.0),
-                "lin_vel_y": (0.0, 0.0),
-                "heading": (0.0, 0.0),
-            },
-        ),
-    },
-    quantities={
-        "distance": mdp2.Quantity(
-            mdp.distance_from_origin,
-            inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
-            record=True,
-        ),
-        # Half the commanded distance over an episode, like MDP1's terrain_levels_vel.
-        "demote_distance": mdp2.Quantity(
-            mdp.commanded_distance,
-            inputs={"command": mdp2.commands.base_velocity},
-            params={"duration": EPISODE_LENGTH_S, "fraction": 0.5},
-        ),
-    },
-    observations={
-        "policy": {
-            **FLAT_TASK.observations["policy"],
-            "height_scan": mdp2.Observation(
-                mdp.height_scan,
-                inputs={"pos_w": height_scanner.pos_w, "ray_hits_w": height_scanner.ray_hits_w},
-                params={"offset": 0.5},
-                noise=mdp2.UniformNoise(-0.1, 0.1),
-                clip=(-1.0, 1.0),
-            ),
-        }
-    },
-    rewards={
-        **FLAT_TASK.rewards,
-        "dof_torques_l2": replace(FLAT_TASK.rewards["dof_torques_l2"], weight=-1.0e-5),
-        "feet_air_time": replace(FLAT_TASK.rewards["feet_air_time"], weight=0.125),
-        "flat_orientation_l2": None,
-    },
-    # Long enough to reach the goal at the slowest command.
-    terminations={
-        **FLAT_TASK.terminations,
-        "time_out": mdp2.TimeLimit(episode_length_s=EPISODE_LENGTH_S),
-        "goal_reached": mdp2.Termination(
-            velocity.passed,
-            inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
-            params={"distance": GOAL_DISTANCE},
-            time_out=True,
-        ),
-    },
-    events={
-        # Promote worlds that reached the goal and demote those that fell short.
-        "terrain_levels": mdp2.Event(
-            mdp.terrain_levels,
-            inputs={
-                "distance": mdp2.quantities.distance,
-                "level_origins": scene.level_origins,
-                "demote_distance": mdp2.quantities.demote_distance,
-            },
-            outputs={"env_origins": scene.env_origins},
-            params={"promote_distance": GOAL_DISTANCE},
-        ),
-        **FLAT_TASK.events,
-        "reset_base": replace(
-            FLAT_TASK.events["reset_base"],
-            params={
-                **FLAT_TASK.events["reset_base"].params,
-                # Spawn on the trail's center line.
-                "pose_range": ((-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-0.5, 0.5)),
-            },
-        ),
-    },
-)
+
+@configclass
+class CommandsCfg:
+    base_velocity = replace(
+        FLAT_TASK.commands.base_velocity,
+        params={
+            **FLAT_TASK.commands.base_velocity.params,
+            "lin_vel_x": (0.7, 1.0),
+            "lin_vel_y": (0.0, 0.0),
+            "heading": (0.0, 0.0),
+        },
+    )
+
+
+@configclass
+class QuantitiesCfg:
+    distance = mdp2.Quantity(
+        mdp.distance_from_origin,
+        inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
+        record=True,
+    )
+    # Half the commanded distance over an episode, like MDP1's terrain_levels_vel.
+    demote_distance = mdp2.Quantity(
+        mdp.commanded_distance,
+        inputs={"command": mdp2.commands.base_velocity},
+        params={"duration": EPISODE_LENGTH_S, "fraction": 0.5},
+    )
+
+
+@configclass
+class PolicyCfg(flat.PolicyCfg):
+    height_scan = mdp2.Observation(
+        mdp.height_scan,
+        inputs={"pos_w": height_scanner.pos_w, "ray_hits_w": height_scanner.ray_hits_w},
+        params={"offset": 0.5},
+        noise=mdp2.UniformNoise(-0.1, 0.1),
+        clip=(-1.0, 1.0),
+    )
+
+
+@configclass
+class ObservationsCfg:
+    policy: PolicyCfg = PolicyCfg()
+
+
+@configclass
+class RewardsCfg(anymal_d.RewardsCfg):
+    dof_torques_l2 = replace(FLAT_TASK.rewards.dof_torques_l2, weight=-1.0e-5)
+    feet_air_time = replace(FLAT_TASK.rewards.feet_air_time, weight=0.125)
+    flat_orientation_l2 = None
+
+
+@configclass
+class TerminationsCfg(flat.TerminationsCfg):
+    time_out = mdp2.TimeLimit(episode_length_s=EPISODE_LENGTH_S)
+    goal_reached = mdp2.Termination(
+        velocity.passed,
+        inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
+        params={"distance": GOAL_DISTANCE},
+        time_out=True,
+    )
+
+
+@configclass
+class EventsCfg:
+    # Update terrain origins before the flat task resets the robot at its new origin.
+    terrain_levels = mdp2.Event(
+        mdp.terrain_levels,
+        inputs={
+            "distance": mdp2.quantities.distance,
+            "level_origins": scene.level_origins,
+            "demote_distance": mdp2.quantities.demote_distance,
+        },
+        outputs={"env_origins": scene.env_origins},
+        params={"promote_distance": GOAL_DISTANCE},
+    )
+    physics_material = FLAT_TASK.events.physics_material
+    add_base_mass = FLAT_TASK.events.add_base_mass
+    base_com = FLAT_TASK.events.base_com
+    reset_base = replace(
+        FLAT_TASK.events.reset_base,
+        params={
+            **FLAT_TASK.events.reset_base.params,
+            # Spawn on the trail's center line.
+            "pose_range": ((-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-0.5, 0.5)),
+        },
+    )
+    reset_robot_joints = FLAT_TASK.events.reset_robot_joints
+    push_robot = FLAT_TASK.events.push_robot
+
+
+@configclass
+class AnymalDTrailTaskCfg(anymal_d.AnymalDFlatTaskCfg):
+    commands: CommandsCfg = CommandsCfg()
+    quantities: QuantitiesCfg = QuantitiesCfg()
+    observations: ObservationsCfg = ObservationsCfg()
+    rewards: RewardsCfg = RewardsCfg()
+    terminations: TerminationsCfg = TerminationsCfg()
+    events: EventsCfg = EventsCfg()
+
+
+TASK = AnymalDTrailTaskCfg()
 """The flat task with rough-terrain reward weights, commanded along +x towards the goal platform."""
 
 
@@ -182,4 +208,4 @@ class AnymalDTrailEnvCfg(AnymalDFlatEnvCfg):
         ),
         contact_forces=contact_forces_on("(base|.*_FOOT)"),
     )
-    task: mdp2.TaskCfg = TASK
+    task: AnymalDTrailTaskCfg = TASK
