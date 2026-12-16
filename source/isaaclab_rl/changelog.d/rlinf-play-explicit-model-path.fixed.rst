@@ -1,2 +1,2 @@
-* Applied an explicit RLinf playback ``--model_path`` to both actor and rollout settings,
-  allowing recipes with no default policy checkpoint to run.
+* Used an explicit RLinf playback ``--model_path`` when the actor has no default policy
+  checkpoint, while preserving a separately configured actor path.

@@ -586,12 +586,15 @@ def test_rlinf_launch_passes_checkpoint_and_model_config_to_workers(tmp_path: Pa
     """
     validate = rlinf_launch.validate
 
-    def launch(backend, checkpoint: str):
+    def launch(backend, checkpoint: str, model_path: str | None = None):
+        args = ["--checkpoint", checkpoint]
+        if model_path is not None:
+            args += ["--model_path", model_path]
         with pytest.raises(RuntimeError, match="worker boundary"):
-            rlinf_launch.launch(backend, "--checkpoint", checkpoint)
+            rlinf_launch.launch(backend, *args)
         resolved = validate.call_args.args[0]
         assert resolved.actor.model.model_path == str(tmp_path / "base")
-        assert resolved.rollout.model.model_path == str(tmp_path / "rollout")
+        assert resolved.rollout.model.model_path == str(tmp_path / (model_path or "rollout"))
         assert resolved.rollout.model.model_type == "gr00t"
         assert dict(resolved.rollout.model.rl_head_config) == {"add_value_head": True, "disable_dropout": True}
         return resolved
@@ -609,7 +612,7 @@ def test_rlinf_launch_passes_checkpoint_and_model_config_to_workers(tmp_path: Pa
     weights = run_dir / "checkpoints" / "global_step_8" / "actor" / "model_state_dict" / "full_weights.pt"
     weights.parent.mkdir(parents=True)
     weights.touch()
-    played = launch(play_rlinf, "latest")
+    played = launch(play_rlinf, "latest", "selected-rollout")
     assert played.runner.ckpt_path == str(weights)
 
     # Recipes may require an explicit policy instead of supplying a default checkpoint.
