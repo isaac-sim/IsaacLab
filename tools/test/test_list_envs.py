@@ -9,10 +9,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
-pytestmark = pytest.mark.kitless
-
 
 def test_list_envs_reuses_configs_and_isolates_preset_runs(monkeypatch, capsys) -> None:
     """A listing constructs shared task defaults once without leaking validation changes between runs."""
