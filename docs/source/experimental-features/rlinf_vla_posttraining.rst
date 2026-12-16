@@ -72,7 +72,6 @@ The existing task IDs and recipe now use the revised assets, robot reset poses a
 presets with 320-by-240 RGB observations, 30 Hz control, 25-second episodes and absolute
 joint-position actions. Supply a policy compatible with these settings using ``--model_path``.
 To reproduce an older policy, retain the earlier Isaac Lab revision together with its assets and recipe.
-Both training and evaluation use ``install trocar from tray``.
 
 The lift stage requires the first trocar's world-space center-of-mass height and the second
 trocar's world-space root height to exceed the table height by 0.08 m. This differs from the
@@ -365,7 +364,7 @@ are converted to GR00T format:
 .. code-block:: yaml
 
    isaaclab: &isaaclab_config
-     task_description: "install trocar from tray"
+     task_description: "assemble trocar from tray"
 
      # IsaacLab → RLinf observation mapping
      main_images: "front_camera"
