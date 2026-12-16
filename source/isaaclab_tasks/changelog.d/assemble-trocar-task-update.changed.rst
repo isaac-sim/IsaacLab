@@ -7,6 +7,5 @@
   and absolute joint-position actions.
 * Updated the lift stage and reward defaults from a 0.05 m to a 0.08 m threshold above the table,
   using center-of-mass height for the first trocar and root height for the second.
-* Updated the RLinf recipe instruction to ``install trocar from tray`` for training and evaluation.
 * Preserved the task's transparency, anti-aliasing and RTX settings when selecting ``renderer=rtx`` explicitly.
 * Configured policy camera crops through task observation processors, keeping visual augmentation outside core image preprocessing.
