@@ -96,8 +96,8 @@ cover the default Newton and PyTorch training environment; Isaac Sim is an optio
 
 This release uses Warp |warp_version|. Its prebuilt wheels include the CUDA components needed by Warp,
 so a separate CUDA Toolkit installation is not needed for standard wheel-based use. See
-`Warp installation <https://nvidia.github.io/warp/user_guide/installation.html>`__ and
-`compatibility <https://nvidia.github.io/warp/user_guide/compatibility.html>`__ for its
+`Warp installation <https://nvidia.github.io/warp/stable/user_guide/installation.html>`__ and
+`compatibility <https://nvidia.github.io/warp/stable/user_guide/compatibility.html>`__ for its
 platform and GPU requirements.
 
 Building optional CUDA extensions from source, such as ``flash-attn`` for RLinf,
