@@ -64,6 +64,14 @@ if TYPE_CHECKING:
 __all__ = ["OvPhysxManager", "OvPhysxSceneDataBackend"]
 
 
+def _wait_for_completion(physx: ovphysx.PhysX, receipt: Any) -> None:
+    """Wait for an OvPhysX 1.0 operation or a task from an earlier runtime."""
+    if hasattr(physx, "wait_op"):
+        physx.wait_op(receipt)
+    else:
+        physx.wait_task(receipt)
+
+
 @contextmanager
 def _compiled_stage_cache_for_attach(disable: bool) -> Iterator[None]:
     """Scope the runtime's process-wide cache mode to attach submission."""
@@ -333,12 +341,20 @@ class OvPhysxBackend:
         }
         if is_gpu:
             carbonite_overrides.update({"/physics/suppressReadback": True, "/physics/suppressFabricUpdate": True})
+        if hasattr(ovphysx.PhysXConfig, "cooked_collider_cache_dir"):
+            config = ovphysx.PhysXConfig(
+                num_threads=8, cooked_collider_cache_dir=cache_dir, carbonite_overrides=carbonite_overrides
+            )
+        else:
+            # OvPhysX 1.0 defaults to eight solver threads and fixes the process cache at first startup.
+            cache_key = GlobalConfigKey.COOKED_COLLIDER_CACHE_DIRECTORY
+            if cache_dir is not None and ovphysx.get_global_config(cache_key) is None:
+                ovphysx.set_global_config(cache_key, cache_dir)
+            config = ovphysx.PhysXConfig(carbonite_overrides=carbonite_overrides)
         # CPU scenes select CPU dynamics through their scene attributes (see _set_scene_dynamics_device).
         # OVPhysX's process-wide CPU-only mode is irreversible and would block later CUDA scenes.
         self.physx = ovphysx.PhysX(
-            config=ovphysx.PhysXConfig(
-                num_threads=8, cooked_collider_cache_dir=cache_dir, carbonite_overrides=carbonite_overrides
-            ),
+            config=config,
             active_cuda_gpus=cfg.device.removeprefix("cuda:") if is_gpu else None,
         )
         self.scene = scene
@@ -358,7 +374,7 @@ class OvPhysxBackend:
                 self.rigid_body_view.destroy()
                 self.rigid_body_view = None
             OvPhysxView._close_all_for(self.physx)
-            self.physx.wait_task(self.physx.detach_ovstage())
+            _wait_for_completion(self.physx, self.physx.detach_ovstage())
             self.scene.reset()
             self.stage = None
         if self.scene is None:
@@ -370,7 +386,7 @@ class OvPhysxBackend:
                 operation = self.physx.attach_ovstage(self.scene.stage, read_ordinal=self.scene.ordinal - 1)
                 # Accepted attach failures can retain native ownership. Keep the stage for cleanup.
                 self.stage = self.scene.stage
-            self.physx.wait_task(operation)
+            _wait_for_completion(self.physx, operation)
         except Exception:
             if self.owns_scene and self.stage is None:
                 self.scene.close()
@@ -396,7 +412,7 @@ class OvPhysxBackend:
                 OvPhysxView._close_all_for(physx)
             finally:
                 try:
-                    physx.wait_task(physx.detach_ovstage())
+                    _wait_for_completion(physx, physx.detach_ovstage())
                 finally:
                     try:
                         physx.destroy()
@@ -756,7 +772,7 @@ class OvPhysxManager(PhysicsManager):
             ).wait()
             scene.commit()
             operation = self.backend.physx.update_from_ovstage(ordinal, ordinal)
-            self.backend.physx.wait_task(operation)
+            _wait_for_completion(self.backend.physx, operation)
 
         # Publish only after successful completion; a failed native update need not be atomic.
         self._gravity = gravity_value
@@ -837,7 +853,8 @@ class OvPhysxManager(PhysicsManager):
         logger.info("OvPhysxManager: attached OVStage to ovphysx (device=%s)", ovphysx_device)
 
         for source, targets, transforms, env_ids, _ in native_clones:
-            self.backend.physx.wait_task(self.backend.physx.clone(source, targets, transforms or None, env_ids=env_ids))
+            operation = self.backend.physx.clone(source, targets, transforms or None, env_ids=env_ids)
+            _wait_for_completion(self.backend.physx, operation)
 
         # Pinned runtimes need explicit warmup before metadata and binding access, including on CPU.
         # Newer runtimes finish construction and DirectGPU upload in the attach/clone tasks above.

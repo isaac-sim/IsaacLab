@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, closing, nullcontext
+from dataclasses import dataclass
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -111,14 +112,13 @@ def test_manager_supports_pinned_runtime_api(manager, monkeypatch, tmp_path, dev
             self.calls.append(("update_articulations_kinematic",))
 
     # Strict signature: a keyword the real wheel would reject fails here.
-    def pinned_config(*, num_threads=None, cooked_collider_cache_dir=None, carbonite_overrides=None):
-        return SimpleNamespace(
-            num_threads=num_threads,
-            cooked_collider_cache_dir=cooked_collider_cache_dir,
-            carbonite_overrides=carbonite_overrides,
-        )
+    @dataclass(kw_only=True)
+    class PinnedConfig:
+        num_threads: int | None = None
+        cooked_collider_cache_dir: str | None = None
+        carbonite_overrides: dict | None = None
 
-    runtime = SimpleNamespace(PhysX=PinnedPhysX, PhysXConfig=pinned_config, bootstrap=lambda: None)
+    runtime = SimpleNamespace(PhysX=PinnedPhysX, PhysXConfig=PinnedConfig, bootstrap=lambda: None)
     monkeypatch.setattr(module, "ovphysx", runtime)
 
     backend = module.OvPhysxBackend(OvPhysxBackendCfg(device=device, cooked_collider_cache_dir=cache_dir))
@@ -409,6 +409,7 @@ def test_population_respects_physics_config_and_preserves_clone_data(
     """Import physics only when requested, retaining resolved values and clone data with either copy timing."""
     import numpy as np
     import ovstage
+    from isaaclab_ov.ovstage_compat import installed_version
     from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 
     from pxr import Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
@@ -440,7 +441,8 @@ def test_population_respects_physics_config_and_preserves_clone_data(
     joint = UsdPhysics.RevoluteJoint.Define(stage, "/World/Prototype/Joint")
     joint.CreateBody0Rel().SetTargets(["/World/Prototype/Body"])
     joint.CreateBody1Rel().SetTargets(["/World/Prototype/Other"])
-    UsdPhysics.DriveAPI.Apply(joint.GetPrim(), "angular").CreateStiffnessAttr(42.0)
+    stiffness_per_degree = 42.0
+    UsdPhysics.DriveAPI.Apply(joint.GetPrim(), "angular").CreateStiffnessAttr(stiffness_per_degree)
     joint.GetPrim().AddAppliedSchema("PhysxJointAxisAPI:angular")
     joint.GetPrim().AddAppliedSchema("PhysxDrivePerformanceEnvelopeAPI:angular")
     UsdPhysics.CollisionAPI.Apply(UsdGeom.Plane.Define(stage, "/World/Plane").GetPrim())
@@ -484,7 +486,12 @@ def test_population_respects_physics_config_and_preserves_clone_data(
         np.testing.assert_allclose(read("/World/Override", "physics:gravityDirection"), [1.0, 0.0, 0.0])
         np.testing.assert_allclose(read("/World/Copy/Body", "physxRigidBody:sleepThreshold"), [50.0])
         np.testing.assert_allclose(read("/World/Copy/Other", "physxRigidBody:sleepThreshold"), [0.123])
-        np.testing.assert_allclose(read("/World/Copy/Joint", "drive:angular:physics:stiffness"), [42.0])
+        # OvPhysX 1.0 converts angular gains to per-radian units during population, before cloning.
+        version = installed_version("ovphysx")
+        stiffness = (
+            np.rad2deg(stiffness_per_degree) if version is not None and version.major >= 1 else stiffness_per_degree
+        )
+        np.testing.assert_allclose(read("/World/Copy/Joint", "drive:angular:physics:stiffness"), [stiffness])
         np.testing.assert_allclose(
             read("/World/Copy/Joint", "physxJointAxis:angular:maxJointVelocity"), [np.finfo(np.float32).max]
         )
