@@ -105,8 +105,6 @@ def create_directory_structure(output_path: str, video_key: str = "observation.i
     (base_path / "data" / chunk_name).mkdir(parents=True, exist_ok=True)
     (base_path / "videos" / chunk_name / video_key).mkdir(parents=True, exist_ok=True)
 
-    print(f"Created directory structure at {output_path}")
-
 
 def _encoded_image_shape(shape: tuple[int, int, int]) -> tuple[int, int, int]:
     """Round each spatial dimension up to an even pixel count for YUV 4:2:0."""
@@ -145,7 +143,8 @@ def extract_video_from_images(images: np.ndarray, output_path: str, fps: float =
 
     height, width, _ = _encoded_image_shape((H, W, C))
     with av.open(output_path, "w") as container:
-        stream = container.add_stream("libx264", rate=Fraction(fps).limit_denominator(1001))
+        # Limit how many frames GR00T has to decode when sampling shuffled timesteps.
+        stream = container.add_stream("libx264", rate=Fraction(fps).limit_denominator(1001), options={"g": "12"})
         stream.codec_context.width = width
         stream.codec_context.height = height
         stream.codec_context.pix_fmt = "yuv420p"
@@ -402,12 +401,16 @@ def _convert_dataset(input_dir: str, output_path: str) -> None:
             f.write(json.dumps(task) + "\n")
 
 
-def convert_dataset(input_dir: str, destination: Path) -> None:
+def convert_dataset(input_dir: str, destination: str | Path) -> None:
     """Stage a LeRobot export and replace only the three dataset folders, rolling back failed moves."""
+    destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
     folders = ("data", "videos", "meta")
     if not (destination / "meta/info.json").is_file() and any((destination / name).exists() for name in folders):
-        raise FileExistsError(f"Refusing to replace folders in an unrecognized dataset at {destination}")
+        raise FileExistsError(
+            f"Refusing to replace folders in an unrecognized dataset at {destination}. "
+            "Move or remove the existing data, videos and meta folders, or choose an empty output directory."
+        )
 
     with TemporaryDirectory(dir=destination) as staging:
         _convert_dataset(input_dir, staging)
@@ -441,4 +444,4 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    convert_dataset(args.input_dir, Path(args.output_path))
+    convert_dataset(args.input_dir, args.output_path)
