@@ -178,6 +178,7 @@ def test_newton_visualizer_draws_one_surface_per_mpm_material(monkeypatch: pytes
     )
     materials = {
         "sand": material(surface_cfg),
+        "sand_light": material(surface_cfg),
         "particles": material(None),
         "hidden": material(surface_cfg, visible=False),
         "cloth": object(),
@@ -191,10 +192,13 @@ def test_newton_visualizer_draws_one_surface_per_mpm_material(monkeypatch: pytes
     visualizer._log_particle_surfaces()
     visualizer._log_particle_surfaces()
 
-    assert len(renderers) == 1 and renderers[0].updates == 2
+    assert len(renderers) == 2 and [renderer.updates for renderer in renderers] == [2, 2]
     assert renderers[0].surface["voxel_size"] == 0.05 and renderers[0].surface["world_count"] == 2
     settings = renderers[0].settings
+    # every material has a mesh of its own, named after the material's unique name in the scene
     assert settings["path"] == "/Visuals/particle_surface/sand"
+    assert renderers[1].settings["path"] == "/Visuals/particle_surface/sand_light"
+    assert renderers[1].settings["particle_mask"] is materials["sand_light"].particle_mask
     assert settings["color"] == (0.1, 0.2, 0.3) and settings["opacity"] == 0.5 and settings["use_cuda_graph"]
     assert settings["particle_mask"] is materials["sand"].particle_mask
     assert viewer.show_particles is False
