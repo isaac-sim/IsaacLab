@@ -3261,6 +3261,7 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
     """Release only the given camera, even if its pending native operations fail."""
     events = []
     renderer = _make_renderer_with_backend(events, use_ovstage)
+    events.clear()
     (other_camera,) = renderer._camera_render_data.values()
     render_data = _make_ovrtx_camera_render_data("RenderCamera_to_remove")
     path = "/Render/CameraToRemove"
@@ -3416,7 +3417,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     _install_step(renderer, lambda _: False)
     monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
     renderer.render(second_path)
-    assert wp.launch.call_args.args[2][:2] == [positions, quats]
+    wp.launch.assert_called_once()
 
     # OpenGL's right/up/back axes are -Y/+Z/-X in the world camera convention.
     basis = np.eye(4)
@@ -3457,7 +3458,6 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     monkeypatch.setattr(renderer, "_publish_lidar_output", MagicMock())
     renderer.render_lidar(lidar_path, LidarData(1, 1, "cpu"), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
     np.testing.assert_allclose(written_matrices(), world[:1], atol=1e-6, rtol=0)
-    assert wp.launch.call_args.args[2][:2] == [positions, quats]
 
     for row in (1, 0):
         wp.launch.reset_mock()
@@ -3468,7 +3468,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         renderer.update_lidar(lidar_path, positions, quats[1:])
         renderer.update_lidar(lidar_path, positions[row:], quats[1:])
         renderer.update_transforms()
-        write.assert_called_once()
+        write.assert_not_called()
         renderer.render(second_path)
         wp.launch.assert_called_once()
         write.assert_called_once()
@@ -3575,8 +3575,8 @@ def test_ovrtx_close_releases_bindings_before_registry_resources(use_ovstage):
         for name in ("camera", "object", "geometry"):
             assert events.index(f"release_query:{name}") < events.index(f"destroy_path_list:{name}")
     else:
-        assert sorted(events) == ["unbind:camera", "unbind:geometry", "unbind:object"]
-    assert renderer._object_xform_binding is renderer._geometry_points_binding is None
+        assert sorted(events) == ["unbind:camera", "unbind:geometry"]
+    assert renderer._geometry_points_binding is None
     SimulationContext.instance().close_backend(renderer.backend)
     assert events[-1] == "destroy_renderer"
     if use_ovstage:
