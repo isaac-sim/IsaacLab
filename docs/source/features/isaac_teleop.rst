@@ -933,15 +933,21 @@ Keep the runtime running between sessions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The CloudXR runtime that a session starts stops when that session ends, so the headset connects
-again on the next run. To keep one runtime across sessions, for example to leave the headset
-connected between runs or to run several sessions at once, start the service yourself first.
-Sessions attach to a running service and leave it running:
+again on the next run.
+
+Kit XR (``--xr``) sessions and keyboard, gamepad and SpaceMouse sessions can share one runtime
+instead, for example to leave the headset connected between runs or to run several sessions at
+once. Start the service yourself first; these sessions attach to a running service and leave it
+running:
 
 .. code-block:: bash
 
    uv run --no-sync python -m isaaccapture.cloudxr.service start
-   # ... run any number of sessions ...
+   # ... run any number of Kit XR or keyboard, gamepad and SpaceMouse sessions ...
    uv run --no-sync python -m isaaccapture.cloudxr.service stop
+
+OVXR (``--ovxr``) sessions always start their own runtime and do not attach to a running service.
+Stop the service before you start one; see :ref:`cloudxr-teleoperation-troubleshooting`.
 
 Disable auto-launch
 ~~~~~~~~~~~~~~~~~~~
