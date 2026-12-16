@@ -945,7 +945,7 @@ jobs:
       # The base checkout runs its own copy of the action, which may predate its kit-less defaults.
       with:
         image-tag: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}
-        isaacsim-base-image: ubuntu
+        isaacsim-base-image: nvcr.io/nvidia/base/ubuntu
         isaacsim-version: '24.04'
         dockerfile-path: docker/Dockerfile.kitless
         cache-tag: cache-kitless
