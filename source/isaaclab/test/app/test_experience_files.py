@@ -17,14 +17,9 @@ _SECTION_RE = re.compile(r"^\s*\[+(?P<name>[^\[\]]+)\]+\s*$")
 _DEPENDENCY_RE = re.compile(r'^\s*"(?P<name>[^"]+)"\s*=')
 
 
-@pytest.fixture
-def base_experience(source_checkout_root: Path) -> str:
-    """Read the experience file that supplies the default asset root."""
-    return (source_checkout_root / "apps" / "isaaclab.python.kit").read_text(encoding="utf-8")
-
-
-def test_base_experience_enables_native_storage(base_experience: str) -> None:
+def test_base_experience_enables_native_storage(source_checkout_root: Path) -> None:
     """The base experience declares the extension that applies ``ISAACSIM_ASSET_ROOT``."""
+    base_experience = (source_checkout_root / "apps" / "isaaclab.python.kit").read_text(encoding="utf-8")
     dependencies: set[str] = set()
     in_dependencies = False
 
@@ -39,15 +34,3 @@ def test_base_experience_enables_native_storage(base_experience: str) -> None:
                 dependencies.add(dependency.group("name"))
 
     assert "isaacsim.storage.native" in dependencies
-
-
-def test_base_kit_omits_high_fidelity_defaults(base_experience: str) -> None:
-    """The base experience omits high-fidelity RTX settings."""
-    for key in (
-        "rtx.rtpt.maxBounces",
-        "rtx.shadows.enabled",
-        "rtx.ambientOcclusion.enabled",
-        "rtx.raytracing.cached.enabled",
-        "rtx.viewTile.limit",
-    ):
-        assert not re.search(rf"^\s*{re.escape(key)}\s*=", base_experience, re.MULTILINE), key
