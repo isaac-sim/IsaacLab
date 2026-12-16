@@ -2727,7 +2727,7 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
     for path, camera in renderer._camera_render_data.items():
         data = CameraData.allocate(["rgb"], 2, 2, 2, "cpu", renderer.supported_output_types())
         data.create_buffers(2, "cpu")
-        renderer.set_outputs(path, data.output, camera_data=data)
+        renderer.set_outputs(path, data.output, output_info=data.info)
         camera_data.append(data)
         renderer.backend.render_products.update(camera.render_product_paths)
     frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device="cpu"))
@@ -3120,7 +3120,7 @@ def test_segmentation_outputs_share_metadata_and_clear_stale_labels(monkeypatch,
         device="cpu",
         supported_specs=renderer.supported_output_types(),
     )
-    renderer.set_outputs(path, camera_data.output, camera_data=camera_data)
+    renderer.set_outputs(path, camera_data.output, output_info=camera_data.info)
     seeded_keys = tuple(camera_data.info)
     stable_id = (42, 0, 0, 0)
     maps = {

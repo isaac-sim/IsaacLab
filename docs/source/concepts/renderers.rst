@@ -419,8 +419,8 @@ Calling ``renderer.render()`` performs no rendering.
 
 .. code-block:: python
 
-   renderer.set_outputs(first_path, first_camera_data.output, camera_data=first_camera_data)
-   renderer.set_outputs(second_path, second_camera_data.output, camera_data=second_camera_data)
+   renderer.set_outputs(first_path, first_camera_data.output, output_info=first_camera_data.info)
+   renderer.set_outputs(second_path, second_camera_data.output, output_info=second_camera_data.info)
 
    # Each capture writes pixels and metadata into the registered destinations.
    renderer.render(first_path, second_path)

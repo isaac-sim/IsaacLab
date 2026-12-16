@@ -516,13 +516,14 @@ class OVRTXCameraRenderData:
         # "auto" and "all" both start with one render product for all environments.
         self._set_layout(render_scope_name, max_envs if isinstance(max_envs, int) else self.num_envs)
         self.warp_buffers: dict[str, wp.array] = {}
-        self.camera_data: CameraData | None = None
+        # Caller-owned metadata destination registered with warp_buffers; updated in place during render().
+        self.output_info: dict[str, Any] | None = None
         self.intrinsic_bindings: list[AttributeBinding] = []
         self.camera_writes = _AsyncWriteBuffers[wp.array]()
         self.pending: tuple[Operation[PendingFetch[RenderProductSetOutputs]], dict | None] | None = None
         self.ready: tuple[Operation[PendingFetch[RenderProductSetOutputs]], dict | None] | None = None
         self.capture: dict[str, ProxyArray] = {}
-        # Per-output metadata collected during render() and copied into CameraData.info by read_output().
+        # Per-output metadata collected during render() and copied into the registered output_info.
         # Populated for "semantic_segmentation" (with an "idToLabels" mapping) and
         # "instance_segmentation" (with "idToLabels" and "idToSemantics" mappings).
         self.renderer_info: dict[str, Any] = {}
@@ -553,6 +554,8 @@ class OVRTXCameraRenderData:
             self.camera_xform_binding = None
             self.intrinsic_bindings.clear()
             self.warp_buffers.clear()
+            # Drop the reference only: the caller owns this mapping.
+            self.output_info = None
             self.renderer_info.clear()
 
     def _set_layout(self, render_scope_name: str, max_envs: int) -> None:
@@ -1528,7 +1531,7 @@ class OVRTXRenderer(BaseRenderer):
         )
 
     def set_outputs(
-        self, render_data: str, output_data: dict[str, ProxyArray], *, camera_data: CameraData | None = None
+        self, render_data: str, output_data: dict[str, ProxyArray], *, output_info: dict[str, Any] | None = None
     ) -> None:
         """Register pre-allocated warp output buffers for rendering.
 
@@ -1543,7 +1546,7 @@ class OVRTXRenderer(BaseRenderer):
         data.warp_buffers = {
             name: proxy.warp for name, proxy in output_data.items() if name != str(RenderBufferKind.RGB)
         }
-        data.camera_data = camera_data
+        data.output_info = output_info
 
     def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:
         """Snapshot delayed-image metadata without changing live camera state."""
@@ -1564,6 +1567,12 @@ class OVRTXRenderer(BaseRenderer):
         camera_data: CameraData | None = None,
     ) -> None:
         """Publish the pixels of the render products of this sensor, and copy matching metadata when requested."""
+        if camera_data is not None:
+            assert camera_data.info is not None, "CameraData.info should be created in CameraData.allocate"
+        self._publish(render_data, None if camera_data is None else camera_data.info)
+
+    def _publish(self, render_data: str, output_info: dict[str, Any] | None) -> None:
+        """Publish this sensor's available pixels, and its matching metadata into ``output_info`` when given."""
         data = get_camera_capture_data(self._camera_render_data, render_data)
         if self.cfg.async_rendering and not self.backend.cfg.use_ovstage and data.ready is None:
             return
@@ -1583,11 +1592,10 @@ class OVRTXRenderer(BaseRenderer):
                 # Retain the native operation, but do not publish this priming image twice.
                 data.pending = (operation, None)
             data.ready = None
-        if camera_data is not None:
-            assert camera_data.info is not None, "CameraData.info should be created in CameraData.allocate"
-            for output_name in camera_data.info:
+        if output_info is not None:
+            for output_name in output_info:
                 info = data.renderer_info.get(output_name)
-                camera_data.info[output_name] = {**(info or {}), "capture": capture} if capture else info
+                output_info[output_name] = {**(info or {}), "capture": capture} if capture else info
 
     @contextlib.contextmanager
     def _map_render_var_to_dlpack(self, render_var: RenderVarOutput) -> Iterator[wp.array]:
@@ -2308,8 +2316,8 @@ class OVRTXRenderer(BaseRenderer):
                 )
         self.backend.unrendered.clear()
         for path, data in zip(render_data, cameras, strict=True):
-            if data.camera_data is not None:
-                self.read_output(path, data.camera_data)
+            if data.output_info is not None:
+                self._publish(path, data.output_info)
 
     def _apply_split_plan(self, plan: _SplitPlan, error: RuntimeError) -> None:
         """Move the camera sensors of ``plan`` to new render products, or end their search.

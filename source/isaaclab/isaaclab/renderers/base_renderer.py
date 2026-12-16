@@ -110,9 +110,11 @@ class BaseRenderer(ABC):
 
     @abstractmethod
     def set_outputs(
-        self, render_data: str, output_data: dict[str, ProxyArray], *, camera_data: CameraData | None = None
+        self, render_data: str, output_data: dict[str, ProxyArray], *, output_info: dict[str, Any] | None = None
     ) -> None:
         """Register output buffers and a metadata destination for publication during render.
+
+        The destinations are plain containers, so any sensor can register them.
 
         References remain bound until registration is replaced or the capture is cleaned up.
         Renderers write only requested captures, including metadata matching delayed images.
@@ -123,9 +125,9 @@ class BaseRenderer(ABC):
                 to pre-allocated :class:`~isaaclab.utils.warp.ProxyArray` wrappers where
                 rendered data will be written. Use ``.warp`` for the underlying warp array
                 or ``.torch`` for a zero-copy tensor view.
-            camera_data: Container whose ``info`` receives render metadata. Its output mapping may
-                differ from ``output_data`` when camera processors replace public outputs.
-                Omit only for legacy callers that publish metadata separately.
+            output_info: Mapping from output name to metadata, updated in place during render.
+                Its keys may differ from ``output_data`` when camera processors replace public
+                outputs. Omit only for legacy callers that publish metadata separately.
         """
         pass
 

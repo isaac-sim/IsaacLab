@@ -291,7 +291,7 @@ class _CpuCamera(Camera):
         self._data = CameraData.allocate([], 1, 1, 2, "cpu", {})
         self._data.create_buffers(2, "cpu")
         self._render_outputs = {}
-        self._renderer.set_outputs(self._render_data, self._render_outputs, camera_data=self._data)
+        self._renderer.set_outputs(self._render_data, self._render_outputs, output_info=self._data.info)
         self._frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device="cpu"))
         self._pose_pending = wp.zeros(2, dtype=wp.bool, device="cpu")
         self._has_pending_poses = False
@@ -372,12 +372,12 @@ def camera_batch_context(sim, monkeypatch):
     renderer = sim.get_or_create_backend(NewtonWarpRendererCfg(class_type=_renderer))
     batches = []
     destinations = {}
-    renderer.set_outputs.side_effect = lambda rd, outputs, *, camera_data: destinations.update({rd.name: camera_data})
+    renderer.set_outputs.side_effect = lambda rd, outputs, *, output_info: destinations.update({rd.name: output_info})
 
     def render(*requests):
         batches.append([(rd.name, rd.pose) for rd in requests])
         for rd in requests:
-            destinations[rd.name].info.update(pose=rd.pose)
+            destinations[rd.name].update(pose=rd.pose)
 
     renderer.render.side_effect = render
     return ctx, renderer, batches

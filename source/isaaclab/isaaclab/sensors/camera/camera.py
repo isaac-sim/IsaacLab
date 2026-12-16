@@ -923,7 +923,7 @@ class Camera(SensorBase):
         self._update_poses()
         # A processor may publish an output under the name of a render output that it reads.
         self._render_outputs = dict(self._data.output)
-        self._renderer.set_outputs(self._render_data, self._render_outputs, camera_data=self._data)
+        self._renderer.set_outputs(self._render_data, self._render_outputs, output_info=self._data.info)
 
     def _read_authored_opencv_intrinsics(
         self, prim: Usd.Prim, width: int, height: int, env_id: int

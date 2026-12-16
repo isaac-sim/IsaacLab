@@ -421,14 +421,17 @@ class NewtonWarpRenderer(BaseRenderer):
             wp.copy(data.camera_rays, rays)
 
     def set_outputs(
-        self, render_data: str, output_data: dict[str, ProxyArray], *, camera_data: CameraData | None = None
+        self, render_data: str, output_data: dict[str, ProxyArray], *, output_info: dict[str, Any] | None = None
     ) -> None:
-        """Store output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`."""
+        """Store output buffers and publish static segmentation metadata into ``output_info``.
+
+        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`.
+        """
         data = get_camera_capture_data(self._camera_render_data, render_data)
         data.set_outputs(output_data)
-        if camera_data is not None:
+        if output_info is not None:
             # Newton's segmentation labels are fixed when the scene is constructed.
-            camera_data.info.update(data.segmentation_info())
+            output_info.update(data.segmentation_info())
 
     def update_transforms(self) -> None:
         """No-op: the shared sensor pipeline refreshes transforms immediately before rendering."""
