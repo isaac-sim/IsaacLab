@@ -20,20 +20,18 @@ parser = argparse.ArgumentParser(description="Keyboard control for Isaac Lab Pic
 parser.add_argument("--num_envs", type=int, default=32, help="Number of environments to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-# surface grippers only run on CPU, and the launcher applies --device to the environment
-parser.set_defaults(visualizer=["newton"], device="cpu")
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
-from isaaclab_isaacsim.assets import SurfaceGripperCfg
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
+from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg, SurfaceGripperCfg
 from isaaclab.envs import DirectRLEnv, DirectRLEnvCfg
 from isaaclab.markers import SPHERE_MARKER_CFG
 from isaaclab.scene import InteractiveSceneCfg
@@ -51,7 +49,7 @@ class PickAndPlaceSceneCfg(InteractiveSceneCfg):
 
     robot: ArticulationCfg = replace(PICK_AND_PLACE_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     cube: RigidObjectCfg = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/Cube",
+        prim_path="{ENV_REGEX_NS}/Cube",
         spawn=sim_utils.CuboidCfg(
             size=(0.4, 0.4, 0.4),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
@@ -62,13 +60,13 @@ class PickAndPlaceSceneCfg(InteractiveSceneCfg):
         init_state=RigidObjectCfg.InitialStateCfg(),
     )
 
-    # Surface Gripper, the prim_expr need to point to a unique surface gripper per environment.
     gripper = SurfaceGripperCfg(
         prim_path="{ENV_REGEX_NS}/Robot/picker_head/SurfaceGripper",
-        max_grip_distance=0.1,
-        shear_force_limit=500.0,
-        coaxial_force_limit=500.0,
-        retry_interval=0.2,
+        target_prim_path="{ENV_REGEX_NS}/Cube",
+        pad_spacing=0.03,
+        pad_radius=0.02,
+        # The nine cups share the pad force limit. The 1 kg cube loses its seal on lift at the default 4 N.
+        pad_force_limit=40.0,
     )
     ground: AssetBaseCfg = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     light: AssetBaseCfg = AssetBaseCfg(
@@ -92,15 +90,12 @@ class PickAndPlaceEnvCfg(DirectRLEnvCfg):
     observation_space = 9
     state_space = 0
 
-    # Simulation cfg. Surface grippers are currently only supported on CPU.
-    # Surface grippers also require scene query support to function.
     sim: SimulationCfg = SimulationCfg(
         dt=1 / 60,
-        device="cpu",
-        physics=PhysxCfg(),
+        physics=NewtonCfg(
+            solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False, integrator="implicitfast", cone="elliptic")
+        ),
         render_interval=decimation,
-        use_fabric=True,
-        enable_scene_query_support=True,
         visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg()),
     )
     debug_vis = True
@@ -115,7 +110,6 @@ class PickAndPlaceEnvCfg(DirectRLEnvCfg):
     # Initial position of the robot
     initial_x_pos_range = [-2.0, 2.0]
     initial_y_pos_range = [-2.0, 2.0]
-    initial_z_pos_range = [0.0, 0.5]
 
     # Initial position of the cube
     initial_object_x_pos_range = [-2.0, 2.0]
@@ -291,12 +285,6 @@ class PickAndPlaceEnv(DirectRLEnv):
             joint_pos[:, self._y_dof_idx].shape,
             self.device,
         )
-        joint_pos[:, self._z_dof_idx] += sample_uniform(
-            self.cfg.initial_z_pos_range[0],
-            self.cfg.initial_z_pos_range[1],
-            joint_pos[:, self._z_dof_idx].shape,
-            self.device,
-        )
         joint_vel = self.pick_and_place.data.default_joint_vel.torch[env_ids]
 
         self.joint_pos[env_ids] = joint_pos
@@ -336,6 +324,9 @@ def main() -> None:
                 )
             )
             teleop.request_start()
+            # Hold the head above the cube while the operator aims, until the first down command.
+            lift_effort, lower_effort = 100.0, 30.0
+            actions[:, 2] = lift_effort
             cleanup.callback(
                 add_key_callbacks(
                     visualizers,
@@ -345,7 +336,7 @@ def main() -> None:
             print(teleop)
             print("Pick up the purple cube and drop it on the red sphere, in ALL environments at once.")
             print("\tW/S and A/D move the gantries, Q/E latch them UP/DOWN, K toggles the grippers.")
-            print("\tN/M make the grippers track the cube/target position.")
+            print("\tPress N to center each head over its cube before lowering with E. Press M to track the target.")
         step_count = 0
         teleoperation_active = True
         while pick_and_place.sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
@@ -357,9 +348,10 @@ def main() -> None:
                     pick_and_place.sim.render()
                     continue
                 actions[:, :2] = cmd[:2]
-                # Latch the gantry height effort; the z joint moves up for negative effort
-                if cmd[2] != 0:
-                    actions[:, 2] = -200.0 if cmd[2] > 0 else 100.0
+                # Latch Q/E on the device. The 66 N head needs some upward effort even on descent
+                # so it does not drive the pads past their break distance.
+                actions[:, 2].masked_fill_(cmd[2] > 0, lift_effort)
+                actions[:, 2].masked_fill_(cmd[2] < 0, lower_effort)
                 # Capture reports +1 for open, the surface gripper uses -1 for open.
                 actions[:, 3] = -cmd[6]
             with torch.inference_mode():

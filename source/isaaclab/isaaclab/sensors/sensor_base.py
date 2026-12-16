@@ -396,6 +396,8 @@ class SensorBase(ABC):
         # A negative timestamp means no backend sample has been read since initialization/reset.
         self._timestamp_last_update = wp.full(self._num_envs, -1.0, dtype=wp.float32, device=self._device)
         self._elapsed_since_update = wp.zeros(self._num_envs, dtype=wp.float64, device=self._device)
+        # host-side count of committed captures, so consumers can tell a fresh capture without a device sync
+        self._capture_count = 0
 
     def _invalidate_buffers(self, env_mask: wp.array | None = None) -> None:
         """Invalidate selected results without advancing sampling clocks; None selects all environments."""
@@ -424,6 +426,7 @@ class SensorBase(ABC):
             device=self._device,
         )
         self._data_dirty = False
+        self._capture_count += 1
 
     @staticmethod
     def _process_batch(sensors: Sequence[SensorBase]) -> None:
