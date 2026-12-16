@@ -501,6 +501,7 @@ class Camera(SensorBase):
             logger.warning("Camera aperture offsets are not supported; c_x and c_y are half of width and height.")
         if status & 8:
             logger.warning("set_intrinsic_matrices() skipped cameras with an OpenCV lens-distortion model.")
+        # Warp needs native arrays to infer the float32 or float64 kernel overload.
         wp.launch(
             _camera_set_intrinsics_kernel,
             dim=self._view.count,
@@ -524,8 +525,8 @@ class Camera(SensorBase):
         )
         wp.launch(
             _camera_commit_intrinsics_kernel, self._view.count,
-            [self._intrinsic_rows, self._intrinsic_pending.warp, self._intrinsic_parameters_pending.warp,
-             self._data.intrinsic_matrices.warp, self._intrinsic_parameters, self._is_outdated], device=self._device,
+            [self._intrinsic_rows, self._intrinsic_pending, self._intrinsic_parameters_pending,
+             self._data.intrinsic_matrices, self._intrinsic_parameters, self._is_outdated], device=self._device,
         )  # fmt: skip
         self._data_dirty = True
 

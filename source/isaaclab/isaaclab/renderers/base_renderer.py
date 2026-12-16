@@ -171,9 +171,9 @@ class BaseRenderer(ABC):
     def update_sensor_intrinsics(self, render_data: str, intrinsics: ProxyArray, parameters: ProxyArray) -> None:
         """Apply sensor calibration from device buffers.
 
-        Called when calibration changes. The camera commits its public buffers after this succeeds. Backends validate
-        restrictions before modifying runtime state. They consume the arrays before returning or order their
-        reads on the producing Warp stream so the camera can reuse their storage on the next call.
+        The camera commits its public buffers after this succeeds. Backends validate restrictions before
+        modifying runtime state. They consume the arrays before returning or order their reads on the
+        producing Warp stream so the camera can reuse their storage on the next call.
 
         Args:
             render_data: The capture data path.
