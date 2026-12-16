@@ -183,7 +183,7 @@ def test_render_var_prim_paths_cover_every_authored_render_var(camera_spec, rend
 @pytest.mark.parametrize(
     "max_envs, layout",
     [
-        *[(max_envs, [("RenderProduct", 0, 3, 2)]) for max_envs in ("auto", "all", 5, 8)],
+        *[(max_envs, [("RenderProduct_0", 0, 3, 2)]) for max_envs in ("auto", "all", 5, 8)],
         (2, [("RenderProduct_0", 0, 2, 1), ("RenderProduct_1", 2, 2, 1), ("RenderProduct_2", 4, 1, 1)]),
     ],
     ids=["auto", "all", "equal", "larger", "split"],
