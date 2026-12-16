@@ -122,11 +122,11 @@ def test_newton_contract_is_backend_scoped_and_complete(config_type):
     assert "legs" not in default_cfg.scene.robot.actuators
 
 
-def test_standalone_teleop_keeps_articulation_self_collision():
-    """Hands, arms and torso must keep colliding with each other on both standalone backends."""
+def test_newton_teleop_self_collision_matches_ovphysx_without_changing_asset_default():
     from isaaclab_newton.sim.schemas import NewtonArticulationCfg
     from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
+    default_cfg = PickPlaceGR1T2EnvCfg()
     for backend, fragment_type, attribute in (
         ("newton_mjwarp", NewtonArticulationCfg, "self_collision_enabled"),
         ("ovphysx", PhysxArticulationCfg, "enabled_self_collisions"),
@@ -135,7 +135,9 @@ def test_standalone_teleop_keeps_articulation_self_collision():
         cfg.sim.physics = OvPhysxCfg() if backend == "ovphysx" else NewtonCfg()
         _PREPARE_GR1T2[backend](cfg)
         fragment = next(p for p in cfg.scene.robot.spawn.articulation_props if isinstance(p, fragment_type))
-        assert getattr(fragment, attribute) is True
+        original = next(p for p in default_cfg.scene.robot.spawn.articulation_props if isinstance(p, fragment_type))
+        assert getattr(fragment, attribute) is False
+        assert getattr(original, attribute) is True
 
 
 @pytest.mark.parametrize(
@@ -377,40 +379,6 @@ def test_robot_conditioning_authors_collision_offsets_and_deinstances_scopes():
     assert collision.GetAttribute("physxCollision:contactOffset").Get() == pytest.approx(0.001)
     assert collision.GetAttribute("physxCollision:restOffset").Get() == pytest.approx(0.0)
     assert spawn.rigid_props[0].max_depenetration_velocity == pytest.approx(0.1)
-
-
-def test_robot_conditioning_filters_contacts_only_within_each_hand():
-    """Links of one hand ignore each other; the other hand and the arm still collide with them."""
-    stage = Usd.Stage.CreateInMemory()
-    hands = {
-        "left": ("left_hand_yaw_link", "left_hand_pitch_link", "L_index_proximal_link", "L_thumb_distal_link"),
-        "right": ("right_hand_yaw_link", "right_hand_pitch_link", "R_index_proximal_link", "R_thumb_distal_link"),
-    }
-
-    def spawn_robot(prim_path, _cfg):
-        robot = stage.DefinePrim(prim_path, "Xform")
-        for name in ("left_lower_arm_pitch_link", *hands["left"], *hands["right"]):
-            UsdPhysics.RigidBodyAPI.Apply(stage.DefinePrim(f"{prim_path}/{name}", "Xform"))
-            UsdPhysics.CollisionAPI.Apply(UsdGeom.Cube.Define(stage, f"{prim_path}/{name}/collisions/mesh").GetPrim())
-        # A hand link without collision geometry cannot be mapped to shapes, so it takes no part.
-        UsdPhysics.RigidBodyAPI.Apply(stage.DefinePrim(f"{prim_path}/left_hand_roll_link", "Xform"))
-        # Hand joints share the finger prefixes but are not bodies.
-        UsdPhysics.RevoluteJoint.Define(stage, f"{prim_path}/L_thumb_distal_joint")
-        return robot
-
-    robot_cfg = SimpleNamespace(spawn=SimpleNamespace(func=spawn_robot))
-    condition_standalone_gr1t2_stage(robot_cfg)
-    robot_cfg.spawn.func("/World/Robot", robot_cfg.spawn)
-
-    def filtered(name):
-        relationship = stage.GetPrimAtPath(f"/World/Robot/{name}").GetRelationship("physics:filteredPairs")
-        return {target.name for target in relationship.GetTargets()} if relationship else set()
-
-    for links in hands.values():
-        for link in links:
-            assert filtered(link) == set(links) - {link}
-    for name in ("left_lower_arm_pitch_link", "left_hand_roll_link", "L_thumb_distal_joint"):
-        assert not filtered(name)
 
 
 def test_wheel_mesh_collision_geometry_is_not_replaced():
