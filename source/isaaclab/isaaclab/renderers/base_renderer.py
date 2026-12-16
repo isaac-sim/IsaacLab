@@ -192,27 +192,16 @@ class BaseRenderer(ABC):
         raise NotImplementedError(f"{type(self).__name__} does not support runtime camera calibration.")
 
     @abstractmethod
-    def render(self, render_data: str) -> None:
-        """Submit a capture; :meth:`read_output` publishes its camera's available observation.
+    def render(self, *render_data: str) -> None:
+        """Submit captures after all camera poses and shared scene state have been prepared.
+
+        Call :meth:`read_output` for each requested camera to publish its available observation.
 
         Args:
-            render_data: The capture data path from :meth:`create_render_data`.
+            render_data: Distinct capture paths registered with this renderer.
+                Pass one positional argument per camera. Calling without arguments performs no work.
         """
         pass
-
-    def render_batch(self, render_data: Sequence[str]) -> None:
-        """Submit captures for a collection of cameras.
-
-        All camera poses and shared scene state must be prepared before calling this method.
-        An empty sequence is a no-op. Each path must belong to this renderer and appear once.
-        The default implementation calls :meth:`render` for each camera; subclasses may override
-        this method to submit all cameras together.
-
-        Args:
-            render_data: Capture data paths from :meth:`create_render_data`.
-        """
-        for data in render_data:
-            self.render(data)
 
     @abstractmethod
     def read_output(self, render_data: str, camera_data: CameraData) -> None:
