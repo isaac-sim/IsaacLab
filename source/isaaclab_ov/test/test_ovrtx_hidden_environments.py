@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -16,69 +17,74 @@ import warp as wp
 
 pytest.importorskip("ovrtx")
 
-from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer  # noqa: E402
-from isaaclab_ov.renderers.ovrtx_renderer_kernels import hide_environment_bodies_kernel  # noqa: E402
+from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer
+
+from pxr import Usd
+
+from isaaclab.markers import VisualizationMarkersCfg
+from isaaclab.scene_data import SceneDataFormat, SceneDataProvider
+from isaaclab.sim import CuboidCfg
 
 pytestmark = pytest.mark.ov
 
 
-def test_hidden_environments_drop_only_their_own_bodies():
-    # Row-vector matrices keep the translation in the last row; bodies 0-1 are in env 0, 2 in env 1, 3 in no env.
+def test_hidden_environments_move_only_their_bodies_and_markers(monkeypatch):
+    """One asynchronous write preserves the published matrices, marker layout and previous frame."""
     poses = np.tile(np.eye(4), (4, 1, 1))
     poses[:, 3, :3] = [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]]
-    body_envs = wp.array([0, 0, 1, 2], dtype=wp.int32, device="cpu")
-    hidden = wp.array([0, 1, 0], dtype=wp.uint8, device="cpu")  # Env 1 is hidden; the last entry is "no env".
-    out = wp.empty(4, dtype=wp.mat44d, device="cpu")
-
-    wp.launch(
-        hide_environment_bodies_kernel,
-        4,
-        [wp.array(poses, dtype=wp.mat44d, device="cpu"), body_envs, hidden, wp.float64(100.0), out],
-        device="cpu",
+    bodies = SceneDataFormat.TransposedMatrix44d()
+    bodies.matrices = wp.array(poses, dtype=wp.mat44d, device="cpu")
+    roots = [f"/World/envs/env_{i}" for i in range(3)]
+    paths = [roots[0] + "/Base", roots[0] + "/Arm", roots[1] + "/Arm/Link", "/World/Ground"]
+    backend = SimpleNamespace(transform_paths=paths, transforms_timestamp=0, get_transforms=lambda _: bodies)
+    sim = SimpleNamespace(device="cpu", get_scene_data_provider=lambda: SceneDataProvider(backend))
+    renderer = OVRTXRenderer(OVRTXRendererCfg(async_rendering=True), sim=sim)
+    renderer._env_paths = roots
+    native = MagicMock()
+    renderer.scene = renderer.backend = SimpleNamespace(
+        cfg=SimpleNamespace(use_ovstage=False), renderer=native, clone_copies=[]
     )
+    stream = SimpleNamespace(device=wp.get_device("cpu"), cuda_stream=0)
+    renderer._warp_device = SimpleNamespace(stream=stream)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda device: stream)
+    monkeypatch.setattr(wp, "stream_from_torch", lambda value: value)
+    monkeypatch.setattr(wp, "synchronize_stream", lambda stream: None)
+    renderer._setup_xform_bindings(Usd.Stage.CreateInMemory())
 
-    result = out.numpy()
-    np.testing.assert_allclose(result[:, 3, 2], [3, 6, 9 - 100, 12])
-    np.testing.assert_allclose(result[:, 3, :2], poses[:, 3, :2])
+    cfg = VisualizationMarkersCfg(prim_path="/Visuals", markers={"box": CuboidCfg(size=(1, 1, 1))})
+    # Six markers belong to three environments. A group of four markers is global.
+    markers = MagicMock(cfg=cfg, translations=torch.arange(6.0)[:, None].repeat(1, 3), marker_indices=None)
+    markers.orientations = markers.scales = None
+    other = MagicMock(cfg=cfg, translations=torch.ones(4, 3), marker_indices=None)
+    other.orientations = torch.tensor([[0.0, 0.0, 1.0, 0.0]]).repeat(4, 1)
+    other.scales = torch.tensor([[2.0, 3.0, 4.0]]).repeat(4, 1)
+    renderer.marker_groups = (markers, other)
+    write = native.bind_attribute.return_value.write_async
+    monkeypatch.setattr(wp, "launch", MagicMock(wraps=wp.launch))
+    for visible in (False, True, False):
+        renderer.set_environment_visibility([True, visible, True])
+        renderer.update_transforms()
+        renderer.update_geometries()
 
-
-def _renderer(visible):
-    renderer = object.__new__(OVRTXRenderer)
-    renderer._env_paths = ["/World/envs/env_0", "/World/envs/env_1", "/World/envs/env_2"]
-    renderer._visible_envs = None if visible is None else np.asarray(visible, dtype=bool)
-    renderer._hidden_marker_rows = None
-    return renderer
-
-
-def test_markers_of_hidden_environments_drop_below_the_scene_without_changing_the_batch():
-    marker = SimpleNamespace(
-        translations=torch.arange(0.0, 12.0, 2.0)[:, None].repeat(1, 3),  # 6 markers: 2 per env
-        orientations=None,
-        scales=None,
-        marker_indices=torch.tensor([0, 1, 0, 1, 0, 1]),
-    )
-
-    translations, orientations, scales, indices = _renderer([True, False, True])._visible_marker_rows(marker)
-
-    assert translations.shape == marker.translations.shape
-    assert translations[:, 0].tolist() == marker.translations[:, 0].tolist()
-    assert translations[:, 2].tolist() == [0.0, 2.0, 4.0 - 1.0e6, 6.0 - 1.0e6, 8.0, 10.0]
-    assert orientations is None and scales is None
-    assert indices is marker.marker_indices
-
-
-def test_markers_are_untouched_when_all_environments_show_or_the_batch_is_global():
-    marker = SimpleNamespace(
-        translations=torch.zeros(4, 3), orientations=None, scales=None, marker_indices=None
-    )  # 4 markers do not divide by 3 environments, so they are global.
-
-    assert _renderer([True, False, True])._visible_marker_rows(marker)[0] is marker.translations
-    assert _renderer([True, True, True])._visible_marker_rows(marker)[0] is marker.translations
-    assert _renderer(None)._visible_marker_rows(marker)[0] is marker.translations
+    assert wp.launch.call_count == write.call_count == 3
+    first, shown, hidden = [call.args[0] for call in write.call_args_list]
+    assert first.ptr == hidden.ptr != shown.ptr
+    result = hidden.numpy()
+    np.testing.assert_array_equal(result[:4, 3, 2], [3, 6, 9 - 1e6, 12])
+    np.testing.assert_array_equal(result[:4, 3, :2], poses[:, 3, :2])
+    np.testing.assert_array_equal(result[4:10, 3, 2], [0, 1, 2 - 1e6, 3 - 1e6, 4, 5])
+    np.testing.assert_array_equal(result[10:, 3, :3], np.ones((4, 3)))
+    np.testing.assert_array_equal(result[10, :3, :3], np.diag([-2, -3, 4]))
+    np.testing.assert_array_equal(shown.numpy()[:4], poses)
+    np.testing.assert_array_equal(shown.numpy()[4:10, 3, :3], markers.translations.numpy())
+    np.testing.assert_array_equal(bodies.matrices.numpy(), poses)
+    native.remove_usd.assert_not_called()
 
 
 def test_bodies_map_to_the_environment_that_contains_their_prim_path():
-    renderer = _renderer(None)
+    renderer = object.__new__(OVRTXRenderer)
+    renderer._env_paths = ["/World/envs/env_0", "/World/envs/env_1", "/World/envs/env_2"]
     renderer._device = "cpu"
     renderer._body_envs = None
     paths = [
@@ -91,20 +97,3 @@ def test_bodies_map_to_the_environment_that_contains_their_prim_path():
     renderer._sdp = SimpleNamespace(backend=SimpleNamespace(transform_paths=paths))
 
     assert renderer._body_environment_ids().numpy().tolist() == [0, 2, 3, 3, 3]
-
-
-def test_hidden_poses_use_one_buffer_per_source_buffer():
-    renderer = _renderer(None)
-    renderer._device = "cpu"
-    renderer._body_envs = wp.array([0, 1], dtype=wp.int32, device="cpu")
-    renderer._hidden_matrices = {}
-    renderer._hidden_envs = wp.array([1, 0, 0, 0], dtype=wp.uint8, device="cpu")
-    renderer._sdp = SimpleNamespace(backend=SimpleNamespace(transform_paths=["a", "b"]))
-    sources = [wp.zeros(2, dtype=wp.mat44d, device="cpu") for _ in range(2)]
-
-    first = [renderer._hide_environment_bodies(source, None) for source in sources]
-    again = [renderer._hide_environment_bodies(source, None) for source in sources]
-
-    # An asynchronous write may still read the previous frame's copy, so alternating sources must not share one.
-    assert first[0].ptr != first[1].ptr
-    assert [a.ptr for a in again] == [f.ptr for f in first]

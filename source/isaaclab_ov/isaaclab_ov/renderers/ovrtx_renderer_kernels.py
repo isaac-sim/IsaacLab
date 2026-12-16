@@ -34,76 +34,56 @@ def remap_semantic_colors_kernel(
             break
 
 
-@wp.kernel(enable_backward=False)
-def create_marker_transforms_kernel(
-    positions: wp.array(dtype=wp.vec3),
-    orientations: wp.array(dtype=wp.quat),
-    scales: wp.array(dtype=wp.vec3),
-    local_transforms: wp.array(dtype=wp.mat44d),
-    instance_ids: wp.array(dtype=wp.int32),
-    transforms: wp.array(dtype=wp.mat44d),
-):
-    """Compose marker poses and scales in the native renderer's matrix layout."""
-    i = wp.tid()
-    source = instance_ids[i]
-    position, orientation, scale = positions[source], orientations[source], scales[source]
-    p = wp.vec3d(wp.float64(position[0]), wp.float64(position[1]), wp.float64(position[2]))
-    q = wp.quatd(
-        wp.float64(orientation[0]), wp.float64(orientation[1]), wp.float64(orientation[2]), wp.float64(orientation[3])
-    )
-    s = wp.vec3d(wp.float64(scale[0]), wp.float64(scale[1]), wp.float64(scale[2]))
-    transforms[i] = local_transforms[i] * wp.transpose(wp.transform_compose(p, q, s))
-
-
-@wp.kernel(enable_backward=False)
-def hide_environment_bodies_kernel(
-    transforms: wp.array(dtype=wp.mat44d),
-    body_envs: wp.array(dtype=wp.int32),
-    hidden_envs: wp.array(dtype=wp.uint8),
-    drop: wp.float64,
-    out: wp.array(dtype=wp.mat44d),
-):
-    """Copy row-vector body poses, moving the bodies of hidden environments down by ``drop`` [m]."""
-    i = wp.tid()
-    pose = transforms[i]
-    if hidden_envs[body_envs[i]] != wp.uint8(0):
-        pose[3, 2] = pose[3, 2] - drop
-    out[i] = pose
-
-
 @wp.struct
-class SensorPoses:
-    """World positions [m] and xyzw orientations in prim order, with a fixed local basis rotation."""
+class TransformSource:
+    """Row-vector matrices or world poses in prim order, with optional prototype transforms and scales."""
 
+    matrices: wp.array(dtype=wp.mat44d)
     positions: wp.array(dtype=wp.vec3f)
     orientations: wp.array(dtype=wp.quatf)
     basis: wp.quatf
+    local_transforms: wp.array(dtype=wp.mat44d)
+    scales: wp.array(dtype=wp.vec3f)
 
 
 @wp.kernel(enable_backward=False)
-def create_sensor_transforms_kernel(
-    poses: wp.array(dtype=SensorPoses),
+def create_transforms_kernel(
+    sources: wp.array(dtype=TransformSource),
     rows: wp.array(dtype=wp.vec2i),
+    body_envs: wp.array(dtype=wp.int32),
+    hidden_envs: wp.array(dtype=wp.uint8),
+    drop: wp.float64,
     transforms: wp.array(dtype=wp.mat44d),
 ) -> None:
-    """Map each (sensor, row) pair to a row-vector matrix, applying the OpenGL basis for cameras."""
+    """Gather body matrices and compose sensor and marker poses in the order of one native write."""
     i = wp.tid()
     index = rows[i]
-    source, row = poses[index[0]], index[1]
-    pose = wp.transformf(source.positions[row], source.orientations[row] * source.basis)
-    transforms[i] = wp.mat44d(wp.transpose(wp.transform_to_matrix(pose)))
-
-
-@wp.kernel
-def create_camera_transforms_kernel(
-    positions: wp.array(dtype=wp.vec3),  # type: ignore
-    orientations: wp.array(dtype=wp.quatf),  # type: ignore
-    transforms: wp.array(dtype=wp.mat44d),  # type: ignore
-):
-    """Convert world-frame camera poses to OVRTX's OpenGL row-vector matrices in one pass."""
-    i = wp.tid()
-    orientation = orientations[i] * wp.quatf(0.5, -0.5, -0.5, 0.5)
-    transforms[i] = wp.mat44d(wp.transpose(wp.transform_to_matrix(wp.transformf(positions[i], orientation))))
+    source, row = sources[index[0]], index[1]
+    env = -1
+    if source.matrices.shape[0]:
+        matrix = source.matrices[row]
+        if hidden_envs.shape[0]:
+            env = body_envs[row]
+    elif source.local_transforms.shape[0]:
+        p = wp.vec3d(source.positions[row])
+        q = wp.quat_identity(dtype=wp.float64)
+        s = wp.vec3d(1.0)
+        if source.orientations.shape[0]:
+            q = wp.quatd(source.orientations[row])
+        if source.scales.shape[0]:
+            s = wp.vec3d(source.scales[row])
+        matrix = source.local_transforms[row] * wp.transpose(wp.transform_compose(p, q, s))
+        # Environment-major marker groups have equal counts. Other groups are global.
+        num_envs = hidden_envs.shape[0] - 1
+        count = source.positions.shape[0]
+        if num_envs > 0 and count % num_envs == 0:
+            env = row // (count // num_envs)
+    else:
+        pose = wp.transformf(source.positions[row], source.orientations[row] * source.basis)
+        matrix = wp.mat44d(wp.transpose(wp.transform_to_matrix(pose)))
+    if env >= 0 and hidden_envs[env] != wp.uint8(0):
+        matrix[3, 2] = matrix[3, 2] - drop
+    transforms[i] = matrix
 
 
 @wp.kernel
@@ -256,13 +236,3 @@ def copy_dense_lidar_points_kernel(
         points[i] = wp.vec3f(wp.inf, wp.inf, wp.inf)
         intensity_out[i] = 0.0
     valid[i] = hit
-
-
-@wp.kernel
-def create_lidar_transforms_kernel(
-    positions: wp.array(dtype=wp.vec3),
-    orientations: wp.array(dtype=wp.quatf),
-    transforms: wp.array(dtype=wp.mat44d),
-):
-    i = wp.tid()
-    transforms[i] = wp.mat44d(wp.transpose(wp.transform_to_matrix(wp.transformf(positions[i], orientations[i]))))

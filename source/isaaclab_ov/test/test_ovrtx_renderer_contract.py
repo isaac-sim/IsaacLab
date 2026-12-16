@@ -57,7 +57,6 @@ if not _MISSING_MODULES:
         OVRTXBackend,
         OVRTXCameraRenderData,
         OVRTXRenderer,
-        _AsyncWriteBuffers,
         _gpu_side_render_var_sync_enabled,
         _parse_max_envs_per_render_product,
     )
@@ -2471,8 +2470,7 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
         ],
         *([data_type] for data_type in simple_shading_types),
     ]
-    # One camera prim per sensor, so each sensor owns the pose binding of the prims it renders. Each kind has two
-    # sensors, and the searched sensor has one more prim.
+    # Each sensor has its own camera prim. Each kind has two sensors, plus one prim for the split search.
     for index in range(2 * len(camera_kinds) + 1):
         camera = UsdGeom.Camera.Define(stage, env_template.format(0) + f"/cam{index}")
         camera.CreateProjectionAttr("orthographic")
@@ -3271,12 +3269,10 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
     render_data.warp_buffers = {"rgba": wp.zeros((8, 16, 4), dtype=wp.uint8, device="cpu")}
     render_data.renderer_info = {"semantic_segmentation": {"idToLabels": {}}}
     if use_ovstage:
-        render_data.camera_xform_binding = "to_remove"
+        render_data.camera_query = "to_remove"
         render_data.resources.callback(renderer.scene.paths.destroy_path_list, "to_remove")
         render_data.resources.enter_context(renderer.scene.stage.query_from_path_list("to_remove"))
     else:
-        render_data.camera_xform_binding = _RecordingBinding(events, "pose")
-        render_data.resources.callback(render_data.camera_xform_binding.unbind)
         render_data.intrinsic_bindings = [_RecordingBinding(events, "intrinsics")]
         render_data.resources.callback(render_data.intrinsic_bindings[0].unbind)
 
@@ -3285,13 +3281,17 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
     if failure == "render":
         render_data.pending = (operations[-1], {})
     elif failure == "write":
-        render_data.camera_writes = _AsyncWriteBuffers((object(), object()))
-        binding = MagicMock()
-        binding.write_async.side_effect = operations
-        stream = types.SimpleNamespace(cuda_stream=0)
+        renderer.cfg.async_rendering = True
+        renderer._warp_device = types.SimpleNamespace(stream=types.SimpleNamespace(cuda_stream=0))
+        render_data.resources.callback(renderer._release_transforms, render_data.poses)
+        binding = _RecordingBinding(events, "pose")
+        binding.write_async = MagicMock(side_effect=operations)
+        renderer.backend.renderer.bind_attribute = lambda **kwargs: binding
+        monkeypatch.setattr(renderer, "_render_batch_once", lambda cameras: None)
+        monkeypatch.setattr(wp, "synchronize_stream", lambda stream: None)
         for _ in operations:
-            render_data.camera_writes.submit(binding, object(), stream)
-        monkeypatch.setattr(wp, "synchronize_stream", lambda _stream: None)
+            renderer.update_camera(path, wp.zeros(2, wp.vec3, device="cpu"), wp.zeros(2, wp.quat, device="cpu"), None)
+            renderer.render(path)
     if failure:
         with pytest.raises(ExceptionGroup if failure == "render" else RuntimeError):
             renderer.cleanup(path)
@@ -3306,11 +3306,11 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
     expected = (
         ["release_query:to_remove", "destroy_path_list:to_remove"]
         if use_ovstage
-        else ["unbind:intrinsics", "unbind:pose"]
+        else (["unbind:pose"] if failure == "write" else []) + ["unbind:intrinsics"]
     )
     assert events == expected
     assert list(renderer._camera_render_data.values()) == [other_camera]
-    assert render_data.camera_xform_binding is None
+    assert render_data.camera_query is None
     assert render_data.intrinsic_bindings == []
     assert render_data.warp_buffers == {}
     assert render_data.renderer_info == {}
@@ -3401,15 +3401,14 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     rotations /= np.linalg.norm(rotations, axis=1, keepdims=True)
     second_path = tuple(renderer._camera_render_data)[1]
     quats = wp.array(rotations, dtype=wp.quatf, device="cpu")
+    bind = renderer.backend.renderer.bind_attribute
+    bind.side_effect = None
+    write = renderer.scene.stage.write_attribute if use_ovstage else bind.return_value.write_async
     renderer.update_camera(second_path, positions, quats, None)
     _install_step(renderer, lambda _: False)
     monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
     renderer.render(second_path)
-    matrices = (
-        renderer.scene.stage.write_attribute.call_args.kwargs["tensors"]
-        if use_ovstage
-        else cameras[1].camera_xform_binding.write_async.call_args.args[0]
-    )
+    matrices = write.call_args.kwargs["tensors"] if use_ovstage else write.call_args.args[0]
     from pxr import Gf
 
     # OpenGL's right/up/back axes are -Y/+Z/-X in the world camera convention.
@@ -3422,17 +3421,17 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     parameters = wp.zeros((5, 2), dtype=wp.float32, device="cpu")
     renderer.update_camera_intrinsics(second_path, wp.zeros(2, dtype=wp.mat33f, device="cpu"), parameters)
     if use_ovstage:
-        assert renderer.scene.stage.write_attributes.call_args.args[0] is cameras[1].camera_xform_binding
+        assert renderer.scene.stage.write_attributes.call_args.args[0] is cameras[1].camera_query
         bound_paths = [call.args[0] for call in renderer.scene.paths.create_path_list_from_strings.call_args_list]
         assert bound_paths == [
             entry
             for camera, targets in zip(cameras, paths, strict=True)
             for entry in ([_single_render_product(camera).path], targets)
-        ]
+        ] + [paths[1]]
     else:
-        bound_paths = [call.kwargs["prim_paths"] for call in renderer.backend.renderer.bind_attribute.call_args_list]
-        binding_count = 1 + len(ovrtx_renderer_module._CAMERA_INTRINSIC_ATTRIBUTES)
-        assert bound_paths == [targets for targets in paths for _ in range(binding_count)]
+        bound_paths = [call.kwargs["prim_paths"] for call in bind.call_args_list]
+        binding_count = len(ovrtx_renderer_module._CAMERA_INTRINSIC_ATTRIBUTES)
+        assert bound_paths == [targets for targets in paths for _ in range(binding_count)] + [paths[1]]
         assert all(not binding.write_async.called for binding in cameras[0].intrinsic_bindings)
         for row, binding in enumerate(cameras[1].intrinsic_bindings):
             assert binding.write_async.call_args.args[0].ptr == parameters[row].ptr
@@ -3441,9 +3440,6 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     path_ids["/Scan_0"] = 12
     renderer._sim.stage.DefinePrim("/Scan_0")
     lidar_path = _register_lidar(renderer, _lidar_cfg("/Scan_0"), ["/Scan_0"], 1)
-    bind = renderer.backend.renderer.bind_attribute
-    bind.side_effect = None
-    write = renderer.scene.stage.write_attribute if use_ovstage else bind.return_value.write_async
     _install_step(renderer, lambda _: write.call_count != 1, "Expected one pose write before capture")
     monkeypatch.setattr(wp, "launch", MagicMock(wraps=wp.launch))
     for frame, row in enumerate((1, 0), start=1):
@@ -3522,10 +3518,10 @@ def _make_renderer_with_backend(events: list[str], use_ovstage: bool) -> OVRTXRe
         renderer.scene.resources.callback(events.append, "close_stage")
         renderer.scene.ordinal = 7
         render_data.resources.callback(renderer.scene.paths.destroy_path_list, "camera")
-        render_data.camera_xform_binding = render_data.resources.enter_context(query("camera"))
+        render_data.camera_query = render_data.resources.enter_context(query("camera"))
     else:
-        render_data.camera_xform_binding = _RecordingBinding(events, "camera")
-        render_data.resources.callback(render_data.camera_xform_binding.unbind)
+        render_data.intrinsic_bindings = [_RecordingBinding(events, "camera")]
+        render_data.resources.callback(render_data.intrinsic_bindings[0].unbind)
     renderer.scene.clone_copies = []
     renderer._setup_xform_bindings(SimulationContext.instance().stage)
     renderer._setup_geometry_bindings()
