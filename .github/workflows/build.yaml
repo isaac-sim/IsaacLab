@@ -943,9 +943,10 @@ jobs:
       if: steps.base_checkout.outcome == 'success' && steps.pr_baseline.outputs.reused != 'true'
       uses: ./.github/actions/ecr-build-push-pull
       # The base checkout runs its own copy of the action, which may predate its kit-less defaults.
+      # Include the NGC base identity so an exact-tag hit cannot reuse a Docker Hub baseline.
       with:
-        image-tag: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}
-        isaacsim-base-image: ubuntu
+        image-tag: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}-ngc-ubuntu24.04
+        isaacsim-base-image: nvcr.io/nvidia/base/ubuntu
         isaacsim-version: '24.04'
         dockerfile-path: docker/Dockerfile.kitless
         cache-tag: cache-kitless
@@ -956,7 +957,7 @@ jobs:
       if: steps.base_dependencies.outcome == 'success'
       continue-on-error: true
       env:
-        CI_IMAGE_TAG: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}
+        CI_IMAGE_TAG: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}-ngc-ubuntu24.04
       run: |
         set -euo pipefail
         cd "$PERF_CONTROLLER"
