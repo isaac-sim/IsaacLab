@@ -151,13 +151,6 @@ class BaseRenderer(ABC):
         """
         pass
 
-    def flush_transforms(self) -> None:
-        """Submit transforms queued during scene updates.
-
-        The render context calls this after both transform and geometry updates, even when
-        no capture follows. Renderers that publish transforms immediately can use this no-op.
-        """
-
     @abstractmethod
     def update_camera(
         self,

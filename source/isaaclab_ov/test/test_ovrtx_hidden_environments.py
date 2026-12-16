@@ -72,14 +72,17 @@ def test_hidden_environments_move_only_their_bodies_and_markers(monkeypatch):
     assert wp.launch.call_count == write.call_count == 3
     first, shown, hidden = [call.args[0] for call in write.call_args_list]
     assert first.ptr == hidden.ptr != shown.ptr
+    bound_paths = native.bind_attribute.call_args.kwargs["prim_paths"]
+    body_rows = [bound_paths.index(path) for path in paths]
+    marker_rows = [i for i, path in enumerate(bound_paths) if path not in paths]
     result = hidden.numpy()
-    np.testing.assert_array_equal(result[:4, 3, 2], [3, 6, 9 - 1e6, 12])
-    np.testing.assert_array_equal(result[:4, 3, :2], poses[:, 3, :2])
-    np.testing.assert_array_equal(result[4:10, 3, 2], [0, 1, 2 - 1e6, 3 - 1e6, 4, 5])
-    np.testing.assert_array_equal(result[10:, 3, :3], np.ones((4, 3)))
-    np.testing.assert_array_equal(result[10, :3, :3], np.diag([-2, -3, 4]))
-    np.testing.assert_array_equal(shown.numpy()[:4], poses)
-    np.testing.assert_array_equal(shown.numpy()[4:10, 3, :3], markers.translations.numpy())
+    np.testing.assert_array_equal(result[body_rows, 3, 2], [3, 6, 9 - 1e6, 12])
+    np.testing.assert_array_equal(result[body_rows, 3, :2], poses[:, 3, :2])
+    np.testing.assert_array_equal(result[marker_rows[:6], 3, 2], [0, 1, 2 - 1e6, 3 - 1e6, 4, 5])
+    np.testing.assert_array_equal(result[marker_rows[6:], 3, :3], np.ones((4, 3)))
+    np.testing.assert_array_equal(result[marker_rows[6], :3, :3], np.diag([-2, -3, 4]))
+    np.testing.assert_array_equal(shown.numpy()[body_rows], poses)
+    np.testing.assert_array_equal(shown.numpy()[marker_rows[:6], 3, :3], markers.translations.numpy())
     np.testing.assert_array_equal(bodies.matrices.numpy(), poses)
     native.remove_usd.assert_not_called()
 
@@ -88,7 +91,7 @@ def test_hidden_environments_move_only_their_bodies_and_markers(monkeypatch):
     write.reset_mock()
     renderer.update_geometries()
     write.assert_not_called()
-    renderer.flush_transforms()
+    renderer.update_transforms()
     write.assert_called_once()
     grown = write.call_args.args[0].numpy()
     np.testing.assert_array_equal(grown[-5:, 3, :3], other.translations.numpy())

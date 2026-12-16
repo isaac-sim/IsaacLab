@@ -193,9 +193,8 @@ def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
         sim.render_context.render_into_camera(renderer, data, camera, physics_step_count=1)
 
     expected_capture = [
-        call.update_transforms(),
         call.update_geometries(),
-        call.flush_transforms(),
+        call.update_transforms(),
         call.render(data),
         call.read_output(data, camera),
     ]
@@ -224,9 +223,8 @@ def test_render_into_cameras_groups_renderers_and_reads_each_output(sim):
     assert first.read_output.call_args_list == [call(data[0], cameras[0]), call(data[2], cameras[2])]
     second.read_output.assert_called_once_with(data[1], cameras[1])
     for renderer in (first, second):
-        renderer.update_transforms.assert_called_once_with()
         renderer.update_geometries.assert_called_once_with()
-        renderer.flush_transforms.assert_called_once_with()
+        renderer.update_transforms.assert_called_once_with()
 
 
 def test_legacy_render_profile_scope_warns_and_preserves_import():

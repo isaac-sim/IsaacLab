@@ -315,13 +315,12 @@ class RenderContext:
     def update_scene_state(self, physics_step_count: int) -> None:
         """Publish physics state and refresh renderers through SDP's producer versions.
 
-        Producer versions also cover geometry writes between physics steps. Geometry updates
-        can queue marker poses, so submit pending transforms after both updates.
+        Producer versions also cover geometry writes between physics steps. Update geometry
+        first so marker poses can join the same transform write as bodies and sensors.
         """
         for _cfg, renderer in self._renderer_entries:
-            renderer.update_transforms()
             renderer.update_geometries()
-            renderer.flush_transforms()
+            renderer.update_transforms()
 
     def render_into_camera(
         self,

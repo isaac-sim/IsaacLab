@@ -3467,7 +3467,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         write.assert_not_called()
         renderer.update_lidar(lidar_path, positions, quats[1:])
         renderer.update_lidar(lidar_path, positions[row:], quats[1:])
-        renderer.flush_transforms()
+        renderer.update_transforms()
         write.assert_called_once()
         renderer.render(second_path)
         wp.launch.assert_called_once()
