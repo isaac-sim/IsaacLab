@@ -612,6 +612,15 @@ def test_rlinf_launch_passes_checkpoint_and_model_config_to_workers(tmp_path: Pa
     played = launch(play_rlinf, "latest")
     assert played.runner.ckpt_path == str(weights)
 
+    # Recipes may require an explicit policy instead of supplying a default checkpoint.
+    rlinf_launch.cfg.actor.model.model_path = None
+    del rlinf_launch.cfg.rollout.model.model_path
+    with pytest.raises(RuntimeError, match="worker boundary"):
+        rlinf_launch.launch(play_rlinf, "--model_path", "./selected-policy")
+    selected = validate.call_args.args[0]
+    assert selected.actor.model.model_path == str(tmp_path / "selected-policy")
+    assert selected.rollout.model.model_path == str(tmp_path / "selected-policy")
+
 
 @pytest.mark.parametrize("backend", [train_rlinf, play_rlinf], ids=["train", "play"])
 def test_rlinf_cli_overrides_preserve_split_settings(backend, rlinf_launch) -> None:

@@ -96,6 +96,7 @@ def run(argv: list[str]) -> None:
         cfg.runner.only_eval = True
         cfg.runner.logger.log_path = str(log_dir)
         if args_cli.model_path:
+            cfg.actor.model.model_path = args_cli.model_path
             cfg.rollout.model.model_path = args_cli.model_path
         if args_cli.checkpoint:
             # training runs record env.train.init_params.id in their manifests, which may differ from the eval id
