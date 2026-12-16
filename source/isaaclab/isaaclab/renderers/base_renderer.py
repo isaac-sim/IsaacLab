@@ -100,10 +100,11 @@ class BaseRenderer(ABC):
         Args:
             spec: Immutable description of the tiled sensor (paths, config, device).
             data_path: Absolute path to register on this renderer, such as ``/Sensor/Wrist``.
-                Pass it to subsequent camera operations. Cleanup makes it available for reuse.
+                Pass it to subsequent sensor operations. Cleanup makes it available for reuse.
 
         Raises:
             FileExistsError: If the path is already registered on this renderer.
+            TypeError: If this renderer does not support the sensor configuration type.
         """
         pass
 
@@ -199,7 +200,7 @@ class BaseRenderer(ABC):
 
         Args:
             render_data: Distinct capture paths registered with this renderer.
-                Pass one positional argument per camera. Calling without arguments performs no work.
+                Pass one positional argument per camera.
         """
         pass
 
