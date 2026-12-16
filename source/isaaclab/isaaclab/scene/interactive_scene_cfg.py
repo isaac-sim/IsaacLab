@@ -143,7 +143,8 @@ class InteractiveSceneCfg:
     """Whether the export downloads remote assets into ``<name>_files/`` next to it and references the downloads.
     Defaults to False (remote assets keep their URL).
 
-    An import that reads local files only, such as Newton's, opens such an export on the machine that wrote it.
+    An import that reads local files only, such as Newton's, opens such an export on the machine that wrote it,
+    unless an asset failed to download and kept its URL.
     """
 
     collision_filter: dict[str, CollisionGroupCfg] | None = None

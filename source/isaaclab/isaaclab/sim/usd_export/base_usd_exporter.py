@@ -483,34 +483,34 @@ class BaseUsdExporter(ABC):
         return result
 
     def _make_asset_paths_portable(self, layer: Sdf.Layer, export_path: str, localize_assets: bool):
-        """Reference the source of cached remote assets, or downloads of them, and keep files the run wrote to the
-        temporary directory."""
+        """Reference the source of the run's copies of assets, or copies of them next to the export, and keep files
+        the run wrote to the temporary directory."""
         if localize_assets:
             folder = os.path.splitext(os.path.abspath(export_path))[0] + "_files"
-            UsdUtils.ModifyAssetPaths(layer, functools.partial(self._download_remote_asset, folder=folder))
+            UsdUtils.ModifyAssetPaths(layer, functools.partial(self._localize_asset, folder=folder))
         else:
-            # Cached copies of remote assets exist only on this machine; reference their source instead.
+            # The run's copies of assets exist only on this machine; reference their source instead.
             UsdUtils.ModifyAssetPaths(layer, lambda asset: unmirror_file_path(asset) or asset)
         UsdUtils.ModifyAssetPaths(layer, functools.partial(self._copy_temporary_file, export_path=export_path))
         remote = sorted({asset for asset in layer.GetCompositionAssetDependencies() if "://" in asset})
         if remote:
             logger.warning(
                 "The export references remote assets; an import opens them only with a resolver that fetches them, such"
-                " as Isaac Sim's, or after they are copied locally, as export_usd_localize_assets does for an import"
-                f" that reads local files only, such as Newton's: {remote}."
+                f" as Isaac Sim's, or after they are copied locally, as export_usd_localize_assets does: {remote}."
             )
 
     @staticmethod
-    def _download_remote_asset(asset: str, folder: str) -> str:
-        """Reference a download into ``folder`` of a remote asset, or of one the run cached, which the run's cache
-        may not outlive. An MDL module keeps its URL, since it reads files next to it that a download would miss."""
-        url = unmirror_file_path(asset) or asset
-        if "://" not in url or url.endswith(".mdl"):
-            return url
+    def _localize_asset(asset: str, folder: str) -> str:
+        """Reference a copy in ``folder``, with the remote files it references, of a remote asset or of an asset the
+        run copied, which the run's cache may not outlive. Other local files stay. An MDL module keeps its URL, since
+        it reads files next to it that a download would miss."""
+        source = unmirror_file_path(asset) or asset
+        if source.endswith(".mdl") or (source == asset and "://" not in asset):
+            return source
         try:
-            return retrieve_file_path(url, download_dir=folder)
+            return retrieve_file_path(source, download_dir=folder)
         except (FileNotFoundError, RuntimeError):
-            return url
+            return source
 
     @staticmethod
     def _copy_temporary_file(asset: str, export_path: str) -> str:
