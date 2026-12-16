@@ -164,6 +164,8 @@ def _camera_scope_exists(renderer: OVRTXRenderer, render_scope_name: str, use_ov
 
 def _make_mocked_scene_renderer(monkeypatch, use_ovstage: bool, clone_env_paths: list[str]) -> OVRTXRenderer:
     """Return a renderer whose scene and backend are mocks, so render data can be created without OVRTX."""
+    from isaaclab_ov.ovstage_compat import usd_population
+
     renderer = _make_ovrtx_renderer_without_backend()
     renderer._initialized_scene = True
     renderer._device = "cpu"
@@ -176,7 +178,7 @@ def _make_mocked_scene_renderer(monkeypatch, use_ovstage: bool, clone_env_paths:
     renderer.scene.paths.create_path_list_from_strings.side_effect = tuple
     renderer.scene.stage.query_from_path_list.side_effect = lambda paths: contextlib.nullcontext(object())
     for name in ("add_usd_reference_from_string", "apply_usd_changes", "remove_usd"):
-        monkeypatch.setattr(ovrtx_renderer_module.ovstage.population, name, MagicMock())
+        monkeypatch.setattr(usd_population(), name, MagicMock())
     return renderer
 
 
@@ -3330,10 +3332,13 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
 
 @pytest.mark.parametrize("stage_mode", ["legacy", "typed_handles"])
 def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_mode):
-    """Distinct cameras, including a prototype-only wrist camera, bind every environment independently."""
+    """Check pose and legacy calibration bindings for distinct cameras, including a prototype-only wrist camera."""
     from isaaclab_ov import stage as ovstage_support
 
     use_ovstage = stage_mode != "legacy"
+    ovstage_1_0 = ovrtx_compat.requires_ovstage()
+    if ovstage_1_0 and not use_ovstage:
+        pytest.skip("OVRTX 1.0 requires an attached OVStage")
 
     class Handle:
         def __init__(self, raw_id):
@@ -3395,7 +3400,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
             for call in renderer.scene.stage.write_attribute.call_args_list
             if call.args[1] == "omni:scenePartition"
         ]
-        assert partitions == [[11, 10], [10, 11], [11]]
+        assert partitions == ([[11, 10], [10, 11]] if ovstage_1_0 else [[11, 10], [10, 11], [11]])
     else:
         partitions = [
             call.args[2]
@@ -3412,7 +3417,12 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     rotations = np.array([[1, 2, 3, 4], [0, 0, 0, 1]], dtype=np.float32)
     rotations /= np.linalg.norm(rotations, axis=1, keepdims=True)
     second_path = tuple(renderer._camera_render_data)[1]
+    if ovstage_1_0:
+        renderer.scene.stage.write_attribute.reset_mock()
     renderer.update_camera(second_path, positions, wp.array(rotations, dtype=wp.quatf, device="cpu"), None)
+    if ovstage_1_0:
+        renderer.scene.stage.write_attribute.assert_not_called()
+        renderer._camera_poses.flush(renderer.scene)
     matrices = (
         renderer.scene.stage.write_attribute.call_args.kwargs["tensors"]
         if use_ovstage
@@ -3427,10 +3437,12 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     expected = np.array([basis @ np.array(Gf.Matrix4d().SetRotate(q)) for q in world_rotations])
     expected[:, 3, :3] = positions.numpy()
     np.testing.assert_allclose(matrices.numpy(), expected, atol=1e-6, rtol=0)
-    parameters = wp.zeros((5, 2), dtype=wp.float32, device="cpu")
-    renderer.update_camera_intrinsics(second_path, wp.zeros(2, dtype=wp.mat33f, device="cpu"), parameters)
+    if not ovstage_1_0:
+        parameters = wp.zeros((5, 2), dtype=wp.float32, device="cpu")
+        renderer.update_camera_intrinsics(second_path, wp.zeros(2, dtype=wp.mat33f, device="cpu"), parameters)
     if use_ovstage:
-        assert renderer.scene.stage.write_attributes.call_args.args[0] is cameras[1].camera_xform_binding
+        if not ovstage_1_0:
+            assert renderer.scene.stage.write_attributes.call_args.args[0] is cameras[1].camera_xform_binding
         bound_paths = [call.args[0] for call in renderer.scene.paths.create_path_list_from_strings.call_args_list]
         assert bound_paths == [
             entry
@@ -3449,6 +3461,51 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         cameras[1].cleanup()
         assert all(binding.unbind.call_count == 1 for binding in bindings)
         assert all(not binding.unbind.called for binding in cameras[0].intrinsic_bindings)
+
+
+@pytest.mark.integration
+def test_ovstage_camera_captures_share_a_prim():
+    """Overlapping captures publish the latest shared pose and keep each unshared row."""
+    import ovrtx
+    from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
+
+    from pxr import Usd, UsdGeom
+
+    if not ovrtx_compat.requires_ovstage() or not torch.cuda.is_available():
+        pytest.skip("Requires OVRTX 1.0 and CUDA")
+
+    ovrtx.register_schema_paths()
+    authored = Usd.Stage.CreateInMemory()
+    paths = ["/World/CameraA", "/World/Shared", "/World/CameraB"]
+    for path in paths:
+        UsdGeom.Camera.Define(authored, path)
+
+    device = wp.get_device("cuda:0")
+    orientations = ProxyArray(wp.array([(0, 0, 0, 1)] * 2, dtype=wp.quatf, device=device))
+    writer = ovrtx_compat.CameraPoseWriter()
+    with contextlib.closing(OvstageBackend(OvstageBackendCfg())) as scene, contextlib.ExitStack() as captures:
+        scene.populate(authored.ExportToString())
+        data = []
+        for index, camera_paths in enumerate((paths[:2], paths[1:])):
+            spec = SensorRenderSpec(_make_camera_cfg(["depth"]), "cuda:0", 2, tuple(camera_paths), 2)
+            capture = OVRTXCameraRenderData(spec, f"Capture{index}", camera_paths, "all")
+            captures.callback(capture.cleanup)
+            capture.camera_xform_binding = capture.resources.enter_context(scene.query(camera_paths))
+            capture.camera_writes = _AsyncWriteBuffers([wp.empty(2, dtype=wp.mat44d, device=device)])
+            captures.callback(writer.discard, capture)
+            writer.initialize_binding(scene, capture, ["env_0", "env_0"])
+            data.append(capture)
+
+        for capture, heights in ((data[0], (1, 2)), (data[1], (21, 22)), (data[0], (11, 12))):
+            positions = ProxyArray(wp.array([(0, 0, z) for z in heights], dtype=wp.vec3f, device=device))
+            writer.update(capture, positions, orientations, scene=scene, warp_device=device, asynchronous=False)
+            # Retain the pose inputs until each GPU conversion has consumed them.
+            wp.synchronize_stream(device.stream)
+        writer.flush(scene)
+        ordinal = scene.commit()
+
+        transforms = scene.stage.read_attribute(paths, "omni:xform", ordinal)
+        np.testing.assert_allclose([transform.value[14] for transform in transforms], [11, 12, 22])
 
 
 class _RecordingBinding:

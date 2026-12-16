@@ -1,1 +1,1 @@
-* Coalesced camera pose updates before rendering on OVStage 1.0 so repeated updates used a single stage write.
+* Fixed OVStage 1.0 ordinal conflicts by coalescing camera poses per prim and skipping duplicate registration writes.
