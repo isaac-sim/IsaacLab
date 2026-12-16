@@ -120,7 +120,7 @@ def main():
     sim_cfg = sim_utils.SimulationCfg(dt=1 / 200, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = InteractiveScene(_make_scene_cfg(args_cli.num_envs))
+        scene = InteractiveScene(_make_scene_cfg(args_cli.num_envs), sim)
         sim.reset()
         sim.step()
         scene.update(sim.get_physics_dt())

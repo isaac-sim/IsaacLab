@@ -73,7 +73,7 @@ COPY source/ source/
 # ``--group-add 1000`` (the isaaclab group) and installs test-only packages into the venv.
 RUN uv venv --seed "${VIRTUAL_ENV}" \
  && uv sync --frozen --inexact --extra all --extra importers --extra test --extra optix \
-      --extra fovi --extra mimic --extra newton-neural --extra teleop --extra tetrahedralization \
+      --extra fovi --extra leapp --extra mimic --extra newton-neural --extra teleop --extra tetrahedralization \
       --no-install-package imageio-ffmpeg \
  && chmod -R g+rwX "${VIRTUAL_ENV}/lib" "${VIRTUAL_ENV}/bin" \
  && python -c "import importlib.metadata as m; \

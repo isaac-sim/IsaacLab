@@ -55,7 +55,7 @@ Before adding VBD to a new task, first run one of the Franka deformable tasks:
 
       .. code-block:: bash
 
-          uv run --extra tetrahedralization python scripts/environments/zero_agent.py --task Isaac-Lift-Soft-Franka --num_envs 1 --visualizer kit
+          uv run --extra tetrahedralization python scripts/environments/zero_agent.py --task Isaac-Lift-Soft-Franka --num_envs 1 --visualizer newton
 
 For the surface-deformable cloth variant, use:
 
@@ -65,7 +65,7 @@ For the surface-deformable cloth variant, use:
 
       .. code-block:: bash
 
-          uv run python scripts/environments/zero_agent.py --task Isaac-Lift-Cloth-Franka --num_envs 1 --visualizer kit
+          uv run python scripts/environments/zero_agent.py --task Isaac-Lift-Cloth-Franka --num_envs 1 --visualizer newton
 
 Both tasks configure MJWarp for the rigid Franka and VBD for the deformable
 object through
@@ -358,7 +358,7 @@ Try the demo:
       .. code-block:: bash
 
           # zero-agent visual smoke test
-          uv run --extra tetrahedralization python scripts/environments/zero_agent.py --task Isaac-Lift-Soft-Franka --num_envs 1 --visualizer kit
+          uv run --extra tetrahedralization python scripts/environments/zero_agent.py --task Isaac-Lift-Soft-Franka --num_envs 1 --visualizer newton
 
           # scripted pick-and-lift via state machine
           uv run --extra tetrahedralization python scripts/environments/state_machine/lift_franka_soft.py --num_envs 1 --visualizer newton_gl

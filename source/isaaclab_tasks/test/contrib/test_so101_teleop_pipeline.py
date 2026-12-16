@@ -3,7 +3,9 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Run the SO-101 Capture graph with encoded controller snapshots and verify its 8D action contract."""
+"""Run the SO-101 Capture graphs with encoded device input and verify their action contracts."""
+
+import math
 
 import numpy as np
 import pytest
@@ -12,9 +14,40 @@ from scipy.spatial.transform import Rotation
 pytest.importorskip("isaacteleop")
 
 from isaacteleop.retargeting_engine.interface import ComputeContext, ExecutionEvents, ExecutionState, TensorGroup
-from isaacteleop.schema import ControllerInputState, ControllerPose, ControllerSnapshot, Point, Pose, Quaternion
+from isaacteleop.schema import (
+    ControllerInputState,
+    ControllerPose,
+    ControllerSnapshot,
+    JointState,
+    JointStateOutput,
+    Point,
+    Pose,
+    Quaternion,
+)
 
 from isaaclab_tasks.contrib.stack.config.so101.stack_ik_abs_env_cfg import _build_so101_stack_pipeline
+from isaaclab_tasks.contrib.stack.config.so101.stack_joint_teleop_env_cfg import _build_so101_joint_teleop_pipeline
+
+
+def test_so101_leader_pipeline_puts_the_calibrated_closed_gripper_on_the_follower_closed_stop() -> None:
+    """The leader reads 0 with its gripper closed; the follower gets its -10 deg closed stop, the arm passes through."""
+    pipeline = _build_so101_joint_teleop_pipeline()
+    inputs = {
+        leaf.name: {name: TensorGroup(group_type) for name, group_type in leaf.input_spec().items()}
+        for leaf in pipeline.get_leaf_nodes()
+    }
+    names = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
+
+    def step(positions: list[float]) -> np.ndarray:
+        joints = [JointState(name, float(value)) for name, value in zip(names, positions)]
+        inputs["leader"]["deviceio_joint_state"][0] = JointStateOutput(joints=joints, device_id="so101_leader")
+        context = ComputeContext(execution_events=ExecutionEvents(reset=False, execution_state=ExecutionState.RUNNING))
+        return np.asarray(pipeline.execute_pipeline(inputs, context)["action"][0]).copy()
+
+    # The follower's gripper limits in so101_new_calib are -10 deg (closed) and 100 deg (open).
+    arm = [0.3, -0.5, 0.7, -0.2, 0.1]
+    np.testing.assert_allclose(step([*arm, 0.0]), [*arm, math.radians(-10.0)], atol=1e-6)
+    np.testing.assert_allclose(step([*arm, math.radians(109.0)]), [*arm, math.radians(99.0)], atol=1e-6)
 
 
 def test_so101_pipeline_tracks_engage_relative_pose_and_gripper():

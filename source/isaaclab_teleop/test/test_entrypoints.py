@@ -20,7 +20,7 @@ pytestmark = pytest.mark.unit
     ("entrypoint", "task"),
     [
         ("record_demos", "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow"),
-        ("teleop_se3_agent", "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel"),
+        ("teleop_se3_agent", "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow"),
     ],
 )
 def test_surface_gripper_workflows_keep_the_task_cpu_device(monkeypatch, tmp_path, entrypoint, task):
@@ -38,7 +38,7 @@ def test_surface_gripper_workflows_keep_the_task_cpu_device(monkeypatch, tmp_pat
 
     monkeypatch.setattr(module, "launch_simulation", launch)
     monkeypatch.setattr(module, "record_demos" if entrypoint == "record_demos" else "run_teleoperation", run)
-    options = ["--task", task, "--viz", "kit", "--teleop_device", "spacemouse"]
+    options = ["--task", task, "--viz", "none", "--teleop_device", "spacemouse"]
     options += ["--dataset_file", str(tmp_path / "demos.hdf5")] if entrypoint == "record_demos" else []
     monkeypatch.setattr(sys, "argv", ["teleop"])
     module._parse_args(options)

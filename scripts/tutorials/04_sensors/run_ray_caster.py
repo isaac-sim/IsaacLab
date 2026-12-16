@@ -47,7 +47,7 @@ if TYPE_CHECKING:
     from isaaclab.sensors.ray_caster import RayCaster
 
 
-def define_sensor() -> "RayCaster":
+def define_sensor(sim: sim_utils.SimulationContext) -> "RayCaster":
     """Defines the ray-caster sensor to add to the scene."""
     # Keep the origin wildcard within one path segment so descendants are not counted as environments.
     ray_caster_cfg = RayCasterCfg(
@@ -58,12 +58,12 @@ def define_sensor() -> "RayCaster":
         # draw the ray hits only when a visualizer is requested
         debug_vis=bool(args_cli.visualizer),
     )
-    ray_caster = instantiate(ray_caster_cfg)
+    ray_caster = instantiate(ray_caster_cfg, sim)
 
     return ray_caster
 
 
-def design_scene() -> dict:
+def design_scene(sim: sim_utils.SimulationContext) -> dict:
     """Design the scene."""
     # Populate scene
     # -- Rough terrain
@@ -89,9 +89,9 @@ def design_scene() -> dict:
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 0.0, 1.0)),
         ),
     )
-    balls = RigidObject(cfg)
+    balls = RigidObject(cfg, sim)
     # -- Sensors
-    ray_caster = define_sensor()
+    ray_caster = define_sensor(sim)
 
     # return the scene information
     scene_entities = {"balls": balls, "ray_caster": ray_caster}
@@ -151,9 +151,9 @@ def main():
         # Set main camera
         sim.set_camera_view([0.0, 15.0, 15.0], [0.0, 0.0, -2.5])
         # Design scene
-        scene_entities = design_scene()
+        scene_entities = design_scene(sim)
         # Play simulator
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         # Now we are ready!
         print("[INFO]: Setup complete...")

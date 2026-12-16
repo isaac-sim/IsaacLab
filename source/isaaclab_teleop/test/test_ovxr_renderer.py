@@ -25,8 +25,8 @@ import warp as wp
 
 from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.renderers import BaseRenderer, RenderBufferKind
-from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.renderers.renderer_cfg import RendererCfg
+from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sim import PinholeCameraCfg, SimulationContext
 from isaaclab.test.utils import DeviceScope, test_devices
@@ -83,7 +83,9 @@ def _simulation_registry(monkeypatch):
         vis_marker_registry=VisMarkerRegistry(),
         _backend_registry=registry,
         _render_context=RenderContext(registry),
-        backend_manager=types.SimpleNamespace(clone_context_type=None, backend=None, _clone_recipes=[]),
+        backend_manager=types.SimpleNamespace(
+            clone_context_type=None, backend=None, _clone_recipes=[], apply_collision_filter=lambda plan, groups: None
+        ),
         clone_contexts={},
         stage=Usd.Stage.CreateInMemory(),
         plan=None,
@@ -173,7 +175,7 @@ def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeyp
     """Each ``BaseRenderer`` operation has the behavior the OVXR session requires, before and after the lease."""
     renderer = leased_renderer
     stage = renderer._sim.stage
-    spec = CameraRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 1, ("/World/envs/env_0/Camera",), 1)
+    spec = SensorRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 1, ("/World/envs/env_0/Camera",), 1)
     camera = "/Render/UnknownCamera"
     frame = wp.zeros(1, dtype=wp.int64, device="cpu")
 
@@ -206,13 +208,12 @@ def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeyp
         renderer.update_camera(camera, None, None, None)
     for name, operation in {
         "render": lambda: renderer.render(camera),
-        "render_batch": lambda: renderer.render_batch((camera,)),
         "read_output": lambda: renderer.read_output(camera, None),
         "update_camera_intrinsics": lambda: renderer.update_camera_intrinsics(camera, None, None),
     }.items():
         with pytest.raises(RuntimeError, match="produces no camera images"):
             operation()
-    renderer.render_batch(())
+    renderer.render()
     assert renderer.set_outputs(camera, {}) is None
     assert renderer.prepare_capture(camera, None, frame) is None
     assert renderer.reset(camera) is None
@@ -791,7 +792,7 @@ def test_leased_material_updates_reach_the_reserved_scene(leased_renderer, monke
     context.finalize_consumers([])
     assert renderer._visual_material_writer_ref is not None
     if deferred:
-        spec = CameraRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1)
+        spec = SensorRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1)
         data = "/Render/Panel"
         renderer.create_render_data(spec, data_path=data)
         monkeypatch.setattr(ovstage.population, "add_usd_reference_from_string", lambda *a: 1)
@@ -1004,7 +1005,7 @@ def test_leased_camera_cleanup_waits_for_lease_release(leased_renderer, monkeypa
     _prepare_leased_renderer(renderer, bind=False)
     renderer.prepare_stage(renderer._sim.stage, 1)
     data = "/Render/Panel"
-    renderer.create_render_data(CameraRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1), data_path=data)
+    renderer.create_render_data(SensorRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1), data_path=data)
     population = ovstage.population
     removed = []
     monkeypatch.setattr(population, "add_usd_reference_from_string", lambda *args: 7)
@@ -1035,8 +1036,8 @@ def test_only_the_session_camera_panel_is_accepted_and_its_pose_waits_for_public
         monkeypatch.setattr(ovstage.population, name, lambda *args, **kwargs: None)
     cfg = _make_camera_cfg(["rgb"])
     cfg.prim_path = "/World/Camera"
-    panel = CameraRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1)
-    other = CameraRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 1, ("/World/envs/env_0/Camera",), 1)
+    panel = SensorRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1)
+    other = SensorRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 1, ("/World/envs/env_0/Camera",), 1)
     lease = renderer.acquire_render_lease()
     try:
         lease.configure_auxiliary_camera(cfg)
@@ -1091,7 +1092,7 @@ def test_panel_product_is_pinned_to_the_simulation_gpu_or_unpinned_on_a_cpu_devi
         renderer._warp_device = types.SimpleNamespace(is_cuda=True, ordinal=cuda_ordinal)
     cfg = _make_camera_cfg(["rgb"])
     cfg.render_settings = render_settings
-    spec = CameraRenderSpec(cfg, "cpu", 1, ("/World/Camera",), 1)
+    spec = SensorRenderSpec(cfg, "cpu", 1, ("/World/Camera",), 1)
     data = ovxr_scene_module._OvxrPanelRenderData(spec, "RenderCamera_3", "cpu")
     layer = Sdf.Layer.CreateAnonymous()
     assert layer.ImportFromString(renderer._panel_product_usd(spec, data))
@@ -1132,7 +1133,7 @@ def test_panel_population_selects_frame_rates_only_for_rate_limited_panels(lease
     try:
         lease.configure_auxiliary_camera(cfg, max_fps=max_fps)
         lease.create_native_pair()
-        renderer._panels.cameras[0].spec = CameraRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1)
+        renderer._panels.cameras[0].spec = SensorRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1)
         renderer._panels.populate(usd)
         scene = renderer.scene
         domains = scene.cfg.population_domains
@@ -1158,9 +1159,7 @@ def test_external_camera_matches_the_actual_custom_clone_root(leased_renderer):
     renderer.scene = types.SimpleNamespace(clone_env_paths=["/Lab/Cell0"])
     cfg = types.SimpleNamespace(prim_path="{ENV_REGEX_NS}/Robot/Head", width=640, height=480, data_types=("rgb",))
     lease.configure_auxiliary_camera(cfg)
-    spec = types.SimpleNamespace(
-        cfg=cfg, num_instances=1, view_count=1, camera_prim_paths=("/Lab/Cell0/Robot/Head/camera",)
-    )
+    spec = types.SimpleNamespace(cfg=cfg, num_instances=1, view_count=1, prim_paths=("/Lab/Cell0/Robot/Head/camera",))
     assert renderer._panels.accept(spec)
     assert renderer._panels.cameras[0].spec is spec
     lease.release()
@@ -1175,7 +1174,7 @@ def test_only_a_matched_multi_view_camera_is_rejected_as_external(leased_rendere
     lease.configure_auxiliary_camera(cfg)
 
     def tiled(path):
-        return types.SimpleNamespace(cfg=cfg, num_instances=2, view_count=2, camera_prim_paths=(path, path))
+        return types.SimpleNamespace(cfg=cfg, num_instances=2, view_count=2, prim_paths=(path, path))
 
     try:
         assert renderer._panels.accept(tiled("/World/envs/env_0/Other")) is None
@@ -1192,7 +1191,7 @@ def test_selected_external_camera_order_is_independent_of_sensor_preparation(lea
     for name, hz in zip(("Head", "Left", "Right", "Overview"), (20, 10, 10, 5), strict=True):
         cfg = types.SimpleNamespace(prim_path=f"/World/{name}", width=640, height=480, data_types=("rgb",))
         lease.configure_auxiliary_camera(cfg, max_fps=hz)
-        specs.append(types.SimpleNamespace(cfg=cfg, num_instances=1, view_count=1, camera_prim_paths=(cfg.prim_path,)))
+        specs.append(types.SimpleNamespace(cfg=cfg, num_instances=1, view_count=1, prim_paths=(cfg.prim_path,)))
     for spec in reversed(specs):
         assert renderer._panels.accept(spec)
     assert [camera.spec for camera in renderer._panels.cameras] == specs
@@ -1208,7 +1207,7 @@ def test_external_camera_schedules_preserve_export_composition(leased_renderer, 
     asset = tmp_path / "robot.usda"
     asset.write_text('#usda 1.0\n(defaultPrim = "Robot")\ndef Xform "Robot" {\n def Camera "Head" {\n }\n}\n')
     usd = f'#usda 1.0\ndef Xform "World" {{\n def "Robot" (prepend references = @{asset}@) {{\n }}\n}}\n'
-    camera = types.SimpleNamespace(max_fps=max_fps, spec=types.SimpleNamespace(camera_prim_paths=["/World/Robot/Head"]))
+    camera = types.SimpleNamespace(max_fps=max_fps, spec=types.SimpleNamespace(prim_paths=["/World/Robot/Head"]))
     leased_renderer._panels.cameras = [camera]
     authored = leased_renderer._panels._author_schedules(usd)
     if max_fps is None:
@@ -1221,7 +1220,7 @@ def test_external_camera_schedules_preserve_export_composition(leased_renderer, 
     head = stage.GetPrimAtPath("/World/Robot/Head")
     assert head.GetAttribute("omni:sensor:frameRate").Get() == (20.0, 1.0)
     assert head.GetAttribute("omni:sensor:Core:partialOutputs").Get() is False
-    camera.spec.camera_prim_paths = ["/World/Robot/Missing"]
+    camera.spec.prim_paths = ["/World/Robot/Missing"]
     with pytest.raises(RuntimeError, match="absent from the exported Stage"):
         leased_renderer._panels._author_schedules(usd)
 
@@ -1259,7 +1258,7 @@ def Xform "World" {
             cfg.prim_path = path
             lease.configure_auxiliary_camera(cfg, max_fps=max_fps)
         for camera in renderer._panels.cameras:
-            camera.spec = types.SimpleNamespace(camera_prim_paths=[camera.cfg.prim_path])
+            camera.spec = types.SimpleNamespace(prim_paths=[camera.cfg.prim_path])
         renderer.scene = OvstageBackend(OvstageBackendCfg())
         resources.callback(renderer.scene.close)
         renderer._panels.populate(source)
@@ -1486,7 +1485,7 @@ def test_panel_products_request_the_simulation_gpu_only_when_it_renders(simulati
     renderer = OvxrRenderer(OvxrRendererCfg(active_cuda_gpus=active_cuda_gpus), sim=SimulationContext.instance())
     renderer._device = simulation
     renderer._warp_device = types.SimpleNamespace(is_cuda=simulation != "cpu", ordinal=2 if simulation != "cpu" else -1)
-    spec = CameraRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 1, ("/World/Camera",), 1)
+    spec = SensorRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 1, ("/World/Camera",), 1)
     data = ovxr_scene_module._OvxrPanelRenderData(spec, "RenderCamera_0", "cpu")
     layer = Sdf.Layer.CreateAnonymous()
     assert layer.ImportFromString(renderer._panel_product_usd(spec, data))

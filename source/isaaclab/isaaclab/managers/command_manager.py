@@ -53,18 +53,8 @@ class CommandTerm(ManagerTermBase):
         # -- counter for the number of times the command has been resampled within the current episode
         self.command_counter = torch.zeros(self.num_envs, device=self.device, dtype=torch.long)
 
-        # add handle for debug visualization (this is set to a valid handle inside set_debug_vis)
-        self._debug_vis_handle = None
         # set initial state of debug visualization
         self.set_debug_vis(self.cfg.debug_vis)
-
-    def __del__(self):
-        """Unsubscribe from the callbacks."""
-        env = getattr(self, "_env", None)
-        sim = getattr(env, "sim", None)
-        registry = getattr(sim, "vis_marker_registry", None)
-        if registry is not None:
-            registry.clear_debug_vis_callback(self)
 
     """
     Properties
@@ -102,12 +92,10 @@ class CommandTerm(ManagerTermBase):
             return False
         # toggle debug visualization objects
         self._set_debug_vis_impl(debug_vis)
-        # toggle debug visualization handles
+        # toggle the debug visualization callback
         if debug_vis:
-            if self._debug_vis_handle is None:
-                self._debug_vis_handle = self._env.sim.vis_marker_registry.add_debug_vis_callback(self)
+            self._env.sim.vis_marker_registry.add_debug_vis_callback(self)
         else:
-            # remove the subscriber if it exists
             self._env.sim.vis_marker_registry.clear_debug_vis_callback(self)
         # return success
         return True

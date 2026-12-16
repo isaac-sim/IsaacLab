@@ -56,7 +56,7 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
             from isaaclab_ov.ovstage_compat import usd_population
             from isaaclab_ov.stage import OVSTAGE_POINT_DTYPE
 
-            from pxr import Usd, UsdGeom, UsdShade
+            from pxr import UsdGeom, UsdShade
 
             self.rendering.update()
             queries = self._geometry_queries.setdefault(renderer, {})
@@ -81,7 +81,7 @@ class CoffeeGLVisualizer(NewtonGLVisualizer):
                     **{"primvars:displayColor": np.empty((0, 3), np.float32) if colors is None else colors},
                 )
             if not queries:
-                stage = Usd.Stage.CreateInMemory()
+                stage = sim_utils.create_new_stage(set_current=False)
                 stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/Coffee").GetPrim())
                 grains = UsdGeom.Points.Define(stage, "/Coffee/Grains")
                 grains.CreatePointsAttr(self.rendering._points.numpy())
@@ -168,13 +168,6 @@ class CoffeeRendering:
         self._visualizers = [
             visualizer for visualizer in env.sim.visualizers if isinstance(visualizer, CoffeeGLVisualizer)
         ]
-        if any(visualizer.cfg.backend.visualizer_type == "kit" for visualizer in env.sim.visualizers):
-            # Defer the optional runtime implementation until Kit has launched.
-            from .kit_rendering import CoffeeKitVisualizer
-
-            self._visualizers.extend(
-                visualizer for visualizer in env.sim.visualizers if isinstance(visualizer, CoffeeKitVisualizer)
-            )
         solvers = [
             solver
             for solver in implicit_mpm_solvers(self._backend_manager.backend.solver)
@@ -183,7 +176,7 @@ class CoffeeRendering:
         if len(solvers) != 1 or solvers[0].grains is None:
             raise ValueError("CoffeeRendering requires one SolverCoffeeMPM with grains_per_particle > 0.")
         if not self._visualizers:
-            raise ValueError("CoffeeRendering requires a coffee GL, RTX or Kit visualizer.")
+            raise ValueError("CoffeeRendering requires a coffee GL or RTX visualizer.")
         self._solver = solvers[0]
         self._dissolution = self._solver.dissolution
         device = self._model.device
@@ -391,16 +384,6 @@ class CoffeeRendering:
             roughness, metallic, checker, _ = water_mesh.material
             water_mesh.material = (roughness, metallic, checker, 1.0)
 
-    def draw_kit(self, visualizer) -> None:
-        """Publish the same grains and local liquid colours to Kit's USD stage."""
-        self.update()
-        visualizer.update_coffee(self._points, self._radii, self._colors, dynamic_radii=self._water is not None)
-        if self._surface is not None:
-            points, indices, normals, colors, fraction = self._water_surface_arrays()
-            visualizer.update_water(
-                points, indices, normals, None if colors is None else colors.numpy(), 0.42 + 0.40 * fraction
-            )
-
     def _water_surface_arrays(self):
         """Reconstruct once per physics state and interpolate tint on shared vertices."""
         step = self._env.sim.get_physics_step_count()
@@ -514,18 +497,19 @@ def _add_coffee_studio_lights(stage, parent: str) -> None:
 
 
 def _vertex_color_material(stage, path, color, *, roughness: float, opacity: float = 1.0):
-    """Use the native material spawner and connect the coffee colour primvar."""
+    """Use the native material spawner, coloured by the coffee colour primvar."""
     from pxr import Sdf, UsdShade
 
-    cfg = sim_utils.PreviewSurfaceCfg(diffuse_color=color, roughness=roughness, metallic=0.0, opacity=opacity)
+    cfg = sim_utils.PreviewSurfaceCfg(
+        diffuse_color=color,
+        diffuse_color_primvar="displayColor",
+        roughness=roughness,
+        metallic=0.0,
+        opacity=opacity,
+    )
     with sim_utils.use_stage(stage):
         shader = UsdShade.Shader(cfg.func(path, cfg))
     shader.CreateInput("ior", Sdf.ValueTypeNames.Float).Set(1.33)
-    reader = UsdShade.Shader.Define(stage, f"{path}/Colour")
-    reader.CreateIdAttr("UsdPrimvarReader_float3")
-    reader.CreateInput("varname", Sdf.ValueTypeNames.String).Set("displayColor")
-    reader.CreateOutput("result", Sdf.ValueTypeNames.Float3)
-    shader.GetInput("diffuseColor").ConnectToSource(reader.ConnectableAPI(), "result")
     return UsdShade.Material.Get(stage, path), shader
 
 

@@ -6,6 +6,7 @@
 import json
 import os
 import pathlib
+import warnings
 from dataclasses import MISSING
 
 from isaaclab.utils import configclass
@@ -48,15 +49,21 @@ class MultiAssetSpawnerCfg(RigidObjectSpawnerCfg, DeformableObjectSpawnerCfg):
     static: bool = True
     """Keep each clone's initial asset choice. Set False to request reset-time mesh variants."""
 
-    random_choice: bool = True
-    """ This parameter is ignored.
-    See ``clone_strategy`` in :class:`~isaaclab.cloner.CloneCfg` for details.
+    random_choice: bool = False
+    """This parameter is ignored.
 
-    .. warning::
-
-        This attribute is deprecated. Use
-        ``clone_strategy`` in :class:`~isaaclab.cloner.CloneCfg` instead.
+    .. deprecated:: 3.0
+        Use ``clone_strategy`` in :class:`~isaaclab.cloner.CloneCfg` instead. This field will be removed in 3.2.
     """
+
+    def validate_config(self) -> None:
+        if self.random_choice:
+            warnings.warn(
+                f"{type(self).__name__}.random_choice is ignored and will be removed in 3.2."
+                " Use clone_strategy in CloneCfg instead.",
+                FutureWarning,
+                stacklevel=2,
+            )
 
 
 @configclass
@@ -87,17 +94,14 @@ class MultiUsdFileCfg(UsdFileCfg):
     static: bool = True
     """Keep each clone's initial USD choice. Set False to request reset-time mesh variants."""
 
-    random_choice: bool = True
-    """Whether to randomly select an asset configuration. Default is True.
+    random_choice: bool = False
+    """This parameter is ignored.
 
-    If False, the asset configurations are spawned in the order they are provided in the list.
-    If True, a random asset configuration is selected for each spawn.
-
-    .. warning::
-
-        This attribute is deprecated. Use
-        ``clone_strategy`` in :class:`~isaaclab.cloner.CloneCfg` instead.
+    .. deprecated:: 3.0
+        Use ``clone_strategy`` in :class:`~isaaclab.cloner.CloneCfg` instead. This field will be removed in 3.2.
     """
+
+    validate_config = MultiAssetSpawnerCfg.validate_config
 
 
 @configclass

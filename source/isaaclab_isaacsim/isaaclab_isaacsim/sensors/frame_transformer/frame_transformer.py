@@ -26,6 +26,7 @@ from .frame_transformer_data import FrameTransformerData
 
 if TYPE_CHECKING:
     from isaaclab.sensors.frame_transformer import FrameTransformerCfg
+    from isaaclab.sim import SimulationContext
 
 # import logger
 logger = logging.getLogger(__name__)
@@ -60,14 +61,15 @@ class FrameTransformer(BaseFrameTransformer):
     __backend_name__: str = "physx"
     """The name of the backend for the frame transformer sensor."""
 
-    def __init__(self, cfg: FrameTransformerCfg):
+    def __init__(self, cfg: FrameTransformerCfg, sim: SimulationContext):
         """Initializes the frame transformer object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
         # initialize base class
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         # Create empty variables for storing output data
         self._data: FrameTransformerData = FrameTransformerData()
         self._raw_transforms: wp.array | None = None

@@ -3,6 +3,73 @@ Changelog
 
 .. towncrier release notes start
 
+4.0.3 (2026-12-16)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** :data:`~isaaclab_assets.robots.universal_robots.UR10_LONG_SUCTION_CFG` and
+  :data:`~isaaclab_assets.robots.universal_robots.UR10_SHORT_SUCTION_CFG` now compensate gravity on Newton.
+  Their ``spawn.rigid_props`` is a list. Apply overrides to the corresponding ``PhysxRigidBodyCfg`` or
+  ``MujocoRigidBodyCfg`` entry.
+
+
+4.0.2 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``GALBOT_ONE_CHARLIE_HIGH_PD_CFG`` for left-arm differential IK tracking.
+* Added ``GALBOT_ONE_CHARLIE_NEWTON_CFG`` with gravity compensation and finite gains for MuJoCo Warp.
+
+
+4.0.1 (2026-12-14)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :data:`~isaaclab_assets.robots.pick_and_place.PICK_AND_PLACE_CFG` to stiffen and damp the height limit
+  of its head on Newton.
+
+
+4.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the ``ARL_ROBOT_1_CFG`` and ``CRAZYFLIE_CFG`` robot configurations.
+
+
+3.0.3 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated ``FRANKA_PANDA_LEGACY_CFG`` and ``FRANKA_PANDA_LEGACY_HIGH_PD_CFG``. They will be removed in 3.2.
+  Migrate to ``FRANKA_PANDA_CFG`` and ``FRANKA_PANDA_HIGH_PD_CFG`` respectively.
+  Select the flat asset's physics and collider variants, update arm actuator overrides to
+  ``panda_arm``, and revalidate controllers and saved policies with the new asset.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``ALLEGRO_HAND_FRICTION_REPLACEMENTS``, ``KUKA_ALLEGRO_FRICTION_REPLACEMENTS`` and
+  ``SHADOW_HAND_FRICTION_REPLACEMENTS``. The robots' actuator configurations declare these friction efforts, which
+  articulations write on every physics backend.
+
+Fixed
+^^^^^
+
+* Fixed the hip roll joint effort and velocity limits in ``G1_29DOF_CFG`` and ``G129_CFG_WITH_DEX3_BASE_FIX``
+  to 139 Nm and 20 rad/s to match the Unitree G1 rev 1.0 URDF. ``G1_INSPIRE_FTP_CFG`` clones ``G1_29DOF_CFG``
+  and inherits the same new limits.
+
+
 3.0.2 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~
 

@@ -189,7 +189,7 @@ def main(
     # Start the timer for creating the scene
     setup_time_begin = time.perf_counter_ns()
     # Design scene
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     # Stop the timer for creating the scene
     setup_time_end = time.perf_counter_ns()
 
