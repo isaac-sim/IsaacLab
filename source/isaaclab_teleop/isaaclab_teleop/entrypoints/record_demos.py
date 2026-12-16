@@ -186,9 +186,10 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=False,
         help=(
-            "Disable external camera rendering. External cameras render by default for teleoperation;"
-            " pass this flag to strip camera sensors from the environment (e.g. to reduce GPU contention"
-            " and improve XR performance)."
+            "Disable external camera rendering. External cameras render by default for teleoperation and"
+            " are recorded with the demonstrations, including under --ovxr on a CUDA device; pass this flag to"
+            " strip camera sensors from the environment (e.g. to reduce GPU contention and improve XR"
+            " performance)."
         ),
     )
     parser.add_argument(
@@ -394,8 +395,14 @@ def create_environment_config(
             selected_cameras = resolve_ovxr_camera_feeds(
                 env_cfg, args_cli, ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus)
             )
+        # The launch applies --device to the simulation config later, so pass the requested device here.
         env_cfg = prepare_ovxr_launch(
-            env_cfg, args_cli.task, env_cfg.scene.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ())
+            env_cfg,
+            args_cli.task,
+            env_cfg.scene.num_envs,
+            keep=tuple(args_cli.ovxr_camera_feed or ()),
+            recording_device=None if args_cli.disable_external_cameras else args_cli.device or env_cfg.sim.device,
+            active_cuda_gpus=args_cli.ovrtx_active_cuda_gpus,
         )
 
     if isinstance(teleop_cfg, IsaacTeleopCfg):
