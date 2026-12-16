@@ -563,9 +563,11 @@ class OVRTXCameraRenderData:
             start, end = k * envs_per_product, min((k + 1) * envs_per_product, self.num_envs)
             envs = end - start
             cols = _tile_columns(envs)
+            # One render product keeps the plain name, so "auto", "all" and a large limit author the same layer.
+            name = "RenderProduct" if count == 1 else f"RenderProduct_{k}"
             self.products.append(
                 OVRTXRenderProduct(
-                    path=f"/{render_scope_name}/RenderProduct_{k}",
+                    path=f"/{render_scope_name}/{name}",
                     camera_paths=self.camera_paths[start:end],
                     env_offset=start,
                     num_envs=envs,
@@ -654,20 +656,26 @@ class OVRTXLidarRenderData:
                 " and still hold another cloned lidar."
             )
 
+        ranges: list[tuple[int, int]] = []
+        offset = 0
+        while offset < num_lidars:
+            size = max_tiles_per_rp if offset == 0 else max_tiles_per_rp - 1
+            end = min(offset + size, num_lidars)
+            ranges.append((offset, end))
+            offset = end
+
         self.products: list[OVRTXRenderProduct] = []
-        start = 0
-        while start < num_lidars:
-            size = max_tiles_per_rp if start == 0 else max_tiles_per_rp - 1
-            end = min(start + size, num_lidars)
+        count = len(ranges)
+        for index, (start, end) in enumerate(ranges):
+            name = "RenderProduct" if count == 1 else f"RenderProduct_{index}"
             self.products.append(
                 OVRTXRenderProduct(
-                    path=f"/{render_scope_name}/RenderProduct_{len(self.products)}",
+                    path=f"/{render_scope_name}/{name}",
                     camera_paths=self.lidar_paths[start:end],
                     env_offset=start,
                     num_envs=end - start,
                 )
             )
-            start = end
 
 
 class OVRTXRenderer(BaseRenderer):

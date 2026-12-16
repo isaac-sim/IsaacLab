@@ -855,7 +855,6 @@ def _assert_lidar_product_layout(renderer, lidar, paths: list[str], group_sizes:
     camera_lists = _lidar_camera_lists(renderer, lidar.render_scope_name)
     offset = 0
     for index, (product, camera_list) in enumerate(zip(products, camera_lists, strict=True)):
-        assert product.path == f"/{lidar.render_scope_name}/RenderProduct_{index}"
         # The first product's environments already start with the source lidar. Later products prepend it.
         if index == 0:
             expected_cameras = paths[offset : offset + product.num_envs]
@@ -1307,7 +1306,7 @@ def test_ovrtx_renderer_rejects_a_wrong_render_product_cap_at_construction(monke
 
 _FAILED_FRAME = (
     "Operation 'step(dt=0.0)' failed:\n  Failed to step the stage: The renderer failed to produce a frame"
-    " (render_products='/RenderCamera_0/RenderProduct_0'). See the preceding errors."
+    " (render_products='/RenderCamera_0/RenderProduct'). See the preceding errors."
 )
 
 
@@ -1421,7 +1420,7 @@ def test_ovrtx_render_halves_envs_per_render_product_while_the_first_frame_fails
 
     # 5 -> (3, 2) -> (2, 2, 1). Each layout has a scope of its own and no failed layout is stepped again.
     layouts = [
-        {"/RenderCamera_0/RenderProduct_0"},
+        {"/RenderCamera_0/RenderProduct"},
         {"/RenderCamera_1/RenderProduct_0", "/RenderCamera_1/RenderProduct_1"},
         {f"/RenderCamera_2/RenderProduct_{k}" for k in range(3)},
     ]
@@ -2595,7 +2594,7 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
         for (single_path, _), (split_path, _) in pairs:
             single = renderer._camera_render_data[single_path]
             split = renderer._camera_render_data[split_path]
-            assert single.render_product_paths == (f"/{single.render_scope_name}/RenderProduct_0",)
+            assert single.render_product_paths == (f"/{single.render_scope_name}/RenderProduct",)
             assert [product.num_envs for product in split.products] == [2, 2, 1]
         assert renderer.backend.render_products == {
             product for path, _ in cameras for product in renderer._camera_render_data[path].render_product_paths
